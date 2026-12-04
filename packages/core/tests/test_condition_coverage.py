@@ -9,8 +9,8 @@ from datetime import date
 from pathlib import Path
 
 from core.query.answer import answer
-from core.query.condition_coverage import dropped, stated
-from core.query.spec import Condition, Stated
+from core.query.condition_coverage import dropped, numbers
+from core.query.spec import Condition, Measure, Stated
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import SNAPSHOT, FakeModel, by_country, result_rows, told
@@ -31,7 +31,7 @@ def test_the_conditions_said_by_a_number_are_the_writer_s_list_of_the_question_s
         Stated(kind="period", quote="14일"),
     ]
     spec = by_country(stated=listed)
-    assert [value for _, value in stated(question, spec)] == [30, 50_000, 14, 1_200]
+    assert [s.value for s in numbers(question, spec).values()] == [30, 50_000, 14, 1_200]
 
 
 def test_a_condition_the_spec_holds_anywhere_is_not_dropped():
@@ -44,6 +44,17 @@ def test_a_condition_the_spec_holds_anywhere_is_not_dropped():
     assert dropped("국가별 매출, 결제 5건 이상", by_country()) == []
     # A spec answering nothing holds no condition to check.
     assert dropped("결제 5건 이상", by_country(answerable=False, reason="없음", stated=FIVE)) == []
+
+
+def test_a_number_a_measure_holds_by_its_place_is_its_own_and_the_place_is_no_number():
+    """A number the question compares a measure's own column with is listed once and held
+    by that measure's place in the list (Measure.stated): its metric's reading holds it
+    (threshold_choice). The place itself is no number the spec holds."""
+    question = "결제 1건 초과, 5건 이상 매출"
+    listed = [Stated(kind="number", quote="1건 초과", value=1), *FIVE]
+    own = Measure(metric="dw.sales.revenue", label="매출", stated=[1])
+    assert dropped(question, by_country(stated=listed, measures=[own])) == ["1건 초과"]
+    assert dropped(question, by_country(stated=listed)) == ["1건 초과", "5건 이상"]
 
 
 def test_a_spec_that_dropped_a_stated_condition_is_sent_back_once_told_which():

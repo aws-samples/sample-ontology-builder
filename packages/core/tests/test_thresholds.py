@@ -14,7 +14,7 @@ from core.knowledge.model import DefinitionPair, MetricKnowledge
 from core.knowledge.thresholds import with_threshold_readings
 from core.query.answer import answer
 from core.query.metric_choice import threshold_choice
-from core.query.spec import Measure, QuerySpec, StatedQuantity
+from core.query.spec import Measure, QuerySpec, Stated
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import FakeModel
@@ -85,15 +85,29 @@ def test_a_threshold_its_catalog_does_not_state_gets_its_other_readings():
 
 def said(value, op, quote, of="figure"):
     """A number the intent read the question comparing the measure's column with."""
-    return StatedQuantity(value=value, op=op, quote=quote, of=of)
+    return Stated(kind="number", value=value, op=op, quote=quote, of=of)
+
+
+def numbered(written: QuerySpec, *numbers: Stated) -> QuerySpec:
+    """`written` with `numbers` listed (QuerySpec.stated) as its first measure's, by their
+    places (Measure.stated)."""
+    first, *rest = written.measures
+    places = list(range(len(numbers)))
+    return written.model_copy(
+        update={
+            "stated": list(numbers),
+            "measures": [first.model_copy(update={"stated": places}), *rest],
+        }
+    )
 
 
 def spec(m, *quantities):
-    return QuerySpec(
-        answerable=True,
-        measures=[
-            Measure(metric=m.id, label="지연 비율", divide_by=ALL.id, quantities=list(quantities))
-        ],
+    return numbered(
+        QuerySpec(
+            answerable=True,
+            measures=[Measure(metric=m.id, label="지연 비율", divide_by=ALL.id)],
+        ),
+        *quantities,
     )
 
 
@@ -134,7 +148,7 @@ def test_the_person_s_number_picks_a_reading_else_the_question_is_asked():
 def test_a_number_picks_a_reading_only_said_as_the_measure_s_quantity():
     """A number of a date, a period or a count is no threshold: "7월" picks no 7 minutes,
     "15분 넘게" or "over 15 minutes" picks 15. Which a number is, the intent reads (a date's
-    is no quantity it writes, Measure.quantities); a quantity whose quote holds no such
+    is no quantity it writes, QuerySpec.stated); a quantity whose quote holds no such
     number is none."""
     seven = LATE.model_copy(
         update={"unknowns": ["지연의 기준(0분 초과 또는 7분 이상 등)은 확정되지 않았다."]}
@@ -261,16 +275,12 @@ def test_a_reading_picked_by_a_quantity_keeps_the_question_s_own_comparison():
 def test_the_metric_a_measure_divides_by_is_read_at_the_said_threshold_too():
     """A denominator at the model's 0 where the question says 15."""
     known = readings(LATE)
-    over = QuerySpec(
-        answerable=True,
-        measures=[
-            Measure(
-                metric=ALL.id,
-                label="비",
-                divide_by=LATE.id,
-                quantities=[said(15, ">", "15분 넘게", "denominator")],
-            )
-        ],
+    over = numbered(
+        QuerySpec(
+            answerable=True,
+            measures=[Measure(metric=ALL.id, label="비", divide_by=LATE.id)],
+        ),
+        said(15, ">", "15분 넘게", "denominator"),
     )
     out, asked = threshold_choice(
         known, over, "전체 운행 수를 15분 넘게 지연된 운행 수로 나눈 비율은?"
@@ -287,9 +297,12 @@ def test_each_side_of_a_share_reads_the_quantity_said_of_it():
     question = "15분 초과 지연된 운행 수를 0분 초과 지연된 운행 수로 나눈 비율은?"
     # The intent read which side each number is of ("…로 나눈": the denominator's).
     sides = [said(15, ">", "15분 초과"), said(0, ">", "0분 초과", "denominator")]
-    share = QuerySpec(
-        answerable=True,
-        measures=[Measure(metric=fifteen.id, label="비율", divide_by=LATE.id, quantities=sides)],
+    share = numbered(
+        QuerySpec(
+            answerable=True,
+            measures=[Measure(metric=fifteen.id, label="비율", divide_by=LATE.id)],
+        ),
+        *sides,
     )
     out, asked = threshold_choice(known, share, question)
     assert asked is None and out == share
@@ -297,7 +310,7 @@ def test_each_side_of_a_share_reads_the_quantity_said_of_it():
     # The model's 0 on the numerator: the numerator alone read at 15.
     wrong = share.model_copy(
         update={
-            "measures": [Measure(metric=LATE.id, label="비율", divide_by=LATE.id, quantities=sides)]
+            "measures": [Measure(metric=LATE.id, label="비율", divide_by=LATE.id, stated=[0, 1])]
         }
     )
     out, asked = threshold_choice(known, wrong, question)
@@ -305,7 +318,7 @@ def test_each_side_of_a_share_reads_the_quantity_said_of_it():
     assert (out.measures[0].metric, out.measures[0].divide_by) == (fifteen.id, LATE.id)
     # "0분 넘게 지연된 운행 중 15분 넘게": the 0 is the denominator's, by its "중".
     among = [said(0, ">", "0분 넘게", "denominator"), said(15, ">", "15분 넘게")]
-    wrong.measures[0].quantities = among
+    wrong = numbered(wrong, *among)
     out, _ = threshold_choice(known, wrong, "0분 넘게 지연된 운행 중 15분 넘게 지연된 비율은?")
     assert (out.measures[0].metric, out.measures[0].divide_by) == (fifteen.id, LATE.id)
     # Two numbers said of one side: asked.

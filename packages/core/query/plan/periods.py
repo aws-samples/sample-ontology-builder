@@ -73,7 +73,7 @@ def _fields_as_asked(period: RelativePeriod) -> None:
             "period.relative_fields",
             relative=period.relative,
             needs=", ".join(needs) or "없음",
-            extra=", ".join(sorted((set(_FIELDS) | given) - takes)) or "없음",
+            extra=", ".join(sorted((set(_FIELDS) | given) - takes)),
         )
 
 
@@ -151,10 +151,15 @@ def _month_last_week(
     year that week has begun by today ("12월 마지막 주" asked in October is last year's)."""
     if year is None:
         year = clock.year - (years_back or 0)
-        while years_back is None and monday(month_end(date(year, month, 1))) > clock:
+        while years_back is None and _last_week_start(year, month) > clock:
             year -= 1
-    start = monday(month_end(date(year, month, 1)))
+    start = _last_week_start(year, month)
     return start, start + timedelta(days=6)
+
+
+def _last_week_start(year: int, month: int) -> date:
+    """The Monday of the week holding the month's last day."""
+    return monday(month_end(_month_start(year, month)))
 
 
 def _named_day(month: int, day: int, clock: date) -> date:
@@ -194,9 +199,12 @@ def states_year(period: Period) -> bool:
     """Whether a stated period's words name its year: its quote writes the year of its first
     or its last day in four digits (2026년 7월, 2026-07, FY2013), or the words of it the writer
     says name the year (Period.year_said, in the quote) write its last two digits ('26, 26년).
-    Read off the period's own days, never a word for a year (올해, 작년: a relative period's)."""
+    Read off the period's own days, never a word for a year (올해, 작년: a relative period's).
+    A period without a quote names none."""
+    quote = period.quote
+    if quote is None:
+        return False
     years = {period.start.year, period.end.year}
-    quote = period.quote or ""
     if any(len(n) == 4 and int(n) in years for n in _numbers(quote)):
         return True
     said = period.year_said

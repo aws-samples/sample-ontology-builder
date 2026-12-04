@@ -344,8 +344,10 @@ def _between_phrase(said: Said, e: Elapsed) -> Note:
 
 
 def _figure_phrase(h: BoundHaving) -> Note:
-    column = _column_label(h.column) if h.column is not None else ""
-    return note(f"having.{h.agg}", column=column)
+    if h.column is None:
+        # Their number, the one figure of no column (resolve_fields: rows_in.having_column).
+        return note("having.count")
+    return note(f"having.{h.agg}", column=_column_label(h.column))
 
 
 def _population_notes(s: SemiJoin) -> list[Note]:
@@ -529,20 +531,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             said.add(n, note("membership.current"))
             said.add(n, note("membership.overlap"))
             continue
-        if isinstance(n, MembershipTotals):
-            said.from_rows(n)
-            continue
         if isinstance(n, Filter) and id(n) in elsewhere:
-            continue
-        if isinstance(n, Funnel):
-            tables = ", ".join(dict.fromkeys(t.table.label or t.table.name for t in n.tables))
-            said.add(n, note("funnel.steps", tables=tables))
-            timed = False
-            for step in n.steps:
-                by_day = step.time.type.lower().startswith("date")
-                if by_day and timed:
-                    said.add(n, note("funnel.same_day", step=step.label))
-                timed = timed or not by_day
             continue
         if isinstance(n, Gaps):
             # The figure the gaps are of: the question's, or an inner query's (over).
@@ -777,6 +766,17 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                         other=other,
                     ),
                 )
+        elif isinstance(n, MembershipTotals):
+            said.from_rows(n)
+        elif isinstance(n, Funnel):
+            tables = ", ".join(dict.fromkeys(t.table.label or t.table.name for t in n.tables))
+            said.add(n, note("funnel.steps", tables=tables))
+            timed = False
+            for step in n.steps:
+                by_day = step.time.type.lower().startswith("date")
+                if by_day and timed:
+                    said.add(n, note("funnel.same_day", step=step.label))
+                timed = timed or not by_day
     _one_cover(said, plan)
     _one_newest_day(said)
     return said
@@ -907,16 +907,16 @@ def _own_dates(table: BoundTable) -> list[str]:
     ]
 
 
-def _period_columns(plan: Plan) -> list[BoundColumn]:
-    found = []
+def _period_columns(plan: Plan) -> Iterator[BoundColumn]:
+    """Every date a period of the plan is on: a filter's, each part's of a filter on any
+    of several, a figure's own."""
     for n in walk(plan):
         if isinstance(n, Filter) and isinstance(n.predicate, InPeriod):
-            found.append(n.predicate.column)
+            yield n.predicate.column
         elif isinstance(n, Filter) and isinstance(n.predicate, AnyInPeriod):
-            found += [p.column for p in n.predicate.parts]
+            yield from (p.column for p in n.predicate.parts)
         elif isinstance(n, TimedAgg) and n.period is not None:
-            found.append(n.period.column)
-    return found
+            yield n.period.column
 
 
 # ======================================================================================

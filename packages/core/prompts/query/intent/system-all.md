@@ -46,11 +46,10 @@ missing: a confident guess becomes a wrong number a person trusts.
 - Conditions for one measure only (the rows a numerator counts) are that measure's
   `filters`; QuerySpec.filters hold for every measure.
 - A number the question compares a metric's own column with ("15분 이상", "[N]분 넘게",
-  "at least [N] minutes", "[열] [N] 초과") goes in that measure's `quantities`: the number,
-  `op` the comparison said with it (null when none), `of` denominator when it qualifies
-  what a ratio divides by ("…로 나눈", "… 중", out of, among), and `quote` its words as
-  the question writes them. The code picks the metric's reading at that number. A number
-  of a date, a period's length, a rank or a row count ("7월", "최근 7일", "상위 5개") is none.
+  "at least [N] minutes", "[열] [N] 초과") is listed once in `stated` (kind number, below)
+  and that measure's `stated` holds its place in that list (from 0). The code picks the
+  metric's reading at that number. A number of a date, a period's length, a rank or a row
+  count ("7월", "최근 7일", "상위 5개") is none.
 - Filters also take between (two values, low and high), like / not like (`%` patterns),
   is null / is not null (no value). Aggregations include median and p90/p95/p99.
 
@@ -259,7 +258,9 @@ never force a question into fields that do not mean it.
 {{> query/intent/defined-terms}}- `stated` lists, each in the question's own words, what bounds the count: every period
   of the calendar the counted rows fall in (kind period; not the period a figure is
   compared with, nor a window of each row's own), every condition said by a number and a
-  comparison (number, with the number it compares, its units multiplied out), an age or
+  comparison (number, with the number it compares in `value`, its units multiplied out;
+  `op` the comparison said with it, null when none; `of` denominator when it qualifies
+  what a ratio divides by: "…로 나눈", "… 중", out of, among), an age or
   a tenure the subjects hold (age) and, when the question says it, the day that age or
   tenure is held on (age_day). The code checks the spec against it: list what the
   question says, not what your spec holds.
