@@ -294,6 +294,9 @@ SAID_SPEC = frozenset(
         # The question's words narrowing its rows and the columns or terms the writer
         # read them by (query/restricting_words.py): words, no condition of their own.
         "restricting",
+        # What the question asks the answer to show, in its words, and the columns the
+        # writer named for it (query/asked_outputs.py): words, no condition.
+        "outputs",
     }
 )
 # The question's own record (who asked it, when, how its run went: the path and step
@@ -570,6 +573,7 @@ COMPUTED_NOTES = frozenset(
         "answer.retried_unlinked",
         "answer.retried_doubted",
         "answer.retried_constant_figure",
+        "answer.retried_unshown",
         "answer.constant_figure_kept",
         "answer.catalog_linked",
         "answer.catalog_trimmed",
@@ -599,6 +603,7 @@ SAID_NOTES = frozenset(
         "figure.document_definition_used",
         # A definition in hand the SQL left part of out, in its own words (told_parts).
         "told.number_unheld",
+        "told.value_unheld",
         "told.column_unread",
         "told.part_unheld",
         "told.declined",

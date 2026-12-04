@@ -10,6 +10,9 @@ never shown). What can be checked of it is checked by code, never by reading its
 - every number it writes (a structure of digits, in any language) is held by the SQL as a
   literal, or by a part the writer listed for it (its values as the SQL writes them: 5%
   of a fraction column is 0.05);
+- every value it writes between quote marks (a label to put on rows, a value to keep rows
+  by) is written by the SQL as it is told: a text literal of it, or an output or a column
+  of that name (BIRD-Interact s2g: a told label written shorter, its last words alone);
 - every column a document's definition names (its formula's or its structure's columns)
   is read by the SQL;
 - every part the writer says it applied (ToldPart, quoted from the definition) holds its
@@ -43,6 +46,19 @@ from core.query.spec import QuerySpec
 _NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?!\w)")
 # Where one part of a definition ends: a sentence's end followed by space, a line.
 _PIECE = re.compile(r"(?<=[.;!?。])\s+|\n+")
+# A value a definition writes between quote marks, on one line: straight quotes opening
+# and closing apart from a word (an apostrophe inside one, "customer's", opens none),
+# typographic (U+201C/D, U+2018/9) and CJK quote pairs.
+_QUOTED = re.compile(
+    r"(?<!\w)'([^'\n]+?)'(?!\w)"
+    r'|(?<!\w)"([^"\n]+?)"(?!\w)'
+    "|\u201c([^\u201d\n]+)\u201d|\u2018([^\u2019\n]+)\u2019"
+    r"|「([^」\n]+)」|『([^』\n]+)』"
+)
+# A string literal of a SQL that does not parse, read by its quote marks.
+_SQL_TEXT = re.compile(r"'((?:[^']|'')*)'")
+# A LIKE pattern's wildcard around the value it matches.
+_WILDCARDS = "%"
 # A person's own reply kept beside the reading of it (terms.with_words).
 _OPEN, _CLOSE = "«", "»"
 _SHOWN = 160
@@ -84,11 +100,12 @@ class Told:
 
 @dataclass(frozen=True)
 class Unheld:
-    """What a definition says that the SQL does not hold: a `number` it writes, a `column`
-    it names, a `part` said applied whose `missing` values, output or columns the SQL
-    lacks, or a part `declined` (said not applied, `why`)."""
+    """What a definition says that the SQL does not hold: a `number` it writes, a `value`
+    it writes between quote marks, a `column` it names, a `part` said applied whose
+    `missing` values, output or columns the SQL lacks, or a part `declined` (said not
+    applied, `why`)."""
 
-    kind: Literal["number", "column", "part", "declined"]
+    kind: Literal["number", "value", "column", "part", "declined"]
     term: str
     words: str
     missing: str = ""
@@ -97,6 +114,8 @@ class Unheld:
     def note(self) -> Note:
         if self.kind == "number":
             return note("told.number_unheld", term=self.term, number=self.missing, words=self.words)
+        if self.kind == "value":
+            return note("told.value_unheld", term=self.term, value=self.missing, words=self.words)
         if self.kind == "column":
             return note("told.column_unread", term=self.term, column=self.missing)
         if self.kind == "part":
@@ -107,6 +126,11 @@ class Unheld:
         """What the writer is told of it, one line of a list of what is missing (repair)."""
         if self.kind == "number":
             return f"'{self.term}'의 정의가 말한 {self.missing}: '{self.words}'"
+        if self.kind == "value":
+            return (
+                f"'{self.term}'의 정의가 따옴표로 말한 값 '{self.missing}' (SQL에 그대로 "
+                f"쓰지 않음): '{self.words}'"
+            )
         if self.kind == "column":
             return f"'{self.term}'의 정의가 가리키는 컬럼 {self.missing}"
         return f"'{self.term}'의 '{self.words}': 적용했다고 했지만 {self.missing}이(가) 없음"
@@ -197,7 +221,8 @@ def _read(sql: str) -> _Read:
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
     except sqlglot.errors.ParseError:
-        return _Read(frozenset(numbers(sql)), frozenset(), frozenset(), frozenset())
+        texts = frozenset(t.replace("''", "'") for t in _SQL_TEXT.findall(sql))
+        return _Read(frozenset(numbers(sql)), texts, frozenset(), frozenset())
     found: set[float] = set()
     texts: set[str] = set()
     for literal in tree.find_all(exp.Literal):
@@ -222,16 +247,36 @@ def _holds(read: _Read, value: str) -> bool:
     return bool(said) and all(n in read.numbers for n in said)
 
 
+def quoted(text: str) -> list[str]:
+    """The values `text` writes between quote marks (_QUOTED), in order, each once: those
+    with a letter (a number quoted is read as a number)."""
+    found = (next(g for g in m.groups() if g is not None).strip() for m in _QUOTED.finditer(text))
+    return list(dict.fromkeys(v for v in found if any(c.isalpha() for c in v)))
+
+
+def _writes(read: _Read, value: str) -> bool:
+    """Whether the SQL writes `value` as it is told (its case and spacing aside): a text
+    literal of it (a LIKE pattern of it too), an output named so, or a column (a JSON
+    field) of that name it reads."""
+    told = _flat(value)
+    return (
+        any(_flat(t.strip(_WILDCARDS)) == told for t in read.texts)
+        or told in read.outputs
+        or told in read.columns
+    )
+
+
 def _column_read(read: _Read, column: str) -> bool:
     """Whether the SQL reads `column` (database.table.column or its name): as a column, or
     as a JSON field read by its path (_read)."""
     return column.rsplit(".", 1)[-1].casefold() in read.columns
 
 
-def _piece(text: str, number: float) -> str:
-    """The part of `text` (a sentence, a line) its first `number` is written in."""
+def _piece(text: str, number: float | str) -> str:
+    """The part of `text` (a sentence, a line) its first `number` (or quoted value) is
+    written in."""
     for piece in _PIECE.split(text):
-        if number in numbers(piece):
+        if number in (numbers(piece) if isinstance(number, float) else quoted(piece)):
             piece = " ".join(piece.split())
             return piece if len(piece) <= _SHOWN else piece[: _SHOWN - 1] + "…"
     return ""
@@ -246,6 +291,8 @@ def unheld(definitions: Sequence[Told], parts: Sequence[ToldPart], sql: str) -> 
     read = _read(sql)
     found: list[Unheld] = []
     taken: set[int] = set()
+    # A definition's word quoted (its own, another's in hand) names it, no value.
+    words = {_flat(t.term) for t in definitions}
     for told in definitions:
         flat = _flat(told.words)
         own = [
@@ -255,15 +302,17 @@ def unheld(definitions: Sequence[Told], parts: Sequence[ToldPart], sql: str) -> 
         ]
         taken |= {i for i, _ in own}
         covered: set[float] = set()
+        said: set[str] = set()
         declined: set[str] = set()
         for _, part in own:
             covered.update(numbers(part.quote))
+            said.update(_flat(v) for v in quoted(part.quote))
             if not part.applied:
                 declined |= {c.rsplit(".", 1)[-1].casefold() for c in part.columns}
                 found.append(Unheld("declined", told.term, part.quote, why=part.why_not.strip()))
                 continue
-            values = part.values or [str(n) for n in numbers(part.quote)]
-            missing = [v for v in values if not _holds(read, v)]
+            values = part.values or [str(n) for n in numbers(part.quote)] + quoted(part.quote)
+            missing = [v for v in values if not _holds(read, v) and not _writes(read, v)]
             if part.output and part.output.casefold() not in read.outputs:
                 missing.append(part.output)
             missing += [c for c in part.columns if not _column_read(read, c)]
@@ -275,6 +324,12 @@ def unheld(definitions: Sequence[Told], parts: Sequence[ToldPart], sql: str) -> 
             if n not in covered and n not in named and n not in read.numbers:
                 shown = f"{n:g}"
                 found.append(Unheld("number", told.term, _piece(told.words, n), shown))
+        # A value it writes between quote marks (a label to put on rows, a value to keep
+        # rows by) is written by the SQL as it is told, never another of its own.
+        for value in quoted(told.words):
+            if _flat(value) in said or _flat(value) in words or _writes(read, value):
+                continue
+            found.append(Unheld("value", told.term, _piece(told.words, value), value))
         for column in dict.fromkeys(told.columns):
             name = column.casefold()
             if name not in declined and not _column_read(read, column):
@@ -314,7 +369,8 @@ def said(snapshot: KnowledgeSnapshot, sql: str, parts: Sequence[ToldPart] = ()) 
     return [u.note() for u in unheld(in_hand(snapshot), parts, sql)]
 
 
-_FREE_TEXT = {"reason", "said", "chat", "unsupported", "assumed_terms", "stated"}
+# Its words, and what it records the question asks to show (in the question's words).
+_FREE_TEXT = {"reason", "said", "chat", "unsupported", "assumed_terms", "stated", "outputs"}
 
 
 def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:

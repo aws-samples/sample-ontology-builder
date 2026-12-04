@@ -85,8 +85,10 @@ PLAIN = snapshot(
 # Repinned 2026-12-05 for intent: a refusal for want of data names each missing value in
 # `lacks` (table.column, a JSON field as table.column.path); the code looks each up
 # (query/catalog_lacks.py), and a refusal naming nothing or something held goes on.
+# Repinned 2026-12-05 for intent: `outputs`, what the question asks to be shown, its
+# result held to it (query/asked_outputs.py); one no field shows is passed on.
 BEFORE = {
-    intent: "5e451cebd378e2ddf4403362326c4ac875e7013e9ea7c49628fa3c695abb5ebf",
+    intent: "1a4b7da2db20d7303336dc53d56dd499dc9220bd4080e037e7b661f1236207ca",
     sparql: "425133b2894c9dde9fa1cabe9e91131d5f0e50dd988c03c1fc46cc16d48fdc5f",
     direct: "551988a6c649647338d198034f31900dd3d448734455f16823cd7a25c055e114",
 }

@@ -223,6 +223,15 @@ never force a question into fields that do not mean it.
   or derived figure is ranked as itself, never as a stored column of a similar name);
   `sort` is the figure and direction the question asks every row shown in, with or
   without `top`. Leave both out when the question asks no order.
+- `outputs`: each thing the question asks the result to show (and what a `terms`
+  meaning of its words asks too), in their words and order, each shown by the dimension
+  or measure whose `label` is in `column`. Record one these fields cannot show (a rank
+  of each row, a value written the same on every row, a label the question or a reply
+  tells to put on rows) all the same, its `column` empty: the host passes the question
+  on to a path that writes its own query. `form` `list` or `object`: values asked
+  together as one array or one object in a cell (no field here shows either); else
+  `value`. `identifier`: the person asked for an id or code itself, not for the thing
+  it names.
 - The first n within each group is `top_per_group` on the group's dimension; rows after
   the first n are `offset`.
 - A number broken into ranges is a dimension on that column with `bins`, the edges
