@@ -1300,10 +1300,14 @@ def _spec_path(
                 if not attempt:
                     state = replace(state, failed=(spec, scope), why="compile")
                     continue
-                # The same resolved question is not a new request for user input.
-                return result.model_copy(update={"status": "not_answerable"}), _fell(
-                    "scope.already_resolved", scope
+                # The same resolved question is not a new request for user input: refused,
+                # said so to the reader (the scope's words are the model's, not theirs).
+                said = shown_reason(spec.reason, spec, state.snapshot) or asked_sentence(
+                    "refused_not_answerable", options=""
                 )
+                return result.model_copy(
+                    update={"status": "not_answerable", "message": said}
+                ), _fell("scope.already_resolved", scope)
         # A value the question names, found in the table that holds it (value_probe).
         # Not in a question its spec splits: each part, asked on its own, probes for
         # itself; what the whole would measure is dropped with the split.
@@ -1742,7 +1746,11 @@ def _what_it_asks(
         )
         return spec, (asked, None)
     if not spec.answerable:
-        kind = "shape" if spec.unsupported else "not_answerable"
+        # A calculation these fields cannot say, the data holding every input (its shape
+        # named, or its writer saying so in refused_for), goes on to a later path, however
+        # wide the catalog it was written over; what the catalog lacks is final.
+        inexpressible = bool(spec.unsupported) or spec.refused_for == "shape"
+        kind = "shape" if inexpressible else "not_answerable"
         # Said to the person in their words; a reason all of the spec's own words is
         # never an empty refusal: the refusal's kind is said then.
         said = shown_reason(spec.reason, spec, snapshot) or asked_sentence(
@@ -2957,7 +2965,10 @@ def _held(
         held = fell.model_copy(update={"kind": "plan_refused"})
         if first.status == "answered":
             return first, held
-        return first.model_copy(update={"status": "not_answerable"}), held
+        # Refused with its own words, or said refused when it had none (a run that came
+        # back empty or doubted says nothing of its own).
+        said = _refusal_said("not_answerable", first.message)
+        return first.model_copy(update={"status": "not_answerable", "message": said}), held
     from core.query.defined_concepts import named
 
     terms = named(snapshot, first.spec, question)
@@ -4190,24 +4201,44 @@ def _asked_undefined(
     """The piece a later path could not answer for want of, asked back: the first said
     that this conversation was not already taught (a term of source conversation:,
     question_terms), so a piece once answered is not asked again; None when there is none.
-    A word the knowledge names in words that define nothing is asked too. A value the
-    data could give in ways the person picks is asked with those ways as its options, as
-    the path's model wrote them (an option picked is the term's meaning, terms.
-    term_from_option)."""
+    A word the knowledge names in words that define nothing is asked too. A word's
+    meaning (Undefined kind meaning: a formula, a threshold) is the asker's to tell, asked
+    with no options, whatever the writer offered. A value the data gives in ways the
+    person picks (kind derivable) is asked with those ways (_derived_ways), an option
+    picked being the term's meaning (terms.term_from_option)."""
     named = {
         t.term.strip().casefold() for t in snapshot.terms if t.source.startswith("conversation:")
     }
     for word in undefined:
         term, question = word.term.strip(), word.question.strip()
         if term and question and term.casefold() not in named:
-            ways = list(dict.fromkeys(o.strip() for o in word.options if o.strip()))
-            return Clarification(
-                kind="term",
-                term=term,
-                question=question,
-                options=[Option(label=w, meaning=w) for w in ways],
-            )
+            ways = _derived_ways(snapshot, word) if word.kind == "derivable" else []
+            return Clarification(kind="term", term=term, question=question, options=ways)
     return None
+
+
+def _derived_ways(snapshot: KnowledgeSnapshot, word: Undefined) -> list[Option]:
+    """The ways a derivable piece is asked with: each one whose columns are all the
+    catalog's (a way reading a column the catalog lacks, or none, is the writer's own,
+    dropped), its columns said as the catalog names them; none when fewer than two are
+    left, one way being no choice to ask."""
+    tables = {t.id: t for t in snapshot.tables} | {
+        f"{t.database}.{t.name}": t for t in snapshot.tables
+    }
+    ways: list[Option] = []
+    for derived in word.options:
+        label = derived.way.strip()
+        refs: list[TermRef] = []
+        for ref in derived.refers:
+            table = tables.get(ref.table or "")
+            if table is None or ref.column not in {c.name for c in table.columns}:
+                refs = []
+                break
+            refs.append(TermRef(table=table.id, column=ref.column))
+        if label and refs and label not in {w.label for w in ways}:
+            columns = ", ".join(dict.fromkeys(f"{r.table}.{r.column}" for r in refs))
+            ways.append(Option(label=label, description=columns, meaning=label, refers=refs))
+    return ways if len(ways) >= 2 else []
 
 
 # A later path's SQL holding the period's days to another column than the one stated.
@@ -4615,7 +4646,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         message = to_person(given.refusal.code, given.refusal.params, reader) or message
     update: dict[str, Any] = {
         "notes": notes,
-        "message": checked(message),
+        "message": _refusal_said(given.status, checked(message), reader),
         # Every model-written text shown is held to the measured days alike: the reason
         # shown beside the answer, its question back.
         "reason_shown": checked(given.reason_shown),
@@ -4705,6 +4736,17 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             return _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
         update["notes"] = notes
     return _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
+
+
+def _refusal_said(status: str, message: str, language: str | None = None) -> str:
+    """A refusal's words, never none: a path that refused or failed without saying why (a
+    question back already settled asked again, a plan-only hold of an answer that said
+    nothing, a claim the measured days took out whole) is said refused in the reader's
+    language. Any other answer's words as they are."""
+    if status not in ("not_answerable", "failed") or message.strip():
+        return message
+    kind = "path_failed" if status == "failed" else "refused_not_answerable"
+    return asked_sentence(kind, options="", language=language)
 
 
 def _read_as(snapshot: KnowledgeSnapshot, found: Answer) -> Answer:
