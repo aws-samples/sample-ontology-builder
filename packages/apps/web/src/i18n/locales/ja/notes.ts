@@ -341,6 +341,19 @@ export default {
       "'{{term}}' の定義のうち '{{words}}' を適用したとしましたが、SQL に {{missing}} がありません。",
     declined: "'{{term}}' の定義のうち '{{words}}' は適用しませんでした: {{why}}",
   },
+  sent_back: {
+    untold_value:
+      "最初のクエリが、質問にもご回答にも定義にもない値({{column}} = '{{value}}')で行を絞り込んだため、書き直させました。",
+    restricting_dropped:
+      "最初のクエリが質問の '{{word}}' で行を絞り込まなかったため、書き直させました。",
+    restricting_guessed:
+      "最初のクエリが '{{word}}' の基準値({{condition}})を与えられたものなしに決めたため、書き直させました。",
+    unkept: '前の回答を直した最初のクエリが前の回答の {{part}} を落としたため、書き直させました。',
+    unplaced:
+      '前の回答を直した最初のクエリが、{{table}} の行を順位付けまたは切り詰めた後でしか条件 {{condition}} をかけなかったため、書き直させました。',
+    condition_dropped:
+      "最初の解釈が質問の '{{words}}' を条件として持たなかったため、解釈し直させました。",
+  },
   figure: {
     document_definition_used:
       "'{{word}}' は文書 '{{document}}' の定義(資料基準、未承認)で数えました: {{definition}}",

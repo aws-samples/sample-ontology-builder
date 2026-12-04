@@ -34,6 +34,7 @@ from sqlglot import exp
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.knowledge.rdf import column_property
 from core.knowledge.sql import is_time
+from core.query.notes import Note, note
 from core.query.restricting_words import ASK_UNDEFINED
 
 if TYPE_CHECKING:
@@ -417,6 +418,16 @@ def spec_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Kept]:
                 () if text else tuple(values),
             )
         )
+    return found
+
+
+def sent_notes(conditions: list[str]) -> list[Note]:
+    """The answer's note of each condition sent back (untold_in's `table.column = 'value'`):
+    the column and the value."""
+    found = []
+    for written in conditions:
+        column, _, value = written.partition(" = '")
+        found.append(note("sent_back.untold_value", column=column, value=value.removesuffix("'")))
     return found
 
 

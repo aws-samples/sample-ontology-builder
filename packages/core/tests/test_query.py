@@ -2554,8 +2554,16 @@ def test_a_doubted_answer_is_read_again_by_the_spec_first_and_an_unsure_reader_l
 
 def test_a_question_the_knowledge_does_not_hold_goes_to_no_later_path():
     called = []
+    # Refused for a column it names that the catalog lacks (catalog_lacks): final. One
+    # naming nothing goes on (test_refusal_routing).
+    refused = {
+        "answerable": False,
+        "reason": "환불 사유를 담은 컬럼이 없습니다.",
+        "refused_for": "data",
+        "lacks": ["dw.sales.refund_reason"],
+    }
     result = ask(
-        FakeModel({"answerable": False, "reason": "환불 사유를 담은 컬럼이 없습니다."}),
+        FakeModel(refused),
         lambda *_: result_rows(),
         [Path("direct", lambda *_: called.append(1) or PathAnswer(status="answered"))],
     )

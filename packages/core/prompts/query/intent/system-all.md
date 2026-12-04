@@ -374,6 +374,10 @@ asked back costs the person a turn; a wrong reading costs them a wrong number.
 
 - If the question cannot be answered from this catalog for another reason, set
   answerable=false and explain, in the question's language, what is missing.
+- When what is missing is data (refused_for=data), write each missing value in `lacks` as
+  the catalog would name it (table.column, a field inside a JSON text column as
+  table.column.field path). The code looks each name up: a refusal that names nothing, or
+  names something the catalog holds, goes to another path.
 - When the data is there but these fields cannot say the calculation, name its shape in
   `unsupported` in a few general words, without the data's own words: another path
   answers it, and the shapes named most are the ones the spec learns next.
