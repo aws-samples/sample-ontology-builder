@@ -161,7 +161,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # `lacks`, looked up by the code (query/catalog_lacks.py). Repinned 2026-12-05:
         # `outputs`, what the question asks to be shown, its result held to it
         # (query/asked_outputs.py), one no field shows recorded and passed on.
-        == "b17c67ed7f754d2f32ac7e43b8332b7b2f9bdfd4d42c56d25d0fd0f01e63d35e"
+        # Repinned 2026-12-05: the first or last of an order asked with no n, none given
+        # earlier, is asked back (how many), never shown whole.
+        == "74521f9699f37cc80b94cdaa9c42194aa42585e5c76ba9031cc0afa3d1d8b92b"
     )
 
 

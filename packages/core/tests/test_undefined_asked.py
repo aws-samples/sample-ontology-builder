@@ -13,9 +13,10 @@ from test_query import FakeModel
 
 from core.analysis.athena import QueryResult
 from core.knowledge.model import TermKnowledge
+from core.query import direct, intent
 from core.query.answer import answer
 from core.query.direct import WrittenSql
-from core.query.path import Path, PathAnswer, Undefined
+from core.query.path import UNDEFINED_FIELD, Path, PathAnswer, Undefined
 from core.query.sparql import SparqlAnswer
 
 GOOD = Undefined(term="good conditions", question="What counts as good conditions?")
@@ -137,3 +138,55 @@ def test_a_refusal_the_product_coded_is_never_said_in_place_of_the_writers_words
     assert _through(said, proved).message == reason
     alone = _through(proved, PathAnswer(status="failed", message="Model SQL failed"))
     assert "ontop.proved_empty" not in alone.message
+
+
+# A ranked subset asked with no size ("show the top signals", no n): the writer neither
+# picks a number nor shows every row; it says the size is undefined and the person is
+# asked how many, with no options (BIRD-Interact full1: 21 turns given every row, none
+# asked). A size the conversation gave is the LIMIT, and every row asked is no ask.
+HOW_MANY = Undefined(term="the top signals", question="How many of the top signals?")
+
+
+def test_a_ranked_subset_asked_with_no_size_is_asked_how_many():
+    found = _through(
+        PathAnswer(status="not_answerable", undefined=[HOW_MANY]),
+        PathAnswer(status="not_answerable", undefined=[HOW_MANY]),
+    )
+    assert found.status == "needs_clarification", found.message
+    assert found.clarification is not None
+    assert found.clarification.term == "the top signals"
+    assert found.clarification.options == []
+    assert found.message == HOW_MANY.question
+
+
+def test_a_size_this_conversation_gave_is_not_asked_again():
+    shot = _asked(CCS, SNQI)
+    told = TermKnowledge(
+        term="the top signals",
+        meaning="10",
+        source="conversation:c1",
+        added_by="u",
+        added_at="2026-12-05T00:00:00Z",
+    )
+    shot = shot.model_copy(update={"terms": [*shot.terms, told]})
+    shot._document_definitions = _asked(CCS, SNQI)._document_definitions
+    found = _through(
+        PathAnswer(status="not_answerable", undefined=[HOW_MANY]),
+        PathAnswer(status="not_answerable"),
+        shot=shot,
+    )
+    assert found.status != "needs_clarification"
+
+
+def test_the_writers_are_told_an_unsized_selection_is_asked_its_size():
+    rule = " ".join(direct.system().split())
+    assert "A ranked subset (the first or last rows by an order) asked with no size" in rule
+    assert "A size given earlier is the LIMIT" in rule
+    assert "every row ranked or sorted, has no LIMIT and asks nothing" in rule
+    assert "explicitly asks for that selection" not in rule
+    assert "The first or last of an order asked with no n" in " ".join(intent.system().split())
+    # The field each SQL writer fills names the size as a piece it asks, never one it picks.
+    assert "크기 없이 물은 상위·하위 선택의 행 수" in UNDEFINED_FIELD
+    for model in (WrittenSql, SparqlAnswer):
+        field = model.model_json_schema()["properties"]["undefined"]["description"]
+        assert "크기 없이 물은 상위·하위 선택의 행 수" in field

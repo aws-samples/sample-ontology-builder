@@ -80,6 +80,11 @@ Rules:
   undefined (below). The host holds each one to the SQL's conditions.
 - If the question explicitly requests an order, top/bottom N, or an offset, write that
   ORDER BY and its requested LIMIT/OFFSET.
+- A ranked subset (the first or last rows by an order) asked with no size, when no
+  earlier turn, `terms` or reply of the person gave one, has its size undefined: never
+  choose a number for it, nor show every row instead; it is a word undefined (below),
+  the question asking how many. A size given earlier is the LIMIT. A question asking
+  for every row, or every row ranked or sorted, has no LIMIT and asks nothing.
 - Otherwise, for a simple GROUP BY that outputs every group key, omit ORDER BY: the
   host orders the first aggregate output descending, then all group keys ascending.
 - `time_axis` requests the host's default time window, only for a simple final
@@ -98,7 +103,8 @@ Rules:
 - For row lists or more complex queries, write a deterministic ORDER BY matching the
   question, including meaningful tie-break keys.
 - Do not add LIMIT merely for display: the host applies the display cap. Write
-  LIMIT/OFFSET only when the question explicitly asks for that selection.
+  LIMIT/OFFSET only for a selection the question asks for, at the size it or the
+  conversation gave.
 - A column with `who` holds a placeholder on some rows, where another column says who the
   row is: counting, grouping or joining its people reads CASE WHEN col = 'placeholder'
   THEN 'other|' || other ELSE col END, never the column alone (its placeholder would be
