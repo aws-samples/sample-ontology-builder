@@ -993,7 +993,7 @@ def _compare(event: dict[str, Any]) -> dict[str, Any]:
             column_types=got.column_types,
             column_schema=got.column_schema,
             rows=got.rows[:ROWS_SHOWN],
-            message=got.message or " ".join(got.notes),
+            message=got.message or " ".join(n if isinstance(n, str) else n.text for n in got.notes),
             same_as_answer=same,
             truncated=truncated,
         )

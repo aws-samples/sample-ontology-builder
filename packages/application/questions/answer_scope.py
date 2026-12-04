@@ -274,6 +274,8 @@ SAID_SPEC = frozenset(
         "unsupported",
         # Why the spec refused, its writer's judgment beside its reason.
         "refused_for",
+        # What a refusal names missing, as its writer names it.
+        "lacks",
         "used_terms",
         # The defined concepts counted outside of (their conditions are in `filters`).
         "excluded_terms",
@@ -600,6 +602,13 @@ SAID_NOTES = frozenset(
         "told.column_unread",
         "told.part_unheld",
         "told.declined",
+        # What a path's first writing did and was sent back for, in its own values.
+        "sent_back.untold_value",
+        "sent_back.restricting_dropped",
+        "sent_back.restricting_guessed",
+        "sent_back.unkept",
+        "sent_back.unplaced",
+        "sent_back.condition_dropped",
         "figure.other_definition",
         "figure.project_definition",
         "table.alike",

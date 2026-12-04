@@ -22,9 +22,11 @@ from core.query.previous_answer import (
     following,
     payload,
     preferred,
+    sent_notes,
     unkept,
     unplaced,
 )
+from core.query.previous_answer import late_conditions as unplaced_parts
 from core.query.spec import ROWS_SHOWN, QuerySpec
 from core.sqltree import Names, column, cut_first, select
 
@@ -326,6 +328,35 @@ def test_a_follow_up_editing_sql_goes_to_the_path_that_wrote_it():
     assert FOLLOWS_ELSEWHERE in [f.kind for f in found.fallthrough]
 
 
+def test_a_step_aside_no_later_path_took_is_said_in_the_reader_s_language():
+    # The step-aside's reason is the cascade's, never the reader's words (BIRD-Interact
+    # s2d: its Korean reason ended an English follow-up the later path failed).
+    from core.query.asked_words import asked as asked_sentence
+    from core.query.previous_answer import FOLLOWS_ELSEWHERE_REASON
+
+    model = Model({"answerable": False, "edits_previous": True})
+
+    def run(question, known, periods):
+        return PathAnswer(status="failed", message="실행 실패: boom")
+
+    with following(BEFORE):
+        found = answer(
+            "Also show the amount",
+            snapshot(),
+            client=model,
+            model_id="test",
+            today=TODAY,
+            check=False,
+            run_sql=lambda *_: QueryResult([], [], 0),
+            later=[Path("direct", run)],
+        )
+    assert found.status == "failed"
+    assert found.message == asked_sentence("path_failed", options="", language="en")
+    stepped = found.fallthrough[0]
+    assert stepped.code == FOLLOWS_ELSEWHERE or stepped.kind == FOLLOWS_ELSEWHERE
+    assert stepped.reason == FOLLOWS_ELSEWHERE_REASON.format(engine="direct")
+
+
 def test_a_new_question_in_the_conversation_is_the_spec_writer_s_own():
     spec = {
         "answerable": True,
@@ -363,6 +394,27 @@ def test_the_sql_writer_s_edit_dropping_a_condition_is_sent_back_once(monkeypatc
         )
     assert found.status == "answered"
     assert told[0] is None and "o.amount > 100" in told[1][1]
+    # What it was sent back for, said on the answer: coded, with the part it dropped.
+    sent = [n for n in found.notes if not isinstance(n, str)]
+    assert [(n.code, n.params) for n in sent] == [("sent_back.unkept", {"part": "o.amount > 100"})]
+
+
+def test_what_an_edit_was_sent_back_for_is_noted_by_its_parts():
+    late = unplaced_parts(
+        RANKED,
+        "WITH top AS (SELECT o.region, SUM(o.score) AS total FROM db.orders o "
+        "GROUP BY o.region ORDER BY total DESC LIMIT 3) "
+        'SELECT t.region AS "Region", SUM(o.score) AS "Total" FROM top t '
+        "JOIN db.orders o ON o.region = t.region WHERE o.amount > 100 GROUP BY t.region",
+        LAYOUT,
+    )
+    notes = sent_notes(["column 'Score'", "condition o.region = 'North'", "LIMIT 10"], late)
+    assert [(n.code, n.params) for n in notes] == [
+        ("sent_back.unkept", {"part": "Score"}),
+        ("sent_back.unkept", {"part": "o.region = 'North'"}),
+        ("sent_back.unkept", {"part": "LIMIT 10"}),
+        ("sent_back.unplaced", {"condition": "o.amount > 100", "table": "db.orders"}),
+    ]
 
 
 @pytest.mark.parametrize(

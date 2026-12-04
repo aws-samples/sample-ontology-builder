@@ -75,19 +75,22 @@ from core.query.notes import Note, note, plain, texts
 from core.query.path import UNDEFINED_FIELD, PathAnswer, StatedPeriod, Undefined, types_for
 from core.query.previous_answer import (
     Change,
+    Late,
     SqlEdit,
+    late_conditions,
     previous_answer,
     unkept,
     unkept_message,
-    unplaced,
     unplaced_message,
     with_edit_fields,
 )
 from core.query.previous_answer import payload as previous_payload
+from core.query.previous_answer import sent_notes as previous_notes
 from core.query.prompt_knowledge import description_shown
 from core.query.read import answer_read
 from core.query.restricting_words import RESTRICTING_FIELD, RESTRICTING_SAID, Restricting
 from core.query.restricting_words import sent_back as restricting_back
+from core.query.restricting_words import sent_notes as restricting_notes
 from core.query.restricting_words import unkept as restricting_unkept
 from core.query.result_window import (
     ORDER_UNPROVED,
@@ -112,6 +115,7 @@ from core.query.tooluse import decoded
 from core.query.trim import TRIM_ORDER, Fitted, fit
 from core.query.untold_values import UNTOLD_SAID, Given, given, sql_conditions, untold_in
 from core.query.untold_values import repair as untold_repair
+from core.query.untold_values import sent_notes as untold_notes
 from core.sources.catalog import labels_shown
 from core.sqltree import Names, render
 from core.untrusted import BLOCK
@@ -755,6 +759,9 @@ def _answer_once(
     failed = back
     may_send = back is None
     told_sent = False
+    # What its first writing was sent back for (untold, restricting, the previous answer):
+    # said on the answer it gives, coded.
+    sent: list[Note] = []
     # What a value its conditions keep rows by may be said by (untold_values), and the
     # question's restricting words held to them (restricting_words): read once.
     was_given = _given(snapshot, question, told, periods, examples, history)
@@ -824,12 +831,12 @@ def _answer_once(
             names = _output_names(sql)
             absent = unshown(written.outputs, names) if names is not None else []
             lost: list[str] = []
-            late: list[str] = []
+            late: list[Late] = []
             if previous is not None and written.edits_previous:
                 lost = unkept(previous, _with_rules(snapshot, sql), written.changed, catalog)
                 # Its numbers as they run (exact_numbers), as the previous answer's ran: a
                 # compared rounding it kept is a condition that answer holds already.
-                late = unplaced(previous, exact_numbers(sql, snapshot), layout)
+                late = late_conditions(previous, exact_numbers(sql, snapshot), layout)
             conditions = sql_conditions(snapshot, sql)
             untold = untold_in(was_given, conditions)
             unread = restricting_unkept(snapshot, was_given, written.restricting, conditions)
@@ -846,9 +853,14 @@ def _answer_once(
                     *([repair(missing)] if missing else []),
                     *([sent_back(absent)] if absent else []),
                     *([unkept_message(lost)] if lost else []),
-                    *([unplaced_message(late)] if late else []),
+                    *([unplaced_message([x.said() for x in late])] if late else []),
                     *([untold_repair(untold)] if untold else []),
                     *([restricting_back(unread)] if unread else []),
+                ]
+                sent = [
+                    *previous_notes(lost, late),
+                    *untold_notes(untold),
+                    *restricting_notes(unread),
                 ]
                 told_sent = True
                 failed, failed_axis = (sql, "\n\n".join(said_back)), written.time_axis
@@ -986,6 +998,7 @@ def _answer_once(
                     *texts(values),
                     *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                     *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
+                    *sent,
                 ],
                 outputs=written.outputs,
                 unshown=unshown_said(missed),

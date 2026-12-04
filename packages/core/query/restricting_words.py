@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, Field
 
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.query.notes import Note, note
 
 if TYPE_CHECKING:
     from core.query.untold_values import Given, Kept
@@ -144,6 +145,18 @@ def unkept(
         if guessed:
             found.append(Unkept(record, "guessed", guessed))
     return found
+
+
+def sent_notes(missed: Sequence[Unkept]) -> list[Note]:
+    """The answer's note of each word sent back: the word, and the cut-off guessed for it."""
+    return [
+        note("sent_back.restricting_dropped", word=u.record.words)
+        if u.why == "unread"
+        else note(
+            "sent_back.restricting_guessed", word=u.record.words, condition=", ".join(u.guessed)
+        )
+        for u in missed
+    ]
 
 
 # How what is sent back begins (a writer's loop tells its own send-back by it).

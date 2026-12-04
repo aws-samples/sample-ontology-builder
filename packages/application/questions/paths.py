@@ -541,6 +541,8 @@ def sparql_path(
                 *texts(values),
                 *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                 *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
+                # What its first SPARQL was sent back for, coded (untold, restricting).
+                *written._sent_back,
             ],
             outputs=written.outputs,
             unshown=unshown_said(missed),
