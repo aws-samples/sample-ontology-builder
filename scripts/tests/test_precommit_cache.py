@@ -154,3 +154,10 @@ def test_the_passed_runs_are_ones_every_worktree_shares_and_git_never_holds():
         check=True,
     ).stdout.strip()
     assert precommit.passed_runs(ROOT) == Path(common) / "knoria" / "test-cache"
+
+
+def test_told_to_skip_the_tests_it_runs_none_and_says_so():
+    assert precommit.tests_skipped(TESTS, {}) is None
+    assert precommit.tests_skipped(TESTS, {precommit.SKIP_TESTS: "0"}) is None
+    said = precommit.tests_skipped(TESTS, {precommit.SKIP_TESTS: "1"})
+    assert said and "1 test module(s) not run here" in said
