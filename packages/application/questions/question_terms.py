@@ -9,6 +9,7 @@ from application.knowledge.change_store import ChangeRepository, new_change_set
 from application.questions.question_store import KnowledgeAdded, Question, QuestionRepository
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
+from core.query.computed_terms import answered_word, formula_asked
 from core.query.terms import term_from_option, term_from_text
 
 # How many answers to one question's clarifications are followed back.
@@ -193,6 +194,21 @@ class TermLearning:
     def learn(self, snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeAdded:
         """`term` as a pending change: its teacher uses it now, everyone once it is applied."""
         return proposed(self.changes, snapshot.project_id, snapshot.version, term)
+
+
+def answered_words(
+    terms: list[TermKnowledge], chain: list[tuple[Question, Question]]
+) -> list[dict[str, str]]:
+    """The words the person taught, as the question is answered with them (`answered`):
+    each with what they were asked of it in this chain of replies, how it is computed or
+    what it means (computed_terms)."""
+    asked_back = [
+        asked.answer.clarification
+        for _, asked in chain
+        if asked.answer is not None and asked.answer.clarification is not None
+    ]
+    formula_terms = formula_asked(asked_back)
+    return [answered_word(term, formula_terms) for term in terms]
 
 
 def _add_term(terms: dict[str, TermKnowledge], term: TermKnowledge) -> None:

@@ -579,6 +579,21 @@ class Clarification(BaseModel):
     options: list[Option] = Field(
         default=[], description="카탈로그에 근거한 후보 2~4개. 근거가 없으면 비운다"
     )
+    # What a word of kind "term" reads as, which decides the form it is asked in
+    # (computed_terms.as_asked): a figure computed from other values is asked how it is
+    # computed, never which column it is (2026-12-04, BIRD-Interact lite: a score asked
+    # "which column" was answered "none, it is calculated", then refused for want of a
+    # formula the person was never asked for).
+    reads_as: Literal["stored", "computed", "condition"] = Field(
+        default="stored",
+        description=(
+            "kind term일 때 그 말이 무엇으로 읽히는지. stored: 카탈로그에 다른 이름으로 "
+            "저장돼 있을 법한 값 하나(컬럼·코드·라벨), options는 그 컬럼·값 후보. computed: "
+            "다른 값들로 계산하는 수치(점수·지수·비율·율·심각도)인데 지표·용어·문서 어디에도 "
+            "계산법이 없음, 계산식을 묻고 options는 비운다. condition: 어떤 행·대상을 세는지 "
+            "가르는 기준(묶음·상태·기준값·등급·표준), options는 조건 후보"
+        ),
+    )
     unit: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda v: v is None)
 
 

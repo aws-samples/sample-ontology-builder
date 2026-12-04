@@ -266,10 +266,18 @@ Ask back only what the answer depends on and the catalog cannot settle. A questi
 asked back costs the person a turn; a wrong reading costs them a wrong number.
 
 - A word you cannot tie to the catalog or the terms (a nickname, a grouping of values,
-  a business definition) is asked back, not refused: set answerable=false and `clarify`
-  with kind "term", the word, a short question in the language the question is asked in, and 2-4 options grounded in the
-  catalog (tables, columns, values, code lists that could be meant). With no candidate
-  at all, leave options empty; the user will say it in words.
+  a business definition, a figure of the business's own) is asked back, not refused: set
+  answerable=false and `clarify` with kind "term", the word, a short question in the
+  language the question is asked in, and `reads_as`, what the word reads as:
+  - "stored": one value a row could hold under another name (a field, a code, a label):
+    its options are 2-4 of the catalog's columns or values it could be.
+  - "computed": a figure computed from other values (a score, an index, a rate, a
+    ratio, a severity) that no metric, term or document says how to compute: the person
+    is asked how it is computed (from which values, combined how), never which column it
+    is; leave options empty.
+  - "condition": which rows or things count (a grouping, a status, a cut-off, a grade, a
+    standard): its options are 2-4 conditions on the catalog's columns and values.
+  With no candidate at all, leave options empty; the user will say it in words.
 - A word the catalog does hold, whose value the question leaves open and where the
   answer depends on it with nothing to favor one, is asked with kind "choice": the
   options are the values themselves, from the catalog's values and code lists. It is
@@ -280,9 +288,16 @@ asked back costs the person a turn; a wrong reading costs them a wrong number.
   구분 없음" for an option counting every row of a question that also names [word].
   Never offer one as if it answered the whole question.
 - `answered` in the request is what the user already said about this question's words
-  when you asked back. Take it as given, all of it together, and never ask about those
-  words again. With two or more answered, ask nothing more: answer with your best
-  reading and say it in `reason`.
+  when you asked back, each with what they were asked of it (`asked`: "formula" when
+  they were asked how it is computed, "meaning" otherwise). Take it as given, all of it
+  together, and never ask about those words again, with one exception: a word they say
+  is computed, whose answer does not say how (from which values, combined how), and whose
+  `asked` is "meaning", is asked once more, `reads_as` "computed": never refused for want
+  of a formula no one asked them for. Its `asked` "formula" and still no way to compute
+  it, they cannot say it: answerable=false, and `reason` says the formula is not known,
+  never one you made up. With two or more answered, ask nothing more, not even that:
+  answer with your best reading and say it in `reason`, or, for a figure no one has
+  said how to compute, refuse so.
 
 # 10. One question or several
 
