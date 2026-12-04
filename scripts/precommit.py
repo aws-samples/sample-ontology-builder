@@ -11,6 +11,9 @@ working tree git sees, uv.lock with it, the interpreter, the KNORIA_* settings),
 own folder like prompt-ab's reports: the same modules over the same content are not run
 again (a retried or amended commit, a merge whose tree a branch commit already had). A
 failed run is never remembered; KNORIA_HOOK_NO_CACHE=1 runs them whatever is remembered.
+KNORIA_HOOK_SKIP_TESTS=1 runs none of them, said each time (2026-12-04 user: while a run
+of fixes is made, the full suites run on a remote worker instead and once more over the
+whole range before a push); every other check here still runs.
 A staged line naming an identifier of the local list (a customer's names: identifier_list,
 kept in git's own folder, so no commit holds it and every worktree shares it) fails it,
 said by where alone; with no list, nothing is checked. So does a commit message naming
@@ -78,6 +81,17 @@ def passed_runs(root: Path = ROOT) -> Path:
 
 
 NO_CACHE = "KNORIA_HOOK_NO_CACHE"
+SKIP_TESTS = "KNORIA_HOOK_SKIP_TESTS"
+
+
+def tests_skipped(tests: list[str], env: Mapping[str, str] = os.environ) -> str | None:
+    """What the hook says when it is told to run none of the staged change's tests."""
+    if env.get(SKIP_TESTS, "") in ("", "0"):
+        return None
+    return (
+        f"precommit: {SKIP_TESTS} set: {len(tests)} test module(s) not run here; "
+        "the full suites are owed on a remote worker before a push"
+    )
 
 
 def content_key(
@@ -604,6 +618,9 @@ def main(argv: list[str]) -> int:
             return 1
     tests = tests_for(paths)
     if not tests:
+        return 0
+    if said := tests_skipped(tests):
+        print(said)
         return 0
     return run_tests(tests)
 
