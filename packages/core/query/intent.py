@@ -635,7 +635,12 @@ def to_spec(
             (fitted or fitted_catalog(snapshot, membership=membership)).blocks()
         ),
     ]
+    from core.query.previous_answer import edits_elsewhere, with_edit_fields
+    from core.query.previous_answer import payload as previous_payload
+
     payload = question_payload(question, snapshot, today, answered, chosen)
+    # The answer shown before it, when there is one: what an edit of it starts from.
+    payload |= previous_payload("spec")
     messages = []
     for turn in history or []:
         messages.append({"role": "user", "content": [{"text": turn["question"]}]})
@@ -656,7 +661,7 @@ def to_spec(
         system=names.minted(system),
         messages=names.minted(messages),
         toolConfig={
-            "tools": [tool_spec(snapshot, membership=membership)],
+            "tools": [with_edit_fields(tool_spec(snapshot, membership=membership))],
             "toolChoice": {"tool": {"name": "record_query"}},
         },
         # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
@@ -670,6 +675,17 @@ def to_spec(
         raise IntentError("모델이 질문을 해석하지 못했습니다.")
     tool = {**tool, "input": names.unmint(tool["input"])}
     answer = _unwrapped(tool["input"])
+    # Whether it edits the previous answer: a record of the follow-up, never the spec's.
+    edits = answer.pop("edits_previous", None) if isinstance(answer, dict) else None
+    if isinstance(tool["input"], dict):
+        edits = tool["input"].pop("edits_previous", edits)
+    if (elsewhere := edits_elsewhere(edits)) is not None:
+        from core.query.previous_answer import FOLLOWS_ELSEWHERE, FOLLOWS_ELSEWHERE_REASON
+
+        # SQL another path wrote is no spec to edit: that path edits it (no retry: no raw).
+        raise IntentError(
+            FOLLOWS_ELSEWHERE_REASON.format(engine=elsewhere.engine), code=FOLLOWS_ELSEWHERE
+        )
     from core.query.membership_intent import INVALID, declared, raw_marker
 
     membership_declared = membership and (declared(answer) or declared(tool["input"]))
