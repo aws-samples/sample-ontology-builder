@@ -22,6 +22,10 @@ def selected_spec(
     asking = previous.answer.clarification
     if asking is None or not any(option.join_path for option in asking.options):
         return None
+    if reply.option is None and reply.text:
+        # Answered in words, not by a pick (none of the routes, perhaps): the question is
+        # read again with them, as a word asked back is (question_terms._term).
+        return None
     if (
         previous.project_id != question.project_id
         or previous.conversation_id != question.conversation_id

@@ -23,6 +23,21 @@ def test_a_conjunctive_filter_bounds_the_table():
     assert not asked.grains
 
 
+def test_an_optional_value_of_a_row_the_pattern_reads_is_bounded_with_it():
+    """OPTIONAL { ?r <column> ?v } reads the rows the pattern beside it gives, so with
+    their bounds (unrequired_properties writes a column nothing requires so)."""
+    guid = _p("dw.sales", "guid")
+    period = 'FILTER(?d >= "2026-07-28" && ?d < "2026-07-30")'
+    bounds = (("base_dt", ">=", "2026-07-28"), ("base_dt", "<", "2026-07-30"))
+    assert _asked(f"{READ} OPTIONAL {{ ?r {guid} ?g }} {period}").bounds == bounds
+    assert (
+        _asked(f"{READ} OPTIONAL {{ ?r {guid} ?g }} OPTIONAL {{ ?r {AMT} ?b }} {period}").bounds
+        == bounds
+    )
+    # One reading another row (its subject not the pattern's) is not.
+    assert _asked(f"{READ} OPTIONAL {{ ?o {guid} ?g }} {period}").bounds is None
+
+
 def test_a_fixed_value_and_an_in_list_bound_it():
     assert _asked(f'?r {AMT} ?a . ?r {DT} "2026-07-29" .').bounds == (
         ("base_dt", "=", "2026-07-29"),
