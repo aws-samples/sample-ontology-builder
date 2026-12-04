@@ -12068,6 +12068,12 @@ export interface components {
              * @default []
              */
             stated: components["schemas"]["Stated"][];
+            /**
+             * Restricting
+             * @description 질문이 세거나 보일 행을 성질·상태·종류로 좁히는 말마다 하나씩, 쿼리를 쓰기 전에 적습니다. 숫자나 날짜로 직접 말한 조건, 기간, 순서·순위(가장 높은, 상위 n개)는 넣지 않습니다. 없으면 비움
+             * @default []
+             */
+            restricting: components["schemas"]["Restricting"][];
             /** @description 먼저 계산할 안쪽 질의. 있으면 이 질의의 measures·dimensions·filters는 안쪽 결과의 컬럼을 column에 쓴다: 안쪽 dimensions는 d0, d1…, measures는 m0, m1… (table은 'over'). 집계한 값을 다시 집계할 때 (예: 대상별 합계의 중앙값, 분포) */
             over?: components["schemas"]["InnerQuery"] | null;
             /**
@@ -13387,6 +13393,20 @@ export interface components {
         };
         /** @enum {string} */
         ResponseLanguage: "ko" | "en" | "ja";
+        /** Restricting */
+        Restricting: {
+            /**
+             * Words
+             * @description 질문(과 사용자가 되물음에 답한 말)이 세거나 보일 행을 성질·상태·종류로 좁히는 말 하나, 그 말 그대로 (예: '위험한', '고압', '집중 감시 중인', 'active')
+             */
+            words: string;
+            /**
+             * By
+             * @description 그 말이 뜻하는 행을 거르는 조건이 읽는 카탈로그 컬럼(table.column; SPARQL은 그 property IRI), 또는 그 말을 정의한 terms의 term이나 지표 id. 거르지 못하면 비움
+             * @default []
+             */
+            by: string[];
+        };
         /** RetainDefinition */
         RetainDefinition: {
             /** Target */

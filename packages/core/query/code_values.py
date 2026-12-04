@@ -117,6 +117,12 @@ def _name_column(
     )
 
 
+def named_code(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> bool:
+    """Whether another column the knowledge holds names each value of the column (a code
+    or an identifier read by its name: the conditions this module checks)."""
+    return _name_column(snapshot, table_id, column, True) is not None
+
+
 def keeps_every_row(
     snapshot: KnowledgeSnapshot,
     table_id: str,

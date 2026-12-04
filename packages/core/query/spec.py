@@ -15,6 +15,7 @@ from pydantic_core import PydanticCustomError
 from core.analysis.interpret import Aggregation, FilterOp
 from core.knowledge.identifiers import TABLE_ID, column_parts
 from core.knowledge.model import TermRef
+from core.query.restricting_words import RESTRICTING_FIELD, Restricting
 from core.query.said import SAID_FIELD, Said
 
 _VIA = (
@@ -874,6 +875,9 @@ class QuerySpec(BaseModel):
         "기준일)을 질문에 나온 그대로 하나씩. 없으면 비움. 측정값의 컬럼을 견준 수도 여기에 "
         "한 번만 적고, 그 측정값의 stated에 이 목록의 순서를 적는다",
     )
+    # The question's words narrowing its rows by a quality, a state or a kind, and what
+    # keeps them (restricting_words): checked against the spec's conditions.
+    restricting: list[Restricting] = Field(default=[], description=RESTRICTING_FIELD)
     over: InnerQuery | None = Field(
         default=None,
         description="먼저 계산할 안쪽 질의. 있으면 이 질의의 measures·dimensions·filters는 안쪽 "

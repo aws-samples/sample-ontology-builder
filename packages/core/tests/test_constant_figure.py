@@ -59,7 +59,9 @@ def test_a_figure_the_same_in_every_group_beside_one_that_varies_is_read_again()
     assert result.status == "answered"
     assert "answer.retried_constant_figure" in codes(result)
     assert len(model.calls) >= 2
-    told = str(model.calls[1]["messages"])
+    # The last reading is told it (a value nothing said, expt_yn = Y, is sent back first,
+    # on a reading of its own: untold_values).
+    told = str(model.calls[-1]["messages"])
     assert "모든 그룹" in told and "환불 건수" in told
 
 

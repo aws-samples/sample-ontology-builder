@@ -102,6 +102,7 @@ from core.query.relative_days import (
     resolved,
 )
 from core.query.requested_service import requested_service
+from core.query.restricting_words import Unkept
 from core.query.result_types import same_copy_column_types
 from core.query.result_window import (
     ORDER_UNPROVED_MESSAGE,
@@ -1057,7 +1058,12 @@ def _spec_path(
             update={"tokens": result.tokens, "elapsed_ms": result.elapsed_ms}
         ), failure
 
+    unsaid_spent = 0
     for attempt in itertools.count():
+        # The readings spent on corrections, the one a value or a restricting word nothing
+        # given says took aside (untold_values, restricting_words): it takes no other
+        # check's turn, each still sends its reading back once.
+        tries = attempt - unsaid_spent
         if not state.can_read(attempt):
             break
         on_step("retry" if attempt else "interpret")
@@ -1084,7 +1090,7 @@ def _spec_path(
                 question, error.code, membership_writer=engine.name == "llm_membership"
             ):
                 return stop_membership(held_membership)
-            if attempt or not error.raw:
+            if tries or not error.raw:
                 if state.doubted:
                     return state.doubted
                 from core.query.record_source import REQUIRED, public_message
@@ -1137,7 +1143,7 @@ def _spec_path(
         ):
             from core.query.record_source import FORBIDDEN, MISSING, REQUIRED, public_message
 
-            if attempt:
+            if tries:
                 message = public_message(REQUIRED)
                 return result.model_copy(
                     update={"message": message, "spec": spec, "refusal": _refusal(REQUIRED, {})}
@@ -1146,7 +1152,8 @@ def _spec_path(
                 state, failed=(spec, MISSING if record_list(spec) else FORBIDDEN), why="unreadable"
             )
             continue
-        from core.query import condition_coverage
+        from core.query import condition_coverage, restricting_words, untold_values
+        from core.query.restricting_words import ASK_CLARIFY
 
         if not attempt and not authored.replayed and state.via_repair is None:
             # A condition the question states by a number that the spec holds nowhere, or
@@ -1155,17 +1162,30 @@ def _spec_path(
             # another way (a share, a unit) is not refused for its form.
             lost = condition_coverage.dropped(question, spec)
             told_lost = told_parts.spec_unheld(state.snapshot, spec)
-            if lost or told_lost:
+            # A value its conditions keep rows by that nothing given says, or a word of
+            # the question narrowing its rows kept by nothing given (untold_values,
+            # restricting_words): in the same turn, once.
+            untold, unread = _spec_unsaid(
+                state.snapshot, question, spec, today, history, answered, chosen
+            )
+            if lost or told_lost or untold or unread:
                 log.info(
-                    "spec.condition_dropped %s told=%d",
+                    "spec.condition_dropped %s told=%d untold=%d restricting=%d",
                     json.dumps(lost, ensure_ascii=False),
                     len(told_lost),
+                    len(untold),
+                    len(unread),
                 )
                 repairs = [
                     *([condition_coverage.repair(lost)] if lost else []),
                     *([told_parts.spec_repair(told_lost)] if told_lost else []),
+                    *([untold_values.repair(untold, ASK_CLARIFY)] if untold else []),
+                    *([restricting_words.sent_back(unread, ASK_CLARIFY)] if unread else []),
                 ]
                 state = replace(state, failed=(spec, "\n".join(repairs)), why="compile")
+                if not lost and not told_lost:
+                    unsaid_spent = 1
+                    state = replace(state, readings=state.readings + 1)
                 continue
         if (
             fresh is not None
@@ -1189,7 +1209,7 @@ def _spec_path(
         spec = canonical_tables(spec, state.snapshot.table_aliases)
         service = requested_service(state.snapshot, question, chosen)
         if service is not None and (service_mismatch := service.mismatch(state.snapshot, spec)):
-            if attempt:
+            if tries:
                 from core.query.asked_words import asked as asked_words
 
                 message = asked_words(
@@ -1230,7 +1250,7 @@ def _spec_path(
             # year, no quote of its words): code's to find, never the model's
             # (relative_days). Read once more, naming its kind; read so twice, not answered
             # here: the days would be the model's.
-            if attempt:
+            if tries:
                 if state.doubted:
                     return state.doubted
                 unstated = note("period.unstated")
@@ -1245,7 +1265,7 @@ def _spec_path(
             # A fiscal year or another calendar the data or the project defines, written
             # as days by the writer's own convention (period_calendar): read once more,
             # told to filter on the column defining it or ask back; so again, asked back.
-            if attempt:
+            if tries:
                 result.spec = spec
                 return _asked_back(result, state.snapshot, calendar_asked(state.snapshot, spec))
             state = replace(state, failed=(spec, guessed), why="calendar")
@@ -1297,7 +1317,7 @@ def _spec_path(
 
             scope = resolved_clarification(state.snapshot, question, spec.clarify, chosen)
             if scope:
-                if not attempt:
+                if not tries:
                     state = replace(state, failed=(spec, scope), why="compile")
                     continue
                 # The same resolved question is not a new request for user input: refused,
@@ -1319,7 +1339,7 @@ def _spec_path(
             not spec.answerable
             and not splits
             and spec.clarify
-            and not attempt
+            and not tries
             and (settled := resolved_by_value(state.snapshot, question, spec, probe))
         ):
             state = replace(state, failed=(spec, settled), why="compile")
@@ -1406,7 +1426,7 @@ def _spec_path(
             state,
             spec,
             made,
-            attempt=attempt,
+            attempt=tries,
             replayed=authored.replayed,
             refused_by_default=refused_by_default,
             ambiguous=partial(_ambiguous_path, result, state.snapshot),
@@ -1505,7 +1525,7 @@ def _spec_path(
             spec,
             rows,
             question,
-            attempt=attempt,
+            attempt=tries,
             unavailable=unavailable,
             quoted_absent=partial(_quoted_absent, state.snapshot, spec, question, probe),
             picked_none=partial(
@@ -1567,7 +1587,7 @@ def _spec_path(
             label, value = constant
             kept = note("answer.constant_figure_kept", measure=label, value=value)
             found = found.model_copy(update={"notes": [*found.notes, kept]})
-            if not attempt:
+            if not tries:
                 # Read once more (never refused): a condition or window that tells no rows
                 # apart leaves a figure so. The first answer stands if the second fails.
                 state = replace(state, doubted=(found, None))
@@ -1589,7 +1609,7 @@ def _spec_path(
             spec,
             found,
             doubt,
-            attempt=attempt,
+            attempt=tries,
             relationship_refusal=lambda: _refusal("review.relationship_unconfirmed", {}),
             diagnostic=_DOUBTED.format(problem=verdict.problem),
         )
@@ -4176,6 +4196,50 @@ def _cascade(
                 fell,
             )
         )
+
+
+def _spec_unsaid(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    spec: QuerySpec,
+    today: date,
+    history: list[dict[str, str]] | None,
+    answered: list[dict[str, str]] | None,
+    chosen: Sequence[str],
+) -> tuple[list[str], list[Unkept]]:
+    """Of an answerable spec as its writer wrote it: the conditions on a text value nothing
+    it was given says (untold_values: the question as the writer read it, the person's
+    answers, the conversation's turns, the answer before it, the terms, the metrics'
+    definitions), and the question's restricting words it does not keep by what was given
+    (restricting_words: carried by a term or a metric only where the spec uses it)."""
+    from core.query import restricting_words, untold_values
+    from core.query.intent import question_payload
+    from core.query.previous_answer import payload as previous_payload
+
+    if not spec.answerable:
+        return [], []
+    beside = {
+        **question_payload(question, snapshot, today, answered, tuple(chosen)),
+        **previous_payload("spec"),
+        **({"history": history} if history else {}),
+        **({"chosen": list(chosen)} if chosen else {}),
+    }
+    given = untold_values.given(
+        snapshot, question, [json.dumps(beside, ensure_ascii=False, default=str)]
+    )
+    conditions = untold_values.spec_conditions(snapshot, spec)
+    used = [
+        *spec.used_terms,
+        *spec.excluded_terms,
+        *(
+            m.metric
+            for m in (*spec.measures, *(spec.over.measures if spec.over else ()))
+            if m.metric
+        ),
+    ]
+    return untold_values.untold_in(given, conditions), restricting_words.unkept(
+        snapshot, given, spec.restricting, conditions, used
+    )
 
 
 def _said_by_a_later_path(first: Answer, passed: list[Fallthrough]) -> str:

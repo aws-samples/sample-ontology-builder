@@ -289,6 +289,9 @@ SAID_SPEC = frozenset(
         "scopes",
         # The question's words bounding the count as the writer listed them (QuerySpec.stated).
         "stated",
+        # The question's words narrowing its rows and the columns or terms the writer
+        # read them by (query/restricting_words.py): words, no condition of their own.
+        "restricting",
     }
 )
 # The question's own record (who asked it, when, how its run went: the path and step

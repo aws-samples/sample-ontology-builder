@@ -1,0 +1,174 @@
+"""The question's words that narrow which rows count, and whether the query keeps them by
+what was given.
+
+A word that narrows the rows by a quality, a state or a kind ("high-pressure" flows,
+"risky" routes, "intensive" monitoring) is answered by a condition only some given thing
+defines: a column's value or its label, a term, a metric's or a document's definition, the
+person's answer. Nothing defining it, the writer guessed a value or a cut-off, or left the
+word out and counted every row (BIRD-Interact lite 2026-12-04: six turns answered so, a
+value guessed, a pattern no one said matched, a top five of every row).
+
+A path that writes its own query (the model's SQL, its SPARQL, its QuerySpec) records,
+before the query, each such word in the question's words and what in the catalog keeps the
+rows it means (`by`: the columns its condition reads, or the term or the metric that
+defines it). The record is the model's reading; what the code decides is read from it and
+from the query's conditions as untold_values reads them, never from the question's words:
+
+- a word recorded that no condition of the query reads, by none of the columns it was
+  recorded by, nor carried by a term or a metric the query uses, is unread: dropped;
+- a word whose condition compares its column with a number nothing given writes is a
+  cut-off guessed (a text value nothing says is untold_values' own finding).
+
+Either goes back to the writer once, with its own send-back, told to keep the rows by
+what is given or, with nothing given defining the word, to ask it back (`undefined`,
+`clarify`) rather than guess it or leave it out. The second reading is taken as written:
+the question's words may mean what it wrote. A word the data plainly carries (a value of
+its column the question says, by its letters or its label) is read as written and never
+sent back.
+"""
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
+
+from pydantic import BaseModel, Field
+
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+
+if TYPE_CHECKING:
+    from core.query.untold_values import Given, Kept
+
+# How a writer asks a word back, by its path: the SQL's and the SPARQL's `undefined`, the
+# QuerySpec's `clarify`.
+ASK_UNDEFINED = "그 말을 undefined에 적어"
+ASK_CLARIFY = "clarify(kind term, reads_as condition)로 그 말을"
+
+
+class Restricting(BaseModel):
+    words: str = Field(
+        description=(
+            "질문(과 사용자가 되물음에 답한 말)이 세거나 보일 행을 성질·상태·종류로 좁히는 말 "
+            "하나, 그 말 그대로 (예: '위험한', '고압', '집중 감시 중인', 'active')"
+        )
+    )
+    by: list[str] = Field(
+        default=[],
+        description=(
+            "그 말이 뜻하는 행을 거르는 조건이 읽는 카탈로그 컬럼(table.column; SPARQL은 그 "
+            "property IRI), 또는 그 말을 정의한 terms의 term이나 지표 id. 거르지 못하면 비움"
+        ),
+    )
+
+
+RESTRICTING_FIELD = (
+    "질문이 세거나 보일 행을 성질·상태·종류로 좁히는 말마다 하나씩, 쿼리를 쓰기 전에 "
+    "적습니다. 숫자나 날짜로 직접 말한 조건, 기간, 순서·순위(가장 높은, 상위 n개)는 넣지 "
+    "않습니다. 없으면 비움"
+)
+
+Why = Literal["unread", "guessed"]
+
+
+@dataclass(frozen=True)
+class Unkept:
+    """A restricting word the query does not keep by what was given, and why; `guessed`,
+    the conditions comparing with a number nothing given writes."""
+
+    record: Restricting
+    why: Why
+    guessed: tuple[str, ...] = ()
+
+
+def _named(
+    snapshot: KnowledgeSnapshot, name: str, table: TableKnowledge, column: ColumnKnowledge
+) -> bool:
+    """Whether `name` (a recorded `by`) names the column: its name, table.column, its
+    table's id with it, or its property IRI (with its brackets or not)."""
+    from core.knowledge.rdf import column_property
+
+    wanted = name.strip().strip("<>").casefold()
+    column_name = column.name.casefold()
+    return wanted in {
+        column_name,
+        f"{table.name}.{column.name}".casefold(),
+        f"{table.id}.{column.name}".casefold(),
+        f"{table.database}.{table.name}.{column.name}".casefold(),
+        str(column_property(snapshot, table.id, column.name)).casefold(),
+    }
+
+
+def definitions(snapshot: KnowledgeSnapshot) -> set[str]:
+    """The names a word may be carried by a definition under: the terms (their synonyms
+    too) and the metrics (their ids and names)."""
+    names = {t.term for t in snapshot.terms} | {s for t in snapshot.terms for s in t.synonyms}
+    names |= {m.id for m in snapshot.metrics} | {m.name for m in snapshot.metrics}
+    return {n.strip().casefold() for n in names if n.strip()}
+
+
+def unkept(
+    snapshot: KnowledgeSnapshot,
+    given: Given,
+    records: Sequence[Restricting],
+    kept: Iterable[Kept],
+    defined: Iterable[str] | None = None,
+) -> list[Unkept]:
+    """Each recorded word (of the question's or a reply's own words) the query does not
+    keep by what was given: read by no condition, carried by no definition the query
+    uses (`defined`: their names; None, every term and metric of the knowledge), or kept by
+    a number nothing given writes."""
+    conditions = list(kept)
+    carriers = definitions(snapshot) if defined is None else {d.strip().casefold() for d in defined}
+    found: list[Unkept] = []
+    for record in records:
+        if not given.quotes(record.words):
+            continue  # not the question's words: no reading of it to hold
+        if any(b.strip().casefold() in carriers for b in record.by):
+            continue
+        reading = [
+            (k, table, column)
+            for k in conditions
+            for table, column in k.columns
+            if any(_named(snapshot, b, table, column) for b in record.by)
+        ]
+        if not reading:
+            found.append(Unkept(record, "unread"))
+            continue
+        guessed = tuple(
+            dict.fromkeys(
+                f"{table.name}.{column.name} {k.op} {n}"
+                for k, table, column in reading
+                for n in k.numbers
+                if not given.says_number(n)
+            )
+        )
+        if guessed:
+            found.append(Unkept(record, "guessed", guessed))
+    return found
+
+
+# How what is sent back begins (a writer's loop tells its own send-back by it).
+RESTRICTING_SAID = "질문이 행을 좁힌 말을 쿼리가 주어진 것으로 거르지 않습니다:"
+
+
+def sent_back(missed: Sequence[Unkept], ask: str = ASK_UNDEFINED) -> str:
+    """What the writer is told of the words its query does not keep by what was given;
+    `ask`, how its path asks a word back (untold_values.ASK_*)."""
+    lines = []
+    for u in missed:
+        if u.why == "unread":
+            said = "이 말로 행을 거르는 조건이 쿼리에 없습니다"
+        else:
+            said = (
+                f"{', '.join(u.guessed)}의 기준값은 질문, 사용자의 답, 용어·지표·문서의 정의 "
+                "어디에도 없습니다"
+            )
+        lines.append(f"- '{u.record.words}': {said}")
+    return (
+        RESTRICTING_SAID
+        + "\n"
+        + "\n".join(lines)
+        + "\n주어진 것(컬럼의 값과 그 라벨, terms, 지표·문서의 정의, 사용자의 답)이 그 뜻을 "
+        "정하면 그대로 거르고 restricting의 by에 그 컬럼(또는 용어·지표)을 적으세요. 정한 "
+        f"것이 없으면 기준을 지어내거나 그 말을 빼지 말고, answerable=false로 두고 {ask} "
+        "되물으세요."
+    )
