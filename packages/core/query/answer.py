@@ -33,6 +33,7 @@ from core.query.asked_words import asked as asked_sentence
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
 from core.query.code_set_choice import code_set_choice
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema, unknown_schema
+from core.query.computed_terms import as_asked
 from core.query.context import ContextTooLarge, ModelBusy
 from core.query.data_dates import held_to_days, measured_days
 from core.query.default_filter import (
@@ -1112,7 +1113,8 @@ def _spec_path(
                 return _asked_back(result, state.snapshot, candidate.clarify)
             if authored.replayed or not state.via_repair.accepts(candidate):
                 return refused_via()
-        spec = authored.spec
+        # A word read as a computed figure is asked how it is computed (computed_terms).
+        spec = as_asked(authored.spec, answered)
         state = replace(state, written=spec)
         result.spec = spec
         # Re-authoring could silently change a selected relationship, including a

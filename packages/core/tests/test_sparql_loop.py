@@ -121,7 +121,12 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # What the question says of whole kinds is written in scopes, quoted (stated_scopes:
     # the default filter's "all customers", every service, a service left out), for the
     # code to read instead of lists of words (hardcoding audit A20-A23; no live prompt-ab),
-    # and a number compared with a metric's column in its measure's quantities (A32).
+    # and a number compared with a metric's column listed once in stated (kind number, its
+    # op and of), its measure holding its place there (Measure.stated; A32 with A31).
+    # A word asked back is said with what it reads as (`reads_as`: a computed figure asked
+    # its formula, never which column; asked once more when answered without it, refused
+    # when asked so already; computed_terms, 2026-12-04, prompt-ab intent OK on the fixture).
+    # Repinned 2026-12-04 at its merge with stated's numbered conditions.
     # The reference-level join-ID rule is covered by test_intent_join_catalog's synthetic
     # prompt/schema checks; it has no live-model prompt-ab run.
     # Every rule written (system_all); knowledge showing no dynamics and no code set is
@@ -140,8 +145,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # (query/semantics/said.md), so the code holds them to the SQL, the measured days
         # and the rows without reading the words for them (hardcoding audit B18-B23).
         # Repinned 2026-12-04 at the merge with intent's stated scopes and quantities
-        # (hardcoding audit A20-A23, A32, A33, A36).
-        == "d9dec45f026441073495d53a7dd729879603ee88831e0d82bfbb2ee487df3aa2"
+        # (hardcoding audit A20-A23, A32, A33, A36). Repinned 2026-12-04: the measure's
+        # threshold numbers folded into stated's numbered conditions (one list, not two).
+        == "4184f2489bed2b113e16fd17e264408b80d61ec0e41618aec50ad41b68f5c138"
     )
 
 

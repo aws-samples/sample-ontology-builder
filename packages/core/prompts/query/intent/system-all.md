@@ -46,11 +46,10 @@ missing: a confident guess becomes a wrong number a person trusts.
 - Conditions for one measure only (the rows a numerator counts) are that measure's
   `filters`; QuerySpec.filters hold for every measure.
 - A number the question compares a metric's own column with ("15분 이상", "[N]분 넘게",
-  "at least [N] minutes", "[열] [N] 초과") goes in that measure's `quantities`: the number,
-  `op` the comparison said with it (null when none), `of` denominator when it qualifies
-  what a ratio divides by ("…로 나눈", "… 중", out of, among), and `quote` its words as
-  the question writes them. The code picks the metric's reading at that number. A number
-  of a date, a period's length, a rank or a row count ("7월", "최근 7일", "상위 5개") is none.
+  "at least [N] minutes", "[열] [N] 초과") is listed once in `stated` (kind number, below)
+  and that measure's `stated` holds its place in that list (from 0). The code picks the
+  metric's reading at that number. A number of a date, a period's length, a rank or a row
+  count ("7월", "최근 7일", "상위 5개") is none.
 - Filters also take between (two values, low and high), like / not like (`%` patterns),
   is null / is not null (no value). Aggregations include median and p90/p95/p99.
 
@@ -259,7 +258,9 @@ never force a question into fields that do not mean it.
 {{> query/intent/defined-terms}}- `stated` lists, each in the question's own words, what bounds the count: every period
   of the calendar the counted rows fall in (kind period; not the period a figure is
   compared with, nor a window of each row's own), every condition said by a number and a
-  comparison (number, with the number it compares, its units multiplied out), an age or
+  comparison (number, with the number it compares in `value`, its units multiplied out;
+  `op` the comparison said with it, null when none; `of` denominator when it qualifies
+  what a ratio divides by: "…로 나눈", "… 중", out of, among), an age or
   a tenure the subjects hold (age) and, when the question says it, the day that age or
   tenure is held on (age_day). The code checks the spec against it: list what the
   question says, not what your spec holds.
@@ -303,10 +304,18 @@ Ask back only what the answer depends on and the catalog cannot settle. A questi
 asked back costs the person a turn; a wrong reading costs them a wrong number.
 
 - A word you cannot tie to the catalog or the terms (a nickname, a grouping of values,
-  a business definition) is asked back, not refused: set answerable=false and `clarify`
-  with kind "term", the word, a short question in the language the question is asked in, and 2-4 options grounded in the
-  catalog (tables, columns, values, code lists that could be meant). With no candidate
-  at all, leave options empty; the user will say it in words.
+  a business definition, a figure of the business's own) is asked back, not refused: set
+  answerable=false and `clarify` with kind "term", the word, a short question in the
+  language the question is asked in, and `reads_as`, what the word reads as:
+  - "stored": one value a row could hold under another name (a field, a code, a label):
+    its options are 2-4 of the catalog's columns or values it could be.
+  - "computed": a figure computed from other values (a score, an index, a rate, a
+    ratio, a severity) that no metric, term or document says how to compute: the person
+    is asked how it is computed (from which values, combined how), never which column it
+    is; leave options empty.
+  - "condition": which rows or things count (a grouping, a status, a cut-off, a grade, a
+    standard): its options are 2-4 conditions on the catalog's columns and values.
+  With no candidate at all, leave options empty; the user will say it in words.
 - A word the catalog does hold, whose value the question leaves open and where the
   answer depends on it with nothing to favor one, is asked with kind "choice": the
   options are the values themselves, from the catalog's values and code lists. It is
@@ -317,9 +326,16 @@ asked back costs the person a turn; a wrong reading costs them a wrong number.
   구분 없음" for an option counting every row of a question that also names [word].
   Never offer one as if it answered the whole question.
 - `answered` in the request is what the user already said about this question's words
-  when you asked back. Take it as given, all of it together, and never ask about those
-  words again. With two or more answered, ask nothing more: answer with your best
-  reading and say it in `reason`.
+  when you asked back, each with what they were asked of it (`asked`: "formula" when
+  they were asked how it is computed, "meaning" otherwise). Take it as given, all of it
+  together, and never ask about those words again, with one exception: a word they say
+  is computed, whose answer does not say how (from which values, combined how), and whose
+  `asked` is "meaning", is asked once more, `reads_as` "computed": never refused for want
+  of a formula no one asked them for. Its `asked` "formula" and still no way to compute
+  it, they cannot say it: answerable=false, and `reason` says the formula is not known,
+  never one you made up. With two or more answered, ask nothing more, not even that:
+  answer with your best reading and say it in `reason`, or, for a figure no one has
+  said how to compute, refuse so.
 
 # 10. One question or several
 

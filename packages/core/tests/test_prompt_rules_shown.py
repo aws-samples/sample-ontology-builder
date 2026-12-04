@@ -39,7 +39,12 @@ PLAIN = snapshot(
 # and direct's undefined figure asked back, never made up.
 # Intent's words of a whole kind (every one, one left out, a service named) are written in
 # `scopes` with their quote, read by the code instead of lists of words (stated_scopes);
-# a number compared with a metric's column is its measure's `quantities`, quoted.
+# a number compared with a metric's column is listed once in `stated` (kind number, with
+# its comparison and side) and held by its measure's place in that list (Measure.stated).
+# Intent's word asked back said with what it reads as (`reads_as`: a stored field offered
+# its columns, a computed figure asked its formula, a condition offered conditions), and a
+# computed word answered without its formula, never asked for it, asked for it once more
+# (computed_terms; 2026-12-04, BIRD-Interact lite refused after "which column?").
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
 # test_intent_join_catalog; it has no live-model prompt-ab comparison. All three paths' rule
 # that what a reason claims of the query, the data or the rows is said in `said`, quoted
@@ -52,8 +57,12 @@ PLAIN = snapshot(
 # Repinned 2026-12-04 (audit A26/A27/A29/A30/A31/B24): a period's length, a month's last
 # week, a defined calendar, ages and numbers are written as fields and listed in stated; no
 # word list reads them. Repinned again 2026-12-04 at their merge with intent's scopes.
+# Repinned 2026-12-04: a measure's threshold numbers and the numbered conditions were two
+# lists of the same quoted numbers (Measure.quantities beside stated kind number); one
+# list now (stated, its op and of), the measure holding its places. Repinned again
+# 2026-12-04 at its merge with intent's reads_as (a computed word asked its formula).
 BEFORE = {
-    intent: "5c980166daf7baa63f5c0456a87d0e7e491314a1145472802b610fdf812689ab",
+    intent: "b6c2ddcf28cc95f4241e6b87adb6431f450c89101f3672b49d0688d3d21ea4e5",
     sparql: "2d10a9c68ff0647a0f1e03885dda0cc00efe1320ce18e141a3994ae293e7dac0",
     direct: "3c902f645723637eb309beae0870ea1291cb630da034925c68be1419c12fc6d7",
 }
