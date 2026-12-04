@@ -349,6 +349,8 @@ export default {
   told: {
     number_unheld:
       "The definition of '{{term}}' states {{number}}, which the SQL does not hold: {{words}}",
+    value_unheld:
+      "The definition of '{{term}}' gives '{{value}}' in quote marks, which the SQL does not write as given: {{words}}",
     column_unread: "The definition of '{{term}}' names {{column}}, which the SQL does not read.",
     part_unheld:
       "'{{words}}' of the definition of '{{term}}' was said to be applied, but the SQL holds no {{missing}}.",
@@ -455,6 +457,8 @@ export default {
       'The first result looked like a different calculation from the question, so the question was read again.',
     retried_constant_figure:
       'One figure of the first result was the same in every group (another varied), so it was read again.',
+    retried_unshown:
+      'The first result did not show what the question asked to be shown, so the question was read again.',
     constant_figure_kept: '{{measure}} is {{value}} in every group.',
     catalog_linked:
       'Only the tables this question is about were sent in full (the others by name only).',

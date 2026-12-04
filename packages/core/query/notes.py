@@ -470,6 +470,9 @@ KO = {
     # definition of a word the question says) that the answer's SQL does not hold all of
     # (query/told_parts.py): what it left out, said rather than answered in silence.
     "told.number_unheld": "'{term}'의 정의가 말한 {number}이(가) SQL에 없습니다: {words}",
+    "told.value_unheld": (
+        "'{term}'의 정의가 따옴표로 말한 '{value}'을(를) SQL이 그대로 쓰지 않았습니다: {words}"
+    ),
     "told.column_unread": "'{term}'의 정의가 가리키는 {column}을(를) SQL이 읽지 않았습니다.",
     "told.part_unheld": (
         "'{term}'의 정의 중 '{words}'을(를) 적용했다고 했지만 SQL에 {missing}이(가) 없습니다."
@@ -617,6 +620,7 @@ KO = {
     "answer.retried_constant_figure": (
         "첫 결과의 한 수치가 모든 그룹에서 같아(다른 수치는 그룹마다 달라) 다시 해석했습니다."
     ),
+    "answer.retried_unshown": "첫 결과가 질문이 보여 달라고 한 것을 보이지 않아 다시 해석했습니다.",
     "answer.constant_figure_kept": "{measure}은(는) 모든 그룹에서 {value}(으)로 같습니다.",
     "answer.catalog_linked": "질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).",
     # What the question asked to be shown that the result does not show as asked (in its

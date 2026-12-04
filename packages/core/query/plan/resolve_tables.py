@@ -84,6 +84,9 @@ ANSWER_FIELDS = frozenset(
         # The words narrowing its rows and what keeps them: held to the spec's conditions
         # before the plan (restricting_words), never a condition of their own.
         "restricting",
+        # What the question asks the answer to show: its result is held to it after the
+        # plan ran (asked_outputs, answer._spec_unshown), never a part of the query.
+        "outputs",
     }
 )
 

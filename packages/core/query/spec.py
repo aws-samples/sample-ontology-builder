@@ -15,6 +15,7 @@ from pydantic_core import PydanticCustomError
 from core.analysis.interpret import Aggregation, FilterOp
 from core.knowledge.identifiers import TABLE_ID, column_parts
 from core.knowledge.model import TermRef
+from core.query.asked_outputs import OUTPUTS_FIELD, AskedOutput
 from core.query.restricting_words import RESTRICTING_FIELD, Restricting
 from core.query.said import SAID_FIELD, Said
 
@@ -894,6 +895,17 @@ class QuerySpec(BaseModel):
         description="먼저 계산할 안쪽 질의. 있으면 이 질의의 measures·dimensions·filters는 안쪽 "
         "결과의 컬럼을 column에 쓴다: 안쪽 dimensions는 d0, d1…, measures는 m0, m1… "
         "(table은 'over'). 집계한 값을 다시 집계할 때 (예: 대상별 합계의 중앙값, 분포)",
+    )
+    # What the question asks the answer to show, recorded as the other paths' writers
+    # record it (asked_outputs): the result is held to it (answer._spec_path), its column
+    # a dimension's or a measure's label; one no field computes is recorded, its column
+    # empty, and the question passed on.
+    outputs: list[AskedOutput] = Field(
+        default=[],
+        exclude_if=lambda v: not v,
+        description=OUTPUTS_FIELD
+        + ". column은 그것을 보이는 dimensions·measures의 label 그대로. 이 스펙의 필드로 "
+        "보일 수 없는 것(순위, 모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움",
     )
     measures: list[Measure] = []
     dimensions: list[Dimension] = []
