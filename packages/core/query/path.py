@@ -20,12 +20,17 @@ from core.query.told_parts import ToldPart
 
 # What a path that writes its own query says it could not answer for want of: a word of
 # the question whose meaning (a formula, a threshold, which rows count) nothing it read
-# defines. The answer asks it back when no path answers (answer._asked_undefined).
+# defines, or a value no column stores that the data could give in a way the person
+# should pick (the price some rows later in time order: BIRD-Interact s2b crypto_7,
+# refused "no future-price column" with asks left). The answer asks the piece back when
+# no path answers (answer._asked_undefined), the ways the model named as its options.
 UNDEFINED_FIELD = (
-    "answerable이 false이고 그 이유가 질문 속 말의 뜻(공식, 기준값, 어떤 행을 세는지)이 "
-    "카탈로그, 용어, 문서, 앞선 대화 어디에도 없어서일 때만, 그런 말마다 하나씩 적습니다. "
-    "그런 말의 뜻을 스스로 지어내 답하지 말고 여기에 적어 되묻습니다. "
-    "다른 이유(데이터나 컬럼이 없음, 조인이 없음, 표현할 수 없는 계산)이면 비웁니다"
+    "answerable이 false일 때, 그 이유가 다음 조각일 때만 조각마다 하나씩 적습니다: (1) 질문 "
+    "속 말의 뜻(공식, 기준값, 가중치, 어떤 행을 세는지)이 카탈로그, 용어, 문서, 앞선 대화 "
+    "어디에도 없음; (2) 질문이 필요로 하는 값을 저장한 컬럼은 없지만, 카탈로그의 컬럼으로 그 "
+    "값을 얻는 방법이 있어 사용자가 정해야 함(예: 시간 순으로 몇 행 뒤의 값, 두 컬럼의 차이). "
+    "그런 뜻이나 방법을 스스로 지어내 답하지 말고 여기에 적어 되묻습니다. "
+    "데이터 어디에도 없고 얻을 방법도 없거나, 조인이 없거나, 표현할 수 없는 계산이면 비웁니다"
 )
 
 
@@ -33,9 +38,17 @@ class Undefined(BaseModel):
     term: str = Field(description="질문 속의 그 말 그대로")
     question: str = Field(
         description=(
-            "그 말의 뜻(공식, 기준값, 어떤 행을 세는지)을 사용자에게 되묻는 질문 한 문장, "
+            "그 조각(말의 뜻, 또는 그 값을 얻는 방법)을 사용자에게 되묻는 질문 한 문장, "
             "질문한 언어로(reader_language가 있으면 그 언어)"
         )
+    )
+    options: list[str] = Field(
+        default=[],
+        max_length=4,
+        description=(
+            "(2)일 때: 카탈로그의 컬럼으로 그 값을 얻는 방법들, 각각 한 줄(컬럼과 계산을 "
+            "말로), 질문한 언어로(reader_language가 있으면 그 언어). (1)이면 비움"
+        ),
     )
 
 

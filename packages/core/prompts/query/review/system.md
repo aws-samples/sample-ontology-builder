@@ -7,6 +7,13 @@ written as; or nothing when the SQL was written directly), the SQL that ran and 
 rows it returned. A metric's id is a name, not a column: what it computes is its
 definition.
 
+`told`, when given, is what the person answered when asked back about this question's
+words: each a word and what the person said it means. The question asked is the one the
+dialogue settled: a told answer adds to, narrows or corrects the first wording, and where
+the two differ, the told answer is what is asked. Judge the SQL against the question so
+read: a figure, condition or column the person told is asked, never added; one a told
+answer replaced is no longer asked.
+
 Say it does not answer only when you can name what the SQL computes that differs from
 what the question asks: another grain (per row where per subject was asked, or the
 reverse), a condition the question states that the SQL does not hold (or one it adds),

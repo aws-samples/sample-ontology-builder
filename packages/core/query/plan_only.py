@@ -5,14 +5,16 @@ A spec carrying one goes to no later path, whatever stopped the plan's answer (a
 _held): a refusal of the plan, or its own mistake, is the answer, never a later path's.
 
 Each construct registers its key, the spec fields it is made of (none: a combination of
-fields read elsewhere, ruled to mean another thing), and how a spec is found to carry it.
+fields read elsewhere, ruled to mean another thing), how a spec is found to carry it, and,
+when only some of what it finds would be read otherwise by a later path, which (apart).
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from pydantic import BaseModel
 
+from core.knowledge.model import KnowledgeSnapshot
 from core.query.membership_intent import protected as membership_present
 from core.query.spec import ColumnRef, Condition, Dimension, QuerySpec
 
@@ -23,6 +25,9 @@ class PlanOnly:
     # "Model.field" of the spec fields it is made of.
     fields: tuple[str, ...]
     found: Callable[[QuerySpec], bool]
+    # Whether what it found would be read otherwise by a later path, over the knowledge;
+    # None: always (the construct is read so whatever the knowledge holds).
+    apart: Callable[[QuerySpec, KnowledgeSnapshot], bool] | None = None
 
 
 CONSTRUCTS: dict[str, PlanOnly] = {}
@@ -35,30 +40,66 @@ def register(construct: PlanOnly) -> PlanOnly:
     return construct
 
 
-def plan_only(spec: QuerySpec) -> str | None:
-    """The key of the first plan-only construct the spec carries, or None."""
-    return next((c.key for c in CONSTRUCTS.values() if c.found(spec)), None)
+def plan_only(spec: QuerySpec, snapshot: KnowledgeSnapshot | None = None) -> str | None:
+    """The key of the first plan-only construct the spec carries, or None. Over
+    `snapshot`, only one a later path would read otherwise (PlanOnly.apart)."""
+    return next(
+        (
+            c.key
+            for c in CONSTRUCTS.values()
+            if c.found(spec) and (snapshot is None or c.apart is None or c.apart(spec, snapshot))
+        ),
+        None,
+    )
+
+
+def _selected_vias(value: object) -> Iterator[list[str]]:
+    """Every relationship path an executable reference of `value` names."""
+    if isinstance(value, Condition | Dimension | ColumnRef) and value.via:
+        yield value.via
+    if isinstance(value, BaseModel):
+        for name in type(value).model_fields:
+            yield from _selected_vias(getattr(value, name))
+    elif isinstance(value, list | tuple):
+        for item in value:
+            yield from _selected_vias(item)
 
 
 def selected_join_paths(spec: QuerySpec) -> bool:
     """Whether an executable reference names a relationship path explicitly."""
+    return next(_selected_vias(spec), None) is not None
 
-    def present(value: object) -> bool:
-        if isinstance(value, Condition | Dimension | ColumnRef) and value.via:
+
+def chooses_a_role(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> bool:
+    """Whether a relationship path the spec names is a choice: its ends are related by
+    another shortest path too, or it is not the shortest. A path that is the one shortest
+    relationship between its ends is the join every path takes unasked (resolve_tables.
+    join_path without `via`): no later path reads it otherwise (BIRD-Interact s2b: a
+    follow-up naming its only join was held from every later path, none answering it).
+    A path naming a join the knowledge does not hold is a choice (never read otherwise)."""
+    from core.query.plan.resolve_tables import candidate_paths
+
+    joins = {j.id: j for j in snapshot.joins}
+    for via in _selected_vias(spec):
+        chain = [joins[ident] for ident in via if ident in joins]
+        if len(chain) != len(via):
             return True
-        if isinstance(value, BaseModel):
-            return any(present(getattr(value, name)) for name in type(value).model_fields)
-        if isinstance(value, list | tuple):
-            return any(present(item) for item in value)
-        return False
-
-    return present(spec)
+        shortest = candidate_paths(snapshot, chain[0].child_table, chain[-1].parent_table)
+        if shortest != (tuple(via),):
+            return True
+    return False
 
 
-# Direct SQL and Ontop receive the question's words, not these selected relationships.
+# Direct SQL and Ontop receive the question's words, not these selected relationships: a
+# relationship one of several between its tables, or another than the shortest, is held.
 register(PlanOnly("membership", ("Dimension.membership",), membership_present))
 register(
-    PlanOnly("join.via", ("Dimension.via", "Condition.via", "ColumnRef.via"), selected_join_paths)
+    PlanOnly(
+        "join.via",
+        ("Dimension.via", "Condition.via", "ColumnRef.via"),
+        selected_join_paths,
+        apart=chooses_a_role,
+    )
 )
 
 
