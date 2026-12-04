@@ -213,3 +213,82 @@ def test_what_is_sent_back_names_each_word_and_why():
         "high-pressure", "pressure"
     )))  # fmt: skip
     assert "'high-pressure'" in said and "flows.pressure > 80" in said
+
+
+class _Readings:
+    """A spec writer answering each reading in turn (the last again after)."""
+
+    def __init__(self, *specs: dict):
+        self.specs, self.calls = list(specs), []
+
+    def converse(self, **request):
+        self.calls.append(request)
+        spec = self.specs[min(len(self.calls), len(self.specs)) - 1]
+        return {
+            "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
+            "usage": {"inputTokens": 10, "outputTokens": 5},
+        }
+
+
+def _spec_answer(model, question="고액 결제 국가별 매출"):
+    return answer(
+        question,
+        SNAPSHOT,
+        client=model,
+        model_id="m",
+        run_sql=lambda *_: result_rows(),
+        today=date(2026, 9, 24),
+    )
+
+
+def test_a_spec_sent_back_for_a_word_says_so_on_its_answer():
+    dropped = by_country(restricting=[_words("고액")]).model_dump(mode="json")
+    result = _spec_answer(_Readings(dropped))
+    assert result.status == "answered"
+    assert [(n.code, n.params) for n in result.notes if n.code.startswith("sent_back.")] == [
+        ("sent_back.restricting_dropped", {"word": "고액"})
+    ]
+
+
+def test_a_spec_refusing_after_a_word_was_sent_back_asks_the_word():
+    # Read again into a refusal asking nothing, no reason of its kind (BIRD-Interact s2d):
+    # the word sent back is asked, not refused for.
+    dropped = by_country(restricting=[_words("고액")]).model_dump(mode="json")
+    refused = {"answerable": False, "reason": ""}
+    result = _spec_answer(_Readings(dropped, refused))
+    assert result.status == "needs_clarification", result.message
+    assert result.clarification is not None and result.clarification.term == "고액"
+    assert result.clarification.options == []
+    assert "'고액'" in result.message
+    # A refusal naming a value the catalog lacks is the answer, not a question back.
+    absent = {**refused, "refused_for": "data", "lacks": ["dw.sales.premium_flag"]}
+    result = _spec_answer(_Readings(dropped, absent))
+    assert result.status == "not_answerable"
+
+
+def test_direct_sql_sent_back_for_a_value_notes_its_column_and_value(monkeypatch):
+    guessed = WrittenSql(
+        answerable=True,
+        restricting=[_words("intense", "flows.level")],
+        sql=f"{ALL} WHERE level = 'High'",
+    )
+    got, _ = _direct(monkeypatch, "List the intense flows", guessed, guessed)
+    sent = [n for n in got.notes if not isinstance(n, str)]
+    assert [(n.code, n.params) for n in sent] == [
+        ("sent_back.untold_value", {"column": "flows.level", "value": "High"})
+    ]
+
+
+def test_sparql_sent_back_for_a_word_carries_its_note():
+    rows = f"?r a <{table_class(KNOWN, 'dw.flows')}> ."
+    every = f"SELECT ?r WHERE {{ {rows} }} LIMIT 5"
+    record = [{"words": "risky", "by": []}]
+    model = Model(
+        {"answerable": True, "restricting": record, "sparql": every},
+        {"answerable": True, "restricting": record, "sparql": every},
+    )
+    written, _ = to_sparql("the top risky flows", KNOWN, model, "m", date(2026, 7, 30))
+    assert [(n.code, n.params) for n in written._sent_back] == [
+        ("sent_back.restricting_dropped", {"word": "risky"})
+    ]
+    assert "_sent_back" not in written.model_dump()

@@ -869,6 +869,17 @@ class QuerySpec(BaseModel):
         "스펙의 필드로 그 계산을 표현할 수 없음(그 모양의 이름은 unsupported에). 답할 수 "
         "있으면 비움",
     )
+    # What a refusal for want of data says is missing, as the catalog would name it: the
+    # code looks each up (catalog_lacks), and only a refusal whose every name is absent
+    # from the catalog is final; one naming nothing, or something the catalog holds (a
+    # field inside a JSON column it reads), goes on to a later path (answer._what_it_asks).
+    lacks: list[str] = Field(
+        default=[],
+        exclude_if=lambda v: not v,
+        description="refused_for=data일 때 질문에 필요한데 카탈로그에 없는 값마다 하나씩, "
+        "카탈로그가 부를 이름으로: table.column (JSON 텍스트 컬럼 안의 필드면 "
+        "table.column.필드경로). 그 밖에는 비움",
+    )
     stated: list[Stated] = Field(
         default=[],
         description="질문이 세는 범위를 정한 말(기간, 숫자로 말한 조건, 나이·가입 기간과 그 "

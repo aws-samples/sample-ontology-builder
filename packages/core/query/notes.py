@@ -475,6 +475,27 @@ KO = {
         "'{term}'의 정의 중 '{words}'을(를) 적용했다고 했지만 SQL에 {missing}이(가) 없습니다."
     ),
     "told.declined": "'{term}'의 정의 중 '{words}'은(는) 적용하지 않았습니다: {why}",
+    # What a path's first writing did that the code sent back once to be written again
+    # (untold_values, restricting_words, previous_answer, condition_coverage): said, so
+    # which send-back shaped the answer is read from the answer, not only the log.
+    "sent_back.untold_value": (
+        "처음 쓴 쿼리가 질문, 답해 주신 말, 정의 어디에도 없는 값({column} = '{value}')으로 "
+        "행을 걸러 다시 쓰게 했습니다."
+    ),
+    "sent_back.restricting_dropped": (
+        "처음 쓴 쿼리가 질문의 '{word}'(으)로 행을 좁히지 않아 다시 쓰게 했습니다."
+    ),
+    "sent_back.restricting_guessed": (
+        "처음 쓴 쿼리가 '{word}'의 기준값({condition})을 주어진 것 없이 정해 다시 쓰게 했습니다."
+    ),
+    "sent_back.unkept": "앞 답을 고친 처음 쿼리가 앞 답의 {part}을(를) 빠뜨려 다시 쓰게 했습니다.",
+    "sent_back.unplaced": (
+        "앞 답을 고친 처음 쿼리가 {condition} 조건을 {table}의 행을 순위 매기거나 자른 뒤에야 "
+        "걸어 다시 쓰게 했습니다."
+    ),
+    "sent_back.condition_dropped": (
+        "처음 해석이 질문의 '{words}'을(를) 조건으로 담지 않아 다시 해석하게 했습니다."
+    ),
     "figure.project_definition": (
         "이 프로젝트의 정의는 {project}({project_table})입니다. 이 답은 다른 정의인 "
         "{metric}({table})으로 셌습니다."

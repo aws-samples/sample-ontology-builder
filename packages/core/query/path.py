@@ -89,7 +89,8 @@ class PathAnswer(BaseModel):
     column_types: list[str] = []
     column_schema: ColumnSchema | None = Field(default=None, exclude_if=lambda value: value is None)
     rows: list[list[str | None]] = []
-    notes: list[str] = []
+    # Its own words (a text note each), or a note the code made, coded (a send-back).
+    notes: list[Note | str] = []
     message: str = ""
     # What its model's words (its reason, in `notes` or `message`) claim, quoted (said.py).
     said: list[Said] = Field(default=[], exclude_if=lambda v: not v)

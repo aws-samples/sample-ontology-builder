@@ -82,8 +82,11 @@ PLAIN = snapshot(
 # keeps them and held by the code to the query's conditions (query/restricting_words.py):
 # a word nothing given defines is asked back, never guessed nor dropped. Direct's again
 # at its merge with the narrowed entity rules.
+# Repinned 2026-12-05 for intent: a refusal for want of data names each missing value in
+# `lacks` (table.column, a JSON field as table.column.path); the code looks each up
+# (query/catalog_lacks.py), and a refusal naming nothing or something held goes on.
 BEFORE = {
-    intent: "801735858ded28a46fbabc5f977af1b02fc1a01c0a190b0d6b45c22584f380c3",
+    intent: "5e451cebd378e2ddf4403362326c4ac875e7013e9ea7c49628fa3c695abb5ebf",
     sparql: "425133b2894c9dde9fa1cabe9e91131d5f0e50dd988c03c1fc46cc16d48fdc5f",
     direct: "551988a6c649647338d198034f31900dd3d448734455f16823cd7a25c055e114",
 }

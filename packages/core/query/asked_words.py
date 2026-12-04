@@ -115,6 +115,13 @@ _SAID: dict[str, dict[str, str]] = {
             "(計算式)を教えてください。"
         ),
     },
+    # A word of the question narrowing its rows that nothing given defines, sent back to be
+    # kept or asked and refused instead (answer._sent_word_asked): which rows it means.
+    "restricting": {
+        "ko": "'{word}'은(는) 어떤 행을 말하나요? 어떤 값이나 기준으로 거를지 알려 주세요.",
+        "en": "Which rows does '{word}' mean? Please say which values or criteria keep them.",
+        "ja": "「{word}」はどの行を指しますか? どの値や基準で絞り込むか教えてください。",
+    },
     # Not questions back: what an answer says when no path answered it (answer.py's
     # REFUSED_BY_SPEC, _PLAN_FAILED, _PLAN_CRASHED, _PATH_FAILED: the same Korean).
     "refused_not_answerable": {

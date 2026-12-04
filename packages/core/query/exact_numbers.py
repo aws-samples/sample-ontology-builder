@@ -10,9 +10,12 @@ part (7 / 2 is 3).
 So, before the SQL runs:
 - A value compared (<, <=, >, >=, BETWEEN) or ordered by is the value, not its rounding:
   ROUND(x, 2) > 8 keeps the rows whose x is above 8, and an order is the values' own (a
-  tie of two rounded values is no tie). A figure a CTE or a subquery rounds is rounded
-  where it is shown instead, when what reads it only shows, compares or orders by it.
-  An equality keeps its rounding: a rounded value asked to be one.
+  tie of two rounded values is no tie), a window's order (a rank) as the query's. A
+  figure a CTE or a subquery rounds is rounded where it is shown instead, when what reads
+  it only shows, compares, orders or partitions by it (a partition by its rounding, as a
+  GROUP BY). An ORDER BY name is read as the engine reads it: the output of that name
+  first, its case aside, so the value it orders by is named by its source where an output
+  shares its name. An equality keeps its rounding: a rounded value asked to be one.
 - A DOUBLE rounded is rounded as the decimal its 15 significant digits write (what a
   double holds exactly): 0.285 to 0.29, as the data's decimals round.
 - A division of exact numbers (integers, decimals) and an average of decimals are taken
@@ -187,45 +190,46 @@ class _Kinds:
         value = found[0]
         return value.this if isinstance(value, exp.Alias) else value
 
+    def source(self, scope: Scope, column: exp.Column) -> tuple[str, Scope | exp.Table] | None:
+        """The source of `scope` a column of it reads, by the name `scope` knows it by (a
+        table's alias or name, a subquery's or a CTE's); None when that is not known."""
+        name = column.name.lower()
+        sources = {k.lower(): (k, v[1]) for k, v in scope.selected_sources.items()}
+        if column.table:
+            found = sources.get(column.table.lower())
+            return found if found is not None and isinstance(found[1], Scope | exp.Table) else None
+        candidates: list[tuple[str, Scope | exp.Table]] = []
+        for key, source in sources.values():
+            if isinstance(source, exp.Table):
+                known = self._table_columns(source)
+                if known is None:
+                    return None
+                if any(c.lower() == name for c in known):
+                    candidates.append((key, source))
+            elif isinstance(source, Scope):
+                if self.projection(source, name) is not None:
+                    candidates.append((key, source))
+                elif not isinstance(source.expression, exp.Select) or any(
+                    p.is_star for p in source.expression.expressions
+                ):
+                    return None
+            else:
+                return None
+        return candidates[0] if len(candidates) == 1 else None
+
     def read(self, column: exp.Column) -> tuple[Scope, str] | tuple[None, str] | None:
         """The source a column reads: (the CTE's or subquery's scope, the name), or (None,
         its table type) for a table's column; None when that is not known."""
         scope = self.scope_of(column)
-        if scope is None:
+        found = None if scope is None else self.source(scope, column)
+        if found is None:
             return None
-        name = column.name.lower()
-        sources = {k.lower(): v for k, v in scope.selected_sources.items()}
-        if column.table:
-            candidates = [sources.get(column.table.lower())]
-        else:
-            candidates = []
-            for entry in sources.values():
-                source = entry[1]
-                if isinstance(source, exp.Table):
-                    known = self._table_columns(source)
-                    if known is None:
-                        return None
-                    if any(c.lower() == name for c in known):
-                        candidates.append(entry)
-                elif isinstance(source, Scope):
-                    if self.projection(source, name) is not None:
-                        candidates.append(entry)
-                    elif not isinstance(source.expression, exp.Select) or any(
-                        p.is_star for p in source.expression.expressions
-                    ):
-                        return None
-                else:
-                    return None
-        if len(candidates) != 1 or candidates[0] is None:
-            return None
-        source = candidates[0][1]
+        name, source = column.name.lower(), found[1]
         if isinstance(source, Scope):
             return (source, name) if self.projection(source, name) is not None else None
-        if isinstance(source, exp.Table):
-            known = self._table_columns(source) or {}
-            typed = next((t for c, t in known.items() if c.lower() == name), None)
-            return None if typed is None else (None, typed)
-        return None
+        known = self._table_columns(source) or {}
+        typed = next((t for c, t in known.items() if c.lower() == name), None)
+        return None if typed is None else (None, typed)
 
     def kind(self, node: exp.Expr | None, depth: int = 0) -> str | None:
         node = _bare(node)
@@ -318,9 +322,23 @@ def _climbed(node: exp.Expr) -> exp.Expr:
     return node
 
 
+def _names_output(column: exp.Column) -> bool:
+    """Whether a column of a query's ORDER BY is one of its outputs: the engine reads an
+    unqualified name there as the output of that name first, its case aside (a window's
+    ORDER BY reads the rows', never an output)."""
+    order = column.find_ancestor(exp.Order, exp.Select, exp.Window)
+    if column.table or not isinstance(order, exp.Order):
+        return False
+    select = order.parent
+    if not isinstance(select, exp.Select):
+        return False
+    return column.name.lower() in {p.alias_or_name.lower() for p in select.expressions}
+
+
 def _use(column: exp.Column) -> str | None:
-    """How a query reads a column: compared, ordered by, or shown (a projection of a
-    query that neither groups nor deduplicates by it); None for any other reading."""
+    """How a query reads a column: compared, ordered by (by its query or a window),
+    partitioned by (a window's), or shown (a projection of a query that neither groups
+    nor deduplicates by it); None for any other reading."""
     node = _climbed(column)
     parent = node.parent
     if isinstance(parent, (*_COMPARED, exp.Between)):
@@ -328,9 +346,11 @@ def _use(column: exp.Column) -> str | None:
     if (
         isinstance(parent, exp.Ordered)
         and isinstance(parent.parent, exp.Order)
-        and isinstance(parent.parent.parent, exp.Select)
+        and isinstance(parent.parent.parent, exp.Select | exp.Window)
     ):
         return "ordered"
+    if isinstance(parent, exp.Window) and node.arg_key == "partition_by":
+        return "partitioned"
     projection = parent if isinstance(parent, exp.Alias) else node
     select = projection.parent
     if (
@@ -345,7 +365,8 @@ def _use(column: exp.Column) -> str | None:
 
 def _lift_one(tree: exp.Expr, kinds: _Kinds) -> bool:
     """Move one rounding out of a CTE or a subquery into the projections showing it, when
-    every reading of it shows, compares or orders by it. Whether one was moved."""
+    every reading of it shows, compares, orders by or partitions by it (a partition by
+    its rounding). Whether one was moved."""
     scopes = kinds.scopes
     for scope in scopes:
         select = scope.expression
@@ -369,13 +390,13 @@ def _lift_one(tree: exp.Expr, kinds: _Kinds) -> bool:
             value, places = rounded
             projection.set("this", value.copy())
             for column, use in zip(readers, uses, strict=True):
-                if use == "shown":
-                    shown = _climbed(column)
-                    round_it = exp.Round(this=shown.copy(), decimals=exp.Literal.number(places))
-                    if isinstance(shown.parent, exp.Alias):
-                        shown.replace(round_it)
-                    else:
-                        shown.replace(exp.Alias(this=round_it, alias=column.this.copy()))
+                read = _climbed(column)
+                round_it = exp.Round(this=read.copy(), decimals=exp.Literal.number(places))
+                if use == "shown" and not isinstance(read.parent, exp.Alias):
+                    read.replace(exp.Alias(this=round_it, alias=column.this.copy()))
+                elif use in ("shown", "partitioned"):
+                    # A partition keeps the groups the rounded value makes, as a GROUP BY.
+                    read.replace(round_it)
             return True
     return False
 
@@ -395,8 +416,8 @@ def _readers(
         if reads_inner and starred:
             return None
         for column in scope.columns:
-            if column.name.lower() != name:
-                continue
+            if column.name.lower() != name or _names_output(column):
+                continue  # an output named so reads its own projection (ordered after)
             read = kinds.read(column)
             if read is None:
                 return None
@@ -405,7 +426,42 @@ def _readers(
     return found
 
 
-def _unround_compared_and_ordered(tree: exp.Expr) -> bool:
+def _ordered_by(
+    value: exp.Expr, select: exp.Select, kinds: _Kinds, written: bool
+) -> exp.Expr | None:
+    """`value`, what a rounding `select` orders by rounds, as its ORDER BY is to read it:
+    a name of the rows' columns that one of the query's outputs is named too, qualified by
+    its source, so that the engine does not read the output (rounded) for it. `written`:
+    the rounding is the ORDER BY's own, whose names an output of the same name already
+    reads (one that is that column is qualified, any other output leaves it as written).
+    None where its source is not known."""
+    outputs = {p.alias_or_name.lower(): p for p in select.expressions if p.alias_or_name}
+    scope = kinds.scope_of(select)
+    copied = _operand(value)
+    names = [copied] if isinstance(copied, exp.Column) else list(copied.find_all(exp.Column))
+    for column in names:
+        output = outputs.get(column.name.lower())
+        if column.table or output is None:
+            continue
+        if written:
+            read = _bare(output.this if isinstance(output, exp.Alias) else output)
+            if not isinstance(read, exp.Column) or read.name.lower() != column.name.lower():
+                return None
+            if read.table:
+                column.set("table", read.args["table"].copy())
+                continue
+        if scope is None:
+            return None
+        sources = list(scope.selected_sources)
+        found = kinds.source(scope, column)
+        key = found[0] if found is not None else sources[0] if len(sources) == 1 else None
+        if key is None:
+            return None
+        column.set("table", exp.to_identifier(key))
+    return copied
+
+
+def _unround_compared_and_ordered(tree: exp.Expr, kinds: _Kinds) -> bool:
     changed = False
     for node in list(tree.find_all(*_COMPARED, exp.Between)):
         keys = ("this", "low", "high") if isinstance(node, exp.Between) else ("this", "expression")
@@ -413,6 +469,14 @@ def _unround_compared_and_ordered(tree: exp.Expr) -> bool:
             rounded = rounding(node.args.get(key))
             if rounded is not None:
                 node.set(key, _operand(rounded[0]))
+                changed = True
+    # A window orders by the rows' values: no output is named there.
+    for window in list(tree.find_all(exp.Window)):
+        order = window.args.get("order")
+        for ordered in order.expressions if isinstance(order, exp.Order) else []:
+            rounded = rounding(ordered.this)
+            if rounded is not None:
+                ordered.set("this", _operand(rounded[0]))
                 changed = True
     for select in list(tree.find_all(exp.Select)):
         order = select.args.get("order")
@@ -422,7 +486,9 @@ def _unround_compared_and_ordered(tree: exp.Expr) -> bool:
         for ordered in order.expressions:
             key = ordered.this
             rounded = rounding(key)
+            written = rounded is not None
             if rounded is None:
+                # An ORDER BY name is the output of that name first, its case aside.
                 projection = None
                 position = _ordinal(key)
                 if isinstance(key, exp.Column) and not key.table:
@@ -432,8 +498,9 @@ def _unround_compared_and_ordered(tree: exp.Expr) -> bool:
                 if projection is not None:
                     value = projection.this if isinstance(projection, exp.Alias) else projection
                     rounded = rounding(value)
-            if rounded is not None:
-                ordered.set("this", _operand(rounded[0]))
+            unrounded = None if rounded is None else _ordered_by(rounded[0], select, kinds, written)
+            if unrounded is not None:
+                ordered.set("this", unrounded)
                 changed = True
     return changed
 
@@ -546,7 +613,7 @@ def exact_numbers_of(sql: str, columns: Mapping[str, Mapping[str, str]]) -> str:
             if not _lift_one(tree, _Kinds(tree, columns)):
                 break
             changed = True
-        changed = _unround_compared_and_ordered(tree) or changed
+        changed = _unround_compared_and_ordered(tree, _Kinds(tree, columns)) or changed
         changed = _divided_and_averaged_in_double(tree, _Kinds(tree, columns)) or changed
         changed = _rounded_as_decimals(tree, _Kinds(tree, columns)) or changed
         return tree.sql(dialect=DIALECT) if changed else sql
