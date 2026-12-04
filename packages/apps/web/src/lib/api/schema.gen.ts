@@ -12009,8 +12009,10 @@ export interface components {
              * @default []
              */
             compare: components["schemas"]["MeasureCompare"][];
-            /** @description 질문이 상위·하위 n개를 물을 때만. 없으면 모든 그룹을 보여 준다 (순서는 정해져 있다: 시간 기준이면 시간 순, 아니면 첫 측정값이 큰 순) */
+            /** @description 질문이 상위·하위 n개를 물을 때만. 없으면 모든 그룹을 보여 준다 (순서: sort가 있으면 그 순, 없으면 시간 기준이면 시간 순, 아니면 첫 측정값이 큰 순) */
             top?: components["schemas"]["Top"] | null;
+            /** @description 질문이 행을 보일 순서를 한 측정값으로 정할 때만 (예: 'X 순으로 정렬', 'X가 높은 순으로'): 그 측정값과 방향. top이 있으면 top의 n개를 고른 뒤 이 순서로 보인다. 상위·하위 n개를 고를 순위는 top.measure */
+            sort?: components["schemas"]["Sort"] | null;
             /**
              * Offset
              * @description 앞에서 건너뛸 행 수 (두 번째로 높은 = 1, 3위~5위 → 2). 보일 행 수는 top의 n
@@ -13790,6 +13792,25 @@ export interface components {
             /** Overlap */
             overlap: number;
         };
+        /**
+         * Sort
+         * @description The order the question asks the rows shown in, by one measure, the highest first or
+         *     the lowest: every row, or the top n once they are picked (definition table
+         *     order.asked).
+         */
+        Sort: {
+            /**
+             * Measure
+             * @description 정렬할 measures의 순서(0부터, 파생 측정값도 된다)
+             */
+            measure: number;
+            /**
+             * Lowest
+             * @description true: 낮은 값부터
+             * @default false
+             */
+            lowest: boolean;
+        };
         /** Source */
         Source: {
             /** Id */
@@ -14747,7 +14768,8 @@ export interface components {
         };
         /**
          * Top
-         * @description The first n rows by the first measure: the highest, or the lowest.
+         * @description The first n rows by one measure (the first unless `measure` names another): the
+         *     highest, or the lowest.
          */
         Top: {
             /**
@@ -14761,6 +14783,12 @@ export interface components {
              * @default false
              */
             lowest: boolean;
+            /**
+             * Measure
+             * @description 순위를 매길 measures의 순서(0부터, 파생 측정값도 된다). 질문이 순위를 매기는 값이 첫 측정값이 아닐 때만
+             * @default 0
+             */
+            measure: number;
         };
         /**
          * TopPerGroup

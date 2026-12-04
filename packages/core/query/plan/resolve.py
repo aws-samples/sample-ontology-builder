@@ -50,6 +50,7 @@ from core.query.plan.resolve_fields import (
     _time_columns,
     _top_per_group,
     incomplete,
+    ranking,
     set_fields,
     time_of,
 )
@@ -274,6 +275,7 @@ def _funnel(
             ("dimensions", spec.dimensions),
             ("rows_in", spec.rows_in),
             ("top", spec.top),
+            ("sort", spec.sort),
             ("top_per_group", spec.top_per_group),
             ("compare", spec.compare),
             ("offset", spec.offset),
@@ -842,6 +844,7 @@ def _part_spec(
             "filters": filters,
             "period": period,
             "top": None,
+            "sort": None,
             "offset": 0,
             "top_per_group": None,
             "compare": [],
@@ -908,6 +911,7 @@ def _met(
                 # The whole's figure is the ratio of the two sides.
                 measures[m.index] = replace(measures[m.index], divided_by=replace(m, name=""))
     period = _period(snapshot, spec, tables, today, question)
+    ranked, shown_in = ranking(spec)
     dimensions = tuple(
         replace(d, column=bound_column(_table(snapshot, axis.table), axis.column))
         if axis is not None and d.index == spec.dimensions.index(axis)
@@ -925,6 +929,8 @@ def _met(
         lowest=bool(spec.top and spec.top.lowest),
         offset=spec.offset,
         set_fields=set_fields(spec),
+        ranked=ranked,
+        sort=shown_in,
         derived=_derived(spec),
         top_per_group=_top_per_group(spec),
         compare=_compare(spec, measures.values()),

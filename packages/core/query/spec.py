@@ -641,7 +641,8 @@ ROWS_SHOWN = 1000
 
 
 class Top(BaseModel):
-    """The first n rows by the first measure: the highest, or the lowest."""
+    """The first n rows by one measure (the first unless `measure` names another): the
+    highest, or the lowest."""
 
     n: int = Field(
         ge=1,
@@ -649,6 +650,21 @@ class Top(BaseModel):
         description="보일 행 수, offset 뒤에서 센다 (상위 5 → 5, 3위~5위 → offset 2, n 3)",
     )
     lowest: bool = Field(default=False, description="true: 가장 낮은 n개 (하위 n)")
+    measure: int = Field(
+        default=0,
+        ge=0,
+        description="순위를 매길 measures의 순서(0부터, 파생 측정값도 된다). 질문이 순위를 매기는 "
+        "값이 첫 측정값이 아닐 때만",
+    )
+
+
+class Sort(BaseModel):
+    """The order the question asks the rows shown in, by one measure, the highest first or
+    the lowest: every row, or the top n once they are picked (definition table
+    order.asked)."""
+
+    measure: int = Field(ge=0, description="정렬할 measures의 순서(0부터, 파생 측정값도 된다)")
+    lowest: bool = Field(default=False, description="true: 낮은 값부터")
 
 
 class RecordSource(BaseModel):
@@ -778,7 +794,13 @@ class QuerySpec(BaseModel):
     top: Top | None = Field(
         default=None,
         description="질문이 상위·하위 n개를 물을 때만. 없으면 모든 그룹을 보여 준다 "
-        "(순서는 정해져 있다: 시간 기준이면 시간 순, 아니면 첫 측정값이 큰 순)",
+        "(순서: sort가 있으면 그 순, 없으면 시간 기준이면 시간 순, 아니면 첫 측정값이 큰 순)",
+    )
+    sort: Sort | None = Field(
+        default=None,
+        description="질문이 행을 보일 순서를 한 측정값으로 정할 때만 (예: 'X 순으로 정렬', "
+        "'X가 높은 순으로'): 그 측정값과 방향. top이 있으면 top의 n개를 고른 뒤 이 순서로 "
+        "보인다. 상위·하위 n개를 고를 순위는 top.measure",
     )
     offset: int = Field(
         default=0,
@@ -835,7 +857,7 @@ class QuerySpec(BaseModel):
 
     @property
     def order(self) -> Literal["desc", "asc"]:
-        """The first measure's direction the rows are ranked in."""
+        """The direction the rows are ranked in by the ranked measure (top.measure)."""
         return "asc" if self.top and self.top.lowest else "desc"
 
 

@@ -51,6 +51,7 @@ from core.query.plan.bound import (
     BoundPredicate,
     BoundRowsIn,
     BoundRule,
+    BoundSort,
     BoundSpan,
     BoundSpec,
     BoundTopPerGroup,
@@ -892,6 +893,7 @@ def _one(
                 raise ResolveError("period.no_time", measure="-", table=counted[0].id)
             if period.column is None:
                 period = replace(period, column=bound_column(counted[0], time))
+    ranked, shown_in = ranking(spec)
     return BoundSpec(
         tables=tuple(bound_table(t) for t in counted),
         measures=measures,
@@ -903,6 +905,8 @@ def _one(
         lowest=bool(spec.top and spec.top.lowest),
         offset=spec.offset,
         set_fields=set_fields(spec),
+        ranked=ranked,
+        sort=shown_in,
         derived=derived,
         top_per_group=_top_per_group(spec),
         compare=_compare(spec, measures),
@@ -1510,6 +1514,20 @@ def _derived(spec: QuerySpec) -> tuple[BoundDerived, ...]:
     if found and not base:
         raise ResolveError("answer.nothing")
     return tuple(found)
+
+
+def ranking(spec: QuerySpec) -> tuple[int, BoundSort | None]:
+    """The measure the rows are ranked by for top and offset (top.measure, else the first)
+    and the order the question asks them shown in (sort), each a measure of the spec
+    (definition table order.asked)."""
+    ranked = spec.top.measure if spec.top else 0
+    asked = spec.sort
+    for measure in (ranked, *([asked.measure] if asked else [])):
+        if spec.measures and not 0 <= measure < len(spec.measures):
+            raise ResolveError("order.index", measure=measure)
+    if asked is not None and not spec.measures:
+        raise ResolveError("top.no_measure")
+    return ranked, BoundSort(asked.measure, asked.lowest) if asked else None
 
 
 def _top_per_group(spec: QuerySpec) -> BoundTopPerGroup | None:

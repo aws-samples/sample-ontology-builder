@@ -36,12 +36,15 @@ PLAIN = snapshot(
 # lists and explicit denominator_scope; direct's and sparql's default result windows and
 # explicit temporal axes; the prompts' numbered sections, their examples placeholders; all
 # three paths' words to the reader in the question's language, not Korean alone.
+# Repinned 2026-12-04: intent's order asked (top.measure, sort: the figure ranked or
+# sorted by, the measures in the question's column order) and direct's entity grouped
+# by its table's measured key and a figure of an entity computed per entity first.
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
 # test_intent_join_catalog; it has no live-model prompt-ab comparison.
 BEFORE = {
-    intent: "1a42d583d202d6c9fa406bc323b240cc9284f193a8a82db656f610fe30103c96",
+    intent: "55024ed6fcf074e973acb82e4ca851211c054e9b1ba5c09c0c980a5177969ee2",
     sparql: "077c1f5c1a0f455b41dbd4be743d8b5727ce210ad97e4f07c4a1e15584e60a88",
-    direct: "d1adfd3a8ae8f65aee461b5afad59ad1ef2a42e184bd7075628bcff127a7c37c",
+    direct: "157e85ee0b145c43b074efb3e3d8484f7b3be8d592a5e2625d9a1d41da0133b3",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")

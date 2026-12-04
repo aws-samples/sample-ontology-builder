@@ -167,6 +167,7 @@ export default {
     '{{table}} has no coordinate columns (latitude, longitude), so no distance can be measured.',
   'near.table':
     "Nearness is read of the counted table's ({{counted}}) rows only: the relation is defined of the rows of {{table}}.",
+  'order.index': 'The ranking or order refers to a measure ({{measure}}) that does not exist.',
   'over.aggregation':
     "{{measure}}: how to combine the step's results again could not be decided, so it was not calculated.",
   'over.measures': 'The inner query must contain measures to aggregate, without derived values.',

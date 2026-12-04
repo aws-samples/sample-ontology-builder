@@ -501,7 +501,9 @@ def fields_of(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[tuple[str, st
                 name, kind = _condition(scope, c)
                 found.add((name, kind, "filter"))
     if (spec.top is not None or spec.top_per_group is not None or spec.compare) and spec.measures:
-        ranked = spec.top_per_group.measure if spec.top_per_group else 0
+        ranked = spec.top.measure if spec.top else 0
+        if spec.top_per_group:
+            ranked = spec.top_per_group.measure
         if ranked < len(spec.measures):
             found.add(("top", scope.result(spec.measures[ranked]), "order"))
     return found

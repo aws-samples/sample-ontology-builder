@@ -977,24 +977,48 @@ def bin_labels(edges: tuple[float, ...]) -> tuple[str, ...]:
 
 
 def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
-    """§D11 (T3): the first n asked are the first n by the first measure, shown in time
-    order when the rows have a time bucket; without them a series keeps its newest rows,
-    anything else its first by the first measure; ROWS_SHOWN at most, one row more read
-    so that the answer knows it was cut."""
+    """§D11 (T3): the first n asked are the first n by the ranked measure (top.measure,
+    else the first), shown in the order asked (sort), else in time order when the rows
+    have a time bucket; without them the rows are in the order asked, else a series keeps
+    its newest rows, anything else its first by the first measure; ROWS_SHOWN at most, one
+    row more read so that the answer knows it was cut (definition table order.asked)."""
     grain = tuple(k.name for k in keys)
     ordered_by = next((k for k in keys if k.grain), None)
     rest = [k.name for k in keys if k is not ordered_by]
     read = ROWS_SHOWN + 1
-    rank = SortKey("m0", desc=not spec.lowest, nulls_first=False) if spec.measures else None
+    rank = (
+        SortKey(f"m{spec.ranked}", desc=not spec.lowest, nulls_first=False)
+        if spec.measures
+        else None
+    )
+    asked = (
+        Sort(
+            input=shown,
+            keys=TotalOrder(
+                (
+                    SortKey(f"m{spec.sort.measure}", desc=not spec.sort.lowest, nulls_first=False),
+                    *(SortKey(n) for n in grain),
+                ),
+                grain,
+            ),
+            source=frozenset({"sort"}),
+        )
+        if spec.sort is not None
+        else None
+    )
     cut_source = frozenset({*(["top"] if spec.top else []), *(["offset"] if spec.offset else [])})
     if spec.top or spec.offset:
         assert rank is not None
         by_rank = Sort(input=shown, keys=TotalOrder((rank, *(SortKey(n) for n in grain)), grain))
         cut = Limit(input=by_rank, n=spec.top or read, offset=spec.offset, source=cut_source)
+        if asked is not None:
+            return replace(asked, input=cut)
         if ordered_by is None:
             return cut
         in_time = (SortKey(ordered_by.name), *(SortKey(n) for n in rest))
         return Sort(input=cut, keys=TotalOrder(in_time, grain))
+    if asked is not None:
+        return Limit(input=asked, n=read)
     if ordered_by is not None:
         names = [ordered_by.name, *rest]
         # The newest buckets, in the oldest kept the groups in their order, the rows of no
