@@ -58,6 +58,15 @@ Rules:
   SPARQL returns neither a list nor an object: record the form as asked (the host
   passes the question on), never a GROUP_CONCAT string for it. `identifier`: the person
   asked for an id or code itself, not for the thing it names.
+- `restricting`, before the SPARQL: each word of the question (or of the person's
+  replies) that narrows which rows count by a quality, a state or a kind ("risky",
+  "high-pressure", "under intensive monitoring", "active"), in its words, with `by`: the
+  properties its FILTER or triple reads, or the `terms` term or the metric defining it.
+  Not a number, a date or a period the question states, nor an order or a rank (the
+  highest, the top n). Keep its rows by what you were given (a column's values or their
+  labels, `terms`, a metric's or a document's definition, the person's answers); with
+  nothing given defining it, never guess a value or a cut-off for it, and never leave it
+  out: it is a word undefined (below). The host holds each one to the SPARQL's conditions.
 - For a simple GROUP BY selecting all directly bound scalar group variables and plain
   aggregates (including COUNT(DISTINCT ?id)), omit ORDER BY and display-only LIMIT
   unless the question explicitly requests order, top/bottom N or an offset.

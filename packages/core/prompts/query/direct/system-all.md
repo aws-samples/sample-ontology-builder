@@ -69,6 +69,15 @@ Rules:
   AS JSON), ...]) AS JSON), keyed by the names the person gave, else by each value's
   output name); else `value`. `identifier`: the person asked for an id or code itself,
   not for the thing it names.
+- `restricting`, before the SQL: each word of the question (or of the person's replies)
+  that narrows which rows count by a quality, a state or a kind ("risky", "high-pressure",
+  "under intensive monitoring", "active"), in its words, with `by`: the catalog columns
+  its condition reads, or the `terms` term or the metric defining it. Not a number, a
+  date or a period the question states, nor an order or a rank (the highest, the top n).
+  Keep its rows by what you were given (a column's values or their labels, `terms`, a
+  metric's or a document's definition, the person's answers); with nothing given defining
+  it, never guess a value or a cut-off for it, and never leave it out: it is a word
+  undefined (below). The host holds each one to the SQL's conditions.
 - If the question explicitly requests an order, top/bottom N, or an offset, write that
   ORDER BY and its requested LIMIT/OFFSET.
 - Otherwise, for a simple GROUP BY that outputs every group key, omit ORDER BY: the

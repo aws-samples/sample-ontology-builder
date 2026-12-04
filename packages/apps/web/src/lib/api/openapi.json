@@ -32155,6 +32155,15 @@
       "description": "질문이 세는 범위를 정한 말(기간, 숫자로 말한 조건, 나이·가입 기간과 그 기준일)을 질문에 나온 그대로 하나씩. 없으면 비움. 측정값의 컬럼을 견준 수도 여기에 한 번만 적고, 그 측정값의 stated에 이 목록의 순서를 적는다",
       "default": []
      },
+     "restricting": {
+      "items": {
+       "$ref": "#/components/schemas/Restricting"
+      },
+      "type": "array",
+      "title": "Restricting",
+      "description": "질문이 세거나 보일 행을 성질·상태·종류로 좁히는 말마다 하나씩, 쿼리를 쓰기 전에 적습니다. 숫자나 날짜로 직접 말한 조건, 기간, 순서·순위(가장 높은, 상위 n개)는 넣지 않습니다. 없으면 비움",
+      "default": []
+     },
      "over": {
       "anyOf": [
        {
@@ -34897,6 +34906,29 @@
      "en",
      "ja"
     ]
+   },
+   "Restricting": {
+    "properties": {
+     "words": {
+      "type": "string",
+      "title": "Words",
+      "description": "질문(과 사용자가 되물음에 답한 말)이 세거나 보일 행을 성질·상태·종류로 좁히는 말 하나, 그 말 그대로 (예: '위험한', '고압', '집중 감시 중인', 'active')"
+     },
+     "by": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "By",
+      "description": "그 말이 뜻하는 행을 거르는 조건이 읽는 카탈로그 컬럼(table.column; SPARQL은 그 property IRI), 또는 그 말을 정의한 terms의 term이나 지표 id. 거르지 못하면 비움",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "words"
+    ],
+    "title": "Restricting"
    },
    "RetainDefinition": {
     "properties": {

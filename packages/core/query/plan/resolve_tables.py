@@ -79,6 +79,9 @@ ANSWER_FIELDS = frozenset(
         # The words bounding what is counted, as the question says them: checked against
         # the spec before the plan (relative_days, condition_coverage, age_reference).
         "stated",
+        # The words narrowing its rows and what keeps them: held to the spec's conditions
+        # before the plan (restricting_words), never a condition of their own.
+        "restricting",
     }
 )
 

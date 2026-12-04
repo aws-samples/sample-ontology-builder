@@ -57,8 +57,10 @@ from core.query.grounding import catalog_context
 from core.query.notes import Note, note, texts
 from core.query.path import UNDEFINED_FIELD, StatedPeriod, Undefined
 from core.query.prompt_knowledge import description_shown
+from core.query.restricting_words import RESTRICTING_FIELD, Restricting
 from core.query.said import SAID_FIELD, Said
 from core.query.trim import TRIM_ORDER, Fitted, fit
+from core.query.untold_values import Given, given
 from core.untrusted import BLOCK
 
 if TYPE_CHECKING:
@@ -105,6 +107,8 @@ class SparqlAnswer(BaseModel):
         )
     )
     outputs: list[AskedOutput] = Field(default=[], description=OUTPUTS_FIELD)
+    # The question's words narrowing its rows, and what keeps them (restricting_words).
+    restricting: list[Restricting] = Field(default=[], description=RESTRICTING_FIELD)
     sparql: str = Field(default="", description="SPARQL 1.1 SELECT 하나")
     undefined: list[Undefined] = Field(default=[], description=UNDEFINED_FIELD)
     time_axis: str | None = Field(
@@ -404,8 +408,6 @@ def to_sparql(
     from core.query.asked_words import reader_payload
     from core.query.partitioned_scope import payload as partitioned_payload
     from core.query.previous_answer import payload as previous_payload
-    from core.query.untold_values import repair as untold_repair
-    from core.query.untold_values import untold
 
     shown = fitted or fitted_vocabulary(snapshot)
     # What the code put beside the question: values a condition may be said by too (the
@@ -417,6 +419,7 @@ def to_sparql(
         **previous_payload("sparql"),
     }
     told = [json.dumps(beside, ensure_ascii=False, default=str)]
+    was_given = given(snapshot, question, told)
     messages: list[dict[str, Any]] = [
         {
             "role": "user",
@@ -495,10 +498,11 @@ def to_sparql(
                     said = _ROWS + "\n".join(f"- {c}" for c in counts)
                 elif attempt == 0 and (repeats := _repeated(snapshot, written.sparql)):
                     said = _REPEATS + "\n".join(f"- {r}" for r in repeats)
-                elif attempt == 0 and (lost := untold(snapshot, question, written.sparql, told)):
-                    # Rows kept by a value nothing given says: sent back once, and taken as
-                    # written again (the question's words may mean the value).
-                    said = untold_repair(lost)
+                elif attempt == 0 and (unsaid := _unsaid(snapshot, was_given, written)):
+                    # Rows kept by a value nothing given says, or a word of the question
+                    # narrowing them kept by nothing given (restricting_words): sent back
+                    # once, and taken as written again (the question's words may mean it).
+                    said = unsaid
                 elif missed := unshown(written.outputs, projected(written.sparql)):
                     # An output the question asked that no variable it selects shows: sent
                     # back once, named; again (or with no turn left), answered so: the
@@ -517,6 +521,23 @@ def to_sparql(
         answerable=False,
         reason=f"[{REPAIR_FAILED}] SPARQL을 고쳐 달라는 요청이 반복됐습니다: {said}"[:500],
     ), tokens
+
+
+def _unsaid(snapshot: KnowledgeSnapshot, was_given: Given, written: SparqlAnswer) -> str:
+    """What the writer is told of the values its SPARQL keeps rows by that nothing given
+    says (untold_values) and of the question's restricting words it does not keep by
+    what was given (restricting_words), in one turn; '' when there are none."""
+    from core.query.restricting_words import sent_back as restricting_back
+    from core.query.restricting_words import unkept as restricting_unkept
+    from core.query.untold_values import repair as untold_repair
+    from core.query.untold_values import sparql_conditions, untold_in
+
+    conditions = sparql_conditions(snapshot, written.sparql)
+    lost = untold_in(was_given, conditions)
+    unread = restricting_unkept(snapshot, was_given, written.restricting, conditions)
+    return "\n\n".join(
+        [*([untold_repair(lost)] if lost else []), *([restricting_back(unread)] if unread else [])]
+    )
 
 
 def _repeated(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:

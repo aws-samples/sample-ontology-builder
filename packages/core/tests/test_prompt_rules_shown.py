@@ -77,10 +77,15 @@ PLAIN = snapshot(
 # columns of the entity's own row (unique key) is that row's value, rows asked about each
 # are not grouped again; a figure is aggregated over many rows only when the question or a
 # definition puts its inputs there (a trader's ratio over its transactions, then averaged).
+# Repinned 2026-12-04 for all three: each carries the rule of `restricting`, the
+# question's words narrowing its rows by a quality, a state or a kind, recorded with what
+# keeps them and held by the code to the query's conditions (query/restricting_words.py):
+# a word nothing given defines is asked back, never guessed nor dropped. Direct's again
+# at its merge with the narrowed entity rules.
 BEFORE = {
-    intent: "e8135a63c83b4d641e79dbeec1a405752e30cb219527e2bfa0d4ee27214be399",
-    sparql: "9775b1f50cd77f2e547d0ff637e2d1b0af3fa37a0a31434354ae4039c26684a2",
-    direct: "763d887a0d5a0b2a2026ecd605e637089b35720c4daeea08dd4ae5c95b5c1d03",
+    intent: "801735858ded28a46fbabc5f977af1b02fc1a01c0a190b0d6b45c22584f380c3",
+    sparql: "425133b2894c9dde9fa1cabe9e91131d5f0e50dd988c03c1fc46cc16d48fdc5f",
+    direct: "551988a6c649647338d198034f31900dd3d448734455f16823cd7a25c055e114",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
