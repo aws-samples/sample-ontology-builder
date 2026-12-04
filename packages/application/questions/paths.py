@@ -168,6 +168,17 @@ def sparql_path(
             periods=periods,
             repair=repair,
         )
+        if written._failure:
+            # Refused by the loop itself (a repair that came back wrong again, an answer
+            # cut off): the path failed, coded, so the next path runs and its words are
+            # never the refusal shown (answer._said_by_a_later_path; BIRD-Interact s2g:
+            # "[sparql.repair_failed] SPARQL을 …" ended an English answer).
+            return PathAnswer(
+                status="failed",
+                message=plain(written.reason),
+                failure_code=written._failure,
+                tokens=tokens,
+            )
         if not written.answerable:
             return PathAnswer(
                 status="not_answerable",
@@ -227,6 +238,7 @@ def sparql_path(
                     f"[{UNGROUPED}] {', '.join('?' + v for v in loose)}: GROUP BY가 두지 않는 "
                     "값을 SELECT가 읽습니다(묶는 식은 GROUP BY (식 AS ?v)로 이름 붙여야 합니다)."
                 ),
+                failure_code=UNGROUPED,
                 tokens=tokens,
             )
         if through:

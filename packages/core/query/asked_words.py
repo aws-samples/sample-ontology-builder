@@ -160,6 +160,13 @@ _SAID: dict[str, dict[str, str]] = {
             "中止しました。"
         ),
     },
+    # The review's doubt written in another language than the reader's, with no words of
+    # the question to name it by (answer._doubt_said): what the refusal ends with instead.
+    "doubt_unsaid": {
+        "ko": "보여 드린 조회를 질문과 대조해 보세요.",
+        "en": "please compare the query shown with your question.",
+        "ja": "表示したクエリを質問と照らし合わせてください。",
+    },
     "refused_shape": {
         "ko": "이 질문의 계산 모양은 아직 표현할 수 없어 답하지 못했습니다.",
         "en": "This question's calculation cannot be expressed yet, so it was not answered.",
