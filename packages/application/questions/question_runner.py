@@ -126,6 +126,9 @@ HELD = "held"
 SPENT = "knoria_spent"
 
 _LINKING_MISSES = {"not_answerable", "needs_clarification", "failed"}
+# The QuerySpec's refusals of a relationship it cannot write: several routes it did not
+# choose between, or one that is no relationship of the knowledge (answer._ambiguous_path).
+_ROUTE_REFUSED = frozenset({"path.ambiguous", "path.invalid"})
 
 # How long a project's document definitions read for its questions are kept (_definitions).
 DEFINITIONS_KEPT_S = 30.0
@@ -910,6 +913,28 @@ class QuestionRunner(TermLearning, NewestData):
                 )
 
         result = asking()
+        if (
+            question.term_answer
+            and self.direct
+            and result.status == "not_answerable"
+            and result.refusal is not None
+            and result.refusal.code in _ROUTE_REFUSED
+            and _route_told_in_words(self._replies(question))
+        ):
+            # A relationship asked back and answered in the person's own words, then refused
+            # by the QuerySpec as a relationship it cannot write (its own route ambiguous or
+            # none): the route is no longer the paths' to guess, it is told. The model's SQL
+            # alone reads the question with those words (BIRD-Interact full1: "use the first
+            # option: patient to assessment to diagnosis" ended "the relationship specified is
+            # not valid"). Its refusal stands when that path does not answer either.
+            aside = asking(aside=True)
+            spent = {
+                k: result.tokens.get(k, 0) + aside.tokens.get(k, 0)
+                for k in {*result.tokens, *aside.tokens}
+            }
+            result = (aside if aside.status == "answered" else result).model_copy(
+                update={"tokens": spent}
+            )
         if question.term_answer and result.clarification is not None:
             from core.knowledge.forms import question_language
             from core.query.asked_words import asked
@@ -1643,6 +1668,23 @@ def _retry_budget() -> int:
     from core.query.replanning import RETRY_MARGIN_TOKENS
 
     return trim.TARGET_TOKENS - RETRY_MARGIN_TOKENS
+
+
+def _route_told_in_words(replies: Sequence[tuple[Question, Question]]) -> bool:
+    """Whether a relationship this question asked back (a choice of routes, its options'
+    join_path) was answered in the person's own words, not picked from the options."""
+    for reply, original in replies:
+        told = reply.term_answer
+        asking = original.answer.clarification if original.answer else None
+        if (
+            told is not None
+            and told.option is None
+            and (told.text or "").strip()
+            and asking is not None
+            and any(option.join_path for option in asking.options)
+        ):
+            return True
+    return False
 
 
 def _ran(found: Answer) -> bool:
