@@ -334,7 +334,7 @@ def _formulas(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefini
     their own words name in turn, _FORMULA_DEPTH deep: a figure the document builds of
     another ("CCS = ... x SNQI weight") is read with that one's formula too."""
     held: list[DocumentDefinition] = snapshot._document_definitions
-    every = [d for d in held if d.named and not d.usable and not d.structure]
+    every = [d for d in held if (d.named or d.read_as_words) and not d.usable and not d.structure]
     if not every:
         return []
     found: list[DocumentDefinition] = []

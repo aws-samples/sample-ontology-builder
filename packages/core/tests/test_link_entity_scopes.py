@@ -174,7 +174,7 @@ def test_a_column_numbered_as_a_position_outside_an_array_is_judged_as_any():
     assert ("tpch.picks", "slot_idx", "tpch.slots", "slot_idx") in plain_joins(db)
 
 
-def test_element_position_reads_a_position_s_name_and_its_numbers():
+def test_element_position_reads_a_position_by_its_numbers_not_its_name():
     db = duckdb.connect()
     db.execute("CREATE SCHEMA tpch")
     db.execute(
@@ -189,8 +189,10 @@ def test_element_position_reads_a_position_s_name_and_its_numbers():
     assert element_position(columns["ordinal"], inside)
     assert element_position(columns["_index"]) and not element_position(columns["ordinal"])
     # Counted from 100, or named for something else, it is no position.
+    # Counted from 100 it is no position; one counted from 0 is read as one by its
+    # numbers, whatever its name.
     assert not element_position(columns["pos"], inside)
-    assert not element_position(columns["battery_level"], inside)
+    assert element_position(columns["battery_level"], inside)
 
 
 def test_a_code_unique_among_a_few_groups_only_is_no_code_of_one():

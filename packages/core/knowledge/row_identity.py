@@ -62,7 +62,7 @@ def marked(table: TableKnowledge) -> dict[str, str]:
         if (
             marker is not None
             and not c.partition_key
-            and not defined_code(c.source_description, marker)
+            and not defined_code(c.source_description, marker, c.source_value_meanings)
             and marker not in c.declined_no_value_markers
             and not any(
                 d.value == marker and d.basis != column_basis(table, c) for d in c.value_decisions

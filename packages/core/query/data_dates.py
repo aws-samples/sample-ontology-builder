@@ -4,16 +4,22 @@ A model writing an answer's words (a spec's reason, a SQL path's explanation, th
 answer) may say how far the data goes ("데이터의 최신 구매 주문일은 2025-10-21") from what it
 guessed (2025-10-21 where the data's newest order was 2025-09-21). Every date such words claim as
 the data's newest or earliest is checked against the days measured (each table's cover,
-knowledge.sql.table_cover, as the answer read it, pins and newest data included); a sentence
+knowledge.sql.table_cover, as the answer read it, pins and newest data included); a clause
 claiming another is dropped, as the measured days are said by the answer's own notes
 (period.no_data, period.covered_until).
+
+Which words claim a day as the data's end is what the model that wrote them says (said.Said of
+kind data_end, quoting them: held_to_days), on every path that answers by a spec or by SQL. The
+agent's composed answer is free text no such structure comes with yet: its words are still read
+for the phrase (checked, below), until its final-answer tool says its claims as the paths do.
 """
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.sql import table_cover
+from core.query.said import Said, held
 
 _DATE = re.compile(r"(\d{4})\s*(?:-|\.|/|년\s*)\s*(\d{1,2})\s*(?:-|\.|/|월\s*)\s*(\d{1,2})\s*일?")
 # A phrase about the data itself saying how far it goes: the data (데이터, 자료, data) and
@@ -62,6 +68,18 @@ def measured_days(snapshot: KnowledgeSnapshot, tables: Iterable[str] | None = No
     return found
 
 
+def held_to_days(text: str, said: Sequence[Said], measured: set[str]) -> str:
+    """`text` without each clause its writer said claims a day as the data's newest or first
+    (`said`: data_end, its day in its quote) that is not one measured (`measured`: the
+    tables' covers); every other word, line and mark as it was."""
+
+    def contradicted(item: Said) -> bool:
+        claimed = days([item.value]) & days([item.quote])
+        return bool(claimed) and not claimed <= measured
+
+    return held(text, [s for s in said if s.kind == "data_end"], contradicted)
+
+
 def _claimed(text: str, hit: re.Match[str]) -> bool:
     """Whether the date at `hit` is said as the data's newest or first day."""
     line_start = text.rfind("\n", 0, hit.start()) + 1
@@ -91,9 +109,10 @@ def _clause(text: str, at: int) -> tuple[int, int]:
 
 
 def checked(text: str, measured: set[str]) -> str:
-    """`text` without the clauses claiming a date as the data's newest or first day that
-    is not one measured (`measured`: the tables' covers, the answer's own period and the
-    dates its rows hold); every other word, line and mark as it was."""
+    """The agent's composed answer (module doc) without the clauses claiming a date as the
+    data's newest or first day that is not one measured (`measured`: the tables' covers,
+    the answer's own period and the dates its rows hold); every other word, line and mark
+    as it was."""
     if not text or not _DATE.search(text):
         return text
     cut: list[tuple[int, int]] = []

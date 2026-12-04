@@ -57,10 +57,11 @@ def test_sections_narrow_the_scope_to_folders_under_the_start():
 @pytest.mark.parametrize(
     ("path", "reason"),
     [
-        ("/search/", "search"),
-        ("/a/login/", "login"),
-        ("/sign-in", "login"),
-        ("/blog/page/3/", "pagination"),
+        # A path's words decide nothing (audit C3): what a search, sign-in or listing
+        # page holds once read does (core.web.tiers, tier E).
+        ("/search/", None),
+        ("/a/login/", None),
+        ("/blog/page/3/", None),
         ("/a/logo.png", "not_a_page"),
         ("/a/spec.yaml", "not_a_page"),
         # A word inside a page's name is not the page kind.
@@ -68,7 +69,7 @@ def test_sections_narrow_the_scope_to_folders_under_the_start():
         ("/kbas/kba-12-login-popup-missing/", None),
     ],
 )
-def test_search_login_pagination_and_files_are_not_pages(path, reason):
+def test_files_are_not_pages_and_a_path_s_words_decide_nothing(path, reason):
     assert Scope.of("https://d.example/").refusal("https://d.example" + path) == reason
 
 

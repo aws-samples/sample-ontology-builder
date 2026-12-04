@@ -35,6 +35,7 @@ Both SQL-writing paths reject a missing default before execution.
 
 import json
 import re
+from collections import Counter
 from typing import Any
 
 import sqlglot
@@ -47,28 +48,8 @@ from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
 from core.query.alike_tables import _mentioned, _read, named_values
 from core.query.notes import Note, note
 from core.query.spec import Condition, QuerySpec
+from core.query.stated_scopes import every_of, kind_said, left_out, stated
 
-# Words a column's name is made of that name no kind of thing ("customer_id": customer).
-_GENERIC = frozenset(
-    {"id", "cd", "code", "no", "key", "nm", "name", "코드", "번호", "아이디", "이름"}
-)
-# What makes a question about every one of a kind, before or after the kind's word.
-_ALL_BEFORE = (
-    r"(?:모든|전체|전|각)\s*",
-    r"\b(?:all|every|each|across)\s+(?:the\s+|our\s+|of\s+the\s+)?",
-    r"(?:全|すべての|全ての|各)\s*",
-)
-# After the kind's word; English "per"/"by" ("count per customer", "by customer") say the
-# same as 별/마다, written before it (the English pattern of _ALL_AFTER, placed before).
-_ALL_AFTER = (r"\s*(?:전체|모두|전부|별|마다)", r"(?:全体|ごと|別)")
-_ALL_BY = (r"\b(?:per|by)\s+(?:each\s+|the\s+)?",)
-# Negations, by where they stand to what they turn away: Korean and Japanese after it
-# ("우리 회사 제외", "우리 회사가 아닌"), English before it ("except our company"). Read only
-# within NEAR characters of the words they turn (a negation of another column anywhere
-# in the question must not lift the default, nor keep it under "all").
-_NEGATIVE_AFTER = ("아니", "아닌", "제외", "빼고", "말고", "以外", "除")
-_NEGATIVE_BEFORE = ("not ", "except", "excluding", "without", "other than")
-NEAR = 8
 # A test of the column's nulls holds no value and names none other (F11): the default
 # neither lifted nor held by it, as SQL reading it so is read (_sql_held).
 _NULL_TESTS = frozenset({"is null", "is not null"})
@@ -264,54 +245,51 @@ def _broken_down(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> 
     )
 
 
+def _word_counts(snapshot: KnowledgeSnapshot) -> Counter[str]:
+    """Each word -> how many of the catalog's columns (their name, label and synonyms) and
+    tables (their label) say it: a word many say ("id", "code", "이름") names no kind of
+    thing of its own."""
+    counts: Counter[str] = Counter()
+    for table in snapshot.tables:
+        counts.update(set(name_words(table.label)))
+        for c in table.columns:
+            counts.update({w for s in [c.name, c.label, *c.synonyms] for w in name_words(s)})
+    return counts
+
+
 def _kinds(snapshot: KnowledgeSnapshot, ref: TermRef) -> list[str]:
-    """The words the column's kind of thing is said by: its label's and synonyms', its
-    name's, and the labels of the tables it joins to as their key."""
+    """The words the column's kind of thing is said by: of its label's, synonyms', name's,
+    and the labels of the tables it joins to as their key, each one's rarest words in the
+    catalog ("customer" of "customer_id": every key's name says "id")."""
     column = next(c for c in snapshot.table(ref.table or "").columns if c.name == ref.column)
     said = [column.label, *column.synonyms, column.name]
     said += [snapshot.table(p).label for p in _parents(snapshot, ref)]
-    return list(
-        dict.fromkeys(w for s in said for w in name_words(s) if len(w) > 1 and w not in _GENERIC)
-    )
+    counts = _word_counts(snapshot)
+    kinds: list[str] = []
+    for s in said:
+        words = [w for w in name_words(s) if len(w) > 1]
+        if words:
+            rarest = min(counts[w] for w in words)
+            kinds += [w for w in words if counts[w] == rarest]
+    return list(dict.fromkeys(kinds))
 
 
-def negated_near(words: str, start: int, end: int) -> bool:
-    """Whether the words at words[start:end] are turned away: a negation written after
-    them (Korean, Japanese) or before them (English), within NEAR characters."""
-    after = words[end : end + NEAR + max(len(n) for n in _NEGATIVE_AFTER)]
-    before = words[max(0, start - NEAR - max(len(n) for n in _NEGATIVE_BEFORE)) : start]
-    return any(n in after for n in _NEGATIVE_AFTER) or any(n in before for n in _NEGATIVE_BEFORE)
+def _asks_all(
+    snapshot: KnowledgeSnapshot, ref: TermRef, question: str, spec: QuerySpec | None
+) -> bool:
+    """Whether the question asks of every value of the column ("전체 고객", "고객별", "every
+    customer", "per customer", "全顧客"): a scope it states (stated_scopes) of every one of
+    the column's kind. Every region or member of a family (all_scopes) is not every customer:
+    a question summing the regions' tables is still asked as the customer's (never summed
+    unfiltered, saying nothing)."""
+    kinds = _kinds(snapshot, ref)
+    return any(kind_said(kinds, of) for of in every_of(stated(question, spec)))
 
 
-def _asks_all(snapshot: KnowledgeSnapshot, ref: TermRef, words: str) -> bool:
-    """Whether the question asks of every value of the column ("전체 고객", "고객별",
-    "every customer", "per customer", "全顧客"), not turned away where it says so. Every
-    region or member of a family (all_scopes) is not every customer: a question summing
-    the regions' tables is still asked as the customer's (never summed unfiltered,
-    saying nothing)."""
-    for kind in _kinds(snapshot, ref):
-        word = re.escape(kind)
-        patterns = [
-            *(before + word for before in (*_ALL_BEFORE, *_ALL_BY)),
-            *(word + r"\w*" + after for after in _ALL_AFTER),
-        ]
-        for pattern in patterns:
-            for found in re.finditer(pattern, words):
-                if not negated_near(words, found.start(), found.end()):
-                    return True
-    return False
-
-
-def _said_turned(term: TermKnowledge, words: str) -> bool:
-    """Whether the default's own word is said and turned away near it ("우리 회사 제외")."""
-    for name in [term.term, *term.synonyms]:
-        name = name.strip().lower()
-        if not name:
-            continue
-        for found in re.finditer(re.escape(name), words):
-            if negated_near(words, found.start(), found.end()):
-                return True
-    return False
+def _said_turned(term: TermKnowledge, question: str, spec: QuerySpec | None) -> bool:
+    """Whether the question leaves the default's own word out ("우리 회사 제외", "other than
+    ours"): a scope it states (stated_scopes)."""
+    return left_out([term.term, *term.synonyms], stated(question, spec))
 
 
 def _said(term: TermKnowledge, words: str, question: str) -> bool:
@@ -344,9 +322,12 @@ def _named_other(
     ref: TermRef,
     question: str,
     used_terms: list[str],
+    spec: QuerySpec | None = None,
 ) -> bool:
     """Whether the question's words or the terms its spec used name a value of the
-    column other than through the default term itself, or ask for all of them."""
+    column other than through the default term itself, or it asks for all of them or
+    leaves the default out (the scopes `spec` states, else those of the question being
+    answered: stated_scopes)."""
     words = question.lower()
     others = snapshot.model_copy(
         update={"terms": [t for t in snapshot.terms if t.term != term.term]}
@@ -360,9 +341,9 @@ def _named_other(
     column = next(c for c in table.columns if c.name == ref.column)
     if any(_value_said(v, words, question) for v in column.values if v not in ref.values):
         return True
-    if _said(term, words, question) and _said_turned(term, words):
+    if _said_turned(term, question, spec):
         return True  # "우리 회사 제외": the default's own word, turned away
-    return _asks_all(snapshot, ref, words)
+    return _asks_all(snapshot, ref, question, spec)
 
 
 def _condition(ref: TermRef) -> Condition:
@@ -490,7 +471,7 @@ def _decided(
             or _other_role(snapshot, spec, ref)
             or _metric_named(snapshot, spec, ref)
             or _broken_down(snapshot, spec, ref)
-            or _named_other(snapshot, term, ref, question, spec.used_terms)
+            or _named_other(snapshot, term, ref, question, spec.used_terms, spec)
         )
         decided.append((term, ref, not lifted))
     return _per_term(decided)
@@ -517,7 +498,9 @@ def kept_defaults(
     defaults = default_filters(snapshot)
     used = spec.used_terms if spec is not None else []
     lifted = {
-        term.term for term, ref in defaults if _named_other(snapshot, term, ref, question, used)
+        term.term
+        for term, ref in defaults
+        if _named_other(snapshot, term, ref, question, used, spec)
     }
     if spec is not None:
         lifted |= {term.term for term, _, holds in _decided(snapshot, spec, question) if not holds}

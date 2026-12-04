@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, ValidationError
 from core.bedrock import SHORT_ANSWER_TOKENS, tokens_of
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.prompts import text
+from core.query.asked_words import reader_payload
 from core.query.ranks import groups_said, rank_window, ranks_said
 from core.query.read import Read
 from core.query.spec import Measure, QuerySpec
@@ -49,7 +50,9 @@ REFUSED_KINDS = frozenset({"condition_missing", "condition_extra", "figure"})
 class Review(BaseModel):
     answers: bool = Field(description="SQL이 질문이 묻는 것을 계산하면 true")
     problem: str = Field(
-        default="", description="답하지 않을 때: SQL이 계산하는 것과 질문이 묻는 것의 차이 (한국어)"
+        default="",
+        description="답하지 않을 때: SQL이 계산하는 것과 질문이 묻는 것의 차이 "
+        "(reader_language가 있으면 그 언어로, 없으면 한국어로)",
     )
     kind: Difference | None = Field(
         default=None,
@@ -205,9 +208,17 @@ def review(
     *,
     client: Any,
     model_id: str,
+    told: list[dict[str, str]] | None = None,
 ) -> tuple[Review, dict[str, int]]:
-    payload = {
+    """`told`: what the person answered to the questions asked back about this question
+    ({"term", "meaning"}): the question is judged as the dialogue settled it, not as first
+    worded (BIRD-Interact s2b disaster_9: a request the person corrected in a reply was
+    answered right, then refused against the words it replaced). The doubt is written in
+    the reader's language (reader_payload), as every refusal shown is."""
+    payload: dict[str, Any] = {
         "question": question,
+        **({"told": told} if told else {}),
+        **reader_payload(),
         "read_as": read,
         "notes": notes,
         "sql": sql,

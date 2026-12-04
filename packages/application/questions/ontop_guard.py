@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
-from application.questions.translation import Translation, ready_for
+from application.questions.translation import Translation, preparation_failure, ready_for
 from core.query.path import PathAnswer
 
 log = logging.getLogger(__name__)
@@ -118,13 +118,13 @@ def guarded(
                 said = "Ontop 503: mapping preparation failed"
                 _trip(said)
                 return {"error": said}
-            error = result.get("error")
-            if error is None and not ready_for(result, project_id, version):
-                error = "Ontop 502: mapping preparation was not confirmed"
-                result = {"error": error}
-            if error is not None and service_failed(str(error)):
-                _trip(str(error))
-            return result
+            if ready_for(result, project_id, version):
+                return result
+            # The translator's reason, said by the status it is counted by: no body.
+            error = preparation_failure(result)
+            if service_failed(error):
+                _trip(error)
+            return {"error": error}
 
         def observed(error: str) -> None:
             if service_failed(error) and not tripped():

@@ -35,16 +35,48 @@ PLAIN = snapshot(
 # defined calendar, read from the data, never a known convention; intent's source of record
 # lists and explicit denominator_scope; direct's and sparql's default result windows and
 # explicit temporal axes; the prompts' numbered sections, their examples placeholders; all
-# three paths' words to the reader in the question's language, not Korean alone.
+# three paths' words to the reader in the question's language, not Korean alone; sparql's
+# and direct's undefined figure asked back, never made up.
+# Intent's words of a whole kind (every one, one left out, a service named) are written in
+# `scopes` with their quote, read by the code instead of lists of words (stated_scopes);
+# a number compared with a metric's column is listed once in `stated` (kind number, with
+# its comparison and side) and held by its measure's place in that list (Measure.stated).
+# Intent's word asked back said with what it reads as (`reads_as`: a stored field offered
+# its columns, a computed figure asked its formula, a condition offered conditions), and a
+# computed word answered without its formula, never asked for it, asked for it once more
+# (computed_terms; 2026-12-04, BIRD-Interact lite refused after "which column?").
+# Sparql's and direct's population (each row of the table the answer reports on stays,
+# another table's figures joined to it from outside, 0 for none) and rates' grain (each
+# rate over the group, then the formula, never the formula per row averaged): both
+# passages shared (query/semantics/population, query/semantics/rates), sent whatever the
+# catalog shows. Repinned 2026-12-04 at their merge with intent's reads_as.
 # Repinned 2026-12-04: intent's order asked (top.measure, sort: the figure ranked or
 # sorted by, the measures in the question's column order) and direct's entity grouped
-# by its table's measured key and a figure of an entity computed per entity first.
+# by its table's measured key and a figure of an entity computed per entity first;
+# again at their merge with main's output shape and refusal fall-through units.
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
-# test_intent_join_catalog; it has no live-model prompt-ab comparison.
+# test_intent_join_catalog; it has no live-model prompt-ab comparison. All three paths' rule
+# that what a reason claims of the query, the data or the rows is said in `said`, quoted
+# (query/semantics/said.md; repinned 2026-12-03, hardcoding audit B18-B23): the code holds
+# each claim to the SQL, the measured days and the rows instead of reading the words.
+# Repinned 2026-12-04 at the merges of that rule with the undefined-figure rule and with
+# intent's stated scopes and quantities.
+# Repinned 2026-12-03 (audit A25/A28): periods listed in stated, a two-digit year in
+# year_said; no word list reads them.
+# Repinned 2026-12-04 (audit A26/A27/A29/A30/A31/B24): a period's length, a month's last
+# week, a defined calendar, ages and numbers are written as fields and listed in stated; no
+# word list reads them. Repinned again 2026-12-04 at their merge with intent's scopes.
+# Repinned 2026-12-04: a measure's threshold numbers and the numbered conditions were two
+# lists of the same quoted numbers (Measure.quantities beside stated kind number); one
+# list now (stated, its op and of), the measure holding its places. Repinned again
+# 2026-12-04 at its merge with intent's reads_as (a computed word asked its formula).
+# Repinned 2026-12-04 for sparql and direct: both carry the rule of `outputs`, what the
+# question asks the result to show and in which form (query/asked_outputs.py); again at
+# its merge with main's told parts, population and rates rules.
 BEFORE = {
-    intent: "55024ed6fcf074e973acb82e4ca851211c054e9b1ba5c09c0c980a5177969ee2",
-    sparql: "077c1f5c1a0f455b41dbd4be743d8b5727ce210ad97e4f07c4a1e15584e60a88",
-    direct: "157e85ee0b145c43b074efb3e3d8484f7b3be8d592a5e2625d9a1d41da0133b3",
+    intent: "e8135a63c83b4d641e79dbeec1a405752e30cb219527e2bfa0d4ee27214be399",
+    sparql: "9775b1f50cd77f2e547d0ff637e2d1b0af3fa37a0a31434354ae4039c26684a2",
+    direct: "02eff831c2f425d991360fd0e0bb36be7fe56426f40f46238c81615cb909402a",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
