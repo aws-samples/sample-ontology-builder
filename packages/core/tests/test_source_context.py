@@ -8,10 +8,11 @@ from openpyxl import Workbook
 from core.source_context.bind import accept, bind, carry_resolved, open_conflicts, resolve
 from core.source_context.match import compatible
 from core.source_context.model import ContextError, Dataset, MaterialRef
-from core.source_context.schema_sheet import SheetLimits, read_schema
+from core.source_context.schema_sheet import SheetLimits
 from core.sources.catalog import Column, Table
 from core.sources.json_files import JsonManifest, prepare_json
 from core.sources.json_lineage import from_catalog, from_manifest
+from core.tests.header_fake import read_schema
 
 HEAD = ["그룹", "서비스", "컬렉션", "필드 경로", "물리 필드명", "타입", "설명", "조인키"]
 REF = MaterialRef(document_id="doc", purpose="schema", analysis_version=1, sha256="digest")

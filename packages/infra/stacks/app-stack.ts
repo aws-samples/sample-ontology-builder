@@ -7,6 +7,7 @@ import {
 } from 'aws-cdk-lib/aws-lambda';
 import { createHash } from 'node:crypto';
 import { connectionSettings } from '../constructs/connection-settings.js';
+import { logTarget } from '../constructs/access-logs.js';
 import { ManagedConnections } from '../constructs/managed-connections.js';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -124,6 +125,8 @@ export interface AppStackProps extends StackProps {
   artifacts: IBucket;
   datalake: IBucket;
   documents: IBucket;
+  /** Data's access logs bucket: the site bucket's access logs and CloudFront's. */
+  accessLogs: IBucket;
   /** Warehouses copied into our account (DataStack.copies). */
   copies: IBucket;
   /**
@@ -308,7 +311,10 @@ export class AppStack extends Stack {
       });
 
     // Web: a private bucket served only through CloudFront.
+    const logsTo = logTarget(this, props.accessLogs);
     const site = new Bucket(this, 'Site', {
+      serverAccessLogsBucket: logsTo,
+      serverAccessLogsPrefix: 'site/',
       blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
       encryption: BucketEncryption.S3_MANAGED,
       enforceSSL: true,
@@ -2008,6 +2014,10 @@ export class AppStack extends Stack {
     });
     const distribution = new Distribution(this, 'Distribution', {
       defaultRootObject: 'index.html',
+      // Standard logging to the access logs bucket (its ACL grant is CloudFront's to add).
+      enableLogging: true,
+      logBucket: logsTo,
+      logFilePrefix: 'cloudfront/',
       webAclId: props.webAclArn,
       defaultBehavior: {
         origin: S3BucketOrigin.withOriginAccessControl(site),

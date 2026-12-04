@@ -55,6 +55,12 @@ def test_a_bucket_note_names_only_its_part_s_figures(axis, day, figures, own_day
             "2026-07-01",
             "2026-07-03",
         ),
+        (
+            RelativePeriod(relative="month_last_week", month=8),
+            "8월 마지막 주",
+            "2026-08-31",
+            "2026-09-06",
+        ),
     ],
 )
 def test_a_relative_period_note_keeps_the_fields_its_words_need(period, words, start, end):
@@ -125,3 +131,59 @@ def test_a_snapshot_read_whole_names_only_its_own_dates_beside_a_part_of_another
     # Counted on its own dates, the snapshot is read as of one day within the period (D28),
     # not whole: no note says it read every partition (where it once named the visits' date).
     assert not [n for n in compiled.notes if n.code == "scan.all_partitions"]
+
+
+@pytest.mark.parametrize(
+    "figures, dates",
+    [
+        # Each figure on its own date: both dates, each once.
+        (("joined_fee", "left_fee"), "joined_on, left_on"),
+        (("joined_fee",), "joined_on"),
+    ],
+)
+def test_a_snapshot_read_whole_names_every_date_its_period_is_on_and_every_key(figures, dates):
+    """A sum along a snapshot's other dates is no state of one day (snap.as_of is a
+    count's): every partition is read, the note naming the dates the period is on and each
+    key of the partitions not filtered (the day and the hour)."""
+    from core.knowledge.model import MetricKnowledge
+    from core.query.spec import Period
+
+    def summed(name, label, time):
+        return MetricKnowledge(
+            id=f"club.dues.{name}",
+            name=name,
+            label=label,
+            table="club.dues",
+            aggregation="sum",
+            target_column="fee",
+            time_column=time,
+        )
+
+    dues = table(
+        "club.dues",
+        [
+            column("base_dt", "string", "time", partition_key=True),
+            column("base_hh", "string", "time", partition_key=True),
+            column("joined_on", "date", "time"),
+            column("left_on", "date", "time"),
+            column("fee", "double", "measure"),
+        ],
+        role="snapshot",
+        temporal_partition_keys=["base_dt", "base_hh"],
+        latest_partition={"base_dt": "2026-07-29", "base_hh": "23"},
+    )
+    known = snapshot(
+        [dues],
+        metrics=[
+            summed("joined_fee", "가입 회비", "joined_on"),
+            summed("left_fee", "탈퇴 회비", "left_on"),
+        ],
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=f"club.dues.{f}", label=f) for f in figures],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)),
+    )
+    compiled = compile_plan(known, spec, today_is=date(2026, 9, 27))
+    [whole] = [n for n in compiled.notes if n.code == "scan.all_partitions"]
+    assert whole.params == {"table": "dues", "column": dates, "key": "base_dt, base_hh"}

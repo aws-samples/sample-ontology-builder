@@ -84,6 +84,8 @@ def test_a_property_with_a_default_is_required_in_the_order_named():
         "sparql",
         "undefined",
         "time_axis",
+        # What the reason claims, quoted (core/query/said.py): last, after the verdict.
+        "said",
     ]
     # Required structured output must still express "no host time window".
     assert actual["properties"]["time_axis"]["anyOf"] == [

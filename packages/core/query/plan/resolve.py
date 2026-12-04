@@ -160,7 +160,7 @@ def _populations_stated(spec: QuerySpec, question: str | None) -> None:
             if r.period.quote is None and question is not None:
                 # A new field, of no spec stored before quotes: its days are always said.
                 raise ResolveError("rows_in.period_unquoted", table=r.table)
-            check_quote(r.period.quote, question)
+            check_quote(r.period, question)
 
 
 def resolve(

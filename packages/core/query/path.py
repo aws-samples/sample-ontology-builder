@@ -15,6 +15,8 @@ from core.query.column_schema import ColumnSchema, read_schema
 from core.query.notes import Note
 from core.query.read import Read
 from core.query.result_window import ResultWindow
+from core.query.said import Said
+from core.query.told_parts import ToldPart
 
 # What a path that writes its own query says it could not answer for want of: a word of
 # the question whose meaning (a formula, a threshold, which rows count) nothing it read
@@ -22,6 +24,7 @@ from core.query.result_window import ResultWindow
 UNDEFINED_FIELD = (
     "answerable이 false이고 그 이유가 질문 속 말의 뜻(공식, 기준값, 어떤 행을 세는지)이 "
     "카탈로그, 용어, 문서, 앞선 대화 어디에도 없어서일 때만, 그런 말마다 하나씩 적습니다. "
+    "그런 말의 뜻을 스스로 지어내 답하지 말고 여기에 적어 되묻습니다. "
     "다른 이유(데이터나 컬럼이 없음, 조인이 없음, 표현할 수 없는 계산)이면 비웁니다"
 )
 
@@ -30,7 +33,8 @@ class Undefined(BaseModel):
     term: str = Field(description="질문 속의 그 말 그대로")
     question: str = Field(
         description=(
-            "그 말의 뜻(공식, 기준값, 어떤 행을 세는지)을 사용자에게 되묻는 한국어 질문 한 문장"
+            "그 말의 뜻(공식, 기준값, 어떤 행을 세는지)을 사용자에게 되묻는 질문 한 문장, "
+            "질문한 언어로(reader_language가 있으면 그 언어)"
         )
     )
 
@@ -48,6 +52,8 @@ class PathAnswer(BaseModel):
     rows: list[list[str | None]] = []
     notes: list[str] = []
     message: str = ""
+    # What its model's words (its reason, in `notes` or `message`) claim, quoted (said.py).
+    said: list[Said] = Field(default=[], exclude_if=lambda v: not v)
     failure_code: str = Field(default="", exclude_if=lambda v: not v)
     # Not answerable for want of these words' meanings (Undefined).
     undefined: list[Undefined] = Field(default=[], exclude_if=lambda v: not v)
@@ -57,6 +63,9 @@ class PathAnswer(BaseModel):
     # after it passes the question on (answer._cascade).
     outputs: list[AskedOutput] = Field(default=[], exclude_if=lambda v: not v)
     unshown: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    # The parts of the definitions in hand its writer says it applied, or not (told_parts):
+    # held to its SQL where the answer is assembled (answer._cascade).
+    told: list[ToldPart] = Field(default=[], exclude_if=lambda v: not v)
     tokens: dict[str, int] = {}
     scanned_bytes: int = 0
     # What it read (read.py), when it answered; None: not recorded.

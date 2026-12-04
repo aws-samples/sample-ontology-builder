@@ -315,6 +315,8 @@ def test_no_catalog_template_takes_a_query_refusals_words():
 
 
 def test_every_query_refusal_code_has_a_ui_message():
-    from core.query.refusals import KO
+    # The screen's refusal words are core's catalogue (core/query/refusal_texts), which the
+    # locale modules import; every code in each language: test_person_refusals.
+    from core.query.refusals import KO, SAID
 
-    assert _keys(CATALOG.with_name("refusals.ts")) == set(KO)
+    assert all(set(said) == set(KO) for said in SAID.values())

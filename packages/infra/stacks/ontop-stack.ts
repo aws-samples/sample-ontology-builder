@@ -16,6 +16,7 @@ import {
   AwsLogDriver,
   Cluster,
   ContainerImage,
+  ContainerInsights,
   CpuArchitecture,
   FargateService,
   FargateTaskDefinition,
@@ -74,11 +75,19 @@ export class OntopStack extends Stack {
       name: props.domain,
       vpc: props.vpc,
     });
-    const cluster = new Cluster(this, 'Cluster', { vpc: props.vpc });
+    // Container Insights: the cluster's and the engine's CPU, memory and restarts in
+    // CloudWatch, to see a busy engine (12-03: twelve to fifteen projects at once kept every
+    // engine busy for half an hour) instead of guessing it (security review ECS3).
+    const cluster = new Cluster(this, 'Cluster', {
+      vpc: props.vpc,
+      containerInsightsV2: ContainerInsights.ENABLED,
+    });
     const task = new FargateTaskDefinition(this, 'Task', {
-      cpu: 1024,
-      // A few projects' Ontop processes at once, 640 MB of heap each.
-      memoryLimitMiB: 4096,
+      // Eight projects' Ontop processes at once, 640 MB of heap each. At one vCPU and four
+      // engines, twelve to fifteen projects asking at once (2026-12-03) kept every engine
+      // starting or busy for half an hour: starts and first initializations need the CPU.
+      cpu: 2048,
+      memoryLimitMiB: 8192,
       runtimePlatform: {
         cpuArchitecture: CpuArchitecture.ARM64,
         operatingSystemFamily: OperatingSystemFamily.LINUX,
@@ -104,7 +113,7 @@ export class OntopStack extends Stack {
         AWS_DEFAULT_REGION: this.region,
         // Reformulation (SPARQL in, SQL out) is served only in development mode.
         ONTOP_DEV_MODE: 'true',
-        KNORIA_ONTOP_PROCESSES: '4',
+        KNORIA_ONTOP_PROCESSES: '8',
         KNORIA_ONTOP_HEAP: '640m',
       },
     });

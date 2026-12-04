@@ -29,7 +29,16 @@ from core.query.default_filter import (
 )
 from core.query.path import PathAnswer
 from core.query.plan import answer_rows, compile_plan
-from core.query.spec import Condition, Dimension, InnerQuery, Measure, QuerySpec, RowsIn
+from core.query.spec import (
+    Condition,
+    Dimension,
+    InnerQuery,
+    Measure,
+    QuerySpec,
+    RowsIn,
+    StatedScope,
+)
+from core.query.stated_scopes import reading
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
@@ -123,6 +132,18 @@ def counted(known: KnowledgeSnapshot, spec: QuerySpec) -> list[tuple]:
 
 
 BY_CUSTOMER = Dimension(table=DEVICES, column="customer_id", label="고객사")
+
+
+def every(of: str, quote: str) -> StatedScope:
+    """The intent's reading of words asking every one of a kind (stated_scopes)."""
+    return StatedScope(reading="every", of=of, quote=quote)
+
+
+def left_out(of: str, quote: str) -> StatedScope:
+    """The intent's reading of words leaving one out (stated_scopes)."""
+    return StatedScope(reading="except", of=of, quote=quote)
+
+
 OWN = Condition(table=DEVICES, column="customer_id", op="=", value="c-001")
 
 
@@ -162,11 +183,11 @@ def test_a_figure_holding_the_column_to_the_default_s_own_value_keeps_the_defaul
     [
         ("c-002 고객사의 svc-x 디바이스 수", devices(OWN.model_copy(update={"value": "c-002"}))),
         ("c-002의 svc-x 디바이스 수", devices()),  # a value of the column, in its words
-        ("전체 고객사의 svc-x 디바이스 수", devices()),
-        ("svc-x devices across all customers", devices()),
-        ("고객사별 svc-x 디바이스 수", devices()),
+        ("전체 고객사의 svc-x 디바이스 수", devices(scopes=[every("고객사", "전체 고객사")])),
+        ("svc-x devices across all customers", devices(scopes=[every("customers", "all customers")])),  # noqa: E501
+        ("고객사별 svc-x 디바이스 수", devices(scopes=[every("고객사", "고객사별")])),
         ("svc-x 디바이스 수", devices(dimensions=[BY_CUSTOMER])),
-        ("우리 회사 제외 svc-x 디바이스 수", devices()),
+        ("우리 회사 제외 svc-x 디바이스 수", devices(scopes=[left_out(OURS, "우리 회사 제외")])),
     ],
 )  # fmt: skip
 def test_a_question_naming_another_customer_or_all_of_them_is_counted_as_it_asks(question, spec):
@@ -280,9 +301,14 @@ def test_a_path_writing_its_own_sql_says_whether_it_held_the_column_to_the_defau
     other = loose + " AND \"customer_id\" NOT IN ('c-001')"
     lifted = ["scope.default_filter_lifted"]
     assert [n.code for n in unapplied_notes(known, "svc-x 디바이스 수", tables, other)] == lifted
-    assert [
-        n.code for n in unapplied_notes(known, "전체 고객사 svc-x 디바이스 수", tables, loose)
-    ] == lifted
+    # The intent read the question as asking every customer: lifted on this path too.
+    with reading([every("고객사", "전체 고객사")]):
+        said = unapplied_notes(known, "전체 고객사 svc-x 디바이스 수", tables, loose)
+    assert [n.code for n in said] == lifted
+    # Words the intent read so, quoted from another question, state nothing of this one.
+    with reading([every("고객사", "전체 고객사")]):
+        said = unapplied_notes(known, "svc-x 디바이스 수", tables, loose)
+    assert [n.code for n in said] == ["scope.default_filter_unapplied"]
     assert unapplied_notes(knowing(ours(marked=False)), "svc-x 디바이스 수", tables, loose) == []
 
 
@@ -443,8 +469,9 @@ SUMMED = (
 class Writing:
     """A model answering a spec it cannot say, then each SQL in turn (the direct path)."""
 
-    def __init__(self, *sqls: str):
+    def __init__(self, *sqls: str, scopes: list[StatedScope] = ()):
         self.sqls, self.calls = list(sqls), []
+        self.scopes = [s.model_dump() for s in scopes]
 
     def converse(self, **request):
         self.calls.append(request)
@@ -453,19 +480,27 @@ class Writing:
             said = {"answerable": True, "sql": self.sqls.pop(0), "reason": ""}
         else:
             said = {"answerable": False, "unsupported": "재집계", "reason": "표현 못 함"}
+            if self.scopes:
+                said["scopes"] = self.scopes
         return {
             "output": {"message": {"content": [{"toolUse": {"input": said}}]}},
             "usage": {"inputTokens": 10, "outputTokens": 5},
         }
 
 
-def _direct(question: str, *sqls: str, known=None, ontop: PathAnswer | None = None):
+def _direct(
+    question: str,
+    *sqls: str,
+    known=None,
+    ontop: PathAnswer | None = None,
+    scopes: list[StatedScope] = (),
+):
     from core.query.answer import answer
     from core.query.direct import answer_directly
     from core.query.path import Path as LaterPath
 
     known = known or knowing()
-    model, ran = Writing(*sqls), []
+    model, ran = Writing(*sqls, scopes=scopes), []
 
     def run_sql(table_id, sql, *checked):
         ran.append(sql)
@@ -511,10 +546,15 @@ def test_direct_sql_written_unfiltered_twice_is_never_run(question):
 
 
 @pytest.mark.parametrize(
-    "question", ["c-002 고객사의 svc-x 디바이스 수", "전체 고객사 svc-x 디바이스 수"]
+    ("question", "scopes"),
+    [
+        ("c-002 고객사의 svc-x 디바이스 수", []),
+        # The intent's reading of the question, kept for the paths after it.
+        ("전체 고객사 svc-x 디바이스 수", [every("고객사", "전체 고객사")]),
+    ],
 )
-def test_a_named_customer_or_all_customers_leaves_direct_sql_as_written(question):
-    given, _, ran = _direct(question, LOOSE, HELD)
+def test_a_named_customer_or_all_customers_leaves_direct_sql_as_written(question, scopes):
+    given, _, ran = _direct(question, LOOSE, HELD, scopes=scopes)
     assert given.status == "answered" and ran == [LOOSE], given.message
     assert _codes(given) == ["scope.default_filter_lifted"]
 
@@ -795,6 +835,25 @@ def test_through_the_answer_a_figure_the_default_cannot_reach_is_never_answered_
     assert OURS in given.message
 
 
+def test_a_figure_the_default_cannot_reach_is_refused_in_the_question_s_language():
+    from test_query import FakeModel
+
+    from core.query.answer import answer
+    from core.query.refusals import to_person
+
+    known = _regions(ours(refers=[_refer(REGION_A)]))
+    written = _each_region().model_dump(mode="json", exclude={"defaulted", "combined"})
+    given = answer(
+        "Devices by region", known, client=FakeModel(written), model_id="m",
+        run_sql=lambda *_: QueryResult(["a", "b"], [["3", "4"]], 0), today=T,
+    )  # fmt: skip
+    assert given.refusal is not None and given.refusal.code == "across.unreachable"
+    # The refusal as the English screen says it; the default it was refused by stays the
+    # answer's note, said by its code.
+    assert given.message == to_person("across.unreachable", given.refusal.params, "en")
+    assert _codes(given) == ["scope.default_filter_unreached"]
+
+
 def test_a_spec_refused_by_its_default_passes_to_a_later_path_that_holds_it():
     known = _regions(ours(refers=[_refer(REGION_A)]))
     written = _each_region().model_dump(mode="json", exclude={"defaulted", "combined"})
@@ -915,8 +974,11 @@ def test_a_breakdown_by_one_table_s_customer_lifts_the_whole_term(question):
 
 def test_per_or_by_the_kind_asks_every_customer():
     known = knowing()
-    for question in ["svc-x devices per customer", "svc-x devices by customer"]:
-        applied = with_default_filters(known, devices(), question)
+    for question, quote in [
+        ("svc-x devices per customer", "per customer"),
+        ("svc-x devices by customer", "by customer"),
+    ]:
+        applied = with_default_filters(known, devices(scopes=[every("customer", quote)]), question)
         assert applied.defaulted == [], question
 
 
@@ -958,15 +1020,25 @@ def test_a_negation_of_another_column_leaves_the_default_held(question):
 
 
 @pytest.mark.parametrize(
-    "question",
-    ["svc-y 제외 전체 고객사 디바이스 수", "devices across all customers excluding svc-y"],
+    ("question", "scopes"),
+    [
+        (
+            "svc-y 제외 전체 고객사 디바이스 수",
+            [left_out("svc-y", "svc-y 제외"), every("고객사", "전체 고객사")],
+        ),
+        (
+            "devices across all customers excluding svc-y",
+            [every("customers", "all customers"), left_out("svc-y", "excluding svc-y")],
+        ),
+    ],
 )
-def test_a_negation_of_another_column_does_not_block_all_customers(question):
+def test_a_negation_of_another_column_does_not_block_all_customers(question, scopes):
     known = knowing()
     asked = QuerySpec(
         answerable=True,
         measures=[Measure(table=DEVICES, aggregation="count", label="n")],
         filters=[NOT_Y],
+        scopes=scopes,
     )
     applied = with_default_filters(known, asked, question)
     assert applied.defaulted == [], question
@@ -974,11 +1046,18 @@ def test_a_negation_of_another_column_does_not_block_all_customers(question):
 
 
 @pytest.mark.parametrize(
-    "question", ["우리 회사 제외 디바이스 수", "우리 회사가 아닌 고객사의 디바이스 수"]
+    ("question", "quote"),
+    [
+        ("우리 회사 제외 디바이스 수", "우리 회사 제외"),
+        ("우리 회사가 아닌 고객사의 디바이스 수", "우리 회사가 아닌"),
+    ],
 )
-def test_the_default_s_own_word_turned_away_still_lifts_it(question):
-    applied = with_default_filters(knowing(), devices(), question)
+def test_the_default_s_own_word_turned_away_still_lifts_it(question, quote):
+    applied = with_default_filters(knowing(), devices(scopes=[left_out(OURS, quote)]), question)
     assert applied.defaulted == [], question
+    # A quote the question does not hold states nothing: the default holds.
+    misquoted = devices(scopes=[left_out(OURS, "우리 회사 말고")])
+    assert with_default_filters(knowing(), misquoted, question).defaulted == [OURS]
 
 
 @pytest.mark.parametrize("op", ["is not null", "is null"])

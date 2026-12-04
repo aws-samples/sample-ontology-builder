@@ -8,7 +8,6 @@ on, else the time bucket of its table, else a snapshot's day, else the table's o
 a dated partition is the meaning of a period only when the table has no other date.
 """
 
-import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -30,6 +29,7 @@ from core.knowledge.sql import (
     is_number,
     rule_only,
 )
+from core.knowledge.time_sense import record_keeping
 from core.query.asked_words import READER
 from core.query.plan.bound import (
     Additivity,
@@ -112,7 +112,6 @@ from core.query.subjects import (
     untied_hint,
 )
 from core.query.windows import degenerate, said
-from core.sources.time_roles import audit_time
 
 
 def set_fields(spec: QuerySpec) -> frozenset[SpecPath]:
@@ -174,35 +173,14 @@ def _denominator(
 
 # Comparisons of a measure's value: a row holding none (NULL) is in no side of them.
 _COMPARED = frozenset({">", ">=", "<", "<=", "between"})
-# A registered definition saying every row includes missing measured values. A
-# question's population is explicit in Measure.denominator_scope, never read here.
-_WHOLE = re.compile(
-    r"전체|모든|전부|총\s*\S*수|全体|全部|すべて|\b(?:all|every|entire|whole|total)\b", re.I
-)
-
-
-# A whole word said of time, not of the rows counted: "전체 기간", "전 기간", "all time",
-# "the whole period" (read as the rows' whole, a share read 25% where it was 33.3%).
-_OF_TIME = re.compile(
-    r"\s*(?:의\s*)?(?:기간|시간|날짜|일자|연도|년도|期間|時間|"
-    r"time|times|period|periods|history|years?|months?|weeks?|days?|dates?)(?![a-z])",
-    re.I,
-)
-
-
-def _whole_of_rows(text: str) -> bool:
-    """Whether a registered definition says every row, rather than all time."""
-    for found in _WHOLE.finditer(text):
-        if _OF_TIME.match(text[found.end() :]):
-            continue
-        return True
-    return False
 
 
 def _whole_defined(denominator: MetricKnowledge) -> bool:
-    """Whether the denominator's registered definition says the whole count."""
-    texts = [denominator.label, *denominator.synonyms, denominator.description]
-    return any(_whole_of_rows(t or "") for t in texts)
+    """Whether the denominator's registered definition counts every row, those of no
+    measured value among them: as the analysis read its definition (MetricKnowledge.
+    denominator_scope), never its words read here. A question's population is explicit in
+    Measure.denominator_scope."""
+    return denominator.denominator_scope == "all_rows"
 
 
 def _defined_rows(
@@ -321,7 +299,7 @@ def time_of(
 ) -> tuple[str | None, list[str]]:
     """The time dimension a figure of `table` is aggregated along, or (None, the
     candidates) when the knowledge leaves it open."""
-    if metric_time and not audit_time(metric_time):
+    if metric_time and not record_keeping(table, metric_time):
         return metric_time, []
     named = _period_column(spec)
     if named is not None and named.table == table.id:
@@ -338,10 +316,10 @@ def time_of(
         return grained[0], []
     if grained:
         return None, grained
-    partitions = [key for key in table.temporal_partition_keys if not audit_time(key)]
+    partitions = [key for key in table.temporal_partition_keys if not record_keeping(table, key)]
     if table.role == "snapshot" and partitions:
         return partitions[0], []
-    dates = [name for name in _own_dates(table) if not audit_time(name)]
+    dates = [name for name in _own_dates(table) if not record_keeping(table, name)]
     if len(dates) == 1:
         return dates[0], []
     if not dates:
@@ -693,7 +671,7 @@ def _period(
         kind, relative = asked.relative, asked
     else:
         assert isinstance(asked, Period)
-        check_quote(asked.quote, question)
+        check_quote(asked, question)
         start, end, kind, relative = asked.start, asked.end, None, None
         if start > end:
             raise ResolveError("period.order", start=str(start), end=str(end))
@@ -845,6 +823,10 @@ def _one(
         else _dimension(snapshot, spec, base, i, d, reading)
         for i, d in enumerate(spec.dimensions)
     )
+    # A name the answer shows as a breakdown of its own (an artifact's name asked beside
+    # its id) is shown once, as asked: not again as the key's name.
+    broken_down = {d.column for d in dimensions if d.grain is None and not d.bins}
+    dimensions = tuple(replace(d, name=None) if d.name in broken_down else d for d in dimensions)
     # A condition on the periods' table chooses the periods (definition table during), not the rows.
     filters = tuple(
         (f"filters[{i}]", _condition(snapshot, base, c, field=f"filters.{i}"))

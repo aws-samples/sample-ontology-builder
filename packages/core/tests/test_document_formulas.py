@@ -63,7 +63,10 @@ def test_a_formula_names_the_catalog_s_columns_it_says():
     assert formulas(SHOT, CCS.model_copy(update={"usable": True})).named == []
     assert formulas(SHOT, CCS.model_copy(update={"metrics": ["m"]})).named == []
     # Kept for questions as it is; one naming nothing, not.
-    assert [d.word for d in still_held(SHOT, [read, formulas(SHOT, LOOSE)])] == [CCS.word]
+    # Kept for questions: a formula with its columns; one naming none, as its words.
+    loose = formulas(SHOT, LOOSE)
+    assert loose.read_as_words and loose.named == []
+    assert [d.word for d in still_held(SHOT, [read, loose])] == [CCS.word, "Lore"]
 
 
 def test_a_question_saying_its_word_by_any_form_is_given_it_and_what_it_builds_on():
@@ -152,3 +155,17 @@ def test_the_spec_path_neither_asks_nor_refuses_a_formula_a_later_path_writes():
         assert found.status != "needs_clarification"
         assert found.sql == ""  # never the spec's approximation
         assert any(f.shape == "definition.formula" for f in found.fallthrough)
+
+
+def test_a_definition_naming_no_column_is_given_as_its_words_and_never_to_a_scoped_reader():
+    cohort = _said(
+        "Volatile Event Speculator",
+        "A trader whose OMI is above 30% and whose SDF is above 1.0.",
+    ).model_copy(update={"kind": "definition"})
+    read = formulas(SHOT, cohort)
+    assert read.read_as_words and read.named == []
+    shot = _asked(cohort)
+    [term] = document_terms(shot, "Average OMI of the Volatile Event Speculators?")
+    assert term.term == cohort.word and "OMI is above 30%" in term.meaning
+    # A reader kept to part of the data is given no document text it reads nothing by.
+    assert not within_view(SHOT, read)

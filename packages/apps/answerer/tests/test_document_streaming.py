@@ -23,14 +23,19 @@ STEP_GUARD = 20
 
 
 class SectionModel(Model):
-    def __init__(self, document_id, *, after_first=None, reference=None, cut=False):
+    def __init__(
+        self, document_id, *, after_first=None, reference=None, cut=False, procedure=False
+    ):
+        # `procedure`: whether the model, finishing, says the person asks for a procedure
+        # (begin_answer's procedure_asked), whose answer is reviewed whole before it shows.
+        begin = {"procedure_asked": True} if procedure else {}
         super().__init__(
             tool(
                 "get_document_evidence",
                 {"document_id": document_id, "segment_index": 0},
                 "read-source",
             ),
-            tool("begin_answer", {}, "begin-source-answer"),
+            tool("begin_answer", begin, "begin-source-answer"),
         )
         self.sections = [
             {"text": "The published price is 10 USD.", "references": [document_id]},
@@ -242,7 +247,8 @@ def test_a_source_answer_that_needs_whole_answer_review_keeps_sections_private_u
         observed_while_writing.append(shown)
         assert shown["status"] == "running" and shown["published_sections"] == []
 
-    events = run(app, SectionModel(doc.id, after_first=inspect), p, receipt["turn"]["id"])
+    model = SectionModel(doc.id, after_first=inspect, procedure=True)
+    events = run(app, model, p, receipt["turn"]["id"])
     assert observed_while_writing
     assert snapshots(events)[-1]["status"] == "completed"
     assert all(

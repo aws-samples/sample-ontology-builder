@@ -16,7 +16,6 @@ asked word writes, the value looked up or, none told apart, the asked question n
 whole part's question).
 """
 
-import re
 from typing import Any
 
 from core.query.asked_words import asked
@@ -36,44 +35,28 @@ def found_values(results: list[dict[str, Any]]) -> set[str]:
     return found
 
 
-def _language(text: str) -> str:
-    # These host questions may quote Korean source labels in an English/Japanese
-    # sentence. The quoted label must not select the follow-up's language.
-    if text.startswith("Within the default filter"):
-        return "en"
-    if text.startswith("既定のフィルター"):
-        return "ja"
-    if re.search(r"[가-힣]", text):
-        return "ko"
-    if re.search(r"[぀-ヿ]", text):
-        return "ja"
-    return "en"
-
-
-def outside_ask(result: dict[str, Any]) -> tuple[str, list[str]]:
-    """The asked word and the default's values of a result asking back rows outside its
-    default (core outside_default.outside_asked), else ("", [])."""
+def outside_ask(result: dict[str, Any]) -> tuple[str, list[str], str]:
+    """The asked word, the default's values and the language of a result asking back rows
+    outside its default (core outside_default.outside_asked: carried on the question
+    back, never read from its words), else ("", [], "")."""
     if result.get("status") != "needs_clarification":
-        return "", []
+        return "", [], ""
     clarification = result.get("clarification") or {}
-    return outside_asked([str(o.get("meaning", "")) for o in clarification.get("options") or []])
+    word, values = outside_asked(clarification)
+    if not word:
+        return "", [], ""
+    return word, values, str((clarification.get("outside") or {}).get("language") or "")
 
 
 def settled_against(result: dict[str, Any], found: set[str]) -> dict[str, Any]:
     """`result`, its question back of rows outside the default answered instead when one
     of the values another result `found` rows by (found_values: not the default's own) is
     one the asked word writes: nothing here, said so; else as it is."""
-    word, defaults = outside_ask(result)
+    word, defaults, language = outside_ask(result)
     asked_word = word.casefold()
     if not word or not any(v.casefold() in asked_word for v in found if v not in defaults):
         return result
-    clarification = result.get("clarification") or {}
-    said = asked(
-        "outside_found_elsewhere",
-        options="",
-        word=word,
-        language=_language(str(clarification.get("question", ""))),
-    )
+    said = asked("outside_found_elsewhere", options="", word=word, language=language or None)
     kept = {
         k: v
         for k, v in result.items()

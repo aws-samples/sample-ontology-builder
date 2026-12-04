@@ -6,9 +6,10 @@ import unicodedata
 from dataclasses import dataclass, field
 from zipfile import BadZipFile, ZipFile
 
+from core.documents.header_roles import HeaderRoles, HeaderRow
 from core.documents.model import Segment
 from core.documents.prepare import Prepared, _table
-from core.source_context.code_table import CODE_HEADERS, CodeEntry, merged, render
+from core.source_context.code_table import CodeEntry, merged, render
 from core.source_context.code_table import entry as code_entry
 from core.source_context.match import in_scope, parse_path
 from core.source_context.model import (
@@ -21,63 +22,28 @@ from core.source_context.model import (
     stable_id,
 )
 
-_COLUMN_NAMES = {"컬럼명", "칼럼명", "필드명", "columnname", "fieldname"}
-
-_HEADERS = {
-    "group": {"그룹", "도메인", "구분", "group", "domain"},
-    "service": {"서비스", "service"},
-    "database": {"db", "db명", "dbname", "database", "databasename", "데이터베이스명", "스키마명"},
-    "collection": {
-        "컬렉션",
-        "컬렉션명",
-        "테이블",
-        "테이블명",
-        "물리테이블명",
-        "collection",
-        "table",
-        "tablename",
-        "collectionname",
-        "physicaltablename",
-    },
-    "collection_label": {
-        "테이블한글명",
-        "테이블논리명",
-        "논리테이블명",
-        "테이블명한글",
-        "tablelabel",
-        "logicaltablename",
-    },
-    "path": {
-        "필드경로",
-        "컬럼경로",
-        "fieldpath",
-        "columnpath",
-        "path",
-        "column",
-        "필드",
-        *_COLUMN_NAMES,
-    },
-    "physical": {"물리필드명", "물리컬럼명", "physicalfield", "physicalname", "physicalcolumn"},
-    "label": {
-        "컬럼한글명",
-        "칼럼한글명",
-        "필드한글명",
-        "컬럼논리명",
-        "논리컬럼명",
-        "컬럼명한글",
-        "columnlabel",
-        "fieldlabel",
-        "logicalcolumnname",
-    },
-    "type": {"타입", "자료형", "데이터타입", "type", "datatype"},
-    "description": {"설명", "정의", "description", "meaning", "definition"},
-    "key": {"조인키", "키", "joinkey", "key", "relationship"},
-    "primary_key": {"pk", "primarykey", "기본키", "주키"},
-    "partition": {"파티션", "파티션키", "partition", "partitionkey"},
-    "example": {"데이터예시", "데이터예제", "예시", "예제", "example", "sampledata"},
-    "term": {"용어", "term", "업무용어"},
-    "synonyms": {"동의어", "별칭", "synonyms", "aliases"},
-}
+# The roles a data dictionary's header gives its columns (core.documents.header_roles,
+# read by a model): what a row of it declares.
+_ROLES = (
+    "group",
+    "service",
+    "database",
+    "collection",
+    "collection_label",
+    "path",
+    "physical",
+    "label",
+    "type",
+    "description",
+    "key",
+    "primary_key",
+    "partition",
+    "example",
+    "term",
+    "synonyms",
+)
+# And a code table's (code_table), beside its collection and field roles.
+_CODE_ROLES = ("code", "meaning", "category", "display")
 
 
 @dataclass(frozen=True)
@@ -107,51 +73,85 @@ def normalized(text: str) -> str:
     return re.sub(r"[\s_\-().]+", "", unicodedata.normalize("NFKC", text)).casefold()
 
 
-def _header(values: list[str]) -> dict[str, int]:
-    found = {}
-    for index, value in enumerate(values):
-        for name, aliases in _HEADERS.items():
-            if normalized(value) in aliases:
-                found[name] = index
-    if "collection" in found and any(
-        key in found for key in ("path", "physical", "term", "collection_label", "description")
+@dataclass(frozen=True)
+class Header:
+    """A header row as the readers use it: its columns by role (a literal column name is
+    the `path` role, `literal` set), the values marking "no" in a mark column, and the
+    words introducing a screen label inside a code's meaning."""
+
+    index: dict[str, int]
+    literal: bool = False
+    unmarked: dict[str, frozenset[str]] = field(default_factory=dict)
+    display_marker: str = ""
+
+
+def header_of(row: HeaderRow | None) -> Header | None:
+    """The row's reading as a header, its literal column name kept as the path (_field)."""
+    if row is None:
+        return None
+    index = {c.role: c.column for c in row.columns}
+    literal = "column" in index and "path" not in index
+    if literal:
+        index["path"] = index.pop("column")
+    index.pop("column", None)
+    return Header(
+        index=index,
+        literal=literal,
+        unmarked={
+            c.role: frozenset(normalized(v) for v in c.unmarked) for c in row.columns if c.unmarked
+        },
+        display_marker=next(
+            (
+                c.display_marker
+                for role in ("meaning", "category")
+                for c in row.columns
+                if c.role == role and c.display_marker
+            ),
+            "",
+        ),
+    )
+
+
+def _header(found: Header | None) -> Header | None:
+    """A data dictionary's header: a collection, and a field, a term, or what it means."""
+    if (
+        found
+        and "collection" in found.index
+        and any(
+            key in found.index
+            for key in ("path", "physical", "term", "collection_label", "description")
+        )
     ):
         return found
-    return {}
+    return None
 
 
-def _code_header(values: list[str]) -> dict[str, int]:
+def _code_header(found: Header | None) -> Header | None:
     """A code table's header: a collection, a field, a code and its meaning (code_table)."""
-    found = {}
-    for index, value in enumerate(values):
-        key = normalized(value)
-        for name in ("group", "service", "database", "collection", "path", "physical"):
-            if key in _HEADERS[name]:
-                found[name] = index
-        for name, aliases in CODE_HEADERS.items():
-            if key in aliases:
-                found[name] = index
     # Without a collection column, a field path names its collection first (_code_fields).
-    if {"code", "meaning"} <= set(found) and ("path" in found or "physical" in found):
+    if (
+        found
+        and {"code", "meaning"} <= set(found.index)
+        and ("path" in found.index or "physical" in found.index)
+    ):
         return found
-    return {}
+    return None
 
 
 def _fields(values: list[str], header: dict[str, int]) -> dict[str, str]:
     return {
         key: values[header[key]] if key in header and header[key] < len(values) else ""
-        for key in (*_HEADERS, *CODE_HEADERS)
+        for key in (*_ROLES, *_CODE_ROLES)
     }
 
 
-def _code_fields(
-    fields: dict[str, str], header: dict[str, int], names: list[str]
-) -> list[tuple[str, list[str], str]]:
+def _code_fields(fields: dict[str, str], heading: Header) -> list[tuple[str, list[str], str]]:
     """The fields a code-table row gives its codes: (collection, path, physical name). A
     cell may list several (`a.status / b.status`). Without a collection column, a path's
     first key is its collection (`orders.detail.state`: `orders`, `detail.state`), which
     binds where the sheet's service or group has a collection of that name (bind); a field
     of one key names none, and is not read."""
+    header = heading.index
     if "collection" in header:
         collection = fields["collection"].strip()
         if not collection:
@@ -164,7 +164,7 @@ def _code_fields(
     for text in re.split(r"\s+/\s+", written[0].strip()):
         one = {**fields, "path": text} if "path" in header else fields
         if collection:
-            path, physical = _field(one, header, names)
+            path, physical = _field(one, heading.literal)
             if path:
                 found.append((collection, path, physical))
             continue
@@ -178,17 +178,17 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|").replace("\n", " ").strip()
 
 
-def _marked(text: str) -> bool:
-    return normalized(text) not in {"", "n", "no", "false", "0", "없음", "아니오"}
+def _marked(text: str, unmarked: frozenset[str] = frozenset()) -> bool:
+    """A mark cell that marks: not empty, and none of the values its header's reading
+    says mark "no" (header_roles: N, 없음, as the sheet writes them)."""
+    return bool(normalized(text)) and normalized(text) not in unmarked
 
 
-def _field(
-    fields: dict[str, str], header: dict[str, int], names: list[str]
-) -> tuple[list[str], str]:
+def _field(fields: dict[str, str], literal: bool) -> tuple[list[str], str]:
     """Column-name headers name literal SQL columns; path headers retain JSON semantics."""
     value = fields["path"].strip()
     physical = fields["physical"].strip()
-    column_name = not value or normalized(names[header["path"]]) in _COLUMN_NAMES
+    column_name = not value or literal
     if not column_name:
         return parse_path(value), physical
     value = value or physical
@@ -209,11 +209,15 @@ def read_schema(
     limits: SheetLimits = SHEET_LIMITS,
     *,
     include_references: bool = False,
+    headers: HeaderRoles,
 ) -> tuple[Material, PreparedWorkbook]:
     """Read declared fields; optionally keep other content for document extraction.
 
     A connection attachment can be a dictionary, a guide, or both. Reference segments
     stay separate from typed declarations so extraction skips only what was fully read.
+    A table is read by its header row as `headers` reads it (core.documents.header_roles:
+    which column holds a table's name, a field, a code, read by a model): a sheet with no
+    header so read is no table.
     """
     from openpyxl import load_workbook
     from openpyxl.utils import get_column_letter
@@ -246,7 +250,7 @@ def read_schema(
         if len(book.worksheets) > limits.sheets:
             raise ContextError("스키마 문서의 시트 수가 상한을 넘었습니다.")
         for sheet in book.worksheets:
-            header: dict[str, int] = {}
+            heading = Header(index={})
             names: list[str] = []
             batch: list[tuple[int, list[str]]] = []
             references: list[list[str]] = []
@@ -271,21 +275,21 @@ def read_schema(
 
             def flush(
                 title: str,
-                header: dict[str, int],
+                heading: Header,
                 names: list[str],
                 batch: list[tuple[int, list[str]]],
                 section: str,
             ) -> None:
                 if not batch:
                     return
+                header = heading.index
                 text = _table([names, *(values for _, values in batch)])
                 segment = Segment(index=len(segments), kind="sheet", title=title, text=text)
                 segments.append(segment)
                 if not include_references or not any(
                     value.strip()
+                    # A row's own number (its header's row_number role) is no content.
                     and column not in header.values()
-                    and normalized(names[column] if column < len(names) else "")
-                    not in {"no", "순번", "번호", "#"}
                     for _, values in batch
                     for column, value in enumerate(values)
                 ):
@@ -299,9 +303,13 @@ def read_schema(
                     get = fields.__getitem__
 
                     if "code" in header:
-                        written = _code_fields(fields, header, names)
+                        written = _code_fields(fields, heading)
                         found = code_entry(
-                            get("code"), get("meaning"), get("category"), get("display")
+                            get("code"),
+                            get("meaning"),
+                            get("category"),
+                            get("display"),
+                            marker=heading.display_marker,
                         )
                         if not written or found is None:
                             continue
@@ -359,7 +367,7 @@ def read_schema(
                     if not collection.label:
                         collection.label = get("collection_label").strip()
                     original_description = get("description").strip()
-                    path, physical = _field(fields, header, names)
+                    path, physical = _field(fields, heading.literal)
                     term = get("term").strip()
                     label = get("label").strip() if path else get("collection_label").strip()
                     description = "\n".join(
@@ -369,7 +377,10 @@ def read_schema(
                         description += (
                             f"\n문서 예시(실제 데이터 표본 아님): {get('example').strip()}"
                         )
-                    if _marked(get("partition")) and path:
+                    if (
+                        _marked(get("partition"), heading.unmarked.get("partition", frozenset()))
+                        and path
+                    ):
                         description += f"\n문서의 파티션 표시: {get('partition').strip()}"
                     description = description.strip()
                     if not path and not description and not term:
@@ -402,7 +413,9 @@ def read_schema(
                             )
                         )
                     key_notes = [get("key").strip()]
-                    if _marked(get("primary_key")):
+                    if _marked(
+                        get("primary_key"), heading.unmarked.get("primary_key", frozenset())
+                    ):
                         key_notes.append(f"PK: {get('primary_key').strip()}")
                     claims.append(
                         Claim(
@@ -451,19 +464,20 @@ def read_schema(
                     raise ContextError("스키마 문서의 텍스트가 상한을 넘었습니다.")
                 if not any(v.strip() for v in values):
                     continue
-                found = _code_header(values) or _header(values)
+                read = header_of(headers.of(sheet.title, number, values))
+                found = _code_header(read) or _header(read)
                 if found:
-                    flush(sheet.title, header, names, batch, section)
+                    flush(sheet.title, heading, names, batch, section)
                     flush_references(sheet.title, references)
-                    header, names = found, values
+                    heading, names = found, values
                     section, pending = pending, ""
                     continue
                 values += [""] * max(0, len(names) - len(values))
-                fields = _fields(values, header)
-                path, _ = _field(fields, header, names)
+                fields = _fields(values, heading.index)
+                path, _ = _field(fields, heading.literal)
                 is_declaration = (
-                    (fields["code"].strip() and _code_fields(fields, header, names))
-                    if "code" in header
+                    (fields["code"].strip() and _code_fields(fields, heading))
+                    if "code" in heading.index
                     else fields["collection"].strip()
                     and (
                         path
@@ -476,7 +490,7 @@ def read_schema(
                     filled = [v.strip() for v in values if v.strip()]
                     pending = filled[0] if len(filled) == 1 else ""
                     if include_references:
-                        flush(sheet.title, header, names, batch, section)
+                        flush(sheet.title, heading, names, batch, section)
                         references.append(values)
                         if len(references) >= limits.segment_rows:
                             flush_references(sheet.title, references)
@@ -484,10 +498,10 @@ def read_schema(
                 flush_references(sheet.title, references)
                 batch.append((number, values))
                 if len(batch) >= limits.segment_rows:
-                    flush(sheet.title, header, names, batch, section)
-            flush(sheet.title, header, names, batch, section)
+                    flush(sheet.title, heading, names, batch, section)
+            flush(sheet.title, heading, names, batch, section)
             flush_references(sheet.title, references)
-            if not header and not include_references:
+            if not heading.index and not include_references:
                 warnings.append(
                     f"{sheet.title}: 테이블·컬럼(또는 필드 경로) 헤더가 없어 "
                     "스키마로 읽지 않았습니다."

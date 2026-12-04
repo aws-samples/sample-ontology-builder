@@ -218,6 +218,7 @@ COMPUTED_ANSWER = frozenset(
         "billed_bytes",
         "read",
         "plan_crash",  # never served at all (question_store.stored_json)
+        "said",  # never served at all (in-process: claims held to the SQL and rows)
         "spec",  # its computed fields alone, below
         "estimate",  # with the spec it estimates
     }
@@ -266,6 +267,8 @@ SAID_SPEC = frozenset(
         # An author's requested population can name a table the failed query never read.
         "records_from",
         "reason",
+        # What the reason claims, quoted (query/said.py): its words, as the reason.
+        "said",
         "chat",
         "unsupported",
         "used_terms",
@@ -278,6 +281,11 @@ SAID_SPEC = frozenset(
         "defaulted",
         # The question's words saying who asks (query/scope_choice.py), no condition.
         "asked_as",
+        # What the question says of whole kinds, quoted (query/stated_scopes.py): words
+        # that may name a service or a part the reader does not see, no condition.
+        "scopes",
+        # The question's words bounding the count as the writer listed them (QuerySpec.stated).
+        "stated",
     }
 )
 # The question's own record (who asked it, when, how its run went: the path and step
@@ -417,6 +425,7 @@ COMPUTED_NOTES = frozenset(
         "relative.named_month",
         "relative.named_day",
         "relative.named_range",
+        "relative.month_last_week",
         "relative.from_day",
         "period.each_bucket",
         "period.the_period",
@@ -580,6 +589,11 @@ SAID_NOTES = frozenset(
         # Knowledge beside what was read.
         "figure.document_definition",
         "figure.document_definition_used",
+        # A definition in hand the SQL left part of out, in its own words (told_parts).
+        "told.number_unheld",
+        "told.column_unread",
+        "told.part_unheld",
+        "told.declined",
         "figure.other_definition",
         "figure.project_definition",
         "table.alike",

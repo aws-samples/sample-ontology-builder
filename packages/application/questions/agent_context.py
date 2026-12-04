@@ -254,6 +254,9 @@ def compacted(result: Any, *, keep_rows: bool = False) -> dict[str, Any]:
         "rows_available",
         "data_truncated",
         "row_count",
+        # Each numeric column's highest and lowest, computed by code (views.column_extremes):
+        # kept so a later answer names them as computed, never from memory of the rows.
+        "column_extremes",
     ):
         if result.get(key) is not None:
             kept[key] = result[key]

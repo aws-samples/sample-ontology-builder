@@ -59,6 +59,7 @@ from core.query.spec import (
     RowsIn,
     Window,
 )
+from core.query.stated_scopes import every_part, part_named, read_with, stated
 from core.query.value_probe import Probe, one_holder
 
 _selection: ContextVar[tuple[str, tuple[str, ...]] | None] = ContextVar(
@@ -111,26 +112,10 @@ def selection_payload(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
 
 
 def all_scopes(words: str) -> bool:
-    # User intent supersedes a previous choice; this never filters table names.
-    if any(negative in words for negative in ("아니", "제외", "not ", "except ", "以外", "除")):
-        return False
-    return any(
-        phrase in words
-        for phrase in (
-            "모든 지역",
-            "전체 지역",
-            "지역별 비교",
-            "지역마다",
-            "모든 범위",
-            "all regions",
-            "across regions",
-            "each region",
-            "all scopes",
-            "全地域",
-            "地域ごと",
-            "すべての地域",
-        )
-    )
+    """Whether the words ask for every member of a family at once ("전체 지역", "all
+    regions"): a scope the intent read of them (stated_scopes). User intent supersedes a
+    previous choice; this never filters table names."""
+    return every_part(stated(words))
 
 
 def _table_fields(model: BaseModel) -> set[str]:
@@ -207,74 +192,39 @@ def _marks(table_id: str, others: list[str], snapshot: KnowledgeSnapshot) -> lis
     return list(dict.fromkeys(own))
 
 
-# Two-letter English words a lower-case region or country mark may be read as.
-ENGLISH_WORDS = frozenset(
-    [
-        "am",
-        "an",
-        "as",
-        "at",
-        "be",
-        "by",
-        "do",
-        "go",
-        "he",
-        "if",
-        "in",
-        "is",
-        "it",
-        "me",
-        "my",
-        "no",
-        "of",
-        "on",
-        "or",
-        "so",
-        "to",
-        "up",
-        "us",
-        "we",
-    ]
-)
-# What makes "us" the pronoun: a verb or a preposition right before it.
-PRONOUN_BEFORE = (
-    r"\b(?:show|tell|give|send|help|let|get|bring|email|for|to|with|of|from|about|by)\s+$"
-)
-
-
 def _mentioned(mark: str, words: str, original: str = "") -> bool:
+    """Whether the text (`words` lowered, `original` as written) says `mark`. A two-letter
+    Latin mark is an abbreviation or a word of English ("eu", "us", "in"), which lower case
+    cannot tell apart: it counts where it is written as one, in capitals (in a sentence not
+    all in capitals) or in a sentence in Hangul ("us 고객 수"), or where the intent read it as
+    a name (a part or a service named: stated_scopes, "show eu users"); never by a list of
+    the English words it may be."""
     if len(mark) == 2 and mark.isascii():
         if not mark.isalpha():
             return re.search(rf"(?<![a-z0-9_]){re.escape(mark)}(?![a-z0-9_])", words) is not None
-        # Lower-casing loses the difference between an abbreviation and a word
-        # ("show us", "it", "in"). A mark counts when it is written as one: in capitals
-        # (in a sentence not all in capitals), beside a region word, or in a question
-        # written in Hangul (a Latin two-letter word there is an abbreviation: "us 고객
-        # 수"). "us" after a verb or preposition is the pronoun first ("tell us region…").
-        # In lower case in an English sentence: a mark that is no English word ("eu",
-        # "kr") counts; "us" counts unless a verb or preposition makes it the pronoun
-        # ("show us", "for us"); another English word ("in", "it") cannot be told from
-        # the word and replaces no choice.
         hangul = re.search(r"[가-힣]", original) is not None
         # A sentence all in capitals says nothing by its case.
         shouting = original.upper() == original
         boundary = rf"(?<![a-zA-Z0-9_]){re.escape(mark)}(?![a-zA-Z0-9_])"
+        found = False
         for match in re.finditer(boundary, original, re.IGNORECASE):
-            before, after = original[: match.start()].lower(), original[match.end() :].lower()
-            if match.group() == mark.upper() and not shouting:
+            found = True
+            if (match.group() == mark.upper() and not shouting) or hangul:
                 return True
-            if mark == "us" and re.search(PRONOUN_BEFORE, before):
-                continue
-            if (
-                re.search(r"\b(?:region|지역|리전)\s*[:=]?\s*$", before)
-                or re.match(r"\s+(?:region\b|지역|리전)", after)
-                or hangul
-                or mark not in ENGLISH_WORDS
-                or mark == "us"
-            ):
-                return True
-        return False
+        return found and part_named(mark, stated(original))
     return mark in words
+
+
+def _unread_mark(mark: str, original: str) -> bool:
+    """Whether the text writes the two-letter mark where only the intent can tell a name from
+    a word ("eu", "us" in lower case in English): before a spec is written, nothing decided
+    on its absence."""
+    if len(mark) != 2 or not mark.isascii() or not mark.isalpha():
+        return False
+    boundary = rf"(?<![a-zA-Z0-9_]){re.escape(mark)}(?![a-zA-Z0-9_])"
+    return re.search(boundary, original, re.IGNORECASE) is not None and not _mentioned(
+        mark, original.lower(), original
+    )
 
 
 def _words_of(snapshot: KnowledgeSnapshot, table_id: str) -> set[str]:
@@ -591,7 +541,21 @@ def family_choice(
     the family's default; otherwise the question to ask back, the members it narrowed to
     (or all) its options. A spec reading several members is left as it asks. `chosen`
     holds only members of the snapshot given, which is the person's view: a choice never
-    reaches a table their scope keeps from them."""
+    reaches a table their scope keeps from them. The question's words are read with the
+    scopes the spec states (stated_scopes)."""
+    with read_with(spec):
+        return _family_choice(snapshot, spec, question, chosen, probe=probe, said=said)
+
+
+def _family_choice(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str | None = None,
+    chosen: Sequence[str] = (),
+    *,
+    probe: Probe | None = None,
+    said: list[Note] | None = None,
+) -> tuple[QuerySpec, Clarification | None]:
     families = {t.id: f for f in table_families(snapshot.tables) for t in f}
     if not families:
         return spec, None
@@ -786,7 +750,8 @@ def family_asked(
     all of them (all_scopes), names no member, no term or value that picks one (_picked),
     and no other table whose label holds the family's name in more words. None when it
     names none, or more than one such family (a spec decides then, family_choice after
-    it, as before)."""
+    it, as before). Asked, every member apart is an option too: whether the question asks
+    all of them is no word read here (stated_scopes reads it once a spec is written)."""
     words = question.lower()
     if not words or all_scopes(words):
         return None
@@ -824,11 +789,19 @@ def family_asked(
             continue
         if one_holder(snapshot, ids, refs, question, None) is not None:
             continue  # a value it names is held by one member: the spec reads it
+        if any(
+            _unread_mark(w, question)
+            for i in ids
+            for w in _marks(i, [o for o in ids if o != i], snapshot)
+        ):
+            continue  # a member's mark only the intent can read as one: the spec reads it
         asked.append((stem, ids))
     if len(asked) != 1:
         return None
     [(stem, ids)] = asked
-    return _ask(" ".join(stem), ids, note_names(snapshot))
+    # Whether it asks every member at once ("전체 지역") is the spec's reading, unknown
+    # before one is written: every member apart is an option of the question back.
+    return _ask(" ".join(stem), ids, note_names(snapshot), each=True)
 
 
 def family_gate(
