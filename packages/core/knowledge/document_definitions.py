@@ -396,12 +396,43 @@ def formulas(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefi
     return d.model_copy(update={"named": named, "read_as_words": True})
 
 
+# The analysis of its document a definition was read in, as its citation names it
+# (document:{id}#analysis-{v}/segment-{n}).
+_ANALYSIS = re.compile(r"#analysis-(\d+)(?:/|$)")
+
+
+def _analysis(d: DocumentDefinition) -> int | None:
+    found = [int(m.group(1)) for c in d.citations if (m := _ANALYSIS.search(c))]
+    return max(found) if found else None
+
+
+def newest_readings(held: Sequence[DocumentDefinition]) -> list[DocumentDefinition]:
+    """Of one document's definitions of one word, those its newest analysis read: an
+    older analysis's reading of the same statement, its candidate still open, is that
+    document's word read before, not a second definition of it. Held beside the newer
+    one, the two worded apart were taken as two documents disagreeing and the word read
+    with neither (BIRD-Interact 2026-12-04: 25 to 60% of each project's document words
+    held so, a formula a question named answered as no definition at all). One of no
+    analysis cited stands as it is."""
+    newest: dict[tuple[str, str], int] = {}
+    for d in held:
+        if (v := _analysis(d)) is not None:
+            key = (d.document_id, _norm(d.word))
+            newest[key] = max(newest.get(key, v), v)
+    return [
+        d
+        for d in held
+        if (v := _analysis(d)) is None or v == newest[(d.document_id, _norm(d.word))]
+    ]
+
+
 def for_questions(
     snapshot: KnowledgeSnapshot | None, held: Sequence[DocumentDefinition]
 ) -> list[DocumentDefinition]:
     """The documents' definitions a question is read with: those still undecided, as the
-    knowledge now holds their metrics (still_held), and those adopted as terms (adopted)."""
-    return [*still_held(snapshot, held), *adopted(snapshot)]
+    knowledge now holds their metrics (still_held), each word of a document as its newest
+    analysis read it (newest_readings), and those adopted as terms (adopted)."""
+    return [*still_held(snapshot, newest_readings(held)), *adopted(snapshot)]
 
 
 def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> bool:

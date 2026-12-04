@@ -334,6 +334,13 @@ export default {
     default_filter_lifted:
       '質問が{{column}}のほかの値や全体、またはその値ごとの内訳を求めていると読み、デフォルトフィルター「{{term}}」({{values}})は適用しませんでした。',
   },
+  told: {
+    number_unheld: "'{{term}}' の定義が述べる {{number}} が SQL にありません: {{words}}",
+    column_unread: "'{{term}}' の定義が指す {{column}} を SQL が読んでいません。",
+    part_unheld:
+      "'{{term}}' の定義のうち '{{words}}' を適用したとしましたが、SQL に {{missing}} がありません。",
+    declined: "'{{term}}' の定義のうち '{{words}}' は適用しませんでした: {{why}}",
+  },
   figure: {
     document_definition_used:
       "'{{word}}' は文書 '{{document}}' の定義(資料基準、未承認)で数えました: {{definition}}",
