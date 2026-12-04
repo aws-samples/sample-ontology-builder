@@ -26,6 +26,11 @@ So, before the SQL runs:
   without those casts (the exact sum: 0.10 + 0.20 is 0.30 + 0.00), and any other value
   computed in DOUBLE at its 15 significant digits, so that two equal decimals computed
   apart in their last binary digits rank, sort and compare as one.
+- A shown output computed in DOUBLE from exact numbers only (an average of decimals, a
+  quotient of integers) is shown at its 15 significant digits: 0.485, not the
+  0.48499999999999993 the arithmetic's last binary digits make. An output reading a
+  DOUBLE the data stores is shown as stored, and a group key or a rounded output as
+  written.
 
 SQL that does not parse, or holds none of these, is returned as it was.
 """
@@ -184,12 +189,14 @@ class NumberKinds:
         return self._columns.get(f"{source.db}.{source.name}".lower())
 
     def projection(self, scope: Scope, name: str) -> exp.Expr | None:
-        """What a CTE's or a subquery's output `name` computes; None when it may be
-        another (a star, a set operation)."""
+        """What a CTE's or a subquery's output `name` computes, as its own projection
+        names it (beside a star too: a star's column of that name would make the name
+        ambiguous, which the engine refuses); None when it may be another (only a star's,
+        a set operation)."""
         select = scope.expression
-        if not isinstance(select, exp.Select) or any(p.is_star for p in select.expressions):
+        if not isinstance(select, exp.Select):
             return None
-        found = [p for p in select.expressions if p.alias_or_name.lower() == name]
+        found = [p for p in select.expressions if not p.is_star and p.alias_or_name.lower() == name]
         if len(found) != 1:
             return None
         value = found[0]
@@ -212,7 +219,7 @@ class NumberKinds:
                 if any(c.lower() == name for c in known):
                     candidates.append((key, source))
             elif isinstance(source, Scope):
-                if self.projection(source, name) is not None:
+                if self._named(source, name) is not None:
                     candidates.append((key, source))
                 elif not isinstance(source.expression, exp.Select) or any(
                     p.is_star for p in source.expression.expressions
@@ -231,10 +238,53 @@ class NumberKinds:
             return None
         name, source = column.name.lower(), found[1]
         if isinstance(source, Scope):
-            return (source, name) if self.projection(source, name) is not None else None
+            return self._named(source, name)
         known = self._table_columns(source) or {}
         typed = next((t for c, t in known.items() if c.lower() == name), None)
         return None if typed is None else (None, typed)
+
+    def _named(
+        self, scope: Scope, name: str, depth: int = 0
+    ) -> tuple[Scope, str] | tuple[None, str] | None:
+        """Where a CTE's or a subquery's output `name` is computed: its own projection, or,
+        where its star passes it on (SELECT *, x AS y), the one source of the star's that
+        holds it, read the same way; None when that is not known."""
+        if self.projection(scope, name) is not None:
+            return scope, name
+        select = scope.expression
+        if depth > 16 or not isinstance(select, exp.Select):
+            return None
+        stars = [p for p in select.expressions if p.is_star]
+        if not stars or any(
+            p.alias_or_name.lower() == name for p in select.expressions if not p.is_star
+        ):
+            return None
+        qualified = {s.table.lower() for s in stars if isinstance(s, exp.Column) and s.table}
+        if len(qualified) != sum(isinstance(s, exp.Column) and bool(s.table) for s in stars):
+            return None
+        whole = any(not (isinstance(s, exp.Column) and s.table) for s in stars)
+        found: list[tuple[Scope, str] | tuple[None, str]] = []
+        for key, (_, source) in scope.selected_sources.items():
+            if not whole and key.lower() not in qualified:
+                continue
+            if isinstance(source, exp.Table):
+                known = self._table_columns(source)
+                if known is None:
+                    return None
+                typed = next((t for c, t in known.items() if c.lower() == name), None)
+                if typed is not None:
+                    found.append((None, typed))
+            elif isinstance(source, Scope):
+                held = self._named(source, name, depth + 1)
+                if held is not None:
+                    found.append(held)
+                elif not isinstance(source.expression, exp.Select) or any(
+                    p.is_star for p in source.expression.expressions
+                ):
+                    return None
+            else:
+                return None
+        return found[0] if len(found) == 1 else None
 
     def kind(self, node: exp.Expr | None, depth: int = 0) -> str | None:
         node = _bare(node)
@@ -700,6 +750,85 @@ def _exact_order(select: exp.Select, kinds: NumberKinds) -> bool:
     return changed
 
 
+def _exact_inputs(value: exp.Expr, kinds: NumberKinds, depth: int = 0) -> bool:
+    """Whether every column `value` reads is an exact number the data stores (an integer,
+    a decimal) or one a CTE or subquery computes from such only; a column of another type
+    (text a condition reads) counts as none. False where a column is not known, or one
+    holds a DOUBLE or a REAL of the data's own."""
+    if depth > 64:
+        return False
+    for column in value.find_all(exp.Column):
+        read = kinds.read(column)
+        if read is None:
+            return False
+        scope, name = read
+        if scope is None:
+            base = name.strip().lower().split("(", 1)[0].strip()
+            if kind_of_type(name) == DOUBLE or base in ("real", "float"):
+                return False
+            continue
+        inner = kinds.projection(scope, name)
+        if inner is None or not _exact_inputs(inner, kinds, depth + 1):
+            return False
+    return True
+
+
+def _shown_as_computed(value: exp.Expr, kinds: NumberKinds) -> bool:
+    """Whether a shown value is one rounded or at its 15 digits already, here or where the
+    CTE or subquery it names computes it (decimal_round, double_digits, a ROUND)."""
+    for _ in range(64):
+        if any(isinstance(n, exp.Format) for n in value.walk()):
+            return True
+        if rounding(value) is not None or isinstance(_bare(value), exp.Round):
+            return True
+        bare = _bare(value)
+        if not isinstance(bare, exp.Column):
+            return False
+        read = kinds.read(bare)
+        inner = None if read is None or read[0] is None else kinds.projection(*read)
+        if inner is None:
+            return False
+        value = inner
+    return False
+
+
+def _shown_selects(tree: exp.Expr) -> list[exp.Select]:
+    """The selects whose outputs the query shows: its own, or each branch of a set
+    operation."""
+    if isinstance(tree, exp.Select):
+        return [tree]
+    if isinstance(tree, exp.SetOperation):
+        return [*_shown_selects(tree.this), *_shown_selects(tree.expression)]
+    return []
+
+
+def _shown_at_double_digits(tree: exp.Expr, kinds: NumberKinds) -> bool:
+    """Each shown output computed in DOUBLE from exact numbers only, at its 15
+    significant digits (double_digits), its name kept: not a group key (it is the group's),
+    not one rounded (decimal_round shows it so already), not a value the data stores."""
+    changed = False
+    for select in _shown_selects(tree):
+        for projection in list(select.expressions):
+            value = projection.this if isinstance(projection, exp.Alias) else projection
+            if projection.is_star or _grouped(select, projection):
+                continue
+            if _shown_as_computed(value, kinds):
+                continue
+            if kinds.kind(value) != DOUBLE or not kinds.computed(value):
+                continue
+            if not _exact_inputs(value, kinds):
+                continue
+            shown = double_digits(value.copy())
+            if isinstance(projection, exp.Alias):
+                projection.set("this", shown)
+            elif isinstance(value, exp.Column):
+                projection.replace(exp.alias_(shown, value.name))
+            else:
+                projection.replace(shown)
+            changed = True
+    return changed
+
+
 def decimal_round(value: exp.Expr, places: int) -> exp.Expr:
     """ROUND of a DOUBLE as the decimal its 15 significant digits write (format's %.14e
     rounds them half up from its shortest form), cast to a DECIMAL of `places` decimals,
@@ -765,6 +894,7 @@ def exact_numbers_of(sql: str, columns: Mapping[str, Mapping[str, str]]) -> str:
         changed = _divided_and_averaged_in_double(tree, NumberKinds(tree, columns)) or changed
         changed = _exact_ties(tree, NumberKinds(tree, columns)) or changed
         changed = _rounded_as_decimals(tree, NumberKinds(tree, columns)) or changed
+        changed = _shown_at_double_digits(tree, NumberKinds(tree, columns)) or changed
         return tree.sql(dialect=DIALECT) if changed else sql
     except SqlglotError, KeyError, ValueError, RecursionError:
         return sql
