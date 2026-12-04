@@ -154,7 +154,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # sort), the measures kept in the question's column order. Repinned 2026-12-04:
         # `restricting`, the question's words narrowing its rows, held to the spec's
         # conditions (query/restricting_words.py), a word nothing defines asked back.
-        == "fc5256efe5ca131995484d9612ecf2df0181302ea1625661fc8ace91e401d746"
+        # Repinned 2026-12-05: a refusal for want of data names each missing value in
+        # `lacks`, looked up by the code (query/catalog_lacks.py).
+        == "f9b1dd013cec1ff9e2d9e90fdfaafa27a6e62692ef98bcae372578636d2011c1"
     )
 
 
