@@ -34,6 +34,7 @@ from application.questions.conversation_state import (
     chosen_of,
     defined_in_conversation,
     history_of,
+    previous_of,
     with_documents,
 )
 from application.questions.evidence import EarlyEvidence, Evidence, partial_note
@@ -89,6 +90,7 @@ from core.query.execution_trace import Trace, fingerprint, span, tracing
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.notes import Note
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
+from core.query.previous_answer import following, preferred, previous_answer
 from core.query.scope_selection import scope_selection, selected_parts
 from core.query.seeds import Seeds
 from core.query.service_choice import asked_by_person
@@ -800,13 +802,19 @@ class QuestionRunner(TermLearning, NewestData):
             answer_metrics.relationship_chosen()
         added = applied = None
         snapshot, answered = self._inherited_terms(question, snapshot, turns)
+        # The words defined earlier in the conversation: read as told, not asked again.
+        snapshot, told = self._told(question, snapshot, turns, {t.term for t in answered})
         if question.term_answer and selected_relationship is None:
             snapshot, found, answered = self._learn(question, snapshot, answered)
             if question.term_answer.remember:
                 added = self.learn(snapshot, found)
             else:
                 applied = KnowledgeAdded(term=found.term, meaning=found.meaning)
+        own_words = {t.term for t in answered}
+        answered = [*(t for t in told if t.term not in own_words), *answered]
         earlier = history_of(turns, question)
+        # The answer shown before it: what a follow-up edits (core.query.previous_answer).
+        previous = previous_of(turns, question)
         # A member of a family the person picked earlier in the conversation (a choice
         # asked back): kept for the questions after it that name none.
         chosen = chosen_of(turns, question)
@@ -857,6 +865,7 @@ class QuestionRunner(TermLearning, NewestData):
             else None
         )
         with (
+            following(previous),
             reusing(reuse),
             selected_scope(question.question, chosen),
             asked_by_person(question.person_words),
@@ -872,7 +881,10 @@ class QuestionRunner(TermLearning, NewestData):
                 earlier,
                 scope,
                 answered=answered_words(answered, chain),
-                later=self.later(question.project_id, scope, earlier, billed=billed, stop=stop),
+                # The path that wrote the answer before it, first: it edits what it wrote.
+                later=preferred(
+                    self.later(question.project_id, scope, earlier, billed=billed, stop=stop)
+                ),
                 on_path=on_path,
                 on_step=on_step,
                 # A part reads the day its question was asked on, and is not split again.
@@ -1374,6 +1386,15 @@ class QuestionRunner(TermLearning, NewestData):
                 lean=self.lean_linking,
                 pick=past_target,
                 taught=taught,
+            )
+        if (before := previous_answer()) is not None and before.tables - tables.tables:
+            # A follow-up edits the answer before it: the tables that answer read are its
+            # too, whatever its own words name.
+            from core.query.prompt_knowledge import needed_tables
+
+            tables = replace(
+                tables,
+                tables=frozenset(needed_tables(snapshot, tables.tables | before.tables, text)),
             )
         found = asked(self._linked_view(project_id, scope, snapshot, tables))
         # What the question cost is every call it made: the tables picked, each answer.
