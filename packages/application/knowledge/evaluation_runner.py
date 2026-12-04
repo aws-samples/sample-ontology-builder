@@ -65,6 +65,7 @@ from core.knowledge.identifiers import on_source, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
 from core.query.column_schema import project_schema, read_schema
+from core.query.computed_terms import answered_word, formula_asked
 from core.query.evaluate import read_only_tables
 from core.query.execution_trace import annotate, span
 from core.query.firewall import EVERYTHING, DataScope
@@ -419,6 +420,8 @@ def _engine_answer(
     """The data engine asked the case directly, a reply taught for each clarification: the
     knowledge it ended on is the case's, the replies' words added."""
     taught: list[dict[str, str]] = []
+    # The words a reply was asked how to compute (computed_terms): said so with each.
+    formula_terms: set[str] = set()
     while True:
         control.check()
         spent.turns += 1
@@ -461,7 +464,8 @@ def _engine_answer(
         )
         control.check()
         snapshot = apply_changes(snapshot, [TermAdd(term=term)])
-        taught.append({"term": term.term, "meaning": term.meaning})
+        formula_terms |= formula_asked([answer.clarification])
+        taught.append(answered_word(term, formula_terms))
     evidence_mode: Literal["base", "unavailable", "none"] = (
         "unavailable" if candidate and run.changes else "none"
     )

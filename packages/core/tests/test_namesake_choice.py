@@ -127,3 +127,18 @@ def test_namesake_readings_keep_the_spec_s_conditions_and_compare_whole_results(
         run_sql=lambda *a: QueryResult(["d0", "m0"], rows, 0), today=date(2026, 7, 30),
     )  # fmt: skip
     assert cut.status == "needs_clarification"
+
+
+def test_namesakes_the_spec_reads_side_by_side_are_never_asked_which():
+    """Each a measure of its own (a figure summed of three namesake costs the person
+    defined), they are read beside each other on purpose: no one of them is another
+    reading of the other (2026-12-04, BIRD-Interact lite: asked which, again after the
+    person said all of them)."""
+    data = known(OVER_ALL, FINISHED_RATE)
+    both = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=m.id, label=m.label) for m in (OVER_ALL, FINISHED_RATE)],
+    )
+    spec, asking, picked = namesake_choice(data, both, QUESTION)
+    assert (asking, picked) == (None, None)
+    assert spec == both

@@ -5128,6 +5128,13 @@ export interface components {
              * @default []
              */
             options: components["schemas"]["Option"][];
+            /**
+             * Reads As
+             * @description kind term일 때 그 말이 무엇으로 읽히는지. stored: 카탈로그에 다른 이름으로 저장돼 있을 법한 값 하나(컬럼·코드·라벨), options는 그 컬럼·값 후보. computed: 다른 값들로 계산하는 수치(점수·지수·비율·율·심각도)인데 지표·용어·문서 어디에도 계산법이 없음, 계산식을 묻고 options는 비운다. condition: 어떤 행·대상을 세는지 가르는 기준(묶음·상태·기준값·등급·표준), options는 조건 후보
+             * @default stored
+             * @enum {string}
+             */
+            reads_as: "stored" | "computed" | "condition";
         };
         /**
          * ClarificationBatchItem
@@ -10432,11 +10439,11 @@ export interface components {
              */
             excluded_terms: string[];
             /**
-             * Quantities
-             * @description 질문이 이 측정값(지표)의 컬럼을 견준 수 (15분 이상, at least 15 minutes): 지표의 기준과 같든 다르든 말한 그대로. 날짜·기간의 길이·순위·행 수의 수는 아니다
+             * Stated
+             * @description stated 중 질문이 이 측정값(지표)의 컬럼을 견준 수(kind number)의 순서(0부터) (15분 이상, at least 15 minutes): 지표의 기준과 같든 다르든 말한 그대로. 그 밖의 조건의 수는 아니다
              * @default []
              */
-            quantities: components["schemas"]["StatedQuantity"][];
+            stated: number[];
             /**
              * Table
              * @description 지표가 없을 때만: database.table
@@ -12027,7 +12034,7 @@ export interface components {
             unsupported: string;
             /**
              * Stated
-             * @description 질문이 세는 범위를 정한 말(기간, 숫자로 말한 조건, 나이·가입 기간과 그 기준일)을 질문에 나온 그대로 하나씩. 없으면 비움
+             * @description 질문이 세는 범위를 정한 말(기간, 숫자로 말한 조건, 나이·가입 기간과 그 기준일)을 질문에 나온 그대로 하나씩. 없으면 비움. 측정값의 컬럼을 견준 수도 여기에 한 번만 적고, 그 측정값의 stated에 이 목록의 순서를 적는다
              * @default []
              */
             stated: components["schemas"]["Stated"][];
@@ -14294,13 +14301,15 @@ export interface components {
          * @description Words of the question that bound what is counted, as it says them: listed by the
          *     writer, then checked by code against the question (its quote is the question's) and
          *     against the spec (that the spec holds what they say), never read by code as words:
-         *     a period's (relative_days), a number's (condition_coverage), an age's and the day it
-         *     is held on (age_reference).
+         *     a period's (relative_days), an age's and the day it is held on (age_reference), a
+         *     number's (condition_coverage.numbers: that the spec holds it; one a measure compares
+         *     its own column with, by its place in Measure.stated, picks that measure's reading at a
+         *     threshold, metric_choice.threshold_choice).
          */
         Stated: {
             /**
              * Kind
-             * @description period: 세는 행이 든 달력의 기간 하나(어제, 지난주, 2026년 7월, 9월 마지막 주; 비교할 앞 기간이나 행마다의 window는 아님). number: 숫자와 비교로 말한 조건(35레벨 이상, 5만 개 이상, 14일 이상 미접속). age: 대상이 가진 나이나 가입 기간(65세 이상, 가입 3년 이상). age_day: 그 나이·기간을 셀 날을 말한 말(2025년 말 기준, 현재, 당시)
+             * @description period: 세는 행이 든 달력의 기간 하나(어제, 지난주, 2026년 7월, 9월 마지막 주; 비교할 앞 기간이나 행마다의 window는 아님). number: 숫자와 비교로 말한 조건(35레벨 이상, 5만 개 이상, 14일 이상 미접속, 15분 이상 지연). age: 대상이 가진 나이나 가입 기간(65세 이상, 가입 3년 이상). age_day: 그 나이·기간을 셀 날을 말한 말(2025년 말 기준, 현재, 당시)
              * @enum {string}
              */
             kind: "period" | "number" | "age" | "age_day";
@@ -14314,37 +14323,18 @@ export interface components {
              * @description number일 때 비교하는 그 수, 단위를 푼 값(5만 → 50000)
              */
             value?: number | null;
-        };
-        /**
-         * StatedQuantity
-         * @description A number the question compares a measure's own column with, in its words ("15분 이상":
-         *     >= 15, "at least 15 minutes", "지연 15 초과"): what picks a metric's reading at a threshold
-         *     (query/metric_choice.threshold_choice). The code reads these, never numbers in the words;
-         *     `quote` is checked against the question, and the number against the quote.
-         */
-        StatedQuantity: {
-            /**
-             * Value
-             * @description 그 수
-             */
-            value: number;
             /**
              * Op
-             * @description 질문이 그 수와 함께 말한 비교(이상 >=, 초과·넘게 >, 이하 <=, 미만 <; at least >=, over >, at most <=, under <). 말하지 않았으면 null
+             * @description number일 때 질문이 그 수와 함께 말한 비교(이상 >=, 초과·넘게 >, 이하 <=, 미만 <; at least >=, over >, at most <=, under <). 말하지 않았으면 null
              */
             op?: (">=" | ">" | "<=" | "<") | null;
             /**
              * Of
-             * @description 비율에서 그 수가 나누는 쪽(divide_by: '~로 나눈', '~ 대비', '~ 중', out of, among)의 것이면 denominator, 아니면 figure
+             * @description number일 때, 비율에서 그 수가 나누는 쪽(divide_by: '~로 나눈', '~ 대비', '~ 중', out of, among)의 것이면 denominator, 아니면 figure
              * @default figure
              * @enum {string}
              */
             of: "figure" | "denominator";
-            /**
-             * Quote
-             * @description 그 수를 말한 질문의 말 그대로 (15분 이상)
-             */
-            quote: string;
         };
         /**
          * StatedScope

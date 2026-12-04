@@ -228,3 +228,44 @@ def test_with_no_period_an_aligned_join_reads_the_holdings_newest_day_of_it():
     assert "t1.\"base_dt\" BETWEEN '2026-06-10' AND '2026-06-10'" in _joined_on(plan.sql)
     assert "join.newest_day" not in {n.code for n in plan.notes}
     assert run(ALIGNED, NOW, ROWS) == [(115,)]
+
+
+def test_a_join_aligned_on_days_named_apart_meets_each_row_s_own_day_by_both_names():
+    """The aligned pair is (the child's date, the parent's): the characters' day may be
+    named apart from the holdings' (snap_dt), each holding meeting its own day's
+    character all the same."""
+    chars = CHARS.model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"name": "snap_dt"}) if c.name == "base_dt" else c
+                for c in CHARS.columns
+            ],
+            "temporal_partition_keys": ["snap_dt"],
+            "latest_partition": {"snap_dt": str(NEWEST)},
+            "earliest_partition": {"snap_dt": str(FIRST)},
+            "key_columns": ["snap_dt", "char_id"],
+        }
+    )
+    known = snapshot(
+        [HOLD, chars], [BY_CHARACTER.model_copy(update={"aligned_on": ("base_dt", "snap_dt")})]
+    )
+    plan = compiled(known, DAY_BY_DAY)
+    assert 'CAST(t0."base_dt" AS VARCHAR) = CAST(t1."snap_dt" AS VARCHAR)' in _joined_on(plan.sql)
+    assert "days: row's own: base_dt = snap_dt" in plan.explain
+    assert [(r[0], r[1]) for r in run(known, DAY_BY_DAY, ROWS)] == ON_EACH_DAY
+
+
+def test_a_parent_of_two_partition_keys_is_read_on_the_newest_of_each():
+    """With no period, a joined snapshot partitioned by day and hour is read on its newest
+    partition, both keys of it."""
+    chars = next(t for t in UNRULED.tables if t.id == CHARS.id)
+    hourly = chars.model_copy(
+        update={
+            "columns": [*chars.columns, column("base_hh", "string", "time", partition_key=True)],
+            "temporal_partition_keys": ["base_dt", "base_hh"],
+            "latest_partition": {"base_dt": str(NEWEST), "base_hh": "23"},
+        }
+    )
+    plan = compiled(snapshot([HOLD, hourly], [BY_CHARACTER]), NOW)
+    assert "t1.\"base_hh\" = '23'" in _joined_on(plan.sql)
+    assert "days: newest base_dt=2026-06-10, base_hh=23" in plan.explain

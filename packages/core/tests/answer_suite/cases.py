@@ -21,7 +21,6 @@ from core.query.spec import (
     MeasureCompare,
     Period,
     Stated,
-    StatedQuantity,
 )
 
 from .builders import column, knowledge, metric, read, table
@@ -156,12 +155,12 @@ GE = Case(
     provenance="test_thresholds.py: db2943084 review No 1, >= 15 must not become > 15",
     snapshot=THRESHOLDS,
     readings=(
-        # The intent read "15분 이상" as the measure's number (Measure.quantities).
+        # The intent read "15분 이상" as the measure's number (QuerySpec.stated, its place
+        # the measure's Measure.stated).
         read(
             "model_selected_zero",
-            RATIO.model_copy(
-                update={"quantities": [StatedQuantity(value=15, op=">=", quote="15분 이상")]}
-            ),
+            RATIO.model_copy(update={"stated": [0]}),
+            stated=[Stated(kind="number", value=15, op=">=", quote="15분 이상")],
         ),
         read(
             "model_kept_comparison",
@@ -218,16 +217,12 @@ TWO_SIDES = Case(
     readings=(
         read(
             ("both_model_sides_at_zero"),
-            Measure(
-                metric=LATE.id,
-                label=("비율"),
-                divide_by=LATE.id,
-                # The intent read which side each number is of (Measure.quantities).
-                quantities=[
-                    StatedQuantity(value=15, op=">", quote="15분 초과"),
-                    StatedQuantity(value=0, op=">", quote="0분 초과", of="denominator"),
-                ],
-            ),
+            Measure(metric=LATE.id, label=("비율"), divide_by=LATE.id, stated=[0, 1]),
+            # The intent read which side each number is of (Stated.of).
+            stated=[
+                Stated(kind="number", value=15, op=">", quote="15분 초과"),
+                Stated(kind="number", value=0, op=">", quote="0분 초과", of="denominator"),
+            ],
         ),
     ),
     columns=("number",),
@@ -662,13 +657,10 @@ SIDES = Case(
     readings=(
         read(
             "rates_count_then_difference",
-            # The intent read "0분 넘게" as each delay figure's number (Measure.quantities).
+            # The intent read "0분 넘게" as each delay figure's number, listed once
+            # (QuerySpec.stated) and held by each by its place (Measure.stated).
             *(
-                Measure(
-                    metric=metric,
-                    label=label,
-                    quantities=[StatedQuantity(value=0, op=">", quote="0분 넘게")],
-                )
+                Measure(metric=metric, label=label, stated=[0])
                 for metric, label in (
                     ("d.sides.out_late_rate", "출발 지연 비율"),
                     ("d.sides.in_late_rate", "도착 지연 비율"),
@@ -676,6 +668,7 @@ SIDES = Case(
                 )
             ),
             Measure(label="비율 차이", derive=Derived(op="difference", of=0, other=1)),
+            stated=[Stated(kind="number", value=0, op=">", quote="0분 넘게")],
         ),
     ),
     columns=("number", "number", "number", "number"),
