@@ -64,6 +64,8 @@ ANSWER_FIELDS = frozenset(
         "said",
         "chat",
         "unsupported",
+        # Why the spec refused (data missing, or a shape no field says): read before the plan.
+        "refused_for",
         "used_terms",
         "excluded_terms",
         "assumed_terms",

@@ -4,8 +4,11 @@
 - The QuerySpec's own refusal for want of something, over a catalog narrower than a later
   path reads (a JSON text column, a cut or linked catalog), goes on, coded
   spec.narrow_view; over the whole catalog it stays final.
+- The QuerySpec's refusal whose writer says the data holds every input and no field says
+  the calculation (refused_for shape) goes on over the whole catalog too.
 - A later path missing a value the data could give in ways the person picks asks for that
-  piece, the ways it named as the options.
+  piece, the ways it named as the options, each kept only as it reads the catalog's
+  columns; a word's meaning (a formula) is asked with no options.
 - A selected relationship that is the one shortest join between its tables holds the
   question from no later path; one of several does.
 - The review reads the question as the dialogue settled it (the person's told answers) and
@@ -21,9 +24,10 @@ from test_query_semantics import column, join, snapshot, table
 
 from core.analysis.athena import QueryResult
 from core.analysis.json_text import JsonField
+from core.knowledge.model import TermRef
 from core.query.answer import SPEC_NARROW, answer
 from core.query.asked_words import READER
-from core.query.path import Path, PathAnswer, Undefined
+from core.query.path import DerivedWay, Path, PathAnswer, Undefined
 from core.query.plan_only import plan_only
 from core.query.review import review
 from core.query.spec import Dimension, QuerySpec
@@ -89,27 +93,121 @@ def test_a_spec_refusal_over_the_whole_catalog_stays_final():
     assert [f.code for f in found.fallthrough] == [""]
 
 
+LATER = "The level four rows later in time order, per member"
+FIRST_AFTER = "The level at the first snapshot four hours or more later"
+PROFILE = TermRef(table="dw.members", column="profile")
+MEMBER = TermRef(table="dw.members", column="member_id")
+
+
+def _asked_for(gap: Undefined):
+    return _through(
+        _members(json_profile=True),
+        Later(PathAnswer(status="not_answerable", message="no ahead level", undefined=[gap])),
+        Later(PathAnswer(status="not_answerable", message="no ahead level")),
+    )
+
+
 def test_a_missing_value_the_data_could_give_is_asked_with_its_ways():
     ahead = Undefined(
-        term="price four hours ahead",
-        question="How should the price four hours ahead be read?",
+        term="level four hours ahead",
+        kind="derivable",
+        question="How should the level four hours ahead be read?",
         options=[
-            "The mid price four rows later in time order, per market pair",
-            "The mid price at the first snapshot four hours or more later",
-            " ",
+            DerivedWay(way=LATER, refers=[PROFILE, MEMBER]),
+            DerivedWay(way=FIRST_AFTER, refers=[PROFILE]),
+            DerivedWay(way=" ", refers=[PROFILE]),
         ],
     )
-    found = _through(
-        _members(json_profile=True),
-        Later(PathAnswer(status="not_answerable", message="no ahead price", undefined=[ahead])),
-        Later(PathAnswer(status="not_answerable", message="no ahead price")),
-    )
+    found = _asked_for(ahead)
     assert found.status == "needs_clarification", found.message
     asked = found.clarification
-    assert asked is not None and asked.term == "price four hours ahead"
+    assert asked is not None and asked.term == "level four hours ahead"
     assert found.message == ahead.question
-    assert [o.label for o in asked.options] == ahead.options[:2]
-    assert [o.meaning for o in asked.options] == ahead.options[:2]
+    assert [o.label for o in asked.options] == [LATER, FIRST_AFTER]
+    assert [o.meaning for o in asked.options] == [LATER, FIRST_AFTER]
+    # Each said with the catalog's columns it reads, and pointing at them.
+    assert asked.options[0].description == "dw.members.profile, dw.members.member_id"
+    assert asked.options[1].refers == [PROFILE]
+
+
+def test_a_word_s_meaning_is_asked_with_no_options_whatever_the_writer_offered():
+    # A formula the writer made up over real columns is no option for the person to pick:
+    # they tell the word's meaning (2026-12-04: "Data Size / Duration" offered and picked).
+    rate = Undefined(
+        term="profile rate",
+        kind="meaning",
+        question="How is the profile rate calculated?",
+        options=[
+            DerivedWay(way="profile / member_id", refers=[PROFILE, MEMBER]),
+            DerivedWay(way="profile per member", refers=[PROFILE]),
+        ],
+    )
+    found = _asked_for(rate)
+    assert found.status == "needs_clarification", found.message
+    assert found.clarification is not None and found.clarification.options == []
+    assert found.message == rate.question
+    # Said without a kind, a gap is a meaning.
+    assert Undefined(term="x", question="What is x?").kind == "meaning"
+
+
+def test_a_way_reading_a_column_the_catalog_lacks_is_dropped_and_one_way_is_no_choice():
+    gone = TermRef(table="dw.members", column="level_ahead")
+    elsewhere = TermRef(table="dw.gone", column="profile")
+    for ways in (
+        [DerivedWay(way=LATER, refers=[PROFILE]), DerivedWay(way=FIRST_AFTER, refers=[gone])],
+        [DerivedWay(way=LATER, refers=[PROFILE]), DerivedWay(way=FIRST_AFTER, refers=[elsewhere])],
+        [DerivedWay(way=LATER, refers=[PROFILE]), DerivedWay(way=FIRST_AFTER)],
+        [DerivedWay(way=LATER, refers=[PROFILE]), DerivedWay(way=LATER, refers=[MEMBER])],
+    ):
+        gap = Undefined(term="level ahead", kind="derivable", question="Which?", options=ways)
+        found = _asked_for(gap)
+        assert found.status == "needs_clarification", found.message
+        assert found.clarification is not None and found.clarification.options == [], ways
+
+
+def test_both_writers_say_each_gap_s_kind_and_ways_with_their_columns():
+    from core.query.direct import WrittenSql
+    from core.query.sparql import SparqlAnswer
+
+    for model in (WrittenSql, SparqlAnswer):
+        gap = model.model_json_schema()["$defs"]["Undefined"]["properties"]
+        assert gap["kind"]["enum"] == ["meaning", "derivable"]
+        assert gap["options"]["items"]["$ref"].endswith("/DerivedWay")
+
+
+def test_a_spec_refused_for_a_shape_over_the_whole_catalog_goes_on():
+    # Its writer says the data holds every input and no field says the calculation: a
+    # later path, writing its own query, tries, though nothing of the catalog was cut.
+    refused = {**REFUSED, "refused_for": "shape"}
+    later = Later(ANSWERED)
+    found = answer(
+        QUESTION, _members(json_profile=False), client=FakeModel(refused), model_id="m",
+        run_sql=lambda *a: QueryResult(["n"], [["1"]], 0), today=date(2026, 12, 4),
+        later=[Path("direct", later)],
+    )  # fmt: skip
+    assert later.asked == 1
+    assert found.status == "answered", found.message
+    assert found.fallthrough[0].kind == "shape"
+
+
+def test_a_spec_refused_for_missing_data_over_the_whole_catalog_stays_final():
+    for said in ("data", ""):
+        later = Later(ANSWERED)
+        found = answer(
+            QUESTION, _members(json_profile=False),
+            client=FakeModel({**REFUSED, "refused_for": said}), model_id="m",
+            run_sql=lambda *a: QueryResult(["n"], [["1"]], 0), today=date(2026, 12, 4),
+            later=[Path("direct", later)],
+        )  # fmt: skip
+        assert later.asked == 0, said
+        assert found.status == "not_answerable"
+        assert found.message.strip()
+
+
+def test_why_a_spec_refused_is_no_field_a_spec_dumps_unsaid():
+    # Stored specs, and any digest of one, are as they were when it is not said.
+    assert "refused_for" not in QuerySpec(answerable=False).model_dump()
+    assert QuerySpec(answerable=False, refused_for="shape").model_dump()["refused_for"] == "shape"
 
 
 ORDERS = table("dw.orders", [column("member_id", "string", "identifier")])

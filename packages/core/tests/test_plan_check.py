@@ -161,6 +161,13 @@ def test_i1_what_the_reason_claims_is_no_field_a_plan_consumes():
     check_i1(plan, bound)
 
 
+def test_i1_why_a_spec_refused_is_no_field_a_plan_consumes():
+    """`refused_for` (why a spec refused: answer._what_it_asks reads it before any plan)
+    left set on a spec that answers is no field a node reads (ANSWER_FIELDS)."""
+    bound, plan = planned(measures=[amount()], refused_for="shape")
+    check_i1(plan, bound)
+
+
 def _replace_node(plan, old, new):
     if plan is old:
         return new
