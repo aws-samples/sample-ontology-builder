@@ -1333,6 +1333,7 @@ def _spec_path(
             probe,
             service_said,
             deferred,
+            narrow=_narrow(hinted, authored),
         )
         if ended is None:
             # One service's table of several the question did not pick (service_choice):
@@ -1573,7 +1574,9 @@ def _spec_path(
             return found, None
         # Compiled and run is not yet answered: read what the SQL computes against the question.
         on_step("review")
-        found, verdict = _reviewed(result, found, question, spec, state.snapshot, client, model_id)
+        found, verdict = _reviewed(
+            result, found, question, spec, state.snapshot, client, model_id, told=answered
+        )
         if verdict.answers:
             return found, None
         doubt = _doubted("queryspec", verdict, result.sql)
@@ -1667,12 +1670,15 @@ def _what_it_asks(
     probe: Probe | None = None,
     said: list[Note] | None = None,
     deferred: list[bool] | None = None,
+    narrow: bool = False,
 ) -> tuple[QuerySpec, tuple[Answer, Fallthrough | None] | None]:
     """What a spec read and settled asks for before any SQL: a reply (a greeting), its
     parts, a question back, a refusal, the answer then (no path after tries but a refusal
     of its kind); or the spec to compile, with the family member and the code set the
     question picked (kept in `result` too). The metric choices left for after the service
-    question are marked in `deferred` (_metric_asks)."""
+    question are marked in `deferred` (_metric_asks). `narrow`: the catalog the spec was
+    written over is narrower than a later path reads (_narrow), so its refusal for want of
+    something goes on (SPEC_NARROW)."""
     if not spec.answerable and spec.chat.strip() and not spec.clarify:
         # Not a question about the data (a greeting): replied to, no path after tries.
         return spec, (
@@ -1743,7 +1749,13 @@ def _what_it_asks(
             f"refused_{kind}", options=""
         )
         refused = result.model_copy(update={"status": "not_answerable", "message": said})
-        return spec, (refused, _fell(kind, said, shape=spec.unsupported))
+        fell = _fell(kind, said, shape=spec.unsupported)
+        if kind == "not_answerable" and narrow:
+            # What it says is missing may be what it was not shown: a later path, reading
+            # more of the catalog, tries (BIRD-Interact s2b: a told field inside a JSON
+            # column, a column a definition maps, refused here and never tried after).
+            fell = fell.model_copy(update={"code": SPEC_NARROW})
+        return spec, (refused, fell)
     if needs_another_path(snapshot, question):
         # A document's definition the question is read with compares two columns of a row:
         # no condition of a spec says it, so a later path, writing SQL, answers.
@@ -2639,9 +2651,11 @@ def _reviewed(
     snapshot: KnowledgeSnapshot,
     client: Any,
     model_id: str,
+    told: list[dict[str, str]] | None = None,
 ) -> tuple[Answer, Review]:
-    """What the SQL computes read against the question (review): the answer with the
-    review's time and tokens added, and its verdict."""
+    """What the SQL computes read against the question as the dialogue settled it (review,
+    `told`: the person's answers to what was asked back): the answer with the review's
+    time and tokens added, and its verdict."""
     started = time.monotonic()
     verdict, used = review(
         question,
@@ -2652,6 +2666,7 @@ def _reviewed(
         found.rows,
         client=client,
         model_id=model_id,
+        told=told,
     )
     result.elapsed_ms["review"] = result.elapsed_ms.get("review", 0) + int(
         (time.monotonic() - started) * 1000
@@ -2859,6 +2874,10 @@ _DOUBTED = (
 DATA = "data"
 # A question using a concept a person defined that the QuerySpec did not answer (_held).
 DEFINITION_HELD = "definition_held"
+# The QuerySpec's own refusal for want of something, over a catalog narrower than a later
+# path reads (_narrow): a claim of what it was shown, not of what the knowledge holds, so
+# it goes on. Over the whole catalog the same refusal stays final (not_answerable).
+SPEC_NARROW = "spec.narrow_view"
 _FINAL = {
     "not_answerable",
     "records.source_required",
@@ -2929,7 +2948,12 @@ def _held(
     would count something else, unsaid. Its refusal says which concepts and why."""
     if fell is None or not goes_on(fell):
         return first, fell
-    if first.spec is not None and plan_only(first.spec):
+    # A spec the plan never read (its shape is one no spec says): only a construct a later
+    # path would read otherwise holds it (PlanOnly.apart; BIRD-Interact s2b robot_4: a
+    # follow-up naming its only join was held from every path). One the plan read and did
+    # not answer stays the plan's (a repaired relationship opens no later engine).
+    over = snapshot if fell.kind == "shape" else None
+    if first.spec is not None and plan_only(first.spec, over):
         held = fell.model_copy(update={"kind": "plan_refused"})
         if first.status == "answered":
             return first, held
@@ -2954,7 +2978,21 @@ def _held(
 
 def goes_on(fell: Fallthrough) -> bool:
     """Whether a question the QuerySpec did not answer for this reason goes to a later path."""
+    if fell.code == SPEC_NARROW:
+        return True
     return fell.kind not in _FINAL and fell.code not in {"path.ambiguous", "path.invalid"}
+
+
+def _narrow(snapshot: KnowledgeSnapshot, authored: Authored) -> bool:
+    """Whether the catalog a spec was written over is narrower than a later path reads:
+    cut to fit (trim.py), or linked to the question's tables (linking.py); or the knowledge
+    holds a JSON text column, whose fields the spec reads only as a sample profiled them
+    and its lists never (json_columns.py), where a later path reads the column itself."""
+    return (
+        bool(authored.trimmed)
+        or authored.linked
+        or any(c.json_fields for t in snapshot.tables for c in t.columns)
+    )
 
 
 _CONSTANT = (
@@ -4000,7 +4038,9 @@ def _cascade(
                     step("review")
                     read = _tables_of(got.read) if got.read is not None else set()
                     scope = sql_scope(snapshot, question, read, got.sql, used)
-                    doubt, spent = _later_doubt(question, path, got, cut, scope, client, model_id)
+                    doubt, spent = _later_doubt(
+                        question, path, got, cut, scope, client, model_id, told=answered
+                    )
                     tokens = {k: tokens.get(k, 0) + spent.get(k, 0) for k in {*tokens, *spent}}
                 if doubt is None:
                     return begun.settled(by(path, got, cut))
@@ -4147,17 +4187,26 @@ def _said_by_a_later_path(first: Answer, passed: list[Fallthrough]) -> str:
 def _asked_undefined(
     snapshot: KnowledgeSnapshot, undefined: list[Undefined]
 ) -> Clarification | None:
-    """The word a later path could not answer for want of, asked back for its meaning: the
-    first said that this conversation was not already taught (a term of source
-    conversation:, question_terms), so a word once answered is not asked again; None when
-    there is none. A word the knowledge names in words that define nothing is asked too."""
+    """The piece a later path could not answer for want of, asked back: the first said
+    that this conversation was not already taught (a term of source conversation:,
+    question_terms), so a piece once answered is not asked again; None when there is none.
+    A word the knowledge names in words that define nothing is asked too. A value the
+    data could give in ways the person picks is asked with those ways as its options, as
+    the path's model wrote them (an option picked is the term's meaning, terms.
+    term_from_option)."""
     named = {
         t.term.strip().casefold() for t in snapshot.terms if t.source.startswith("conversation:")
     }
     for word in undefined:
         term, question = word.term.strip(), word.question.strip()
         if term and question and term.casefold() not in named:
-            return Clarification(kind="term", term=term, question=question)
+            ways = list(dict.fromkeys(o.strip() for o in word.options if o.strip()))
+            return Clarification(
+                kind="term",
+                term=term,
+                question=question,
+                options=[Option(label=w, meaning=w) for w in ways],
+            )
     return None
 
 
@@ -4443,9 +4492,11 @@ def _later_doubt(
     default_scope: list[dict[str, Any]],
     client: Any,
     model_id: str,
+    told: list[dict[str, str]] | None = None,
 ) -> tuple[Fallthrough | None, dict[str, int]]:
-    """A later path's answer read against the question (review), told the default filters
-    its SQL holds (default_filter.sql_scope): its doubt, None when it answers, and the
+    """A later path's answer read against the question as the dialogue settled it (review,
+    `told`: the person's answers to what was asked back), told the default filters its
+    SQL holds (default_filter.sql_scope): its doubt, None when it answers, and the
     review's tokens."""
     verdict, used = review(
         question,
@@ -4461,6 +4512,7 @@ def _later_doubt(
         got.rows,
         client=client,
         model_id=model_id,
+        told=told,
     )
     return (None if verdict.answers else _doubted(path.engine, verdict, got.sql)), used
 
