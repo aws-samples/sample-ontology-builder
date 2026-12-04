@@ -118,16 +118,30 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # used_terms or excluded_terms, never written as conditions, and the concepts a key
     # column is or names with each join's cardinality (concepts.md, sent with them only;
     # prompt-ab intent OK 2026-11-28); checked live on a synthetic catalog, 7 of 7).
+    # What the question says of whole kinds is written in scopes, quoted (stated_scopes:
+    # the default filter's "all customers", every service, a service left out), for the
+    # code to read instead of lists of words (hardcoding audit A20-A23; no live prompt-ab),
+    # and a number compared with a metric's column in its measure's quantities (A32).
     # The reference-level join-ID rule is covered by test_intent_join_catalog's synthetic
     # prompt/schema checks; it has no live-model prompt-ab run.
     # Every rule written (system_all); knowledge showing no dynamics and no code set is
     # sent it without those two (test_prompt_rules_shown).
+    # Repinned 2026-12-03 (audit A25/A28): periods listed in stated, a two-digit year in
+    # year_said; no word list reads them.
+    # Repinned 2026-12-04 (audit A26/A27/A29/A30/A31/B24): a period's length, a month's last
+    # week, a defined calendar, ages and numbers are written as fields and listed in stated;
+    # no word list reads them.
     covered = text("query/semantics/covered")
     assert covered in sparql.system() and covered not in intent.system()
     assert "Write the period the question asks" in intent.system()
     assert (
         hashlib.sha256(intent.system_all().encode()).hexdigest()
-        == "23c20ab1393580c6d672840aee4a0fdf95bf002bc011fbd63b3c25a47e6440a7"
+        # Repinned 2026-12-03: the rule that a reason's claims are said in `said`, quoted
+        # (query/semantics/said.md), so the code holds them to the SQL, the measured days
+        # and the rows without reading the words for them (hardcoding audit B18-B23).
+        # Repinned 2026-12-04 at the merge with intent's stated scopes and quantities
+        # (hardcoding audit A20-A23, A32, A33, A36).
+        == "d9dec45f026441073495d53a7dd729879603ee88831e0d82bfbb2ee487df3aa2"
     )
 
 
@@ -158,6 +172,9 @@ def test_the_reason_is_asked_before_the_verdict():
         "sparql",
         "undefined",
         "time_axis",
+        # What the reason claims, quoted (said.py): after the verdict, which stays the
+        # reason's next field.
+        "said",
     ]
 
 

@@ -20,7 +20,7 @@ to say so where only the current state reaches it.
 from typing import Literal
 
 from core.analysis.interpret import TableInterpretation, holds_time
-from core.analysis.period_active import UNIQUE_SHARE, last_activity
+from core.analysis.period_active import UNIQUE_SHARE
 from core.analysis.profile import ColumnProfile, TableProfile
 from core.sources.catalog import Table
 
@@ -64,10 +64,7 @@ def time_character(
         return "periodic" if meaning.role == "snapshot" else "event"
     if len(within) == 1 and _unique(within[0], profiles):
         concept = any(within[0] in c.identifier_columns for c in meaning.concepts)
-        said = {c.column: c.description for c in meaning.columns}
-        kept_current = any(
-            last_activity(c.name, c.description, said.get(c.name, "")) for c in table.columns
-        )
+        kept_current = any(c.time_sense == "last_activity" for c in meaning.columns)
         if concept or kept_current:
             return "current_state"
     return None

@@ -101,7 +101,7 @@
   "over.period": "In a calculation done in steps, the period was read twice differently, so it was not calculated.",
   "path.ambiguous": "There are several relationships from {{start_label}} to {{goal_label}}, so which one to calculate by cannot be chosen automatically: {{routes}}.{{hint}}",
   "path.none": "There is no verified join from {{start}} to {{goal}}.",
-  "path.invalid": "The relationship specified for the calculation from {{start}} to {{goal}} is not valid in the current knowledge. Clarify the relationship in your question and try again.",
+  "path.invalid": "The relationship specified for the calculation from {{start_label}} to {{goal_label}} is not valid in the current knowledge. Clarify the relationship in your question and try again.",
   "period.column_elsewhere": "The requested date {{column_label}} is not the date of the rows being counted. In your question, distinguish the counting period from date conditions on other data.",
   "period.column_not_time": "{{column_label}} was chosen as the date for the period but is not a date, so it was not calculated. Please say which date ({{dates}}) to use.",
   "period.column_unused": "{{measure}} uses {{own}} to calculate the period, so the requested {{column_label}} is not used as its date. Say whether this date should be an additional condition or replace the date used for the counting period.",

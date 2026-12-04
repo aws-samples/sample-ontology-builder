@@ -119,7 +119,9 @@ class ComposedSections:
     """Read a JSON sections array once, releasing only complete, valid section objects.
 
     A section's references still need the host's grounding and access checks. No JSON
-    repair is attempted; a partial string/object never leaves this parser.
+    repair is attempted; a partial string/object never leaves this parser. Beside
+    `sections` the object may hold `procedure_asked` (answer_grounding.GroundedAnswer), a
+    boolean, in either order; any other key is refused.
     """
 
     def __init__(self) -> None:
@@ -128,6 +130,8 @@ class ComposedSections:
         self.size = 0
         self.state = "start"
         self.sections: list[AnswerPiece] = []
+        self.keys: set[str] = set()
+        self.procedure_asked = False
         self.text_size = 0
         self.scan: int | None = None
         self.quoted = False
@@ -152,9 +156,23 @@ class ComposedSections:
                 end = self._token_end(key=True)
                 if end is None:
                     break
-                if self._decoded(end) != "sections":
+                key = self._decoded(end)
+                if key not in {"sections", "procedure_asked"} or key in self.keys:
                     raise ValueError("Invalid composed answer.")
-                self.state = "colon"
+                self.keys.add(key)
+                self.state = "colon" if key == "sections" else "flag_colon"
+            elif self.state == "flag":
+                word = next(
+                    (w for w in ("true", "false") if self.buffer.startswith(w, self.position)),
+                    None,
+                )
+                if word is None:
+                    if any(w.startswith(self.buffer[self.position :]) for w in ("true", "false")):
+                        break
+                    raise ValueError("Invalid composed answer.")
+                self.position += len(word)
+                self.procedure_asked = word == "true"
+                self.state = "close"
             elif self.state in {"section", "next_section"}:
                 if char == "]" and self.state == "section":
                     self.position += 1
@@ -185,10 +203,14 @@ class ComposedSections:
                 self.state = "next_section" if char == "," else "close"
             elif self.state == "done":
                 raise ValueError("Invalid composed answer.")
+            elif self.state == "close" and char == ",":
+                self.position += 1
+                self.state = "key"
             else:
                 expected, following = {
                     "start": ("{", "key"),
                     "colon": (":", "array"),
+                    "flag_colon": (":", "flag"),
                     "array": ("[", "section"),
                     "close": ("}", "done"),
                 }[self.state]
@@ -243,7 +265,10 @@ class ComposedSections:
     def answer(self) -> dict[str, Any]:
         if self.state != "done" or not self.sections:
             raise ValueError("Incomplete composed answer.")
-        return {"sections": [piece.model_dump() for piece in self.sections]}
+        answer: dict[str, Any] = {"sections": [piece.model_dump() for piece in self.sections]}
+        if "procedure_asked" in self.keys:
+            answer["procedure_asked"] = self.procedure_asked
+        return answer
 
 
 class ComposeBlocks:

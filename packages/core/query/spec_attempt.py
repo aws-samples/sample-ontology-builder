@@ -38,6 +38,7 @@ from core.query.scope_choice import every_reading, picked, picked_all_notes, sco
 from core.query.service_choice import person_words
 from core.query.settle import SenseReading, by_sense, settle
 from core.query.spec import Clarification, QuerySpec
+from core.query.stated_scopes import read_as
 from core.query.via_repair import ViaRepair
 
 if TYPE_CHECKING:
@@ -122,6 +123,9 @@ def author_reading(
         authored = engine.author(
             SpecRequest(question, hinted, today, history, answered, sent, tuple(chosen))
         )
+    # What the question says of whole kinds (every customer, a service left out) is the
+    # intent's reading, for every path answering it (query/stated_scopes.py).
+    read_as(authored.spec)
     return replace(
         authored,
         spec=requested_time(

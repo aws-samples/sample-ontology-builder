@@ -70,7 +70,16 @@ from application.projects.repository import InMemoryProjectRepository, Project
 from application.questions import answer_wording, gap_queue
 from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
-from core.documents import about, extract, links, overview, page_tools, pages, reading
+from core.documents import (
+    about,
+    extract,
+    header_roles,
+    links,
+    overview,
+    page_tools,
+    pages,
+    reading,
+)
 from core.documents.bundle_reading import read_bundle_document
 from core.documents.model import Segment
 from core.documents.prepare import prepare
@@ -1713,6 +1722,27 @@ def paths(model: str) -> list[Path]:
                 table, extract.ontology_context(SNAPSHOT), c.converse, m, whole=True
             ),
             tool_input(reading.WholeReading.model_validate, name=reading.TOOL),
+        ),
+        # A workbook's header rows and their columns' roles (core.documents.header_roles):
+        # the candidates of one small sheet, read as an xlsx analysis reads them.
+        Path(
+            "header_roles.read",
+            lambda c, m: header_roles.read_header_roles(
+                header_roles.candidates(
+                    [
+                        (
+                            "Metrics",
+                            [
+                                (1, ["Metric", "Definition", "Owner"]),
+                                (2, ["DAU", "Distinct users active in a day", "Growth"]),
+                                (3, ["MAU", "Distinct users active in a month", "Growth"]),
+                            ],
+                        )
+                    ]
+                ),
+                header_roles.bedrock_header_roles(c, m),
+            ),
+            tool_input(header_roles.HeaderAnswer.model_validate, name="record_header_roles"),
         ),
         Path(
             "overview.summarize",

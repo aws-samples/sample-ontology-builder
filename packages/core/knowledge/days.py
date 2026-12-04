@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from datetime import date
 
 from core.knowledge.model import MetricKnowledge, TableKnowledge
-from core.sources.time_roles import audit_time
+from core.knowledge.time_sense import record_keeping
 
 _ISO_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _COMPACT_DAY = re.compile(r"^\d{8}$")
@@ -72,10 +72,11 @@ def clock_column(metrics: Iterable[MetricKnowledge], table: TableKnowledge) -> s
         if (
             m.table == table.id
             and m.time_column
-            and not audit_time(m.time_column)
+            and not record_keeping(table, m.time_column)
             and m.status == "valid"
         ):
             timed = m.time_column
     return timed or next(
-        (c.name for c in table.columns if c.role == "time" and not audit_time(c.name)), None
+        (c.name for c in table.columns if c.role == "time" and c.time_sense != "record_keeping"),
+        None,
     )

@@ -74,5 +74,13 @@ Rules:
   reaches the columns it `reads` of that table for the rows joined (a name for a code):
   a question asking for those names is answerable through it; group or filter by them,
   never count or aggregate them.
+- A figure, a threshold, a category's cut-off or which rows count that the question names
+  but nothing you were given defines (the vocabulary, `terms`, the documents' definitions,
+  the answers earlier in the conversation): never make up its formula or its cut-off,
+  however plausible ("a score", "high", "most concerning", "efficient"). Set
+  answerable=false and list each such word in `undefined` with the question to ask back:
+  a wrong reading costs the person a wrong number. What the data itself settles (a
+  column's values, a join, a stated condition) is no such word: read it.
 - If the vocabulary cannot answer the question, set answerable=false and say why in the language the question is asked in.
+{{> query/semantics/said}}
 
