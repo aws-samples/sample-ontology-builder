@@ -49,8 +49,9 @@ class TermLearning:
         clarification = asked.answer.clarification if asked.answer else None
         if reply is None or clarification is None:
             return None
-        if any(option.join_path for option in clarification.options):
-            return None  # A relationship choice belongs to this spec, never a learned term.
+        if reply.option is not None and any(option.join_path for option in clarification.options):
+            return None  # A relationship picked belongs to this spec, never a learned term.
+        # Answered in words instead ("neither: …"), it is read as any words are, below.
         source = f"conversation:{holder.conversation_id}"
         if reply.option is not None and 0 <= reply.option < len(clarification.options):
             return term_from_option(

@@ -237,7 +237,122 @@ def test_old_role_does_not_apply_to_a_later_unrelated_question():
     assert chosen_of([before, current, later], later) == []
 
 
-@pytest.mark.parametrize("change", ["meaning", "field", "text", "user"])
+WORDS = "Neither: count each flight once, by the week it left."
+
+
+def test_a_relationship_choice_answered_in_words_is_read_as_those_words(monkeypatch):
+    """A person who answers a relationship choice in words (none of the routes, perhaps)
+    is answered with those words, read as a word asked back is: no route is picked, and
+    the question is asked again with what they said."""
+    import application.questions.question_terms as terms
+    from core.knowledge.model import TermKnowledge
+    from core.query.join_choice import apply
+
+    known, rows, before, current = questions()
+    current = current.model_copy(
+        update={"term_answer": TermAnswer(question_id=before.id, text=WORDS)}
+    )
+    assert selected_spec(current, [before, current], known) is None
+    store = InMemoryQuestionRepository()
+    store.put(before)
+    store.put(current)
+    runner = QuestionRunner(
+        store,
+        InMemoryKnowledgeRepository(),
+        InMemoryArtifactStore(),
+        InMemorySourceRepository(),
+        "unused",
+        model_client=lambda: None,
+        query_factory=lambda *_: None,
+    )
+    monkeypatch.setattr(runner, "snapshot", lambda *_: known)
+    monkeypatch.setattr(runner, "relations", lambda *_: lambda name: name)
+    read = []
+
+    def from_text(clarification, text, *_args, source, added_by):
+        read.append((clarification, text))
+        return TermKnowledge(
+            term=clarification.term,
+            meaning=text,
+            source=source,
+            added_by=added_by,
+            added_at=datetime.now(UTC),
+        )
+
+    monkeypatch.setattr(terms, "term_from_text", from_text)
+    seen = []
+
+    def execute(_project, _text, snapshot, *_args, **options):
+        seen.append(options)
+        chosen = before.answer.clarification.options[0].join_path
+        return ask(snapshot, apply(snapshot, before.answer.spec, chosen), on_duck(snapshot, rows))
+
+    monkeypatch.setattr(runner, "ask", execute)
+    result = runner._answered(
+        current, EVERYTHING, None, Stop("p", current.id, lambda: False), Billed()
+    )
+    assert result["status"] == "answered"
+    assert read == [(before.answer.clarification, WORDS)]
+    [options] = seen
+    assert not options.get("relationship_replay")
+    assert {"term": before.answer.clarification.term, "meaning": WORDS}.items() <= next(
+        iter(options["answered"])
+    ).items()
+    # Not remembered unless asked to, and no pick carried to later questions.
+    assert result["knowledge_added"] is None
+    assert result["applied_answer"].meaning == WORDS
+    assert chosen_of([before, current], current) == []
+
+
+def test_the_reply_is_accepted_in_words_but_not_empty_or_beyond_the_options():
+    from application.projects.repository import InMemoryProjectRepository, Project
+    from application.questions.question_intake import ClarificationReply, replied
+    from application.questions.question_store import (
+        AnsweredScope,
+        Conversation,
+        InMemoryConversationRepository,
+    )
+
+    _known, _rows, before, _current = questions()
+    now = datetime.now(UTC)
+    projects = InMemoryProjectRepository()
+    projects.create(Project("p", "Project", "", now, now), "member")
+    conversations = InMemoryConversationRepository()
+    conversations.put(
+        Conversation(
+            id=before.conversation_id,
+            project_id="p",
+            title="",
+            created_by="member",
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    store = InMemoryQuestionRepository()
+    asking = before.model_copy(
+        update={"status": "needs_clarification", "answered_within": AnsweredScope.of(EVERYTHING)}
+    )
+    store.put(asking)
+
+    def reply(body: ClarificationReply):
+        return replied(
+            projects, conversations, store, "p", asking.id, "member", body, names=lambda n: n
+        )
+
+    for refused in (ClarificationReply(), ClarificationReply(option=9)):
+        with pytest.raises(Refused) as error:
+            reply(refused)
+        assert error.value.status_code == 422
+    again = reply(ClarificationReply(text=WORDS))
+    assert (again.status, again.term_answer.option, again.term_answer.text) == (
+        "running",
+        None,
+        WORDS,
+    )
+    assert store.get("p", asking.id).status == "clarified"
+
+
+@pytest.mark.parametrize("change", ["meaning", "field", "user"])
 def test_stale_or_invalid_relationship_replies_are_rejected(change):
     known, _rows, before, current = questions()
     if change == "meaning":
@@ -252,8 +367,6 @@ def test_stale_or_invalid_relationship_replies_are_rejected(change):
     elif change == "field":
         selected = before.answer.clarification.options[current.term_answer.option].join_path
         selected.field = "measures.0"
-    elif change == "text":
-        current.term_answer = TermAnswer(question_id=before.id, text="origin")
     else:
         current = current.model_copy(update={"asked_by": "someone-else"})
     with pytest.raises(Refused):
