@@ -48,16 +48,22 @@ def label_identifier(label: str) -> str:
 
 
 def column_labels(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> dict[str, str]:
-    """A column's value labels (each its display, else its meaning), none if it has none."""
+    """A column's value labels (each its display, else its meaning), none if it has none,
+    nor when every label is its value itself: a list of a column's own values (an enum's
+    members, 'Earthquake' labelled 'Earthquake') names nothing, and shown beside the
+    column it repeated it as its "이름"."""
     table = next((t for t in snapshot.tables if t.id == table_id), None)
     found = next((c for c in table.columns if c.name == column), None) if table else None
     if found is None:
         return {}
-    return {
+    labels = {
         value: label.display or label.meaning
         for value, label in found.value_labels.items()
         if label.display or label.meaning
     }
+    if all(shown.strip() == value.strip() for value, shown in labels.items()):
+        return {}
+    return labels
 
 
 def no_value_notes(columns: list[str], rows: list[list[str | None]]) -> list[Note]:

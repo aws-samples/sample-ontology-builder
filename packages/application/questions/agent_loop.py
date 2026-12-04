@@ -49,7 +49,13 @@ from application.questions.agent_steps import (
     writing_answer,
 )
 from application.questions.agent_store import TurnChanged, TurnGuard
-from application.questions.agent_words import leaks, names_read, tool_results, untrusted
+from application.questions.agent_words import (
+    leaks,
+    names_read,
+    tool_results,
+    untrusted,
+    versions_read,
+)
 from application.questions.answer_grounding import AnswerSection, references, rendered, resolve
 from application.questions.emf import say
 from application.questions.outside_parts import found_values, settled_against
@@ -387,7 +393,7 @@ def person_asked(result: dict[str, Any]) -> dict[str, Any] | None:
 def said(turn: AgentTurn) -> None:
     """Count the internal names the final words say (agent_words): a metric per model, never
     the names themselves, which may be the customer's."""
-    found = leaks(turn.text, names_read(turn.messages))
+    found = leaks(turn.text, names_read(turn.messages), versions_read(turn.messages))
     if found:
         log.warning("agent.internal_names turn=%s count=%d", turn.id, len(found))
     say(

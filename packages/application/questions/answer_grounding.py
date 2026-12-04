@@ -17,9 +17,20 @@ class AnswerPiece(BaseModel):
     references: list[str] = Field(min_length=1, max_length=20)
 
 
+# Whether the person asks for a procedure, as the model that read the question says it when
+# it finishes its answer (begin_answer, compose_answer): such an answer's coverage of the
+# steps asked is checked (adapters/models/answer_coverage.needed), never decided by words.
+PROCEDURE_ASKED = (
+    "true when the person asks how to do something: the steps of a procedure, their order, "
+    "its prerequisites or preparation. Levels or tiers that are called steps (approval steps "
+    "by amount) and a breakdown by a method are not procedures"
+)
+
+
 class GroundedAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sections: list[AnswerPiece] = Field(min_length=1, max_length=12)
+    procedure_asked: bool = Field(default=False, description=PROCEDURE_ASKED)
 
 
 class AnswerSection(BaseModel):

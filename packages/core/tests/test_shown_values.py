@@ -108,6 +108,16 @@ def test_an_added_header_follows_the_reader_s_language():
             READER.reset(reading)
 
 
+def test_labels_that_are_each_their_own_code_are_shown_as_no_labels():
+    # An enum's members listed as its labels ('1' labelled '1') name nothing: no column
+    # repeating the codes as their names. One label saying more keeps the list.
+    result = asked(labelled({"1": "1", "4": " 4 "}), "state_cd", "상태코드")
+    assert result.columns == ["상태코드", "건수"]
+    kept = asked(labelled({"1": "1", "4": "완료"}), "state_cd", "상태코드")
+    assert kept.columns == ["상태코드", "상태코드 이름", "건수"]
+    assert sorted(map(tuple, kept.rows)) == [("1", "1", "2"), ("4", "완료", "2")]
+
+
 def test_a_code_with_no_labels_is_shown_as_it_is():
     result = asked(snapshot([ORDERS]), "state_cd", "상태코드")
     assert result.columns == ["상태코드", "건수"]

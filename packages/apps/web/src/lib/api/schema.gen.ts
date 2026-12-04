@@ -4502,6 +4502,11 @@ export interface components {
             /** Value */
             value: string;
             evidence: components["schemas"]["Evidence"];
+            /**
+             * Identifies
+             * @default false
+             */
+            identifies: boolean;
         };
         /**
          * Between
@@ -5427,6 +5432,15 @@ export interface components {
             synonyms: string[];
             /** Unit */
             unit?: string | null;
+            /** Time Sense */
+            time_sense?: ("occurred" | "last_activity" | "record_keeping") | null;
+            /** Outcomes */
+            outcomes?: components["schemas"]["Outcomes"][];
+            empty_means?: components["schemas"]["EmptyMeaning"] | null;
+            /** Source Value Meanings */
+            source_value_meanings?: {
+                [key: string]: "unknown" | "valid_code" | "missing" | "not_collected" | "not_applicable";
+            };
             /** No Value Marker */
             no_value_marker?: string | null;
             /** Proposed No Value Marker */
@@ -7517,6 +7531,7 @@ export interface components {
              */
             entities: string[];
             evidence: components["schemas"]["Evidence"];
+            shape?: components["schemas"]["StatementShape"] | null;
             /** I18N */
             i18n?: {
                 [key: string]: components["schemas"]["TextForm"];
@@ -7932,6 +7947,23 @@ export interface components {
             changes: {
                 [key: string]: string;
             };
+        };
+        /**
+         * EmptyMeaning
+         * @description What the rows where a column is empty are, as the evidence says: their name, and the
+         *     name of their count.
+         */
+        EmptyMeaning: {
+            /**
+             * Rows
+             * @description 그 컬럼이 비어 있는 행들을 부르는 짧은 한국어 이름(예: 취소된 항공편)
+             */
+            rows: string;
+            /**
+             * Count Label
+             * @description 그 행 수를 부르는 한국어 지표 이름(예: 취소된 항공편 수)
+             */
+            count_label: string;
         };
         /** Endpoint */
         Endpoint: {
@@ -8928,8 +8960,8 @@ export interface components {
          * GeoColumns
          * @description A table's one pair of coordinate columns, degrees of WGS 84 (SRID 4326): where each
          *     row is, for a relation realized as a distance (RelationRealization). Found by the
-         *     analysis (analysis/geo.py) from the columns' names and their values' ranges, only when
-         *     the table holds exactly one such pair.
+         *     analysis (analysis/geo.py) from what the model read the columns as and their values'
+         *     ranges, only when the table holds exactly one such pair.
          */
         GeoColumns: {
             /** Lat */
@@ -9169,6 +9201,8 @@ export interface components {
              * @default []
              */
             evidence_refs: string[];
+            /** Requester Relative */
+            requester_relative?: boolean | null;
         };
         /**
          * Individual
@@ -10398,6 +10432,12 @@ export interface components {
              */
             excluded_terms: string[];
             /**
+             * Quantities
+             * @description 질문이 이 측정값(지표)의 컬럼을 견준 수 (15분 이상, at least 15 minutes): 지표의 기준과 같든 다르든 말한 그대로. 날짜·기간의 길이·순위·행 수의 수는 아니다
+             * @default []
+             */
+            quantities: components["schemas"]["StatedQuantity"][];
+            /**
              * Table
              * @description 지표가 없을 때만: database.table
              */
@@ -10633,6 +10673,8 @@ export interface components {
             time_column: string | null;
             /** Divide By */
             divide_by?: string | null;
+            /** Denominator Scope */
+            denominator_scope?: "all_rows" | null;
             /** Time Semantics */
             time_semantics?: ("event" | "state" | "cumulative" | "unknown") | null;
             /**
@@ -11004,6 +11046,31 @@ export interface components {
             refers: components["schemas"]["TermRef"][];
             join_path?: components["schemas"]["JoinPathChoice"] | null;
         };
+        /**
+         * Outcomes
+         * @description One operation's outcome values on a column: which values mark its success and which
+         *     its failure, as the model read the values and their labels.
+         */
+        Outcomes: {
+            /**
+             * Operation
+             * @description 결과가 나오는 동작의 짧은 한국어 이름. 동작이 하나뿐이면 비워도 된다
+             * @default
+             */
+            operation: string;
+            /**
+             * Success
+             * @description 그 동작의 성공을 나타내는 값
+             * @default []
+             */
+            success: string[];
+            /**
+             * Failure
+             * @description 그 동작의 실패를 나타내는 값(실패 사유별 값도 여기에)
+             * @default []
+             */
+            failure: string[];
+        };
         /** Outline */
         Outline: {
             /** Document Id */
@@ -11051,6 +11118,25 @@ export interface components {
              * @default 0
              */
             evidence: number;
+        };
+        /**
+         * OutsideAsk
+         * @description What a question back of rows outside a default (outside_default.asked_back) asks
+         *     of: the default's values, and the language it was asked in. Server-issued, carried so
+         *     the code reading the question back later (application outside_parts) knows it as one,
+         *     and of which values, without reading its sentences.
+         */
+        OutsideAsk: {
+            /**
+             * Values
+             * @default []
+             */
+            values: string[];
+            /**
+             * Language
+             * @default
+             */
+            language: string;
         };
         /** OwnedConnectionOut */
         OwnedConnectionOut: {
@@ -11354,6 +11440,18 @@ export interface components {
              * @description 이 날짜를 말한 질문의 말 그대로, 연도까지(2026년 7월, 2026-07-03~07-15). 연도 없는 날짜(7월)는 period가 아니라 period_relative
              */
             quote?: string | null;
+            /**
+             * Year Said
+             * @description quote가 연도를 두 자리로만 말할 때 그 부분 그대로('26, 26년). 네 자리면 비움
+             */
+            year_said?: string | null;
+            /**
+             * Calendar
+             * @description defined: 데이터나 프로젝트가 정의하는 달력의 기간(회계연도, 회계 분기, 사업연도, FY2013, 2013年度). 그 밖의 날짜는 civil
+             * @default civil
+             * @enum {string}
+             */
+            calendar: "civil" | "defined";
         };
         /**
          * Picked
@@ -11910,6 +12008,12 @@ export interface components {
              */
             reason: string;
             /**
+             * Said
+             * @description reason(또는 되묻는 말, 가정한 용어의 뜻)이 SQL·데이터·결과 행에 대해 주장하는 것, 하나에 하나씩: not_filtered=어떤 값으로 행을 거르지 않았다(value: 그 값, 이름이 없으면 비움), not_converted=단위를 환산하지 않았다(value: 그 환산의 곱하거나 나누는 수, 예: 밀리초→분 60000, 센트→달러 100; 모든 환산을 부정하면 비움; 환율처럼 정해진 수가 없는 환산은 적지 않는다), not_joined=테이블을 조인하지 않았다, not_self_joined=테이블을 자기 자신과 조인하지 않았다, data_end=데이터의 가장 최신(또는 가장 이른) 날이 어느 날이다(value: YYYY-MM-DD), rows_repeat=결과 행이 반복될 수 있다, rows_distinct=결과 행이 중복 없다, row_count=결과가 몇 행이다(value: 그 수), first_reading=물은 기간을 오늘 기준으로 읽은 결과에 대한 말(오늘 기준, 데이터가 없을 수 있음, 0이나 빈 값일 수 있음). 그런 주장이 없으면 빈 목록
+             * @default []
+             */
+            said: components["schemas"]["Said"][];
+            /**
              * Chat
              * @description 데이터에 대한 질문이 아닐 때(인사, 잡담, 사용법·도움 요청) 그 말에 대한 짧고 친근한 답, 그 말과 같은 언어로. 이때 answerable=false, 되묻지 않는다
              * @default
@@ -11921,6 +12025,12 @@ export interface components {
              * @default
              */
             unsupported: string;
+            /**
+             * Stated
+             * @description 질문이 세는 범위를 정한 말(기간, 숫자로 말한 조건, 나이·가입 기간과 그 기준일)을 질문에 나온 그대로 하나씩. 없으면 비움
+             * @default []
+             */
+            stated: components["schemas"]["Stated"][];
             /** @description 먼저 계산할 안쪽 질의. 있으면 이 질의의 measures·dimensions·filters는 안쪽 결과의 컬럼을 column에 쓴다: 안쪽 dimensions는 d0, d1…, measures는 m0, m1… (table은 'over'). 집계한 값을 다시 집계할 때 (예: 대상별 합계의 중앙값, 분포) */
             over?: components["schemas"]["InnerQuery"] | null;
             /**
@@ -11969,6 +12079,12 @@ export interface components {
              * @default []
              */
             assumed_terms: components["schemas"]["AssumedTerm"][];
+            /**
+             * Scopes
+             * @description 질문이 어떤 종류 전부를 묻거나(전체 고객사, 서비스별, per customer), 무엇을 빼고 묻거나(우리 회사 제외, AB 말고), 서비스를 이름으로 가리킨 말들. 없으면 비움
+             * @default []
+             */
+            scopes: components["schemas"]["StatedScope"][];
             /**
              * Asked As
              * @description 질문이 누가 묻는지·누구로서 묻는지 말한 말(계정·역할·관점), 질문 그대로. 행에 조건을 걸지 않는다. 없으면 비움
@@ -13018,22 +13134,30 @@ export interface components {
          * @description A period said relative to today ("지난달", "최근 7일", "7월 3일"): its days are found
          *     on the calendar by the plan compiler (plan/periods.py), never written by the model.
          *     `named` is a month, or a day of it, said without its year; `named_range` a range of
-         *     days said without its year ("7월 1일~15일").
+         *     days said without its year ("7월 1일~15일"); `month_last_week` the Monday-to-Sunday
+         *     week holding a month's last day ("9월 마지막 주"), of the year the question says.
+         *     What the question says of it is the writer's structure, checked against its words
+         *     (relative_days): the words saying its length (`length`), the year it states.
          */
         RelativePeriod: {
             /**
              * Relative
              * @enum {string}
              */
-            relative: "today" | "yesterday" | "this_week" | "last_week" | "this_month" | "last_month" | "this_year" | "last_year" | "last_n_days" | "last_n_months" | "named" | "named_range";
+            relative: "today" | "yesterday" | "this_week" | "last_week" | "this_month" | "last_month" | "this_year" | "last_year" | "last_n_days" | "last_n_months" | "named" | "named_range" | "month_last_week";
             /**
              * N
-             * @description last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수
+             * @description last_n_days의 일 수(최근 N주는 7N일), last_n_months의 달 수. 질문이 길이를 말하지 않았으면(최근 주문) null
              */
             n?: number | null;
             /**
+             * Length
+             * @description n을 말한 질문의 말 그대로(2주, 7일, 일주일, 3개월). 길이를 말하지 않았으면 null
+             */
+            length?: string | null;
+            /**
              * Month
-             * @description named일 때 그 달, named_range일 때 첫날의 달
+             * @description named·month_last_week일 때 그 달, named_range일 때 첫날의 달
              */
             month?: number | null;
             /**
@@ -13051,6 +13175,22 @@ export interface components {
              * @description named_range일 때 마지막 날
              */
             to_day?: number | null;
+            /**
+             * Year
+             * @description month_last_week일 때 질문이 숫자로 말한 그 해(2025년 9월 마지막 주 → 2025)
+             */
+            year?: number | null;
+            /**
+             * Years Back
+             * @description month_last_week일 때 질문이 해를 올해로부터 말하면 그 차이(올해 0, 작년 1, 재작년 2). 해를 말하지 않으면 null
+             */
+            years_back?: number | null;
+            /**
+             * Week Before
+             * @description month_last_week일 때 질문이 그 앞 주도 말하면 true(9월 마지막 주와 그 전주)
+             * @default false
+             */
+            week_before: boolean;
             column?: components["schemas"]["ColumnRef"] | null;
             /** @description 상대 기간을 오늘이 아니라 질문이 연도와 함께 말한 하루로부터 셀 때 그 하루, quote까지 (2026년 3월 5일 기준 최근 2주 → 2026-03-05). 그 날은 기간에 들지 않는다 */
             from_day?: components["schemas"]["Period"] | null;
@@ -13530,6 +13670,28 @@ export interface components {
             runs: components["schemas"]["EvaluationSummary"][];
         };
         /**
+         * Said
+         * @description One claim the words make, quoted (module doc).
+         */
+        Said: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "not_filtered" | "not_converted" | "not_joined" | "not_self_joined" | "data_end" | "rows_repeat" | "rows_distinct" | "row_count" | "first_reading";
+            /**
+             * Value
+             * @description kind가 말하는 값 (kind 설명 참고), 없으면 비움
+             * @default
+             */
+            value: string;
+            /**
+             * Quote
+             * @description 그 주장을 하는 구절(한 문장이나 절), 쓴 말에서 그대로 복사. 바꾸지 않는다
+             */
+            quote: string;
+        };
+        /**
          * ScanFloorProposal
          * @description A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):
          *     the least scanned / estimated ratio over its reads of it alone, each estimated by its
@@ -13739,6 +13901,8 @@ export interface components {
              * @default []
              */
             issues: string[];
+            /** Render Resolves */
+            render_resolves?: string[];
             /**
              * Referenced Images
              * @default []
@@ -14124,6 +14288,129 @@ export interface components {
              * @default []
              */
             ablate: ("documents" | "hierarchy" | "knowledge_search")[];
+        };
+        /**
+         * Stated
+         * @description Words of the question that bound what is counted, as it says them: listed by the
+         *     writer, then checked by code against the question (its quote is the question's) and
+         *     against the spec (that the spec holds what they say), never read by code as words:
+         *     a period's (relative_days), a number's (condition_coverage), an age's and the day it
+         *     is held on (age_reference).
+         */
+        Stated: {
+            /**
+             * Kind
+             * @description period: 세는 행이 든 달력의 기간 하나(어제, 지난주, 2026년 7월, 9월 마지막 주; 비교할 앞 기간이나 행마다의 window는 아님). number: 숫자와 비교로 말한 조건(35레벨 이상, 5만 개 이상, 14일 이상 미접속). age: 대상이 가진 나이나 가입 기간(65세 이상, 가입 3년 이상). age_day: 그 나이·기간을 셀 날을 말한 말(2025년 말 기준, 현재, 당시)
+             * @enum {string}
+             */
+            kind: "period" | "number" | "age" | "age_day";
+            /**
+             * Quote
+             * @description 질문의 말 그대로
+             */
+            quote: string;
+            /**
+             * Value
+             * @description number일 때 비교하는 그 수, 단위를 푼 값(5만 → 50000)
+             */
+            value?: number | null;
+        };
+        /**
+         * StatedQuantity
+         * @description A number the question compares a measure's own column with, in its words ("15분 이상":
+         *     >= 15, "at least 15 minutes", "지연 15 초과"): what picks a metric's reading at a threshold
+         *     (query/metric_choice.threshold_choice). The code reads these, never numbers in the words;
+         *     `quote` is checked against the question, and the number against the quote.
+         */
+        StatedQuantity: {
+            /**
+             * Value
+             * @description 그 수
+             */
+            value: number;
+            /**
+             * Op
+             * @description 질문이 그 수와 함께 말한 비교(이상 >=, 초과·넘게 >, 이하 <=, 미만 <; at least >=, over >, at most <=, under <). 말하지 않았으면 null
+             */
+            op?: (">=" | ">" | "<=" | "<") | null;
+            /**
+             * Of
+             * @description 비율에서 그 수가 나누는 쪽(divide_by: '~로 나눈', '~ 대비', '~ 중', out of, among)의 것이면 denominator, 아니면 figure
+             * @default figure
+             * @enum {string}
+             */
+            of: "figure" | "denominator";
+            /**
+             * Quote
+             * @description 그 수를 말한 질문의 말 그대로 (15분 이상)
+             */
+            quote: string;
+        };
+        /**
+         * StatedScope
+         * @description What the question says of a whole kind of thing, in its own words (query/stated_scopes.py):
+         *     every one of the kind at once ("전체 고객사", "서비스별", "all regions"), one left out ("우리
+         *     회사 제외", "AB 말고", "other than ours"), or a service or a part named by its name ("Shared
+         *     서비스", "us 고객"). The code reads these, never the question's words for them; `quote` is
+         *     checked against the words read, and `of` against the quote.
+         */
+        StatedScope: {
+            /**
+             * Reading
+             * @description every: 질문이 그 종류 전부를 한꺼번에 묻는다(전체·모든·각·~별·~마다, all, every, each, per, by). except: 질문이 그것을 빼고 묻는다(~ 제외, 빼고, 말고, ~가 아닌, except, other than, excluding). named: 질문이 서비스나 부분을 그 이름·약어로 가리킨다
+             * @enum {string}
+             */
+            reading: "every" | "except" | "named";
+            /**
+             * Of
+             * @description every면 그 종류를 가리키는 말(고객사, 서비스, customers), except·named면 빼거나 가리킨 것의 이름(우리 회사, AB): 질문에 쓰인 그대로, quote 안의 말
+             */
+            of: string;
+            /**
+             * Kind
+             * @description of가 무엇인지: service(terms 중 테이블들을 묶는 서비스·그룹, every면 서비스 전부), part(한 모집단을 나눠 담은 테이블들의 한 부분: 지역·국가별 테이블의 us·eu, every면 그 부분 전부: 전체 지역, all regions), value(그 밖: 컬럼의 값들, 용어)
+             * @default value
+             * @enum {string}
+             */
+            kind: "service" | "part" | "value";
+            /**
+             * Quote
+             * @description 그렇게 말한 질문의 말 그대로 (전체 고객사, AB 제외)
+             */
+            quote: string;
+        };
+        /**
+         * StatementShape
+         * @description What the reading model said of a statement's shape, beside its words (extract:
+         *     ExtractedStatement), each word kept only where the statement holds it (extract.
+         *     shape_of). Code reads a definition by these, never by the words of its text.
+         */
+        StatementShape: {
+            /**
+             * Negated
+             * @default false
+             */
+            negated: boolean;
+            /**
+             * Complement Of
+             * @default
+             */
+            complement_of: string;
+            /**
+             * Items
+             * @default []
+             */
+            items: string[];
+            /**
+             * Synonyms
+             * @default []
+             */
+            synonyms: string[];
+            /**
+             * Requester Relative
+             * @default false
+             */
+            requester_relative: boolean;
         };
         /** Stored */
         Stored: {

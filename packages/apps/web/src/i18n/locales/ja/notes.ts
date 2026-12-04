@@ -368,6 +368,7 @@ export default {
     named_month: '{{month}}月',
     named_day: '{{month}}月{{day}}日',
     named_range: '{{month}}月{{day}}日〜{{to_month}}月{{to_day}}日',
+    month_last_week: '{{month}}月の最終週',
     from_day: '{{day}}から{{asked}}',
   },
   scan: {

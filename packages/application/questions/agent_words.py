@@ -22,8 +22,9 @@ SNAKE = re.compile(
 FORMULA = re.compile(
     r"\b(?:sum|count|count_distinct|avg|min|max|median|p9[059])\s*\(", re.ASCII | re.IGNORECASE
 )
-# The knowledge's version number, which says nothing to a reader.
-VERSION = re.compile(r"(?:지식|knowledge)\s*(?:버전|version)\s*v?\d+", re.IGNORECASE)
+# The keys a tool result carries the knowledge's version under (the product's own
+# fields): a version number says nothing to a reader.
+VERSION_KEYS = frozenset({"knowledge_version", "version"})
 # Keys whose values in a tool result are internal names, wherever they nest.
 NAME_KEYS = frozenset(
     {"id", "table", "target_column", "time_column", "column", "divide_by", "from", "to", "name"}
@@ -69,6 +70,32 @@ def tool_results(messages: Iterable[dict[str, Any]]) -> Iterator[Any]:
                     continue
 
 
+def _numbers(value: Any, versions: set[str], others: set[str], key: str = "") -> None:
+    if isinstance(value, dict):
+        for name, item in value.items():
+            _numbers(item, versions, others, name)
+    elif isinstance(value, list):
+        for item in value:
+            _numbers(item, versions, others, key)
+    elif isinstance(value, bool):
+        return
+    elif isinstance(value, int) and key in VERSION_KEYS:
+        versions.add(str(value))
+    elif isinstance(value, (int, float, str)):
+        others.update(re.findall(r"\d+", str(value)))
+
+
+def versions_read(messages: Iterable[dict[str, Any]]) -> set[str]:
+    """The knowledge versions the turn's tool results carried (VERSION_KEYS) that no other
+    value of them holds: a number the final words can only have taken from a version,
+    never a figure, a date or an id the results gave."""
+    versions: set[str] = set()
+    others: set[str] = set()
+    for result in tool_results(messages):
+        _numbers(result, versions, others)
+    return versions - others
+
+
 def names_read(messages: Iterable[dict[str, Any]]) -> set[str]:
     """The internal names the turn's tool results carried. Only ones shaped like
     identifiers (a dot or an underscore in them) count: a plain word such as a column
@@ -79,8 +106,10 @@ def names_read(messages: Iterable[dict[str, Any]]) -> set[str]:
     return {n for n in found if IDENTIFIER.fullmatch(n) and ("." in n or "_" in n)}
 
 
-def leaks(text: str, names: Iterable[str] = ()) -> list[str]:
-    """The internal names, formulas and version numbers the text says, each once."""
+def leaks(text: str, names: Iterable[str] = (), versions: Iterable[str] = ()) -> list[str]:
+    """The internal names, formulas and version numbers the text says, each once: a
+    version is one of `versions` (versions_read), alone or as v<number>, never found by
+    the words around it."""
     said: list[str] = []
     for name in sorted(set(names), key=len, reverse=True):
         if re.search(rf"(?<![A-Za-z0-9_.]){re.escape(name)}(?![A-Za-z0-9_])", text) and not any(
@@ -89,5 +118,12 @@ def leaks(text: str, names: Iterable[str] = ()) -> list[str]:
             said.append(name)
     said += [m for m in SNAKE.findall(text) if not any(m in s for s in said)]
     said += [m.group(0) for m in FORMULA.finditer(text) if m.group(0).rstrip("( ") not in said]
-    said += [m.group(0) for m in VERSION.finditer(text)]
+    for version in sorted(set(versions)):
+        found = re.search(
+            rf"(?<![\w.])(?<!\d,)v?{re.escape(version)}(?![0-9A-Za-z_])(?![.,]\d)",
+            text,
+            re.IGNORECASE,
+        )
+        if found:
+            said.append(found.group(0))
     return list(dict.fromkeys(said))

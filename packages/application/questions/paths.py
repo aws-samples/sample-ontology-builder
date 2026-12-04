@@ -91,6 +91,7 @@ def _proved_empty(sparql: str, tokens: dict[str, int]) -> PathAnswer:
             f"[{PROVED_EMPTY}] Ontop이 매핑만으로 빈 결과를 증명했습니다: "
             "질의가 그래프에 없는 것을 묻습니다."
         ),
+        failure_code=PROVED_EMPTY,
         tokens=tokens,
     )
 
@@ -167,6 +168,7 @@ def sparql_path(
                 status="not_answerable",
                 message=plain(written.reason),
                 undefined=written.undefined,
+                said=written.said,
                 tokens=tokens,
             )
         # A key the SELECT writes out again is read by its name, as SPARQL 1.1 asks.
@@ -274,6 +276,7 @@ def sparql_path(
                     f"[{PROJECTION_DROPPED}] Ontop의 SQL이 SPARQL이 고른 값보다 적은 "
                     "컬럼을 돌려줍니다: 묶는 기준이 번역에서 빠졌습니다."
                 ),
+                failure_code=PROJECTION_DROPPED,
                 tokens=tokens,
             )
         try:
@@ -508,6 +511,7 @@ def sparql_path(
                 *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                 *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
             ],
+            said=written.said,
             tokens=tokens,
             scanned_bytes=found.scanned_bytes,
         )

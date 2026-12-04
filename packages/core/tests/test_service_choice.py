@@ -21,7 +21,8 @@ from core.knowledge.model import (
 from core.query.answer import answer
 from core.query.path import Path, PathAnswer
 from core.query.service_choice import asked_by_person, service_choice, service_gate
-from core.query.spec import Condition, Dimension, Measure, QuerySpec
+from core.query.spec import Condition, Dimension, Measure, QuerySpec, StatedScope
+from core.query.stated_scopes import reading
 
 sys.path.insert(0, str(FilePath(__file__).parent))
 from test_query import FakeModel
@@ -95,6 +96,16 @@ def counting(of: str, *, patched_before: str | None = None) -> QuerySpec:
 
 
 OLD = "2024-01-01"
+
+
+def every_service(quote: str) -> StatedScope:
+    """The intent's reading of words asking every service at once (stated_scopes)."""
+    return StatedScope(reading="every", of="서비스", kind="service", quote=quote)
+
+
+def left_out(service: str, quote: str) -> StatedScope:
+    """The intent's reading of words leaving a service out (stated_scopes)."""
+    return StatedScope(reading="except", of=service, kind="service", quote=quote)
 
 
 def test_no_service_named_asks_back_one_option_per_service():
@@ -194,9 +205,10 @@ def test_an_agent_s_own_pick_of_a_service_is_said_for_the_turn_to_finish():
     assert (
         service_choice(knowing(), patched, "Bravo 패치", person="Bravo 패치 이전 단말")[2] is None
     )
+    # The intent read the person's words (person_said) as asking every service.
+    each = patched.model_copy(update={"scopes": [every_service("서비스별")]})
     assert (
-        service_choice(knowing(), patched, "Bravo 패치", person="서비스별 패치 이전 단말")[2]
-        is None
+        service_choice(knowing(), each, "Bravo 패치", person="서비스별 패치 이전 단말")[2] is None
     )
 
 
@@ -573,9 +585,10 @@ def test_event_tables_alike_in_structure_are_twins_and_decide_no_service():
 
 def test_every_service_asked_with_a_condition_is_answered_for_each():
     """The words "서비스별" with a condition on the table: each service's figure, held to it."""
-    spec, asked, said = service_choice(
-        knowing(), counting("bravo", patched_before=OLD), "서비스별 패치 2024년 이전 단말 수"
+    read = counting("bravo", patched_before=OLD).model_copy(
+        update={"scopes": [every_service("서비스별")]}
     )
+    spec, asked, said = service_choice(knowing(), read, "서비스별 패치 2024년 이전 단말 수")
     assert asked is None and said is not None and said.code == "service.each"
     assert spec.filters == []
     assert [(m.table, [f.table for f in m.filters]) for m in spec.measures] == [
@@ -868,7 +881,8 @@ def test_an_id_held_apart_never_overrides_a_named_service_its_default_or_its_own
     with asked_by_person("Bravo 업로드 up-0001 단말 수"):
         assert held_apart(known, hub, "업로드 up-0001 단말 수") == (None, None, None)
     # Left out: the rest.
-    _, _, said = held_apart(known, hub, "Charlie 제외 업로드 up-0001 단말 수")
+    left = hub.model_copy(update={"scopes": [left_out("Charlie", "Charlie 제외")]})
+    _, _, said = held_apart(known, left, "Charlie 제외 업로드 up-0001 단말 수")
     assert said is not None and said.params["services"] == "Alpha, Bravo"
     # A default filter's value, written in the question too: no id it asks by.
     ours = TermKnowledge(
@@ -1104,7 +1118,8 @@ def test_a_question_naming_no_service_split_by_service_asks_once_with_every_serv
     # A question naming services, asking for each, an earlier pick, or parts that are no
     # split by service: split as the spec splits it.
     assert service_split(known, "Alpha, Delta, Echo 단말 OS 버전별 수", REGIONAL_PARTS) is None
-    assert service_split(known, "서비스별 OS 버전별 단말 수", REGIONAL_PARTS) is None
+    with reading([every_service("서비스별")]):  # the intent's reading of the question
+        assert service_split(known, "서비스별 OS 버전별 단말 수", REGIONAL_PARTS) is None
     assert service_split(known, question, REGIONAL_PARTS, ["dw.bravo_devices"]) is None
     assert service_split(known, question, ["단말 수", "OS 버전별 단말 수"]) is None
     assert service_split(known, question, [REGIONAL_PARTS[1], REGIONAL_PARTS[1]]) is None

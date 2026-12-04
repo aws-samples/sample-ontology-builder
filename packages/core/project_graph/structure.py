@@ -1,13 +1,15 @@
 """Classify explicit structures using stored cells, declarations and OpenAPI syntax.
 
-Only header names are normalized. Code literals, paths and scopes remain exact.
+A sheet's header row is read by the role a model gives each column (core.documents.
+header_roles), never by its words. Code literals, paths and scopes remain exact.
 Unrecognized prose remains in the original source projection, without a review case.
 """
 
 import json
 import re
 
-from core.documents.model import Segment
+from core.documents.header_roles import HeaderRoles
+from core.documents.model import DocumentCell, Segment
 from core.knowledge.proposal_identity import fingerprint
 from core.project_graph.model import (
     CLASSIFICATION,
@@ -19,27 +21,49 @@ from core.project_graph.model import (
 )
 from core.source_context.model import Claim, Material
 
-HEADERS = {
-    "code": {"code", "codevalue", "코드", "코드값"},
-    "label": {"label", "codename", "description", "코드명", "코드설명", "설명"},
-    "set": {"codeset", "codegroup", "groupcode", "코드그룹", "코드그룹명", "코드구분"},
-    "column": {"fieldname", "fieldpath", "column", "columnname", "필드명", "필드경로", "컬럼명"},
-    "collection": {"collection", "table", "tablename", "컬렉션", "테이블", "테이블명"},
-    "service": {"service", "서비스"},
-    "version": {"version", "버전", "バージョン"},
-    "product": {"product", "제품", "製品"},
-    "period": {"period", "기간", "期間"},
-    "issuer": {"issuer", "발급주체"},
+# A code table's columns by the role its header's reading gives them (core.documents.
+# header_roles, read by a model): the graph's role -> the reading's roles, the first given.
+ROLES = {
+    "code": ("code",),
+    "label": ("meaning",),
+    "set": ("code_set",),
+    "column": ("path", "column"),
+    "collection": ("collection",),
+    "service": ("service",),
+    "version": ("version",),
+    "product": ("product",),
+    "period": ("period",),
+    "issuer": ("issuer",),
 }
 HTTP_METHODS = frozenset({"get", "put", "post", "delete", "options", "head", "patch", "trace"})
+
+
+def _columns(
+    headers: HeaderRoles, sheet: str, number: int, cells: dict[str, DocumentCell]
+) -> dict[str, str]:
+    """The row's columns (by letter) by the graph's role, where its header's reading
+    (`headers`) makes it a header row; empty for any other row."""
+    from openpyxl.utils import column_index_from_string, get_column_letter
+
+    values = [""] * max((column_index_from_string(c) for c in cells), default=0)
+    for letter, cell in cells.items():
+        values[column_index_from_string(letter) - 1] = cell.value
+    read = headers.roles(sheet, number, values)
+    return {
+        role: get_column_letter(read[found] + 1)
+        for role, names in ROLES.items()
+        for found in [next((n for n in names if n in read), None)]
+        if found is not None
+    }
 
 
 def declaration_key(claim: Claim) -> str:
     return fingerprint([claim.id, claim.collection, claim.path, claim.physical_name])
 
 
-def structured_segments(segments: list[Segment]) -> set[int]:
-    """Only skip model extraction where the typed reader accounts for every value.
+def structured_segments(segments: list[Segment], headers: HeaderRoles) -> set[int]:
+    """Only skip model extraction where the typed reader accounts for every value, its
+    code tables read by their headers as `headers` reads them.
 
     Extra columns, formulas and incomplete rows stay in model input. Complex API
     schemas/descriptions also remain there until their reader has explicit coverage.
@@ -59,13 +83,8 @@ def structured_segments(segments: list[Segment]) -> set[int]:
                 if cell.value:
                     rows.setdefault(int(match[2]), {})[match[1]] = cell
             if complete:
-                for cells in rows.values():
-                    possible = {
-                        role: column
-                        for column, cell in cells.items()
-                        for role, names in HEADERS.items()
-                        if re.sub(r"[\s_-]", "", cell.value).casefold() in names
-                    }
+                for number, cells in rows.items():
+                    possible = _columns(headers, segment.title, number, cells)
                     if "code" in possible and "label" in possible:
                         columns = possible
                         sheets[segment.title] = columns
@@ -127,8 +146,12 @@ def structured(
     fragment: GraphFragment,
     segments: list[Segment],
     materials: tuple[Material, ...] = (),
+    headers: HeaderRoles | None = None,
 ) -> GraphFragment:
-    """Add typed structure and reclassify only original nodes at the exact same evidence."""
+    """Add typed structure and reclassify only original nodes at the exact same evidence.
+    A sheet's code table is read by its header as `headers` reads it (header_roles);
+    none read without one."""
+    headers = headers or HeaderRoles()
     nodes, links = {n.id: n for n in fragment.nodes}, {e.id: e for e in fragment.links}
     document = next(n for n in fragment.nodes if n.kind == "document")
     base = document.provenance[0]
@@ -289,13 +312,8 @@ def structured(
                 if match:
                     rows.setdefault(int(match[2]), {})[match[1]] = cell
             columns = sheet_columns.get(segment.title, {})
-            for _, cells in sorted(rows.items()):
-                possible = {}
-                for column, cell in cells.items():
-                    normalized = re.sub(r"[\s_-]", "", cell.value).casefold()
-                    for role, names in HEADERS.items():
-                        if normalized in names:
-                            possible[role] = column
+            for number, cells in sorted(rows.items()):
+                possible = _columns(headers, segment.title, number, cells)
                 if "code" in possible and "label" in possible:
                     columns = possible
                     sheet_columns[segment.title] = columns
@@ -438,6 +456,8 @@ def structured(
                         s.model_dump(mode="json", include={"index", "text", "cells"})
                         for s in segments
                     ],
+                    # The header reading, where there is one (a workbook's).
+                    *([headers.model_dump(mode="json")] if headers.rows else []),
                 ]
             ),
         }

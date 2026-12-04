@@ -55,7 +55,6 @@ def _names(entity: DocumentEntity) -> set[str]:
     return {n for n in (normalized(x) for x in [entity.name, *entity.aliases]) if n}
 
 
-_TURNS = ("제외", "포함", "않", "아니", "없", "금지", "불가", "not ", "except", "exclud", "includ")
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 
@@ -89,9 +88,10 @@ def _one_saying(a: DocumentStatement, b: DocumentStatement) -> bool:
     numbers = lambda t: {n.replace(",", "") for n in _NUMBER.findall(t)}  # noqa: E731
     if numbers(a.text) != numbers(b.text):
         return False
-    # A word that turns a saying around ("포함한다" and "제외한다") keeps them two.
-    turned = lambda t: {w for w in _TURNS if w in t}  # noqa: E731
-    if turned(a.text) != turned(b.text):
+    # A saying turned around ("포함한다" and "제외한다": its reading says it negated), or
+    # one whose turn no reading said, keeps them two.
+    turned = lambda s: s.shape.negated if s.shape else None  # noqa: E731
+    if turned(a) != turned(b) or turned(a) is None:
         return False
     x, y = _pairs(a.text), _pairs(b.text)
     if not x or not y:

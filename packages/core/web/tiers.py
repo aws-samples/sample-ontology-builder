@@ -1,5 +1,6 @@
-"""A page's processing tier (docs/web-sources/STRATEGY.md §3), by general signals: its URL
-and title, its length, and how much of it is tables, code and links.
+"""A page's processing tier (docs/web-sources/STRATEGY.md §3), by general signals: its
+length, how much of it is tables, code and links, and how its sections are made (headings
+that are versions or dates, headings that are questions, terms each with what it is).
 
     A  definitions and rules    read at full depth
     B  general guide            read for a summary and its key statements
@@ -8,8 +9,9 @@ and title, its length, and how much of it is tables, code and links.
     E  empty or an index        no document; kept in the menu tree
 
 The rules are a table, tried in order, the first that matches deciding, with B when none
-does. A site's own table can be given as JSON (`rules_from_json`); nothing in the
-defaults names a site.
+does. A site's own table can be given as JSON (`rules_from_json`), with patterns of its
+URLs and titles; the defaults name no site and no word of any language: a page's
+structure alone decides them.
 """
 
 import json
@@ -25,14 +27,12 @@ _LINK = re.compile(r"!?\[([^\]]*)\]\(([^)\s]*)\)")
 _TABLE_LINE = re.compile(r"^\s*\|.*\|\s*$")
 _HEADING = re.compile(r"^#{1,6}\s")
 _LIST_LINE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s")
-# Words that state a rule or a definition (a page's share of them is its normative density).
-_NORMATIVE = re.compile(
-    r"\b(?:must|must not|required|requires|cannot|can't|only if|only when|at least|at most|"
-    r"maximum|minimum|limit|limits|is defined as|refers to|means|policy|policies|license|"
-    r"licenses|licensing|prerequisite|prerequisites|not supported|supported|restriction|"
-    r"restrictions|permission|permissions|eligible|entitle|entitled)\b",
-    re.I,
-)
+# A section heading (below the page's title), its words after its marks and its anchor.
+_SECTION = re.compile(r"^#{2,6}\s+(.*?)(?:\s*\{#[^}]*\})?\s*$")
+# A version a heading is (26.10, v3.2.1): digits joined by dots.
+_VERSION = re.compile(r"(?<![\w.])v?\d+(?:\.\d+)+(?![\w.])", re.I)
+# A line that opens with a bold term and goes on to say what it is (**Kiosk**: …).
+_BOLD_LEAD = re.compile(r"^\s*(?:[-*+]\s+|\d+\.\s+)?\*\*([^*]{1,60})\*\*\s*[:\-\u2013\u2014]?\s*\S")
 
 
 @dataclass(frozen=True)
@@ -48,7 +48,16 @@ class Signals:
     headings: int
     heading_chars: int
     list_lines: int
-    normative: int
+    # Section headings that are a version or a date (a release's notes), and those that
+    # are a question (a FAQ's), of `sections` headings below the title.
+    sections: int = 0
+    dated_sections: int = 0
+    question_sections: int = 0
+    # Terms each said with what it is: a section whose first line names its heading's
+    # word, a line opening with a bold term, a row of a two-column table; of `items`
+    # (sections, list lines and table rows) a page could hold them in.
+    defined: int = 0
+    items: int = 0
 
     @property
     def prose_chars(self) -> int:
@@ -64,14 +73,31 @@ class Signals:
             "code": round(self.share(self.code_chars), 3),
             "table": round(self.share(self.table_chars), 3),
             "link": round(self.share(self.link_chars), 3),
-            "normative_per_1k": round(1000 * self.normative / max(1, self.prose_chars), 2),
+            "dated_sections": round(self.dated_sections / self.sections, 3)
+            if self.sections
+            else 0.0,
+            "question_sections": (
+                round(self.question_sections / self.sections, 3) if self.sections else 0.0
+            ),
+            "defined": round(self.defined / self.items, 3) if self.items else 0.0,
         }
+
+
+def _dated(words: str) -> bool:
+    from core.web.page import date_in
+
+    return bool(_VERSION.search(words)) or date_in(words) is not None
 
 
 def signals(markdown: str) -> Signals:
     code = table = links = link_chars = headings = heading_chars = list_lines = 0
+    sections = dated = questions = defined = items = 0
     text_parts: list[str] = []
     fenced = False
+    # The section whose first line is still to come (its heading's words), and the
+    # current table's width (its header's cells; 0 outside a table).
+    opened: str | None = None
+    width = 0
     for line in markdown.split("\n"):
         if _FENCE.match(line):
             fenced = not fenced
@@ -79,13 +105,45 @@ def signals(markdown: str) -> Signals:
         if fenced:
             code += len(line) + 1
             continue
+        plain_line = _LINK.sub(r"\1", line)
         if _TABLE_LINE.match(line):
-            table += len(_LINK.sub(r"\1", line))
+            table += len(plain_line)
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if re.fullmatch(r"[\s|:-]*-{3,}[\s|:-]*", line):
+                pass
+            elif not width:
+                width = len(cells)
+            else:
+                items += 1
+                defined += width == 2 and len(cells) == 2 and all(cells)
+        else:
+            width = 0
         if _HEADING.match(line):
             headings += 1
             heading_chars += len(re.sub(r"\s*\{#[^}]*\}\s*$", "", line.lstrip("# ")))
+            section = _SECTION.match(line)
+            if section:
+                words = section.group(1).strip()
+                sections += 1
+                items += 1
+                dated += _dated(words)
+                questions += words.endswith(("?", "\uff1f"))
+                opened = words
+                found = _LINK.findall(line)
+                links += len(found)
+                link_chars += sum(len(w) for w, _ in found)
+                text_parts.append(plain_line)
+                continue
+        elif line.strip() and opened is not None and not _TABLE_LINE.match(line):
+            key = " ".join(opened.casefold().split())
+            defined += len(key) >= 2 and key in " ".join(plain_line.casefold().split())
+            opened = None
         if _LIST_LINE.match(line):
             list_lines += 1
+            items += 1
+        if _BOLD_LEAD.match(line) and not _HEADING.match(line):
+            defined += 1
+            items += not _LIST_LINE.match(line)
         found = _LINK.findall(line)
         links += len(found)
         link_chars += sum(len(words) for words, _ in found)
@@ -102,7 +160,11 @@ def signals(markdown: str) -> Signals:
         headings=headings,
         heading_chars=heading_chars,
         list_lines=list_lines,
-        normative=len(_NORMATIVE.findall(text)),
+        sections=sections,
+        dated_sections=dated,
+        question_sections=questions,
+        defined=defined,
+        items=items,
     )
 
 
@@ -122,11 +184,21 @@ class TierRule:
     min_table: float | None = None
     min_link: float | None = None
     max_prose: int | None = None
-    min_normative_per_1k: float | None = None
+    # Of its section headings (at least `min_sections`), the share that are a version or
+    # a date, and that are a question; of its items, the share that are terms defined.
+    min_sections: int | None = None
+    min_dated_sections: float | None = None
+    min_question_sections: float | None = None
+    min_defined: float | None = None
+    min_defined_count: int | None = None
     # Only a page whose content a script draws (an API reference widget).
     api_widget: bool | None = None
+    # Only a page holding a form asking for a password (a sign-in page).
+    password_form: bool | None = None
 
-    def matches(self, path: str, title: str, s: Signals, api_widget: bool) -> bool:
+    def matches(
+        self, path: str, title: str, s: Signals, api_widget: bool, password_form: bool = False
+    ) -> bool:
         ratios = s.ratios()
         checks = [
             self.path is None or re.search(self.path, path, re.I) is not None,
@@ -137,59 +209,31 @@ class TierRule:
             self.min_table is None or ratios["table"] >= self.min_table,
             self.min_link is None or ratios["link"] >= self.min_link,
             self.max_prose is None or s.prose_chars <= self.max_prose,
-            self.min_normative_per_1k is None
-            or ratios["normative_per_1k"] >= self.min_normative_per_1k,
+            self.min_sections is None or s.sections >= self.min_sections,
+            self.min_dated_sections is None or ratios["dated_sections"] >= self.min_dated_sections,
+            self.min_question_sections is None
+            or ratios["question_sections"] >= self.min_question_sections,
+            self.min_defined is None or ratios["defined"] >= self.min_defined,
+            self.min_defined_count is None or s.defined >= self.min_defined_count,
             self.api_widget is None or self.api_widget == api_widget,
+            self.password_form is None or self.password_form == password_form,
         ]
         return all(checks)
 
 
-_SEGMENT = r"(?:^|/)"
-_END = r"(?:/|$|[-_])"
-
 DEFAULT_RULES: tuple[TierRule, ...] = (
     TierRule("D", "api_reference_widget", api_widget=True),
+    TierRule("E", "sign_in", password_form=True),
     TierRule("E", "empty", max_prose=40),
     TierRule("E", "index_page", min_link=0.5, max_prose=600),
-    TierRule(
-        "C",
-        "release_notes",
-        path=_SEGMENT + r"(?:release-?notes?|changelogs?|change-?log|whats-?new|"
-        r"what-s-new|updates|known-issues)" + _END,
-    ),
-    TierRule("C", "release_notes_title", title=r"\b(?:release notes?|changelog|what'?s new)\b"),
-    TierRule("C", "knowledge_base", path=_SEGMENT + r"(?:kbas?|kb|knowledge-?base|kba-\d+)" + _END),
-    TierRule("C", "faq", path=_SEGMENT + r"(?:faqs?|frequently-asked-questions)" + _END),
-    TierRule("C", "faq_title", title=r"\b(?:faqs?|frequently asked questions)\b"),
-    TierRule(
-        "D",
-        "api_reference",
-        path=_SEGMENT + r"(?:api-?reference|api-?docs?|api|apis|reference|javadoc|"
-        r"openapi|swagger|sdk-?reference)" + _END,
-    ),
-    TierRule("D", "api_reference_title", title=r"\bapi\b.*\breference\b|\breference\b.*\bapi\b"),
+    # A release's notes: sections that are each a version or a date.
+    TierRule("C", "dated_sections", min_sections=3, min_dated_sections=0.5),
+    # A FAQ: sections that are each a question.
+    TierRule("C", "question_sections", min_sections=3, min_question_sections=0.5),
     # A table of terms is a glossary before it is a reference table.
-    TierRule(
-        "A",
-        "glossary_title",
-        title=r"\b(?:glossary|terms|terminology|definitions?|key terms)\b",
-    ),
+    TierRule("A", "defined_terms", min_defined=0.5, min_defined_count=5),
     TierRule("D", "code_heavy", min_code=0.5),
     TierRule("D", "table_heavy", min_table=0.6, min_text=400),
-    TierRule(
-        "A",
-        "definitions_title",
-        title=r"\b(?:overview|concepts?|about|introduction|glossary|terms|terminology|"
-        r"definitions?|polic(?:y|ies)|licens\w*|requirements?|limitations?|permissions?|"
-        r"roles?|what is)\b",
-    ),
-    TierRule(
-        "A",
-        "definitions_path",
-        path=_SEGMENT + r"(?:glossary|concepts?|overview|policies|licens\w*|"
-        r"requirements?|limitations?|permissions?|terms)" + _END,
-    ),
-    TierRule("A", "normative_density", min_normative_per_1k=4.0, min_text=500),
 )
 
 
@@ -205,11 +249,12 @@ def tier_of(
     s: Signals,
     *,
     api_widget: bool = False,
+    password_form: bool = False,
     rules: tuple[TierRule, ...] = DEFAULT_RULES,
 ) -> Tiered:
     path = unquote(urlsplit(url).path)
     for rule in rules:
-        if rule.matches(path, title, s, api_widget):
+        if rule.matches(path, title, s, api_widget, password_form):
             return Tiered(rule.tier, rule.reason)
     return Tiered(DEFAULT_TIER, "default_guide")
 

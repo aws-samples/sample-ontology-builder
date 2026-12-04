@@ -2,19 +2,22 @@
 
 from dataclasses import replace
 
+from core.documents.header_roles import HeaderRoles
 from core.documents.spreadsheet import read_spreadsheet
 from core.source_context.code_table import split
 from core.source_context.model import ContextError, Material, MaterialRef
 from core.source_context.schema_sheet import (
     SHEET_LIMITS,
     PreparedWorkbook,
+    _code_header,
     _header,
+    header_of,
     read_schema,
 )
 
 
 def read_workbook(
-    data: bytes, ref: MaterialRef, *, include_references: bool = False
+    data: bytes, ref: MaterialRef, *, include_references: bool = False, headers: HeaderRoles
 ) -> tuple[Material, PreparedWorkbook]:
     from openpyxl.utils import column_index_from_string
     from openpyxl.utils.cell import coordinate_from_string
@@ -24,6 +27,7 @@ def read_workbook(
         ref,
         replace(SHEET_LIMITS, columns=256, rows=50_000),
         include_references=True,
+        headers=headers,
     )
     if not include_references and not material.claims:
         raise ContextError("테이블명과 컬럼명이 있는 스키마 항목을 찾지 못했습니다.")
@@ -73,7 +77,10 @@ def read_workbook(
         complete = True
         for number, values in rows.items():
             row_values = [values.get(i, "") for i in range(max(values) + 1)]
-            if number not in declared.get(segment.title, set()) and not _header(row_values):
+            if number not in declared.get(segment.title, set()) and not (
+                _code_header(read := header_of(headers.of(segment.title, number, row_values)))
+                or _header(read)
+            ):
                 complete = False
                 break
         if complete:
@@ -86,13 +93,16 @@ def read_workbook(
     )
 
 
-def with_code_tables(material: Material, data: bytes) -> tuple[Material, list[str]]:
+def with_code_tables(
+    material: Material, data: bytes, headers: HeaderRoles
+) -> tuple[Material, list[str]]:
     """A glossary's or guide's Material with the code tables its workbook holds: the
     declarations a code table gives its fields (code_table), as a schema reading has
     them, beside the statements its analysis read. Its other rows stay the analysis'.
-    A workbook that cannot be read as one keeps its statements, and says why."""
+    A workbook that cannot be read as one keeps its statements, and says why. Its
+    tables are read by their headers as `headers` reads them (header_roles)."""
     try:
-        read, _ = read_workbook(data, material.ref, include_references=True)
+        read, _ = read_workbook(data, material.ref, include_references=True, headers=headers)
     except ContextError as error:
         return material, [f"코드표를 읽지 못했습니다: {error}"]
     coded = [claim for claim in read.claims if split(claim.description)[1]]
