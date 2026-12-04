@@ -7,8 +7,9 @@ that value; or when the value's label, as the knowledge holds it, is what the qu
 says. A value read from the catalog's examples of a column alone (its `values`) is no
 one's condition: kept, it leaves out rows nobody left out (2026-12-04: a high-risk list
 missing three of its top five to a check no one asked about). Read as structure: the
-values the query compares a column with, each traced to those texts by its own letters,
-never by the words around it.
+values the query compares a column with (or a field of its JSON text, read as a column
+of its own), each traced to those texts by its own letters, never by the words around it.
+A field's samples, as a column's examples, say no value by themselves.
 
 Every path that writes its own conditions is read so, each by its own form: the SPARQL's
 FILTERs and triples, the SQL's WHERE, HAVING and join conditions (sqlglot), a QuerySpec's
@@ -122,7 +123,14 @@ class Given:
 
         key = (table.id, column.name)
         if key not in self._named:
-            known = self._snapshot is not None and named_code(self._snapshot, *key)
+            # A field of a JSON column (sql_conditions) is no column another one names.
+            own = self._snapshot is not None and any(
+                c.name == column.name
+                for t in self._snapshot.tables
+                if t.id == table.id
+                for c in t.columns
+            )
+            known = own and self._snapshot is not None and named_code(self._snapshot, *key)
             self._named[key] = known
         return self._named[key]
 
@@ -286,10 +294,59 @@ _SQL_OPS: dict[type[exp.Expr], str] = {
 _AS_ITSELF = (exp.Lower, exp.Upper, exp.Trim, exp.Cast, exp.TryCast, exp.Paren)
 
 
+# The calls reading one field of a column's JSON text (its JSONPath their path).
+_JSON_READS = (exp.JSONExtractScalar, exp.JSONExtract, exp.JSONValue)
+# SQL/JSON's path modes (JSON_VALUE's 'lax $.a'): how a path is read, not its keys.
+_PATH_MODE = re.compile(r"^\s*(?:lax|strict)\s+", re.IGNORECASE)
+
+
 def _itself(node: exp.Expr) -> exp.Expr:
     while isinstance(node, _AS_ITSELF):
         node = node.this
     return node
+
+
+def _keys(path: exp.Expr | None) -> tuple[str, ...] | None:
+    """The keys a JSONPath names from the object's root ($.a.b: a, b); None for a path of
+    any other step (an element, a wildcard) or one not written out."""
+    from sqlglot.jsonpath import parse as parse_path
+
+    if isinstance(path, exp.Literal) and path.is_string:
+        try:
+            path = parse_path(_PATH_MODE.sub("", path.this))
+        except sqlglot.errors.SqlglotError:
+            return None
+    if not isinstance(path, exp.JSONPath):
+        return None
+    root, *steps = path.expressions
+    if not isinstance(root, exp.JSONPathRoot) or not steps:
+        return None
+    keys = [s.this for s in steps if isinstance(s, exp.JSONPathKey) and isinstance(s.this, str)]
+    return tuple(keys) if len(keys) == len(steps) else None
+
+
+def _json_field(node: exp.Expr) -> tuple[exp.Column, tuple[str, ...]] | None:
+    """The column and the field's keys a side reads as that field itself
+    (json_extract_scalar(c, '$.a.b'), json_extract, json_value, through _AS_ITSELF);
+    None for any other side."""
+    read = _itself(node)
+    if not isinstance(read, _JSON_READS):
+        return None
+    source = _itself(read.this)
+    path = read.args.get("path") if isinstance(read, exp.JSONValue) else read.expression
+    keys = _keys(path)
+    return (source, keys) if isinstance(source, exp.Column) and keys else None
+
+
+def _field(column: ColumnKnowledge, keys: tuple[str, ...]) -> ColumnKnowledge:
+    """The field `keys` of the JSON column as a column of its own (json_columns'): the
+    catalog's when it knows the field, else one of that name holding no labels."""
+    from core.knowledge.json_columns import field_column
+
+    for known in column.json_fields:
+        if tuple(known.path) == keys and known.kind != "array":
+            return field_column(column, known)
+    return ColumnKnowledge(name=f"{column.name}.{'.'.join(keys)}", type="string", role="dimension")
 
 
 def _literal(node: exp.Expr | None) -> exp.Literal | None:
@@ -330,8 +387,9 @@ def sql_conditions(snapshot: KnowledgeSnapshot, sql: str) -> list[Kept]:
     """The conditions of the SQL: each comparison in a WHERE, a HAVING or a join's ON (of
     any level: a CTE's, a subquery's), read by the catalog columns its side of the rows
     reads; a column named through an alias of a table it reads is that table's, one named
-    otherwise (a CTE's, a subquery's output) any table it reads holding that name. [] when
-    it does not parse (its run says why)."""
+    otherwise (a CTE's, a subquery's output) any table it reads holding that name. A field
+    of a column's JSON text read as itself (json_extract_scalar(c, '$.a.b')) is that
+    field's, compared as a column is. [] when it does not parse (its run says why)."""
     from core.knowledge.identifiers import physical_ids
 
     try:
@@ -375,14 +433,27 @@ def sql_conditions(snapshot: KnowledgeSnapshot, sql: str) -> list[Kept]:
             side, op, literals = compared
             if isinstance(part.parent, exp.Not) and op in ("=", "IN"):
                 op = "!=" if op == "=" else "NOT IN"
-            read_by = [side] if isinstance(side, exp.Column) else list(side.find_all(exp.Column))
-            held = {(t.id, c.name): (t, c) for column in read_by for t, c in resolved(column)}
+            field = _json_field(side)
+            if field is not None:
+                # A field read as itself is the field's condition (and its JSON column's,
+                # the column a restricting word may be recorded by).
+                source, keys = field
+                held = {
+                    (t.id, f.name): (t, f)
+                    for t, c in resolved(source)
+                    for f in (_field(c, keys), c)
+                }
+            else:
+                read_by = (
+                    [side] if isinstance(side, exp.Column) else list(side.find_all(exp.Column))
+                )
+                held = {(t.id, c.name): (t, c) for column in read_by for t, c in resolved(column)}
             columns = tuple(held.values())
             if not columns:
                 continue
             texts = tuple(str(v.this) for v in literals if v.is_string)
             numbers = tuple(str(v.this) for v in literals if not v.is_string)
-            direct = isinstance(_itself(side), exp.Column)
+            direct = field is not None or isinstance(_itself(side), exp.Column)
             found.append(Kept(columns, direct, op, texts, numbers))
     return found
 
