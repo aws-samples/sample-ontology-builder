@@ -585,6 +585,7 @@ SAID_NOTES = frozenset(
         "table.alike",
         "group.no_value",
         "group.named",  # the table of names it read beside the answer's SQL
+        "answer.asked_unshown",  # the question's words for what the result does not show
         "value.document_labels",
         "value.document_names",
         "table.picked_by_value",

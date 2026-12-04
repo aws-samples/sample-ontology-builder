@@ -152,9 +152,12 @@ def test_a_plain_refusal_is_taken_at_once():
 
 
 def test_the_reason_is_asked_before_the_verdict():
+    # What the question asks the result to show is recorded before the SPARQL showing it
+    # (query/asked_outputs.py).
     assert list(SparqlAnswer.model_json_schema()["properties"]) == [
         "reason",
         "answerable",
+        "outputs",
         "sparql",
         "undefined",
         "time_axis",

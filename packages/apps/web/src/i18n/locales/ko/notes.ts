@@ -426,6 +426,7 @@ export default {
       '첫 결과의 한 수치가 모든 그룹에서 같아(다른 수치는 그룹마다 달라) 다시 해석했습니다.',
     constant_figure_kept: '{{measure}}은(는) 모든 그룹에서 {{value}}(으)로 같습니다.',
     catalog_linked: '질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).',
+    asked_unshown: '질문이 보여 달라고 한 {{outputs}}을(를) 결과가 물은 대로 보이지 않습니다.',
     catalog_trimmed:
       '지식이 커서 질문에 싣는 카탈로그의 일부(값 표본, 동의어 등)를 줄여 보냈습니다.',
     prefix_read:

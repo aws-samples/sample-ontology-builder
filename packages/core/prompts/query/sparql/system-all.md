@@ -48,6 +48,14 @@ Rules:
   the question does not narrow), answer from it and state the assumption in `reason`.
 - Group, order and limit as the question asks. Return codes, not names, unless the
   question asks for names: then read them through the join's `reads`.
+- `outputs`, before the SPARQL: each thing the question asks the result to show (and
+  what a `terms` meaning of its words asks too), in their words and order, each shown by
+  one selected variable named in `column` (without ?). Select what is asked; add no
+  variable nothing asks for. `form` `list`: values asked together as one array in a
+  cell; `object`: named values asked together as one object in a cell; else `value`.
+  SPARQL returns neither a list nor an object: record the form as asked (the host
+  passes the question on), never a GROUP_CONCAT string for it. `identifier`: the person
+  asked for an id or code itself, not for the thing it names.
 - For a simple GROUP BY selecting all directly bound scalar group variables and plain
   aggregates (including COUNT(DISTINCT ?id)), omit ORDER BY and display-only LIMIT
   unless the question explicitly requests order, top/bottom N or an offset.

@@ -12,6 +12,7 @@ model, not compiled from a spec, and a table's rule the SQL seems to leave out i
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
@@ -50,6 +51,14 @@ from core.knowledge.sql import (
     with_row_rules,
 )
 from core.prompts import text, without
+from core.query.asked_outputs import (
+    OUTPUTS_FIELD,
+    AskedOutput,
+    labelled,
+    sent_back,
+    unshown,
+)
+from core.query.asked_outputs import said as unshown_said
 from core.query.column_schema import unknown_schema
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
@@ -127,6 +136,7 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
 
 class WrittenSql(BaseModel):
     answerable: bool = Field(description="카탈로그로 답할 수 있으면 true")
+    outputs: list[AskedOutput] = Field(default=[], description=OUTPUTS_FIELD)
     sql: str = Field(default="", description="Trino SELECT 한 문장")
     reason: str = Field(default="", description="가정한 것이나 답할 수 없는 이유 (한국어)")
     undefined: list[Undefined] = Field(default=[], description=UNDEFINED_FIELD)
@@ -410,10 +420,13 @@ def write_sql(
     failed: tuple[str, str] | None = None,
     fitted: Fitted | None = None,
     periods: tuple[StatedPeriod, ...] = (),
+    told: tuple[str, str] | None = None,
 ) -> tuple[WrittenSql, dict[str, int]]:
     """`failed`: SQL written before for this question, and why it did not run.
     `fitted`: the catalog, fitted already (fitted_catalog). `periods`: the question's
-    relative periods with the days code found (path.StatedPeriod)."""
+    relative periods with the days code found (path.StatedPeriod). `told`: SQL written
+    before that ran, and what its result did not show of what was asked (asked_outputs),
+    before `failed`."""
     system = [
         {"text": system_for(snapshot)},
         BLOCK,
@@ -443,6 +456,11 @@ def write_sql(
     messages.append(
         {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
     )
+    if told:
+        before, missed = told
+        turn = before.strip() or "(빈 SQL)"
+        messages.append({"role": "assistant", "content": [{"text": turn}]})
+        messages.append({"role": "user", "content": [{"text": f"{missed}\n고쳐서 다시 답하세요."}]})
     if failed:
         sql, error = failed
         # Its turn as it answered; never an empty block (Bedrock refuses one).
@@ -515,6 +533,15 @@ class Unfiltered(Exception):
     what it must add, for the model writing it again."""
 
 
+@dataclass
+class _Shown:
+    """Of an answer whose result does not show what was asked: the SQL as its writer
+    wrote it (never the row rules the host adds) and what to tell it."""
+
+    sql: str = ""
+    told: str = ""
+
+
 def answer_directly(
     question: str,
     snapshot: KnowledgeSnapshot,
@@ -527,7 +554,56 @@ def answer_directly(
     examples: list[dict[str, str]] | None = None,
     periods: tuple[StatedPeriod, ...] = (),
 ) -> PathAnswer:
-    """SQL the model writes, run once and, when it fails, written again once."""
+    """SQL the model writes, run once and, when it fails, written again once. One whose
+    result does not show what the question asked (the writer's own record of it,
+    asked_outputs) is written again once, told which; the answer that shows more of it
+    is kept, the rest said (PathAnswer.unshown)."""
+    asked = _Shown()
+
+    def once(told: tuple[str, str] | None) -> PathAnswer:
+        return _answer_once(
+            question,
+            snapshot,
+            client=client,
+            model_id=model_id,
+            run_sql=run_sql,
+            today=today,
+            history=history,
+            examples=examples,
+            periods=periods,
+            told=told,
+            asked=asked,
+        )
+
+    first = once(None)
+    if first.status != "answered" or not first.unshown or not asked.sql:
+        return first
+    again = once((asked.sql, asked.told))
+    spent = {
+        k: first.tokens.get(k, 0) + again.tokens.get(k, 0) for k in {*first.tokens, *again.tokens}
+    }
+    scanned = first.scanned_bytes + again.scanned_bytes
+    better = again.status == "answered" and len(again.unshown) <= len(first.unshown)
+    kept = again if better else first
+    return kept.model_copy(update={"tokens": spent, "scanned_bytes": scanned})
+
+
+def _answer_once(
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    *,
+    client: Any,
+    model_id: str,
+    run_sql: Callable[[str, str], QueryResult],
+    today: date,
+    history: list[dict[str, str]] | None,
+    examples: list[dict[str, str]] | None,
+    periods: tuple[StatedPeriod, ...],
+    told: tuple[str, str] | None,
+    asked: _Shown,
+) -> PathAnswer:
+    """answer_directly's SQL, written (after `told`, when given) and run, written again
+    once when it fails; `asked` hears what its result did not show of what was asked."""
     from core.query.data_availability import DataUnavailable, ensure_sql_available
     from core.query.record_source import (
         UNVERIFIED,
@@ -564,6 +640,7 @@ def answer_directly(
                 failed=failed,
                 fitted=fitted,
                 periods=periods,
+                told=told,
             )
         except PopulationUnverified as error:
             return PathAnswer(
@@ -666,7 +743,12 @@ def answer_directly(
                 sql, len(queried.rows), authored_sql=repair_sql
             ):
                 raise UnprovedOrder(order_problem or "unproved_result_size")
-            found, values = shown(snapshot, value_sql, queried)
+            # A name or label beside a column only where it shows an asked thing.
+            found, values = shown(
+                snapshot, value_sql, queried, labelled(written.outputs, queried.columns)
+            )
+            missed = unshown(written.outputs, found.columns, found.types, found.rows)
+            asked.sql, asked.told = (repair_sql, sent_back(missed)) if missed else ("", "")
         except DataUnavailable as error:
             return PathAnswer(
                 status="not_answerable",
@@ -725,6 +807,8 @@ def answer_directly(
                     *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
                     *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
                 ],
+                outputs=written.outputs,
+                unshown=unshown_said(missed),
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
                 result_window=window,

@@ -588,6 +588,11 @@ KO = {
     ),
     "answer.constant_figure_kept": "{measure}은(는) 모든 그룹에서 {value}(으)로 같습니다.",
     "answer.catalog_linked": "질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).",
+    # What the question asked to be shown that the result does not show as asked (in its
+    # form: a list, an object), sent back once to the writer (asked_outputs.py).
+    "answer.asked_unshown": (
+        "질문이 보여 달라고 한 {outputs}을(를) 결과가 물은 대로 보이지 않습니다."
+    ),
     "answer.catalog_trimmed": (
         "지식이 커서 질문에 싣는 카탈로그의 일부(값 표본, 동의어 등)를 줄여 보냈습니다."
     ),

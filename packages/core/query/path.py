@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_va
 from pydantic.json_schema import SkipJsonSchema
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.asked_outputs import AskedOutput
 from core.query.column_schema import ColumnSchema, read_schema
 from core.query.notes import Note
 from core.query.read import Read
@@ -50,6 +51,12 @@ class PathAnswer(BaseModel):
     failure_code: str = Field(default="", exclude_if=lambda v: not v)
     # Not answerable for want of these words' meanings (Undefined).
     undefined: list[Undefined] = Field(default=[], exclude_if=lambda v: not v)
+    # What the question asked the result to show, as the path's writer recorded it
+    # (asked_outputs.py); empty: nothing recorded. Of those, the ones its result does not
+    # show as asked, in the person's words: the answer says them, and a path with another
+    # after it passes the question on (answer._cascade).
+    outputs: list[AskedOutput] = Field(default=[], exclude_if=lambda v: not v)
+    unshown: list[str] = Field(default=[], exclude_if=lambda v: not v)
     tokens: dict[str, int] = {}
     scanned_bytes: int = 0
     # What it read (read.py), when it answered; None: not recorded.

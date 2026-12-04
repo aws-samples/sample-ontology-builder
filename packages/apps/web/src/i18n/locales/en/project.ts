@@ -507,6 +507,7 @@ export default {
       failed: 'Failed',
       linking: { miss: 'Required data not found' },
       sparql: { construct_missing: 'The SPARQL lacks the row-to-row calculation asked' },
+      answer: { asked_unshown: 'The result does not show what the question asked for' },
     },
   },
   passedOn: {

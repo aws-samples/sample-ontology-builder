@@ -435,6 +435,7 @@ export default {
     constant_figure_kept: '{{measure}} is {{value}} in every group.',
     catalog_linked:
       'Only the tables this question is about were sent in full (the others by name only).',
+    asked_unshown: 'The result does not show {{outputs}} as the question asked.',
     catalog_trimmed:
       'The knowledge is large, so part of the catalog sent with the question (sample values, synonyms and the like) was cut.',
     prefix_read:

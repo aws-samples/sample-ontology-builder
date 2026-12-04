@@ -44,6 +44,13 @@ from core.knowledge.semantics import (
 )
 from core.knowledge.sql import date_form, entity_rules, is_time, row_rules
 from core.prompts import text, without
+from core.query.asked_outputs import (
+    OUTPUTS_FIELD,
+    UNSHOWN_SAID,
+    AskedOutput,
+    sent_back,
+    unshown,
+)
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
@@ -96,6 +103,7 @@ class SparqlAnswer(BaseModel):
             "없을 때만 false이고, 그때 sparql은 비웁니다"
         )
     )
+    outputs: list[AskedOutput] = Field(default=[], description=OUTPUTS_FIELD)
     sparql: str = Field(default="", description="SPARQL 1.1 SELECT 하나")
     undefined: list[Undefined] = Field(default=[], description=UNDEFINED_FIELD)
     time_axis: str | None = Field(
@@ -278,6 +286,15 @@ def parse(sparql: str) -> Any:
         return prepareQuery(sparql)
 
 
+def projected(sparql: str) -> list[str]:
+    """The names of the variables the SPARQL's SELECT gives (its result's columns), none
+    when it does not parse."""
+    try:
+        return [str(v) for v in parse(sparql).algebra.get("PV") or []]
+    except Exception:  # the parser raises several kinds
+        return []
+
+
 def same_query_structure(left: str, right: str) -> bool:
     """Compare the existing parser's complete structure for metadata-only repair.
 
@@ -406,7 +423,7 @@ def to_sparql(
         ]
     tokens: dict[str, int] = {}
     said = ""
-    for _ in range(2):
+    for attempt in range(2):
         written, used, cut = _write(shown, system_for(snapshot), client, model_id, messages)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if cut:
@@ -452,6 +469,13 @@ def to_sparql(
                     if said.startswith(_ROWS):
                         return written, tokens
                     said = _ROWS + "\n".join(f"- {c}" for c in counts)
+                elif missed := unshown(written.outputs, projected(written.sparql)):
+                    # An output the question asked that no variable it selects shows: sent
+                    # back once, named; again (or with no turn left), answered so: the
+                    # path says what is missing, never refused for it.
+                    if said.startswith(UNSHOWN_SAID) or attempt:
+                        return written, tokens
+                    said = sent_back(missed)
                 else:
                     return written, tokens
         messages += [

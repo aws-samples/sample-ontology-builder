@@ -28,6 +28,7 @@ from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
+from core.query.asked_outputs import AskedOutput
 from core.query.asked_words import asked as asked_sentence
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
 from core.query.code_set_choice import code_set_choice
@@ -309,6 +310,9 @@ class Answer(BaseModel):
     # The relative periods the QuerySpec path found the days of, for the paths after it
     # (said to them as facts); not stored or shown.
     _periods: tuple[StatedPeriod, ...] = PrivateAttr(default=())
+    # What the question asked the result to show, as the later path's writer recorded it
+    # (asked_outputs.py): the columns a key's name may go beside (key_names); not stored.
+    _outputs: tuple[AskedOutput, ...] = PrivateAttr(default=())
     # Of rows cut at those shown: the count of all of them its SQL returns (_row_total),
     # run once on the answer kept (_rows_said), never on a reading set aside.
     _count_rows: Callable[[], int | None] | None = PrivateAttr(default=None)
@@ -3763,6 +3767,9 @@ def _cascade(
         60,000)."""
         notes = [held_note(Note.model_validate(n), got.sql) for n in got.notes]
         notes = [n for n in notes if n is not None]
+        if got.unshown:
+            # What the question asked to be shown and the result does not show as asked.
+            notes.append(note(ASKED_UNSHOWN, outputs=", ".join(got.unshown)))
         own = next((n.text for n in notes if n.code == "text"), "")
         # The attempts before it, as shown: one whose words deny a step this SQL takes is
         # a neutral word on the attempt (its reason kept for the fall-through report).
@@ -3803,6 +3810,7 @@ def _cascade(
         )
         answered._count_rows = _later_counter(run_sql, got) if cut else None
         answered._count_outside = _later_outside(seen, question, got, used, run_sql)
+        answered._outputs = tuple(got.outputs)
         return answered
 
     # A later path reads the newest data as measured (fresh), as the QuerySpec compiled.
@@ -3919,6 +3927,21 @@ def _cascade(
                     if kept is None:
                         kept, kept_doubt = (path, got, cut), None
                     continue
+            if got.status == "answered" and got.unshown and path is not later[-1]:
+                # Its result does not show what the question asked, sent back once
+                # already: the next path is asked; this answer kept should none answer.
+                passed.append(
+                    Fallthrough(
+                        engine=path.engine,
+                        kind=ASKED_UNSHOWN,
+                        code=ASKED_UNSHOWN,
+                        reason=note(ASKED_UNSHOWN, outputs=", ".join(got.unshown)).text,
+                        sql=got.sql,
+                    )
+                )
+                if kept is None:
+                    kept, kept_doubt = (path, got, cut), None
+                continue
             if got.status == "answered" and got.rows and not _all_empty(got.rows, 1):
                 doubt = None
                 if check:
@@ -4065,6 +4088,8 @@ def _asked_undefined(
 
 # A later path's SQL holding the period's days to another column than the one stated.
 PERIOD_COLUMN = "period.column_differs"
+# A later path's result not showing what the question asked (asked_outputs.py).
+ASKED_UNSHOWN = "answer.asked_unshown"
 
 
 def _later_window(got: PathAnswer) -> tuple[PathAnswer, list[Note]]:

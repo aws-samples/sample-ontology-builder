@@ -103,12 +103,16 @@ def _groups(sql: str, snapshot: KnowledgeSnapshot) -> dict[int, tuple[str, str] 
 
 
 def shown(
-    snapshot: KnowledgeSnapshot, sql: str, found: QueryResult
+    snapshot: KnowledgeSnapshot,
+    sql: str,
+    found: QueryResult,
+    beside: set[int] | None = None,
 ) -> tuple[QueryResult, list[Note]]:
     """A written SQL's result as it is shown: each group column's label column beside it
     (a labelled code no other output names), its groups of no value as NO_VALUE, and the
-    notes that say so."""
-    result, notes, _ = shown_with_schema(snapshot, sql, found, None)
+    notes that say so. `beside`: the columns a label may go beside (an asked thing's,
+    asked_outputs.labelled); None: any."""
+    result, notes, _ = shown_with_schema(snapshot, sql, found, None, beside)
     return result, notes
 
 
@@ -117,11 +121,13 @@ def shown_with_schema(
     sql: str,
     found: QueryResult,
     schema: ColumnSchema | None,
+    beside: set[int] | None = None,
 ) -> tuple[QueryResult, list[Note], ColumnSchema | None]:
     """Insert labels and their roles with the same output transformation.
 
     Existing callers need no metadata. A name beside an unknown role stays unknown;
     naming a key does not retroactively prove every role in an arbitrary SQL result.
+    `beside`: the columns a label may go beside; None: any (shown).
     """
     schema = read_schema(found.columns, schema)
     groups = _groups(sql, snapshot)
@@ -132,6 +138,8 @@ def shown_with_schema(
     said: list[tuple[str, str, str]] = []
     for index, origin in groups.items():
         if origin is None or index >= len(found.columns):
+            continue
+        if beside is not None and index not in beside:
             continue
         labels = column_labels(snapshot, *origin)
         name = label_name(found.columns[index])
