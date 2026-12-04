@@ -1360,6 +1360,8 @@ class QuestionRunner(TermLearning, NewestData):
             {"project": project_id, "scope": AnsweredScope.of(scope).model_dump()}
         )
         found_items = self._searched(project_id, snapshot, text)
+        # The words the person taught it, replying to its questions back: in every prompt.
+        taught = [given["term"] for given in answered or ()]
         with span("search.tables", attempt=1):
             tables = linking.link(
                 text,
@@ -1371,6 +1373,7 @@ class QuestionRunner(TermLearning, NewestData):
                 found=found_items,
                 lean=self.lean_linking,
                 pick=past_target,
+                taught=taught,
             )
         found = asked(self._linked_view(project_id, scope, snapshot, tables))
         # What the question cost is every call it made: the tables picked, each answer.
@@ -1424,6 +1427,7 @@ class QuestionRunner(TermLearning, NewestData):
                         cache=self.table_pick_cache,
                         scope_key=link_scope,
                         found=found_items,
+                        taught=taught,
                     )
                     if repair.codes or repair.tables:
                         # A name the tables shown lack (MISSING) lives on a table not
