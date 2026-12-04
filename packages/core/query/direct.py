@@ -83,6 +83,9 @@ from core.query.previous_answer import (
 from core.query.previous_answer import payload as previous_payload
 from core.query.prompt_knowledge import description_shown
 from core.query.read import answer_read
+from core.query.restricting_words import RESTRICTING_FIELD, RESTRICTING_SAID, Restricting
+from core.query.restricting_words import sent_back as restricting_back
+from core.query.restricting_words import unkept as restricting_unkept
 from core.query.result_window import (
     ORDER_UNPROVED,
     ORDER_UNPROVED_MESSAGE,
@@ -101,9 +104,11 @@ from core.query.result_window import (
 from core.query.said import SAID_FIELD, Said
 from core.query.scan_estimate import estimate
 from core.query.shown_values import shown
-from core.query.told_parts import TOLD_UNHELD, ToldPart, in_hand, repair, unheld
+from core.query.told_parts import TOLD_UNHELD, Told, ToldPart, in_hand, repair, unheld
 from core.query.tooluse import decoded
 from core.query.trim import TRIM_ORDER, Fitted, fit
+from core.query.untold_values import UNTOLD_SAID, Given, given, sql_conditions, untold_in
+from core.query.untold_values import repair as untold_repair
 from core.sources.catalog import labels_shown
 from core.sqltree import Names, render
 from core.untrusted import BLOCK
@@ -154,6 +159,8 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
 class WrittenSql(BaseModel):
     answerable: bool = Field(description="카탈로그로 답할 수 있으면 true")
     outputs: list[AskedOutput] = Field(default=[], description=OUTPUTS_FIELD)
+    # The question's words narrowing its rows, and what keeps them (restricting_words).
+    restricting: list[Restricting] = Field(default=[], description=RESTRICTING_FIELD)
     sql: str = Field(default="", description="Trino SELECT 한 문장")
     reason: str = Field(default="", description="가정한 것이나 답할 수 없는 이유 (질문의 언어로)")
     # What its words claim of the SQL, the data or the rows, quoted (said.py): the
@@ -507,7 +514,9 @@ def write_sql(
                         # Left out of a definition in hand, or of what the question
                         # asked to be shown: said as such.
                         "text": error.removeprefix(TOLD_UNHELD)
-                        if error.startswith((TOLD_UNHELD, UNSHOWN_SAID))
+                        if error.startswith(
+                            (TOLD_UNHELD, UNSHOWN_SAID, UNTOLD_SAID, RESTRICTING_SAID)
+                        )
                         else f"이 SQL은 실행하지 못했습니다: {error}\n고쳐서 다시 답하세요."
                     }
                 ],
@@ -597,6 +606,33 @@ def _with_rules(snapshot: KnowledgeSnapshot, sql: str) -> str:
         return protect_row_policies(snapshot, insensitive_like(sql))
     except Refused, NotReadOnly, sqlglot.errors.SqlglotError:
         return sql
+
+
+def _given(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    told: list[Told],
+    periods: tuple[StatedPeriod, ...],
+    examples: list[dict[str, str]] | None,
+    history: list[dict[str, str]] | None,
+) -> Given:
+    """What the writer was given beside the question (write_sql's payload: the family's
+    values, the partitions, the answer before it, the periods, the definitions in hand,
+    the examples; and the conversation's turns): what a value its conditions keep rows by
+    may be said by (untold_values)."""
+    from core.query.alike_tables import selection_payload
+    from core.query.partitioned_scope import payload as partitioned_payload
+
+    beside = {
+        **selection_payload(snapshot),
+        **partitioned_payload(snapshot),
+        **previous_payload("sql"),
+        **({"periods": [p.payload() for p in periods]} if periods else {}),
+        **({"told": [d.payload() for d in told]} if told else {}),
+        **({"examples": examples} if examples else {}),
+        **({"history": history} if history else {}),
+    }
+    return given(snapshot, question, [json.dumps(beside, ensure_ascii=False, default=str)])
 
 
 @dataclass
@@ -709,6 +745,9 @@ def _answer_once(
     failed = back
     may_send = back is None
     told_sent = False
+    # What a value its conditions keep rows by may be said by (untold_values), and the
+    # question's restricting words held to them (restricting_words): read once.
+    was_given = _given(snapshot, question, told, periods, examples, history)
     for attempt in range(3):
         if attempt == 2 and not told_sent:
             break
@@ -779,15 +818,22 @@ def _answer_once(
                 if previous is not None and written.edits_previous
                 else []
             )
-            if missing or absent or lost:
+            conditions = sql_conditions(snapshot, sql)
+            untold = untold_in(was_given, conditions)
+            unread = restricting_unkept(snapshot, was_given, written.restricting, conditions)
+            if missing or absent or lost or untold or unread:
                 if missing:
                     log.info("direct.told_unheld %d", len(missing))
                 if lost:
                     log.info("direct.previous_unkept %d", len(lost))
+                if untold or unread:
+                    log.info("direct.untold %d restricting=%d", len(untold), len(unread))
                 said_back = [
                     *([repair(missing)] if missing else []),
                     *([sent_back(absent)] if absent else []),
                     *([unkept_message(lost)] if lost else []),
+                    *([untold_repair(untold)] if untold else []),
+                    *([restricting_back(unread)] if unread else []),
                 ]
                 told_sent = True
                 failed, failed_axis = (sql, "\n\n".join(said_back)), written.time_axis

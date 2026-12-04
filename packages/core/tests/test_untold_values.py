@@ -1,16 +1,18 @@
-"""A value the SPARQL keeps rows by that nothing it was given says (query/untold_values.py):
-sent back once, taken as written the second time; one the question, a person's answer
-(a term of the conversation), a metric's definition or the value's label says is kept."""
+"""A value the SPARQL, the SQL or a QuerySpec keeps rows by that nothing it was given says
+(query/untold_values.py): sent back once, taken as written the second time; one the
+question, a person's answer (a term of the conversation), a metric's definition or the
+value's label (its own, its code dictionary's) says is kept."""
 
 from datetime import UTC, date, datetime
 
 from test_query_semantics import column, snapshot, table
 
-from core.knowledge.model import MetricKnowledge, TermKnowledge, ValueLabel
+from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, ValueLabel
 from core.knowledge.rdf import column_property, table_class
 from core.query.previous_answer import PreviousAnswer, following
 from core.query.sparql import to_sparql
-from core.query.untold_values import untold
+from core.query.spec import Condition, QuerySpec
+from core.query.untold_values import given, spec_conditions, sql_conditions, untold, untold_in
 
 FLOWS = table(
     "dw.flows",
@@ -120,3 +122,72 @@ def test_it_goes_back_once_and_the_second_reading_is_taken_as_written():
     with following(before):
         written, _ = to_sparql("by level", KNOWN, Model(kept), "m", date(2026, 7, 30))
     assert written.sparql == kept and len(sent) == 1
+
+
+# ---- the SQL a writer wrote, and a QuerySpec's conditions: one notion of what was given
+
+
+def _sql(where: str) -> str:
+    return f'SELECT f.flow_id AS "id" FROM dw.flows AS f {where}'
+
+
+def test_sql_keeping_rows_by_a_value_nothing_given_says_is_read_as_the_sparql_is():
+    sql = _sql("WHERE f.volume > 100 AND f.check_status = 'Passed'")
+    assert untold_in(given(KNOWN, "List the large flows"), sql_conditions(KNOWN, sql)) == [
+        "flows.check_status = 'Passed'"
+    ]
+    assert untold_in(given(KNOWN, "flows whose check passed"), sql_conditions(KNOWN, sql)) == []
+    # A list, a NOT, a value on the left, a column through its case, an unqualified name
+    # read from a CTE, and a HAVING alike; a value said only by the catalog's examples is
+    # no one's.
+    for where in (
+        "WHERE f.check_status IN ('Passed', 'Partial')",
+        "WHERE NOT f.check_status = 'Passed'",
+        "WHERE 'Passed' <> f.check_status",
+        "WHERE LOWER(f.check_status) = 'passed'",
+        "GROUP BY f.flow_id, f.level HAVING f.level = 'High'",
+    ):
+        assert untold_in(given(KNOWN, "flows"), sql_conditions(KNOWN, _sql(where))), where
+    cte = (
+        "WITH c AS (SELECT flow_id, level FROM dw.flows) SELECT flow_id FROM c WHERE level = 'High'"
+    )
+    assert untold_in(given(KNOWN, "flows"), sql_conditions(KNOWN, cte)) == ["flows.level = 'High'"]
+    # A value a CASE in the SELECT writes is a label it computes, no condition.
+    labelled = "SELECT CASE WHEN level = 'High' THEN 3 ELSE 1 END AS w FROM dw.flows"
+    assert untold_in(given(KNOWN, "weights"), sql_conditions(KNOWN, labelled)) == []
+    # What the code put beside the question says it too (the answer before, a period).
+    told = given(KNOWN, "by level", ['{"previous_answer": {"sql": "level = \'High\'"}}'])
+    assert untold_in(told, sql_conditions(KNOWN, _sql("WHERE f.level = 'High'"))) == []
+
+
+def test_a_code_s_name_in_its_dictionary_said_by_the_question_says_the_code():
+    coded = table(
+        "dw.users",
+        [
+            column("user_id", "string", "identifier"),
+            column("kind_cd", "string", "code", code_domain="D1"),
+        ],
+    )
+    domain = CodeDomain(
+        id="D1", table="dw.kinds", code_column="cd", label_column="nm", values={"N": "신규"}
+    )
+    known = snapshot([coded]).model_copy(update={"code_domains": [domain]})
+    sql = "SELECT user_id FROM dw.users WHERE kind_cd = 'N'"
+    assert untold_in(given(known, "신규 유저 목록"), sql_conditions(known, sql)) == []
+    assert untold_in(given(known, "유저 목록"), sql_conditions(known, sql)) == [
+        "users.kind_cd = 'N'"
+    ]
+
+
+def test_a_spec_s_conditions_are_read_but_one_the_code_placed_for_a_definition():
+    passed = Condition(table="dw.flows", column="check_status", op="=", value="Passed")
+    spec = QuerySpec(answerable=True, filters=[passed])
+    assert untold_in(given(KNOWN, "flows"), spec_conditions(KNOWN, spec)) == [
+        "flows.check_status = 'Passed'"
+    ]
+    placed = passed.model_copy(update={"defined": "checked flow"})
+    assert spec_conditions(KNOWN, QuerySpec(answerable=True, filters=[placed])) == []
+    # A number of a column holding numbers is a number, never a text untold.
+    big = Condition(table="dw.flows", column="volume", op=">", value="100")
+    [read] = spec_conditions(KNOWN, QuerySpec(answerable=True, filters=[big]))
+    assert read.numbers == ("100",) and read.texts == ()

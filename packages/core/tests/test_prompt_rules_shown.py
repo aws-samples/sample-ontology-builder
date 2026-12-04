@@ -73,10 +73,14 @@ PLAIN = snapshot(
 # Repinned 2026-12-04 for sparql and direct: both carry the rule of `outputs`, what the
 # question asks the result to show and in which form (query/asked_outputs.py); again at
 # its merge with main's told parts, population and rates rules.
+# Repinned 2026-12-04 for all three: each carries the rule of `restricting`, the
+# question's words narrowing its rows by a quality, a state or a kind, recorded with what
+# keeps them and held by the code to the query's conditions (query/restricting_words.py):
+# a word nothing given defines is asked back, never guessed nor dropped.
 BEFORE = {
-    intent: "e8135a63c83b4d641e79dbeec1a405752e30cb219527e2bfa0d4ee27214be399",
-    sparql: "9775b1f50cd77f2e547d0ff637e2d1b0af3fa37a0a31434354ae4039c26684a2",
-    direct: "02eff831c2f425d991360fd0e0bb36be7fe56426f40f46238c81615cb909402a",
+    intent: "801735858ded28a46fbabc5f977af1b02fc1a01c0a190b0d6b45c22584f380c3",
+    sparql: "425133b2894c9dde9fa1cabe9e91131d5f0e50dd988c03c1fc46cc16d48fdc5f",
+    direct: "8b8caa3b5e3f7db42a3c4df0d56ba653aa90721705245f123805bc6c5a9ba81d",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
