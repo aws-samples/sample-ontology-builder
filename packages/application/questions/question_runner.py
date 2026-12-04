@@ -902,6 +902,9 @@ class QuestionRunner(TermLearning, NewestData):
                 relationship_replay=selected_relationship is not None,
             )
         if question.term_answer and result.clarification is not None:
+            from core.knowledge.forms import question_language
+            from core.query.asked_words import asked
+
             repeated = decision_key(result.clarification)
             for _reply, original in self._replies(question):
                 previous = original.answer.clarification if original.answer else None
@@ -910,9 +913,11 @@ class QuestionRunner(TermLearning, NewestData):
                         update={
                             "status": "not_answerable",
                             "clarification": None,
-                            "message": (
-                                "이미 선택한 조건을 계산에 적용하지 못했습니다. "
-                                "같은 선택을 다시 요청하지 않고 중단했습니다."
+                            "message": asked(
+                                "choice_repeated",
+                                options="",
+                                language=question.response_language
+                                or question_language(question.question, snapshot.base_language),
                             ),
                             "rows": [],
                             "columns": [],
