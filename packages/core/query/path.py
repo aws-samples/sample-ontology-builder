@@ -15,6 +15,7 @@ from core.query.notes import Note
 from core.query.read import Read
 from core.query.result_window import ResultWindow
 from core.query.said import Said
+from core.query.told_parts import ToldPart
 
 # What a path that writes its own query says it could not answer for want of: a word of
 # the question whose meaning (a formula, a threshold, which rows count) nothing it read
@@ -55,6 +56,9 @@ class PathAnswer(BaseModel):
     failure_code: str = Field(default="", exclude_if=lambda v: not v)
     # Not answerable for want of these words' meanings (Undefined).
     undefined: list[Undefined] = Field(default=[], exclude_if=lambda v: not v)
+    # The parts of the definitions in hand its writer says it applied, or not (told_parts):
+    # held to its SQL where the answer is assembled (answer._cascade).
+    told: list[ToldPart] = Field(default=[], exclude_if=lambda v: not v)
     tokens: dict[str, int] = {}
     scanned_bytes: int = 0
     # What it read (read.py), when it answered; None: not recorded.

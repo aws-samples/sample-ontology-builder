@@ -81,6 +81,7 @@ from core.query.result_window import (
 from core.query.said import SAID_FIELD, Said
 from core.query.scan_estimate import estimate
 from core.query.shown_values import shown
+from core.query.told_parts import TOLD_UNHELD, ToldPart, in_hand, repair, unheld
 from core.query.tooluse import decoded
 from core.query.trim import TRIM_ORDER, Fitted, fit
 from core.sources.catalog import labels_shown
@@ -93,19 +94,21 @@ log = logging.getLogger(__name__)
 def system_all() -> str:
     """Every rule the writer may be sent; its lifecycle rule (query/direct/lifecycle: the
     sticky reading and how this path writes entries) and its code sets' are left out of
-    knowledge that shows neither, and its JSON fields' (query/direct/json-fields) out of
-    knowledge whose columns hold none."""
+    knowledge that shows neither, its JSON fields' (query/direct/json-fields) out of
+    knowledge whose columns hold none, and its definitions' in hand (query/direct/told) out
+    of a question answered with none."""
     return text("query/direct/system-all")
 
 
 def system() -> str:
-    """The prompt of knowledge that shows no `dynamics`, code sets or JSON fields (as
-    before them)."""
+    """The prompt of knowledge that shows no `dynamics`, code sets or JSON fields, for a
+    question with no definition in hand (as before them)."""
     return without(
         "query/direct/system-all",
         "query/direct/lifecycle",
         "query/direct/code-sets",
         "query/direct/json-fields",
+        "query/direct/told",
     )
 
 
@@ -116,13 +119,15 @@ def _shows_json_fields(snapshot: KnowledgeSnapshot) -> bool:
 def system_for(snapshot: KnowledgeSnapshot) -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
     column shows `dynamics`, the code sets' only where its catalog lists some, the JSON
-    fields' only where a column holds some. A rule about what no column shows is one more
-    thing to read wrongly."""
+    fields' only where a column holds some, the told definitions' only where the question
+    is answered with some (told_parts.in_hand). A rule about what no column shows is one
+    more thing to read wrongly."""
     return without(
         "query/direct/system-all",
         *([] if shows_dynamics(snapshot) else ["query/direct/lifecycle"]),
         *([] if _code_sets(snapshot) else ["query/direct/code-sets"]),
         *([] if _shows_json_fields(snapshot) else ["query/direct/json-fields"]),
+        *([] if in_hand(snapshot) else ["query/direct/told"]),
     )
 
 
@@ -134,6 +139,13 @@ class WrittenSql(BaseModel):
     # code holds each to what was measured, never reading the words for it.
     said: list[Said] = Field(default=[], description=SAID_FIELD)
     undefined: list[Undefined] = Field(default=[], description=UNDEFINED_FIELD)
+    # The parts of each definition in hand (told) as it applied them, quoted: the code holds
+    # each, and every number a definition writes, to the SQL (told_parts.unheld).
+    told_parts: list[ToldPart] = Field(
+        default=[],
+        description="told가 있을 때, 각 정의의 조건·기준값·구간·식의 항·값 대응·보이라고 한 "
+        "수치를 하나씩: SQL에 어떻게 적용했는지(또는 적용하지 못한 이유)",
+    )
     time_axis: str | None = Field(
         default=None,
         description=(
@@ -438,6 +450,8 @@ def write_sql(
     }
     if periods:
         payload["periods"] = [p.payload() for p in periods]
+    if told := in_hand(snapshot):
+        payload["told"] = [d.payload() for d in told]
     if examples:
         payload["examples"] = examples
     messages = []
@@ -455,7 +469,12 @@ def write_sql(
             {
                 "role": "user",
                 "content": [
-                    {"text": f"이 SQL은 실행하지 못했습니다: {error}\n고쳐서 다시 답하세요."}
+                    {
+                        # Left out of a definition in hand, not run: said as such.
+                        "text": error.removeprefix(TOLD_UNHELD)
+                        if error.startswith(TOLD_UNHELD)
+                        else f"이 SQL은 실행하지 못했습니다: {error}\n고쳐서 다시 답하세요."
+                    }
                 ],
             }
         )
@@ -555,7 +574,13 @@ def answer_directly(
     order_body: str | None = None
     axis_sql_hash: str | None = None
     scanned_bytes = 0
-    for _ in range(2):
+    told = in_hand(snapshot)
+    # Sent back once for what it left out of a definition in hand: one more writing, the
+    # retry for a SQL that does not run kept (told_parts).
+    told_sent = False
+    for attempt in range(3):
+        if attempt == 2 and not told_sent:
+            break
         try:
             written, used = write_sql(
                 question,
@@ -610,6 +635,13 @@ def answer_directly(
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
             )
+        if told and not told_sent:
+            missing = [u for u in unheld(told, written.told_parts, sql) if u.kind != "declined"]
+            if missing:
+                log.info("direct.told_unheld %d", len(missing))
+                told_sent = True
+                failed, failed_axis = (sql, repair(missing)), written.time_axis
+                continue
         failure_code = ""
         window: ResultWindow | None = None
         # Retry only the writer's SQL. Host-enforced row policies must neither be
@@ -737,6 +769,7 @@ def answer_directly(
                 said=written.said,
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
+                told=written.told_parts,
                 result_window=window,
                 # It says nothing of rules as a fact (unkept_rules reads names in the SQL).
                 read=answer_read(snapshot, sql, None, source_id=snapshot.table(base).source_id),

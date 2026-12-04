@@ -1,0 +1,340 @@
+"""A definition in hand (a person's answer to what was asked back, a document's definition
+of a word the question says) reaches the SQL whole (query/told_parts.py): every number it
+writes, every column a document names and every part the writer says it applied are held
+to the SQL by code; the writer is sent back once told exactly what is missing, and what
+is still missing, or not applied and why, is said in the answer's notes."""
+
+import json
+import sys
+from datetime import UTC, date, datetime
+from pathlib import Path as FilePath
+
+from core.analysis.athena import QueryResult
+from core.knowledge.document_definitions import DocumentDefinition, newest_readings
+from core.knowledge.model import TermKnowledge, TermRef
+from core.query import direct
+from core.query.answer import answer
+from core.query.direct import answer_directly
+from core.query.path import Path, PathAnswer
+from core.query.spec import Condition, Dimension, Measure, QuerySpec
+from core.query.terms import with_words
+from core.query.told_parts import (
+    TOLD_UNHELD,
+    Told,
+    ToldPart,
+    in_hand,
+    numbers,
+    reply_of,
+    said,
+    spec_unheld,
+    told_with,
+    unheld,
+)
+
+sys.path.insert(0, str(FilePath(__file__).parent))
+from test_query import SNAPSHOT, FakeModel, result_rows, told
+
+REPLY = (
+    "Big spenders are sales whose amount is above 500. Group them by country, and show the "
+    "average amount as its own column."
+)
+BIG = Told("big spenders", REPLY)
+HELD = (
+    'SELECT t.country_cd AS "country", AVG(t.amt) AS "average amount" FROM dw.sales AS t '
+    "WHERE t.amt > 500 GROUP BY t.country_cd"
+)
+UNFILTERED = (
+    'SELECT t.country_cd AS "country", AVG(t.amt) AS "average amount" FROM dw.sales AS t '
+    "GROUP BY t.country_cd"
+)
+
+
+def test_the_numbers_a_definition_writes_are_read_by_their_digits_alone():
+    assert numbers("above 5%, 0.15 g/m², 1,000 rows; from -5 to 30-day, x2 t0") == [
+        5.0,
+        0.15,
+        1000.0,
+        30.0,
+    ]
+    assert numbers("2025-04-01") == [2025.0, 4.0, 1.0]
+
+
+def test_a_number_a_definition_writes_that_the_sql_holds_nowhere_is_unheld():
+    found = unheld([BIG], [], UNFILTERED)
+    assert [(u.kind, u.missing) for u in found] == [("number", "500")]
+    assert found[0].words == "Big spenders are sales whose amount is above 500."
+    assert unheld([BIG], [], HELD) == []
+
+
+def test_a_part_the_writer_lists_holds_its_own_values_as_the_sql_writes_them():
+    # 5% of a column holding a fraction is 0.05 in the SQL: the part's values, not its words.
+    share = Told("thin margin", "A thin margin is a margin under 5%.")
+    sql = "SELECT COUNT(*) FROM dw.sales AS t WHERE t.amt < 0.05"
+    part = ToldPart(quote="a margin under 5%", applied=True, values=["0.05"])
+    assert unheld([share], [part], sql) == []
+    assert [u.kind for u in unheld([share], [], sql)] == ["number"]
+
+
+def test_a_part_said_applied_whose_output_or_column_the_sql_lacks_is_unheld():
+    shown = ToldPart(
+        quote="show the average amount as its own column",
+        applied=True,
+        output="average amount",
+        columns=["amt"],
+    )
+    no_output = 'SELECT t.country_cd AS "country" FROM dw.sales AS t WHERE t.amt > 500'
+    found = unheld([BIG], [shown], no_output)
+    assert [(u.kind, u.missing) for u in found] == [("part", "average amount")]
+    assert unheld([BIG], [shown], HELD) == []
+
+
+def test_a_part_the_writer_declines_is_said_with_its_reason_and_its_numbers_are_its_own():
+    declined = ToldPart(
+        quote="Big spenders are sales whose amount is above 500.",
+        applied=False,
+        why_not="no amount column",
+    )
+    found = unheld([BIG], [declined], UNFILTERED)
+    assert [(u.kind, u.why) for u in found] == [("declined", "no amount column")]
+    assert found[0].note().code == "told.declined"
+
+
+def test_a_part_quoted_from_no_definition_in_hand_is_not_read():
+    invented = ToldPart(quote="amount above 500", applied=False, why_not="x")
+    assert [u.kind for u in unheld([BIG], [invented], UNFILTERED)] == ["number"]
+
+
+def test_a_column_a_document_names_that_the_sql_never_reads_is_unread():
+    formula = Told("margin score", "Margin score is amt times 2.", columns=("amt",))
+    assert [(u.kind, u.missing) for u in unheld([formula], [], "SELECT 2 FROM dw.sales")] == [
+        ("column", "amt")
+    ]
+    # A JSON field read by its path reads its column's field.
+    field = Told("tier", "Tier is the engagement field.", columns=("engagement",))
+    sql = "SELECT JSON_EXTRACT_SCALAR(t.details, '$.engagement') FROM dw.sales AS t"
+    assert unheld([field], [], sql) == []
+
+
+def test_a_number_of_the_word_itself_is_its_name_no_condition():
+    top = Told("top 10 countries", "The top 10 countries by amount.")
+    assert unheld([top], [], "SELECT t.country_cd FROM dw.sales AS t") == []
+
+
+def test_the_person_s_own_words_are_read_beside_the_reading_of_them():
+    meaning = with_words("Sales over 500.", REPLY)
+    assert reply_of(meaning) == REPLY
+    assert reply_of("Sales over 500.") == "Sales over 500."
+    with told_with([{"term": "big spenders", "meaning": meaning}]):
+        assert in_hand(SNAPSHOT) == [BIG]
+    assert in_hand(SNAPSHOT) == []
+
+
+def _documented():
+    term = TermKnowledge(
+        term="margin score",
+        meaning="자료 기준(미승인), 문서 'guide'의 정의(식): Margin score is amt times 2.",
+        refers=[TermRef(table="dw.sales", column="amt")],
+        source="document:doc-1",
+        added_by="document",
+        added_at=datetime.now(UTC),
+    )
+    known = SNAPSHOT.model_copy(update={"terms": [*SNAPSHOT.terms, term]})
+    known._document_definitions = [
+        DocumentDefinition(
+            word="margin score", meaning="Margin score is amt times 2.", document_id="doc-1"
+        )
+    ]
+    return known
+
+
+def test_a_document_s_definition_read_in_as_the_question_s_term_is_in_hand_in_its_own_words():
+    assert in_hand(_documented()) == [
+        Told("margin score", "Margin score is amt times 2.", columns=("amt",))
+    ]
+    assert in_hand(_documented(), documents=False) == []
+
+
+def test_one_document_s_word_is_read_as_its_newest_analysis_read_it():
+    def read(version: int, meaning: str, document: str = "doc-1") -> DocumentDefinition:
+        return DocumentDefinition(
+            word="Margin Score",
+            meaning=meaning,
+            document_id=document,
+            citations=[f"document:{document}#analysis-{version}/segment-0"],
+        )
+
+    older, newer = read(2, "Margin score equals amt x 2."), read(4, "Margin score is amt * 2.")
+    other = read(1, "Margin score is amt.", document="doc-2")
+    uncited = DocumentDefinition(word="Margin Score", meaning="m", document_id="doc-1")
+    assert newest_readings([older, newer, other, uncited]) == [newer, other, uncited]
+
+
+def _writer(*sqls: str, parts: list[list[dict]] | None = None):
+    class Writer(FakeModel):
+        def converse(self, **request):
+            i = min(len(self.calls), len(sqls) - 1)
+            self.spec = {
+                "answerable": True,
+                "sql": sqls[i],
+                "reason": "r",
+                "told_parts": (parts or [[]] * len(sqls))[i],
+            }
+            return super().converse(**request)
+
+    return Writer({})
+
+
+def _direct(model, answered=({"term": "big spenders", "meaning": REPLY},)):
+    def run(table, sql, *checked):
+        return QueryResult(["country", "average amount"], [["KR", "700"]], 0)
+
+    with told_with(list(answered)):
+        return answer_directly(
+            "big spenders by country", SNAPSHOT, client=model, model_id="m", run_sql=run,
+            today=date(2026, 9, 30),
+        )  # fmt: skip
+
+
+def test_the_writer_is_told_the_definitions_in_hand_and_the_rule_to_apply_them_whole():
+    model = _writer(HELD)
+    got = _direct(model)
+    assert got.status == "answered" and len(model.calls) == 1
+    payload = json.loads(told(model.calls[0]))
+    assert payload["told"] == [{"term": "big spenders", "definition": REPLY}]
+    sent = model.calls[0]["system"][0]["text"]
+    assert direct.text("query/direct/told") in sent
+    # A question with no definition in hand is sent the prompt as it was before the rule.
+    plain = _writer(HELD)
+    _direct(plain, answered=())
+    assert "told" not in json.loads(told(plain.calls[0]))
+    assert plain.calls[0]["system"][0]["text"] == direct.system_for(SNAPSHOT)
+    assert direct.text("query/direct/told") not in direct.system()
+
+
+def test_sql_leaving_out_a_told_part_is_written_again_once_told_exactly_what_is_missing():
+    model = _writer(UNFILTERED, HELD)
+    got = _direct(model)
+    assert got.status == "answered" and len(model.calls) == 2
+    retry = told(model.calls[1])
+    assert "500" in retry and "Big spenders are sales whose amount is above 500." in retry
+    assert TOLD_UNHELD not in retry and "실행하지 못했습니다" not in retry
+    assert "amt > 500" in got.sql
+
+
+def test_sql_still_leaving_it_out_is_answered_once_more_written_and_the_parts_kept():
+    parts = [{"quote": "show the average amount as its own column", "applied": True}]
+    model = _writer(UNFILTERED, UNFILTERED, parts=[parts, parts])
+    got = _direct(model)
+    assert got.status == "answered" and len(model.calls) == 2
+    assert [p.quote for p in got.told] == ["show the average amount as its own column"]
+
+
+def test_a_told_retry_keeps_the_retry_of_a_sql_that_does_not_run():
+    calls: list[str] = []
+
+    def run(table, sql, *checked):
+        calls.append(sql)
+        if len(calls) == 1:
+            from core.analysis.athena import QueryFailed
+
+            raise QueryFailed("COLUMN_NOT_FOUND: x")
+        return QueryResult(["country", "average amount"], [["KR", "700"]], 0)
+
+    model = _writer(UNFILTERED, HELD, HELD.replace('"country"', '"nation"'))
+    with told_with([{"term": "big spenders", "meaning": REPLY}]):
+        got = answer_directly(
+            "big spenders by country", SNAPSHOT, client=model, model_id="m", run_sql=run,
+            today=date(2026, 9, 30),
+        )  # fmt: skip
+    assert got.status == "answered" and len(model.calls) == 3 and len(calls) == 2
+
+
+def _later(sql: str, parts: list[ToldPart] | None = None, answered=None):
+    cannot = {"answerable": False, "unsupported": "x", "reason": "x"}
+    got = PathAnswer(
+        status="answered", sql=sql, columns=["country"], rows=[["KR"]], told=parts or []
+    )
+    return answer(
+        "big spenders by country", SNAPSHOT, client=FakeModel(cannot), model_id="m",
+        run_sql=lambda *a: QueryResult(["country"], [["KR"]], 0), today=date(2026, 9, 30),
+        later=[Path(engine="ontop", run=lambda q, s, p: got)],
+        answered=answered if answered is not None else [{"term": "big spenders", "meaning": REPLY}],
+    )  # fmt: skip
+
+
+def test_a_later_path_s_answer_says_what_of_a_definition_in_hand_its_sql_left_out():
+    found = _later(UNFILTERED)
+    assert found.status == "answered"
+    notes = [n for n in found.notes if n.code.startswith("told.")]
+    assert [(n.code, n.params["number"]) for n in notes] == [("told.number_unheld", "500")]
+    assert _told_notes(_later(HELD)) == []
+    assert _told_notes(_later(UNFILTERED, answered=[])) == []
+
+
+def _told_notes(found) -> list[str]:
+    return [n.code for n in found.notes if n.code.startswith("told.")]
+
+
+def test_a_part_the_writer_declined_is_said_beside_the_answer():
+    declined = ToldPart(
+        quote="show the average amount as its own column", applied=False, why_not="no such"
+    )
+    found = _later(HELD, [declined])
+    assert [(n.code, n.params["why"]) for n in found.notes if n.code.startswith("told.")] == [
+        ("told.declined", "no such")
+    ]
+
+
+def _by_country(**extra) -> QuerySpec:
+    return QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.sales.revenue", label="매출")],
+        dimensions=[Dimension(table="dw.sales", column="country_cd", label="국가")],
+        **extra,
+    )
+
+
+SERVER_5 = "Only server 5 counts."
+
+
+def test_a_spec_holding_a_number_of_the_person_s_answer_nowhere_is_unheld():
+    with told_with([{"term": "our server", "meaning": SERVER_5}]):
+        assert [u.missing for u in spec_unheld(SNAPSHOT, _by_country())] == ["5"]
+        held = _by_country(
+            filters=[Condition(table="dw.sales", column="server_cd", op="=", value="5")]
+        )
+        assert spec_unheld(SNAPSHOT, held) == []
+        # Its free words (a reason saying the number) hold nothing.
+        assert spec_unheld(SNAPSHOT, _by_country(reason="server 5")) != []
+
+
+def test_a_spec_that_left_out_the_person_s_number_is_sent_back_once_told_which():
+    good = _by_country(
+        filters=[Condition(table="dw.sales", column="server_cd", op="=", value="5")]
+    ).model_dump(mode="json")
+    bad = _by_country().model_dump(mode="json")
+
+    class Model(FakeModel):
+        def converse(self, **request):
+            self.spec = bad if not self.calls else good
+            return super().converse(**request)
+
+    model = Model(bad)
+    result = answer(
+        "국가별 매출", SNAPSHOT, client=model, model_id="m", run_sql=lambda *_: result_rows(),
+        today=date(2026, 9, 24), answered=[{"term": "our server", "meaning": SERVER_5}],
+    )  # fmt: skip
+    assert result.status == "answered" and len(model.calls) == 2
+    assert "Only server 5 counts." in told(model.calls[1])
+    assert not [n for n in result.notes if n.code.startswith("told.")]
+
+
+def test_the_notes_say_each_unheld_part_in_words():
+    found = said(SNAPSHOT, UNFILTERED)
+    assert found == []
+    with told_with([{"term": "big spenders", "meaning": REPLY}]):
+        (only,) = said(SNAPSHOT, UNFILTERED)
+    assert only.text == (
+        "'big spenders'의 정의가 말한 500이(가) SQL에 없습니다: "
+        "Big spenders are sales whose amount is above 500."
+    )

@@ -344,6 +344,9 @@ REPAIR_FAILED = "sparql.repair_failed"
 
 # What a count of rows the rows do not count one by one is sent back with.
 _ROWS = "행 수를 셉니다. 질문이 세는 것이 행이 아니라면 그 id로 세세요:\n"
+# What a figure of a table's values over rows repeating them is sent back with
+# (repeated_values): said on a first answer alone, the question may weigh them so.
+_REPEATS = "같은 행의 값을 여러 번 집계합니다. 질문이 그렇게 묻지 않았다면 고치세요:\n"
 
 # What the model is told of an answerable answer with no SPARQL: what is missing, and the
 # two ways out of it.
@@ -373,7 +376,9 @@ def to_sparql(
     does not parse, values not written as their columns hold them, no SPARQL for an
     answer it says it can give, or SPARQL for one it says it cannot. The same wrong twice
     is refused by its code; so is an answer cut off at the output limit, never asked
-    again.
+    again. A first answer aggregating a table's values over rows that repeat them
+    (repeated_values) goes back once too, and is taken as it comes back: the question
+    may weigh them so.
     `fitted`: the vocabulary, fitted already (fitted_vocabulary). `periods`: the
     question's relative periods with the days code found (path.StatedPeriod). `repair`:
     SPARQL written before and what its SQL was found to miss (the default filter the
@@ -411,7 +416,7 @@ def to_sparql(
         ]
     tokens: dict[str, int] = {}
     said = ""
-    for _ in range(2):
+    for attempt in range(2):
         written, used, cut = _write(shown, system_for(snapshot), client, model_id, messages)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if cut:
@@ -457,6 +462,8 @@ def to_sparql(
                     if said.startswith(_ROWS):
                         return written, tokens
                     said = _ROWS + "\n".join(f"- {c}" for c in counts)
+                elif attempt == 0 and (repeats := _repeated(snapshot, written.sparql)):
+                    said = _REPEATS + "\n".join(f"- {r}" for r in repeats)
                 else:
                     return written, tokens
         messages += [
@@ -468,6 +475,15 @@ def to_sparql(
         answerable=False,
         reason=f"[{REPAIR_FAILED}] SPARQL을 고쳐 달라는 요청이 반복됐습니다: {said}"[:500],
     ), tokens
+
+
+def _repeated(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
+    from core.query.repeated_values import repeated_values
+
+    try:
+        return repeated_values(snapshot, sparql)
+    except Unreadable:
+        return []
 
 
 def _write(
