@@ -371,8 +371,10 @@ class Retrying(FakeModel):
 
 
 def _asked(model) -> Answer:
+    # The question names the kind its first spec keeps (never a value nothing said:
+    # untold_values sends one back first).
     return answer(
-        "이벤트 뒤 7일 안의 주문",
+        "promotion 이벤트 뒤 7일 안의 주문",
         MEMBERS_SHOP,
         client=model,
         model_id="m",
@@ -684,7 +686,7 @@ def test_a_date_picked_among_no_row_is_checked_within_what_the_answer_scanned(ca
     model = Retrying(_after_first("promotion"), _after_first("promo"))
     with caplog.at_level(logging.INFO, logger="core.query.answer"):
         answer(
-            "이벤트 뒤 7일 안의 주문",
+            "promotion 이벤트 뒤 7일 안의 주문",
             MEMBERS_SHOP,
             client=model,
             model_id="m",

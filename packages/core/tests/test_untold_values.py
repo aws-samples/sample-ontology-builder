@@ -191,3 +191,13 @@ def test_a_spec_s_conditions_are_read_but_one_the_code_placed_for_a_definition()
     big = Condition(table="dw.flows", column="volume", op=">", value="100")
     [read] = spec_conditions(KNOWN, QuerySpec(answerable=True, filters=[big]))
     assert read.numbers == ("100",) and read.texts == ()
+
+
+def test_a_particle_written_onto_a_value_leaves_it_said_and_a_named_code_is_code_values():
+    sql = _sql("WHERE f.level = 'High'")
+    assert untold_in(given(KNOWN, "High인 흐름"), sql_conditions(KNOWN, sql)) == []
+    assert untold_in(given(KNOWN, "Higher 흐름"), sql_conditions(KNOWN, sql))
+    # A code another column names is checked against that name (code_values), not here.
+    named = FLOWS.model_copy(update={"names": {"level": "flow_id"}})
+    known = snapshot([named])
+    assert untold_in(given(known, "흐름"), sql_conditions(known, sql)) == []
