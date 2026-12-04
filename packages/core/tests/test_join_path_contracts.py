@@ -23,6 +23,8 @@ def test_connected_via_must_end_at_the_referenced_table():
     assert refused.value.params == {
         "start": "d.flights",
         "goal": "d.flights",
+        "start_label": "d.flights",
+        "goal_label": "d.flights",
         "field": "dimensions.0",
     }
 
@@ -48,7 +50,12 @@ def test_selected_path_must_reach_the_requested_logical_parent():
             parent_conditions=[("domain", "status")],
         )
     assert refused.value.code == "path.invalid"
-    assert refused.value.params == {"start": "d.visits", "goal": "d.codes"}
+    assert refused.value.params == {
+        "start": "d.visits",
+        "goal": "d.codes",
+        "start_label": "d.visits",
+        "goal_label": "d.codes",
+    }
 
 
 def test_invalid_filter_role_asks_for_and_updates_only_that_filter():
@@ -64,6 +71,8 @@ def test_invalid_filter_role_asks_for_and_updates_only_that_filter():
     assert refused.value.params == {
         "start": "d.flights",
         "goal": "d.airports",
+        "start_label": "d.flights",
+        "goal_label": "d.airports",
         "field": "filters.1",
     }
     result = ask(known, invalid, lambda *_: pytest.fail("an invalid filter must not run"))

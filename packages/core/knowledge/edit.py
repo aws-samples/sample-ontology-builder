@@ -626,7 +626,9 @@ def _no_value_decision(
         "proposed_no_value_marker_by": None,
     }
     if (marker := change.no_value_marker) is not None:
-        if resolve_value(marker, column.source_description).source_conflict:
+        if resolve_value(
+            marker, column.source_description, meanings=column.source_value_meanings
+        ).source_conflict:
             raise EditError(
                 f"[no_value.source_conflict] {column.name}: {marker!r}는 원천 설명에 "
                 "별도의 의미가 제시되어 있습니다. 결측으로 확인하기 전에 원천 근거를 검토하세요."
@@ -674,7 +676,9 @@ def _no_value_decision(
             raise EditError("의미 결정과 이전 방식의 표시값 결정은 따로 요청하세요.")
         if f"{table.id}.{column.name}" not in decision.members:
             raise EditError("[value.scope] 검토한 컬럼 집합에 대상 컬럼이 없습니다.")
-        resolution = resolve_value(decision.value, column.source_description, decision)
+        resolution = resolve_value(
+            decision.value, column.source_description, decision, column.source_value_meanings
+        )
         if resolution.state == "conflict":
             raise EditError("[value.source_conflict] 원천 근거와 의미 결정이 충돌합니다.")
         decisions = [d for d in decisions if d.value != decision.value] + [decision]

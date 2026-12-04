@@ -11,14 +11,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_key_names import GROUPED, KNOWN
-from test_query import FakeModel
+from test_query import FakeModel, told
 from test_sparql_loop import AMOUNT, SNAPSHOT, Model
+from test_told_parts import HELD, UNFILTERED
+from test_told_parts import _direct as _told_direct
 
 from core.analysis.athena import QueryResult
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.knowledge.rdf import table_class
 from core.query.answer import ASKED_UNSHOWN, answer
-from core.query.asked_outputs import AskedOutput, labelled, sent_back, unshown
+from core.query.asked_outputs import UNSHOWN_SAID, AskedOutput, labelled, sent_back, unshown
 from core.query.direct import WrittenSql, answer_directly
 from core.query.path import Path as AnswerPath
 from core.query.path import PathAnswer
@@ -152,7 +154,7 @@ def _direct(monkeypatch, *sqls):
     writes = []
 
     def written(*args, **kwargs):
-        writes.append(kwargs.get("told"))
+        writes.append(kwargs.get("failed"))
         return WrittenSql(answerable=True, outputs=ASKED, sql=sqls[len(writes) - 1]), {}
 
     def run(_base, sql):
@@ -173,10 +175,36 @@ def _direct(monkeypatch, *sqls):
 
 
 def test_direct_sql_missing_an_asked_output_is_written_again_once_told_which(monkeypatch):
+    # Its SELECT names no output for it: sent back before it runs.
     got, writes = _direct(monkeypatch, SHORT, WHOLE)
     assert got.status == "answered" and got.columns == ["Region", "Total", "Average"]
-    assert got.unshown == [] and got.scanned_bytes == 2
+    assert got.unshown == [] and got.scanned_bytes == 1
     assert writes[0] is None and writes[1][0] == SHORT and "average" in writes[1][1]
+    assert writes[1][1].startswith(UNSHOWN_SAID)
+
+
+def test_a_told_part_and_an_asked_output_left_out_are_sent_back_together_once():
+    class Writer(FakeModel):
+        def converse(self, **request):
+            self.spec = {
+                "answerable": True,
+                "outputs": [
+                    {"asked": "country", "column": "country"},
+                    {"asked": "average amount", "column": "average amount"},
+                    {"asked": "number of sales", "column": "sales"},
+                ],
+                "sql": UNFILTERED if not self.calls else HELD,
+                "reason": "r",
+            }
+            return super().converse(**request)
+
+    model = Writer({})
+    got = _told_direct(model)
+    assert got.status == "answered" and len(model.calls) == 2
+    retry = told(model.calls[1])
+    assert "500" in retry and "number of sales" in retry
+    # Still not shown once run: said, never sent back a second time.
+    assert got.unshown == ["number of sales"]
 
 
 def test_direct_sql_still_missing_it_is_answered_saying_what_is_not_shown(monkeypatch):

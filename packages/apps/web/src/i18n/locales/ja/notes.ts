@@ -334,6 +334,13 @@ export default {
     default_filter_lifted:
       '質問が{{column}}のほかの値や全体、またはその値ごとの内訳を求めていると読み、デフォルトフィルター「{{term}}」({{values}})は適用しませんでした。',
   },
+  told: {
+    number_unheld: "'{{term}}' の定義が述べる {{number}} が SQL にありません: {{words}}",
+    column_unread: "'{{term}}' の定義が指す {{column}} を SQL が読んでいません。",
+    part_unheld:
+      "'{{term}}' の定義のうち '{{words}}' を適用したとしましたが、SQL に {{missing}} がありません。",
+    declined: "'{{term}}' の定義のうち '{{words}}' は適用しませんでした: {{why}}",
+  },
   figure: {
     document_definition_used:
       "'{{word}}' は文書 '{{document}}' の定義(資料基準、未承認)で数えました: {{definition}}",
@@ -368,6 +375,7 @@ export default {
     named_month: '{{month}}月',
     named_day: '{{month}}月{{day}}日',
     named_range: '{{month}}月{{day}}日〜{{to_month}}月{{to_day}}日',
+    month_last_week: '{{month}}月の最終週',
     from_day: '{{day}}から{{asked}}',
   },
   scan: {

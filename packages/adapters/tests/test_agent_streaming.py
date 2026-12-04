@@ -277,6 +277,38 @@ def test_compose_parser_waits_for_references_and_complete_object():
 @pytest.mark.parametrize(
     "raw",
     [
+        '{"procedure_asked":true,"sections":[{"text":"Step one.","references":["doc-1"]}]}',
+        '{"sections":[{"text":"Step one.","references":["doc-1"]}], "procedure_asked" : true}',
+    ],
+)
+def test_compose_parser_reads_whether_a_procedure_is_asked_beside_the_sections(raw):
+    # compose_answer's input carries procedure_asked (answer_grounding.GroundedAnswer) in
+    # whichever order the model writes it; the coverage check reads it from the call.
+    for size in (1, 3, len(raw)):
+        parser = ComposedSections()
+        for start in range(0, len(raw), size):
+            parser.take(raw[start : start + size])
+        assert parser.answer() == {"sections": [section("Step one.")], "procedure_asked": True}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"procedure_asked":"yes","sections":[{"text":"answer","references":["doc-1"]}]}',
+        '{"procedure_asked":true,"procedure_asked":false,"sections":[]}',
+        '{"other":true,"sections":[{"text":"answer","references":["doc-1"]}]}',
+    ],
+)
+def test_compose_parser_refuses_a_flag_not_a_boolean_twice_or_another_key(raw):
+    parser = ComposedSections()
+    with pytest.raises(ValueError):
+        parser.take(raw)
+        parser.answer()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
         '{"sections":[]}',
         '{"sections":[{"text":"answer"}]}',
         '{"sections":[{"references":["doc-1"]}]}',

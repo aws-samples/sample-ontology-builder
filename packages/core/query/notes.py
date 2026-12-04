@@ -466,6 +466,15 @@ KO = {
     "figure.document_definition_used": (
         "'{word}'은(는) 문서 '{document}'의 정의(자료 기준, 미승인)로 셌습니다: {definition}"
     ),
+    # A definition in hand (a person's answer to what was asked back, a document's
+    # definition of a word the question says) that the answer's SQL does not hold all of
+    # (query/told_parts.py): what it left out, said rather than answered in silence.
+    "told.number_unheld": "'{term}'의 정의가 말한 {number}이(가) SQL에 없습니다: {words}",
+    "told.column_unread": "'{term}'의 정의가 가리키는 {column}을(를) SQL이 읽지 않았습니다.",
+    "told.part_unheld": (
+        "'{term}'의 정의 중 '{words}'을(를) 적용했다고 했지만 SQL에 {missing}이(가) 없습니다."
+    ),
+    "told.declined": "'{term}'의 정의 중 '{words}'은(는) 적용하지 않았습니다: {why}",
     "figure.project_definition": (
         "이 프로젝트의 정의는 {project}({project_table})입니다. 이 답은 다른 정의인 "
         "{metric}({table})으로 셌습니다."
@@ -492,6 +501,7 @@ KO = {
     "relative.named_month": "{month}월",
     "relative.named_day": "{month}월 {day}일",
     "relative.named_range": "{month}월 {day}일~{to_month}월 {to_day}일",
+    "relative.month_last_week": "{month}월 마지막 주",
     "relative.from_day": "{day}로부터 {asked}",
     "period.range": "{start}~{end} 기준입니다.",
     "period.month_last_week": (

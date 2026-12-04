@@ -1,6 +1,7 @@
-"""A reason's words are held to the SQL that ran (claims.held_to_sql): a sentence denying a
-step the SQL takes is dropped; and a name several rows share is said (shared_names).
-Chinook-like synthetic tables and SQL."""
+"""A reason's words are held to the SQL that ran (claims.held_to_sql): a sentence its writer
+says denies a step (said.Said, quoting it) is dropped when the SQL takes that step; and a name
+several rows share is said (shared_names). Chinook-like synthetic tables and SQL. The model's
+claims are given as a fake model returns them: the words themselves are never read for one."""
 
 import sys
 from datetime import date
@@ -15,8 +16,14 @@ from core.query.answer import answer
 from core.query.claims import held_to_sql, steps_taken
 from core.query.path import Path as LaterPath
 from core.query.path import PathAnswer
+from core.query.said import Said
 from core.query.shared_names import shared_name_notes
 from core.query.spec import Condition, Measure, QuerySpec
+
+
+def said(kind, quote, value=""):
+    return Said(kind=kind, quote=quote, value=value)
+
 
 SELF_JOIN = (
     "SELECT r2.employee_id, r2.first_name FROM (SELECT employee_id, first_name FROM hr.employee)"
@@ -27,38 +34,58 @@ MINUTES = "SELECT AVG(milliseconds) / CAST(60000 AS DOUBLE) AS v0 FROM music.tra
 
 
 def test_a_sentence_denying_a_step_the_sql_takes_is_dropped():
-    said = (
+    text = (
         "상급자 ID는 직원 ID를 가리키는데, 이름에서 ID를 찾아 다시 찾는 자기 참조 조회가 "
         "필요합니다. 카탈로그에는 Nancy의 직원 ID가 명시되어 있지 않아 ID를 추측해 필터링하지 "
         "않았습니다."
     )
     assert steps_taken(SELF_JOIN) == {"filter", "join"}
     kept = "상급자 ID는 직원 ID를 가리키는데, 이름에서 ID를 찾아 다시 찾는 자기 참조 조회가 "
-    assert held_to_sql(said, SELF_JOIN) == kept + "필요합니다."
+    guessed = said(
+        "not_filtered",
+        "Nancy의 직원 ID가 명시되어 있지 않아 ID를 추측해 필터링하지 않았습니다",
+        "Nancy",
+    )
+    assert held_to_sql(text, [guessed], SELF_JOIN) == kept + "필요합니다."
+    # Said by no claim, the same words stay: the prose is never read for a denial.
+    assert held_to_sql(text, [], SELF_JOIN) == text
     minutes = (
         "트랙 평균 재생 시간은 밀리초 단위로만 계산할 수 있고, 분으로 바꾸는 단위 환산 필드가 "
         "없습니다. 트랙 테이블의 재생 시간 평균입니다."
     )
-    assert held_to_sql(minutes, MINUTES) == "트랙 테이블의 재생 시간 평균입니다."
-    for english in ("No unit conversion was applied.", "It was not filtered by Nancy."):
-        assert held_to_sql(english, SELF_JOIN + " AND x / 60000 > 1") == "", english
+    unconverted = said("not_converted", "분으로 바꾸는 단위 환산 필드가 없습니다", "60000")
+    assert held_to_sql(minutes, [unconverted], MINUTES) == "트랙 테이블의 재생 시간 평균입니다."
+    for english, claim in (
+        ("No unit conversion was applied.", "not_converted"),
+        ("It was not filtered by Nancy.", "not_filtered"),
+    ):
+        value = "Nancy" if claim == "not_filtered" else ""
+        denied = [said(claim, english.rstrip("."), value)]
+        assert held_to_sql(english, denied, SELF_JOIN + " AND x / 60000 > 1") == "", english
+    # A claim quoting words the text does not hold says nothing of it.
+    assert held_to_sql(minutes, [said("not_converted", "단위를 바꾸지 않았습니다")], MINUTES) == (
+        minutes
+    )
 
 
 def test_a_sentence_the_sql_does_not_contradict_stays():
     plain = "SELECT SUM(total) FROM shop.invoice"
-    for said, sql in (
-        ("기간 조건이 없어 전체 기간을 셌습니다.", SELF_JOIN),  # the period, not a filter
-        ("필터링하지 않고 전체 청구서를 더했습니다.", plain),  # true: no filter ran
-        ("단위 환산 없이 원 단위로 더했습니다.", plain),
-        ("직원 테이블의 Nancy 아래 직원입니다.", SELF_JOIN),  # no denial
+    for text, claims, sql in (
+        # A filter it names no value of: not the SQL's filter by 'Nancy'.
+        ("기간 조건이 없어 전체 기간을 셌습니다.", ["not_filtered"], SELF_JOIN),
+        ("필터링하지 않고 전체 청구서를 더했습니다.", ["not_filtered"], plain),  # no filter ran
+        ("단위 환산 없이 원 단위로 더했습니다.", ["not_converted"], plain),
+        ("직원 테이블의 Nancy 아래 직원입니다.", [], SELF_JOIN),  # no denial
     ):
-        assert held_to_sql(said, sql) == said, said
+        denied = [said(kind, text.rstrip(".")) for kind in claims]
+        assert held_to_sql(text, denied, sql) == text, text
 
 
 def test_the_queryspec_s_reason_shown_is_held_to_its_sql():
     spec = by_country(
         filters=[Condition(table="dw.sales", column="country_cd", op="=", value="KR")],
         reason="국가별 매출입니다. KR로 필터링하지는 않았습니다.",
+        said=[said("not_filtered", "KR로 필터링하지는 않았습니다", "KR")],
     )
     model = FakeModel(spec.model_dump(mode="json"))
     day = date(2026, 7, 29)
@@ -70,8 +97,11 @@ def test_the_queryspec_s_reason_shown_is_held_to_its_sql():
 
 
 def test_a_later_path_s_reason_is_its_own_words_held_to_its_sql():
-    said = "밀리초로만 계산할 수 있고 분으로 바꾸는 단위 환산이 없습니다."
-    refused = by_country(answerable=False, unsupported="단위 환산", reason=said)
+    words = "밀리초로만 계산할 수 있고 분으로 바꾸는 단위 환산이 없습니다."
+    refused = by_country(
+        answerable=False, unsupported="단위 환산", reason=words,
+        said=[said("not_converted", words.rstrip("."), "60000")],
+    )  # fmt: skip
 
     def ontop(question, seen, periods):
         return PathAnswer(
@@ -91,7 +121,7 @@ def test_a_later_path_s_reason_is_its_own_words_held_to_its_sql():
     from core.query.notes import KO
 
     [attempt] = found.fallthrough
-    assert attempt.reason == said and attempt.shown is not None
+    assert attempt.reason == words and attempt.shown is not None
     assert attempt.shown.code == OTHER_PATH
     assert found.spec is not None and found.spec.reason == KO[OTHER_PATH]
     # Said in the reader's language, as the reason it ends is written.
@@ -117,6 +147,8 @@ PLAYLIST = table(
     [column("playlist_id", "string", "identifier"), column("name", "string", "attribute")],
     role="dimension",
     grain_columns=["playlist_id"],
+    # The name the analysis measured for the key: what a name filtered by is (audit row B6).
+    names={"playlist_id": "name"},
 )
 ENTRY = table(
     "music.playlist_track",
@@ -158,21 +190,54 @@ def test_a_name_several_rows_share_is_said():
 
 def test_a_denial_of_another_step_than_the_sql_s_is_true_and_stays():
     """A sentence "환율 정보가 없어 원화로 환산하지 않았습니다" beside a SQL turning
-    cents into dollars by / 100 is kept: it answers a part of the question, truly."""
+    cents into dollars by / 100 is kept: it answers a part of the question, truly (a
+    conversion by a rate is no fixed factor's: its writer claims no not_converted)."""
     cents = "SELECT SUM(cents) / CAST(100 AS DOUBLE) AS usd FROM shop.invoice"
-    said = "센트 단위를 달러로 환산했습니다. 환율 정보가 없어 원화로 환산하지 않았습니다."
-    assert held_to_sql(said, cents) == said
-    # The very conversion denied: dropped, by its units or its factor.
-    assert held_to_sql("달러로 환산하지 않았습니다.", cents) == ""
-    assert held_to_sql("100으로 나누지 않았습니다.", cents) == ""
+    text = "센트 단위를 달러로 환산했습니다. 환율 정보가 없어 원화로 환산하지 않았습니다."
+    assert held_to_sql(text, [], cents) == text
+    # The very conversion denied: dropped, by its factor.
+    for denial in ("달러로 환산하지 않았습니다.", "100으로 나누지 않았습니다."):
+        assert held_to_sql(denial, [said("not_converted", denial, "100")], cents) == ""
+    # Another factor than the SQL's: another conversion, kept.
+    seconds = "초를 분으로 바꾸지 않았습니다."
+    assert held_to_sql(seconds, [said("not_converted", seconds, "60")], cents) == seconds
     # A filter by another value than the SQL's, a join to itself the SQL does not make.
     by_status = "SELECT COUNT(*) FROM shop.invoice WHERE status = 'paid'"
-    assert (
-        held_to_sql("국가로 필터링하지 않았습니다.", by_status) == "국가로 필터링하지 않았습니다."
-    )
+    country = "국가로 필터링하지 않았습니다."
+    assert held_to_sql(country, [said("not_filtered", country, "KR")], by_status) == country
     joined = "SELECT * FROM shop.invoice i JOIN shop.customer c ON i.cid = c.id"
     kept = "자기 참조 조회는 하지 않았습니다."
-    assert held_to_sql(kept, joined) == kept and held_to_sql(kept, SELF_JOIN) == ""
+    itself = [said("not_self_joined", kept)]
+    assert held_to_sql(kept, itself, joined) == kept and held_to_sql(kept, itself, SELF_JOIN) == ""
+    # A denial of any join, beside one.
+    unjoined = "고객 테이블과 조인하지 않았습니다."
+    assert held_to_sql(unjoined, [said("not_joined", unjoined)], joined) == ""
+
+
+def test_a_column_is_a_name_as_measured_not_as_called():
+    """A column called `name` the analysis measured no name of the key (no names entry)
+    is read for no shared name; one measured so is, whatever it is called."""
+    asked: list[str] = []
+
+    def run(table_id, sql):
+        asked.append(sql)
+        return QueryResult(columns=["key"], rows=[["1"], ["8"]], scanned_bytes=0)
+
+    unnamed = MUSIC.model_copy(
+        update={"tables": [PLAYLIST.model_copy(update={"names": {}}), ENTRY]}
+    )
+    assert shared_name_notes(unnamed, _named("Music"), run) == [] and asked == []
+    titled = PLAYLIST.model_copy(
+        update={
+            "columns": [*PLAYLIST.columns[:1], column("x1", "string", "attribute")],
+            "names": {"playlist_id": "x1"},
+        }
+    )
+    spec = _named("Music").model_copy(
+        update={"filters": [Condition(table="music.playlist", column="x1", op="=", value="Music")]}
+    )
+    known = MUSIC.model_copy(update={"tables": [titled, ENTRY]})
+    assert [n.code for n in shared_name_notes(known, spec, run)] == ["filter.shared_name"]
 
 
 def test_a_shared_name_is_read_with_the_rows_the_answer_kept():
@@ -200,16 +265,17 @@ def test_a_shared_name_is_read_with_the_rows_the_answer_kept():
 
 def test_a_conversion_between_other_units_than_the_sql_s_is_kept():
     """A sentence "환율 정보가 없어 달러를 원화로 환산하지 않았습니다" beside a SQL
-    turning cents into dollars by / 100 is kept: its "달러" is not the SQL's unit
-    converted."""
+    turning cents into dollars by / 100 is kept, in any language: its writer claims no
+    fixed factor's conversion."""
     cents = "SELECT SUM(cents) / CAST(100 AS DOUBLE) AS usd FROM shop.invoice"
     for kept in (
         "환율 정보가 없어 달러를 원화로 환산하지 않았습니다.",
         "Dollars were not converted to KRW.",
         "ドルを円に換算していません。",
     ):
-        assert held_to_sql(kept, cents) == kept, kept
-    assert held_to_sql("센트를 달러로 환산하지 않았습니다.", cents) == ""
+        assert held_to_sql(kept, [], cents) == kept, kept
+    cut = "センチをドルに換算していません。"
+    assert held_to_sql(cut, [said("not_converted", cut, "100")], cents) == ""
 
 
 SCORED = table(
@@ -218,6 +284,7 @@ SCORED = table(
      column("score", "bigint", "measure")],
     role="dimension",
     grain_columns=["playlist_id"],
+    names={"playlist_id": "name"},
 )  # fmt: skip
 
 

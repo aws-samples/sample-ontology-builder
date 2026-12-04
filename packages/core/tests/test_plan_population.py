@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from core.query.notes import note
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.nodes import SemiJoin, walk
 from core.query.spec import (
@@ -242,11 +243,16 @@ def test_a_population_of_a_period_s_events_counts_what_they_came_to_there():
         ),
         having=RowsHaving(aggregation="count", op=">=", value=2),
     )
-    rows, _ = answer(
+    rows, c = answer(
         QuerySpec(answerable=True, measures=[payers], rows_in=[counted]),
         "2026.04.01 ~ 2026.04.04 기간 동안 두 번 이상 얻은 회원 중 결제한 회원 수",
     )
     assert rows == [(1,)]
+    # Their number, of no column: said and explained as the rows' count.
+    [having] = [n for n in c.notes if n.code == "rows_in.having"]
+    assert having.params["figure"] == note("having.count")
+    assert "모은 행 수이(가) >= 2인 대상만" in having.text
+    assert "count(*) >= 2 per subject" in c.explain
 
 
 def _refused(spec: QuerySpec, question: str | None = QUESTION) -> str:

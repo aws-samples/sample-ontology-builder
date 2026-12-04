@@ -113,3 +113,27 @@ def test_both_writers_can_say_the_words_they_lack_and_default_to_none():
         assert model(answerable=False).undefined == []
     # Nothing said, nothing kept on the path's answer.
     assert "undefined" not in PathAnswer(status="not_answerable").model_dump()
+
+
+def test_refused_after_a_shape_it_says_why_the_last_path_that_read_the_data_refused():
+    found = _through(
+        PathAnswer(status="failed", message="Ontop 502: mapping preparation was not confirmed"),
+        PathAnswer(status="not_answerable", message="The plants table holds no installation date."),
+    )
+    assert found.status == "not_answerable"
+    assert found.message == "The plants table holds no installation date."
+
+
+def test_a_refusal_the_product_coded_is_never_said_in_place_of_the_writers_words():
+    # Ontop proving the graph empty (paths._proved_empty) is the path's own mechanics: the
+    # reader is told the SQL writer's reason, or the spec's own, never "[ontop.proved_empty]".
+    proved = PathAnswer(
+        status="not_answerable",
+        message="[ontop.proved_empty] Ontop이 매핑만으로 빈 결과를 증명했습니다",
+        failure_code="ontop.proved_empty",
+    )
+    reason = "The plants table holds no installation date."
+    said = PathAnswer(status="not_answerable", message=reason)
+    assert _through(said, proved).message == reason
+    alone = _through(proved, PathAnswer(status="failed", message="Model SQL failed"))
+    assert "ontop.proved_empty" not in alone.message

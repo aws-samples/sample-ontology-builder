@@ -53,6 +53,7 @@ from core.knowledge.sql import (
 from core.prompts import text, without
 from core.query.asked_outputs import (
     OUTPUTS_FIELD,
+    UNSHOWN_SAID,
     AskedOutput,
     labelled,
     sent_back,
@@ -87,8 +88,10 @@ from core.query.result_window import (
     ordered_window,
     unproved_cut,
 )
+from core.query.said import SAID_FIELD, Said
 from core.query.scan_estimate import estimate
 from core.query.shown_values import shown
+from core.query.told_parts import TOLD_UNHELD, ToldPart, in_hand, repair, unheld
 from core.query.tooluse import decoded
 from core.query.trim import TRIM_ORDER, Fitted, fit
 from core.sources.catalog import labels_shown
@@ -101,19 +104,21 @@ log = logging.getLogger(__name__)
 def system_all() -> str:
     """Every rule the writer may be sent; its lifecycle rule (query/direct/lifecycle: the
     sticky reading and how this path writes entries) and its code sets' are left out of
-    knowledge that shows neither, and its JSON fields' (query/direct/json-fields) out of
-    knowledge whose columns hold none."""
+    knowledge that shows neither, its JSON fields' (query/direct/json-fields) out of
+    knowledge whose columns hold none, and its definitions' in hand (query/direct/told) out
+    of a question answered with none."""
     return text("query/direct/system-all")
 
 
 def system() -> str:
-    """The prompt of knowledge that shows no `dynamics`, code sets or JSON fields (as
-    before them)."""
+    """The prompt of knowledge that shows no `dynamics`, code sets or JSON fields, for a
+    question with no definition in hand (as before them)."""
     return without(
         "query/direct/system-all",
         "query/direct/lifecycle",
         "query/direct/code-sets",
         "query/direct/json-fields",
+        "query/direct/told",
     )
 
 
@@ -124,13 +129,15 @@ def _shows_json_fields(snapshot: KnowledgeSnapshot) -> bool:
 def system_for(snapshot: KnowledgeSnapshot) -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
     column shows `dynamics`, the code sets' only where its catalog lists some, the JSON
-    fields' only where a column holds some. A rule about what no column shows is one more
-    thing to read wrongly."""
+    fields' only where a column holds some, the told definitions' only where the question
+    is answered with some (told_parts.in_hand). A rule about what no column shows is one
+    more thing to read wrongly."""
     return without(
         "query/direct/system-all",
         *([] if shows_dynamics(snapshot) else ["query/direct/lifecycle"]),
         *([] if _code_sets(snapshot) else ["query/direct/code-sets"]),
         *([] if _shows_json_fields(snapshot) else ["query/direct/json-fields"]),
+        *([] if in_hand(snapshot) else ["query/direct/told"]),
     )
 
 
@@ -138,8 +145,18 @@ class WrittenSql(BaseModel):
     answerable: bool = Field(description="카탈로그로 답할 수 있으면 true")
     outputs: list[AskedOutput] = Field(default=[], description=OUTPUTS_FIELD)
     sql: str = Field(default="", description="Trino SELECT 한 문장")
-    reason: str = Field(default="", description="가정한 것이나 답할 수 없는 이유 (한국어)")
+    reason: str = Field(default="", description="가정한 것이나 답할 수 없는 이유 (질문의 언어로)")
+    # What its words claim of the SQL, the data or the rows, quoted (said.py): the
+    # code holds each to what was measured, never reading the words for it.
+    said: list[Said] = Field(default=[], description=SAID_FIELD)
     undefined: list[Undefined] = Field(default=[], description=UNDEFINED_FIELD)
+    # The parts of each definition in hand (told) as it applied them, quoted: the code holds
+    # each, and every number a definition writes, to the SQL (told_parts.unheld).
+    told_parts: list[ToldPart] = Field(
+        default=[],
+        description="told가 있을 때, 각 정의의 조건·기준값·구간·식의 항·값 대응·보이라고 한 "
+        "수치를 하나씩: SQL에 어떻게 적용했는지(또는 적용하지 못한 이유)",
+    )
     time_axis: str | None = Field(
         default=None,
         description=(
@@ -420,13 +437,12 @@ def write_sql(
     failed: tuple[str, str] | None = None,
     fitted: Fitted | None = None,
     periods: tuple[StatedPeriod, ...] = (),
-    told: tuple[str, str] | None = None,
 ) -> tuple[WrittenSql, dict[str, int]]:
-    """`failed`: SQL written before for this question, and why it did not run.
-    `fitted`: the catalog, fitted already (fitted_catalog). `periods`: the question's
-    relative periods with the days code found (path.StatedPeriod). `told`: SQL written
-    before that ran, and what its result did not show of what was asked (asked_outputs),
-    before `failed`."""
+    """`failed`: SQL written before for this question, and why it did not run, or what
+    it left out of a definition in hand (told_parts) or of what the question asked to be
+    shown (asked_outputs), said as it is. `fitted`: the catalog, fitted already
+    (fitted_catalog). `periods`: the question's relative periods with the days code found
+    (path.StatedPeriod)."""
     system = [
         {"text": system_for(snapshot)},
         BLOCK,
@@ -447,6 +463,8 @@ def write_sql(
     }
     if periods:
         payload["periods"] = [p.payload() for p in periods]
+    if told := in_hand(snapshot):
+        payload["told"] = [d.payload() for d in told]
     if examples:
         payload["examples"] = examples
     messages = []
@@ -456,11 +474,6 @@ def write_sql(
     messages.append(
         {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
     )
-    if told:
-        before, missed = told
-        turn = before.strip() or "(빈 SQL)"
-        messages.append({"role": "assistant", "content": [{"text": turn}]})
-        messages.append({"role": "user", "content": [{"text": f"{missed}\n고쳐서 다시 답하세요."}]})
     if failed:
         sql, error = failed
         # Its turn as it answered; never an empty block (Bedrock refuses one).
@@ -469,7 +482,13 @@ def write_sql(
             {
                 "role": "user",
                 "content": [
-                    {"text": f"이 SQL은 실행하지 못했습니다: {error}\n고쳐서 다시 답하세요."}
+                    {
+                        # Left out of a definition in hand, or of what the question
+                        # asked to be shown: said as such.
+                        "text": error.removeprefix(TOLD_UNHELD)
+                        if error.startswith((TOLD_UNHELD, UNSHOWN_SAID))
+                        else f"이 SQL은 실행하지 못했습니다: {error}\n고쳐서 다시 답하세요."
+                    }
                 ],
             }
         )
@@ -528,6 +547,15 @@ def unkept_rules(snapshot: KnowledgeSnapshot, sql: str, tables: set[str]) -> lis
     return said
 
 
+def _output_names(sql: str) -> list[str] | None:
+    """The names of the outputs the SQL's outermost SELECT gives (its result's columns);
+    None when it does not parse (its run says why)."""
+    try:
+        return list(sqlglot.parse_one(sql, dialect="trino").named_selects)
+    except sqlglot.errors.SqlglotError:
+        return None
+
+
 class Unfiltered(Exception):
     """SQL that leaves a person's default filter out (default_filter.unapplied_defaults):
     what it must add, for the model writing it again."""
@@ -535,11 +563,12 @@ class Unfiltered(Exception):
 
 @dataclass
 class _Shown:
-    """Of an answer whose result does not show what was asked: the SQL as its writer
-    wrote it (never the row rules the host adds) and what to tell it."""
+    """Of an answer whose result does not show what was asked (in its form, once run),
+    never sent back yet: the SQL as its writer wrote it (never the row rules the host
+    adds) and what to tell it."""
 
     sql: str = ""
-    told: str = ""
+    back: str = ""
 
 
 def answer_directly(
@@ -554,13 +583,15 @@ def answer_directly(
     examples: list[dict[str, str]] | None = None,
     periods: tuple[StatedPeriod, ...] = (),
 ) -> PathAnswer:
-    """SQL the model writes, run once and, when it fails, written again once. One whose
-    result does not show what the question asked (the writer's own record of it,
-    asked_outputs) is written again once, told which; the answer that shows more of it
-    is kept, the rest said (PathAnswer.unshown)."""
+    """SQL the model writes, run once and, when it fails, written again once. SQL that
+    leaves out a part of a definition in hand (told_parts) or an output the question asks
+    for (the writer's own record of them, asked_outputs) is sent back once, both said in
+    one turn, before it runs; a result that shows an asked output in another form than
+    asked, never sent back yet, is written again once, told which. The answer that shows
+    more of it is kept, the rest said (PathAnswer.unshown)."""
     asked = _Shown()
 
-    def once(told: tuple[str, str] | None) -> PathAnswer:
+    def once(back: tuple[str, str] | None) -> PathAnswer:
         return _answer_once(
             question,
             snapshot,
@@ -571,14 +602,14 @@ def answer_directly(
             history=history,
             examples=examples,
             periods=periods,
-            told=told,
+            back=back,
             asked=asked,
         )
 
     first = once(None)
     if first.status != "answered" or not first.unshown or not asked.sql:
         return first
-    again = once((asked.sql, asked.told))
+    again = once((asked.sql, asked.back))
     spent = {
         k: first.tokens.get(k, 0) + again.tokens.get(k, 0) for k in {*first.tokens, *again.tokens}
     }
@@ -599,11 +630,13 @@ def _answer_once(
     history: list[dict[str, str]] | None,
     examples: list[dict[str, str]] | None,
     periods: tuple[StatedPeriod, ...],
-    told: tuple[str, str] | None,
+    back: tuple[str, str] | None,
     asked: _Shown,
 ) -> PathAnswer:
-    """answer_directly's SQL, written (after `told`, when given) and run, written again
-    once when it fails; `asked` hears what its result did not show of what was asked."""
+    """answer_directly's SQL, written and run, written again once when it fails, sent
+    back once before it runs when it leaves out a told part or an asked output; `back`:
+    SQL that ran and what its result did not show as asked, said first (then nothing is
+    sent back again). `asked` hears what a result did not show as asked, unsent."""
     from core.query.data_availability import DataUnavailable, ensure_sql_available
     from core.query.record_source import (
         UNVERIFIED,
@@ -627,7 +660,16 @@ def _answer_once(
     order_body: str | None = None
     axis_sql_hash: str | None = None
     scanned_bytes = 0
-    for _ in range(2):
+    told = in_hand(snapshot)
+    # Sent back once for what it left out of a definition in hand (told_parts) or of what
+    # the question asks to be shown (asked_outputs), both in one turn: one more writing,
+    # the retry for a SQL that does not run kept. Said back already (`back`): not again.
+    failed = back
+    may_send = back is None
+    told_sent = False
+    for attempt in range(3):
+        if attempt == 2 and not told_sent:
+            break
         try:
             written, used = write_sql(
                 question,
@@ -640,7 +682,6 @@ def _answer_once(
                 failed=failed,
                 fitted=fitted,
                 periods=periods,
-                told=told,
             )
         except PopulationUnverified as error:
             return PathAnswer(
@@ -660,6 +701,7 @@ def _answer_once(
                 status="not_answerable",
                 message=plain(written.reason),
                 undefined=written.undefined,
+                said=written.said,
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
             )
@@ -676,8 +718,30 @@ def _answer_once(
             # not written again over nothing, which the model refuses as an empty block.
             said = plain(written.reason) or EMPTY_SQL
             return PathAnswer(
-                status="not_answerable", message=said, tokens=tokens, scanned_bytes=scanned_bytes
+                status="not_answerable",
+                message=said,
+                said=written.said,
+                tokens=tokens,
+                scanned_bytes=scanned_bytes,
             )
+        if may_send and not told_sent:
+            missing = (
+                [u for u in unheld(told, written.told_parts, sql) if u.kind != "declined"]
+                if told
+                else []
+            )
+            names = _output_names(sql)
+            absent = unshown(written.outputs, names) if names is not None else []
+            if missing or absent:
+                if missing:
+                    log.info("direct.told_unheld %d", len(missing))
+                said_back = [
+                    *([repair(missing)] if missing else []),
+                    *([sent_back(absent)] if absent else []),
+                ]
+                told_sent = True
+                failed, failed_axis = (sql, "\n\n".join(said_back)), written.time_axis
+                continue
         failure_code = ""
         window: ResultWindow | None = None
         # Retry only the writer's SQL. Host-enforced row policies must neither be
@@ -748,7 +812,8 @@ def _answer_once(
                 snapshot, value_sql, queried, labelled(written.outputs, queried.columns)
             )
             missed = unshown(written.outputs, found.columns, found.types, found.rows)
-            asked.sql, asked.told = (repair_sql, sent_back(missed)) if missed else ("", "")
+            unsent = missed and may_send and not told_sent
+            asked.sql, asked.back = (repair_sql, sent_back(missed)) if unsent else ("", "")
         except DataUnavailable as error:
             return PathAnswer(
                 status="not_answerable",
@@ -809,8 +874,10 @@ def _answer_once(
                 ],
                 outputs=written.outputs,
                 unshown=unshown_said(missed),
+                said=written.said,
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
+                told=written.told_parts,
                 result_window=window,
                 # It says nothing of rules as a fact (unkept_rules reads names in the SQL).
                 read=answer_read(snapshot, sql, None, source_id=snapshot.table(base).source_id),

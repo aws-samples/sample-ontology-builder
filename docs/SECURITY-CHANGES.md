@@ -194,3 +194,21 @@
   - provisioner는 Owner가 시작한 API 호출로만 불린다.
   - 연결 확인(ListDatabases) 때 Athena가 호출자 권한으로 커넥터를 부르므로, provisioner는 설치 접두어 커넥터의 `lambda:InvokeFunction`을 가진다(코드를 바꾸는 권한은 없다).
 - **시험**: §2 시험(`docs/local/jdbc-provision/SPIKE.md`). rollback-check 44/44(배포된 c9ee88e78이 이 트리가 쓴 managed 소스와 연결 기록을 읽음). CDK 테스트가 두 역할의 권한을 `docs/narrow-roles.json`과 같게 묶는다.
+
+### 2026-12-04 — 보안 점검 반영: 접근 로그, 알람 토픽 암호화, Container Insights
+
+- **보안 diff (Knoria-Data)**: 새 버킷 `AccessLogs`(SSE-S3, 공개 접근 전부 차단, SSL 강제, ObjectOwnership `BucketOwnerPreferred`, 90일 뒤 만료, RETAIN).
+  - 버킷 정책 한 문장이 추가된다(리소스 정책 변경): `logging.s3.amazonaws.com`에 `s3:PutObject`를 `AccessLogs/*`에만, `aws:SourceAccount` = 이 계정일 때만 허용한다. 다른 계정의 버킷은 이 버킷으로 로그를 보내지 못한다.
+  - Artifacts·Datalake·Copies·Documents가 각자 접두어(`artifacts/`, `datalake/`, `copies/`, `documents/`)로 서버 접근 로그를 남긴다. 버킷의 ACL에는 로그 전달 권한(LogDeliveryWrite)을 주지 않는다. 전달은 위 버킷 정책으로만 한다.
+  - AccessLogs 자신은 로그를 남기지 않는다. 남기면 자기에게 로그를 쓴다. 그래서 Checkov `CKV_AWS_18`을 그 이유와 함께 건너뛴다(템플릿 Metadata).
+- **보안 diff (Knoria-App)**:
+  - Site 버킷이 `site/`로 접근 로그를 남긴다.
+  - CloudFront 배포가 표준 로그를 `AccessLogs`의 `cloudfront/`에 남긴다. 이 방식은 버킷 ACL에 `awslogsdelivery` 권한을 쓰므로 CloudFront가 배포 때 그 권한을 더한다. ACL을 쓸 수 있게 하려고 `BucketOwnerPreferred`로 두었다.
+  - 새 KMS 키 `MonitoringAlarmsKey`(자동 교체 켬, 스택과 함께 삭제되며 30일 대기)를 만들고 알람 토픽(`MonitoringAlarms`)을 그 키로 암호화한다(Checkov `CKV_AWS_26`).
+  - 키 정책에 한 문장이 추가된다: `cloudwatch.amazonaws.com`에 `kms:Decrypt`와 `kms:GenerateDataKey*`를 허용하되 `aws:SourceAccount` = 이 계정일 때만이다. AWS 관리형 키(`alias/aws/sns`)를 쓰지 않는 것은 CloudWatch 알람이 그 키로 암호화된 토픽에 발행하지 못하기 때문이다. 토픽에 발행하는 것은 알람뿐이다.
+- **보안 diff (Knoria-Ontop)**: 클러스터에 Container Insights를 켠다(`containerInsights: enabled`). 엔진의 CPU, 메모리, 재시작이 CloudWatch에 남는다. IAM 변경은 없다.
+- **IAM**: 역할의 권한은 바뀌지 않는다. 바뀌는 것은 위의 버킷 정책 한 문장과 키 정책 한 문장뿐이다. 고객 쪽 변경은 없다.
+- **확인**: 배포 뒤 다음을 본다.
+  - 접두어마다 접근 로그 객체가 생기는지 본다(S3 서버 접근 로그는 몇 시간 늦게 올 수 있다).
+  - 알람 하나를 `aws cloudwatch set-alarm-state`로 ALARM으로 바꾼 뒤, 토픽의 `NumberOfMessagesPublished`가 늘고 `NumberOfNotificationsFailed`가 0인지 본다.
+- **되돌리기**: 이 커밋 이전 App·Data·Ontop으로 배포(`rollback-to`). AccessLogs 버킷은 RETAIN이라 남는다.

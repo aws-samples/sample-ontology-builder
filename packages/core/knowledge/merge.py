@@ -757,7 +757,9 @@ def _carried_no_value(column: ColumnKnowledge, old: ColumnKnowledge) -> dict:
         proposed is None
         and same_basis
         and old.no_value_marker not in (None, *declined)
-        and not defined_code(column.source_description, old.no_value_marker)
+        and not defined_code(
+            column.source_description, old.no_value_marker, column.source_value_meanings
+        )
     ):
         update |= {"no_value_marker": old.no_value_marker}
     return update
@@ -837,8 +839,15 @@ def measured(newer: MetricKnowledge) -> dict[str, object]:
     it is kept as: under its own id or folded into the published one under another name
     (_fold), the newer measurement wins where it has one. The other fields of a published
     metric are its words or a person's (its names, its caveats), or checked again after
-    the merge (its status: verify.verify_changed)."""
-    return {"time_semantics": newer.time_semantics} if newer.time_semantics is not None else {}
+    the merge (its status: verify.verify_changed). Its whole count read off its definition
+    (denominator_scope) is the newer reading's where it has one, so a metric published
+    before the reading was asked takes it."""
+    found: dict[str, object] = {}
+    if newer.time_semantics is not None:
+        found["time_semantics"] = newer.time_semantics
+    if newer.denominator_scope is not None:
+        found["denominator_scope"] = newer.denominator_scope
+    return found
 
 
 def _definition(metric: MetricKnowledge | MetricComputation) -> tuple:

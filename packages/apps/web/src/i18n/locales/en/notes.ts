@@ -346,6 +346,14 @@ export default {
     default_filter_lifted:
       "The question was read as asking for another {{column}}, all of them, or a breakdown by it, so the default filter '{{term}}' ({{values}}) was not applied.",
   },
+  told: {
+    number_unheld:
+      "The definition of '{{term}}' states {{number}}, which the SQL does not hold: {{words}}",
+    column_unread: "The definition of '{{term}}' names {{column}}, which the SQL does not read.",
+    part_unheld:
+      "'{{words}}' of the definition of '{{term}}' was said to be applied, but the SQL holds no {{missing}}.",
+    declined: "'{{words}}' of the definition of '{{term}}' was not applied: {{why}}",
+  },
   figure: {
     document_definition_used:
       "'{{word}}' was counted by the definition in the document '{{document}}' (source-based, not approved): {{definition}}",
@@ -381,6 +389,7 @@ export default {
     named_month: 'month {{month}}',
     named_day: '{{month}}/{{day}}',
     named_range: '{{month}}/{{day}}–{{to_month}}/{{to_day}}',
+    month_last_week: 'the last week of month {{month}}',
     from_day: '{{asked}} from {{day}}',
   },
   scan: {

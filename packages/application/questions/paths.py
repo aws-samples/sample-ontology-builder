@@ -19,7 +19,8 @@ from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.ontop_rows import ExpandError, expand
 from core.knowledge.sql import row_rules, without_hidden_rules
-from core.query.asked_outputs import labelled, said, unshown, unwritten_forms
+from core.query.asked_outputs import labelled, unshown, unwritten_forms
+from core.query.asked_outputs import said as unshown_said
 from core.query.column_schema import unknown_schema
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.evaluate import NotReadOnly, read_only_tables
@@ -94,6 +95,7 @@ def _proved_empty(sparql: str, tokens: dict[str, int]) -> PathAnswer:
             f"[{PROVED_EMPTY}] Ontop이 매핑만으로 빈 결과를 증명했습니다: "
             "질의가 그래프에 없는 것을 묻습니다."
         ),
+        failure_code=PROVED_EMPTY,
         tokens=tokens,
     )
 
@@ -170,6 +172,7 @@ def sparql_path(
                 status="not_answerable",
                 message=plain(written.reason),
                 undefined=written.undefined,
+                said=written.said,
                 tokens=tokens,
             )
         if forms := unwritten_forms(written.outputs):
@@ -291,6 +294,7 @@ def sparql_path(
                     f"[{PROJECTION_DROPPED}] Ontop의 SQL이 SPARQL이 고른 값보다 적은 "
                     "컬럼을 돌려줍니다: 묶는 기준이 번역에서 빠졌습니다."
                 ),
+                failure_code=PROJECTION_DROPPED,
                 tokens=tokens,
             )
         try:
@@ -534,7 +538,8 @@ def sparql_path(
                 *(texts([note("answer.catalog_trimmed")]) if fitted.dropped else []),
             ],
             outputs=written.outputs,
-            unshown=said(missed),
+            unshown=unshown_said(missed),
+            said=written.said,
             tokens=tokens,
             scanned_bytes=found.scanned_bytes,
         )

@@ -1,5 +1,5 @@
 from application.questions.agent_loop import system
-from application.questions.agent_words import leaks, names_read, untrusted
+from application.questions.agent_words import leaks, names_read, untrusted, versions_read
 
 READ = [
     {"role": "user", "content": [{"text": "AU 정의가 뭐야"}]},
@@ -26,6 +26,7 @@ READ = [
                                         {"id": "policy", "name": "운영_정책.txt", "media_type": "x"}
                                     ],
                                     "columns": [{"name": "day"}, {"name": "user_id"}],
+                                    "knowledge_version": 8,
                                 }
                             )
                         }
@@ -50,13 +51,30 @@ def test_the_words_say_which_internal_names_slipped_through_each_once():
         "AU는 `knoria_source_ab12.users.active_user_count`(shop.users에서 "
         "count_distinct(id))일 수 있습니다. 지식 버전 8, user_id를 셉니다."
     )
-    assert leaks(text, names_read(READ)) == [
+    # The version is the one the results carried (knowledge_version), not words about it.
+    assert leaks(text, names_read(READ), versions_read(READ)) == [
         "knoria_source_ab12.users.active_user_count",
         "shop.users",
         "user_id",
         "count_distinct",
-        "지식 버전 8",
+        "8",
     ]
+    assert leaks("지식 v8 기준입니다.", versions=versions_read(READ)) == ["v8"]
+
+
+def test_a_figure_the_results_hold_is_no_version_however_it_is_said():
+    counted = [
+        {
+            "role": "user",
+            "content": [
+                {"toolResult": {"content": [{"text": untrusted({"knowledge_version": 8,
+                                                                 "rows": [["8"]]})}]}}
+            ],
+        }
+    ]  # fmt: skip
+    assert versions_read(counted) == set()
+    assert leaks("8명입니다. 8,000원, 8.5%.", versions={"8"}) == ["8"]
+    assert leaks("8,000원, 18건, 8.5%.", versions={"8"}) == []
 
 
 def test_words_in_labels_and_document_names_are_not_flagged():
