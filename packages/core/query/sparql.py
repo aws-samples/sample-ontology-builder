@@ -403,15 +403,18 @@ def to_sparql(
     from core.query.alike_tables import selection_payload
     from core.query.asked_words import reader_payload
     from core.query.partitioned_scope import payload as partitioned_payload
+    from core.query.previous_answer import payload as previous_payload
     from core.query.untold_values import repair as untold_repair
     from core.query.untold_values import untold
 
     shown = fitted or fitted_vocabulary(snapshot)
-    # What the code put beside the question: values a condition may be said by too.
+    # What the code put beside the question: values a condition may be said by too (the
+    # answer shown before it among them: a follow-up keeps its conditions unsaid).
     beside = {
         **selection_payload(snapshot),
         **partitioned_payload(snapshot),
         **({"periods": [p.payload() for p in periods]} if periods else {}),
+        **previous_payload("sparql"),
     }
     told = [json.dumps(beside, ensure_ascii=False, default=str)]
     messages: list[dict[str, Any]] = [
@@ -427,6 +430,8 @@ def to_sparql(
                             **selection_payload(snapshot),
                             **partitioned_payload(snapshot),
                             **({"periods": [p.payload() for p in periods]} if periods else {}),
+                            # The answer shown before it: what an edit of it starts from.
+                            **previous_payload("sparql"),
                         },
                         ensure_ascii=False,
                     )

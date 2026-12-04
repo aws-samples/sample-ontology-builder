@@ -10,6 +10,7 @@ from core.knowledge.edit import EditError, TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.semantics import _norm
 from core.query.alike_tables import EACH
+from core.query.previous_answer import PreviousAnswer
 from core.query.relative_days import YEAR_PICKED, picked_year
 from core.query.spec import Clarification
 from core.query.terms import term_from_option
@@ -32,6 +33,43 @@ def history_of(turns: list[Question], question: Question) -> list[dict[str, str]
         for turn in [{"question": q.question, "summary": _summary(q)}]
         if turn["summary"].strip() and turn["question"].strip()
     ][-4:]
+
+
+def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | None:
+    """The answer `question` is read on (core.query.previous_answer): the last of its
+    asker's turns before it answered with SQL, a turn of their own (no agent's, no part
+    of a split: a sibling part is no answer the person built on). None: no such turn.
+    `turns` as the person may see them now (answer_scope.within_scope)."""
+    answered = [
+        q
+        for q in turns
+        if q.asked_at < question.asked_at
+        and q.id != question.id
+        and q.asked_by == question.asked_by
+        and q.status == "answered"
+        and not q.withheld
+        and not q.agent_turn_id
+        and not q.parent_id
+        and q.answer is not None
+        and q.answer.status == "answered"
+        and q.answer.sql.strip()
+    ]
+    if not answered:
+        return None
+    last = max(answered, key=lambda q: q.asked_at)
+    found = last.answer
+    assert found is not None
+    return PreviousAnswer(
+        question=last.question,
+        engine=found.engine,
+        sql=found.sql,
+        columns=tuple(found.columns),
+        spec=found.spec if found.engine == "queryspec" else None,
+        sparql=found.source if found.engine == "ontop" else "",
+        tables=(
+            frozenset(t.id for t in found.read.tables) if found.read is not None else frozenset()
+        ),
+    )
 
 
 def chosen_of(turns: list[Question], question: Question) -> list[str]:

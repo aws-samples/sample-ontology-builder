@@ -225,6 +225,10 @@ def review(
         "columns": columns,
         "first_rows": rows[:5],
     }
+    from core.query.previous_answer import payload as previous_payload
+
+    # A follow-up keeps what it does not change of the answer before it: asked, not added.
+    payload |= previous_payload("review")
     try:
         response = client.converse(
             modelId=model_id,

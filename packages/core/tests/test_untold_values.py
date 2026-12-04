@@ -8,6 +8,7 @@ from test_query_semantics import column, snapshot, table
 
 from core.knowledge.model import MetricKnowledge, TermKnowledge, ValueLabel
 from core.knowledge.rdf import column_property, table_class
+from core.query.previous_answer import PreviousAnswer, following
 from core.query.sparql import to_sparql
 from core.query.untold_values import untold
 
@@ -113,3 +114,9 @@ def test_it_goes_back_once_and_the_second_reading_is_taken_as_written():
     sent.clear()
     written, _ = to_sparql("List the flows", KNOWN, Model(kept, kept), "m", date(2026, 7, 30))
     assert written.answerable and written.sparql == kept and len(sent) == 2
+    # A follow-up keeps the answer before it's conditions without saying them again.
+    sent.clear()
+    before = PreviousAnswer(question="Those flows", engine="ontop", sql="", sparql=kept)
+    with following(before):
+        written, _ = to_sparql("by level", KNOWN, Model(kept), "m", date(2026, 7, 30))
+    assert written.sparql == kept and len(sent) == 1
