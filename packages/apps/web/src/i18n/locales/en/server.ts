@@ -1582,4 +1582,11 @@ export default {
     'This decision already applies to the current source, or was decided again.',
   '사라졌던 값이 다시 있거나 이 항목이 더 이상 그 값을 가리키지 않습니다.':
     'The values that were gone are back, or this item no longer points at them.',
+  '{{value0}}: JSON 파일로는 CSV 테이블을 다시 가져올 수 없습니다.':
+    '{{value0}}: a CSV table cannot be imported again from a JSON file.',
+  '이 소스에 없는 테이블입니다: {{value0}}': 'This source has no such table: {{value0}}',
+  '{{value0}}: 소수 컬럼의 자릿수를 재지 않았습니다.':
+    "{{value0}}: the decimal column's digits were not measured.",
+  'JSON 숫자는 decimal로 바꿀 수 없습니다. double을 쓰세요.':
+    'A JSON number cannot be made decimal. Use double.',
 } satisfies Record<keyof typeof ko, string>;
