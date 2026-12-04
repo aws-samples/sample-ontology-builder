@@ -21,6 +21,7 @@ from contextvars import ContextVar
 from typing import Any
 
 from application.questions.translation import Translation, preparation_failure, ready_for
+from core.query.asked_words import asked
 from core.query.path import PathAnswer
 
 log = logging.getLogger(__name__)
@@ -143,7 +144,7 @@ def skipping(
         if tripped():
             return PathAnswer(
                 status="failed",
-                message=f"[{SKIPPED}] 이 대화 차례에서 Ontop이 이미 실패해 건너뜁니다.",
+                message=f"[{SKIPPED}] {asked('ontop_skipped', options='')}",
                 failure_code=SKIPPED,
             )
         return path(*args, **kwargs)
