@@ -22,12 +22,16 @@ Rules:
   down by is grouped by the key of its table, or by the column a listed join carries to
   that key, never by another column of it alone, which can name several: a column of it
   the question asks to see is grouped beside the key, unless the question breaks down
-  by that column itself.
-- A figure a definition or the question gives of an entity (a trader's ratio, a source's
-  share) is that entity's: when its inputs are on the entity's many rows, aggregate each
-  input over the entity's rows, grouped by its key, then apply the formula to those
-  values. A figure across the entities (their average, their total) aggregates the
-  entities' values, each entity once, never the rows' own values.
+  by that column itself. A question about each row of a table whose key is unique keeps
+  those rows, one output row each: they are not grouped again.
+- A figure of an entity is read where its inputs are. Inputs that are columns of the
+  entity's own row (its table's unique key, one row each) make that row's value:
+  computed from that row alone, never counted again from another table's rows joined to
+  it. Only when the question or a definition puts its inputs on the entity's many rows
+  (a trader's ratio over that trader's transactions) is each input aggregated over those
+  rows, grouped by the entity's key, and the formula applied to those values. A figure
+  across the entities (their average, their total) aggregates the entities' values,
+  each entity once, never the rows' own values.
 - A period running past a table's newest day (its `partition` newest) is answered for the
   days the data holds, never refused for the days it lacks: the answer says which days
   its values are of.
