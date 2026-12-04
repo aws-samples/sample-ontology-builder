@@ -589,6 +589,11 @@ SAID_NOTES = frozenset(
         # Knowledge beside what was read.
         "figure.document_definition",
         "figure.document_definition_used",
+        # A definition in hand the SQL left part of out, in its own words (told_parts).
+        "told.number_unheld",
+        "told.column_unread",
+        "told.part_unheld",
+        "told.declined",
         "figure.other_definition",
         "figure.project_definition",
         "table.alike",

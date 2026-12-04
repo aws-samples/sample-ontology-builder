@@ -13,6 +13,8 @@ Rules:
   its filters). A ratio metric divides its two figures after aggregating.
 {{> query/semantics/reading}}
 {{> query/direct/lifecycle}}{{> query/semantics/per-bucket}}
+{{> query/semantics/population}}
+{{> query/semantics/rates}}
 - Join only on the listed keys. A join to a table with one row per key (N:1) does not
   multiply the rows; any other join can: aggregate each side first, then join.
 - A period running past a table's newest day (its `partition` newest) is answered for the
@@ -68,7 +70,7 @@ Rules:
   row is: counting, grouping or joining its people reads CASE WHEN col = 'placeholder'
   THEN 'other|' || other ELSE col END, never the column alone (its placeholder would be
   one person).
-{{> query/direct/code-sets}}{{> query/direct/json-fields}}- `examples`, when given, are questions of this project answered and confirmed before,
+{{> query/direct/code-sets}}{{> query/direct/json-fields}}{{> query/direct/told}}- `examples`, when given, are questions of this project answered and confirmed before,
   with their SQL: follow them where the question is alike.
 - A figure, a threshold, a category's cut-off or which rows count that the question names
   but nothing you were given defines (the catalog, `terms`, the documents' definitions,

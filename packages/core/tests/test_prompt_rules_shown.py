@@ -45,6 +45,11 @@ PLAIN = snapshot(
 # its columns, a computed figure asked its formula, a condition offered conditions), and a
 # computed word answered without its formula, never asked for it, asked for it once more
 # (computed_terms; 2026-12-04, BIRD-Interact lite refused after "which column?").
+# Sparql's and direct's population (each row of the table the answer reports on stays,
+# another table's figures joined to it from outside, 0 for none) and rates' grain (each
+# rate over the group, then the formula, never the formula per row averaged): both
+# passages shared (query/semantics/population, query/semantics/rates), sent whatever the
+# catalog shows. Repinned 2026-12-04 at their merge with intent's reads_as.
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
 # test_intent_join_catalog; it has no live-model prompt-ab comparison. All three paths' rule
 # that what a reason claims of the query, the data or the rows is said in `said`, quoted
@@ -63,8 +68,8 @@ PLAIN = snapshot(
 # 2026-12-04 at its merge with intent's reads_as (a computed word asked its formula).
 BEFORE = {
     intent: "b6c2ddcf28cc95f4241e6b87adb6431f450c89101f3672b49d0688d3d21ea4e5",
-    sparql: "2d10a9c68ff0647a0f1e03885dda0cc00efe1320ce18e141a3994ae293e7dac0",
-    direct: "3c902f645723637eb309beae0870ea1291cb630da034925c68be1419c12fc6d7",
+    sparql: "553f744ff2d73cb95adcf58f70b86851d20f8d31283a83b524f00c98359647f3",
+    direct: "eef0cce2386b1a2c5765a6c63e08c5929ce5cc5c586f8ad4b6153ba6845e379b",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
