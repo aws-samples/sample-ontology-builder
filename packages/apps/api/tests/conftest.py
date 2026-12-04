@@ -113,6 +113,16 @@ def profiler() -> FakeProfiler:
     return FakeProfiler()
 
 
+def _selected(ctas):
+    """A CSV CTAS's columns and the types it casts them to (csv_files.ctas_sql): a column
+    selected as it is is text."""
+    found = [
+        (m.start(), m[2], m[1])
+        for m in re.finditer(r'AS ([a-z]+(?:\(\d+,\d+\))?)\) AS "(\w+)"', ctas)
+    ] + [(m.start(), m[1], "string") for m in re.finditer(r'(?:SELECT |, )"(\w+)" AS "\1"', ctas)]
+    return [Column(name=name, type=kind) for _, name, kind in sorted(found)]
+
+
 class FakeWarehouse:
     """Our account's lake, in memory: uploads are bytes, CTAS creates catalog tables."""
 
@@ -158,10 +168,20 @@ class FakeWarehouse:
             return QueryResult(names, [["0" if n[0] == "e" else "3" for n in names]], 0)
         if sql.startswith("CREATE TABLE"):
             database, table = [p.strip('"') for p in sql.split()[2].split(".")]
+            location = re.search(r"external_location = '([^']+)'", sql)
             self.tables[(database, table)] = Table(
-                database=database, name=table, columns=[Column(name="c", type="string")]
+                database=database,
+                name=table,
+                location=location[1] if location else "",
+                columns=_selected(sql) or [Column(name="c", type="string")],
             )
         return QueryResult([], [], 0)
+
+    def replace_table(self, database, table, staging):
+        before = self.tables[(database, table)]
+        made = self.tables[(database, staging)]
+        self.tables[(database, table)] = made.model_copy(update={"name": table})
+        return before.location
 
     def drop_table(self, database, table):
         self.dropped.append(table)

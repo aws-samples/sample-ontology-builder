@@ -3,11 +3,12 @@
 import re
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, StringConstraints
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from application.knowledge.column_types import ColumnTypes
 from application.knowledge.knowledge_store import VersionConflict
 from application.projects.access import Role, require
 from application.projects.csv_import import (
@@ -16,8 +17,15 @@ from application.projects.csv_import import (
     glue_database_for,
     import_errors,
 )
+from application.projects.csv_reimport import ReimportTable, reimport_plan
 from application.projects.csv_warehouse import PREVIEW_BYTES, CsvWarehouse, Upload
-from application.projects.file_sources import TableChoice, csv_tables, start_import, upload_of
+from application.projects.file_sources import (
+    MAX_FILE_TABLES,
+    TableChoice,
+    csv_tables,
+    start_import,
+    upload_of,
+)
 from application.projects.source_store import (
     CaptureSummary,
     CsvConfig,
@@ -26,13 +34,14 @@ from application.projects.source_store import (
     Source,
     SourceRepository,
     catalog_key,
+    load_catalog,
     save_catalog,
 )
 from core.sources.csv_files import CsvFormatError, CsvPreview, CsvTableSpec, preview
 from core.sources.json_files import is_json, parses_as_json
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
-from knoria_api.source_deletion import removal
+from knoria_api.source_deletion import busy, removal
 from knoria_api.sources import Artifacts, Sources, source_or_404
 
 MAX_FILES = 20
@@ -311,6 +320,89 @@ def retry_tables(
     if isinstance(updated.config, FileConfig):
         updated.config = updated.config.model_copy(update={"import_id": uuid.uuid4().hex})
     return start_import(sources, starter, updated)
+
+
+class ReimportInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # A table's file uploaded again and previewed, by table name: read instead of the
+    # table's own upload once that one is past its days (csv_reimport.FILE_GONE).
+    uploads: dict[Name, str] = Field(default_factory=dict, max_length=MAX_FILE_TABLES)
+
+
+class ReimportOut(BaseModel):
+    source: Source
+    # Whether an import started; none does when no table would change.
+    started: bool
+    # The knowledge version that made its column types the warehouse's, when nothing was
+    # imported but they differed (a re-import whose knowledge was not changed after it).
+    knowledge_version: int | None = None
+    tables: list[ReimportTable]
+
+
+@router.post(
+    "/sources/{source_id}/csv-tables/reimport",
+    status_code=202,
+    responses={200: {"model": ReimportOut, "description": "No table would change: none imported"}},
+)
+def reimport_tables(
+    project_id: str,
+    source_id: str,
+    request: Request,
+    response: Response,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+    sources: Sources,
+    uploads: Uploads,
+    starter: ImportStarter,
+    artifacts: Artifacts,
+    warehouse: Warehouse,
+    body: ReimportInput | None = None,
+) -> ReimportOut:
+    """Import the source's tables again from their files with today's types, under the
+    same table and column names, keeping their knowledge (csv_reimport.py). 202 when an
+    import started, 200 when no table would change."""
+    require(projects, project_id, principal.sub, Role.EDITOR)
+    source, config = _csv_source(sources, project_id, source_id)
+    # An analysis publishing meanwhile would bring back the types it read.
+    if running := busy(source, request.app.state.analyses):
+        raise HTTPException(409, running)
+    tables, said = reimport_plan(
+        config, project_id, uploads, warehouse, body.uploads if body else {}
+    )
+    if not any(t.replaces for t in tables):
+        response.status_code = 200
+        version = None
+        if source.capture is not None:
+            try:
+                version = column_types(request).follow(
+                    project_id, source_id, load_catalog(artifacts, source.capture.catalog_key)
+                )
+            except VersionConflict as conflict:
+                raise HTTPException(
+                    409, "지식이 방금 바뀌었습니다. 다시 시도해 주세요."
+                ) from conflict
+        return ReimportOut(
+            source=source,
+            started=False,
+            knowledge_version=version.version if version else None,
+            tables=said,
+        )
+    updated = source.model_copy(
+        update={
+            "config": config.model_copy(update={"tables": tables}),
+            "status": "importing",
+            "last_error": "",
+            "updated_at": datetime.now(UTC),
+        }
+    )
+    if isinstance(updated.config, FileConfig):
+        updated.config = updated.config.model_copy(update={"import_id": uuid.uuid4().hex})
+    return ReimportOut(source=start_import(sources, starter, updated), started=True, tables=said)
+
+
+def column_types(request: Request) -> ColumnTypes:
+    state: Any = request.app.state
+    return ColumnTypes(state.knowledge, state.artifacts, state.published)
 
 
 @router.delete("/sources/{source_id}/csv-tables/{table_name}")

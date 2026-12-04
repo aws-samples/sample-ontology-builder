@@ -26,6 +26,18 @@ class CaptureSummary(BaseModel):
     catalog_key: str
 
 
+class ReplacedTable(BaseModel):
+    """A table imported again (csv_reimport.py) as it stood: in the warehouse and the
+    knowledge until the new one is ready, and as it is kept when that one is not."""
+
+    upload_id: str
+    file_name: str
+    spec: CsvTableSpec
+    encoding: str
+    delimiter: str
+    imported_at: datetime | None = None
+
+
 class CsvTable(BaseModel):
     """One uploaded file and the table it became."""
 
@@ -42,6 +54,24 @@ class CsvTable(BaseModel):
     imported_at: datetime | None = None
     # Set only by the file API from a completed, immutable preparation manifest.
     json_input: JsonImport | None = None
+    # While it is imported again: the table it replaces (ReplacedTable). None otherwise.
+    replaces: ReplacedTable | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def as_before(table: CsvTable) -> CsvTable:
+    """A table imported again, as it stood before (its `replaces`): the import gone."""
+    before = table.replaces
+    if before is None:
+        return table
+    return table.model_copy(
+        update={
+            **{name: getattr(before, name) for name in ReplacedTable.model_fields},
+            "status": "ready",
+            "error": "",
+            "lossy_rows": {},
+            "replaces": None,
+        }
+    )
 
 
 class CsvConfig(BaseModel):

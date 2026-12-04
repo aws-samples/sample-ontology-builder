@@ -79,6 +79,7 @@ from application.documents.document_store import InMemoryDocumentFiles, InMemory
 from application.knowledge.candidate_texts import CandidateTexts
 from application.knowledge.change_store import InMemoryChangeRepository, ReviewUnavailable
 from application.knowledge.chat_store import InMemoryChatRepository
+from application.knowledge.column_types import ColumnTypes
 from application.knowledge.display_texts import TextPreparer
 from application.knowledge.document_definitions import pending as pending_definitions
 from application.knowledge.document_definitions import usable_documents
@@ -530,6 +531,11 @@ def create_app(
                 settings.analysis_budget_bytes,
                 context_ready=lambda source: app.state.source_context.capture_ready(source),
                 context_pin=lambda run: app.state.source_context.pin(run),
+                column_types=ColumnTypes(
+                    app.state.knowledge,
+                    app.state.artifacts,
+                    lambda project_id, version: app.state.published(project_id, version),
+                ),
             ),
             starter,
         )

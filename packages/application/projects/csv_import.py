@@ -21,6 +21,7 @@ from application.analysis.analysis_store import AnalysisRepository
 from application.analysis.deadlines import START_FAILED
 from application.artifacts import ArtifactStore
 from application.install_names import install_names
+from application.knowledge.column_types import ColumnTypes
 from application.projects.csv_warehouse import CsvWarehouse, Upload
 from application.projects.json_links import annotated_catalog
 from application.projects.source_store import (
@@ -31,11 +32,13 @@ from application.projects.source_store import (
     Source,
     SourceChanged,
     SourceRepository,
+    as_before,
     catalog_key,
     save_catalog,
 )
 from core.analysis.athena import QueryFailed
 from core.sources import json_sql
+from core.sources.catalog import Table
 from core.sources.csv_files import (
     CsvTableSpec,
     Decimals,
@@ -44,6 +47,7 @@ from core.sources.csv_files import (
     decimal_shape_sql,
     decimal_types,
     groups_thousands,
+    held_type,
     leading_zero_rows_sql,
     lossy_rows_sql,
     raw_table_ddl,
@@ -52,6 +56,9 @@ from core.sources.csv_files import (
 from core.sources.json_files import JsonManifest
 
 log = logging.getLogger(__name__)
+TYPES_NOT_FOLLOWED = (
+    "새 컬럼 타입을 지식에 반영하지 못했습니다. 다시 가져오기를 한 번 더 실행해 주세요."
+)
 # json-prepared/ expires 7 days after it is written (data-stack.ts), as uploads/ does. An
 # import or retry reads it; neither starts after 6 days, so the lifecycle cannot take
 # the data from under one (an empty location would read as an empty table).
@@ -180,6 +187,9 @@ class CsvImportPipeline:
     default_budget_bytes: int
     context_ready: Callable[[Source], str | None] | None = None
     context_pin: Callable[..., Any] | None = None
+    # A re-import's column types made the knowledge's (csv_reimport.py); none given, the
+    # knowledge keeps the types it had.
+    column_types: ColumnTypes | None = None
 
     def _source(self, event: dict[str, Any]) -> Source:
         source = self.sources.get(event["project_id"], event["source_id"])
@@ -228,6 +238,10 @@ class CsvImportPipeline:
             data_prefix = self._file_output(source, table)
             if self._existing_file_table(source, table, data_prefix):
                 return ImportResult(table_name=table.table_name, status="ready")
+        # Imported again: made beside the table it replaces, which questions read until
+        # the new one is whole and takes its place (CsvWarehouse.replace_table).
+        target = f"{table.table_name}__next_{run}" if table.replaces else table.table_name
+        old = ""
 
         self.warehouse.transcode(upload.key, f"{raw_prefix}data.csv", table.encoding)
         self.warehouse.query(
@@ -274,7 +288,7 @@ class CsvImportPipeline:
                 ctas_sql(
                     database,
                     raw_table,
-                    table.table_name,
+                    target,
                     spec,
                     self.warehouse.location(data_prefix),
                     grouped=grouped,
@@ -282,13 +296,26 @@ class CsvImportPipeline:
                 ),
                 source.project_id,
             )
+            if table.replaces:
+                old = self.warehouse.replace_table(database, table.table_name, target)
         except Exception:
-            if isinstance(source.config, FileConfig):
+            if table.replaces:
+                # The table it replaces stays as it was: only what this import made goes,
+                # and its files only when the table does not read them (a replacement
+                # that went through, its answer lost).
+                self.warehouse.drop_table(database, target)
+                if not self._may_read(source, table.table_name, data_prefix):
+                    self.warehouse.delete_prefix(data_prefix)
+            elif isinstance(source.config, FileConfig):
                 self.warehouse.delete_prefix(data_prefix)
             raise
         finally:
             self.warehouse.drop_table(database, raw_table)
             self.warehouse.delete_prefix(raw_prefix)
+        if table.replaces:
+            # The new files are the table's now: from here nothing undoes the change.
+            self.warehouse.drop_table(database, target)
+            self._replaced_files(source, table, old, data_prefix)
         kinds = {c.name: c.type for c in spec.columns}
         return ImportResult(
             table_name=table.table_name,
@@ -296,6 +323,32 @@ class CsvImportPipeline:
             text_columns=sorted({*codes, *(n for n in measured if kinds[n] == "string")}),
             double_columns=[n for n in measured if kinds[n] == "double"],
         )
+
+    def _may_read(self, source: Source, name: str, prefix: str) -> bool:
+        """Whether table `name` reads the files under `prefix`, or the catalog cannot say."""
+        try:
+            tables = self.warehouse.capture(source.config.glue_database).tables
+        except Exception:
+            return True
+        where = self.warehouse.location(prefix).rstrip("/")
+        return any(t.name == name and t.location.rstrip("/") == where for t in tables)
+
+    def _replaced_files(self, source: Source, table: CsvTable, old: str, data_prefix: str) -> None:
+        """The files of the table an import replaced: gone when the new ones were read from
+        the same kept file (they are its copy); read from a file uploaded again, kept in the
+        table's folder (removed with the table), the one copy left of the file they were."""
+        assert table.replaces is not None
+        own = self.warehouse.location(_prefix(source, "tables", table.table_name))
+        old = old.rstrip("/") + "/"
+        if table.replaces.upload_id != table.upload_id or not old.startswith(own):
+            return
+        if old == self.warehouse.location(data_prefix):
+            return
+        try:
+            self.warehouse.delete_prefix(old.removeprefix(self.warehouse.location("")))
+        except Exception:
+            # The new table is whole and read; the old files stay, gone with the table.
+            log.exception("csv_import.replaced_files_kept %s", table.table_name)
 
     def _decimals(
         self, database: str, raw_table: str, spec: CsvTableSpec, grouped: bool, source: Source
@@ -396,6 +449,8 @@ class CsvImportPipeline:
         if existing is None:
             return False
         if existing.location.rstrip("/") != self.warehouse.location(output).rstrip("/"):
+            if table.replaces:
+                return False  # the table this import replaces
             raise ValueError("같은 이름의 다른 테이블이 이미 있습니다.")
         return True
 
@@ -409,6 +464,15 @@ class CsvImportPipeline:
             return {"analysis": None}
         results = {r["table_name"]: ImportResult.model_validate(r) for r in event["results"]}
         now = datetime.now(UTC)
+        if any(t.replaces for t in source.config.tables):
+            try:
+                self.sources.put(self._reimported(source, results, now))
+            except SourceChanged:
+                if event.get("_retry", 0) >= 3:
+                    raise
+                return self.finalize({**event, "_retry": event.get("_retry", 0) + 1})
+            # The same tables and columns, known as they were: no analysis.
+            return {"analysis": None}
         tables = [
             t.model_copy(
                 update={
@@ -480,9 +544,70 @@ class CsvImportPipeline:
         )
         return {"analysis": {"project_id": run.project_id, "run_id": run.id}}
 
+    def _reimported(
+        self,
+        source: Source,
+        results: dict[str, ImportResult],
+        now: datetime,
+        cause: str = "",
+    ) -> Source:
+        """A re-import's source as the warehouse now holds its tables (`results`: those the
+        import gave; none when it stopped part way), its catalog captured again and the
+        knowledge's column types made the catalog's (ColumnTypes)."""
+        database = source.config.glue_database
+        try:
+            captured = self.warehouse.capture(database)
+        except Exception:
+            if results:
+                raise
+            # Stopped, and the warehouse unread: each table as the record had it.
+            log.exception("csv_import.reimport_capture_failed %s", source.id)
+            captured = None
+        held = {t.name: t for t in captured.tables} if captured else {}
+        tables: list[CsvTable] = []
+        errors: list[str] = []
+        for table in source.config.tables:
+            if table.replaces is None:
+                tables.append(table)
+                continue
+            settled, error = _settled(
+                table, results.get(table.table_name), held.get(table.table_name), now
+            )
+            tables.append(settled)
+            errors += [error] if error else []
+        update: dict[str, Any] = {}
+        if captured is not None:
+            catalog = annotated_catalog(captured, tables, self.artifacts)
+            key = catalog_key(source.project_id, source.id, catalog.captured_at)
+            save_catalog(self.artifacts, key, catalog)
+            update["capture"] = CaptureSummary(
+                captured_at=catalog.captured_at, table_count=len(catalog.tables), catalog_key=key
+            )
+            if self.column_types:
+                try:
+                    self.column_types.follow(source.project_id, source.id, catalog)
+                except Exception:
+                    log.exception("csv_import.retype_failed %s", source.id)
+                    errors.append(TYPES_NOT_FOLLOWED)
+        return source.model_copy(
+            update={
+                **update,
+                "config": source.config.model_copy(update={"tables": tables}),
+                "status": "ready" if source.capture or captured else "failed",
+                "last_error": "; ".join(e for e in [import_errors(tables), *errors, cause] if e)[
+                    :2000
+                ],
+                "updated_at": now,
+            }
+        )
+
     def fail(self, event: dict[str, Any]) -> dict[str, Any]:
         source = self._source(event)
         cause = (event.get("error") or {}).get("Cause", "")
+        if any(t.replaces for t in source.config.tables):
+            # A table imported again is there either way: the old one, or the new one.
+            self.sources.put(self._reimported(source, {}, datetime.now(UTC), str(cause)))
+            return {"status": "failed"}
         tables = [
             t.model_copy(update={"status": "failed", "error": "가져오기가 중단되었습니다."})
             if t.status == "importing"
@@ -511,6 +636,44 @@ class CsvImportPipeline:
                     )
                 )
         return {"status": "failed"}
+
+
+def _settled(
+    table: CsvTable, result: ImportResult | None, held: Table | None, now: datetime
+) -> tuple[CsvTable, str]:
+    """A table imported again, as it now stands, and what to say of it: the new one when
+    its import made it (`result` ready; none given, when the warehouse's columns are no
+    longer the old ones' types), else the one it replaced, kept as it was."""
+    before = table.replaces
+    assert before is not None
+    kinds = {c.name: kind for c in held.columns if (kind := held_type(c.type))} if held else {}
+    if result is not None:
+        made = result.status == "ready"
+    else:
+        made = any(kinds.get(c.name, c.type) != c.type for c in before.spec.columns)
+    if made:
+        spec = (
+            retyped(
+                as_text(table.spec, result.text_columns),
+                dict.fromkeys(result.double_columns, "double"),
+            )
+            if result is not None
+            else retyped(table.spec, kinds)
+        )
+        settled = table.model_copy(
+            update={
+                "spec": spec,
+                "imported_at": now,
+                "status": "ready",
+                "error": "",
+                "lossy_rows": {},
+                "replaces": None,
+            }
+        )
+        return settled, ""
+    why = result.error if result is not None else "가져오기가 중단되었습니다."
+    said = f"{table.table_name}: 다시 가져오지 못해 이전 테이블을 그대로 둡니다. {why}"
+    return as_before(table), said
 
 
 def source_ids(source: Source) -> dict[str, str]:

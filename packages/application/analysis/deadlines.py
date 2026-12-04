@@ -27,7 +27,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from application.analysis.analysis_store import AnalysisRun
-from application.projects.source_store import CsvConfig, Source
+from application.projects.source_store import CsvConfig, Source, as_before
 from application.questions.question_store import Question
 from core.documents.model import Document
 from core.query.answer import MOST_PARTS
@@ -157,11 +157,17 @@ def failed_import(found: Source, error: str) -> Source:
     update: dict[str, Any] = {"status": "failed", "last_error": error}
     if isinstance(found.config, CsvConfig):
         tables = [
-            t.model_copy(update={"status": "failed", "error": error})
+            # A table imported again stays as it was, in the warehouse and the knowledge
+            # (csv_import.CsvImportPipeline._reimported reads which one is there).
+            as_before(t)
+            if t.replaces
+            else t.model_copy(update={"status": "failed", "error": error})
             if t.status == "importing"
             else t
             for t in found.config.tables
         ]
+        if any(t.replaces for t in found.config.tables) and found.capture:
+            update["status"] = "ready"
         update["config"] = found.config.model_copy(update={"tables": tables})
     return found.model_copy(update=update)
 

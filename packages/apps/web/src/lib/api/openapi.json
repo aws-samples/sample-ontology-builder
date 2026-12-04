@@ -1796,6 +1796,85 @@
     }
    }
   },
+  "/projects/{project_id}/sources/{source_id}/csv-tables/reimport": {
+   "post": {
+    "tags": [
+     "csv"
+    ],
+    "summary": "Reimport Tables",
+    "description": "Import the source's tables again from their files with today's types, under the\nsame table and column names, keeping their knowledge (csv_reimport.py). 202 when an\nimport started, 200 when no table would change.",
+    "operationId": "reimport_tables_projects__project_id__sources__source_id__csv_tables_reimport_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "source_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Source Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "anyOf": [
+         {
+          "$ref": "#/components/schemas/ReimportInput"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Body"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReimportOut"
+        }
+       }
+      }
+     },
+     "200": {
+      "description": "No table would change: none imported",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ReimportOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/sources/{source_id}/csv-tables/{table_name}": {
    "delete": {
     "tags": [
@@ -19463,6 +19542,16 @@
         "type": "null"
        }
       ]
+     },
+     "replaces": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReplacedTable"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -33987,6 +34076,107 @@
     ],
     "title": "Register"
    },
+   "ReimportInput": {
+    "properties": {
+     "uploads": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "propertyNames": {
+       "maxLength": 80,
+       "minLength": 1
+      },
+      "type": "object",
+      "maxProperties": 512,
+      "title": "Uploads"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "ReimportInput"
+   },
+   "ReimportOut": {
+    "properties": {
+     "source": {
+      "$ref": "#/components/schemas/Source"
+     },
+     "started": {
+      "type": "boolean",
+      "title": "Started"
+     },
+     "knowledge_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Knowledge Version"
+     },
+     "tables": {
+      "items": {
+       "$ref": "#/components/schemas/ReimportTable"
+      },
+      "type": "array",
+      "title": "Tables"
+     }
+    },
+    "type": "object",
+    "required": [
+     "source",
+     "started",
+     "tables"
+    ],
+    "title": "ReimportOut"
+   },
+   "ReimportTable": {
+    "properties": {
+     "table_name": {
+      "type": "string",
+      "title": "Table Name"
+     },
+     "outcome": {
+      "type": "string",
+      "enum": [
+       "reimporting",
+       "unchanged",
+       "refused"
+      ],
+      "title": "Outcome"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     },
+     "columns": {
+      "additionalProperties": {
+       "type": "string",
+       "enum": [
+        "string",
+        "bigint",
+        "decimal",
+        "double",
+        "boolean",
+        "date",
+        "timestamp"
+       ]
+      },
+      "type": "object",
+      "title": "Columns",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "table_name",
+     "outcome"
+    ],
+    "title": "ReimportTable",
+    "description": "What a re-import does with one table."
+   },
    "RejectionList": {
     "properties": {
      "items": {
@@ -34477,6 +34667,51 @@
      "change_id"
     ],
     "title": "ReopenRejection"
+   },
+   "ReplacedTable": {
+    "properties": {
+     "upload_id": {
+      "type": "string",
+      "title": "Upload Id"
+     },
+     "file_name": {
+      "type": "string",
+      "title": "File Name"
+     },
+     "spec": {
+      "$ref": "#/components/schemas/CsvTableSpec"
+     },
+     "encoding": {
+      "type": "string",
+      "title": "Encoding"
+     },
+     "delimiter": {
+      "type": "string",
+      "title": "Delimiter"
+     },
+     "imported_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Imported At"
+     }
+    },
+    "type": "object",
+    "required": [
+     "upload_id",
+     "file_name",
+     "spec",
+     "encoding",
+     "delimiter"
+    ],
+    "title": "ReplacedTable",
+    "description": "A table imported again (csv_reimport.py) as it stood: in the warehouse and the\nknowledge until the new one is ready, and as it is kept when that one is not."
    },
    "ReportPage": {
     "properties": {
