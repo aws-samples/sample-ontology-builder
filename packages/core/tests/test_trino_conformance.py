@@ -83,6 +83,29 @@ def test_decimal_average_probes_are_bound_to_the_one_values_capture():
     assert len(probes) == 21
 
 
+def test_exact_number_probes_are_bound_to_their_capture_and_to_the_rounding_written():
+    """The recorded roundings are the ones query/exact_numbers.py writes (decimal_round)."""
+    from core.query.exact_numbers import decimal_round
+
+    batch = next(
+        item
+        for item in RECORDED["additional_recordings"]
+        if item["id"] == "exact-numbers-2026-12-04"
+    )
+    probes = [PROBES[name] for name in batch["probes"]]
+    sql = "\nUNION ALL\n".join(
+        f"SELECT '{p['name']}' AS probe, CAST(v AS VARCHAR) AS value, typeof(v) AS kind "
+        f"FROM ({p['sql'].replace(' FROM ', ' AS v FROM ', 1)}) AS result"
+        for p in probes
+    )
+    assert hashlib.sha256(sql.encode()).hexdigest() == batch["sql_sha256"]
+    assert batch["literal_values_only"] and batch["data_scanned_bytes"] == 0
+    assert not list(sqlglot.parse_one(sql, read="trino").find_all(exp.Table))
+    for places in (0, 2):
+        written = decimal_round(exp.column("x"), places).sql("trino")
+        assert any(written in p["sql"] for p in probes)
+
+
 @pytest.mark.parametrize("name", sorted(n for n in PROBES if n.endswith(".input_double")))
 def test_decimal_average_input_conversion_keeps_the_native_double_result(name):
     probe = PROBES[name]

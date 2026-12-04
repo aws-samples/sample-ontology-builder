@@ -26,7 +26,7 @@ def test_utf8_comma_file_with_english_headers():
     assert result.spec.table_name == "sales_txn"
     assert [(c.name, c.type) for c in result.spec.columns] == [
         ("guid", "string"),
-        ("payment_amount", "double"),
+        ("payment_amount", "decimal"),
         ("base_dt", "date"),
         ("is_vip", "boolean"),
     ]
@@ -65,7 +65,9 @@ def test_duplicate_and_numeric_headers_get_distinct_names():
     "values, expected",
     [
         (["1", "-2", ""], "bigint"),
-        (["1", "2.5"], "double"),
+        # Written with decimals: held as written, a decimal; an exponent makes a double.
+        (["1", "2.5"], "decimal"),
+        (["1.5e3", "2.5"], "double"),
         (["2026-01-01", "2026-12-31"], "date"),
         (["2026-01-01 10:00:00", "2026-01-01T11:30"], "timestamp"),
         (["TRUE", "false"], "boolean"),
@@ -74,7 +76,7 @@ def test_duplicate_and_numeric_headers_get_distinct_names():
         # a comma anywhere else is no such number.
         (["100", "1,100"], "bigint"),
         (["1,100", "2,000", "-1,234,567"], "bigint"),
-        (["168,000.5", "2.25"], "double"),
+        (["168,000.5", "2.25"], "decimal"),
         (["1,23", "4,56"], "string"),
         (["1,100", "12,34"], "string"),
         (["012,345", "1,000"], "string"),
@@ -89,9 +91,11 @@ def test_duplicate_and_numeric_headers_get_distinct_names():
         (["04524", "13494"], "string"),
         (["000123", "120001"], "string"),
         (["0", "10", "-3"], "bigint"),
-        (["0.5", "12.25"], "double"),
-        # A decimal with more digits than a double holds is kept as written.
-        (["1234567890.1234567"], "string"),
+        (["0.5", "12.25"], "decimal"),
+        # More digits than a double holds, a decimal holds them; more than it holds
+        # are kept as written.
+        (["1234567890.1234567"], "decimal"),
+        (["1" + "0" * 30 + ".12345678"], "string"),
     ],
 )
 def test_type_inference(values, expected):
@@ -257,3 +261,59 @@ def test_codes_with_a_leading_zero_beyond_the_sample_are_counted_apart():
     assert '"s"' not in sql
     assert db.execute(sql).fetchone() == (1, 2)  # 007; 01.5 and -02 (0 and 0.5 are numbers)
     assert leading_zero_rows_sql("db", "raw", as_text(spec, ["n", "x"])) is None
+
+
+def test_a_decimal_column_is_held_with_the_digits_its_whole_file_writes():
+    """The first rows propose decimal; the file's every value sets its digits, so none is
+    rounded on the way in (a value further down with more decimals than the sample's), an
+    exponent further down makes it a double, and a number past DECIMAL's 38 digits text."""
+    import duckdb
+
+    from core.sources.csv_files import decimal_shape_sql, decimal_types
+
+    spec = CsvTableSpec(
+        table_name="t",
+        columns=[
+            CsvColumn(name="k", type="string"),
+            CsvColumn(name="x", type="decimal"),
+            CsvColumn(name="y", type="decimal"),
+            CsvColumn(name="z", type="decimal"),
+        ],
+    )
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA db")
+    db.execute("CREATE TABLE db.raw (k VARCHAR, x VARCHAR, y VARCHAR, z VARCHAR)")
+    huge = "1" + "0" * 36 + ".25"
+    db.execute(
+        "INSERT INTO db.raw VALUES ('a', '17.475', '1.5', '2.5'), ('b', '-1,234.5', '2e3', ''),"
+        f" ('c', '0.0005', '', '{huge}'), ('d', '', '3', '7')"
+    )
+    shape_sql = decimal_shape_sql("db", "raw", spec, grouped=True)
+    assert shape_sql is not None
+    cursor = db.execute(shape_sql)
+    names = [d[0] for d in cursor.description]
+    typed, decimals = decimal_types(spec, dict(zip(names, cursor.fetchone(), strict=True)))
+    assert {c.name: c.type for c in typed.columns} == {
+        "k": "string",
+        "x": "decimal",
+        "y": "double",
+        "z": "string",
+    }
+    assert decimals == {"x": (8, 4)}  # 1234 before the point, 0005 after it
+    assert db.execute(
+        lossy_rows_sql("db", "raw", typed, grouped=True, decimals=decimals)
+    ).fetchone() == (0, 0)
+    select = ctas_sql("db", "raw", "t", typed, "s3://x/", grouped=True, decimals=decimals)
+    rows = db.execute(f"SELECT x FROM (SELECT {select.split(' AS SELECT ', 1)[1]})").fetchall()
+    assert [None if v is None else str(v) for (v,) in rows] == [
+        "17.4750",
+        "-1234.5000",
+        "0.0005",
+        None,
+    ]
+
+
+def test_a_decimal_column_is_not_cast_before_its_digits_are_measured():
+    spec = CsvTableSpec(table_name="t", columns=[CsvColumn(name="x", type="decimal")])
+    with pytest.raises(ValueError):
+        ctas_sql("db", "raw", "t", spec, "s3://x/")
