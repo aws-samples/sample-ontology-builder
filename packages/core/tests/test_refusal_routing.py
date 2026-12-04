@@ -25,12 +25,13 @@ from test_query_semantics import column, join, snapshot, table
 from core.analysis.athena import QueryResult
 from core.analysis.json_text import JsonField
 from core.knowledge.model import TermRef
-from core.query.answer import SPEC_NARROW, SPEC_UNVERIFIED, answer
-from core.query.asked_words import READER
+from core.query.answer import SPEC_ASIDE, SPEC_NARROW, SPEC_UNVERIFIED, answer, refused_by_doubt
+from core.query.asked_words import READER, asked
 from core.query.catalog_lacks import held, lacks_all
-from core.query.path import DerivedWay, Path, PathAnswer, Undefined
+from core.query.path import DerivedWay, Fallthrough, Path, PathAnswer, Undefined
 from core.query.plan_only import plan_only
 from core.query.review import review
+from core.query.sparql import REPAIR_FAILED
 from core.query.spec import Dimension, QuerySpec
 
 QUESTION = "How many members hold the top tier?"
@@ -232,16 +233,58 @@ def test_a_spec_refusal_the_code_does_not_find_absent_goes_on():
 
 
 def test_what_a_refusal_names_is_looked_up_in_the_catalog():
+    flat = _members(json_profile=False)
+    # A table.column of a table holding no column a field could hide in, and no such
+    # column: proven absent, by the table's id or its name.
+    assert lacks_all(flat, ["dw.members.tier"])
+    assert lacks_all(flat, ["members.tier", "MEMBERS.Rank"])
+    assert not lacks_all(flat, [])
+    assert not lacks_all(flat, [" "])
+    # A bare phrase names nothing the code can look up; a table it does not hold, or one
+    # name of several unproven, proves nothing either.
+    assert not lacks_all(flat, ["tier"])
+    assert not lacks_all(flat, ["POA irradiance"])
+    assert not lacks_all(flat, ["dw.orders.amount"])
+    assert not lacks_all(flat, ["dw.members.tier", "tier"])
     shot = _members(json_profile=True)
-    assert lacks_all(shot, ["dw.members.tier"])
-    assert lacks_all(shot, ["tier", "dw.orders.amount"])
-    assert not lacks_all(shot, [])
-    assert not lacks_all(shot, [" "])
+    # A table with a JSON column may hold it as a field its profile never listed.
+    assert not lacks_all(shot, ["dw.members.tier"])
     # A JSON column's field, by its path or its last key, or any path into the column.
     assert not lacks_all(shot, ["level"])
     assert not lacks_all(shot, ["dw.members.profile.level"])
     assert not lacks_all(shot, ["members.profile.anything.below"])
     assert held(shot, "member_id") and not held(shot, "members")
+
+
+def test_a_table_with_a_nested_column_proves_no_column_of_it_absent():
+    for kind in ("array<double>", "map<varchar,double>", "row(a double)", "json"):
+        shot = snapshot(
+            [
+                table(
+                    "dw.panels",
+                    [
+                        column("panel_id", "string", "identifier"),
+                        column("readings", kind, "dimension"),
+                    ],
+                    "dimension",
+                )
+            ]
+        )
+        assert not lacks_all(shot, ["dw.panels.poa_irradiance"]), kind
+    flat = snapshot([table("dw.panels", [column("panel_id", "string", "identifier")])])
+    assert lacks_all(flat, ["dw.panels.poa_irradiance"])
+
+
+def test_a_refusal_naming_a_phrase_or_a_table_holding_json_goes_on():
+    # BIRD-Interact s2g: "no column holds POA irradiance", a value the fourth element of a
+    # JSON array held, stayed final on a name the code never looked up.
+    for profiled, lacks in ((False, "POA irradiance"), (True, "dw.members.tier")):
+        later = Later(ANSWERED)
+        found = _through(
+            _members(json_profile=profiled), later, refused={**REFUSED, "lacks": [lacks]}
+        )
+        assert later.asked == 1, lacks
+        assert found.status == "answered"
 
 
 def test_why_a_spec_refused_is_no_field_a_spec_dumps_unsaid():
@@ -331,3 +374,108 @@ def test_the_review_reads_the_told_answers_in_the_reader_s_language():
     assert {"told", "reader_language"}.isdisjoint(
         json.loads(model.calls[1]["messages"][0]["content"][0]["text"])
     )
+
+
+FAILED = PathAnswer(status="failed", message="boom")
+
+
+def _aside(*later: Later):
+    model = FakeModel(REFUSED)
+    found = answer(
+        QUESTION, _members(json_profile=False), client=model, model_id="m",
+        run_sql=lambda *a: QueryResult(["n"], [["1"]], 0), today=date(2026, 12, 4),
+        later=[Path("direct", p) for p in later], spec_aside=True,
+    )  # fmt: skip
+    return model, found
+
+
+def test_a_question_read_with_the_spec_set_aside_asks_no_spec_and_the_later_path_answers():
+    # A choice the person answered in words, asked again (application question_runner):
+    # the model's SQL reads it, the QuerySpec not asked a second time.
+    later = Later(ANSWERED)
+    model, found = _aside(later)
+    assert (model.calls, later.asked) == ([], 1)
+    assert (found.status, found.engine) == ("answered", "direct")
+    assert [(f.kind, f.code) for f in found.fallthrough[:1]] == [(SPEC_ASIDE, SPEC_ASIDE)]
+
+
+def test_a_question_read_with_the_spec_set_aside_no_path_answers_says_why_in_reader_words():
+    # Failed: the choice not applied, said in the reader's language.
+    _, found = _aside(Later(FAILED))
+    assert found.status == "not_answerable"
+    assert found.message == asked("choice_repeated", options="", language="en")
+    # Refused by the path that read the data: its words.
+    said = PathAnswer(status="not_answerable", message="No column holds a member's rank.")
+    _, found = _aside(Later(said))
+    assert found.message == "No column holds a member's rank."
+
+
+def test_a_later_path_s_coded_failure_is_never_the_refusal_shown():
+    # BIRD-Interact s2g: "[sparql.repair_failed] SPARQL을 고쳐 …" ended an English answer
+    # the spec had stepped aside from; coded, the path's mechanics are never said.
+    shape = {"answerable": False, "reason": "per row", "unsupported": "row-level arithmetic"}
+    repair = PathAnswer(
+        status="failed",
+        message=f"[{REPAIR_FAILED}] SPARQL을 고쳐 달라는 요청이 반복됐습니다: 문법 오류",
+        failure_code=REPAIR_FAILED,
+    )
+    found = _through(_members(json_profile=False), Later(repair), Later(FAILED), refused=shape)
+    assert found.status == "not_answerable"
+    # The spec's own words (no later path read the data and refused it).
+    assert found.message == "per row"
+    assert [(f.engine, f.kind, f.code) for f in found.fallthrough][1] == (
+        "ontop",
+        "failed",
+        REPAIR_FAILED,
+    )
+    found = _through(_members(json_profile=False), Later(repair), Later(ANSWERED), refused=shape)
+    assert (found.status, found.engine) == ("answered", "direct")
+
+
+class _NoTool:
+    """A model answering with no tool use: the spec's reading is not given."""
+
+    def converse(self, **_):
+        return {"output": {"message": {"content": [{"text": "?"}]}}, "usage": {}}
+
+
+def test_a_spec_reading_not_given_is_said_failed_in_the_reader_s_language():
+    # BIRD-Interact s2f: "모델이 질문을 해석하지 못했습니다." ended an English answer.
+    for language, question in (("en", QUESTION), ("ko", "최상위 등급 회원은 몇 명인가요?")):
+        found = answer(
+            question, _members(json_profile=False), client=_NoTool(), model_id="m",
+            run_sql=lambda *a: QueryResult(["n"], [["1"]], 0), today=date(2026, 12, 4),
+            later=[Path("direct", Later(FAILED))],
+        )  # fmt: skip
+        assert found.status == "failed"
+        assert found.message == asked("path_failed", options="", language=language)
+        assert found.fallthrough[0].reason == "모델이 질문을 해석하지 못했습니다."
+
+
+def test_a_review_doubt_written_in_another_language_is_said_in_the_reader_s():
+    # BIRD-Interact s2f: a Korean doubt ended an English refusal. Written in the reader's
+    # language (a value quoted in another script one word of it), it is said as written;
+    # else the question's words it names, else the catalog's pointer to the query shown.
+    def problem(reason: str, stated: str = "", language: str = "en") -> str:
+        doubt = Fallthrough(
+            engine="direct", kind="doubted", reason=reason, stated=stated,
+            difference="condition_missing",
+        )  # fmt: skip
+        reading = READER.set(language)
+        try:
+            refusal = refused_by_doubt(doubt, None)
+        finally:
+            READER.reset(reading)
+        assert refusal is not None and refusal.code == "review.condition_missing"
+        return str(refusal.params["problem"])
+
+    korean = "질문은 Stable이 아닌 사이트를 요구하지만 SQL은 stable인 사이트만 남깁니다."
+    english = "The SQL keeps only sites whose state is 'stable', the opposite of the question."
+    quoting = "The SQL keeps region '서울' only, which the question never asks."
+    assert problem(english) == english
+    assert problem(quoting) == quoting
+    stated = "structural state does not contain Stable"
+    assert problem(korean, stated) == stated
+    assert problem(korean) == asked("doubt_unsaid", options="", language="en")
+    assert problem(korean, language="ko") == korean
+    assert problem(english, language="ja") == asked("doubt_unsaid", options="", language="ja")

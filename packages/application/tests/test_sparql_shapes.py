@@ -81,11 +81,26 @@ def test_the_path_refuses_both_before_asking_ontop_or_the_warehouse():
     got = run("월별 매출", SNAPSHOT)
     assert (got.status, translated, ran) == ("not_answerable", [], [])
     assert got.message.startswith("[sparql.ungrouped]")
+    assert got.failure_code == "sparql.ungrouped"
 
     run, translated = path(BOUND, 'SELECT SUM(r1."a") AS "sum1" FROM t r1', ran)
     got = run("월별 매출", SNAPSHOT)
     assert (got.status, len(translated), ran) == ("not_answerable", 1, [])
     assert got.message.startswith("[ontop.projection_dropped]")
+
+
+def test_sparql_that_fails_to_parse_twice_fails_the_path_coded_asking_ontop_nothing():
+    """BIRD-Interact s2g: SPARQL failing to parse twice ("Expected SelectQuery, found
+    'BIND'") ended an English answer not answerable with "[sparql.repair_failed] SPARQL을
+    고쳐 …" as its words. The path fails, coded, so the next path runs and its words are
+    never the refusal shown (test_refusal_routing)."""
+    from core.query.sparql import REPAIR_FAILED
+
+    ran: list[str] = []
+    run, translated = path("BIND(1 AS ?x) SELECT ?x WHERE {}", "SELECT 1", ran)
+    got = run("How many devices?", SNAPSHOT)
+    assert (got.status, got.failure_code, translated, ran) == ("failed", REPAIR_FAILED, [], [])
+    assert got.message.startswith(f"[{REPAIR_FAILED}]")
 
 
 REPEATED = f"SELECT ({MONTH} AS ?월) (SUM(?a) AS ?s) WHERE {{ {ROWS} }} GROUP BY ({MONTH} AS ?월)"
