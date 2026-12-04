@@ -40,4 +40,8 @@ test('the translator advertises bounded preparation on the existing service', ()
   template.resourceCountIs('AWS::Events::Rule', 0);
   template.resourceCountIs('AWS::Lambda::Alias', 0);
   template.resourceCountIs('AWS::Lambda::Version', 0);
+  // The engine's CPU, memory and restarts are kept in CloudWatch (Container Insights).
+  template.hasResourceProperties('AWS::ECS::Cluster', {
+    ClusterSettings: [{ Name: 'containerInsights', Value: 'enabled' }],
+  });
 }, 60_000);
