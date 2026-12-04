@@ -19,6 +19,7 @@ import re
 from typing import Any
 
 from core.outside_errors import error_code, error_message, sdk_failed
+from core.query.asked_words import READER
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 # steward, customer (in a customer's session), none (a name the scan matches, not a call).
@@ -57,6 +58,48 @@ def estimated_tokens(text: str) -> int:
     return round(hangul * _HANGUL_TOKENS + (len(text) - hangul) / _OTHER_CHARACTERS)
 
 
+# What each refusal here says after its "[code] ", in the reader's language (asked_words.READER:
+# the one the asker selected, else the question's), so an API or MCP reader of a question in
+# English reads it in English. Korean's words are the web's catalog keys
+# (locales/*/server.ts), which the screen says in its own language.
+SAID: dict[str, dict[str, str]] = {
+    "context.too_large": {
+        "ko": (
+            "{path}: 질문에 싣는 지식이 약 {tokens:,} 토큰으로 한도 {budget:,} 토큰을 넘어 "
+            "이 경로로 묻지 않았습니다."
+        ),
+        "en": (
+            "{path}: the knowledge sent with the question, about {tokens:,} tokens, is past "
+            "the limit of {budget:,} tokens, so this path was not asked."
+        ),
+        "ja": (
+            "{path}: 質問に添えるナレッジが約{tokens:,}トークンで上限{budget:,}トークンを"
+            "超えるため、この経路には問い合わせませんでした。"
+        ),
+    },
+    "model.busy": {
+        "ko": "{path}: 모델이 지금 요청이 많아 답하지 못했습니다. 잠시 뒤 다시 물어 주세요.",
+        "en": "{path}: the model is too busy to answer right now. Please ask again in a moment.",
+        "ja": (
+            "{path}: モデルが混み合っていて回答できませんでした。"
+            "しばらくしてからもう一度質問してください。"
+        ),
+    },
+    "model.empty_block": {
+        "ko": "{path}: {position}번째 메시지({role})의 글이 비어 있어 묻지 않았습니다.",
+        "en": "{path}: message {position} ({role}) was empty, so it was not asked.",
+        "ja": "{path}: {position}番目のメッセージ({role})が空のため、問い合わせませんでした。",
+    },
+}
+
+
+def said(code: str, **values: object) -> str:
+    """`code`'s refusal as "[code] words", its words in the reader's language (Korean's
+    where it has none)."""
+    texts = SAID[code]
+    return f"[{code}] " + texts.get(READER.get(), texts["ko"]).format(**values)
+
+
 class ContextTooLarge(Exception):
     """A prompt past the budget: the path is not asked."""
 
@@ -64,10 +107,7 @@ class ContextTooLarge(Exception):
 
     def __init__(self, path: str, tokens: int, budget: int) -> None:
         self.path, self.tokens, self.budget = path, tokens, budget
-        super().__init__(
-            f"[{self.code}] {path}: 질문에 싣는 지식이 약 {tokens:,} 토큰으로 "
-            f"한도 {budget:,} 토큰을 넘어 이 경로로 묻지 않았습니다."
-        )
+        super().__init__(said(self.code, path=path, tokens=tokens, budget=budget))
 
 
 class ModelBusy(Exception):
@@ -77,10 +117,7 @@ class ModelBusy(Exception):
 
     def __init__(self, path: str) -> None:
         self.path = path
-        super().__init__(
-            f"[{self.code}] {path}: 모델이 지금 요청이 많아 답하지 못했습니다. "
-            "잠시 뒤 다시 물어 주세요."
-        )
+        super().__init__(said(self.code, path=path))
 
 
 class EmptyBlock(Exception):
@@ -91,10 +128,7 @@ class EmptyBlock(Exception):
 
     def __init__(self, path: str, role: str, position: int) -> None:
         self.path = path
-        super().__init__(
-            f"[{self.code}] {path}: {position + 1}번째 메시지({role})의 글이 비어 있어 "
-            "묻지 않았습니다."
-        )
+        super().__init__(said(self.code, path=path, position=position + 1, role=role))
 
 
 def _no_empty_block(path: str, request: dict[str, Any]) -> None:

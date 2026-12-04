@@ -79,7 +79,7 @@ from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.sql import row_rules
 from core.knowledge.steward import Check, MeasureInput, measure
-from core.query import linking
+from core.query import asked_words, linking
 from core.query.alike_tables import selected_scope
 from core.query.answer import MOST_PARTS, Answer, answer, early_choice, early_missing
 from core.query.asker import asked_as_person
@@ -1504,16 +1504,23 @@ class QuestionRunner(TermLearning, NewestData):
             first, picked = found, len(wider.tables)
             budget = _retry_budget()
             bounded = within_budget(snapshot, tables, wider, self._fits(), budget)
+            # A retry's reason is read beside the answer: in the asker's language too.
+            from core.knowledge.forms import question_language
+
+            reader = response_language or question_language(text, snapshot.base_language)
             if bounded is None:
                 # Not even the tables asked before fit with room to spare: asked again,
                 # the prompt would be refused before the model, so it is not asked.
                 over = Fallthrough(
                     engine="linking",
                     kind="linking.over_budget",
-                    reason=(
-                        f"테이블 {len(tables.tables)}개로 답하지 못해 {picked}개로 넓혀 다시 "
-                        f"물으려 했지만, 질문에 싣는 지식이 재시도 한도(약 {budget:,} 토큰) "
-                        "안에 들지 않아 다시 묻지 않았습니다. 첫 시도의 결과입니다."
+                    reason=asked_words.asked(
+                        "retry_over_budget",
+                        options="",
+                        language=reader,
+                        asked=str(len(tables.tables)),
+                        picked=str(picked),
+                        budget=f"{budget:,}",
                     ),
                 )
                 found = found.model_copy(update={"fallthrough": [*found.fallthrough, over]})
@@ -1525,7 +1532,7 @@ class QuestionRunner(TermLearning, NewestData):
                     found = asked(self._linked_view(project_id, scope, snapshot, wider))
                     spent.append(found.tokens)
                 if found.status in _LINKING_MISSES:
-                    found = _retry_missed(first, found, wider, picked, left_out)
+                    found = _retry_missed(first, found, wider, picked, left_out, reader)
         tokens = {k: sum(s.get(k, 0) for s in spent) for k in {k for s in spent for k in s}}
         elapsed = {
             key: sum(a.elapsed_ms.get(key, 0) for a in attempts)
@@ -1644,26 +1651,33 @@ def _ran(found: Answer) -> bool:
 
 
 def _retry_missed(
-    first: Answer, retry: Answer, wider: linking.Linked, picked: int, left_out: int
+    first: Answer,
+    retry: Answer,
+    wider: linking.Linked,
+    picked: int,
+    left_out: int,
+    reader: str,
 ) -> Answer:
     """A widened retry that did not answer either, said as such: which attempt failed and
     why. A retry that ran nothing (refused before any SQL) does not replace a first
     attempt whose SQL ran: that answer, its SQL and its reasons stand, the retry's after."""
     said = {"most": wider.most, "status": retry.status, "left_out": left_out}
     log.warning("linking.miss %s", json.dumps(said))
-    within = f"후보 {picked}개 중 한도 안에 드는 것만" if left_out else ""
+    within = "_within" if left_out else ""
     if retry is first:
         # Nothing new to send: the tables that fit are those it was asked with.
-        reason = (
-            f"넓힌 후보(테이블 {picked}개) 중 한도 안에 드는 것이 처음 물은 테이블과 같아 "
-            "다시 묻지 않았습니다."
-            if left_out
-            else f"넓힌 후보(테이블 {picked}개)가 처음 물은 테이블과 같아 다시 묻지 않았습니다."
+        reason = asked_words.asked(
+            f"retry_same_tables{within}", options="", language=reader, picked=str(picked)
         )
     else:
-        why = f": {retry.message.splitlines()[0]}" if retry.message else ""
-        tables = f"테이블 {len(wider.tables)}개" + (f", {within}" if within else "")
-        reason = f"넓힌 재시도({tables})도 답하지 못했습니다{why}"
+        reason = asked_words.asked(
+            f"retry_failed{within}",
+            options="",
+            language=reader,
+            tables=str(len(wider.tables)),
+            picked=str(picked),
+            why=f": {retry.message.splitlines()[0]}" if retry.message else "",
+        )
     missed = Fallthrough(engine="linking", kind="linking.miss", reason=reason)
     if (
         retry is not first
