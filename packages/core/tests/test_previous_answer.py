@@ -1,0 +1,322 @@
+"""A follow-up is answered as an edit of the answer shown before it (previous_answer.py):
+each path reads that answer as data, the path that wrote it edits it, and the SQL writer's
+edit keeps what it does not say it changes. Synthetic warehouse only."""
+
+import json
+from datetime import UTC, date, datetime
+
+import pytest
+
+from core.analysis.athena import QueryResult
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.query import direct, intent
+from core.query.answer import answer
+from core.query.direct import WrittenSql, answer_directly
+from core.query.intent import IntentError, to_spec
+from core.query.path import Path, PathAnswer
+from core.query.previous_answer import (
+    FOLLOWS_ELSEWHERE,
+    Change,
+    PreviousAnswer,
+    authored,
+    following,
+    payload,
+    preferred,
+    unkept,
+)
+from core.query.spec import ROWS_SHOWN, QuerySpec
+from core.sqltree import Names, column, cut_first, select
+
+TODAY = date(2026, 11, 5)
+CATALOG = {"id", "region", "score", "amount", "active"}
+
+BEFORE_SQL = (
+    'SELECT o.id AS "Order", o.score AS "Score" FROM db.orders AS o '
+    "WHERE o.region = 'North' AND o.amount > 100 ORDER BY \"Score\" DESC LIMIT 10"
+)
+BEFORE = PreviousAnswer(
+    question="Top 10 northern orders over 100 by score",
+    engine="direct",
+    sql=BEFORE_SQL,
+    columns=("Order", "Score"),
+)
+
+
+def snapshot():
+    return KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 11, 5, tzinfo=UTC),
+        analysis_runs=[],
+        tables=[
+            TableKnowledge(
+                id="db.orders",
+                source_id="s",
+                database="db",
+                name="orders",
+                role="event",
+                columns=[
+                    ColumnKnowledge(name="id", type="bigint", role="identifier"),
+                    ColumnKnowledge(name="region", type="string", role="dimension"),
+                    ColumnKnowledge(name="score", type="double", role="measure"),
+                    ColumnKnowledge(name="amount", type="double", role="measure"),
+                ],
+            )
+        ],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+
+
+def test_an_edit_keeping_everything_and_adding_a_column_loses_nothing():
+    edited = (
+        'SELECT o.id AS "Order", o.score AS "Score", o.amount AS "Amount" '
+        "FROM db.orders o WHERE (o.amount > 100.0) AND o.region = 'North' "
+        "ORDER BY 2 DESC LIMIT 10"
+    )
+    assert unkept(BEFORE, edited, [], CATALOG) == []
+
+
+def test_an_edit_dropping_a_condition_the_top_n_the_sort_and_a_column_says_each():
+    edited = "SELECT o.id AS \"Order\" FROM db.orders o WHERE o.region = 'North' ORDER BY 1"
+    lost = unkept(BEFORE, edited, [], CATALOG)
+    assert lost == [
+        "column 'Score'",
+        "condition o.amount > 100",
+        "LIMIT 10",
+        "ORDER BY score DESC",
+    ]
+
+
+def test_what_changed_lists_is_no_loss():
+    edited = (
+        'SELECT o.id AS "Order", o.score AS "Score" FROM db.orders o '
+        "WHERE o.region = 'North' AND o.amount > 500 ORDER BY \"Score\" DESC LIMIT 10"
+    )
+    changed = [Change(part="conditions", previous="o.amount > 100", now="o.amount > 500")]
+    assert unkept(BEFORE, edited, changed, CATALOG) == []
+    assert unkept(BEFORE, edited, [], CATALOG) == ["condition o.amount > 100"]
+
+
+def test_the_top_n_kept_inside_a_cte_is_kept():
+    edited = (
+        "WITH top AS (SELECT o.id, o.score FROM db.orders o WHERE o.region = 'North' "
+        "AND o.amount > 100 ORDER BY o.score DESC LIMIT 10) "
+        'SELECT t.id AS "Order", t.score AS "Score" FROM top t ORDER BY "Score" DESC'
+    )
+    assert unkept(BEFORE, edited, [], CATALOG) == []
+
+
+def test_ontop_null_bindings_are_no_condition_said():
+    before = PreviousAnswer(
+        question="q",
+        engine="ontop",
+        sql=(
+            'SELECT r1."id" AS "id" FROM db.orders r1 '
+            'WHERE r1."region" = \'North\' AND NOT r1."id" IS NULL'
+        ),
+        columns=("id",),
+    )
+    assert unkept(before, "SELECT id FROM db.orders WHERE region = 'North'", [], CATALOG) == []
+    direct_before = PreviousAnswer(question="q", engine="direct", sql=before.sql, columns=("id",))
+    assert unkept(direct_before, "SELECT id FROM db.orders WHERE region = 'North'", [], CATALOG)
+
+
+def test_a_condition_on_no_catalog_column_is_not_read():
+    before = PreviousAnswer(
+        question="q",
+        engine="ontop",
+        sql='SELECT x."v0" AS "s" FROM (SELECT score AS v0 FROM db.orders) x WHERE x."v0" > 3',
+        columns=("s",),
+    )
+    assert unkept(before, 'SELECT score AS "s" FROM db.orders', [], CATALOG) == []
+
+
+def test_authored_takes_the_host_cap_and_window_off():
+    capped = f"SELECT id FROM db.orders ORDER BY id LIMIT {ROWS_SHOWN + 1}"
+    assert "LIMIT" not in authored(capped)
+    kept = "SELECT id FROM db.orders ORDER BY id LIMIT 5"
+    assert "LIMIT 5" in authored(kept)
+    inner = select(column(None, "id")).from_("db.orders")
+    cut = cut_first(inner, [(1, True, False)], [(1, True, False)], ROWS_SHOWN + 1, Names())
+    assert authored(cut.sql(dialect="trino")) == authored(inner.sql(dialect="trino"))
+    assert authored("not sql at all (") == "not sql at all ("
+
+
+def test_no_previous_answer_says_nothing_and_changes_no_tool():
+    assert payload("sql") == payload("spec") == payload("sparql") == payload("review") == {}
+    assert "edits_previous" not in json.dumps(direct.tool_spec())
+    assert "edits_previous" not in json.dumps(intent.tool_spec())
+
+
+def test_each_reader_reads_the_answer_as_its_path_wrote_it():
+    spec = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": [{"table": "db.orders", "aggregation": "count", "label": "orders"}],
+        }
+    )
+    by_spec = PreviousAnswer(question="q", engine="queryspec", sql="SELECT 1", spec=spec)
+    by_ontop = PreviousAnswer(question="q", engine="ontop", sql="SELECT 1", sparql="SELECT ?x {}")
+    with following(by_spec):
+        assert "spec" in payload("spec")["previous_answer"]
+        assert payload("sql")["previous_answer"]["sql"].strip() == "SELECT\n  1"
+    with following(by_ontop):
+        assert payload("sparql")["previous_answer"]["sparql"] == "SELECT ?x {}"
+        assert "sql" in payload("spec")["previous_answer"]
+    with following(BEFORE):
+        said = payload("review")["previous_answer"]
+        assert said["columns"] == ["Order", "Score"] and said["rule"]
+    assert payload("sql") == {}
+
+
+def test_the_path_that_wrote_it_is_asked_first():
+    paths = [Path("ontop", lambda *_: None), Path("direct", lambda *_: None)]
+    assert [p.engine for p in preferred(paths)] == ["ontop", "direct"]
+    with following(BEFORE):
+        assert [p.engine for p in preferred(paths)] == ["direct", "ontop"]
+
+
+class Model:
+    def __init__(self, *inputs):
+        self.inputs = iter(inputs)
+        self.calls = []
+
+    def converse(self, **request):
+        self.calls.append(request)
+        return {
+            "output": {"message": {"content": [{"toolUse": {"input": next(self.inputs)}}]}},
+            "usage": {"inputTokens": 10, "outputTokens": 5},
+        }
+
+
+def _sent(request):
+    return json.loads(request["messages"][-1]["content"][0]["text"])
+
+
+def test_the_spec_writer_steps_aside_for_an_answer_another_path_wrote():
+    model = Model({"answerable": False, "edits_previous": True})
+    with following(BEFORE), pytest.raises(IntentError) as caught:
+        to_spec("Also show the amount", snapshot(), model, "test", TODAY)
+    assert caught.value.code == FOLLOWS_ELSEWHERE and not caught.value.raw
+    request = model.calls[0]
+    assert _sent(request)["previous_answer"]["sql"]
+    tool = request["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"]
+    assert "edits_previous" in tool["properties"]
+
+
+def test_a_follow_up_editing_sql_goes_to_the_path_that_wrote_it():
+    model = Model({"answerable": False, "edits_previous": True})
+    asked = []
+
+    def run(question, known, periods):
+        asked.append(question)
+        return PathAnswer(status="answered", sql=BEFORE_SQL, columns=["Order"], rows=[["1"]])
+
+    with following(BEFORE):
+        found = answer(
+            "Also show the amount",
+            snapshot(),
+            client=model,
+            model_id="test",
+            today=TODAY,
+            check=False,
+            run_sql=lambda *_: QueryResult([], [], 0),
+            later=[Path("direct", run)],
+        )
+    assert found.status == "answered" and found.engine == "direct"
+    assert asked == ["Also show the amount"]
+    assert FOLLOWS_ELSEWHERE in [f.kind for f in found.fallthrough]
+
+
+def test_a_new_question_in_the_conversation_is_the_spec_writer_s_own():
+    spec = {
+        "answerable": True,
+        "edits_previous": False,
+        "measures": [{"table": "db.orders", "aggregation": "count", "label": "orders"}],
+    }
+    with following(BEFORE):
+        found, _ = to_spec("How many orders?", snapshot(), Model(spec), "test", TODAY)
+    assert found.measures[0].aggregation == "count"
+
+
+def test_the_sql_writer_s_edit_dropping_a_condition_is_sent_back_once(monkeypatch):
+    dropped = WrittenSql(
+        answerable=True,
+        sql='SELECT o.id AS "Order", o.score AS "Score" FROM db.orders o '
+        "WHERE o.region = 'North' ORDER BY \"Score\" DESC LIMIT 10",
+        edits_previous=True,
+    )
+    kept = dropped.model_copy(update={"sql": BEFORE_SQL})
+    writes, told = iter([dropped, kept]), []
+
+    def written(*args, failed=None, **kwargs):
+        told.append(failed)
+        return next(writes), {}
+
+    monkeypatch.setattr("core.query.direct.write_sql", written)
+    with following(BEFORE):
+        found = answer_directly(
+            "Also only big ones",
+            snapshot(),
+            client=None,
+            model_id="test",
+            run_sql=lambda *_: QueryResult(["Order", "Score"], [["1", "2"]], 0),
+            today=TODAY,
+        )
+    assert found.status == "answered"
+    assert told[0] is None and "o.amount > 100" in told[1][1]
+
+
+def test_an_edit_keeping_a_compared_rounding_is_read_as_the_previous_answer_ran(monkeypatch):
+    """The previous answer's SQL is the one that ran, its compared rounding unrounded
+    (exact_numbers): the edit, written with that rounding again, is compared as it runs
+    too, so the condition it keeps is no condition dropped."""
+    from core.query.exact_numbers import exact_numbers
+
+    written_sql = (
+        'SELECT o.id AS "Order", ROUND(o.score, 2) AS "Score" FROM db.orders o '
+        'WHERE ROUND(o.score, 2) > 8 ORDER BY "Score" DESC LIMIT 10'
+    )
+    ran = exact_numbers(written_sql, snapshot())
+    assert "WHERE o.score > 8" in ran
+    # The writer is shown that SQL and may write it back: it runs as it is.
+    assert exact_numbers(ran, snapshot()) == ran
+    before = PreviousAnswer(
+        question="Top 10 orders scoring over 8",
+        engine="direct",
+        sql=ran,
+        columns=("Order", "Score"),
+    )
+    kept = WrittenSql(answerable=True, sql=written_sql, edits_previous=True)
+    told = []
+
+    def written(*args, failed=None, **kwargs):
+        told.append(failed)
+        return kept, {}
+
+    monkeypatch.setattr("core.query.direct.write_sql", written)
+    with following(before):
+        found = answer_directly(
+            "The same again",
+            snapshot(),
+            client=None,
+            model_id="test",
+            run_sql=lambda *_: QueryResult(["Order", "Score"], [["1", "8.5"]], 0),
+            today=TODAY,
+        )
+    assert found.status == "answered"
+    assert told == [None]
+
+
+def test_the_sql_writer_s_request_carries_the_answer_and_its_edit_fields():
+    model = Model({"answerable": True, "sql": BEFORE_SQL, "edits_previous": True, "changed": []})
+    with following(BEFORE):
+        written, _ = direct.write_sql("Also the amount", snapshot(), model, "test", TODAY)
+    assert written.edits_previous is True
+    request = model.calls[0]
+    assert "LIMIT 10" in _sent(request)["previous_answer"]["sql"]
+    schema = request["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"]
+    assert {"edits_previous", "changed"} <= set(schema["properties"])

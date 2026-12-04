@@ -32278,7 +32278,18 @@
         "type": "null"
        }
       ],
-      "description": "질문이 상위·하위 n개를 물을 때만. 없으면 모든 그룹을 보여 준다 (순서는 정해져 있다: 시간 기준이면 시간 순, 아니면 첫 측정값이 큰 순)"
+      "description": "질문이 상위·하위 n개를 물을 때만. 없으면 모든 그룹을 보여 준다 (순서: sort가 있으면 그 순, 없으면 시간 기준이면 시간 순, 아니면 첫 측정값이 큰 순)"
+     },
+     "sort": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Sort"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "질문이 행을 보일 순서를 한 측정값으로 정할 때만 (예: 'X 순으로 정렬', 'X가 높은 순으로'): 그 측정값과 방향. top이 있으면 top의 n개를 고른 뒤 이 순서로 보인다. 상위·하위 n개를 고를 순위는 top.measure"
      },
      "offset": {
       "type": "integer",
@@ -36092,6 +36103,28 @@
     "title": "SharedAxis",
     "description": "Two columns of different tables holding the same values with no key between them\n(a campaign's channel, a player's acquisition channel): where the figures of the two\ntables meet, a breakdown by one reads as the other. Measured on their values."
    },
+   "Sort": {
+    "properties": {
+     "measure": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Measure",
+      "description": "정렬할 measures의 순서(0부터, 파생 측정값도 된다)"
+     },
+     "lowest": {
+      "type": "boolean",
+      "title": "Lowest",
+      "description": "true: 낮은 값부터",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "measure"
+    ],
+    "title": "Sort",
+    "description": "The order the question asks the rows shown in, by one measure, the highest first or\nthe lowest: every row, or the top n once they are picked (definition table\norder.asked)."
+   },
    "Source": {
     "properties": {
      "id": {
@@ -38537,6 +38570,13 @@
       "title": "Lowest",
       "description": "true: 가장 낮은 n개 (하위 n)",
       "default": false
+     },
+     "measure": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Measure",
+      "description": "순위를 매길 measures의 순서(0부터, 파생 측정값도 된다). 질문이 순위를 매기는 값이 첫 측정값이 아닐 때만",
+      "default": 0
      }
     },
     "type": "object",
@@ -38544,7 +38584,7 @@
      "n"
     ],
     "title": "Top",
-    "description": "The first n rows by the first measure: the highest, or the lowest."
+    "description": "The first n rows by one measure (the first unless `measure` names another): the\nhighest, or the lowest."
    },
    "TopPerGroup": {
     "properties": {

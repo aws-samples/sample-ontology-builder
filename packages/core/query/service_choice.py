@@ -1515,6 +1515,7 @@ def _apart(
     if (
         spec.dimensions
         or spec.top is not None
+        or spec.sort is not None
         or spec.top_per_group is not None
         or spec.funnel is not None
         or spec.over is not None

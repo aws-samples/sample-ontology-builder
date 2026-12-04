@@ -31,7 +31,7 @@ from core.query.plan.nodes import (
     Scan,
 )
 from core.query.plan.resolve import resolve
-from core.query.plan.resolve_fields import set_fields
+from core.query.plan.resolve_fields import ranking, set_fields
 from core.query.plan.resolve_tables import (
     _bound_join,
     bound_column,
@@ -244,6 +244,7 @@ def bind(
             update={
                 "dimensions": [],
                 "top": None,
+                "sort": None,
                 "offset": 0,
                 "filters": [c for c in spec.filters if c.table != dim.table],
             }
@@ -342,6 +343,7 @@ def bind(
         table.id: table
         for table in (bridge, entity, category, *(join.parent.knowledge for join in path))
     }
+    ranked, shown_in = ranking(spec)  # of its one figure, the count (m0)
     evidence = _rule_evidence(scoped)
     rules = {facts.id: _rules_checked(snapshot, evidence, facts, source)}
     for table in lookup_tables.values():
@@ -363,6 +365,8 @@ def bind(
         lowest=spec.top.lowest if spec.top else False,
         offset=0,
         set_fields=set_fields(spec),
+        ranked=ranked,
+        sort=shown_in,
         membership=binding,
     )
 
@@ -383,7 +387,7 @@ def check_read_scope(snapshot: KnowledgeSnapshot, bound: BoundSpec, read: frozen
 
 def population(spec: BoundSpec) -> tuple[Plan, Aggregate]:
     """The same complete single-measure row population used by an inner query."""
-    own = replace(spec, dimensions=(), membership=None, top=None, offset=0)
+    own = replace(spec, dimensions=(), membership=None, top=None, sort=None, offset=0)
     shown, _ = part(own, inner=True)
     assert isinstance(shown.input, Aggregate)
     return shown.input.input, shown.input
