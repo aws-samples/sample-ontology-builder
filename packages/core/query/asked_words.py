@@ -394,6 +394,74 @@ _SAID: dict[str, dict[str, str]] = {
         ),
         "ja": "構造化クエリではこの計算を表せなかったため、別の経路で計算しました。",
     },
+    # Not questions back: a path's or a retry's reason, read by an API or MCP reader beside
+    # the answer. Korean's words are the web's catalog keys (locales/*/server.ts).
+    "ontop_skipped": {
+        "ko": "이 대화 차례에서 Ontop이 이미 실패해 건너뜁니다.",
+        "en": "Ontop already failed in this conversation turn, so it is skipped.",
+        "ja": "この会話のターンではOntopがすでに失敗したためスキップします。",
+    },
+    "retry_over_budget": {
+        "ko": (
+            "테이블 {asked}개로 답하지 못해 {picked}개로 넓혀 다시 물으려 했지만, 질문에 싣는 "
+            "지식이 재시도 한도(약 {budget} 토큰) 안에 들지 않아 다시 묻지 않았습니다. "
+            "첫 시도의 결과입니다."
+        ),
+        "en": (
+            "It could not answer with {asked} tables and tried to ask again with {picked}, but "
+            "the knowledge sent with the question did not fit the retry limit (about {budget} "
+            "tokens), so it was not asked again. This is the first attempt's result."
+        ),
+        "ja": (
+            "{asked}個のテーブルで回答できず{picked}個に広げて再度尋ねようとしましたが、質問に"
+            "載せる知識が再試行の上限(約{budget}トークン)に収まらなかったため再度尋ねません"
+            "でした。最初の試行の結果です。"
+        ),
+    },
+    "retry_same_tables": {
+        "ko": "넓힌 후보(테이블 {picked}개)가 처음 물은 테이블과 같아 다시 묻지 않았습니다.",
+        "en": (
+            "The widened candidates ({picked} tables) were the same as the tables first asked "
+            "with, so it was not asked again."
+        ),
+        "ja": (
+            "広げた候補(テーブル{picked}個)が最初に尋ねたテーブルと同じだったため、"
+            "再度尋ねませんでした。"
+        ),
+    },
+    "retry_same_tables_within": {
+        "ko": (
+            "넓힌 후보(테이블 {picked}개) 중 한도 안에 드는 것이 처음 물은 테이블과 같아 "
+            "다시 묻지 않았습니다."
+        ),
+        "en": (
+            "Of the widened candidates ({picked} tables), those within the limit were the same "
+            "as the tables first asked with, so it was not asked again."
+        ),
+        "ja": (
+            "広げた候補(テーブル{picked}個)のうち上限内に収まるものが最初に尋ねたテーブルと"
+            "同じだったため、再度尋ねませんでした。"
+        ),
+    },
+    "retry_failed": {
+        "ko": "넓힌 재시도(테이블 {tables}개)도 답하지 못했습니다{why}",
+        "en": "The widened retry ({tables} tables) did not answer either{why}",
+        "ja": "広げた再試行(テーブル{tables}個)でも回答できませんでした{why}",
+    },
+    "retry_failed_within": {
+        "ko": (
+            "넓힌 재시도(테이블 {tables}개, 후보 {picked}개 중 한도 안에 드는 것만)도 "
+            "답하지 못했습니다{why}"
+        ),
+        "en": (
+            "The widened retry ({tables} tables, only those of {picked} candidates within the "
+            "limit) did not answer either{why}"
+        ),
+        "ja": (
+            "広げた再試行(テーブル{tables}個、候補{picked}個のうち上限内に収まるもののみ)でも"
+            "回答できませんでした{why}"
+        ),
+    },
 }
 
 
