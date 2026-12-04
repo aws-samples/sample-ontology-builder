@@ -83,6 +83,8 @@ def test_the_same_wrong_twice_is_refused_by_its_code_with_what_was_wrong():
     written = _ask(model)
     assert not written.answerable
     assert written.reason.startswith(f"[{REPAIR_FAILED}]")
+    # Coded: the path fails on it and passes on, never said as a refusal (paths.py).
+    assert written._failure == REPAIR_FAILED
     assert "base_dt" in written.reason and "문자로 쓰인 날짜" in written.reason
     assert len(model.sent) == 2
 
@@ -93,7 +95,7 @@ def test_an_answer_said_answerable_with_no_sparql_is_asked_once_as_such_then_ref
     written = _ask(model)
     assert len(model.sent) == 2
     assert "answerable이 true인데 sparql이 비어 있습니다" in model.sent[1][-1]["content"][0]["text"]
-    assert written.reason.startswith(f"[{EMPTY_ANSWER}]")
+    assert written.reason.startswith(f"[{EMPTY_ANSWER}]") and written._failure == EMPTY_ANSWER
     assert "29일까지만" in written.reason
 
 
@@ -101,6 +103,7 @@ def test_an_answer_cut_off_at_the_output_limit_is_never_asked_again():
     model = Model("cut")
     written = _ask(model)
     assert not written.answerable and written.reason.startswith(f"[{CUT_OFF}]")
+    assert written._failure == CUT_OFF
     assert len(model.sent) == 1
 
 
@@ -173,6 +176,9 @@ def test_sparql_written_under_answerable_false_is_asked_once_then_taken_or_refus
     model = Model(dict(torn), dict(torn))
     written = _ask(model)
     assert written.reason.startswith(f"[{CONTRADICTORY}]") and "7/29까지로" in written.reason
+    assert written._failure == CONTRADICTORY
+    # The model's own refusal is no failure of the loop: said as the model wrote it.
+    assert _ask(Model({"answerable": False, "reason": "7월 자료가 없습니다"}))._failure == ""
 
 
 def test_a_plain_refusal_is_taken_at_once():

@@ -1112,15 +1112,13 @@ def _spec_path(
                     return result.model_copy(
                         update={"message": message, "refusal": _refusal(REQUIRED, {})}
                     ), _fell(REQUIRED, message)
-                message = str(error)
-                if error.code == FOLLOWS_ELSEWHERE:
-                    # Stepping aside for the path that wrote the answer edited: why is the
-                    # cascade's (the fall-through's reason), never the reader's words. Said
-                    # nothing, no later path answering says it refused or failed in the
-                    # reader's language (answer, _refusal_said; BIRD-Interact s2d: this
-                    # Korean reason ended an English follow-up).
-                    return result, _fell(error.code, message)
-                return result.model_copy(update={"message": message}), _fell(error.code, message)
+                # Stepping aside for the path that wrote the answer edited, or a reading the
+                # model did not give in shape: why is the cascade's (the fall-through's
+                # reason), never the reader's words. Said nothing, no later path answering
+                # says it refused or failed in the reader's language (answer, _refusal_said;
+                # BIRD-Interact s2d: the step-aside's Korean reason ended an English
+                # follow-up; s2f: "모델이 질문을 해석하지 못했습니다." an English first turn).
+                return result, _fell(error.code, str(error))
             # An answer out of shape is sent back once, as a spec that does not compile is:
             # the call it made and an error result. The call's bare template too
             # ({"$PARAMETER_NAME": "answerable"}): asked afresh, the same request, it came
@@ -2949,6 +2947,10 @@ SPEC_NARROW = "spec.narrow_view"
 # catalog (catalog_lacks: nothing named, or something it holds): a claim, not a fact
 # measured of the knowledge, so it goes on. Final only when every name it gave is absent.
 SPEC_UNVERIFIED = "spec.absence_unverified"
+# The QuerySpec not asked: it asked again a choice the person had answered in their own
+# words (application question_runner). A later path, writing its own SQL with those words
+# as told, reads the question instead (_cascade, `spec_aside`).
+SPEC_ASIDE = "spec.choice_answered_in_words"
 _FINAL = {
     "not_answerable",
     "records.source_required",
@@ -3146,7 +3148,35 @@ def refused_by_doubt(doubt: Fallthrough | None, read: Read | None) -> Refusal | 
         return None
     if doubt.difference == "condition_extra" and not _not_a_rule(doubt.column, read):
         return None
-    return _refusal(f"review.{doubt.difference}", {"stated": doubt.stated, "problem": doubt.reason})
+    return _refusal(
+        f"review.{doubt.difference}", {"stated": doubt.stated, "problem": _doubt_said(doubt)}
+    )
+
+
+def _doubt_said(doubt: Fallthrough) -> str:
+    """The review's doubt as the reader reads it: its words, written in the reader's
+    language (review, reader_payload); written in another (BIRD-Interact s2f: a Korean
+    doubt ended an English answer), the question's own words it names, else the catalog's
+    pointer to the query shown. A text whose script tells no language is kept."""
+    from core.query.asked_words import READER
+
+    reader = READER.get()
+    if _written_in(doubt.reason) in (None, reader):
+        return doubt.reason
+    if doubt.stated.strip() and _written_in(doubt.stated) in (None, reader):
+        return doubt.stated.strip()
+    return asked_sentence("doubt_unsaid", options="", language=reader)
+
+
+def _written_in(text: str) -> str | None:
+    """The language most of a text's words are written in, by script (label_language): a
+    value quoted in another script is one word of the sentence. None: none tells."""
+    from collections import Counter
+
+    from core.knowledge.semantics import label_language
+
+    told = Counter(found for word in text.split() if (found := label_language(word)))
+    return told.most_common(1)[0][0] if told else None
 
 
 def _not_a_rule(column: str, read: Read | None) -> bool:
@@ -3821,6 +3851,7 @@ def _cascade(
     chosen: Sequence[str] = (),
     fresh: Fresh | None = None,
     stopped: Stopped | None = None,
+    spec_aside: bool = False,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -3843,29 +3874,43 @@ def _cascade(
     knowledge with the newest data refreshed for its execution (_by_spec): every
     step after it reads that. `stopped`: whether the question's asker stopped it, asked
     before each path (a query its run_sql runs asks it too): Cancelled is raised.
+    `spec_aside`: the QuerySpec is not asked (SPEC_ASIDE): the later paths read the
+    question, and none answering, it ends as a choice not applied (choice_repeated).
     """
     step = on_step or (lambda _: None)
     check_stopped(stopped)
-    if on_path:
-        on_path("queryspec")
-    with span("path", path="queryspec"):
-        first, fell = _by_spec(
-            question,
-            snapshot,
-            engine=engine or ModelSpecEngine(client, model_id),
-            client=client,
-            model_id=model_id,
-            run_sql=run_sql,
-            today=today,
-            history=history,
-            answered=answered,
-            check=check,
-            on_step=step,
-            split=split,
-            part=part,
-            chosen=chosen,
-            fresh=fresh,
+    if spec_aside:
+        said = asked_sentence("choice_repeated", options="")
+        first = Answer(
+            question=question,
+            status="not_answerable",
+            message=said,
+            knowledge_version=snapshot.version,
         )
+        fell: Fallthrough | None = Fallthrough(
+            engine="queryspec", kind=SPEC_ASIDE, code=SPEC_ASIDE, reason=said
+        )
+    else:
+        if on_path:
+            on_path("queryspec")
+        with span("path", path="queryspec"):
+            first, fell = _by_spec(
+                question,
+                snapshot,
+                engine=engine or ModelSpecEngine(client, model_id),
+                client=client,
+                model_id=model_id,
+                run_sql=run_sql,
+                today=today,
+                history=history,
+                answered=answered,
+                check=check,
+                on_step=step,
+                split=split,
+                part=part,
+                chosen=chosen,
+                fresh=fresh,
+            )
     first, fell = _held(first, fell, snapshot, question)
     if first.status == "answered" and first.engine == "queryspec" and first.sql:
         # What its SQL left out of a definition in hand, said (told_parts).
@@ -4297,11 +4342,15 @@ def _said_by_a_later_path(first: Answer, passed: list[Fallthrough]) -> str:
     proving the graph empty, a projection lost in translation) is about the path's own
     mechanics, never said to the reader in its place (2026-12-04: "[ontop.proved_empty]
     Ontop이 매핑만으로 …" ended English answers). So where it stepped aside for the path
-    that wrote the answer a follow-up edits, or refused for a want the code did not find
-    (SPEC_UNVERIFIED): its words are of its own routing, or a claim of the catalog."""
+    that wrote the answer a follow-up edits, refused for a want the code did not find
+    (SPEC_UNVERIFIED), or was not asked (SPEC_ASIDE): its words are of its own routing, a
+    claim of the catalog, or none."""
     if first.status == "answered" or not passed:
         return ""
-    if passed[0].kind not in ("shape", FOLLOWS_ELSEWHERE) and passed[0].code != SPEC_UNVERIFIED:
+    if passed[0].kind not in ("shape", FOLLOWS_ELSEWHERE) and passed[0].code not in (
+        SPEC_UNVERIFIED,
+        SPEC_ASIDE,
+    ):
         return ""
     for fell in reversed(passed[1:]):
         if fell.kind == "not_answerable" and not fell.code and fell.reason.strip():

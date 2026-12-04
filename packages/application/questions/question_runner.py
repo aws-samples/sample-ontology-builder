@@ -864,68 +864,98 @@ class QuestionRunner(TermLearning, NewestData):
             if self.evidence and whole
             else None
         )
-        with (
-            following(previous),
-            reusing(reuse),
-            selected_scope(question.question, chosen),
-            asked_by_person(question.person_words),
-            asked_as_person(question.asked_as),
-            ontop_turn(question.project_id, logical_task),
-            hearing_specs(early.begin if early is not None else None),
-            hearing_plans(planned),
-        ):
-            result = self.ask(
-                question.project_id,
-                question.question,
-                snapshot,
-                earlier,
-                scope,
-                answered=answered_words(answered, chain),
-                # The path that wrote the answer before it, first: it edits what it wrote.
-                later=preferred(
-                    self.later(question.project_id, scope, earlier, billed=billed, stop=stop)
-                ),
-                on_path=on_path,
-                on_step=on_step,
-                # A part reads the day its question was asked on, and is not split again.
-                today=question.reference_day
-                or (
-                    question.asked_at.astimezone(LOCAL_ZONE).date() if question.parent_id else None
-                ),
-                split=self.split_questions and not question.parent_id,
-                part=bool(question.parent_id),
-                chosen=chosen,
-                billed=billed,
-                stop=stop,
-                response_language=question.response_language,
-                engine=ReplayEngine(selected_relationship) if selected_relationship else None,
-                relationship_replay=selected_relationship is not None,
+
+        def asking(aside: bool = False) -> Answer:
+            # The path that wrote the answer before it, first: it edits what it wrote. Set
+            # aside, the QuerySpec is not asked, and the model's SQL alone reads it.
+            later = preferred(
+                self.later(question.project_id, scope, earlier, billed=billed, stop=stop)
             )
+            with (
+                following(previous),
+                reusing(reuse),
+                selected_scope(question.question, chosen),
+                asked_by_person(question.person_words),
+                asked_as_person(question.asked_as),
+                ontop_turn(question.project_id, logical_task),
+                hearing_specs(early.begin if early is not None else None),
+                hearing_plans(planned),
+            ):
+                return self.ask(
+                    question.project_id,
+                    question.question,
+                    snapshot,
+                    earlier,
+                    scope,
+                    answered=answered_words(answered, chain),
+                    later=[p for p in later if p.engine == "direct"] if aside else later,
+                    on_path=on_path,
+                    on_step=on_step,
+                    # A part reads the day its question was asked on, and is not split again.
+                    today=question.reference_day
+                    or (
+                        question.asked_at.astimezone(LOCAL_ZONE).date()
+                        if question.parent_id
+                        else None
+                    ),
+                    split=self.split_questions and not question.parent_id,
+                    part=bool(question.parent_id),
+                    chosen=chosen,
+                    billed=billed,
+                    stop=stop,
+                    response_language=question.response_language,
+                    engine=ReplayEngine(selected_relationship) if selected_relationship else None,
+                    relationship_replay=selected_relationship is not None,
+                    spec_aside=aside,
+                )
+
+        result = asking()
         if question.term_answer and result.clarification is not None:
             from core.knowledge.forms import question_language
             from core.query.asked_words import asked
 
             repeated = decision_key(result.clarification)
-            for _reply, original in self._replies(question):
+            for reply, original in self._replies(question):
                 previous = original.answer.clarification if original.answer else None
-                if previous is not None and repeated and repeated == decision_key(previous):
+                if previous is None or not repeated or repeated != decision_key(previous):
+                    continue
+                told = reply.term_answer
+                if self.direct and told and told.option is None and (told.text or "").strip():
+                    # Answered in the person's own words (none of the options, or a
+                    # definition of its own) and asked again: the spec did not take them.
+                    # The question is read again by the model's SQL alone, the words told
+                    # as the term they define (_learn), not ended (BIRD-Interact s2f/s2g: a
+                    # definition told in words ended "the choice could not be applied").
+                    spent = result.tokens
+                    result = asking(aside=True)
                     result = result.model_copy(
                         update={
-                            "status": "not_answerable",
-                            "clarification": None,
-                            "message": asked(
-                                "choice_repeated",
-                                options="",
-                                language=question.response_language
-                                or question_language(question.question, snapshot.base_language),
-                            ),
-                            "rows": [],
-                            "columns": [],
-                            "column_types": [],
-                            "column_schema": None,
+                            "tokens": {
+                                k: spent.get(k, 0) + result.tokens.get(k, 0)
+                                for k in {*spent, *result.tokens}
+                            }
                         }
                     )
-                    break
+                    again = result.clarification
+                    if again is None or decision_key(again) != repeated:
+                        break
+                result = result.model_copy(
+                    update={
+                        "status": "not_answerable",
+                        "clarification": None,
+                        "message": asked(
+                            "choice_repeated",
+                            options="",
+                            language=question.response_language
+                            or question_language(question.question, snapshot.base_language),
+                        ),
+                        "rows": [],
+                        "columns": [],
+                        "column_types": [],
+                        "column_schema": None,
+                    }
+                )
+                break
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
         # Documents describe every table: a member kept to part of the data is not shown them.
@@ -1235,6 +1265,7 @@ class QuestionRunner(TermLearning, NewestData):
         stop: Stop | None = None,
         response_language: ResponseLanguage | None = None,
         relationship_replay: bool = False,
+        spec_aside: bool = False,
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are.
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
@@ -1242,7 +1273,8 @@ class QuestionRunner(TermLearning, NewestData):
         nothing is measured, so a spec compiles as it did then. `billed`: where the
         queries are billed, the later paths' too when they are given it; the answer says
         the sum (billed_bytes). `stop`: the question it answers; stopped by its asker,
-        Cancelled is raised at the next path or query, a running query stopped."""
+        Cancelled is raised at the next path or query, a running query stopped.
+        `spec_aside`: the QuerySpec is not asked, only `later` (answer.SPEC_ASIDE)."""
         billed = billed if billed is not None else Billed()
         stopped = stop.requested if stop is not None else None
         fresh: Callable[[KnowledgeSnapshot], KnowledgeSnapshot] | None = None
@@ -1331,6 +1363,7 @@ class QuestionRunner(TermLearning, NewestData):
                     # pins as well, by the pinned newest days.
                     count_to_the_data=True,
                     response_language=response_language,
+                    spec_aside=spec_aside,
                 )
                 attempt["outcome"] = found.status
                 attempt["failures"] = [
