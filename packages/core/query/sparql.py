@@ -403,6 +403,7 @@ def to_sparql(
     from core.query.alike_tables import selection_payload
     from core.query.asked_words import reader_payload
     from core.query.partitioned_scope import payload as partitioned_payload
+    from core.query.previous_answer import payload as previous_payload
 
     shown = fitted or fitted_vocabulary(snapshot)
     messages: list[dict[str, Any]] = [
@@ -418,6 +419,8 @@ def to_sparql(
                             **selection_payload(snapshot),
                             **partitioned_payload(snapshot),
                             **({"periods": [p.payload() for p in periods]} if periods else {}),
+                            # The answer shown before it: what an edit of it starts from.
+                            **previous_payload("sparql"),
                         },
                         ensure_ascii=False,
                     )

@@ -18,6 +18,7 @@ from typing import Any
 
 import sqlglot
 from pydantic import BaseModel, Field, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.json_text import fields_shown
@@ -71,6 +72,15 @@ from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
 from core.query.notes import Note, note, plain, texts
 from core.query.path import UNDEFINED_FIELD, PathAnswer, StatedPeriod, Undefined, types_for
+from core.query.previous_answer import (
+    Change,
+    SqlEdit,
+    previous_answer,
+    unkept,
+    unkept_message,
+    with_edit_fields,
+)
+from core.query.previous_answer import payload as previous_payload
 from core.query.prompt_knowledge import description_shown
 from core.query.read import answer_read
 from core.query.result_window import (
@@ -166,6 +176,10 @@ class WrittenSql(BaseModel):
             "생년월일 같은 날짜 범주나 기간 필터만 있는 경우도 null"
         ),
     )
+    # A follow-up's record of the previous answer it edits (previous_answer.SqlEdit): in
+    # the tool's schema only when there is one.
+    edits_previous: SkipJsonSchema[bool] = False
+    changed: SkipJsonSchema[list[Change]] = []
 
 
 class DirectError(ValueError):
@@ -460,6 +474,8 @@ def write_sql(
         **selection_payload(snapshot),
         **partitioned_payload(snapshot),
         **population_payload(snapshot),
+        # The answer shown before it, when there is one: what an edit of it starts from.
+        **previous_payload("sql"),
     }
     if periods:
         payload["periods"] = [p.payload() for p in periods]
@@ -498,7 +514,10 @@ def write_sql(
         modelId=model_id,
         system=system,
         messages=messages,
-        toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_sql"}}},
+        toolConfig={
+            "tools": [with_edit_fields(tool_spec(), SqlEdit)],
+            "toolChoice": {"tool": {"name": "record_sql"}},
+        },
         # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
         inferenceConfig={"maxTokens": READING_ANSWER_TOKENS},
     )
@@ -559,6 +578,20 @@ def _output_names(sql: str) -> list[str] | None:
 class Unfiltered(Exception):
     """SQL that leaves a person's default filter out (default_filter.unapplied_defaults):
     what it must add, for the model writing it again."""
+
+
+def _with_rules(snapshot: KnowledgeSnapshot, sql: str) -> str:
+    """`sql` as it runs, the row rules the host adds included: what the previous answer's
+    SQL, which ran so, is compared with. As written when they cannot be added (its run
+    says why)."""
+    from core.query.firewall import Refused
+    from core.query.row_policy import protect_row_policies
+    from core.query.text_match import insensitive_like
+
+    try:
+        return protect_row_policies(snapshot, insensitive_like(sql))
+    except Refused, NotReadOnly, sqlglot.errors.SqlglotError:
+        return sql
 
 
 @dataclass
@@ -661,9 +694,13 @@ def _answer_once(
     axis_sql_hash: str | None = None
     scanned_bytes = 0
     told = in_hand(snapshot)
-    # Sent back once for what it left out of a definition in hand (told_parts) or of what
-    # the question asks to be shown (asked_outputs), both in one turn: one more writing,
-    # the retry for a SQL that does not run kept. Said back already (`back`): not again.
+    # An edit of the previous answer (previous_answer.py) is held to what it keeps of it.
+    previous = previous_answer()
+    catalog = {c.name.casefold() for t in snapshot.tables for c in t.columns}
+    # Sent back once for what it left out of a definition in hand (told_parts), of what
+    # the question asks to be shown (asked_outputs) or of the previous answer it edits
+    # (previous_answer.unkept), all in one turn: one more writing, the retry for a SQL
+    # that does not run kept. Said back already (`back`): not again.
     failed = back
     may_send = back is None
     told_sent = False
@@ -732,12 +769,20 @@ def _answer_once(
             )
             names = _output_names(sql)
             absent = unshown(written.outputs, names) if names is not None else []
-            if missing or absent:
+            lost = (
+                unkept(previous, _with_rules(snapshot, sql), written.changed, catalog)
+                if previous is not None and written.edits_previous
+                else []
+            )
+            if missing or absent or lost:
                 if missing:
                     log.info("direct.told_unheld %d", len(missing))
+                if lost:
+                    log.info("direct.previous_unkept %d", len(lost))
                 said_back = [
                     *([repair(missing)] if missing else []),
                     *([sent_back(absent)] if absent else []),
+                    *([unkept_message(lost)] if lost else []),
                 ]
                 told_sent = True
                 failed, failed_axis = (sql, "\n\n".join(said_back)), written.time_axis
