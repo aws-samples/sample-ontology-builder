@@ -21,6 +21,8 @@ Rules:
 {{> query/sparql/counted}}
 {{> query/semantics/reading}}
 {{> query/sparql/lifecycle}}{{> query/semantics/per-bucket}}
+{{> query/semantics/population}}
+{{> query/semantics/rates}}
 - Tables with a `partition` column hold every day up to `newest`, the latest one.
   Event tables: a period filters the event's time column and the partition. Snapshot
   tables hold one row per entity per day: without a period, read the `newest` day.

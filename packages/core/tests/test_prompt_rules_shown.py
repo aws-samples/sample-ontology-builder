@@ -36,12 +36,17 @@ PLAIN = snapshot(
 # lists and explicit denominator_scope; direct's and sparql's default result windows and
 # explicit temporal axes; the prompts' numbered sections, their examples placeholders; all
 # three paths' words to the reader in the question's language, not Korean alone.
+# Sparql's and direct's population (each row of the table the answer reports on stays,
+# another table's figures joined to it from outside, 0 for none) and rates' grain (each
+# rate over the group, then the formula, never the formula per row averaged): both
+# passages shared (query/semantics/population, query/semantics/rates), sent whatever the
+# catalog shows.
 # Intent's reference-level join-ID rule is checked by synthetic catalog/schema tests in
 # test_intent_join_catalog; it has no live-model prompt-ab comparison.
 BEFORE = {
     intent: "1a42d583d202d6c9fa406bc323b240cc9284f193a8a82db656f610fe30103c96",
-    sparql: "077c1f5c1a0f455b41dbd4be743d8b5727ce210ad97e4f07c4a1e15584e60a88",
-    direct: "d1adfd3a8ae8f65aee461b5afad59ad1ef2a42e184bd7075628bcff127a7c37c",
+    sparql: "ed4b9b79e0cb988f5622056cbd97934d8dee462141202155aa48a7a2c48ce8f1",
+    direct: "93380492cdc52bb649fa5c893dcae9f335d54a05d749bbbb693ffd71fbc9adfd",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")

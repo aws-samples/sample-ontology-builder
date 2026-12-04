@@ -13,6 +13,8 @@ Rules:
   its filters). A ratio metric divides its two figures after aggregating.
 {{> query/semantics/reading}}
 {{> query/direct/lifecycle}}{{> query/semantics/per-bucket}}
+{{> query/semantics/population}}
+{{> query/semantics/rates}}
 - Join only on the listed keys. A join to a table with one row per key (N:1) does not
   multiply the rows; any other join can: aggregate each side first, then join.
 - A period running past a table's newest day (its `partition` newest) is answered for the
