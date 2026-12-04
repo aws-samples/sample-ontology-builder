@@ -15,6 +15,16 @@ Rules:
 {{> query/direct/lifecycle}}{{> query/semantics/per-bucket}}
 - Join only on the listed keys. A join to a table with one row per key (N:1) does not
   multiply the rows; any other join can: aggregate each side first, then join.
+- A table's `key` identifies one of its rows, counted unique; its `not_unique` column
+  sets were counted to repeat across its rows. Each entity the question lists or breaks
+  down by is grouped by the key of its table, or by the column a listed join carries to
+  that key, never by another column of it, which can name several (show that one beside
+  the key), unless the question names that column itself.
+- A figure a definition or the question gives of an entity (a trader's ratio, a source's
+  share) is that entity's: when its inputs are on the entity's many rows, aggregate each
+  input over the entity's rows, grouped by its key, then apply the formula to those
+  values. A figure across the entities (their average, their total) aggregates the
+  entities' values, each entity once, never the rows' own values.
 - A period running past a table's newest day (its `partition` newest) is answered for the
   days the data holds, never refused for the days it lacks: the answer says which days
   its values are of.

@@ -320,6 +320,8 @@ class Answer:
     rows: list[Row]
     order: str | None = None  # "time" | "rank" | "steps" | None
     time_key: int | None = None  # which key column is the time order
+    # Which measure (after the keys) a "rank" order is by: top.measure, or sort's.
+    ranked: int = 0
     descending: bool = True
     # A top/offset/per-group cut falls inside tied values: several row sets are right.
     tied_cut: bool = False
@@ -3964,14 +3966,26 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
                 loose = True
         rows = kept
         answer.candidates = [r for r in answer.candidates]
+    # D11, definition table order.asked: top and offset rank by top.measure (the first
+    # unless named); a sort asked shows the rows by its measure, and ranks them where no
+    # top cuts them.
+    named = [spec.top.measure if spec.top else 0, *([spec.sort.measure] if spec.sort else [])]
+    if any(spec.measures and not 0 <= m < len(spec.measures) for m in named):
+        raise Undefined("order.index")
+    if spec.sort is not None and not spec.measures:
+        raise Undefined("top.no_measure")
+    cutting = bool(spec.top or spec.offset)
+    by = k + (spec.top.measure if spec.top else 0)
     descending = not (spec.top and spec.top.lowest)
+    if spec.sort is not None and not cutting:
+        by, descending = k + spec.sort.measure, not spec.sort.lowest
     answer.descending = descending
     ranked = sorted(
-        [r for r in rows if r.required], key=lambda r: _rank_key(r.values[k], descending)
+        [r for r in rows if r.required], key=lambda r: _rank_key(r.values[by], descending)
     )
     optional = [r for r in rows if not r.required]
     limit = spec.limit if spec.top else contract.ROWS_SHOWN
-    if any(isinstance(r.values[k], Loose) for r in ranked) and (
+    if any(isinstance(r.values[by], Loose) for r in ranked) and (
         spec.top or spec.offset or len(ranked) > limit
     ):
         loose = True  # a value read two ways (D6) ranks two ways
@@ -3979,8 +3993,8 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
         start, stop = spec.offset, spec.offset + limit
         chosen = ranked[start:stop]
         for edge in (start, stop):
-            if 0 < edge < len(ranked) and _rank_key(ranked[edge - 1].values[k], descending) == (
-                _rank_key(ranked[edge].values[k], descending)
+            if 0 < edge < len(ranked) and _rank_key(ranked[edge - 1].values[by], descending) == (
+                _rank_key(ranked[edge].values[by], descending)
             ):
                 loose = True
         if optional:
@@ -3990,7 +4004,7 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
         rows = chosen
     elif len(ranked) > limit:
         answer.truncated = True
-        if t_i is not None:
+        if t_i is not None and spec.sort is None:
             # The newest buckets; within the oldest bucket kept, the groups in their order
             # (the other keys ascending): a cut that is the same every time.
             others = [i for i in range(k) if i != t_i]
@@ -4009,8 +4023,8 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
             rows = by_time[:limit]
         else:
             rows = ranked[:limit]
-            if _rank_key(ranked[limit - 1].values[k], descending) == _rank_key(
-                ranked[limit].values[k], descending
+            if _rank_key(ranked[limit - 1].values[by], descending) == _rank_key(
+                ranked[limit].values[by], descending
             ):
                 loose = True
         lo = hi = len(rows)
@@ -4023,12 +4037,18 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
     answer.tied_cut = loose
     answer.count_bounds = (lo, hi) if lo is not None else None
     binned = next((i for i, dr in enumerate(dims) if dr.kind == "bins"), None)
-    if t_i is not None:
+    if spec.sort is not None:
+        # Shown in the order asked: by its measure, whatever the cut ranked by.
+        answer.order, answer.ranked = "rank", spec.sort.measure
+        answer.descending = not spec.sort.lowest
+        shown_by, down = k + spec.sort.measure, answer.descending
+        rows = sorted(rows, key=lambda r: _rank_key(r.values[shown_by], down))
+    elif t_i is not None:
         answer.order, answer.time_key = "time", t_i
     elif binned is not None and not (spec.top or spec.offset) and spec.top_per_group is None:
         answer.order, answer.time_key = "bins", binned  # D21: in the ranges' order
     elif dims and spec.top_per_group is None:  # n per group: the order within is not fixed
-        answer.order = "rank"
+        answer.order, answer.ranked = "rank", by - k
     answer.rows = rows
     return answer
 

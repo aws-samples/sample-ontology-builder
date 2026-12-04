@@ -376,8 +376,17 @@ def to_sparql(
     from core.query.alike_tables import selection_payload
     from core.query.asked_words import reader_payload
     from core.query.partitioned_scope import payload as partitioned_payload
+    from core.query.untold_values import repair as untold_repair
+    from core.query.untold_values import untold
 
     shown = fitted or fitted_vocabulary(snapshot)
+    # What the code put beside the question: values a condition may be said by too.
+    beside = {
+        **selection_payload(snapshot),
+        **partitioned_payload(snapshot),
+        **({"periods": [p.payload() for p in periods]} if periods else {}),
+    }
+    told = [json.dumps(beside, ensure_ascii=False, default=str)]
     messages: list[dict[str, Any]] = [
         {
             "role": "user",
@@ -406,7 +415,7 @@ def to_sparql(
         ]
     tokens: dict[str, int] = {}
     said = ""
-    for _ in range(2):
+    for attempt in range(2):
         written, used, cut = _write(shown, system_for(snapshot), client, model_id, messages)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if cut:
@@ -452,6 +461,10 @@ def to_sparql(
                     if said.startswith(_ROWS):
                         return written, tokens
                     said = _ROWS + "\n".join(f"- {c}" for c in counts)
+                elif attempt == 0 and (lost := untold(snapshot, question, written.sparql, told)):
+                    # Rows kept by a value nothing given says: sent back once, and taken as
+                    # written again (the question's words may mean the value).
+                    said = untold_repair(lost)
                 else:
                     return written, tokens
         messages += [

@@ -48,6 +48,7 @@ from core.query.spec import (
     QuerySpec,
     RowsHaving,
     RowsIn,
+    Sort,
     Step,
     Top,
     TopPerGroup,
@@ -1140,6 +1141,15 @@ def example(c: Chooser, w: World | None = None) -> Example:
     if dims and c.chance(0.08):
         spec["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<="]), value=2.0)]
         feats.add("compare")
+    if dims and len(measures) > 1 and c.chance(0.15):
+        # Ranked or shown by another figure than the first (definition table order.asked).
+        asked = c.int(1, len(measures) - 1)
+        if "top" in spec and c.chance(0.5):
+            spec["top"] = spec["top"].model_copy(update={"measure": asked})
+            feats.add("top.measure")
+        else:
+            spec["sort"] = Sort(measure=asked, lowest=c.chance(0.3))
+            feats.add("sort")
     if dims:
         feats.add("dimensions")
         for d in dims:

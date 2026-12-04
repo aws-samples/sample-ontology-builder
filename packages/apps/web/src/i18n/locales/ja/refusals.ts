@@ -154,6 +154,7 @@ export default {
   'near.no_coordinates': '{{table}}には座標の列（緯度・経度）がないため距離を測れません。',
   'near.table':
     '近いかどうかは数えるテーブル（{{counted}}）の行でだけ見ます：{{table}}の行で定義した関係です。',
+  'order.index': '順位または並び順を決める測定値({{measure}})がありません。',
   'over.aggregation':
     '{{measure}}: 段階ごとの結果を再び集める方法を決められず、計算しませんでした。',
   'over.measures': '内側のクエリには、派生値を含めず、集計する測定値を指定してください。',

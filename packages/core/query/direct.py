@@ -199,6 +199,11 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 "table": f"{table.database}.{table.name}",
                 "label": shown_labels[table.id],
                 "role": table.role,
+                # What identifies one row, counted unique, and the column sets counted to
+                # repeat across rows (knowledge/verify.py): an entity is grouped by its key,
+                # never by a column that names several of them.
+                **({"key": table.key_columns} if table.key_verified and table.key_columns else {}),
+                **({"not_unique": table.counted_not_unique} if table.counted_not_unique else {}),
                 "newest_data": table.latest_partition
                 or ({"date": table.newest_date} if table.newest_date else None),
                 **shown_availability(snapshot, table.id),

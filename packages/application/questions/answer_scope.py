@@ -256,6 +256,7 @@ COMPUTED_SPEC = frozenset(
         "top_share",
         "compare",
         "top",
+        "sort",
         "offset",
         # The tables read with their family's members (each one the reader may see).
         "combined",

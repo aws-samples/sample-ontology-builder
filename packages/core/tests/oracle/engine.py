@@ -264,8 +264,9 @@ def _ordered(expected: Answer, actual: list[tuple]) -> str | None:
         seen = [r[expected.time_key] for r in actual if r[expected.time_key] is not None]
         if any(a > b for a, b in itertools.pairwise(seen)):
             return "order: not in time order"
-    if expected.order == "rank" and k < len(expected.labels):
-        seen = [r[k] for r in actual if isinstance(r[k], int | float | Decimal)]
+    by = k + expected.ranked  # the measure the order is by (definition table order.asked)
+    if expected.order == "rank" and by < len(expected.labels):
+        seen = [r[by] for r in actual if isinstance(r[by], int | float | Decimal)]
         for a, b in itertools.pairwise(seen):
             if isinstance(a, float) and isinstance(b, float) and abs(a - b) <= 1e-9:
                 continue

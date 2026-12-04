@@ -118,6 +118,8 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     # used_terms or excluded_terms, never written as conditions, and the concepts a key
     # column is or names with each join's cardinality (concepts.md, sent with them only;
     # prompt-ab intent OK 2026-11-28); checked live on a synthetic catalog, 7 of 7).
+    # Repinned 2026-12-04 for the order a question asks: top.measure and sort name the
+    # figure ranked or sorted by, the measures kept in the question's column order.
     # The reference-level join-ID rule is covered by test_intent_join_catalog's synthetic
     # prompt/schema checks; it has no live-model prompt-ab run.
     # Every rule written (system_all); knowledge showing no dynamics and no code set is
@@ -127,7 +129,7 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
     assert "Write the period the question asks" in intent.system()
     assert (
         hashlib.sha256(intent.system_all().encode()).hexdigest()
-        == "23c20ab1393580c6d672840aee4a0fdf95bf002bc011fbd63b3c25a47e6440a7"
+        == "347a0cc510d99a3c3248ae0fa28061c96ff1e07459f9e0ba03aadc1c10ea72c9"
     )
 
 

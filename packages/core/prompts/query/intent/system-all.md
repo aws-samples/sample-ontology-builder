@@ -204,7 +204,13 @@ never force a question into fields that do not mean it.
   the same either way).
 - `top` only when the question asks for the first or last n (the top 5, the 3 lowest).
   Otherwise leave it out: every group is shown, in a fixed order (along time, else the
-  first measure highest first). There is no other ordering or row count to choose.
+  first measure highest first). There is no other row count to choose.
+- The measures are in the order the question lists its columns; the figure it ranks or
+  sorts by is named apart, never moved first for it: `top.measure` is the position of
+  the figure the first or last n are ranked by, when it is not the first (a computed
+  or derived figure is ranked as itself, never as a stored column of a similar name);
+  `sort` is the figure and direction the question asks every row shown in, with or
+  without `top`. Leave both out when the question asks no order.
 - The first n within each group is `top_per_group` on the group's dimension; rows after
   the first n are `offset`.
 - A number broken into ranges is a dimension on that column with `bins`, the edges

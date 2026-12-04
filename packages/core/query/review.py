@@ -92,8 +92,9 @@ def _shown(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
     ranks of the whole answer (ranks.rank_window) and the first n of each group."""
     said = []
     window = rank_window(spec)
-    if window and spec.measures:
-        said.append(ranks_said(window, _named(spec.measures[0], metrics)))
+    ranked = spec.top.measure if spec.top else 0
+    if window and 0 <= ranked < len(spec.measures):
+        said.append(ranks_said(window, _named(spec.measures[ranked], metrics)))
     per = spec.top_per_group
     if per and per.dimension < len(spec.dimensions) and per.measure < len(spec.measures):
         dimension = spec.dimensions[per.dimension]
