@@ -67,6 +67,7 @@ from core.query.data_availability import shown_availability
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.direct_order import UnprovedOrder, calculation_hash, prove_order
 from core.query.evaluate import NotReadOnly, read_only_tables
+from core.query.exact_numbers import exact_numbers
 from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
@@ -78,6 +79,8 @@ from core.query.previous_answer import (
     previous_answer,
     unkept,
     unkept_message,
+    unplaced,
+    unplaced_message,
     with_edit_fields,
 )
 from core.query.previous_answer import payload as previous_payload
@@ -586,15 +589,16 @@ class Unfiltered(Exception):
 
 
 def _with_rules(snapshot: KnowledgeSnapshot, sql: str) -> str:
-    """`sql` as it runs, the row rules the host adds included: what the previous answer's
-    SQL, which ran so, is compared with. As written when they cannot be added (its run
-    says why)."""
+    """`sql` as it runs, the row rules the host adds and its numbers as exact_numbers
+    writes them included: what the previous answer's SQL, which ran so, is compared with
+    (a rounding it compared is unrounded in it). As written when the rules cannot be added
+    (its run says why)."""
     from core.query.firewall import Refused
     from core.query.row_policy import protect_row_policies
     from core.query.text_match import insensitive_like
 
     try:
-        return protect_row_policies(snapshot, insensitive_like(sql))
+        return exact_numbers(protect_row_policies(snapshot, insensitive_like(sql)), snapshot)
     except Refused, NotReadOnly, sqlglot.errors.SqlglotError:
         return sql
 
@@ -702,10 +706,16 @@ def _answer_once(
     # An edit of the previous answer (previous_answer.py) is held to what it keeps of it.
     previous = previous_answer()
     catalog = {c.name.casefold() for t in snapshot.tables for c in t.columns}
+    layout = {
+        physical: [c.name for c in t.columns]
+        for t in snapshot.tables
+        if known.get(physical := f"{t.database}.{t.name}".lower()) == t.id
+    }
     # Sent back once for what it left out of a definition in hand (told_parts), of what
     # the question asks to be shown (asked_outputs) or of the previous answer it edits
-    # (previous_answer.unkept), all in one turn: one more writing, the retry for a SQL
-    # that does not run kept. Said back already (`back`): not again.
+    # (previous_answer.unkept), and a condition its edit adds after a step ranking the
+    # same rows without it (previous_answer.unplaced), all in one turn: one more writing,
+    # the retry for a SQL that does not run kept. Said back already (`back`): not again.
     failed = back
     may_send = back is None
     told_sent = False
@@ -774,20 +784,25 @@ def _answer_once(
             )
             names = _output_names(sql)
             absent = unshown(written.outputs, names) if names is not None else []
-            lost = (
-                unkept(previous, _with_rules(snapshot, sql), written.changed, catalog)
-                if previous is not None and written.edits_previous
-                else []
-            )
-            if missing or absent or lost:
+            lost: list[str] = []
+            late: list[str] = []
+            if previous is not None and written.edits_previous:
+                lost = unkept(previous, _with_rules(snapshot, sql), written.changed, catalog)
+                # Its numbers as they run (exact_numbers), as the previous answer's ran: a
+                # compared rounding it kept is a condition that answer holds already.
+                late = unplaced(previous, exact_numbers(sql, snapshot), layout)
+            if missing or absent or lost or late:
                 if missing:
                     log.info("direct.told_unheld %d", len(missing))
                 if lost:
                     log.info("direct.previous_unkept %d", len(lost))
+                if late:
+                    log.info("direct.previous_unplaced %d", len(late))
                 said_back = [
                     *([repair(missing)] if missing else []),
                     *([sent_back(absent)] if absent else []),
                     *([unkept_message(lost)] if lost else []),
+                    *([unplaced_message(late)] if late else []),
                 ]
                 told_sent = True
                 failed, failed_axis = (sql, "\n\n".join(said_back)), written.time_axis
@@ -832,6 +847,10 @@ def _answer_once(
             # refused before execution rather than returned with a warning.
             if missed := unapplied_defaults(snapshot, question, logical, sql):
                 raise Unfiltered(required_conditions(snapshot, missed))
+            # Compared and ordered unrounded, rounded as decimals, divided as fractions
+            # (exact_numbers); after the checks of what the writer wrote, before the
+            # window binds the SQL that runs.
+            sql = exact_numbers(sql, snapshot)
             base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
             # The display transform reads the original GROUP BY lineage. A latest
             # window wraps that query, without changing its output values.

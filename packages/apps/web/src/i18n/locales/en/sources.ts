@@ -477,6 +477,7 @@ export default {
     type: {
       string: 'Text',
       bigint: 'Integer',
+      decimal: 'Exact decimal',
       double: 'Decimal',
       date: 'Date',
       timestamp: 'Date and time',

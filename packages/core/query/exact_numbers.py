@@ -1,0 +1,554 @@
+"""Numbers in SQL a model or Ontop wrote, computed as the data writes them and rounded only
+where they are shown. The plan compiler writes no ROUND and divides in DOUBLE already.
+
+What Athena does (each recorded in tests/conformance/trino.json): a literal with a point
+is a DOUBLE (100.0); ROUND of a DOUBLE rounds its binary value, so a figure whose decimal
+ends in 5 can round down (0.285 to 0.28, 17.475 computed to 17.47); a DECIMAL divided or
+averaged keeps its scale (0.062 / 9 is 0.007); an integer divided by one is its whole
+part (7 / 2 is 3).
+
+So, before the SQL runs:
+- A value compared (<, <=, >, >=, BETWEEN) or ordered by is the value, not its rounding:
+  ROUND(x, 2) > 8 keeps the rows whose x is above 8, and an order is the values' own (a
+  tie of two rounded values is no tie). A figure a CTE or a subquery rounds is rounded
+  where it is shown instead, when what reads it only shows, compares or orders by it.
+  An equality keeps its rounding: a rounded value asked to be one.
+- A DOUBLE rounded is rounded as the decimal its 15 significant digits write (what a
+  double holds exactly): 0.285 to 0.29, as the data's decimals round.
+- A division of exact numbers (integers, decimals) and an average of decimals are taken
+  in DOUBLE where the quotient is a value: not where its whole part is meant (a grouping
+  key, FLOOR, %, an integer cast, a function's argument).
+
+SQL that does not parse, or holds none of these, is returned as it was.
+"""
+
+from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
+
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
+from sqlglot.optimizer.scope import Scope, traverse_scope
+
+from core.knowledge.model import KnowledgeSnapshot
+from core.sqltree import DIALECT, fragment
+
+INTEGER, DECIMAL, DOUBLE = "integer", "decimal", "double"
+# The significant digits a double holds exactly (DBL_DIG): a figure computed in DOUBLE is
+# the decimal they write, its last binary digits the arithmetic's, not the data's.
+DOUBLE_DIGITS = 15
+_KINDS = {
+    "tinyint": INTEGER,
+    "smallint": INTEGER,
+    "int": INTEGER,
+    "integer": INTEGER,
+    "bigint": INTEGER,
+    "decimal": DECIMAL,
+    "numeric": DECIMAL,
+    "double": DOUBLE,
+    "double precision": DOUBLE,
+}
+_COMPARED = (exp.GT, exp.GTE, exp.LT, exp.LTE)
+_ARITHMETIC = (exp.Add, exp.Sub, exp.Mul, exp.Div)
+_SAME_KIND = (exp.Abs, exp.Sum, exp.Min, exp.Max, exp.Round)
+_WHOLE = (exp.Count, exp.DateDiff, exp.Length, exp.RowNumber, exp.Rank, exp.DenseRank)
+_FRACTION = (exp.Pow, exp.Sqrt, exp.Ln, exp.Log, exp.Exp, exp.Stddev, exp.StddevSamp)
+_CHOICE = (exp.Coalesce, exp.Greatest, exp.Least)
+# Where a quotient stays a value on its way to the query's clause.
+_VALUE_HOLDERS = (
+    exp.Paren,
+    exp.Neg,
+    *_ARITHMETIC,
+    *_COMPARED,
+    exp.EQ,
+    exp.NEQ,
+    exp.Between,
+    exp.And,
+    exp.Or,
+    exp.Not,
+    exp.Abs,
+    exp.Round,
+    exp.Sum,
+    exp.Avg,
+    exp.Min,
+    exp.Max,
+    exp.Coalesce,
+    exp.Nullif,
+    exp.Greatest,
+    exp.Least,
+    exp.Case,
+    exp.If,
+    exp.Alias,
+    exp.Where,
+    exp.Having,
+    exp.Ordered,
+    exp.Order,
+    exp.Join,
+)
+
+
+def kind_of_type(text: str) -> str | None:
+    """A column or cast type's kind of number (integer, decimal, double); None for any
+    other type, REAL among them (its 7 digits are no double's)."""
+    base = text.strip().lower().split("(", 1)[0].strip()
+    return _KINDS.get(base)
+
+
+def _bare(node: exp.Expr | None) -> exp.Expr | None:
+    while isinstance(node, exp.Paren):
+        node = node.this
+    return node
+
+
+def _whole_number(node: exp.Expr | None) -> int | None:
+    node = _bare(node)
+    if isinstance(node, exp.Cast | exp.TryCast):
+        node = _bare(node.this)
+    if isinstance(node, exp.Literal) and node.is_number:
+        try:
+            value = Decimal(node.name)
+        except InvalidOperation:
+            return None
+        return int(value) if value == value.to_integral_value() else None
+    return None
+
+
+def _power_of_ten(node: exp.Expr | None) -> int | None:
+    value = _whole_number(node)
+    if value is None or value < 10:
+        return None
+    digits = str(value)
+    return len(digits) - 1 if digits == "1" + "0" * (len(digits) - 1) else None
+
+
+def rounding(node: exp.Expr | None) -> tuple[exp.Expr, int] | None:
+    """What `node` rounds and to how many decimals: ROUND(x, n), or ROUND(x * 10^n) /
+    10^n as SPARQL's ROUND (whole numbers only) is written to keep n decimals."""
+    node = _bare(node)
+    if isinstance(node, exp.Round):
+        digits = node.args.get("decimals")
+        places = 0 if digits is None else _whole_number(digits)
+        if places is None or not 0 <= places < DOUBLE_DIGITS:
+            return None
+        return node.this, places
+    if isinstance(node, exp.Div):
+        inner = _bare(node.this)
+        places = _power_of_ten(node.expression)
+        if places is None or not isinstance(inner, exp.Round) or inner.args.get("decimals"):
+            return None
+        scaled = _bare(inner.this)
+        if not isinstance(scaled, exp.Mul) or places >= DOUBLE_DIGITS:
+            return None
+        if _power_of_ten(scaled.expression) == places:
+            return scaled.this, places
+        if _power_of_ten(scaled.this) == places:
+            return scaled.expression, places
+    return None
+
+
+def _joined(kinds: list[str | None]) -> str | None:
+    """The kind arithmetic over these gives: a DOUBLE makes it one, integers stay integer."""
+    if DOUBLE in kinds:
+        return DOUBLE
+    if not kinds or None in kinds:
+        return None
+    return DECIMAL if DECIMAL in kinds else INTEGER
+
+
+class _Kinds:
+    """Each numeric expression's kind, a column read through the scope it is in: a table's
+    column by its type, a CTE's or a subquery's by what it computes."""
+
+    def __init__(self, tree: exp.Expr, columns: Mapping[str, Mapping[str, str]]) -> None:
+        self._columns = columns
+        self.scopes = list(traverse_scope(tree))
+        self._scopes = {id(scope.expression): scope for scope in self.scopes}
+
+    def scope_of(self, node: exp.Expr) -> Scope | None:
+        found = node if isinstance(node, exp.Select) else node.find_ancestor(exp.Select)
+        while found is not None:
+            if id(found) in self._scopes:
+                return self._scopes[id(found)]
+            found = found.find_ancestor(exp.Select)
+        return None
+
+    def _table_columns(self, source: exp.Table) -> Mapping[str, str] | None:
+        return self._columns.get(f"{source.db}.{source.name}".lower())
+
+    def projection(self, scope: Scope, name: str) -> exp.Expr | None:
+        """What a CTE's or a subquery's output `name` computes; None when it may be
+        another (a star, a set operation)."""
+        select = scope.expression
+        if not isinstance(select, exp.Select) or any(p.is_star for p in select.expressions):
+            return None
+        found = [p for p in select.expressions if p.alias_or_name.lower() == name]
+        if len(found) != 1:
+            return None
+        value = found[0]
+        return value.this if isinstance(value, exp.Alias) else value
+
+    def read(self, column: exp.Column) -> tuple[Scope, str] | tuple[None, str] | None:
+        """The source a column reads: (the CTE's or subquery's scope, the name), or (None,
+        its table type) for a table's column; None when that is not known."""
+        scope = self.scope_of(column)
+        if scope is None:
+            return None
+        name = column.name.lower()
+        sources = {k.lower(): v for k, v in scope.selected_sources.items()}
+        if column.table:
+            candidates = [sources.get(column.table.lower())]
+        else:
+            candidates = []
+            for entry in sources.values():
+                source = entry[1]
+                if isinstance(source, exp.Table):
+                    known = self._table_columns(source)
+                    if known is None:
+                        return None
+                    if any(c.lower() == name for c in known):
+                        candidates.append(entry)
+                elif isinstance(source, Scope):
+                    if self.projection(source, name) is not None:
+                        candidates.append(entry)
+                    elif not isinstance(source.expression, exp.Select) or any(
+                        p.is_star for p in source.expression.expressions
+                    ):
+                        return None
+                else:
+                    return None
+        if len(candidates) != 1 or candidates[0] is None:
+            return None
+        source = candidates[0][1]
+        if isinstance(source, Scope):
+            return (source, name) if self.projection(source, name) is not None else None
+        if isinstance(source, exp.Table):
+            known = self._table_columns(source) or {}
+            typed = next((t for c, t in known.items() if c.lower() == name), None)
+            return None if typed is None else (None, typed)
+        return None
+
+    def kind(self, node: exp.Expr | None, depth: int = 0) -> str | None:
+        node = _bare(node)
+        if node is None or depth > 64:
+            return None
+        if isinstance(node, exp.Literal):
+            if not node.is_number:
+                return None
+            return INTEGER if node.is_int else DOUBLE
+        if isinstance(node, exp.Neg):
+            return self.kind(node.this, depth + 1)
+        if isinstance(node, exp.Cast | exp.TryCast):
+            return kind_of_type(node.to.sql(dialect=DIALECT))
+        if isinstance(node, exp.Column):
+            read = self.read(node)
+            if read is None:
+                return None
+            scope, name = read
+            if scope is None:
+                return kind_of_type(name)
+            return self.kind(self.projection(scope, name), depth + 1)
+        if isinstance(node, (*_ARITHMETIC, exp.Mod)):
+            return _joined([self.kind(node.this, depth + 1), self.kind(node.expression, depth + 1)])
+        if isinstance(node, exp.Window):
+            return self.kind(node.this, depth + 1)
+        if isinstance(node, exp.Avg):
+            inner = self.kind(node.this, depth + 1)
+            return inner if inner == DECIMAL else DOUBLE if inner else None
+        if isinstance(node, (*_SAME_KIND, exp.Floor, exp.Ceil, exp.Nullif)):
+            return self.kind(node.this, depth + 1)
+        if isinstance(node, _WHOLE):
+            return INTEGER
+        if isinstance(node, _FRACTION):
+            return DOUBLE
+        if isinstance(node, _CHOICE):
+            return self._choice([node.this, *node.expressions], depth)
+        if isinstance(node, exp.If):
+            return self._choice([node.args.get("true"), node.args.get("false")], depth)
+        if isinstance(node, exp.Case):
+            values = [i.args.get("true") for i in node.args.get("ifs") or []]
+            return self._choice([*values, node.args.get("default")], depth)
+        return None
+
+    def _choice(self, values: list[exp.Expr | None], depth: int) -> str | None:
+        """The kind one of these values is: NULL takes the others'."""
+        present = [v for v in values if v is not None and not isinstance(_bare(v), exp.Null)]
+        return _joined([self.kind(v, depth + 1) for v in present]) if present else None
+
+
+def _attached(node: exp.Expr, tree: exp.Expr) -> bool:
+    return node.root() is tree
+
+
+def _operand(node: exp.Expr) -> exp.Expr:
+    copied = node.copy()
+    if isinstance(copied, exp.Column | exp.Literal | exp.Func | exp.Paren):
+        return copied
+    return exp.Paren(this=copied)
+
+
+def _ordinal(key: exp.Expr) -> int | None:
+    """A GROUP BY's or an ORDER BY's position (1, 2, ...), when the key is one."""
+    bare = _bare(key)
+    return _whole_number(bare) if isinstance(bare, exp.Literal) else None
+
+
+def _grouped(select: exp.Select, projection: exp.Expr) -> bool:
+    """Whether a projection of `select` is one of its GROUP BY keys (by name, position or
+    expression)."""
+    group = select.args.get("group")
+    if not isinstance(group, exp.Group):
+        return False
+    value = projection.this if isinstance(projection, exp.Alias) else projection
+    position = next((i for i, p in enumerate(select.expressions) if p is projection), None)
+    name = projection.alias_or_name.lower()
+    for key in group.expressions:
+        if position is not None and _ordinal(key) == position + 1:
+            return True
+        if isinstance(key, exp.Column) and not key.table and key.name.lower() == name:
+            return True
+        if key == value:
+            return True
+    return False
+
+
+def _climbed(node: exp.Expr) -> exp.Expr:
+    """`node` with the parentheses around it."""
+    while isinstance(node.parent, exp.Paren):
+        node = node.parent
+    return node
+
+
+def _use(column: exp.Column) -> str | None:
+    """How a query reads a column: compared, ordered by, or shown (a projection of a
+    query that neither groups nor deduplicates by it); None for any other reading."""
+    node = _climbed(column)
+    parent = node.parent
+    if isinstance(parent, (*_COMPARED, exp.Between)):
+        return "compared"
+    if (
+        isinstance(parent, exp.Ordered)
+        and isinstance(parent.parent, exp.Order)
+        and isinstance(parent.parent.parent, exp.Select)
+    ):
+        return "ordered"
+    projection = parent if isinstance(parent, exp.Alias) else node
+    select = projection.parent
+    if (
+        isinstance(select, exp.Select)
+        and projection.arg_key == "expressions"
+        and not select.args.get("distinct")
+        and not select.args.get("group")
+    ):
+        return "shown"
+    return None
+
+
+def _lift_one(tree: exp.Expr, kinds: _Kinds) -> bool:
+    """Move one rounding out of a CTE or a subquery into the projections showing it, when
+    every reading of it shows, compares or orders by it. Whether one was moved."""
+    scopes = kinds.scopes
+    for scope in scopes:
+        select = scope.expression
+        if not (scope.is_cte or scope.is_derived_table) or not isinstance(select, exp.Select):
+            continue
+        if select.args.get("distinct") or isinstance(select.parent, exp.SetOperation):
+            continue
+        for projection in select.expressions:
+            if not isinstance(projection, exp.Alias) or _grouped(select, projection):
+                continue
+            rounded = rounding(projection.this)
+            if rounded is None:
+                continue
+            name = projection.alias_or_name.lower()
+            readers = _readers(scopes, scope, name, kinds)
+            if readers is None or not readers:
+                continue
+            uses = [_use(c) for c in readers]
+            if None in uses:
+                continue
+            value, places = rounded
+            projection.set("this", value.copy())
+            for column, use in zip(readers, uses, strict=True):
+                if use == "shown":
+                    shown = _climbed(column)
+                    round_it = exp.Round(this=shown.copy(), decimals=exp.Literal.number(places))
+                    if isinstance(shown.parent, exp.Alias):
+                        shown.replace(round_it)
+                    else:
+                        shown.replace(exp.Alias(this=round_it, alias=column.this.copy()))
+            return True
+    return False
+
+
+def _readers(
+    scopes: list[Scope], inner: Scope, name: str, kinds: _Kinds
+) -> list[exp.Column] | None:
+    """The columns reading `inner`'s output `name`; None when some column of that name
+    may read it unseen (one not resolved, a star over it)."""
+    found = []
+    for scope in scopes:
+        if scope is inner:
+            continue
+        reads_inner = any(entry[1] is inner for entry in scope.selected_sources.values())
+        select = scope.expression
+        starred = isinstance(select, exp.Select) and any(p.is_star for p in select.expressions)
+        if reads_inner and starred:
+            return None
+        for column in scope.columns:
+            if column.name.lower() != name:
+                continue
+            read = kinds.read(column)
+            if read is None:
+                return None
+            if read[0] is inner:
+                found.append(column)
+    return found
+
+
+def _unround_compared_and_ordered(tree: exp.Expr) -> bool:
+    changed = False
+    for node in list(tree.find_all(*_COMPARED, exp.Between)):
+        keys = ("this", "low", "high") if isinstance(node, exp.Between) else ("this", "expression")
+        for key in keys:
+            rounded = rounding(node.args.get(key))
+            if rounded is not None:
+                node.set(key, _operand(rounded[0]))
+                changed = True
+    for select in list(tree.find_all(exp.Select)):
+        order = select.args.get("order")
+        if not isinstance(order, exp.Order) or select.args.get("distinct"):
+            continue
+        outputs = {p.alias_or_name.lower(): p for p in select.expressions if p.alias_or_name}
+        for ordered in order.expressions:
+            key = ordered.this
+            rounded = rounding(key)
+            if rounded is None:
+                projection = None
+                position = _ordinal(key)
+                if isinstance(key, exp.Column) and not key.table:
+                    projection = outputs.get(key.name.lower())
+                elif position is not None and 1 <= position <= len(select.expressions):
+                    projection = select.expressions[position - 1]
+                if projection is not None:
+                    value = projection.this if isinstance(projection, exp.Alias) else projection
+                    rounded = rounding(value)
+            if rounded is not None:
+                ordered.set("this", _operand(rounded[0]))
+                changed = True
+    return changed
+
+
+def _whole_part_meant(div: exp.Div) -> bool:
+    """Whether a division's whole part is what its query reads: a grouping key, a
+    partition, FLOOR or CEIL of it, %, an integer cast, any function's argument."""
+    node: exp.Expr = div
+    while True:
+        parent = node.parent
+        if parent is None:
+            return False
+        if isinstance(parent, exp.Select):
+            if node.arg_key == "expressions":
+                return _grouped(parent, node)
+            return node.arg_key not in ("where", "having", "order", "joins", "qualify")
+        if isinstance(parent, exp.Group | exp.Floor | exp.Ceil | exp.Mod):
+            return True
+        if isinstance(parent, exp.Window):
+            if node.arg_key != "this":
+                return True
+        elif isinstance(parent, exp.Cast | exp.TryCast):
+            if kind_of_type(parent.to.sql(dialect=DIALECT)) not in (DOUBLE, DECIMAL):
+                return True
+        elif not isinstance(parent, _VALUE_HOLDERS):
+            return True
+        node = parent
+
+
+def _double(node: exp.Expr) -> exp.Cast:
+    return exp.Cast(this=node.copy(), to=exp.DataType.build("DOUBLE"))
+
+
+def _divided_and_averaged_in_double(tree: exp.Expr, kinds: _Kinds) -> bool:
+    changed = False
+    # Innermost first: a quotient made a DOUBLE is one to the division around it.
+    for div in reversed(list(tree.find_all(exp.Div))):
+        exact = (INTEGER, DECIMAL)
+        if kinds.kind(div.this) not in exact or kinds.kind(div.expression) not in exact:
+            continue
+        if rounding(div) is not None or _whole_part_meant(div):
+            continue
+        div.set("this", _double(div.this))
+        changed = True
+    for average in list(tree.find_all(exp.Avg)):
+        if kinds.kind(average.this) == DECIMAL:
+            average.set("this", _double(average.this))
+            changed = True
+    return changed
+
+
+def decimal_round(value: exp.Expr, places: int) -> exp.Expr:
+    """ROUND of a DOUBLE as the decimal its 15 significant digits write (format's %.14e
+    rounds them half up from its shortest form), cast to a DECIMAL of `places` decimals,
+    which rounds half up as the data's decimals do. A value of more digits than a double
+    holds at those places, or none (NULL, NaN, an infinity), is rounded as before."""
+    bound = f"1E{DOUBLE_DIGITS - places}"
+    return fragment(
+        f"CASE WHEN abs(:x) < {bound} THEN CAST(CAST(format('%.{DOUBLE_DIGITS - 1}e', :x) "
+        f"AS DECIMAL(38, {places})) AS DOUBLE) ELSE round(:x, {places}) END",
+        x=value,
+    )
+
+
+def _rounded_already(node: exp.Expr) -> bool:
+    """A ROUND decimal_round falls back to (its ELSE)."""
+    case = node.parent
+    if not isinstance(case, exp.Case) or node.arg_key != "default":
+        return False
+    return any(isinstance(n, exp.Format) for i in case.args.get("ifs") or [] for n in i.walk())
+
+
+def _rounded_as_decimals(tree: exp.Expr, kinds: _Kinds) -> bool:
+    changed = False
+    # Innermost first, so that a rounding of a rounded value reads it rounded as decimals;
+    # the ROUND of a scaled rounding is the division's (rounding), taken with it.
+    for node in reversed(list(tree.find_all(exp.Round, exp.Div))):
+        if not _attached(node, tree) or _rounded_already(node):
+            continue
+        above = _climbed(node).parent
+        if isinstance(node, exp.Round) and isinstance(above, exp.Div) and rounding(above):
+            continue
+        rounded = rounding(node)
+        if rounded is None or kinds.kind(rounded[0]) != DOUBLE:
+            continue
+        node.replace(decimal_round(rounded[0], rounded[1]))
+        changed = True
+    return changed
+
+
+def column_types(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, str]]:
+    """Each table's columns and their types, by database.table."""
+    return {
+        f"{t.database}.{t.name}".lower(): {c.name: c.type for c in t.columns}
+        for t in snapshot.tables
+    }
+
+
+def exact_numbers(sql: str, snapshot: KnowledgeSnapshot) -> str:
+    """`sql` with its values compared and ordered unrounded, its DOUBLE roundings
+    decimal, and its exact divisions and decimal averages in DOUBLE (module docstring)."""
+    return exact_numbers_of(sql, column_types(snapshot))
+
+
+def exact_numbers_of(sql: str, columns: Mapping[str, Mapping[str, str]]) -> str:
+    try:
+        tree = sqlglot.parse_one(sql, dialect=DIALECT)
+        changed = False
+        for _ in range(16):
+            if not _lift_one(tree, _Kinds(tree, columns)):
+                break
+            changed = True
+        changed = _unround_compared_and_ordered(tree) or changed
+        changed = _divided_and_averaged_in_double(tree, _Kinds(tree, columns)) or changed
+        changed = _rounded_as_decimals(tree, _Kinds(tree, columns)) or changed
+        return tree.sql(dialect=DIALECT) if changed else sql
+    except SqlglotError, KeyError, ValueError, RecursionError:
+        return sql
