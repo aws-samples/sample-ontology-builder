@@ -744,6 +744,7 @@ def _ambiguous_path(
         update={"sql": "", "rows": [], "columns": [], "column_types": [], "read": None}
     )
     asking = None
+    lost = False
     if result.spec is not None:
         try:
             asking = offer(
@@ -755,9 +756,10 @@ def _ambiguous_path(
         except Exception as error:
             # Losing the choice UI must not allow another SQL path to guess a role.
             log.warning("answer.relationship_choices_failed %s", type(error).__name__)
+            lost = True
     if asking is not None:
         return _asked_back(result.model_copy(update={"refusal": None}), snapshot, asking)
-    return result.model_copy(
+    refused = result.model_copy(
         update={
             "status": "not_answerable",
             "message": said,
@@ -765,7 +767,12 @@ def _ambiguous_path(
             "sql": "",
             "rows": [],
         }
-    ), _fell("not_answerable", said).model_copy(update={"code": refusal.code})
+    )
+    # No route to ask (2026-12-05 ruling): a relationship the spec could not write is a
+    # failure of its form, so the later paths read the question with joins of their own;
+    # this refusal is the answer only when none of them answers (ROUTE_UNWRITTEN).
+    kind = "not_answerable" if lost else ROUTE_UNWRITTEN
+    return refused, _fell(kind, said).model_copy(update={"code": refusal.code})
 
 
 # The QuerySpec path failing on its own mistake: said so (asked_words' path_failed), a
@@ -2997,6 +3004,12 @@ SPEC_UNVERIFIED = "spec.absence_unverified"
 # words (application question_runner). A later path, writing its own SQL with those words
 # as told, reads the question instead (_cascade, `spec_aside`).
 SPEC_ASIDE = "spec.choice_answered_in_words"
+# A relationship of the spec (path.invalid, path.ambiguous) it could not write, with no
+# route offered to ask (join_choice.offer: none to choose between, or not one reference):
+# a failure of the spec's form, so it goes on (2026-12-05 ruling; BIRD-Interact full1 and
+# s2i: a list of fans with their idols, sites with their risk category, ended "the
+# relationship specified is not valid"). A route that can be asked is still asked first.
+ROUTE_UNWRITTEN = "spec.route_unwritten"
 _FINAL = {
     "not_answerable",
     "records.source_required",
@@ -3075,7 +3088,12 @@ def _held(
     # between its tables is the one a later path takes too. One the plan built, ran and did
     # not answer stays the plan's (a repaired relationship opens no later engine).
     over = snapshot if fell.kind in ("shape", "compile") else None
-    if first.spec is not None and plan_only(first.spec, over):
+    read = first.spec
+    if read is not None and fell.kind == ROUTE_UNWRITTEN:
+        # Its relationships are the model's, one of them none it could write: no choice of
+        # a person's or of the plan's a later path would read otherwise (2026-12-05 ruling).
+        read = _routes_unchosen(read)
+    if read is not None and plan_only(read, over):
         held = fell.model_copy(update={"kind": "plan_refused"})
         if first.status == "answered":
             return first, held
@@ -3101,11 +3119,27 @@ def _held(
     ), held
 
 
+def _routes_unchosen(spec: QuerySpec) -> QuerySpec:
+    """`spec` with no relationship path named on any of its references (every `via`
+    empty): what is left of it once its routes are the later paths' to take."""
+
+    def cleared(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: [] if k == "via" else cleared(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [cleared(v) for v in value]
+        return value
+
+    return QuerySpec.model_validate(cleared(spec.model_dump(mode="json")))
+
+
 def goes_on(fell: Fallthrough) -> bool:
     """Whether a question the QuerySpec did not answer for this reason goes to a later path."""
     if fell.code in (SPEC_NARROW, SPEC_UNVERIFIED):
         return True
-    return fell.kind not in _FINAL and fell.code not in {"path.ambiguous", "path.invalid"}
+    return fell.kind not in _FINAL and (
+        fell.kind == ROUTE_UNWRITTEN or fell.code not in {"path.ambiguous", "path.invalid"}
+    )
 
 
 def _narrow(snapshot: KnowledgeSnapshot, authored: Authored) -> bool:
