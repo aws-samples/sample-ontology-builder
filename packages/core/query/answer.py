@@ -4255,6 +4255,21 @@ def _cascade(
             # Doubted, yet the only answer: it stands, with every reason, its own doubt too,
             # unless its doubt refuses it.
             return begun.settled(_gated(by(*kept), kept_doubt))
+        if (
+            kept is not None
+            and data_refusal is None
+            and not scope_refused
+            and fell is not None
+            and fell.kind == ASKED_UNSHOWN
+            and not kept[1].unshown
+            and (shown := _gated(by(*kept), kept_doubt)).status == "answered"
+        ):
+            # The QuerySpec's answer leaves out an output the question asks (measured by the
+            # code on its columns); a later path's that shows every one, held only by a doubt
+            # (a reviewer's reading, not a measure), is the answer: one known to lack what
+            # was asked is never served over one that has it (BIRD-Interact full1: a status
+            # label and a JSON array asked, the QuerySpec's answer without them served).
+            return begun.settled(shown)
         if held_empty is not None and first.status != "answered":
             # Held to the default and empty: that answer, said scoped (the default's note,
             # _answer), and asked back when rows lie outside it (_outside_asked).
