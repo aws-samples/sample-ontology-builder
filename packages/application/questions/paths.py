@@ -4,6 +4,7 @@ model writes SPARQL over the mapping, Ontop writes the SQL) and SQL the model wr
 Each runs its SQL through `run_sql`, the runner's firewall over the person's scope.
 """
 
+import logging
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
@@ -75,9 +76,12 @@ from core.query.sparql import (
     unmapped_namesakes,
 )
 from core.query.text_match import insensitive_like
+from core.query.told_parts import sparql_repair, sql_unheld
 from core.query.unrequired_properties import made_optional
 from core.stopping import Stopped
 from core.stopping import check as check_stopped
+
+log = logging.getLogger(__name__)
 
 # The code a path refusal is counted by (the fallthrough log) and said with.
 PROVED_EMPTY = "ontop.proved_empty"
@@ -136,6 +140,8 @@ def sparql_path(
     ) -> PathAnswer:
         fitted = fitted_vocabulary(snapshot)
         first = written_and_run(question, snapshot, periods, fitted, None, preparation)
+        if first.status == "answered" and first.source and first.sql:
+            return held_to_told(question, snapshot, periods, fitted, first, preparation)
         if first.failure_code not in {DEFAULT_UNAPPLIED, TIME_AXIS_UNPROVED} or not first.source:
             return first
         # Its SQL missing the person's default filter: the SPARQL written again once,
@@ -150,6 +156,43 @@ def sparql_path(
             for k in {*first.tokens, *again.tokens}
         }
         return again.model_copy(update={"tokens": spent})
+
+    def held_to_told(
+        question: str,
+        snapshot: KnowledgeSnapshot,
+        periods: tuple[StatedPeriod, ...],
+        fitted: Any,
+        first: PathAnswer,
+        preparation: Preparation | None,
+    ) -> PathAnswer:
+        """An answer whose SQL leaves out parts of a definition in hand (told_parts): its
+        SPARQL written again once, told exactly what is missing (as the model's SQL is:
+        direct.py). The answer holding fewer of them missing is kept, the first on a tie
+        or when the second is no answer; what is still missing is said in its notes
+        (answer.py, told_parts.said)."""
+        missing = sql_unheld(snapshot, first.sql)
+        if not missing:
+            return first
+        log.info("ontop.told_unheld %d", len(missing))
+        again = written_and_run(
+            question,
+            snapshot,
+            periods,
+            fitted,
+            (first.source, sparql_repair(missing)),
+            preparation,
+        )
+        better = (
+            again.status == "answered"
+            and bool(again.sql)
+            and len(sql_unheld(snapshot, again.sql)) < len(missing)
+        )
+        kept = again if better else first
+        spent = {
+            k: first.tokens.get(k, 0) + again.tokens.get(k, 0)
+            for k in {*first.tokens, *again.tokens}
+        }
+        return kept.model_copy(update={"tokens": spent})
 
     def written_and_run(
         question: str,

@@ -9,7 +9,9 @@ never shown). What can be checked of it is checked by code, never by reading its
 
 - every number it writes (a structure of digits, in any language) is held by the SQL as a
   literal, or by a part the writer listed for it (its values as the SQL writes them: 5%
-  of a fraction column is 0.05);
+  of a fraction column is 0.05), or by a column the SQL reads whose name or description
+  writes it: the "24" of "24-hour variation" read as a column `tempvar24h` is the
+  column's own, no value to compare with;
 - every value it writes between quote marks (a label to put on rows, a value to keep rows
   by) is written by the SQL as it is told: a text literal of it, or an output or a column
   of that name (BIRD-Interact s2g: a told label written shorter, its last words alone);
@@ -19,7 +21,8 @@ never shown). What can be checked of it is checked by code, never by reading its
   values, its output column and its columns in the SQL.
 
 The SQL writer is sent back once, told exactly what is missing (direct.answer_directly;
-the QuerySpec path, for a person's numbers the spec holds nowhere: answer._by_spec). What
+the QuerySpec path, for a person's numbers the spec holds nowhere: answer._by_spec; the
+SPARQL writer, for what the SQL Ontop made of it lacks: application/questions/paths.py). What
 is still missing, and every part the writer said it did not apply and why, is said in the
 answer's notes (said), never left out in silence.
 """
@@ -62,6 +65,9 @@ _WILDCARDS = "%"
 # A person's own reply kept beside the reading of it (terms.with_words).
 _OPEN, _CLOSE = "«", "»"
 _SHOWN = 160
+# A run of digits in a column's name (tempvar24h, q3_sales): what the name writes of a
+# number, its letters around it no part of it.
+_NAME_DIGITS = re.compile(r"\d+")
 
 
 class ToldPart(BaseModel):
@@ -209,12 +215,14 @@ def numbers(text: str) -> list[float]:
 
 @dataclass(frozen=True)
 class _Read:
-    """What a SQL holds: its literals' numbers and texts, the columns it reads, its outputs."""
+    """What a SQL holds: its literals' numbers and texts, the columns it reads, its
+    outputs, the tables it reads (their names)."""
 
     numbers: frozenset[float]
     texts: frozenset[str]
     columns: frozenset[str]
     outputs: frozenset[str]
+    tables: frozenset[str] = frozenset()
 
 
 def _read(sql: str) -> _Read:
@@ -234,7 +242,33 @@ def _read(sql: str) -> _Read:
     # A JSON field read by its path ('$.engagement') is the field of its column it reads.
     columns |= {str(k.this).casefold() for k in tree.find_all(exp.JSONPathKey)}
     outputs = {n.casefold() for n in tree.named_selects} if isinstance(tree, exp.Query) else set()
-    return _Read(frozenset(found), frozenset(texts), frozenset(columns), frozenset(outputs))
+    tables = {t.name.casefold() for t in tree.find_all(exp.Table) if t.name}
+    return _Read(
+        frozenset(found),
+        frozenset(texts),
+        frozenset(columns),
+        frozenset(outputs),
+        frozenset(tables),
+    )
+
+
+def _named_numbers(snapshot: KnowledgeSnapshot | None, read: _Read) -> set[float]:
+    """The numbers the catalog writes of the columns the SQL reads, in the tables it reads:
+    each run of digits of a column's name, each number of its descriptions. A definition's
+    number one of them writes ("24-hour variation", read as `tempvar24h`) names the column
+    it is said of, no value the SQL compares with."""
+    if snapshot is None or not read.columns or not read.tables:
+        return set()
+    found: set[float] = set()
+    for table in snapshot.tables:
+        if table.name.casefold() not in read.tables:
+            continue
+        for column in table.columns:
+            if column.name.casefold() not in read.columns:
+                continue
+            found.update(float(d) for d in _NAME_DIGITS.findall(column.name))
+            found.update(numbers(f"{column.description}\n{column.source_description}"))
+    return found
 
 
 def _holds(read: _Read, value: str) -> bool:
@@ -282,13 +316,20 @@ def _piece(text: str, number: float | str) -> str:
     return ""
 
 
-def unheld(definitions: Sequence[Told], parts: Sequence[ToldPart], sql: str) -> list[Unheld]:
+def unheld(
+    definitions: Sequence[Told],
+    parts: Sequence[ToldPart],
+    sql: str,
+    snapshot: KnowledgeSnapshot | None = None,
+) -> list[Unheld]:
     """What each definition in hand says that `sql` does not hold (module docstring), the
     writer's `parts` read against it: a part whose quote is no definition's words is none
-    of theirs, and is not read."""
+    of theirs, and is not read. `snapshot`: the catalog whose columns' names and
+    descriptions hold their own numbers (_named_numbers)."""
     if not definitions or not sql.strip():
         return []
     read = _read(sql)
+    of_columns = _named_numbers(snapshot, read)
     found: list[Unheld] = []
     taken: set[int] = set()
     # A definition's word quoted (its own, another's in hand) names it, no value.
@@ -318,8 +359,9 @@ def unheld(definitions: Sequence[Told], parts: Sequence[ToldPart], sql: str) -> 
             missing += [c for c in part.columns if not _column_read(read, c)]
             if missing:
                 found.append(Unheld("part", told.term, part.quote, ", ".join(missing)))
-        # A number of the word itself ("Top 10 customers") is its name, no condition.
-        named = set(numbers(told.term))
+        # A number of the word itself ("Top 10 customers") is its name, no condition; so
+        # is one of a column the SQL reads (_named_numbers).
+        named = set(numbers(told.term)) | of_columns
         for n in numbers(told.words):
             if n not in covered and n not in named and n not in read.numbers:
                 shown = f"{n:g}"
@@ -342,15 +384,37 @@ def unheld(definitions: Sequence[Told], parts: Sequence[ToldPart], sql: str) -> 
 TOLD_UNHELD = "[told.unheld] "
 
 
+def _missing(missing: Sequence[Unheld]) -> str:
+    return "\n".join(f"- {u.told()}" for u in missing)
+
+
 def repair(missing: Sequence[Unheld]) -> str:
     """What the writer is told when its SQL left out parts of a definition in hand."""
     return (
         TOLD_UNHELD
         + "받은 정의(told)의 다음 부분이 SQL에 없습니다:\n"
-        + "\n".join(f"- {u.told()}" for u in missing)
+        + _missing(missing)
         + "\n각 부분을 정의대로 SQL에 적용하고 told_parts에 적으세요. 이 카탈로그로 정말 적용할 "
         "수 없는 부분이면 applied=false와 why_not에 그 이유를 적으세요."
     )
+
+
+def sparql_repair(missing: Sequence[Unheld]) -> str:
+    """What the SPARQL writer is told when the SQL Ontop made of its SPARQL left out parts
+    of a definition in hand (application/questions/paths.py)."""
+    return (
+        TOLD_UNHELD
+        + "받은 정의(told)의 다음 부분이 SPARQL(Ontop이 만든 SQL)에 없습니다:\n"
+        + _missing(missing)
+        + "\n각 부분을 정의대로 SPARQL에 적용하세요. 이 매핑으로 정말 적용할 수 없는 부분이면 "
+        "answerable=false와 reason에 그 이유를 적으세요."
+    )
+
+
+def sql_unheld(snapshot: KnowledgeSnapshot, sql: str) -> list[Unheld]:
+    """What the definitions in hand say that a SQL no writer listed parts for (Ontop's,
+    the QuerySpec's) does not hold (unheld)."""
+    return [u for u in unheld(in_hand(snapshot), (), sql, snapshot) if u.kind != "declined"]
 
 
 def spec_repair(missing: Sequence[Unheld]) -> str:
@@ -358,7 +422,7 @@ def spec_repair(missing: Sequence[Unheld]) -> str:
     nowhere (spec_unheld)."""
     return (
         "사람이 되물음에 답한 정의의 다음 숫자가 스펙 어디에도 없습니다:\n"
-        + "\n".join(f"- {u.told()}" for u in missing)
+        + _missing(missing)
         + "\n각 조건을 그 값 그대로 filters, rows_in, 측정의 filters·window 등 알맞은 곳에 "
         "적으세요. 이 스펙으로 정말 적을 수 없는 조건이면 answerable=false로 그 이유를 적으세요."
     )
@@ -366,7 +430,7 @@ def spec_repair(missing: Sequence[Unheld]) -> str:
 
 def said(snapshot: KnowledgeSnapshot, sql: str, parts: Sequence[ToldPart] = ()) -> list[Note]:
     """What an answer says of the definitions in hand its SQL does not hold (unheld)."""
-    return [u.note() for u in unheld(in_hand(snapshot), parts, sql)]
+    return [u.note() for u in unheld(in_hand(snapshot), parts, sql, snapshot)]
 
 
 # Its words, and what it records the question asks to show (in the question's words).
