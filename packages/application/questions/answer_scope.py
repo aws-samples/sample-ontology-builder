@@ -272,6 +272,8 @@ SAID_SPEC = frozenset(
         "said",
         "chat",
         "unsupported",
+        # Why the spec refused, its writer's judgment beside its reason.
+        "refused_for",
         "used_terms",
         # The defined concepts counted outside of (their conditions are in `filters`).
         "excluded_terms",

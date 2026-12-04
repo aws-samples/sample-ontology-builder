@@ -4,12 +4,12 @@ through them: the QuerySpec first, then Ontop, then SQL the model writes."""
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, TermRef
 from core.query.asked_outputs import AskedOutput
 from core.query.column_schema import ColumnSchema, read_schema
 from core.query.notes import Note
@@ -18,36 +18,62 @@ from core.query.result_window import ResultWindow
 from core.query.said import Said
 from core.query.told_parts import ToldPart
 
-# What a path that writes its own query says it could not answer for want of: a word of
-# the question whose meaning (a formula, a threshold, which rows count) nothing it read
-# defines, or a value no column stores that the data could give in a way the person
-# should pick (the price some rows later in time order: BIRD-Interact s2b crypto_7,
-# refused "no future-price column" with asks left). The answer asks the piece back when
-# no path answers (answer._asked_undefined), the ways the model named as its options.
+# What a path that writes its own query says it could not answer for want of (Undefined),
+# of one of two kinds, each asked back its own way when no path answers (answer.
+# _asked_undefined). A word of the question whose meaning (a formula, a threshold, which
+# rows count) nothing it read defines: the asker tells it, so it is asked with no options
+# (2026-12-04: formulas the writer made up, "Data Size / Duration", were offered as the
+# options, picked, and the real definition was never told). Or a value no column stores
+# that the catalog's columns give in more than one way the asker should pick (the price
+# some rows later in time order: BIRD-Interact s2b crypto_7): asked with those ways, each
+# kept only as it reads columns the catalog holds.
 UNDEFINED_FIELD = (
-    "answerable이 false일 때, 그 이유가 다음 조각일 때만 조각마다 하나씩 적습니다: (1) 질문 "
-    "속 말의 뜻(공식, 기준값, 가중치, 어떤 행을 세는지)이 카탈로그, 용어, 문서, 앞선 대화 "
-    "어디에도 없음; (2) 질문이 필요로 하는 값을 저장한 컬럼은 없지만, 카탈로그의 컬럼으로 그 "
-    "값을 얻는 방법이 있어 사용자가 정해야 함(예: 시간 순으로 몇 행 뒤의 값, 두 컬럼의 차이). "
+    "answerable이 false일 때, 그 이유가 다음 조각일 때만 조각마다 하나씩 적습니다: (1) meaning: "
+    "질문 속 말의 뜻(공식, 계산식, 기준값, 가중치, 어떤 행을 세는지)이 카탈로그, 용어, 문서, "
+    "앞선 대화 어디에도 없음. 컬럼들로 계산할 수 있어 보여도 그 말의 공식·기준은 사용자가 "
+    "알려 줄 것이라 options는 비움; (2) derivable: 질문이 무슨 값인지는 말했지만(예: 네 시간 "
+    "뒤의 가격) 그 값을 저장한 컬럼이 없고, 카탈로그의 컬럼으로 그 값을 얻는 방법이 둘 이상이라 "
+    "사용자가 골라야 함(예: 시간 순으로 몇 행 뒤의 값, 그 시각 이후 첫 행의 값). "
     "그런 뜻이나 방법을 스스로 지어내 답하지 말고 여기에 적어 되묻습니다. "
     "데이터 어디에도 없고 얻을 방법도 없거나, 조인이 없거나, 표현할 수 없는 계산이면 비웁니다"
 )
 
 
+class DerivedWay(BaseModel):
+    """One way the catalog's columns give a value no column stores (Undefined, derivable)."""
+
+    way: str = Field(
+        description=(
+            "그 값을 얻는 방법 한 줄(컬럼과 계산을 말로), 질문한 언어로(reader_language가 "
+            "있으면 그 언어)"
+        )
+    )
+    refers: list[TermRef] = Field(
+        default=[], description="그 방법이 읽는 카탈로그의 테이블·컬럼, 카탈로그에 적힌 그대로"
+    )
+
+
 class Undefined(BaseModel):
     term: str = Field(description="질문 속의 그 말 그대로")
+    kind: Literal["meaning", "derivable"] = Field(
+        default="meaning",
+        description=(
+            "meaning: 그 말의 뜻·공식·기준을 사용자가 알려 줘야 함(1). derivable: 질문이 말한 "
+            "값을 카탈로그의 컬럼으로 얻는 방법 중 사용자가 골라야 함(2)"
+        ),
+    )
     question: str = Field(
         description=(
             "그 조각(말의 뜻, 또는 그 값을 얻는 방법)을 사용자에게 되묻는 질문 한 문장, "
             "질문한 언어로(reader_language가 있으면 그 언어)"
         )
     )
-    options: list[str] = Field(
+    options: list[DerivedWay] = Field(
         default=[],
         max_length=4,
         description=(
-            "(2)일 때: 카탈로그의 컬럼으로 그 값을 얻는 방법들, 각각 한 줄(컬럼과 계산을 "
-            "말로), 질문한 언어로(reader_language가 있으면 그 언어). (1)이면 비움"
+            "kind가 derivable일 때만: 카탈로그의 컬럼으로 그 값을 얻는 방법들(둘 이상), 각각 "
+            "읽는 컬럼과 함께. meaning이면 비움: 뜻이나 공식을 후보로 지어내지 않는다"
         ),
     )
 
