@@ -28,6 +28,7 @@ from core.knowledge.json_columns import with_field_columns
 from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
 from core.query import plan as plan_compiler
+from core.query import told_parts
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_words import asked as asked_sentence
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
@@ -1139,18 +1140,25 @@ def _spec_path(
             continue
         from core.query import condition_coverage
 
-        if (
-            not attempt
-            and not authored.replayed
-            and state.via_repair is None
-            and (lost := condition_coverage.dropped(question, spec))
-        ):
-            # A condition the question states by a number that the spec holds nowhere:
-            # read once more, told which. Read so again, it goes on as read: a number the
-            # spec says another way (a share, a unit) is not refused for its form.
-            log.info("spec.condition_dropped %s", json.dumps(lost, ensure_ascii=False))
-            state = replace(state, failed=(spec, condition_coverage.repair(lost)), why="compile")
-            continue
+        if not attempt and not authored.replayed and state.via_repair is None:
+            # A condition the question states by a number that the spec holds nowhere, or
+            # a number of the person's answer to what it asked back (told_parts): read once
+            # more, told which. Read so again, it goes on as read: a number the spec says
+            # another way (a share, a unit) is not refused for its form.
+            lost = condition_coverage.dropped(question, spec)
+            told_lost = told_parts.spec_unheld(state.snapshot, spec)
+            if lost or told_lost:
+                log.info(
+                    "spec.condition_dropped %s told=%d",
+                    json.dumps(lost, ensure_ascii=False),
+                    len(told_lost),
+                )
+                repairs = [
+                    *([condition_coverage.repair(lost)] if lost else []),
+                    *([told_parts.spec_repair(told_lost)] if told_lost else []),
+                ]
+                state = replace(state, failed=(spec, "\n".join(repairs)), why="compile")
+                continue
         if (
             fresh is not None
             and (
@@ -3736,6 +3744,11 @@ def _cascade(
             fresh=fresh,
         )
     first, fell = _held(first, fell, snapshot, question)
+    if first.status == "answered" and first.engine == "queryspec" and first.sql:
+        # What its SQL left out of a definition in hand, said (told_parts).
+        first = first.model_copy(
+            update={"notes": [*first.notes, *told_parts.said(snapshot, first.sql)]}
+        )
     if fell is None or not goes_on(fell) or not later:
         return _gated(first.model_copy(update={"fallthrough": [fell] if fell else []}), fell)
     population = None
@@ -3820,7 +3833,8 @@ def _cascade(
                 "column_types": got.column_types,
                 "column_schema": got.column_schema,
                 "rows": got.rows,
-                "notes": [*notes, *cut],
+                # What its SQL left out of a definition in hand, said (told_parts).
+                "notes": [*notes, *told_parts.said(seen, got.sql, got.told), *cut],
                 "reason_shown": own,
                 "message": "",
                 "refusal": None,
@@ -4479,7 +4493,11 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     from core.query.stated_scopes import question_read
 
     try:
-        with question_read(), lifting(snapshot, question) as (snapshot, chosen_all):
+        with (
+            question_read(),
+            told_parts.told_with(options.get("answered")),
+            lifting(snapshot, question) as (snapshot, chosen_all),
+        ):
             given = _rows_said(_answer(question, snapshot, **options))
             given = _outside_asked(snapshot, question, given, bool(options.get("part")))
     finally:

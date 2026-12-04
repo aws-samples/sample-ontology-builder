@@ -343,6 +343,13 @@ export default {
     default_filter_lifted:
       "질문이 {{column}}의 다른 값이나 전체, 또는 그 값별로 나눠 묻는 것으로 보고, 기본 필터로 정해 둔 '{{term}}'({{values}})을(를) 걸지 않았습니다.",
   },
+  told: {
+    number_unheld: "'{{term}}'의 정의가 말한 {{number}}이(가) SQL에 없습니다: {{words}}",
+    column_unread: "'{{term}}'의 정의가 가리키는 {{column}}을(를) SQL이 읽지 않았습니다.",
+    part_unheld:
+      "'{{term}}'의 정의 중 '{{words}}'을(를) 적용했다고 했지만 SQL에 {{missing}}이(가) 없습니다.",
+    declined: "'{{term}}'의 정의 중 '{{words}}'은(는) 적용하지 않았습니다: {{why}}",
+  },
   figure: {
     document_definition_used:
       "'{{word}}'은(는) 문서 '{{document}}'의 정의(자료 기준, 미승인)로 셌습니다: {{definition}}",

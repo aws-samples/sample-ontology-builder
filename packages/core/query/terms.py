@@ -12,6 +12,7 @@ from core.prompts import text
 from core.query.context import converse_within
 from core.query.intent import fitted_catalog
 from core.query.spec import AssumedTerm, Clarification, Option
+from core.query.told_parts import beside
 from core.untrusted import BLOCK
 
 
@@ -82,7 +83,7 @@ def with_words(meaning: str, said: str) -> str:
     meaning, said = meaning.strip(), " ".join(said.split())
     if not said or " ".join(meaning.split()).casefold().find(said.casefold()) >= 0:
         return meaning
-    return f"{meaning}\n«{said}»" if meaning else said
+    return beside(meaning, said)
 
 
 def term_from_text(
