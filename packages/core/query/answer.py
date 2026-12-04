@@ -68,6 +68,7 @@ from core.query.grounding import MissingEvidence
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError, SpecFailure
 from core.query.key_names import named_keys
+from core.query.like_named import spec_misread
 from core.query.metric_choice import (
     asks_service,
     metric_asked,
@@ -1873,6 +1874,13 @@ def _what_it_asks(
         said = asked_sentence("refused_shape", options="")
         refused = result.model_copy(update={"status": "not_answerable", "message": said})
         return spec, (refused, _fell("shape", said, shape="definition.column_comparison"))
+    if spec_misread(snapshot, question, spec):
+        # A figure a document defines by a formula the question names, read by the spec as
+        # a stored column of a like name: not the document's figure, so a later path,
+        # writing SQL with the formula (sent back if it reads the column too), answers.
+        said = asked_sentence("refused_shape", options="")
+        refused = result.model_copy(update={"status": "not_answerable", "message": said})
+        return spec, (refused, _fell("shape", said, shape="definition.like_named_column"))
     # A table one of a family (one per game) the question did not pick: the member it
     # names, else the family's default, else asked back; never one picked silently.
     spec, asking = family_choice(snapshot, spec, question, chosen, probe=probe, said=said)
