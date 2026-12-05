@@ -167,5 +167,12 @@
   "top_share.unranked": "上位パーセントを付ける値を決められず、計算しませんでした。",
   "window.anchor_self": "{{text}}",
   "window.empty": "{{text}}",
-  "window.unreachable": "{{table_label}}の記録から期間ウィンドウの日付（{{column_label}}）に届かないため、計算しませんでした。"
+  "window.unreachable": "{{table_label}}の記録から期間ウィンドウの日付（{{column_label}}）に届かないため、計算しませんでした。",
+  "expression.aggregation": "{{measure}}: 行ごとに計算した値は合計・平均・最小値・最大値でしか集計できないため、計算しませんでした。",
+  "expression.fields": "{{measure}}: 行ごとに計算する式と行ごとの別の値を一つの数値に一緒に使えないため、計算しませんでした。",
+  "expression.metric": "{{measure}}: 登録済みの指標には行ごとに計算する式を加えられないため、計算しませんでした。",
+  "expression.not_number": "{{measure}}: {{column_label}}は数ではなく式に使えないため、計算しませんでした。",
+  "expression.too_precise": "{{measure}}: 式の小数点以下の桁数が{{scale}}桁を超えるため、正確に計算できません。",
+  "expression.value_unheld": "{{measure}}: {{column_label}}には「{{value}}」という値がないため、計算しませんでした。ある値: {{held}}。",
+  "expression.values_unmeasured": "{{measure}}: {{column_label}}({{column}})がどの値を持つか測定されていないため、数として読む値がその列の値か確認できません。"
 }

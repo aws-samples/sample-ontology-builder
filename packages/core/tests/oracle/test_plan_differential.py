@@ -20,6 +20,7 @@ from oracle.engine import differ
 from oracle.generator import (
     COMBINED_SHAPES,
     DAY_SENSE_KINDS,
+    EXPRESSION_KINDS,
     JOIN_DAY_KINDS,
     PAY,
     PAY_COPY,
@@ -33,6 +34,7 @@ from oracle.generator import (
     _time_column,
     code_set_example,
     day_sense_example,
+    expression_example,
     first_value_over_example,
     identity_example,
     joined_day_example,
@@ -237,6 +239,28 @@ def test_the_other_figure_shapes_answer_as_the_interpreter_counts(kind):
             wrong.append((i, out.kind, out.detail[:200]))
     print(kind, dict(kinds))
     assert kinds["match"] >= n // 3, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", EXPRESSION_KINDS)
+def test_a_number_computed_on_each_row_answers_as_the_interpreter_counts(kind):
+    """Definition table measure.expression (D33): columns of the row and of its parent, numbers,
+    mapped values, + - * / typed as SQL types them, aggregated, compared, sorted; a mapped
+    value no column holds refused by both."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = expression_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    if kind == "unheld":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= n * 3 // 4, dict(kinds)
     assert not wrong, wrong[:5]
 
 

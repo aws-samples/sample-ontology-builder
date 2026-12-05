@@ -94,6 +94,7 @@ _NOT_DERIVED = (
     "rows_in",
     "gap",
     "between",
+    "expression",
     "window",
     "period_shift",
     "divide_by",

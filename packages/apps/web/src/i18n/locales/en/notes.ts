@@ -97,6 +97,14 @@ export default {
     gap_no_subject:
       '{{measure}}: rows without a {{per}} belong to no subject, so no gap was counted for them.',
     between: '{{measure}}: {{between}}, for each row.',
+    expression: '{{measure}}: {{formula}}, computed for each row and then aggregated.',
+  },
+  expression: {
+    mapped:
+      '{{measure}}: {{column}} read as numbers ({{numbers}}). Any other value, and rows without one, count as {{otherwise}}.',
+    mapped_unlisted:
+      '{{measure}}: {{column}} read as numbers ({{numbers}}). Rows of any other value, or none, have no number and are left out of the calculation.',
+    divided: '{{measure}}: rows that would divide by 0 have no value.',
   },
   condition: {
     age_reference:

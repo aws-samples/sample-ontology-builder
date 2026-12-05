@@ -15,6 +15,7 @@ import random
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from itertools import product
 from typing import Any, TypeVar
 
@@ -39,9 +40,12 @@ from core.query.spec import (
     Derived,
     Dimension,
     During,
+    Expression,
     Funnel,
     Gap,
     InnerQuery,
+    Mapped,
+    MappedNumber,
     Measure,
     MeasureCompare,
     Period,
@@ -2011,6 +2015,127 @@ def shaped_example(c: Chooser, kind: str, w: World | None = None) -> Example:
         spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
     if kind in ("window", "between", "shift") and c.chance(0.4):
         spec["dimensions"] = [Dimension(table=PLAYERS, column="country", label="국가")]
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+# ======================================================================================
+# A number computed on each row (definition table measure.expression, D33)
+# ======================================================================================
+
+# The kinds drawn: a weighted sum of the purchase's own numbers, one with a mapped column, a
+# per-subject figure (by the player, its highest), one reading the player's number N:1, one
+# with a quotient, and one mapping a value no column holds (refused by both).
+EXPRESSION_KINDS = ("sum", "mapped", "per_subject", "parent", "quotient", "unheld")
+
+
+def expression_world(c: Chooser) -> World:
+    """`world`, its purchases holding a count, a price of cents and a tier besides the
+    amount, the tier's and platform's values measured, the players a score of tenths."""
+    w = world(c)
+    pay, players = w.snapshot.table(PAY), w.snapshot.table(PLAYERS)
+    pay_columns = [
+        c2.model_copy(update={"values": ["aos", "ios"]}) if c2.name == "platform" else c2
+        for c2 in pay.columns
+    ] + [
+        _col("qty", "bigint", "measure"),
+        _col("price", "decimal(10,2)", "measure"),
+        _col("tier", "string", "code", values=["gold", "silver", "bronze"]),
+    ]
+    w.rows[PAY] = [
+        (
+            *r,
+            c.pick([0, 1, 3, None]),
+            c.pick([Decimal("1.25"), Decimal("0.10"), Decimal("-2.50"), Decimal("0"), None]),
+            c.pick(["gold", "silver", "bronze", None]),
+        )
+        for r in w.rows[PAY]
+    ]
+    w.rows[PLAYERS] = [
+        (*r, c.pick([Decimal("0.5"), Decimal("2.0"), Decimal("0"), None])) for r in w.rows[PLAYERS]
+    ]
+    tables = [
+        pay.model_copy(update={"columns": pay_columns})
+        if t.id == PAY
+        else players.model_copy(
+            update={"columns": [*players.columns, _col("score", "decimal(6,1)", "measure")]}
+        )
+        if t.id == PLAYERS
+        else t
+        for t in w.snapshot.tables
+    ]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    w.features.add("expression")
+    return w
+
+
+def _number(c: Chooser) -> Expression:
+    return Expression(number=c.pick([2, 0.5, 1.25, 10, 0.1, -3]))
+
+
+def _own_number(c: Chooser) -> Expression:
+    return Expression(column=ColumnRef(table=PAY, column=c.pick(["amt", "qty", "price"])))
+
+
+def _tier(c: Chooser, *, unheld: bool = False) -> Expression:
+    numbers = [MappedNumber(value="gold", number=3), MappedNumber(value="silver", number=1.5)]
+    if unheld:
+        numbers.append(MappedNumber(value="platinum", number=5))
+    column, values = c.pick([("tier", numbers), ("platform", None)])
+    if values is None:
+        values = [MappedNumber(value="aos", number=c.pick([1, 0.25]))]
+        if unheld:
+            values.append(MappedNumber(value="web", number=2))
+    return Expression(
+        mapped=Mapped(table=PAY, column=column, numbers=values, otherwise=c.pick([0, None, 0.5]))
+    )
+
+
+def _combined(c: Chooser, left: Expression, right: Expression, ops: str = "+-*") -> Expression:
+    return Expression(op=c.pick(list(ops)), left=left, right=right)
+
+
+def expression_example(c: Chooser, kind: str | None = None) -> Example:
+    """A measure over a number computed on each purchase (D33), aggregated, broken down,
+    compared, sorted as any figure is."""
+    w = expression_world(c)
+    kind = kind or c.pick(EXPRESSION_KINDS)
+    feats = set(w.features) | {f"expression.{kind}"}
+    term = _combined(c, _own_number(c), _number(c), "*")
+    if kind == "sum":
+        e = _combined(c, term, _combined(c, _own_number(c), _number(c), "*+-"))
+    elif kind in ("mapped", "unheld"):
+        e = _combined(c, _combined(c, _tier(c, unheld=kind == "unheld"), _number(c), "*"), term)
+    elif kind == "parent":
+        score = Expression(column=ColumnRef(table=PLAYERS, column="score"))
+        e = _combined(c, _combined(c, score, _number(c), "*+"), term)
+    elif kind == "quotient":
+        divisor = c.pick([_own_number(c), _number(c), Expression(number=0)])
+        e = _combined(c, Expression(op="/", left=_own_number(c), right=divisor), term, "+*")
+    else:  # per_subject: each player's highest, by the player's key
+        e = _combined(c, _tier(c), term)
+    aggregation = "max" if kind == "per_subject" else c.pick(["sum", "avg", "min", "max"])
+    measure = Measure(table=PAY, aggregation=aggregation, label="점수", expression=e)
+    spec: dict[str, Any] = {"measures": [measure]}
+    if kind == "per_subject" or c.chance(0.5):
+        by = (
+            (PAY, "player_id")
+            if kind == "per_subject"
+            else c.pick([(PAY, "platform"), (PLAYERS, "country"), (PAY, "player_id")])
+        )
+        spec["dimensions"] = [Dimension(table=by[0], column=by[1], label="기준")]
+    if c.chance(0.3):
+        t, col, k = c.pick(_conditions_for(w, PAY))
+        spec["filters"] = [_cond(c, t, col, k)]
+    if c.chance(0.3):
+        spec["measures"].append(Measure(table=PAY, aggregation="count", label="건수"))
+    if c.chance(0.4):
+        spec["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<=", "!="]), value=2.5)]
+    if c.chance(0.4):
+        spec["sort"] = Sort(measure=0, lowest=c.chance(0.5))
+    if c.chance(0.2):
+        spec["top"] = Top(n=c.int(1, 3), lowest=c.chance(0.3))
+    if c.chance(0.3):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 

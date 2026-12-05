@@ -167,5 +167,12 @@
   "top_share.unranked": "The value to rank for a top percentage could not be decided, so it was not calculated.",
   "window.anchor_self": "{{text}}",
   "window.empty": "{{text}}",
-  "window.unreachable": "The window's date ({{column_label}}) cannot be reached from the records of {{table_label}}, so it was not calculated."
+  "window.unreachable": "The window's date ({{column_label}}) cannot be reached from the records of {{table_label}}, so it was not calculated.",
+  "expression.aggregation": "{{measure}}: a value computed for each row can only be totalled, averaged, or taken at its lowest or highest, so it was not calculated.",
+  "expression.fields": "{{measure}}: a formula computed for each row cannot be combined with another per-row value in one figure, so it was not calculated.",
+  "expression.metric": "{{measure}}: a formula computed for each row cannot be added to a registered metric, so it was not calculated.",
+  "expression.not_number": "{{measure}}: {{column_label}} is not a number and cannot be used in a formula, so it was not calculated.",
+  "expression.too_precise": "{{measure}}: the formula needs more than {{scale}} digits after the decimal point and cannot be calculated exactly.",
+  "expression.value_unheld": "{{measure}}: {{column_label}} holds no value '{{value}}', so it was not calculated. Values it holds: {{held}}.",
+  "expression.values_unmeasured": "{{measure}}: the values {{column_label}} ({{column}}) holds were not measured, so the values read as numbers cannot be checked against it."
 }

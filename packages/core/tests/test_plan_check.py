@@ -92,6 +92,7 @@ from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
 from test_plan_entered import KNOWN as STICKY
 from test_plan_entered import USERS, _with_metrics, churned, metric_spec
 from test_plan_entered import spec as sticky_spec
+from test_plan_expression import expression_refused
 from test_plan_join_snapshot_day import DAY_BY_DAY as JOINED_STATE_ASKED
 from test_plan_join_snapshot_day import UNALIGNED as JOINED_NOT_BY_DAY
 from test_plan_near import near_refused
@@ -1429,6 +1430,8 @@ def plan_refusals() -> set[str]:
         *(_refusal(s, k) for s, k in unmet_refused()),
         # Rows near another table's (test_plan_near.py).
         *(_refusal(s, k) for s, k in near_refused()),
+        # A number computed on each row (test_plan_expression.py).
+        *(_refusal(s, k) for s, k in expression_refused()),
     }
 
 
