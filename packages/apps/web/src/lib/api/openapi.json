@@ -14994,6 +14994,19 @@
     ],
     "title": "ApplyReading"
    },
+   "AsJson": {
+    "properties": {
+     "parse": {
+      "type": "string",
+      "const": "json",
+      "title": "Parse",
+      "default": "json"
+     }
+    },
+    "type": "object",
+    "title": "AsJson",
+    "description": "A step into a text that holds JSON: the text parsed, and its JSON read on. Written\n{\"parse\": \"json\"}."
+   },
    "Asked": {
     "properties": {
      "id": {
@@ -15071,6 +15084,12 @@
       "type": "string",
       "title": "Column",
       "description": "그것을 보이는 쿼리 출력의 이름 그대로(SQL은 AS 별칭, SPARQL은 ? 없는 변수 이름). 보이지 못하면 비우고 reason에 이유",
+      "default": ""
+     },
+     "needs": {
+      "type": "string",
+      "title": "Needs",
+      "description": "column을 비운 까닭이, 그것을 계산하는 데 필요한 것(값마다의 수, 계산식, 기준값)을 질문·사용자의 답·문서·정의 어디에서도 받지 못해서일 때만: 무엇이 필요한지 한 줄, 질문의 언어로. 그 밖에는 비움",
       "default": ""
      }
     },
@@ -15183,6 +15202,26 @@
      "meaning"
     ],
     "title": "AssumedTerm"
+   },
+   "Assumption": {
+    "properties": {
+     "offered": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Offered"
+     },
+     "agreed": {
+      "type": "string",
+      "title": "Agreed",
+      "default": ""
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "Assumption",
+    "description": "A concrete proposal Knoria made in a question back (a number for each value of a\ncolumn it offered as options, or one written in its question) and what the person did\nwith it: `offered`, the options as they were offered (none when the question wrote\nit); `agreed`, the one they picked or said yes to in their own words, empty when they\ntook none (left it to Knoria, or did not know). A reply that leaves the choice back is\nno agreement: nothing is applied from it."
    },
    "AthenaGlueAccess": {
     "properties": {
@@ -17169,10 +17208,11 @@
       "enum": [
        "stored",
        "computed",
-       "condition"
+       "condition",
+       "mapping"
       ],
       "title": "Reads As",
-      "description": "kind term일 때 그 말이 무엇으로 읽히는지. stored: 카탈로그에 다른 이름으로 저장돼 있을 법한 값 하나(컬럼·코드·라벨), options는 그 컬럼·값 후보. computed: 다른 값들로 계산하는 수치(점수·지수·비율·율·심각도)인데 지표·용어·문서 어디에도 계산법이 없음, 계산식을 묻고 options는 비운다. condition: 어떤 행·대상을 세는지 가르는 기준(묶음·상태·기준값·등급·표준), options는 조건 후보",
+      "description": "kind term일 때 그 말이 무엇으로 읽히는지. stored: 카탈로그에 다른 이름으로 저장돼 있을 법한 값 하나(컬럼·코드·라벨), options는 그 컬럼·값 후보. computed: 다른 값들로 계산하는 수치(점수·지수·비율·율·심각도)인데 지표·용어·문서 어디에도 계산법이 없음, 계산식을 묻고 options는 비운다. condition: 어떤 행·대상을 세는지 가르는 기준(묶음·상태·기준값·등급·표준), options는 조건 후보. mapping: 계산이 컬럼의 값마다 읽을 수(등급마다의 점수 등)를 아무도 주지 않음, 그 수를 묻고 options는 값마다 수를 빠짐없이 적은 구체적인 대응 2~3개(label에 그 대응, refers에 그 컬럼). 사람이 고르거나 동의하기 전에는 어느 것도 쓰지 않는다",
       "default": "stored"
      }
     },
@@ -17251,7 +17291,7 @@
       "anyOf": [
        {
         "type": "string",
-        "maxLength": 1000
+        "maxLength": 10000
        },
        {
         "type": "null"
@@ -18116,6 +18156,11 @@
       },
       "type": "array",
       "title": "Json Fields"
+     },
+     "json_beyond_keys_read": {
+      "type": "boolean",
+      "title": "Json Beyond Keys Read",
+      "default": false
      }
     },
     "additionalProperties": false,
@@ -18178,6 +18223,11 @@
       "type": "array",
       "title": "Json Fields",
       "default": []
+     },
+     "json_beyond_keys_read": {
+      "type": "boolean",
+      "title": "Json Beyond Keys Read",
+      "default": false
      }
     },
     "type": "object",
@@ -22772,7 +22822,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 4000,
+      "maxLength": 10000,
       "title": "Question",
       "default": ""
      },
@@ -24579,9 +24629,25 @@
       "title": "Json Fields",
       "default": []
      },
+     "json_beyond_keys_read": {
+      "type": "boolean",
+      "title": "Json Beyond Keys Read",
+      "default": false
+     },
      "path": {
       "items": {
-       "type": "string"
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer",
+         "minimum": 0.0
+        },
+        {
+         "$ref": "#/components/schemas/AsJson"
+        }
+       ]
       },
       "type": "array",
       "title": "Path"
@@ -27115,7 +27181,18 @@
     "properties": {
      "path": {
       "items": {
-       "type": "string"
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer",
+         "minimum": 0.0
+        },
+        {
+         "$ref": "#/components/schemas/AsJson"
+        }
+       ]
       },
       "type": "array",
       "title": "Path"
@@ -27252,6 +27329,16 @@
        }
       ],
       "title": "Version"
+     },
+     "assumption": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Assumption"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -33101,7 +33188,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 1000,
+      "maxLength": 10000,
       "minLength": 1,
       "title": "Question"
      },
@@ -34072,7 +34159,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 4000,
+      "maxLength": 10000,
       "minLength": 1,
       "title": "Question"
      },
@@ -34285,7 +34372,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 4000,
+      "maxLength": 10000,
       "minLength": 1,
       "title": "Question"
      },
@@ -36556,7 +36643,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 1000,
+      "maxLength": 10000,
       "minLength": 1,
       "title": "Question"
      }
@@ -39756,7 +39843,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 1000,
+      "maxLength": 10000,
       "minLength": 1,
       "title": "Question"
      },
@@ -40136,7 +40223,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 4000,
+      "maxLength": 10000,
       "minLength": 1,
       "title": "Question"
      },

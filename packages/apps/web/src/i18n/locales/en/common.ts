@@ -19,6 +19,10 @@ export default {
       ' The following period is not available yet. Ask about a completed period.',
   },
   toEnd: 'Jump to the newest',
+  textLimit: {
+    count: '{{length}} / {{limit}} characters',
+    over: 'This is {{length}} characters. Shorten it to {{limit}} or fewer to send it.',
+  },
   textPreparing: 'Translation in preparation',
   textPreparingNote:
     'The words in this language are still being prepared; shown in their original language.',

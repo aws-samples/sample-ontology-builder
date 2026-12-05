@@ -77,6 +77,7 @@ import { currentAnswerDoubt, outcomeOfAnswer } from '../../lib/answer-quality';
 import { questionLabels } from './question-labels';
 import { AnswerFeedback } from './AnswerFeedback';
 import { AnswerFix } from './AnswerFix';
+import { AnswerAssumptions } from './AnswerAssumptions';
 
 /** Rows few enough that the table is the answer even under a chart. */
 // What a period with no rows is said as (the answer's note codes).
@@ -763,6 +764,7 @@ function AnswerCardContent({
             ) : (
               <CalculationAvailability answer={answer} />
             )}
+            <AnswerAssumptions answer={answer} />
             <AnswerPopulation answer={answer} snapshot={snapshot} />
             <div
               className={onOpenDesk ? 'answer-result-open' : undefined}
