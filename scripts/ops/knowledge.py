@@ -1,7 +1,9 @@
 """A person's edits to a project's knowledge decided outside the web, applied through the
 same code as the API: a metric's proposal accepted, edits from a file; and what is
-measured on the active knowledge for a person to decide (partitions: whether a family's
-members are one population in parts), proposed for review, never applied here."""
+measured on the active knowledge for a person to decide, never applied here (partitions:
+whether a family's members are one population in parts, proposed for review; json-fields:
+the fields of its JSON columns profiled as an analysis now profiles them, a candidate
+version to promote)."""
 
 import argparse
 import json
@@ -47,6 +49,21 @@ def add(commands: Commands) -> None:
     )
     parts.add_argument("--by", default="ops")
     parts.set_defaults(handler=measure_family_partitions)
+    fields = commands.add_parser(
+        "json-fields",
+        help="profile the JSON fields the active knowledge never profiled (a dry run unless "
+        "--prepare)",
+    )
+    fields.add_argument("project_id")
+    fields.add_argument(
+        "--budget-gib", type=float, default=2.0, help="what all the reads may scan together"
+    )
+    fields.add_argument(
+        "--prepare",
+        action="store_true",
+        help="make the measured knowledge a candidate version (not active: promote it)",
+    )
+    fields.set_defaults(handler=refresh_json_fields)
 
 
 def published(settings: Any) -> Any:
@@ -310,9 +327,105 @@ def measure_family_partitions(args: argparse.Namespace) -> None:
         print(f"  proposed for review: {change.id}")
 
 
-def _source_query(invoke: Any, worker: str, snapshot: Any, project_id: str, cap: int) -> Any:
+# The fields one profile query of json-fields reads. Its answer comes back in the worker's
+# synchronous response (at most 6 MB): a field's row holds up to VALUES_PER_COLUMN (250)
+# values of MAX_VALUE_LENGTH (100) characters, about 30 KB, so 40 stay near 1.2 MB.
+FIELDS_PER_RESPONSE = 40
+
+
+def refresh_json_fields(args: argparse.Namespace) -> None:
+    """The fields of the active knowledge's JSON columns no profile measured (knowledge
+    from before field profiles: application/knowledge/json_field_refresh.py), each
+    profiled as an analysis now profiles it, without a re-analysis: its queries run by the
+    deployed worker's source_query, each stopped past what --budget-gib has left. Prints
+    each field as it would change. With --prepare, the knowledge so measured waits as a
+    candidate version made from the active one, for a person to promote (knoria_ops
+    promote); a candidate already made from it is taken again, and nothing is read."""
+    from knoria_ops import deployed_function, deployed_settings, invoke
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from adapters.warehouse.profile import profile_json_fields
+    from application.knowledge.json_field_refresh import (
+        changes_between,
+        digest_of,
+        measure,
+        prepare,
+        unprofiled,
+        waiting,
+    )
+    from application.knowledge.knowledge_store import load_snapshot
+    from core.analysis.athena import QueryFailed, QueryResult
+    from core.analysis.profile import ScanMeter
+
+    settings = deployed_settings()
+    knowledge = DynamoKnowledgeRepository(settings.table_name)
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    active = knowledge.active(args.project_id)
+    if active is None:
+        sys.exit(f"{args.project_id} has no active knowledge version")
+    snapshot = load_snapshot(artifacts, active)
+    revision = knowledge.source_revision(args.project_id)
+    promote = f"knoria_ops promote {args.project_id} {{}} --reason '<why>'"
+    found = waiting(knowledge, args.project_id, snapshot.version, digest_of(snapshot), revision)
+    if found is not None:
+        print(f"candidate v{found.version} made from v{snapshot.version} waits; nothing read")
+        for change in changes_between(snapshot, load_snapshot(artifacts, found)):
+            print(f"  {change.said()}")
+        print(f"to apply it: {promote.format(found.version)}")
+        return
+    if not any(unprofiled(t) for t in snapshot.tables):
+        print(f"v{snapshot.version}: every JSON field is profiled; nothing to measure")
+        return
+    worker = deployed_function("OperatorWorker")
+    left = int(args.budget_gib * 1024**3)
+
+    def run(sql: str) -> QueryResult:
+        nonlocal left
+        if left <= 0:
+            raise QueryFailed("--budget-gib is spent", scanned_bytes=0)
+        query = _source_query(invoke, worker, snapshot, args.project_id, left, whole=True)
+        try:
+            answer: QueryResult = query(sql)
+        except QueryFailed as error:
+            left -= error.scanned_bytes
+            raise
+        left -= answer.scanned_bytes
+        return answer
+
+    refresh = measure(
+        snapshot,
+        lambda table, pin, columns: profile_json_fields(
+            table, pin, columns, run, ScanMeter(lambda _: None), per_query=FIELDS_PER_RESPONSE
+        ),
+        source_revision=revision,
+    )
+    print(
+        f"v{snapshot.version}: {len(refresh.changes)} field(s) change, "
+        f"{len(refresh.unread)} not read, {refresh.scanned_bytes / 1024**3:.3f} GiB scanned"
+    )
+    for change in refresh.changes:
+        print(f"  {change.said()}")
+    for name in refresh.unread:
+        print(f"  not read: {name}")
+    if refresh.unexpected:
+        print(f"  refused: it changes more than JSON fields ({', '.join(refresh.unexpected)})")
+    if not args.prepare:
+        print("dry run: nothing written (--prepare makes it a candidate version)")
+        return
+    if not refresh.changes:
+        return
+    candidate = prepare(artifacts, knowledge, refresh)
+    print(f"candidate v{candidate.version} made from v{snapshot.version}, not active")
+    print(f"to apply it: {promote.format(candidate.version)}")
+
+
+def _source_query(
+    invoke: Any, worker: str, snapshot: Any, project_id: str, cap: int, *, whole: bool = False
+) -> Any:
     """`sql` run by the deployed worker on the source the family's tables are in, stopped
-    past `cap` bytes, as a QueryResult (or QueryFailed, its scan billed)."""
+    past `cap` bytes, as a QueryResult (or QueryFailed, its scan billed). `whole`: a
+    result the worker cut short fails, as a profile's does (athena.run_query's whole)."""
     from core.analysis.athena import QueryFailed, QueryResult
     from core.query.evaluate import read_only_tables
 
@@ -332,6 +445,10 @@ def _source_query(invoke: Any, worker: str, snapshot: Any, project_id: str, cap:
             raise QueryFailed(
                 str(body["failed"]),
                 scanned_bytes=int(body.get("scanned_bytes") or body.get("stopped_bytes") or 0),
+            )
+        if whole and body.get("truncated"):
+            raise QueryFailed(
+                "the result was cut short", scanned_bytes=int(body.get("scanned_bytes") or 0)
             )
         return QueryResult(body["columns"], body["rows"], body["scanned_bytes"])
 

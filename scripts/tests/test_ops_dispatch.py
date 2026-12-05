@@ -33,6 +33,7 @@ RUNS = {
     "accept-proposal": ("knowledge", "accept_proposal"),
     "apply-edits": ("knowledge", "apply_edits"),
     "partitions": ("knowledge", "measure_family_partitions"),
+    "json-fields": ("knowledge", "refresh_json_fields"),
     "leftovers": ("leftovers", "list_leftovers"),
     "delete-leftovers": ("leftovers", "delete_listed"),
     "versions": ("versions", "list_versions"),
