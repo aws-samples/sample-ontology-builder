@@ -48,6 +48,7 @@ from core.query.spec import (
     MappedNumber,
     Measure,
     MeasureCompare,
+    Overall,
     Period,
     QuerySpec,
     RowsHaving,
@@ -3465,3 +3466,165 @@ def joined_day_example(c: Chooser, kind: str | None = None, shape: str | None = 
         period=period,
     )
     return Example(w, spec, feats)
+
+
+# Definition table over.inner_cut: the inner query a question of its own. Figures of two
+# tables met on the subject, a figure of two of a subject's, its share among its group, the
+# subjects a comparison keeps, the first n by a figure (ties by the subjects); and the
+# inner figures read along time, refused by both.
+INNER_KINDS = ("two_tables", "ratio", "share", "compare", "top", "along")
+
+
+def inner_example(c: Chooser, kind: str | None = None) -> Example:
+    """A question over an inner one whose inner query makes more than its aggregates: each
+    subject's figures of one table or two, a figure made of them, the subjects kept by a
+    comparison or the first n of them; counted again, by another breakdown or not."""
+    w = world(c)
+    kind = kind or c.pick(INNER_KINDS)
+    feats = set(w.features) | {"over", f"over.inner.{kind}"}
+    total = Measure(table=PAY, aggregation="sum", column="amt", label="합")
+    paid = Measure(table=PAY, aggregation="count", label="건수")
+    highest = Measure(table=PAY, aggregation="max", column="amt", label="최대")
+    logins = Measure(table=LOGINS, aggregation="count", label="접속")
+    subject = Dimension(table=PAY, column="player_id", label="대상")
+    platform = Dimension(table=PAY, column="platform", label="플랫폼")
+    two = Derived(op=c.pick(["ratio", "difference", "sum", "change_rate"]), of=0, other=1)
+    inner: dict[str, Any] = {}
+    if kind == "two_tables":
+        country = Dimension(table=PLAYERS, column="country", label="국가")
+        dims = [Dimension(table=PLAYERS, column="player_id", label="대상")]
+        if c.chance(0.5):
+            dims.append(country)
+        measures = [c.pick([total, paid]), logins]
+        if c.chance(0.6):
+            measures.append(Measure(label="둘로", derive=two))
+    elif kind == "ratio":
+        dims = [subject, *([platform] if c.chance(0.4) else [])]
+        measures = [c.pick([total, highest]), paid, Measure(label="둘로", derive=two)]
+    elif kind == "share":
+        dims = [subject, platform] if c.chance(0.7) else [subject]
+        within = 1 if len(dims) > 1 and c.chance(0.6) else None
+        share = Derived(op="share", of=0, within=within)
+        measures = [c.pick([total, paid]), Measure(label="비중", derive=share)]
+    elif kind == "compare":
+        dims = [subject, *([platform] if c.chance(0.3) else [])]
+        measures = [c.pick([total, highest]), paid]
+        inner["compare"] = [
+            c.pick(
+                [
+                    MeasureCompare(measure=0, op=c.pick([">", ">=", "<"]), value=c.pick([2, 5])),
+                    MeasureCompare(measure=0, op=c.pick([">", "!="]), other=1),
+                    MeasureCompare(measure=1, op=">=", value=2),
+                ]
+            )
+        ]
+    elif kind == "top":
+        dims = [subject, *([platform] if c.chance(0.3) else [])]
+        first = c.pick([total, paid, highest])
+        measures = [first, *([paid] if first is not paid and c.chance(0.4) else [])]
+        inner["top"] = Top(n=c.int(1, 4), lowest=c.chance(0.3), measure=c.int(0, len(measures) - 1))
+        if c.chance(0.3):
+            inner["compare"] = [MeasureCompare(measure=0, op=">", value=1)]
+    else:  # along: read along time inside, refused by both
+        dims = [subject]
+        op = c.pick(["running_total", "previous", "moving_average"])
+        along = Derived(op=op, of=0, periods=2 if op == "moving_average" else None)
+        measures = [total, Measure(label="시간 순", derive=along)]
+    if c.chance(0.4):
+        inner["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    over = InnerQuery(measures=measures, dimensions=dims, **inner)
+    figures = [f"m{i}" for i in range(len(measures))]
+    agg = c.pick(["avg", "count", "sum", "max", "min"])
+    column = None if agg == "count" else c.pick(figures)
+    spec: dict[str, Any] = {
+        "over": over,
+        "measures": [Measure(table="over", aggregation=agg, column=column, label="다시")],
+    }
+    if len(dims) > 1 and c.chance(0.6):
+        spec["dimensions"] = [Dimension(table="over", column="d1", label="기준")]
+    if c.chance(0.2):
+        spec["filters"] = [
+            Condition(table="over", column="m0", op=">", value=c.pick(["1", "2", "5"]))
+        ]
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+# Definition table measure.overall (D35): a figure beside the same figure over every row of
+# the question, or over each group of some of its dimensions; compared, made a figure of two
+# with the group's own, of conditions of its own; and its refusals, by both.
+OVERALL_KINDS = ("all", "within", "compare", "derive", "own", "bucket", "refused")
+
+
+def overall_example(c: Chooser, kind: str | None = None) -> Example:
+    """Purchases by one breakdown or two (a month among them or not), each group's figure
+    beside the same figure over every purchase of the question or over each group of the
+    breakdowns kept, compared with it or made into a figure of the two."""
+    w = world(c)
+    kind = kind or c.pick(OVERALL_KINDS)
+    feats = set(w.features) | {f"overall.{kind}"}
+    figure = c.pick(
+        [
+            Measure(table=PAY, aggregation="sum", column="amt", label="합"),
+            Measure(table=PAY, aggregation="count", label="건수"),
+            Measure(table=PAY, aggregation="avg", column="amt", label="평균"),
+            Measure(table=PAY, aggregation="count_distinct", column="player_id", label="대상 수"),
+            Measure(table=PAY, aggregation="max", column="amt", label="최대"),
+        ]
+    )
+    choices = [
+        Dimension(table=PAY, column="platform", label="플랫폼"),
+        Dimension(table=PAY, column="player_id", label="대상"),
+        Dimension(table=PLAYERS, column="country", label="국가"),
+    ]
+    dims = c.subset(choices, 1, 2)
+    if kind == "bucket":
+        time = _time_column(w, PAY)
+        dims = [Dimension(table=PAY, column=time, label="월", time_grain="month"), *dims[:1]]
+    keeps: list[int] = []
+    if kind in ("within", "own") or (len(dims) > 1 and c.chance(0.4)):
+        keeps = [c.int(0, len(dims) - 1)] if len(dims) > 1 else []
+    if kind == "bucket" and keeps == [0]:
+        keeps = []  # over a calendar: a figure of each bucket's rows is not planned
+    beside = figure.model_copy(update={"label": "전체", "overall": Overall(within=keeps)})
+    if kind == "own":
+        t, col, k = c.pick(_conditions_for(w, PAY))
+        beside = beside.model_copy(update={"filters": [_cond(c, t, col, k)]})
+    measures = [figure, beside]
+    spec: dict[str, Any] = {"dimensions": dims}
+    if kind == "compare" or c.chance(0.3):
+        spec["compare"] = [MeasureCompare(measure=0, op=c.pick([">", ">=", "<"]), other=1)]
+    if kind == "derive" or c.chance(0.3):
+        op = c.pick(["ratio", "difference", "change_rate"])
+        measures.append(Measure(label="둘로", derive=Derived(op=op, of=0, other=1)))
+    if kind == "refused":
+        which = c.pick(["ranked", "within_all", "within", "along", "derived", "shift"])
+        feats.add(f"overall.refused.{which}")
+        if which == "ranked":
+            spec["top"] = Top(n=1, measure=1)
+        elif which == "within_all":
+            measures[1] = beside.model_copy(
+                update={"overall": Overall(within=list(range(len(dims))))}
+            )
+        elif which == "within":
+            measures[1] = beside.model_copy(update={"overall": Overall(within=[len(dims)])})
+        elif which == "along":
+            measures.append(Measure(label="비중", derive=Derived(op="share", of=1)))
+        elif which == "derived":
+            measures.append(
+                Measure(
+                    label="둘로",
+                    derive=Derived(op="difference", of=0, other=1),
+                    overall=Overall(),
+                )
+            )
+        else:
+            measures[1] = beside.model_copy(update={"period_shift": "previous"})
+            spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if "period" not in spec and c.chance(0.5):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if c.chance(0.3):
+        t, col, k = c.pick(_conditions_for(w, PAY))
+        spec["filters"] = [_cond(c, t, col, k)]
+    if kind != "refused" and c.chance(0.2):
+        spec["top"] = Top(n=c.int(1, 3), lowest=c.chance(0.3))
+    return Example(w, QuerySpec(answerable=True, measures=measures, **spec), feats)

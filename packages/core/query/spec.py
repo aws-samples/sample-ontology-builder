@@ -477,6 +477,27 @@ class Expression(BaseModel):
         return [c for e in (self.left, self.right) if e is not None for c in e.columns()]
 
 
+class Overall(BaseModel):
+    """The same figure over every row of the question, or over each group of the kept
+    dimensions only (definition table measure.overall): shown beside each group's own,
+    to compare it with or to make a figure of the two."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    within: list[int] = Field(
+        default=[],
+        max_length=4,
+        description="이 dimensions 순서의 그룹마다 셀 때 (예: 지역별 행에서 그 지역 전체). "
+        "비우면 질문의 모든 행",
+    )
+
+    @model_validator(mode="after")
+    def _distinct(self) -> Self:
+        if len(set(self.within)) != len(self.within):
+            raise PydanticCustomError("overall_within_twice", "a dimension is named twice")
+        return self
+
+
 class Measure(BaseModel):
     """A published metric, an ad-hoc aggregate over one mapped column, or a figure
     derived from the other measures."""
@@ -576,6 +597,12 @@ class Measure(BaseModel):
         "예: '전체 운행 중 지연 비율'은 all_rows. '전체 기간'이나 "
         "'모든 숫자를 소수점 둘째 자리로 표시'는 분모 범위가 아니므로 null. "
         "null이면 등록된 분모 정의와 측정값의 유효 범위를 따른다",
+    )
+    overall: Overall | None = Field(
+        default=None,
+        description="그룹의 값 옆에 같은 값을 질문의 모든 행(또는 within 그룹의 행)으로 센 값 "
+        "(예: 전체 평균, 그 지역 전체 합계). 비교(compare)나 파생(derive)에 쓴다. 집계나 "
+        "지표일 때만, 순위의 기준은 아니다",
     )
     ranked_by: str | None = Field(
         default=None,
@@ -812,20 +839,6 @@ class MeasureCompare(BaseModel):
     value: float | None = Field(default=None, description="숫자와 비교할 때 그 숫자")
 
 
-class InnerQuery(BaseModel):
-    """A query computed first, per subject (each player's total), whose rows the outer
-    query aggregates again (the median of those totals by country)."""
-
-    measures: list[Measure] = Field(description="파생(derive) 없이 집계만")
-    dimensions: list[Dimension] = Field(
-        description="대상마다 한 행이 되게 나누는 기준 (예: 대상 id)"
-    )
-    filters: list[Condition] = []
-    period: Period | None = None
-    windows: list[Window] = []
-    rows_in: list[RowsIn] = []
-
-
 class TopShare(BaseModel):
     """Of an inner query's rows, those in the top percents by an inner figure, within each
     outer group, each percent a row of the answer (COMPILER-DESIGN.md §2.3 정의 표
@@ -859,6 +872,31 @@ class Top(BaseModel):
         ge=0,
         description="순위를 매길 measures의 순서(0부터, 파생 측정값도 된다). 질문이 순위를 매기는 "
         "값이 첫 측정값이 아닐 때만",
+    )
+
+
+class InnerQuery(BaseModel):
+    """A query computed first, per subject (each player's total), whose rows the outer
+    query aggregates again (the median of those totals by country)."""
+
+    measures: list[Measure] = Field(
+        description="대상마다의 값: 테이블 여럿의 집계도 되고, 두 값의 차이·비율·합·증감률이나 "
+        "안쪽 기준 그룹 안의 비중(derive)도 된다 (시간 순으로 읽는 파생은 아니다)"
+    )
+    dimensions: list[Dimension] = Field(
+        description="대상마다 한 행이 되게 나누는 기준 (예: 대상 id)"
+    )
+    filters: list[Condition] = []
+    period: Period | None = None
+    windows: list[Window] = []
+    rows_in: list[RowsIn] = []
+    compare: list[MeasureCompare] = Field(
+        default=[],
+        description="바깥 질의가 세기 전에 대상을 거르는 조건 (예: 합계가 100을 넘는 대상만)",
+    )
+    top: Top | None = Field(
+        default=None,
+        description="안쪽 측정값 순으로 처음 n개 대상만 바깥 질의가 셀 때 (예: 상위 10명의 평균)",
     )
 
 

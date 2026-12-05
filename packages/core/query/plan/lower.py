@@ -16,24 +16,19 @@ from dataclasses import dataclass
 from sqlglot import exp
 
 from core.query.plan.combined import union_sources, unread_tables
-from core.query.plan.errors import Unsupported
-from core.query.plan.lower_nodes import _part, _rows, _shown
+from core.query.plan.lower_nodes import _rows, ordered_query
 from core.query.plan.lower_relations import _Lowering
 from core.query.plan.lower_rows import _Query
 from core.query.plan.lower_values import _moment, as_day
-from core.query.plan.nodes import Limit, Pick, Plan, Project, Sort, is_part
+from core.query.plan.nodes import Pick, Plan
 from core.sqltree import (
-    Key,
     Names,
     aliased,
     all_of,
-    cut_first,
     fragment,
     number,
-    string,
     subquery,
 )
-from core.sqltree import column as col
 
 
 def point_check(p: Pick, *, drop_hidden: bool = False) -> exp.Select:
@@ -70,72 +65,8 @@ def lower(plan: Plan, *, drop_hidden: bool = False) -> Lowered:
     """The plan as one query; `drop_hidden`: without the rules the person may not see
     (what their scope is checked against, I11)."""
     ctx = _Lowering(Names(), drop_hidden)
-    layers: list[Sort | Limit] = []
-    node = plan
-    while isinstance(node, Sort | Limit):
-        layers.append(node)
-        node = node.input
-    if not isinstance(node, Project):
-        raise Unsupported("plan.unplanned", field=type(node).__name__)
-    select = _part(ctx, node).query if is_part(node) else _shown(ctx, node)
-    assert isinstance(select, exp.Select)
-    query: exp.Query = select
-    positions = {o.name: i + 1 for i, o in enumerate(node.outputs)}
-    if layers and isinstance(layers[0], Sort) and layers[0].beyond_first:
-        shown, limit, cut = layers
-        assert isinstance(shown, Sort) and isinstance(limit, Limit) and isinstance(cut, Sort)
-
-        def keys(sort: Sort) -> list[Key]:
-            return [(positions[k.output], k.desc, k.nulls_first) for k in sort.keys.keys]
-
-        query = cut_first(select, keys(cut), keys(shown), limit.n, ctx.names)
-        layers = []
-    for layer in reversed(layers):
-        if isinstance(layer, Sort):
-            among = any(k.among for k in layer.keys.keys)
-            if (
-                isinstance(query, exp.Select)
-                and not query.args.get("limit")
-                and not query.args.get("order")
-                and not among
-            ):
-                target = query
-                alias = None
-            else:
-                alias = ctx.names("s")
-                target = exp.select(exp.Star()).from_(
-                    exp.Subquery(
-                        this=query,
-                        alias=exp.TableAlias(this=exp.to_identifier(alias, quoted=False)),
-                    )
-                )
-            query = target.order_by(
-                *(
-                    exp.Ordered(
-                        this=_placed(col(alias, k.output), k.among)
-                        if k.among
-                        else number(positions[k.output]),
-                        desc=k.desc,
-                        nulls_first=k.nulls_first,
-                    )
-                    for k in layer.keys.keys
-                )
-            )
-        else:
-            if layer.offset:
-                query = query.offset(layer.offset)
-            query = query.limit(layer.n)
+    query, select, _ = ordered_query(ctx, plan)
     # Definition table family.combined: a table read with its family's other members, their rows
     # together wherever the query reads it. (`select` is read for its outputs alone, I14.)
     combined = union_sources(query, plan)
     return Lowered(query, (frozenset(ctx.reads) - unread_tables(plan)) | combined, select)
-
-
-def _placed(value: exp.Expr, among: tuple[str, ...]) -> exp.Expr:
-    """A value's place among `among` (NULL for any other)."""
-    return exp.Case(
-        ifs=[
-            exp.If(this=exp.EQ(this=value.copy(), expression=string(v)), true=number(i))
-            for i, v in enumerate(among)
-        ]
-    )
