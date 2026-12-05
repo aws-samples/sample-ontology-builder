@@ -49,6 +49,7 @@ from core.query.plan.nodes import (
     AggMeasure,
     Aggregate,
     AnyInPeriod,
+    Beside,
     Combine,
     Compared,
     Coverage,
@@ -86,7 +87,7 @@ from core.query.plan.periods import (
     meet_days,
     shifted_bucket,
 )
-from core.query.plan.single import axis_of, ordered, part
+from core.query.plan.single import axis_of, beside_parts, ordered, own_figures, part
 from core.query.readding import readds_snapshot_days
 from core.query.snapshot_taken import taken_columns
 
@@ -116,6 +117,8 @@ def made_after(spec: BoundSpec) -> bool:
         or spec.derived
         or spec.top_per_group
         or spec.compare
+        # A figure over every row of the question is set beside the groups' (measure.overall).
+        or any(m.overall for m in spec.measures)
         # A time-bucketed answer is read over a calendar of its periods (§2.3); a bucket of
         # an inner query's value is a breakdown of its rows, of no calendar (D9's own time).
         or any(d.fill or (d.grain and d.column.table.id != "over") for d in spec.dimensions)
@@ -156,7 +159,7 @@ def _single(spec: BoundSpec, inner: bool = False) -> _Aggregated:
         keys=keys,
         axis=axis_of(spec, keys),
         types={o.name: o.sql_type for o in question.outputs},
-        parts=((spec, keys),),
+        parts=((own_figures(spec), keys),),
     )
 
 
@@ -334,6 +337,8 @@ def _refuse_readding(spec: BoundSpec, base: _Aggregated) -> None:
                 continue
             day = m.additivity.along
             bound, keys = base.part_of(m.index)
+            if m.overall is not None:
+                keys = [k for k in keys if k.dimension in m.overall.keeps]
             day_keys = [k for k in keys if k.grain and k.column.name == day and not k.column.via]
             axis = next((k for k in keys if base.axis and k.name == base.axis.name), None)
             where = {
@@ -630,6 +635,29 @@ def _within(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
     return (f"d{dimension.index}",)
 
 
+def _beside(
+    spec: BoundSpec,
+    rel: Relation,
+    keys: list[GrainKey],
+    calendar: GrainKey | None,
+    types: dict[str, str],
+) -> tuple[Relation, dict[str, str]]:
+    """Definition table measure.overall: each figure over every row of the question (or of
+    each group of the dimensions it keeps) set beside every answer row, before any figure
+    is made of it or a group kept by it. Over a calendar, a bucket of no row holds none
+    of its own: a figure kept within each bucket is not planned over one yet."""
+    for other in beside_parts(spec, keys):
+        grouped = other.input
+        assert isinstance(grouped, Aggregate)
+        on = tuple(k.name for k in grouped.grain)
+        if calendar is not None and calendar.name in on:
+            raise Unsupported("plan.unplanned", field=sorted(grouped.source)[0])
+        figures = tuple(o.name for o in other.outputs if o.name not in on)
+        rel = Beside(input=rel, other=other, on=on, figures=figures, source=grouped.source)
+        types = {**types, **{o.name: o.sql_type for o in other.outputs if o.name in figures}}
+    return rel, types
+
+
 def plan_derived(spec: BoundSpec) -> Plan:
     shown, keys = derived_rows(spec)
     return ordered(spec, shown, keys)
@@ -680,6 +708,7 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
     carried: tuple[str, ...] = ()
     if calendar:
         rel, carried = _calendar(spec, base)
+    rel, types = _beside(spec, rel, keys, axis if calendar else None, types)
     each = [d for d in spec.derived if not d.along_time]
     if each:
         rel = Derive(

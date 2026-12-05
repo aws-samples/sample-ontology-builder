@@ -9437,7 +9437,7 @@ export interface components {
         InnerQuery: {
             /**
              * Measures
-             * @description 파생(derive) 없이 집계만
+             * @description 대상마다의 값: 테이블 여럿의 집계도 되고, 두 값의 차이·비율·합·증감률이나 안쪽 기준 그룹 안의 비중(derive)도 된다 (시간 순으로 읽는 파생은 아니다)
              */
             measures: components["schemas"]["Measure"][];
             /**
@@ -9461,6 +9461,14 @@ export interface components {
              * @default []
              */
             rows_in: components["schemas"]["RowsIn"][];
+            /**
+             * Compare
+             * @description 바깥 질의가 세기 전에 대상을 거르는 조건 (예: 합계가 100을 넘는 대상만)
+             * @default []
+             */
+            compare: components["schemas"]["MeasureCompare"][];
+            /** @description 안쪽 측정값 순으로 처음 n개 대상만 바깥 질의가 셀 때 (예: 상위 10명의 평균) */
+            top?: components["schemas"]["Top"] | null;
         };
         /** IntendedResult */
         IntendedResult: {
@@ -10661,6 +10669,8 @@ export interface components {
              * @description 비율의 분모 범위를 질문이 명시할 때만: all_rows(값이 없는 행도 포함한 전체 모집단), defined_rows(분자가 비교하거나 합산하는 값이 있는 행만). 예: '전체 운행 중 지연 비율'은 all_rows. '전체 기간'이나 '모든 숫자를 소수점 둘째 자리로 표시'는 분모 범위가 아니므로 null. null이면 등록된 분모 정의와 측정값의 유효 범위를 따른다
              */
             denominator_scope?: ("all_rows" | "defined_rows") | null;
+            /** @description 그룹의 값 옆에 같은 값을 질문의 모든 행(또는 within 그룹의 행)으로 센 값 (예: 전체 평균, 그 지역 전체 합계). 비교(compare)나 파생(derive)에 쓴다. 집계나 지표일 때만, 순위의 기준은 아니다 */
+            overall?: components["schemas"]["Overall"] | null;
             /**
              * Ranked By
              * @description top_share가 있을 때만: 이 측정값은 바깥 그룹마다 안쪽 행 중 이 안쪽 측정값(m0…)이 높은 상위 퍼센트의 행만 센다 (상위 1% 유저의 획득량: column m0, ranked_by m0). 순위는 이 측정값 자기 조건이 남긴 행 중 그 값이 0보다 큰 행 사이에서 매긴다
@@ -11323,6 +11333,20 @@ export interface components {
              * @default
              */
             language: string;
+        };
+        /**
+         * Overall
+         * @description The same figure over every row of the question, or over each group of the kept
+         *     dimensions only (definition table measure.overall): shown beside each group's own,
+         *     to compare it with or to make a figure of the two.
+         */
+        Overall: {
+            /**
+             * Within
+             * @description 이 dimensions 순서의 그룹마다 셀 때 (예: 지역별 행에서 그 지역 전체). 비우면 질문의 모든 행
+             * @default []
+             */
+            within: number[];
         };
         /** OwnedConnectionOut */
         OwnedConnectionOut: {

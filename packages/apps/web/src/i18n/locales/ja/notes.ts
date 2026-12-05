@@ -98,6 +98,9 @@ export default {
       '{{measure}}: {{per}}の値がない行はどの対象の行でもないため、間隔を数えませんでした。',
     between: '{{measure}}: {{between}}を行ごとに計算しました。',
     expression: '{{measure}}: 行ごとに{{formula}}を計算して集計しました。',
+    overall: '{{measure}}: グループごとではなく、質問のすべての行で数えた値です。',
+    overall_within:
+      '{{measure}}: グループごとではなく、{{within}}ごとにそのすべての行で数えた値です。',
   },
   expression: {
     mapped:
@@ -268,6 +271,10 @@ export default {
     twice: 'まず{{by}}ごとに{{measures}}を求め、その値を再び集計しました。',
     population: '対象は{{measures}}がある{{by}}のみです。',
     population_any: '対象は{{measures}}のいずれかがある{{by}}のみです。',
+    inner_top:
+      '{{measure}}が大きい順に最初の{{n}}件の{{by}}のみ数えました。同じ値なら{{by}}の順です。',
+    inner_bottom:
+      '{{measure}}が小さい順に最初の{{n}}件の{{by}}のみ数えました。同じ値なら{{by}}の順です。',
     table_ignored: '{{what}}：記載のテーブル{{table}}は読まず、内側のクエリの結果で数えます。',
     top_share:
       '{{measures}}：{{within}}内側の行のうち{{by}}が0より大きい行を大きい順に並べ、上位{{percents}}%のみ数えました。カットラインは行数*パーセント/100の切り上げで、同じ値は{{order}}の順で区切りました。',
