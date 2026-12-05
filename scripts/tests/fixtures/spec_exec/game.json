@@ -1,0 +1,194 @@
+{
+ "about": "Six matches of three players. Kills and assists are weighted so a swapped weight changes every player's score and their order (2k+a: P1 17, P2 16, P3 12; k+2a: P1 16, P2 17, P3 9). P3 has no single match scoring 10 but a total over 10.",
+ "tables": [
+  {
+   "id": "game.matches",
+   "role": "event",
+   "label": "경기 기록",
+   "description": "선수가 뛴 경기 한 번마다 한 행",
+   "grain": "선수의 경기 한 번",
+   "columns": [
+    {"name": "match_id", "type": "string", "role": "identifier", "label": "경기 ID"},
+    {"name": "player_id", "type": "string", "role": "identifier", "label": "선수 ID"},
+    {"name": "played_on", "type": "date", "role": "time", "label": "경기일"},
+    {"name": "kills", "type": "bigint", "role": "measure", "label": "킬 수"},
+    {"name": "assists", "type": "bigint", "role": "measure", "label": "어시스트 수"},
+    {"name": "result", "type": "string", "role": "code", "label": "경기 결과", "values": ["DRAW", "LOSS", "WIN"]}
+   ]
+  }
+ ],
+ "rows": {
+  "game.matches": [
+   ["m1", "P1", "2026-07-01", 5, 1, "WIN"],
+   ["m2", "P1", "2026-07-02", 1, 4, "LOSS"],
+   ["m3", "P2", "2026-07-01", 2, 6, "DRAW"],
+   ["m4", "P2", "2026-07-03", 3, 0, "WIN"],
+   ["m5", "P3", "2026-07-02", 2, 2, "LOSS"],
+   ["m6", "P3", "2026-07-04", 3, 0, "DRAW"]
+  ]
+ },
+ "cases": [
+  {
+   "id": "game_score_kills_weighted",
+   "reading": "per_row_formula_weights",
+   "twin": "game_score_assists_weighted",
+   "question": {
+    "ko": "선수별 기여 점수 합계를 보여 주세요.",
+    "en": "Show each player's total contribution score."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "기여 점수",
+      "en": "contribution score"
+     },
+     "meaning": {
+      "ko": "경기마다 킬 하나에 2점, 어시스트 하나에 1점을 주어 계산한 점수",
+      "en": "a score computed for each match: 2 points per kill and 1 point per assist"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["P1", 17], ["P2", 16], ["P3", 12]]
+   },
+   "derivation": "2k+a per match: m1 11, m2 6 (P1 17); m3 10, m4 6 (P2 16); m5 6, m6 6 (P3 12)",
+   "uses": ["expression"],
+   "spec": {"answerable": true, "measures": [{"table": "game.matches", "aggregation": "sum", "expression": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "game.matches", "column": "kills"}}, "right": {"number": 2}}, "right": {"op": "*", "left": {"column": {"table": "game.matches", "column": "assists"}}, "right": {"number": 1}}}, "label": "기여 점수 합계"}], "dimensions": [{"table": "game.matches", "column": "player_id", "label": "선수"}]}
+  },
+  {
+   "id": "game_score_assists_weighted",
+   "reading": "per_row_formula_weights",
+   "twin": "game_score_kills_weighted",
+   "question": {
+    "ko": "선수별 기여 점수 합계를 보여 주세요.",
+    "en": "Show each player's total contribution score."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "기여 점수",
+      "en": "contribution score"
+     },
+     "meaning": {
+      "ko": "경기마다 킬 하나에 1점, 어시스트 하나에 2점을 주어 계산한 점수",
+      "en": "a score computed for each match: 1 point per kill and 2 points per assist"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["P1", 16], ["P2", 17], ["P3", 9]]
+   },
+   "derivation": "k+2a per match: m1 7, m2 9 (P1 16); m3 14, m4 3 (P2 17); m5 6, m6 3 (P3 9)",
+   "uses": ["expression"],
+   "spec": {"answerable": true, "measures": [{"table": "game.matches", "aggregation": "sum", "expression": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "game.matches", "column": "kills"}}, "right": {"number": 1}}, "right": {"op": "*", "left": {"column": {"table": "game.matches", "column": "assists"}}, "right": {"number": 2}}}, "label": "기여 점수 합계"}], "dimensions": [{"table": "game.matches", "column": "player_id", "label": "선수"}]}
+  },
+  {
+   "id": "game_points_total",
+   "reading": "mapped_values_sum_vs_per_row_average",
+   "twin": "game_points_per_match",
+   "question": {
+    "ko": "선수별 승점 합계를 보여 주세요.",
+    "en": "Show each player's total match points."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "승점",
+      "en": "match points"
+     },
+     "meaning": {
+      "ko": "경기 결과가 WIN이면 3점, DRAW면 1점, LOSS면 0점",
+      "en": "3 points when the match result is WIN, 1 for DRAW, 0 for LOSS"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["P1", 3], ["P2", 4], ["P3", 1]]
+   },
+   "derivation": "P1 WIN 3 + LOSS 0 = 3; P2 DRAW 1 + WIN 3 = 4; P3 LOSS 0 + DRAW 1 = 1",
+   "uses": ["expression:mapped"],
+   "spec": {"answerable": true, "measures": [{"table": "game.matches", "aggregation": "sum", "expression": {"mapped": {"table": "game.matches", "column": "result", "numbers": [{"value": "WIN", "number": 3}, {"value": "DRAW", "number": 1}, {"value": "LOSS", "number": 0}]}}, "label": "승점 합계"}], "dimensions": [{"table": "game.matches", "column": "player_id", "label": "선수"}]}
+  },
+  {
+   "id": "game_points_per_match",
+   "reading": "mapped_values_sum_vs_per_row_average",
+   "twin": "game_points_total",
+   "question": {
+    "ko": "선수별 경기당 평균 승점을 보여 주세요.",
+    "en": "Show each player's average match points per match."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "승점",
+      "en": "match points"
+     },
+     "meaning": {
+      "ko": "경기 결과가 WIN이면 3점, DRAW면 1점, LOSS면 0점",
+      "en": "3 points when the match result is WIN, 1 for DRAW, 0 for LOSS"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["P1", 1.5], ["P2", 2], ["P3", 0.5]]
+   },
+   "derivation": "each player's points over 2 matches: P1 3/2 = 1.5, P2 4/2 = 2, P3 1/2 = 0.5",
+   "uses": ["expression:mapped"],
+   "spec": {"answerable": true, "measures": [{"table": "game.matches", "aggregation": "avg", "expression": {"mapped": {"table": "game.matches", "column": "result", "numbers": [{"value": "WIN", "number": 3}, {"value": "DRAW", "number": 1}, {"value": "LOSS", "number": 0}]}}, "label": "경기당 승점"}], "dimensions": [{"table": "game.matches", "column": "player_id", "label": "선수"}]}
+  },
+  {
+   "id": "game_players_with_a_match_of_10",
+   "reading": "threshold_per_row_vs_per_person_total",
+   "twin": "game_players_with_a_total_of_10",
+   "question": {
+    "ko": "기여 점수가 10점 이상인 경기를 한 번이라도 한 선수는 몇 명인가요?",
+    "en": "How many players had at least one match with a contribution score of 10 or more?"
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "기여 점수",
+      "en": "contribution score"
+     },
+     "meaning": {
+      "ko": "경기마다 킬 하나에 2점, 어시스트 하나에 1점을 주어 계산한 점수",
+      "en": "a score computed for each match: 2 points per kill and 1 point per assist"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [[2]]
+   },
+   "derivation": "2k+a per match: m1 11 (P1), m3 10 (P2) reach 10; every other match is 6: 2 players",
+   "uses": ["expression", "over"],
+   "spec": {"answerable": true, "over": {"measures": [{"table": "game.matches", "aggregation": "sum", "expression": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "game.matches", "column": "kills"}}, "right": {"number": 2}}, "right": {"op": "*", "left": {"column": {"table": "game.matches", "column": "assists"}}, "right": {"number": 1}}}, "label": "경기 점수"}], "dimensions": [{"table": "game.matches", "column": "match_id", "label": "경기"}, {"table": "game.matches", "column": "player_id", "label": "선수"}]}, "measures": [{"table": "over", "aggregation": "count_distinct", "label": "선수 수", "column": "d1"}], "filters": [{"table": "over", "column": "m0", "op": ">=", "value": "10"}]}
+  },
+  {
+   "id": "game_players_with_a_total_of_10",
+   "reading": "threshold_per_row_vs_per_person_total",
+   "twin": "game_players_with_a_match_of_10",
+   "question": {
+    "ko": "기여 점수 합계가 10점 이상인 선수는 몇 명인가요?",
+    "en": "How many players have a total contribution score of 10 or more?"
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "기여 점수",
+      "en": "contribution score"
+     },
+     "meaning": {
+      "ko": "경기마다 킬 하나에 2점, 어시스트 하나에 1점을 주어 계산한 점수",
+      "en": "a score computed for each match: 2 points per kill and 1 point per assist"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [[3]]
+   },
+   "derivation": "totals P1 17, P2 16, P3 6 + 6 = 12: all 3 reach 10",
+   "uses": ["expression", "over"],
+   "spec": {"answerable": true, "over": {"measures": [{"table": "game.matches", "aggregation": "sum", "expression": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "game.matches", "column": "kills"}}, "right": {"number": 2}}, "right": {"op": "*", "left": {"column": {"table": "game.matches", "column": "assists"}}, "right": {"number": 1}}}, "label": "점수 합계"}], "dimensions": [{"table": "game.matches", "column": "player_id", "label": "선수"}]}, "measures": [{"table": "over", "aggregation": "count", "label": "선수 수", "column": "d0"}], "filters": [{"table": "over", "column": "m0", "op": ">=", "value": "10"}]}
+  }
+ ]
+}
