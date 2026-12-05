@@ -17,6 +17,7 @@ M0 reads QuerySpec + KnowledgeSnapshot; M1 moves it onto BoundSpec (the rules st
 """
 
 import itertools
+import json
 import math
 import re
 import struct
@@ -266,6 +267,15 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # D18 = C7 (decided) The interpreter refuses strictly what phase 1 refuses of the fields
 # it reads: two measures equal but for their labels, a rows_in condition on another
 # table than its own.
+# D34 (definition table json.field) A field of a JSON column's text (its json_fields, a list
+# none) is a column of its table named `<column>.<path joined by dots>`, after its own (a
+# name it holds already is not one): each row's value the text parsed as JSON, read key by
+# key from the root. None where the text is no JSON, a key is missing, the value is JSON
+# null, an object or a list, or a step meets no object. A boolean is the text 'true' or
+# 'false', a number its JSON text, a text itself. A number or a number written as text
+# (kind number, or text marked numeric_text) is that text read as a number: digits with an
+# optional sign,
+# fraction and exponent, spaces around it allowed; None where it is none (n/a, '', 1,000).
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -363,6 +373,72 @@ def _stored_float(column: ColumnKnowledge, value: Any) -> Any:
     if kind.startswith(("float", "real")):
         return struct.unpack("!f", struct.pack("!f", float(value)))[0]
     return value
+
+
+_FIELD_NUMBER = re.compile(r"\s*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\s*")
+
+
+def _field_value(text: Any, path: list[str], number: bool) -> Any:
+    """D34: a row's value of a JSON field."""
+    if not isinstance(text, str):
+        return None
+    try:
+        node = json.loads(text)
+    except ValueError:
+        return None
+    for key in path:
+        if not isinstance(node, dict) or key not in node:
+            return None
+        node = node[key]
+    if node is None or isinstance(node, dict | list):
+        return None
+    if isinstance(node, bool):
+        written = "true" if node else "false"
+    elif isinstance(node, int | float):
+        written = json.dumps(node)
+    else:
+        written = str(node)
+    if not number:
+        return written
+    return float(written) if _FIELD_NUMBER.fullmatch(written) else None
+
+
+def _with_json_fields(
+    snapshot: KnowledgeSnapshot, rows: dict[str, list[tuple]]
+) -> tuple[KnowledgeSnapshot, dict[str, list[tuple]]]:
+    """D34: each JSON field a column of its table, its value read in every row."""
+    tables, read = [], dict(rows)
+    for t in snapshot.tables:
+        names = {c.name for c in t.columns}
+        fields = [
+            (i, f"{c.name}.{'.'.join(f.path)}", f)
+            for i, c in enumerate(t.columns)
+            for f in c.json_fields
+            if f.kind != "array"
+        ]
+        fields = [(i, n, f) for i, n, f in fields if n not in names]
+        if not fields:
+            tables.append(t)
+            continue
+        number = {
+            n: f.kind == "number" or (f.kind == "text" and f.numeric_text) for _, n, f in fields
+        }
+        added = [
+            ColumnKnowledge(
+                name=n,
+                type="double" if number[n] else "string",
+                role="measure" if number[n] else "dimension",
+            )
+            for _, n, _ in fields
+        ]
+        tables.append(t.model_copy(update={"columns": [*t.columns, *added]}))
+        read[t.id] = [
+            (*r, *(_field_value(r[i], f.path, number[n]) for i, n, f in fields))
+            for r in rows.get(t.id, [])
+        ]
+    if read == rows:
+        return snapshot, rows  # no table holds a field
+    return snapshot.model_copy(update={"tables": tables}), read
 
 
 class Data:
@@ -2312,6 +2388,7 @@ def interpret(
     """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above).
     A gap over rows of one subject at one moment is read in both orders: either answer.
     `shown`: as the answer shows it (D22's keys in two columns), not as rows read on."""
+    snapshot, rows = _with_json_fields(snapshot, rows)
     if any(
         dimension.membership is not None
         for dimension in [*spec.dimensions, *(spec.over.dimensions if spec.over else [])]

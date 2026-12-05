@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from core.analysis.geo import geo_columns
 from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
 from core.analysis.json_text import JsonField
+from core.analysis.json_values import measured
 from core.analysis.link_axes import Axis
 from core.analysis.link_columns import DATE_SHARE, dated_share, no_value
 from core.analysis.link_relationships import BESIDE_KEY, Relationship, confirmed, near_unique
@@ -50,24 +51,40 @@ MAX_LISTED_LENGTH = 40
 
 
 def _json_fields(profile: TableProfile | None, column: str) -> list[JsonField]:
+    """The fields of the JSON column, each known by its profile (json_values.measured):
+    its values listed as a column's are (_listed)."""
     found = next((c for c in profile.columns if c.name == column), None) if profile else None
-    return found.json_fields if found else []
-
-
-def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
-    found = next((c for c in profile.columns if c.name == column), None) if profile else None
-    if found is None or not found.values_complete:
+    if profile is None or found is None:
         return []
+    profiled = {tuple(f.path): f for f in profile.json_field_profiles if f.name == column}
+    fields = []
+    for field in found.json_fields:
+        measured_by = profiled.get(tuple(field.path))
+        listed = _listed(measured_by) if measured_by is not None else None
+        fields.append(measured(field, measured_by, listed))
+    return fields
+
+
+def _listed(found: ColumnProfile) -> list[str] | None:
+    """Every value the profile knows of a column (or a JSON field), when it knows every
+    one and they are few and short (codes); None otherwise."""
+    if not found.values_complete:
+        return None
     if found.distinct + len(found.rare) > MAX_LISTED_VALUES:
-        return []
+        return None
     # The sample's, most first, then the values only the whole partition showed (rare).
     values = [v.value for v in sorted(found.values, key=lambda v: -v.count)]
     values += [v.value for v in found.rare]
     if any(len(v) > MAX_LISTED_LENGTH for v in values):
-        return []  # free text, not a set of codes
+        return None  # free text, not a set of codes
     # Observations are not a confirmed rule. In particular a punctuation code must
     # remain available even while its proposed meaning is being reviewed.
     return list(dict.fromkeys(values))
+
+
+def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
+    found = next((c for c in profile.columns if c.name == column), None) if profile else None
+    return (_listed(found) if found is not None else None) or []
 
 
 def _scope_proposal(known: ColumnMeaning | None) -> dict[str, object]:
