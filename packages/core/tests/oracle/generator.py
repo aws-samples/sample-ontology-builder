@@ -33,9 +33,14 @@ from core.knowledge.model import (
     ValueDynamics,
 )
 from core.query.spec import (
+    CONDITION_DEPTH,
+    CONDITION_NODES,
     Between,
+    Case,
+    CaseBranch,
     ColumnRef,
     Condition,
+    ConditionTree,
     DatePoint,
     Derived,
     Dimension,
@@ -44,10 +49,13 @@ from core.query.spec import (
     Funnel,
     Gap,
     InnerQuery,
+    LabelBranch,
+    Labels,
     Mapped,
     MappedNumber,
     Measure,
     MeasureCompare,
+    NumbersCompared,
     Overall,
     Period,
     QuerySpec,
@@ -2138,6 +2146,260 @@ def expression_example(c: Chooser, kind: str | None = None) -> Example:
     if c.chance(0.3):
         spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
     return Example(w, QuerySpec(answerable=True, **spec), feats)
+
+
+# ======================================================================================
+# Conditions as a tree, a case, and labels (definition table cond.tree, expression.case,
+# dim.labels, measure.labels: D36-D39)
+# ======================================================================================
+
+# The kinds drawn: an alternative across columns, a complement, numbers of the row compared
+# (the question's and a figure's own), a figure's own tree, a case in a number of the row,
+# rows broken down by labels, groups labelled by their figures; then each refusal.
+CONDITION_KINDS = ("any_of", "none_of", "compared", "own", "case", "row_labels", "group_labels")
+CONDITION_REFUSED = (
+    "too_deep",
+    "too_many",
+    "grain",
+    "row_on_group",
+    "figure_on_row",
+    "as_figure",
+    "labels_fields",
+    "entries_alternative",
+)
+
+
+def _leaf(c: Chooser, w: World) -> Condition:
+    """A condition on a purchase's own column or its player's, of values its rows hold."""
+    pick = c.int(0, 5)
+    if pick == 0:
+        return Condition(
+            table=PAY, column="tier", op=c.pick(["=", "!=", "in"]), value=c.pick(["gold", "silver"])
+        )
+    if pick == 1:
+        return _cond(c, PAY, "qty", "number")
+    t, column, k = c.pick(_conditions_for(w, PAY))
+    return _cond(c, t, column, k)
+
+
+def _row_number(c: Chooser) -> Expression:
+    """A number of the row: its own, or its player's, with a number, or a quotient."""
+    own = _own_number(c)
+    if c.chance(0.25):
+        own = Expression(column=ColumnRef(table=PLAYERS, column="score"))
+    if c.chance(0.2):
+        return Expression(op="/", left=own, right=c.pick([_own_number(c), _number(c)]))
+    return _combined(c, own, _number(c), "*+-") if c.chance(0.6) else own
+
+
+def _compared(c: Chooser) -> ConditionTree:
+    op = c.pick(["=", "!=", ">", ">=", "<", "<="])
+    if c.chance(0.3):
+        return ConditionTree(
+            compared=NumbersCompared(expression=_row_number(c), op=op, other=_row_number(c))
+        )
+    value = c.pick([0, 1, 1.25, 2.5, -1, 3])
+    return ConditionTree(compared=NumbersCompared(expression=_row_number(c), op=op, value=value))
+
+
+def _tree(c: Chooser, w: World, kind: str, depth: int = 1, compared: float = 0.3) -> ConditionTree:
+    """A group of 2-3 conditions, some groups of their own (to `depth` more)."""
+    items: list[Condition | ConditionTree] = []
+    for _ in range(c.int(2, 3)):
+        if depth > 0 and c.chance(0.3):
+            items.append(_tree(c, w, c.pick(["all_of", "any_of", "none_of"]), depth - 1, compared))
+        elif c.chance(compared):
+            items.append(_compared(c))
+        else:
+            items.append(_leaf(c, w))
+    return ConditionTree.model_validate({kind: items})
+
+
+def _across(c: Chooser, w: World) -> ConditionTree:
+    """An alternative of conditions on two columns (one of them maybe the player's)."""
+    first = _leaf(c, w)
+    second = _leaf(c, w)
+    while (second.table, second.column) == (first.table, first.column):
+        second = _leaf(c, w)
+    return ConditionTree(any_of=[first, second, *([_compared(c)] if c.chance(0.3) else [])])
+
+
+def _case(c: Chooser, w: World) -> Expression:
+    branches = [
+        CaseBranch(
+            when=c.pick([_leaf(c, w), _tree(c, w, c.pick(["any_of", "none_of"]), 0), _compared(c)]),
+            then=c.pick([_number(c), _own_number(c), Expression(number=c.pick([0, 1, 2]))]),
+        )
+        for _ in range(c.int(1, 3))
+    ]
+    otherwise = c.pick([None, _number(c), Expression(number=0)])
+    case = Expression(case=Case(branches=branches, otherwise=otherwise))
+    return _combined(c, case, _own_number(c), "*+") if c.chance(0.3) else case
+
+
+def _figure(c: Chooser, n: int) -> ConditionTree:
+    i = c.int(0, n - 1)
+    op = c.pick(["=", "!=", ">", ">=", "<", "<="])
+    if n > 1 and c.chance(0.3):
+        other = c.pick([j for j in range(n) if j != i])
+        return ConditionTree(figure=MeasureCompare(measure=i, op=op, other=other))
+    return ConditionTree(figure=MeasureCompare(measure=i, op=op, value=c.pick([0, 1, 2, 2.5, 10])))
+
+
+def _figures_tree(c: Chooser, n: int) -> ConditionTree:
+    if c.chance(0.4):
+        return _figure(c, n)
+    kind = c.pick(["all_of", "any_of", "none_of"])
+    return ConditionTree.model_validate({kind: [_figure(c, n) for _ in range(c.int(2, 3))]})
+
+
+def _labels(c: Chooser, when) -> Labels:
+    words = ["높음", "보통", "HIGH RISK", "mid", "x"]
+    branches = [LabelBranch(when=when(), label=words[i]) for i in range(c.int(1, 3))]
+    return Labels(branches=branches, otherwise=c.pick([None, "NORMAL", "그 밖"]))
+
+
+def _nested(c: Chooser, w: World, depth: int) -> ConditionTree:
+    tree: Condition | ConditionTree = _leaf(c, w)
+    for i in range(depth):
+        tree = ConditionTree.model_validate(
+            {("any_of" if i % 2 else "none_of"): [tree, _leaf(c, w)]}
+        )
+    assert isinstance(tree, ConditionTree)
+    return tree
+
+
+def condition_example(c: Chooser, kind: str | None = None) -> Example:
+    """A question of purchases whose conditions are a tree (D36), whose number of the row is
+    a case (D37), broken down by labels (D38) or labelled by its figures (D39); or one of
+    their refusals (refused by both)."""
+    kind = kind or c.pick([*CONDITION_KINDS, *CONDITION_REFUSED])
+    if kind == "entries_alternative":
+        return _entries_alternative(c)
+    w = expression_world(c)
+    feats = set(w.features) | {f"condition.{kind}"}
+    agg = c.pick(["count", "sum", "count_distinct", "max"])
+    column = {"sum": "amt", "max": "price", "count_distinct": "player_id"}.get(agg)
+    measures: list[Measure] = [Measure(table=PAY, aggregation=agg, column=column, label="n")]
+    filters: list[Condition | ConditionTree] = []
+    dimensions: list[Dimension] = []
+    by = c.pick([(PAY, "platform"), (PLAYERS, "country"), (PAY, "tier"), (PAY, "player_id")])
+    extra: dict[str, Any] = {}
+    if kind == "any_of":
+        filters.append(_across(c, w))
+    elif kind == "none_of":
+        filters.append(_tree(c, w, "none_of", depth=c.int(0, 2), compared=0.15))
+    elif kind == "compared":
+        filters.append(_compared(c) if c.chance(0.6) else _tree(c, w, "any_of", 1, 0.6))
+    elif kind == "own":
+        own = c.pick(
+            [_across(c, w), _tree(c, w, "none_of", 1), _compared(c), _tree(c, w, "all_of")]
+        )
+        measures.append(
+            Measure(
+                table=PAY,
+                aggregation=c.pick(["count", "sum"]),
+                column=None,
+                label="곁",
+                filters=[own],
+            )
+        )
+        if measures[1].aggregation == "sum":
+            measures[1] = measures[1].model_copy(update={"column": "amt"})
+    elif kind == "case":
+        measures = [
+            Measure(
+                table=PAY,
+                aggregation=c.pick(["sum", "avg", "min", "max"]),
+                label="점수",
+                expression=_case(c, w),
+            )
+        ]
+    elif kind == "row_labels":
+        when = lambda: c.pick([_leaf(c, w), _across(c, w), _compared(c), _tree(c, w, "none_of", 0)])  # noqa: E731
+        dimensions.append(Dimension(table=PAY, label="구분", labels=_labels(c, when)))
+    elif kind == "group_labels":
+        measures.append(Measure(table=PAY, aggregation="sum", column="amt", label="합"))
+        n = len(measures)
+        measures.append(Measure(label="상태", labels=_labels(c, lambda: _figures_tree(c, n))))
+        if c.chance(0.4):
+            extra["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<=", "!="]), value=1)]
+    elif kind == "too_deep":
+        filters.append(_nested(c, w, CONDITION_DEPTH + 1))
+    elif kind == "too_many":
+        filters.append(ConditionTree(any_of=[_leaf(c, w) for _ in range(CONDITION_NODES)]))
+    elif kind == "grain":
+        filters.append(ConditionTree(any_of=[_figure(c, 1), _leaf(c, w)]))
+    elif kind == "row_on_group":
+        when = lambda: c.pick([_leaf(c, w), _compared(c)])  # noqa: E731
+        measures.append(Measure(label="상태", labels=_labels(c, when)))
+    elif kind == "figure_on_row":
+        dimensions.append(
+            Dimension(table=PAY, label="구분", labels=_labels(c, lambda: _figure(c, 1)))
+        )
+    elif kind == "as_figure":
+        measures.append(Measure(label="상태", labels=_labels(c, lambda: _figure(c, 1))))
+        at = c.int(0, 2)
+        if at == 0:
+            extra["top"] = Top(n=1, measure=1)
+        elif at == 1:
+            extra["sort"] = Sort(measure=1)
+        else:
+            extra["compare"] = [MeasureCompare(measure=1, op=">", value=1)]
+    elif kind == "labels_fields":
+        if c.chance(0.5):
+            measures.append(
+                Measure(
+                    table=PAY,
+                    aggregation="count",
+                    label="상태",
+                    labels=_labels(c, lambda: _figure(c, 1)),
+                )
+            )
+        else:
+            dimensions.append(
+                Dimension(
+                    table=PAY,
+                    column="platform",
+                    label="구분",
+                    labels=_labels(c, lambda: _leaf(c, w)),
+                )
+            )
+    else:
+        raise ValueError(kind)
+    grouped = kind in ("group_labels", "row_on_group", "as_figure", "labels_fields")
+    if grouped or (kind != "row_labels" and c.chance(0.5)) or c.chance(0.25):
+        dimensions.append(Dimension(table=by[0], column=by[1], label="기준"))
+    if kind != "any_of" and c.chance(0.3):
+        filters.append(_leaf(c, w))
+    if kind in ("any_of", "none_of", "compared", "own") and c.chance(0.3):
+        # An all_of written at the top: the same list once more.
+        filters = [ConditionTree(all_of=filters)] if len(filters) > 1 else filters
+    if c.chance(0.3):
+        extra["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if "sort" not in extra and c.chance(0.3):
+        extra["sort"] = Sort(measure=0, lowest=c.chance(0.5))
+    spec = QuerySpec(
+        answerable=True, measures=measures, filters=filters, dimensions=dimensions, **extra
+    )
+    return Example(w, spec, feats)
+
+
+def _entries_alternative(c: Chooser) -> Example:
+    """Entries (a value held day after day, the day it is entered) beside another condition
+    in an alternative or a complement: no row's entries are read there (refused by both)."""
+    w = _entered_members(world(c))
+    entries = Condition(table=MEMBERS, column="active", op="=", value="1", reading="entries")
+    other = Condition(table=MEMBERS, column="member_id", op="=", value=c.pick(["m1", "m2"]))
+    tree = ConditionTree.model_validate({c.pick(["any_of", "none_of"]): [entries, other]})
+    start, end = c.pick([p for p in MEMBER_PERIODS if p[0] == p[1]])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table=MEMBERS, aggregation="count", label="든 수")],
+        filters=[tree],
+        period=Period(start=start, end=end),
+    )
+    return Example(w, spec, set(w.features) | {"condition.entries_alternative"})
 
 
 # ======================================================================================

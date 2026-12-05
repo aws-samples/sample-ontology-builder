@@ -18,7 +18,15 @@ from datetime import date
 
 from core.knowledge.days import day_of
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
-from core.query.spec import ColumnRef, Condition, InnerQuery, Measure, Period, QuerySpec
+from core.query.spec import (
+    ColumnRef,
+    Condition,
+    ConditionTree,
+    InnerQuery,
+    Measure,
+    Period,
+    QuerySpec,
+)
 
 CODE = "period.key_condition"
 
@@ -75,7 +83,40 @@ def as_period(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     time column stored as text (_text_days)."""
     if spec.over is not None:
         spec = spec.model_copy(update={"over": _text_days(snapshot, _lifted(snapshot, spec.over))})
-    return _text_days(snapshot, _lifted(snapshot, spec))
+    flat = _flat(spec)
+    read = _text_days(snapshot, _lifted(snapshot, flat))
+    return spec if read is flat else read  # written as it was, where nothing was read so
+
+
+def _flat(spec: QuerySpec) -> QuerySpec:
+    """The spec with each all_of at the top of its conditions (the question's, a figure's
+    own) written as its conditions, each its own: the same rows kept (every row holds each),
+    so that a key's day or a text time's days written inside one is read as one written
+    alone. Alternatives (any_of) and complements (none_of) stay as they are: no row is held
+    to a condition inside them."""
+
+    def flat(items: list[Condition | ConditionTree]) -> list[Condition | ConditionTree]:
+        found: list[Condition | ConditionTree] = []
+        for c in items:
+            found += flat(c.all_of) if isinstance(c, ConditionTree) and c.all_of else [c]
+        return found
+
+    def nested(items: list[Condition | ConditionTree]) -> bool:
+        return any(isinstance(c, ConditionTree) and c.all_of for c in items)
+
+    if not nested(spec.filters) and not any(nested(m.filters) for m in spec.measures):
+        return spec
+    measures = [
+        m.model_copy(update={"filters": flat(m.filters)}) if nested(m.filters) else m
+        for m in spec.measures
+    ]
+    return spec.model_copy(update={"filters": flat(spec.filters), "measures": measures})
+
+
+def _own(items: list[Condition | ConditionTree] | list[Condition]) -> list[Condition]:
+    """A list's conditions on a column itself (none inside a tree: no row is held to one
+    inside an alternative or a complement)."""
+    return [c for c in items if isinstance(c, Condition)]
 
 
 # A literal's time of day: after the date, by a space or a T; its seconds, their
@@ -148,7 +189,7 @@ def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q)
     condition over values stored with an offset is refused with what to write."""
     texts = [
         (c, column)
-        for c in spec.filters
+        for c in _own(spec.filters)
         if c.op in ("=", "in", "between", ">", ">=", "<", "<=")
         and (column := _text_time(snapshot, c)) is not None
         and all(day_of(str(v)) for v in (c.value if isinstance(c.value, list) else [c.value]))
@@ -195,8 +236,12 @@ def _text_days[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q)
 
 
 def _lifted[Q: (QuerySpec, InnerQuery)](snapshot: KnowledgeSnapshot, spec: Q) -> Q:
-    keyed = [c for c in spec.filters if _on_key(snapshot, c) and _fixing(c)]
-    own = [[c for c in m.filters if _on_key(snapshot, c) and _fixing(c)] for m in spec.measures]
+    keyed = [c for c in _own(spec.filters) if _on_key(snapshot, c) and _fixing(c)]
+    own = [
+        [c for c in _own(m.filters) if _on_key(snapshot, c) and _fixing(c)]
+        for m in spec.measures
+        if m.labels is None  # a group's label is no figure of a day
+    ]
     if not keyed and not any(own):
         return spec
     if spec.period is not None:

@@ -36,6 +36,7 @@ from core.query.spec import (
     Period,
     QuerySpec,
     RelativePeriod,
+    column_leaves,
 )
 
 # How a year is said beside its number, by language.
@@ -349,9 +350,14 @@ def _relabelled(measure: Measure, weeks: dict[str | None, tuple[date, date]]) ->
     A label writing no range, or several (a comparison's), a measure reading no week of
     them, or one keeping days of its own (the person's, _ranges_moved), is as it was."""
     week = weeks.get(measure.period_shift)
-    if week is None or measure.derive is not None or not measure.label:
+    if (
+        week is None
+        or measure.derive is not None
+        or measure.labels is not None
+        or not measure.label
+    ):
         return measure
-    if any(_is_range(c) for c in measure.filters):
+    if any(_is_range(c) for c in column_leaves(measure.filters)):
         return measure
     found = _LABEL_RANGE.findall(measure.label)
     if len(found) != 1:
@@ -507,7 +513,8 @@ def _ranges_moved(
         i: [
             c
             for c in m.filters
-            if _is_range(c)
+            if isinstance(c, Condition)
+            and _is_range(c)
             and _near(c, start)
             and (c.table, c.column) in columns
             and not _stated_condition(c, question)

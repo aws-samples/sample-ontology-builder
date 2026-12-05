@@ -10,13 +10,33 @@ set of one column): one row each, the same entity counted. Two published metrics
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from core.analysis.metric_validity import counted_apart
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TableKnowledge
-from core.query.spec import Measure, QuerySpec
+from core.query.spec import Condition, ConditionTree, Measure, QuerySpec
 
 CODE = "ratio.counted_apart"
+
+
+@dataclass(frozen=True)
+class _Tree:
+    """A tree of conditions (cond.tree) as one condition of a side, compared as written:
+    a side holds another's tree only when it holds the same one."""
+
+    column: str
+    op: str
+    value: str
+
+
+def _conditions(filters: Sequence[Condition | ConditionTree]) -> list[Any]:
+    return [
+        f
+        if isinstance(f, Condition)
+        else _Tree(column=f"tree {f.model_dump_json()}", op="tree", value=f.model_dump_json())
+        for f in filters
+    ]
 
 
 def _side(
@@ -24,7 +44,7 @@ def _side(
 ) -> tuple[str, str, str | None, list[Any], bool] | None:
     """(table, aggregation, column, conditions, a published metric) a measure counts;
     None for a derived one, or one of no table."""
-    if measure.derive is not None:
+    if measure.derive is not None or measure.labels is not None:
         return None
     if measure.metric:
         metric = metrics.get(measure.metric)
@@ -34,12 +54,12 @@ def _side(
             metric.table,
             metric.aggregation,
             metric.target_column,
-            [*metric.filters, *measure.filters],
+            [*metric.filters, *_conditions(measure.filters)],
             True,
         )
     if measure.table is None or measure.aggregation is None:
         return None
-    return measure.table, measure.aggregation, measure.column, list(measure.filters), False
+    return measure.table, measure.aggregation, measure.column, _conditions(measure.filters), False
 
 
 def _metric_side(metric: MetricKnowledge) -> tuple[str, str, str | None, list[Any], bool]:

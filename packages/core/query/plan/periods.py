@@ -355,6 +355,16 @@ def meet_days(a: Days, b: Days) -> Days:
     return tuple(sorted(out))
 
 
+def join_days(a: Days, b: Days) -> Days:
+    """The days either keeps (the complement of those both leave out)."""
+    return _apart(meet_days(_apart(a), _apart(b)))
+
+
+def apart_days(days: Days) -> Days:
+    """The days `days` leaves out."""
+    return _apart(days)
+
+
 def buckets_off(
     kept: Days, grain: str, start: date | None, end: date | None
 ) -> tuple[tuple[date, date], ...]:

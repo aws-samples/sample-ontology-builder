@@ -32,7 +32,15 @@ from core.knowledge.model import (
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked, listed
-from core.query.spec import Clarification, Measure, Option, QuerySpec
+from core.query.spec import (
+    Clarification,
+    Measure,
+    Option,
+    QuerySpec,
+    column_leaves,
+    condition_columns,
+    required,
+)
 
 
 def metric_choice(
@@ -103,8 +111,13 @@ def _carrying(
     rows by on the chosen one's table (service_choice._carries), the chosen one first."""
     from core.query.service_choice import _carries
 
+    # Each column a tree or a breakdown by labels reads, its numbers' too.
+    conditions = [
+        *spec.filters,
+        *(b.when for d in spec.dimensions if d.labels for b in d.labels.branches),
+    ]
     columns = {d.column for d in spec.dimensions if d.table == chosen.table and d.column} | {
-        f.column for f in spec.filters if f.table == chosen.table
+        column for f in conditions for t, column in condition_columns(f) if t == chosen.table
     }
     return [chosen] + [
         m
@@ -781,7 +794,7 @@ def threshold_choice(
                     reader,
                 )  # fmt: skip
             if slot == "metric" and any(
-                c.column == name and c.table == chosen.table for c in measure.filters
+                c.column == name and c.table == chosen.table for c in column_leaves(measure.filters)
             ):
                 continue  # the spec states its own comparison of the column
             quantities = said_quantities(question, spec, measure)
@@ -1304,7 +1317,7 @@ def _stated(
 
     stated = {
         (c.column, frozenset(values))
-        for c in [*spec.filters, *spec.measures[index].filters]
+        for c in required([*spec.filters, *spec.measures[index].filters])
         if c.table == table and c.op in ("=", "in")
         for values in [c.value if isinstance(c.value, list) else [c.value]]
         if values and all(says(v) for v in values) and any(tells(v) for v in values)

@@ -10,7 +10,14 @@ from dataclasses import replace
 
 from sqlglot import exp
 
-from core.query.plan.bound import BoundColumn, BoundPredicate, OwnRule, ParentRule
+from core.query.plan.bound import (
+    BoundColumn,
+    BoundCompared,
+    BoundPredicate,
+    BoundTree,
+    OwnRule,
+    ParentRule,
+)
 from core.query.plan.errors import PlanBug, Unsupported
 from core.query.plan.expression import sql_type_of
 from core.query.plan.lower_calendar import (
@@ -67,6 +74,7 @@ from core.query.plan.lower_values import (
     compare,
     expression_sql,
     in_period,
+    labelled,
     typed,
 )
 from core.query.plan.near import lowered as near_lowered
@@ -80,9 +88,11 @@ from core.query.plan.nodes import (
     AnyInPeriod,
     Beside,
     Combine,
+    Compared,
     Derive,
     Elapsed,
     EveryPartition,
+    FigureCondition,
     Filter,
     Funnel,
     FunnelRows,
@@ -95,6 +105,7 @@ from core.query.plan.nodes import (
     JoinN1,
     JoinPeriods,
     Keep,
+    Labelled,
     Limit,
     Meet,
     MembershipRows,
@@ -137,7 +148,7 @@ from core.sqltree import table as table_ref
 
 def _predicate(q: _Query, f: Filter) -> exp.Expr | None:
     p = f.predicate
-    if isinstance(p, BoundPredicate):
+    if isinstance(p, BoundPredicate | BoundCompared | BoundTree):
         return condition(q, p)
     if isinstance(p, InPeriod):
         return in_period(p.column, q.ref(p.column), p.start, p.end)
@@ -382,6 +393,9 @@ def _key(q: _Query, k: GrainKey, output_type: str) -> exp.Expr:
         return cast(split, output_type)
     if k.who is not None:
         return who_shown(q, k.column, k.who, output_type)
+    if k.labels is not None:
+        chosen = labelled(k.labels.branches, k.labels.otherwise, lambda c: condition(q, c))
+        return cast(chosen, output_type)
     ref = q.ref(k.column)
     if k.unless is not None:
         return cast(_unless(q, k.unless, ref), output_type)
@@ -412,7 +426,7 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
     if m.elapsed is not None:
         target = _elapsed(q, m.elapsed)
     if measure.expression is not None:
-        target = expression_sql(q.ref, measure.expression)
+        target = expression_sql(q.ref, measure.expression, lambda c: condition(q, c))
     kept = all_of(own)
     if kept is not None:
         # A figure's own conditions stay inside its aggregate, beside the others.
@@ -616,7 +630,31 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
         unknown = exp.or_(*(exp.Is(this=col(None, m), expression=exp.Null()) for m in read))
         counted = exp.Window(this=exp.func("count_if", unknown), over="OVER")
         return _where(ctx, _extended(ctx, below, [(COMPARED_UNKNOWN, counted)]), compared)
+    if isinstance(node, Labelled):
+        below = _relation(ctx, node.input)
+        chosen: list[tuple[str, exp.Expr]] = [
+            (g.name, cast(labelled(g.branches, g.otherwise, _figure_condition), "VARCHAR"))
+            for g in node.labels
+        ]
+        return _extended(ctx, below, chosen)
     raise PlanBug("bug.node", node=type(node).__name__, detail="no lowering")
+
+
+def _figure_condition(c: FigureCondition) -> exp.Expr:
+    """A condition of a group's figures (definition table measure.labels): each figure
+    compared as compare keeps groups (a figure of no value holds none), every one of a
+    group's (all_of), any (any_of), or none: NOT of any, COALESCEd to FALSE."""
+    if isinstance(c, Compared):
+        return _compared(c)
+    items = [_figure_condition(x) for x in c.items]
+    if c.kind == "all_of":
+        kept = all_of(items)
+        assert kept is not None
+        return exp.paren(kept, copy=False)
+    either = exp.paren(any_of(items), copy=False)
+    if c.kind == "any_of":
+        return either
+    return exp.not_(exp.func("coalesce", either, exp.false()))
 
 
 def _trim(ctx: _Lowering, node: Trim) -> _Rel:
