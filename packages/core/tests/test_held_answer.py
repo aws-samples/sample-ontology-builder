@@ -13,6 +13,7 @@ from test_plan_held import (
     SOURCE,
     SWAPPED,
     avg_of,
+    high,
     score,
 )
 from test_query_semantics import TODAY, on_duck, snapshot
@@ -47,9 +48,15 @@ class NoModel:
         raise AssertionError("a scripted answer asks no model")
 
 
-def asked(engine: Writes, held: HeldDefinition | None, words: str = SCORE_WORDS):
+def asked(
+    engine: Writes,
+    held: HeldDefinition | None,
+    words: str = SCORE_WORDS,
+    name: str = "risk score",
+    question: str = "average risk score by customer",
+):
     term = TermKnowledge(
-        term="risk score",
+        term=name,
         meaning=words,
         source=SOURCE,
         added_by="u",
@@ -58,14 +65,14 @@ def asked(engine: Writes, held: HeldDefinition | None, words: str = SCORE_WORDS)
     )
     snap = snapshot([RISK]).model_copy(update={"terms": [term]})
     return answer(
-        "average risk score by customer",
+        question,
         snap,
         client=NoModel(),
         model_id="m",
         engine=engine,
         run_sql=on_duck(snap, ROWS),
         today=TODAY,
-        answered=[{"term": "risk score", "meaning": words, "asked": "formula"}],
+        answered=[{"term": name, "meaning": words, "asked": "formula"}],
         later=(),
         check=False,
     )
@@ -147,3 +154,34 @@ def test_no_definition_held_reads_as_before():
     assert rows(found) == RIGHT and len(engine.asked) == 1
     assert not any(n.code.startswith("held.") for n in found.notes)
     assert found.spec.measures[0].expression.held is None
+
+
+def months(condition: dict) -> dict:
+    count = {"table": "bank.risk", "aggregation": "count", "label": "months"}
+    return {
+        "answerable": True,
+        "measures": [count],
+        "filters": [condition],
+        "dimensions": BY_CUSTOMER,
+    }
+
+
+def test_a_condition_reference_filters_as_defined():
+    # Placed as a tree of one, read past the concepts placed before (defined_concepts).
+    d = high()
+    words = "high risk: overdue ratio over 0.3"
+    engine = Writes([months({"definition": d.id})])
+    found = asked(engine, d, words, "high risk", "high-risk months by customer")
+    assert found.status == "answered" and rows(found) == [["c3", "1"]]
+    assert found.spec.filters[0].held == d.tag()
+
+
+def test_a_tree_filter_the_question_wrote_is_read_with_no_definition_held():
+    tree = {
+        "any_of": [
+            {"table": "bank.risk", "column": "overdue_ratio", "op": ">", "value": "0.4"},
+            {"table": "bank.risk", "column": "utilization_ratio", "op": ">", "value": "0.2"},
+        ]
+    }
+    found = asked(Writes([months(tree)]), None, "", "high risk", "high-risk months by customer")
+    assert found.status == "answered" and rows(found) == [["c2", "1"], ["c3", "1"]]

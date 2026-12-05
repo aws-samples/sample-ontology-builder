@@ -35,6 +35,7 @@ from core.query.plan.held import (
     said_numbers,
     tagged,
     unplaced,
+    written_numbers,
 )
 from core.query.spec import Condition, ConditionTree, Expression, QuerySpec, spec_hash
 
@@ -271,6 +272,15 @@ def test_a_percent_is_its_hundredth_and_a_number_of_the_word_itself_need_not_be_
         others={},
     )
     assert held is not None and held.whole
+
+
+def test_a_number_ends_at_a_letter_of_another_script_never_inside_a_latin_name():
+    assert written_numbers("연체 비율이 0.3을 넘는 달, 5点, 1,000건") == {
+        exact(0.3),
+        exact(5),
+        exact(1000),
+    }
+    assert written_numbers("t0 x2 q3_sales v1.2") == set()
 
 
 def test_a_threshold_is_held_whole_and_its_part_read_from_its_shape():
@@ -592,7 +602,8 @@ def _stored_specs() -> list[dict]:
     for path in sorted((root / "scripts/tests/fixtures/spec_exec").glob("*.json")):
         for case in json.loads(path.read_text(encoding="utf-8"))["cases"]:
             s = case.get("spec")
-            if s is None:
+            # A case told a definition refers to it by id: held, not as before (risk.json).
+            if s is None or any("definition" in t for t in case.get("told", [])):
                 continue
             found += [s] if "answerable" in s else list(s.values())
     golden = json.loads((Path(__file__).parent / "golden/compiler.json").read_text("utf-8"))

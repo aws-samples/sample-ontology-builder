@@ -78,6 +78,7 @@ if TYPE_CHECKING:
     from core.knowledge.model import KnowledgeSnapshot
     from core.query.answer import Answer
     from core.query.engines import Authored, SpecEngine, SpecRequest
+    from core.query.held import HeldDefinition
     from core.query.spec import QuerySpec
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,6 +92,9 @@ LANGUAGES = ("ko", "en")
 STAGES = (
     "pass",
     "wrong_rows",
+    # A live run's mint of a told definition (terms.term_from_text) not the case's own
+    # structure, held whole: told apart from a spec written wrong.
+    "mint_wrong",
     "asked_back",
     "refused",
     "split",
@@ -324,6 +328,12 @@ def problems(found: list[World]) -> list[str]:
                 if not case.questions.get(language, "").strip():
                     said.append(f"{case.id}: no {language} question")
             for language in LANGUAGES:
+                minted = minted_told(world.snapshot, case, language)
+                for raw, mint in zip(case.told, minted, strict=True):
+                    if "definition" in raw and (mint is None or not mint.whole):
+                        said.append(
+                            f"{case.id}: its told definition is not held whole in {language}"
+                        )
                 for told in case.told_in(language):
                     if not told.get("term", "").strip() or not told.get("meaning", "").strip():
                         said.append(f"{case.id}: a told definition without its {language} words")
@@ -531,28 +541,152 @@ class Recording:
         return authored
 
 
-def told(
+# Where the bench's told definitions come from: one conversation of its own.
+TOLD_SOURCE = "conversation:spec-exec"
+# A reference spec's held definition, by the place of its told definition ("told:0"):
+# replaced by that definition's id in the question's language (held_ids).
+TOLD_REF = "told:"
+
+
+def minted_told(
     snapshot: KnowledgeSnapshot, case: Case, language: str
+) -> list[HeldDefinition | None]:
+    """Each told definition's expected structure (`told[].definition`), minted by the code
+    as a reply's is (plan/held.minted) from its words in `language`: what --check holds a
+    case to, no model asked. None where a told definition writes none."""
+    from core.query.plan.held import minted
+    from core.query.spec import Condition, ConditionTree, Expression
+
+    found: list[HeldDefinition | None] = []
+    others: dict[str, HeldDefinition] = {}
+    for raw, words in zip(case.told, case.told_in(language), strict=True):
+        written = raw.get("definition")
+        if written is None:
+            found.append(None)
+            continue
+        condition = written.get("condition")
+        held = minted(
+            snapshot,
+            term=words["term"],
+            source=TOLD_SOURCE,
+            words=" ".join(words["meaning"].split()),
+            table=written.get("table"),
+            figure=Expression.model_validate(written["figure"]) if "figure" in written else None,
+            condition=(
+                None
+                if condition is None
+                else Condition.model_validate(condition)
+                if "column" in condition
+                else ConditionTree.model_validate(condition)
+            ),
+            others=others,
+        )
+        if held is not None:
+            others[held.id] = held
+        found.append(held)
+    return found
+
+
+def held_ids(case: Case, language: str) -> dict[str, str]:
+    """`told:N` -> the id its definition is held by in `language`."""
+    from core.query.held import held_id
+
+    return {
+        f"{TOLD_REF}{i}": held_id(TOLD_SOURCE, t["term"])
+        for i, t in enumerate(case.told_in(language))
+    }
+
+
+def with_ids(value: Any, ids: dict[str, str]) -> Any:
+    """A reference spec with each `{"definition": "told:N"}` its held id."""
+    if isinstance(value, dict):
+        return {
+            k: ids.get(v, v) if k == "definition" and isinstance(v, str) else with_ids(v, ids)
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [with_ids(v, ids) for v in value]
+    return value
+
+
+def told(
+    snapshot: KnowledgeSnapshot,
+    case: Case,
+    language: str,
+    held: Sequence[HeldDefinition | None] | None = None,
 ) -> tuple[KnowledgeSnapshot, list[dict[str, str]]]:
     """The knowledge with the person's told definitions added as terms (as a reply adds
-    them, evaluation_runner), and the `answered` the intent model is sent of them."""
+    them, evaluation_runner), each with its held definition (`held`: as a live run minted
+    it; else the case's own, minted_told), and the `answered` the intent model is sent of
+    them."""
     from core.knowledge.model import TermKnowledge
     from core.query.computed_terms import answered_word
 
     if not case.told:
         return snapshot, []
+    if held is None:
+        held = minted_told(snapshot, case, language)
     terms = [
         TermKnowledge(
             term=t["term"],
             meaning=t["meaning"],
-            source="conversation:spec-exec",
+            source=TOLD_SOURCE,
             added_by="spec-exec",
             added_at=datetime(2026, 9, 27, tzinfo=UTC),
+            held=h.model_dump(mode="json") if h is not None else None,
         )
-        for t in case.told_in(language)
+        for t, h in zip(case.told_in(language), held, strict=True)
     ]
     taught = snapshot.model_copy(update={"terms": [*snapshot.terms, *terms]})
     return taught, [answered_word(t, set()) for t in terms]
+
+
+def minted_live(
+    snapshot: KnowledgeSnapshot, case: Case, language: str, client: Any, model: str
+) -> tuple[list[HeldDefinition | None], list[str]]:
+    """Each told definition minted by the model from its words (terms.term_from_text, as a
+    reply is), and the words of those not held whole as the case's own structure."""
+    from core.query.held import held_of
+    from core.query.plan.held import canonical
+    from core.query.spec import Clarification
+    from core.query.terms import term_from_text
+
+    expected = minted_told(snapshot, case, language)
+    found: list[HeldDefinition | None] = []
+    wrong: list[str] = []
+    for raw, words, want in zip(case.told, case.told_in(language), expected, strict=True):
+        written = raw.get("definition")
+        if written is None:
+            found.append(None)
+            continue
+        asked = Clarification(
+            term=words["term"],
+            question=words["term"],
+            reads_as="computed" if "figure" in written else "condition",
+        )
+        term = term_from_text(
+            asked,
+            words["meaning"],
+            snapshot,
+            client,
+            model,
+            source=TOLD_SOURCE,
+            added_by="spec-exec",
+        )
+        got = held_of(term)
+        found.append(got)
+        if (
+            got is None
+            or want is None
+            or not got.whole
+            or canonical(_structure(got)) != canonical(_structure(want))
+        ):
+            wrong.append(words["term"])
+    return found, wrong
+
+
+def _structure(held: HeldDefinition) -> Any:
+    return held.figure if held.figure is not None else held.condition
 
 
 def stage_of(found: Answer, written: list[dict[str, Any]]) -> tuple[str, str]:
@@ -588,7 +722,22 @@ def run_case(
 
     semantics, _ = helpers()
     question = case.questions[language]
-    snapshot, answered = told(world.snapshot, case, language)
+    held: list[HeldDefinition | None] | None = None
+    if engine is None and any("definition" in t for t in case.told):
+        # A live run mints each told definition as a reply is (the model's), held to the
+        # case's own structure: a wrong mint is not a wrong spec.
+        held, wrong = minted_live(world.snapshot, case, language, client, model)
+        if wrong:
+            return {
+                "case": case.id,
+                "world": case.world,
+                "reading": case.reading,
+                "language": language,
+                "stage": "mint_wrong",
+                "code": ", ".join(wrong),
+                "minted": [h.model_dump(mode="json") if h else None for h in held],
+            }
+    snapshot, answered = told(world.snapshot, case, language, held)
     duck = semantics.on_duck(snapshot, world.rows)
     ran: list[dict[str, Any]] = []
 
@@ -693,15 +842,26 @@ def spec_alone(
     return alone_rows(world, case, language, spec) if spec is not None else None
 
 
-def alone_rows(world: World, case: Case, language: str, spec: QuerySpec) -> dict[str, Any]:
+def alone_rows(
+    world: World,
+    case: Case,
+    language: str,
+    spec: QuerySpec,
+    told_by: Case | None = None,
+) -> dict[str, Any]:
     """A spec compiled and run as the oracle runs one (oracle.engine.execute: its sense of
     time read, compiled, run on DuckDB as Trino runs it), its relative period found
-    first, no other step of the answer path around it; its rows held to the case's."""
+    first and its held definitions placed (plan/held.placed), no other step of the answer
+    path around it; its rows held to the case's. `told_by`: the case whose told
+    definitions it is read with (a twin's), the case's own by default."""
+    from core.query.held import held_in
+    from core.query.plan.held import placed
     from core.query.relative_days import resolved
 
     semantics, engine = helpers()
-    snapshot, _ = told(world.snapshot, case, language)
+    snapshot, _ = told(world.snapshot, told_by or case, language)
     try:
+        spec = placed(spec, held_in(snapshot)).spec
         # A relative period's days found first, as the answer path finds them.
         spec, _ = resolved(snapshot, spec, semantics.TODAY)
         rows, sql, _ = engine.execute(snapshot, spec, world.rows)
@@ -757,16 +917,27 @@ def reference_problems(found: list[World]) -> list[str]:
                     language,
                     client=NoModel(),
                     model="scripted",
-                    engine=Scripted(case.spec_in(language) or {}),
+                    engine=Scripted(
+                        with_ids(case.spec_in(language) or {}, held_ids(case, language))
+                    ),
                 )
                 if own["stage"] != "pass":
                     said.append(
                         f"{case.id}/{language}: its reference spec ends {own['stage']} "
                         f"{own.get('code') or ''} {own.get('problem') or ''}".rstrip()
                     )
-            twin = by_id[case.twin].spec_in("ko")
+            other_case = by_id[case.twin]
+            twin = other_case.spec_in("ko")
             if twin is not None:
-                other = alone_rows(world, case, "ko", QuerySpec.model_validate(twin))
+                # Read with its own told definitions: a pair telling two definitions apart
+                # writes one spec, and the twin's definition gives other rows.
+                other = alone_rows(
+                    world,
+                    case,
+                    "ko",
+                    QuerySpec.model_validate(with_ids(twin, held_ids(other_case, "ko"))),
+                    told_by=other_case,
+                )
                 if other.get("matches", True):
                     said.append(
                         f"{case.id}: its twin's reference spec "

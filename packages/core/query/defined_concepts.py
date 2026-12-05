@@ -767,7 +767,14 @@ def with_definitions(
         for name in dict.fromkeys(
             x.defined
             for x in [
-                *(y for h in _every_holder(spec) for y in [*h.filters, *h.rows_in]),
+                # A tree carries no concept placed (_unplaced): the question's own, or a
+                # held definition placed by core.query.plan.held.
+                *(
+                    y
+                    for h in _every_holder(spec)
+                    for y in [*h.filters, *h.rows_in]
+                    if not isinstance(y, ConditionTree)
+                ),
                 *spec.near,
             ]
             if x.defined is not None
