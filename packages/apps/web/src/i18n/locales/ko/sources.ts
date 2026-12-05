@@ -241,6 +241,42 @@ export default {
     bannerTitle: '새 분석이 진행 중입니다 · {{progress}}',
     bannerBody: '{{elapsed}} · 끝나면 테이블 지도가 새 버전으로 바뀝니다. 진행 보기',
   },
+  reimport: {
+    open: '다시 가져오기',
+    title: '테이블 다시 가져오기',
+    intro:
+      '테이블을 지금의 타입 읽기로 다시 가져옵니다. 테이블과 컬럼 이름은 그대로이고, 그 위에 쌓은 지식도 그대로 남습니다. 처음 올린 파일은 7일 동안만 보관되니, 그보다 오래됐다면 같은 파일을 다시 올려 주세요.',
+    goesTo: '대상 테이블',
+    tableOf: '{{file}}의 대상 테이블',
+    noTable: '다시 가져오지 않음',
+    tableTaken: '{{table}}에는 이미 다른 파일을 골랐습니다.',
+    noSuchTable: '이 소스에는 {{table}} 테이블이 없습니다. 대상 테이블을 골라 주세요.',
+    withoutFile:
+      '파일을 고르지 않은 테이블 {{count}}개({{tables}})는 처음 올린 파일로 다시 읽습니다. 7일이 지났다면 그 테이블은 그대로 둡니다.',
+    importingNow: '이 소스는 지금 가져오는 중입니다. 끝난 뒤에 다시 가져와 주세요.',
+    start: '다시 가져오기 시작',
+    starting: '시작하는 중…',
+    status: {
+      importing: '다시 가져오는 중입니다. 이 창을 닫아도 계속됩니다.',
+      done: '다시 가져오기를 마쳤습니다.',
+      failed: '다시 가져오지 못했습니다. 테이블은 전과 같습니다.',
+      nothing: '바뀌는 테이블이 없어 아무것도 다시 가져오지 않았습니다.',
+    },
+    knowledgeAligned: '지식의 컬럼 타입을 데이터에 맞췄습니다 (버전 {{version}}).',
+    outcomes: '테이블별 결과',
+    changedCount: '타입이 바뀌는 컬럼 {{count}}개',
+    changedColumns: '타입이 바뀌는 컬럼',
+    table: {
+      importing: '다시 가져오는 중',
+      ready: '다시 가져옴',
+      failed: '실패',
+    },
+    outcome: {
+      unchanged: '바뀌는 것 없음',
+      refused: '그대로 둠',
+    },
+    close: '닫기',
+  },
   dataDocuments: {
     loading: '이 지식을 다루는 문서를 찾는 중…',
     failed: '문서를 불러오지 못했습니다.',

@@ -1,5 +1,6 @@
 import i18n from '../i18n';
 import { putFile, request } from './api';
+import type { components } from './api/schema.gen';
 import { observeChanges, type ChangeObserver, type Topic } from './realtime';
 
 export type AthenaGlueAccess = {
@@ -259,6 +260,13 @@ export type CsvPreview = {
 
 export type CsvTableInput = { upload_id: string; spec: CsvTableSpec };
 
+/** What a re-import does with one table: imported again (with the columns it changes and
+ * the type each becomes), left as it is, or refused with the reason. */
+export type ReimportTable = components['schemas']['ReimportTable'];
+export type CsvReimport = Omit<components['schemas']['ReimportOut'], 'source'> & {
+  source: Source;
+};
+
 const project = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
 
 export const csvApi = {
@@ -299,6 +307,13 @@ export const csvApi = {
     request<Source>(
       `${project(projectId)}/sources/${encodeURIComponent(sourceId)}/csv-tables/retry`,
       { method: 'POST' },
+    ),
+  /** Import the tables again with today's types, under the same names (each file uploaded
+   * again and previewed, by table name; a table left out is read from its kept upload). */
+  reimportTables: (projectId: string, sourceId: string, uploads: Record<string, string>) =>
+    request<CsvReimport>(
+      `${project(projectId)}/sources/${encodeURIComponent(sourceId)}/csv-tables/reimport`,
+      { method: 'POST', body: JSON.stringify({ uploads }) },
     ),
   deleteTable: (projectId: string, sourceId: string, table: string) =>
     request<Source>(

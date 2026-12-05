@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Files, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertTriangle, Files, Plus, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 import { useState, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -15,6 +15,7 @@ import {
 } from '../../lib/sources';
 import { CsvUploadDialog } from '../project/CsvUploadDialog';
 import { FileUploadDialog } from '../project/FileUploadDialog';
+import { CsvReimportDialog } from './CsvReimportDialog';
 import { FileImports } from './FileImports';
 import { runProgress } from '../../lib/analyses';
 import { AnalysisProgress, useLatestAnalysis } from './AnalysisProgress';
@@ -52,17 +53,31 @@ function CsvTables({
     onSettled: () => queryClient.invalidateQueries({ queryKey: keys.sources(projectId) }),
   });
   const failed = source.config.tables.filter((table) => table.status === 'failed').length;
+  const [reimporting, setReimporting] = useState(false);
   return (
     <section className="csv-imports">
       <header className="csv-imports-head">
         <h2>
           {t('detail.files')} <span>{source.config.tables.length}</span>
         </h2>
-        {canEdit && failed > 0 && source.status !== 'importing' && (
-          <Button variant="secondary" disabled={retry.isPending} onClick={() => retry.mutate()}>
-            <RefreshCw size={15} aria-hidden="true" />
-            {t('detail.retryFailed', { count: failed })}
-          </Button>
+        {canEdit && (
+          <span className="csv-imports-actions">
+            {failed > 0 && source.status !== 'importing' && (
+              <Button variant="secondary" disabled={retry.isPending} onClick={() => retry.mutate()}>
+                <RefreshCw size={15} aria-hidden="true" />
+                {t('detail.retryFailed', { count: failed })}
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              aria-haspopup="dialog"
+              disabled={source.status === 'importing' && !reimporting}
+              onClick={() => setReimporting(true)}
+            >
+              <RotateCcw size={15} aria-hidden="true" />
+              {t('reimport.open')}
+            </Button>
+          </span>
         )}
       </header>
       <ul>
@@ -107,6 +122,14 @@ function CsvTables({
         <p className="form-error" role="alert">
           {remove.error.message}
         </p>
+      )}
+      {canEdit && (
+        <CsvReimportDialog
+          projectId={projectId}
+          source={source}
+          open={reimporting}
+          onClose={() => setReimporting(false)}
+        />
       )}
     </section>
   );
