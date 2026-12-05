@@ -94,7 +94,7 @@ from core.query.period_calendar import calendar_asked, calendar_guessed
 from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
-from core.query.plan_only import plan_only, selected_join_paths
+from core.query.plan_only import chooses_a_role, plan_only
 from core.query.previous_answer import FOLLOWS_ELSEWHERE
 from core.query.read import Read, ReadJoin, ReadMembership, answer_read
 from core.query.refusals import KO, UNRESOLVED_EMPTY
@@ -1154,10 +1154,18 @@ def _spec_path(
         state = replace(state, written=spec)
         result.spec = spec
         # Re-authoring could silently change a selected relationship, including a
-        # selection supplied by the model itself. Only this exact reading may run.
+        # selection supplied by the model itself. Only this exact reading may run. A path
+        # named that is the one shortest relationship between its ends is no selection
+        # (chooses_a_role): every reading and later path takes that join unasked, so a
+        # doubt of its answer is read again and passes on as any other (BIRD-Interact
+        # s2n: a transaction's one market join, named, held a doubted answer from the
+        # later paths as "relationship unconfirmed").
         from core.query.membership_intent import protected as membership_present
 
-        state = replace(state, roles_locked=selected_join_paths(spec) or membership_present(spec))
+        state = replace(
+            state,
+            roles_locked=chooses_a_role(spec, state.snapshot) or membership_present(spec),
+        )
         if membership_refused(spec):
             return stop_membership(spec)
         if sent_words and (asking := _sent_word_asked(state.snapshot, spec, sent_words, answered)):
