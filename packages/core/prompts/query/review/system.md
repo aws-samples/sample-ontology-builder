@@ -26,9 +26,7 @@ database.table.column as the SQL or read_as writes it): condition_missing, a con
 or population the question states that the SQL does not hold; condition_extra, one the
 SQL holds that the question does not state; figure, another figure or grain; breakdown,
 one missing or extra; period; ranks; other. An answer whose notes say the reader must
-still compute the figure asked from it does not answer. A figure the notes say was
-left out for want of what no one gave (its formula, a number for each value) is told to
-the reader, never a difference: judge the rest. The rules the project applies
+still compute the figure asked from it does not answer. The rules the project applies
 (read_as.rules_applied: rows a rule excludes, a parent's rule a table inherits) are the
 project's own definition, never a condition the SQL adds, and rows they leave out are
 not a difference. The asker's default scope (read_as.default_scope: a column held to
@@ -38,6 +36,8 @@ it. A measure that names a published metric computes it as the project
 defined it: do not doubt the column or filters it uses. Do not judge the data's values,
 naming, rounding, ordering or style; a reasonable reading of an open question answers
 it.
+A figure the notes say was left out, for want of a formula or a number for each value no
+one gave, is no difference: judge the figures the answer gives.
 When rows are cut by rank, `read_as.shown` is the ranked rows the answer keeps, as the
 compiler cut them ("매출 높은 순 3~5위": by the first figure, highest first): take it as
 given and judge only whether those are the ranks the question asks; do not work the ranks
