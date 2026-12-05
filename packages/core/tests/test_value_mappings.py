@@ -1,0 +1,463 @@
+"""A number a calculation reads each value of a column as is never assumed (2026-12-05
+ruling): computed only from one the question, the person's answers, a document or a
+definition gives; one the person agreed to among Knoria's proposals is this analysis's
+assumption, said in the answer; one no one gave is asked with concrete proposals once, and
+then the figure is left out and named with what it needs, the rest answered. Made-up
+schema: a review table whose grade column holds A to D."""
+
+import json
+import sys
+from datetime import UTC, date, datetime
+from pathlib import Path as FilePath
+
+from core.analysis.athena import QueryResult
+from core.knowledge.model import Assumption, TermKnowledge, TermRef
+from core.query.answer import answer
+from core.query.direct import answer_directly
+from core.query.path import Path
+from core.query.proposals import asked_before, options_of, proposed_before
+from core.query.spec import QuerySpec
+from core.query.value_mappings import Mapping, spec_mappings, sql_mappings, unsourced
+
+sys.path.insert(0, str(FilePath(__file__).parent))
+from test_query import FakeModel, told
+from test_query_semantics import column, loaded, snapshot, table
+from trino_duckdb import to_duckdb
+
+T = date(2026, 11, 30)
+REVIEWS = table(
+    "shop.reviews",
+    [
+        column("review_id", "string", "identifier"),
+        column("store_cd", "string", "code", values=["s1", "s2"]),
+        column("grade", "string", "code", values=["A", "B", "C", "D"]),
+    ],
+    key_columns=["review_id"],
+    key_verified=True,
+)
+KNOWN = snapshot([REVIEWS])
+ROWS = {
+    "shop.reviews": [
+        ("r1", "s1", "A"),
+        ("r2", "s1", "C"),
+        ("r3", "s2", "B"),
+        ("r4", "s2", "D"),
+    ]
+}
+GRADED = {"A": 4, "B": 3, "C": 2, "D": 1}
+ASKED = "Review count and average grade score by store"
+TOLD = f"{ASKED}, counting A as 4, B as 3, C as 2 and D as 1"
+AGREED = "A 4, B 3, C 2, D 1"
+OFFERED = [AGREED, "A 3, B 2, C 1, D 0"]
+SCORE = "grade score"
+CANNOT = {"answerable": False, "unsupported": "x", "reason": "x"}
+
+SCORED = (
+    'SELECT r.store_cd AS "store", COUNT(*) AS "reviews", AVG(CASE r.grade WHEN \'A\' THEN 4 '
+    "WHEN 'B' THEN 3 WHEN 'C' THEN 2 WHEN 'D' THEN 1 END) AS \"grade score\" "
+    "FROM shop.reviews AS r GROUP BY r.store_cd ORDER BY 1"
+)
+COUNTED = (
+    'SELECT r.store_cd AS "store", COUNT(*) AS "reviews" FROM shop.reviews AS r '
+    "GROUP BY r.store_cd ORDER BY 1"
+)
+NEEDS = "a number for each grade (A to D)"
+LEFT_OUT = [{"asked": "average grade score", "column": "", "needs": NEEDS}]
+
+
+def _run(executed: list[str] | None = None):
+    db = loaded(KNOWN, ROWS)
+
+    def run(_table, sql, *_args, **_kwargs):
+        if executed is not None:
+            executed.append(sql)
+        result = db.execute(to_duckdb(sql))
+        return QueryResult(
+            [c[0] for c in result.description],
+            [[str(v) if v is not None else None for v in row] for row in result.fetchall()],
+            0,
+        )
+
+    return run
+
+
+def _proposed(agreed: str = "") -> TermKnowledge:
+    """The conversation's term of an answer to Knoria's proposals of the grade's numbers."""
+    return TermKnowledge(
+        term=SCORE,
+        meaning=f"{SCORE}: {agreed}" if agreed else "I don't know",
+        refers=[TermRef(table="shop.reviews", column="grade")],
+        source="conversation:c",
+        added_by="alice",
+        added_at=datetime(2026, 11, 30, tzinfo=UTC),
+        assumption=Assumption(offered=OFFERED, agreed=agreed),
+    )
+
+
+def _agreed() -> list[dict]:
+    return [{"term": SCORE, "meaning": f"{SCORE}: {AGREED}", "assumption": AGREED}]
+
+
+def _took_none() -> list[dict]:
+    return [{"term": SCORE, "meaning": "I don't know", "offered": " | ".join(OFFERED)}]
+
+
+# The code reads a mapping by its structure, never by the words around it.
+
+
+def test_a_case_or_a_list_reading_a_columns_values_as_numbers_is_a_mapping():
+    [simple] = sql_mappings(SCORED)
+    assert (simple.column, dict(simple.pairs), simple.otherwise) == ("grade", GRADED, None)
+    searched = sql_mappings(
+        "SELECT SUM(CASE WHEN grade IN ('A', 'B') THEN 2 WHEN grade = 'C' THEN 1 ELSE 0 END) "
+        "FROM shop.reviews"
+    )
+    assert [dict(m.pairs) for m in searched] == [{"A": 2, "B": 2, "C": 1}]
+    listed = sql_mappings(
+        "SELECT AVG(v.n) FROM shop.reviews r JOIN (VALUES ('A', 4), ('B', 3)) AS v(g, n) "
+        "ON r.grade = v.g"
+    )
+    assert [dict(m.pairs) for m in listed] == [{"A": 4, "B": 3}]
+    # An ordering is no figure; a CASE giving a column is no mapping.
+    assert sql_mappings("SELECT grade FROM t ORDER BY CASE grade WHEN 'A' THEN 1 ELSE 2 END") == []
+    assert sql_mappings("SELECT CASE WHEN grade = 'A' THEN amt END FROM t") == []
+
+
+def test_a_number_is_given_only_by_a_text_that_writes_it_beside_what_it_maps():
+    [scored] = sql_mappings(SCORED)
+    assert unsourced([scored], [TOLD]) == []
+    assert unsourced([scored], ["grade: A is 4 points, B is 3, C is 2, D is 1"]) == []
+    [missing] = unsourced([scored], [ASKED])
+    assert missing.missing == (4, 3, 2, 1)
+    # A number of another sentence, about something else, gives none.
+    assert unsourced([scored], ["We have 4 stores. Grades run from A to D."])[0].missing == (
+        4,
+        3,
+        2,
+        1,
+    )
+
+
+def test_rows_marked_by_0_and_1_and_every_other_row_as_nothing_are_no_scale():
+    marks = Mapping("grade", "", (("A", 1.0), ("B", 1.0)), 0.0)
+    assert unsourced([marks], [ASKED]) == []
+    rest = Mapping("grade", "", (("A", 4.0), ("B", 3.0)), 0.0)
+    [said] = unsourced([rest], ["Count A as 4 and B as 3."]) or [None]
+    assert said is None
+    zero = Mapping("grade", "", (("A", 4.0), ("D", 0.0)), None)
+    assert unsourced([zero], ["Count A as 4."])[0].missing == (0.0,)
+
+
+def test_a_spec_s_mapped_values_are_its_mappings():
+    spec = _mapped_spec(GRADED)
+    [m] = spec_mappings(QuerySpec.model_validate(spec))
+    assert (m.table, m.column, dict(m.pairs)) == ("shop.reviews", "grade", GRADED)
+
+
+# The direct path: SQL the model writes.
+
+
+def _writer(*written: dict):
+    class Writer(FakeModel):
+        def converse(self, **request):
+            self.spec = written[min(len(self.calls), len(written) - 1)]
+            return super().converse(**request)
+
+    return Writer({})
+
+
+def _sql(sql: str, **extra) -> dict:
+    return {"answerable": True, "sql": sql, "reason": "r", "told_parts": [], **extra}
+
+
+def _directly(question: str, writer, answered=(), known=KNOWN, executed=None):
+    run = _run(executed)
+    return answer(
+        question, known, client=FakeModel(CANNOT), model_id="m", run_sql=run, today=T,
+        answered=list(answered),
+        later=[
+            Path(
+                engine="direct",
+                run=lambda q, s, p: answer_directly(
+                    q, s, client=writer, model_id="m", run_sql=run, today=T
+                ),
+            )
+        ],
+    )  # fmt: skip
+
+
+def _codes(found) -> list[str]:
+    return [n.code for n in found.notes]
+
+
+def test_direct_a_mapping_the_question_gives_is_used_as_given():
+    writer = _writer(_sql(SCORED))
+    found = _directly(TOLD, writer)
+    assert found.status == "answered" and len(writer.calls) == 1
+    assert found.rows == [["s1", "2", "3.0"], ["s2", "2", "2.0"]]
+    assert not [c for c in _codes(found) if "mapping" in c]
+
+
+def test_direct_a_mapping_no_one_gave_is_sent_back_once_and_never_run():
+    executed: list[str] = []
+    writer = _writer(_sql(SCORED))
+    found = _directly(ASKED, writer, executed=executed)
+    assert len(writer.calls) == 2
+    sent = told(writer.calls[1])
+    assert "'A' → 4, 'B' → 3, 'C' → 2, 'D' → 1" in sent and "지어내지 않습니다" in sent
+    assert found.status != "answered" and not [s for s in executed if "CASE" in s]
+    assert found.clarification is not None and found.clarification.reads_as == "mapping"
+
+
+def test_direct_left_to_knoria_the_next_ask_offers_concrete_proposals():
+    asking = {
+        "answerable": False,
+        "reason": "no number for each grade is given",
+        "undefined": [
+            {
+                "term": SCORE,
+                "kind": "mapping",
+                "question": "What number should each grade count as?",
+                "options": [
+                    {"way": o, "refers": [{"table": "shop.reviews", "column": "grade"}]}
+                    for o in OFFERED
+                ],
+            }
+        ],
+    }
+    writer = _writer(_sql(SCORED), asking)
+    left = [{"term": SCORE, "meaning": "use whatever you normally use"}]
+    found = _directly(ASKED, writer, answered=left)
+    asked = found.clarification
+    assert found.status == "needs_clarification" and asked is not None
+    assert asked.reads_as == "mapping" and [o.label for o in asked.options] == OFFERED
+    assert asked.options[0].refers == [TermRef(table="shop.reviews", column="grade")]
+
+
+def test_direct_an_agreed_proposal_is_applied_and_said_as_this_analysis_s_assumption():
+    writer = _writer(_sql(SCORED))
+    known = KNOWN.model_copy(update={"terms": [_proposed(AGREED)]})
+    found = _directly(ASKED, writer, answered=_agreed(), known=known)
+    assert found.status == "answered" and len(writer.calls) == 1
+    [assumed] = [n for n in found.notes if n.code == "told.assumed"]
+    assert assumed.params == {"term": SCORE, "assumption": AGREED}
+    assert "지식에는 저장하지" in assumed.text
+
+
+def test_direct_a_proposal_taken_none_of_leaves_that_figure_out_and_answers_the_rest():
+    asking_again = {
+        "answerable": False,
+        "reason": "no number for each grade",
+        "undefined": [{"term": SCORE, "kind": "mapping", "question": "Which numbers?"}],
+    }
+    writer = _writer(asking_again, _sql(COUNTED, outputs=LEFT_OUT))
+    known = KNOWN.model_copy(update={"terms": [_proposed()]})
+    found = _directly(ASKED, writer, answered=_took_none(), known=known)
+    assert len(writer.calls) == 2 and "다시 묻지 마세요" in told(writer.calls[1])
+    assert found.status == "answered" and found.engine == "direct"
+    assert found.rows == [["s1", "2"], ["s2", "2"]]
+    [left] = [n for n in found.notes if n.code == "answer.figure_left_out"]
+    assert left.params == {"figure": "average grade score", "needs": NEEDS}
+    assert "answer.asked_unshown" not in _codes(found)
+
+
+# The QuerySpec path.
+
+
+def _mapped_spec(numbers: dict[str, float], **extra) -> dict:
+    return {
+        "answerable": True,
+        "measures": [
+            {"table": "shop.reviews", "aggregation": "count", "label": "reviews"},
+            {
+                "table": "shop.reviews",
+                "aggregation": "avg",
+                "label": SCORE,
+                "expression": {
+                    "mapped": {
+                        "table": "shop.reviews",
+                        "column": "grade",
+                        "numbers": [{"value": v, "number": n} for v, n in numbers.items()],
+                        "otherwise": None,
+                    }
+                },
+            },
+        ],
+        "dimensions": [{"table": "shop.reviews", "column": "store_cd", "label": "store"}],
+        **extra,
+    }
+
+
+def _counted(**extra) -> dict:
+    spec = _mapped_spec(GRADED, **extra)
+    spec["measures"] = spec["measures"][:1]
+    return spec
+
+
+def _by_spec(question: str, *specs: dict, answered=(), known=KNOWN, executed=None):
+    model = _writer(*specs)
+    found = answer(
+        question, known, client=model, model_id="m", run_sql=_run(executed), today=T,
+        answered=list(answered),
+    )  # fmt: skip
+    return found, model
+
+
+def _figures(found) -> dict[str, str]:
+    return {row[0]: row[-1] for row in found.rows}
+
+
+def test_spec_a_mapping_the_question_gives_is_used_as_given():
+    found, model = _by_spec(TOLD, _mapped_spec(GRADED))
+    assert found.status == "answered" and len(model.calls) == 1
+    assert {k: float(v) for k, v in _figures(found).items()} == {"s1": 3.0, "s2": 2.0}
+    assert not [c for c in _codes(found) if "mapping" in c]
+
+
+def test_spec_a_mapping_no_one_gave_is_sent_back_once_then_asked_with_proposals():
+    asking = {
+        "answerable": False,
+        "clarify": {
+            "kind": "term",
+            "reads_as": "mapping",
+            "term": SCORE,
+            "question": "What number should each grade count as?",
+            "options": [
+                {
+                    "label": o,
+                    "meaning": f"{SCORE}: {o}",
+                    "refers": [{"table": "shop.reviews", "column": "grade"}],
+                }
+                for o in OFFERED
+            ],
+        },
+    }
+    executed: list[str] = []
+    found, model = _by_spec(ASKED, _mapped_spec(GRADED), asking, executed=executed)
+    assert len(model.calls) == 2 and "지어내지 않습니다" in told(model.calls[1])
+    assert "reads_as mapping" in told(model.calls[1])
+    assert found.status == "needs_clarification" and executed == []
+    assert found.clarification is not None
+    assert [o.label for o in found.clarification.options] == OFFERED
+
+
+def test_spec_still_inventing_after_it_was_told_is_never_computed():
+    executed: list[str] = []
+    found, model = _by_spec(ASKED, _mapped_spec(GRADED), executed=executed)
+    assert len(model.calls) == 2 and executed == []
+    assert found.status == "not_answerable"
+    assert "grade" in found.message and found.fallthrough
+    assert found.fallthrough[0].kind == "told.mapping_unsourced"
+
+
+def test_spec_left_to_knoria_is_no_agreement():
+    left = [{"term": SCORE, "meaning": "use whatever you normally use"}]
+    executed: list[str] = []
+    found, model = _by_spec(ASKED, _mapped_spec(GRADED), answered=left, executed=executed)
+    assert len(model.calls) == 2 and executed == [] and found.status != "answered"
+
+
+def test_spec_a_formula_left_to_knoria_is_followed_by_concrete_proposals_never_a_refusal():
+    formula = {
+        "answerable": False,
+        "clarify": {
+            "kind": "term",
+            "reads_as": "computed",
+            "term": SCORE,
+            "question": "How is the grade score computed?",
+            "options": [],
+        },
+    }
+    proposing = {
+        "answerable": False,
+        "clarify": {
+            "kind": "term",
+            "reads_as": "mapping",
+            "term": SCORE,
+            "question": "Which number should each grade count as?",
+            "options": [{"label": o, "meaning": o, "refers": []} for o in OFFERED],
+        },
+    }
+    left = [{"term": SCORE, "meaning": "use whatever you normally use", "asked": "formula"}]
+    found, model = _by_spec(ASKED, formula, proposing, answered=left)
+    assert len(model.calls) == 2
+    sent = told(model.calls[1])
+    assert "다시 묻지 마세요" in sent and "reads_as mapping" in sent
+    assert found.status == "needs_clarification" and found.clarification is not None
+    assert found.clarification.reads_as == "mapping"
+    assert [o.label for o in found.clarification.options] == OFFERED
+    # Proposed once already, the next reading is told to answer the rest only.
+    known = KNOWN.model_copy(update={"terms": [_proposed()]})
+    _, model = _by_spec(ASKED, formula, _counted(), answered=left, known=known)
+    assert "reads_as mapping" not in told(model.calls[1])
+
+
+def test_spec_an_agreed_proposal_is_applied_and_said_as_this_analysis_s_assumption():
+    known = KNOWN.model_copy(update={"terms": [_proposed(AGREED)]})
+    found, model = _by_spec(ASKED, _mapped_spec(GRADED), answered=_agreed(), known=known)
+    assert found.status == "answered" and len(model.calls) == 1
+    assert {k: float(v) for k, v in _figures(found).items()} == {"s1": 3.0, "s2": 2.0}
+    [assumed] = [n for n in found.notes if n.code == "told.assumed"]
+    assert assumed.params == {"term": SCORE, "assumption": AGREED}
+    payload = json.loads(told(model.calls[0]))
+    assert any(a.get("assumption") == AGREED for a in payload.get("answered", []))
+
+
+def test_spec_a_proposal_taken_none_of_leaves_that_figure_out_and_answers_the_rest():
+    asking_again = {
+        "answerable": False,
+        "clarify": {
+            "kind": "term",
+            "reads_as": "mapping",
+            "term": SCORE,
+            "question": "Which numbers?",
+            "options": [{"label": o, "meaning": o, "refers": []} for o in OFFERED],
+        },
+    }
+    known = KNOWN.model_copy(update={"terms": [_proposed()]})
+    found, model = _by_spec(
+        ASKED, asking_again, _counted(outputs=LEFT_OUT), answered=_took_none(), known=known
+    )
+    assert len(model.calls) == 2 and "다시 묻지 마세요" in told(model.calls[1])
+    assert found.status == "answered"
+    assert _figures(found) == {"s1": "2", "s2": "2"}
+    [left] = [n for n in found.notes if n.code == "answer.figure_left_out"]
+    assert left.params == {"figure": "average grade score", "needs": NEEDS}
+    assert "answer.retried_partial" in _codes(found)
+
+
+def test_spec_a_proposal_asked_again_after_the_rest_was_asked_is_refused_not_asked():
+    asking_again = {
+        "answerable": False,
+        "clarify": {
+            "kind": "term",
+            "reads_as": "mapping",
+            "term": SCORE,
+            "question": "Which numbers?",
+            "options": [{"label": o, "meaning": o, "refers": []} for o in OFFERED],
+        },
+    }
+    known = KNOWN.model_copy(update={"terms": [_proposed()]})
+    found, model = _by_spec(ASKED, asking_again, answered=_took_none(), known=known)
+    assert len(model.calls) == 2
+    assert found.status == "not_answerable" and found.clarification is None
+
+
+# A mapping is proposed once in a conversation.
+
+
+def test_a_mapping_is_proposed_once_by_its_word_or_by_the_column_it_maps():
+    known = KNOWN.model_copy(update={"terms": [_proposed()]})
+    grade = [TermRef(table="shop.reviews", column="grade")]
+
+    class Way:
+        def __init__(self, way, refers):
+            self.way, self.refers = way, refers
+
+    assert proposed_before(known, SCORE, [])
+    assert proposed_before(known, "quality points", [Way("x", grade)])
+    assert not proposed_before(known, "quality points", [])
+    assert not proposed_before(KNOWN, SCORE, [])
+    assert asked_before(known, SCORE, "meaning", [])
+    options = options_of(KNOWN, SCORE, [Way(o, grade) for o in [*OFFERED, *OFFERED, "x", "y"]])
+    assert [o.label for o in options] == OFFERED

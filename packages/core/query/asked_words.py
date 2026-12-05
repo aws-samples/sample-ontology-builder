@@ -144,6 +144,29 @@ _SAID: dict[str, dict[str, str]] = {
             "回答できませんでした。"
         ),
     },
+    # A number for each value of a column, asked back openly (no proposal): a query read
+    # them as numbers no one gave, after it was told (direct).
+    "mapping": {
+        "ko": "'{word}'의 값마다 어떤 수로 계산할까요? 값마다 수를 알려 주세요.",
+        "en": "What number should each value of '{word}' count as? Please give one for each value.",
+        "ja": "「{word}」の値ごとに、どの数値で計算しますか? 値ごとの数値を教えてください。",
+    },
+    # A number for each value of a column a figure needs that no one gave (value_mappings):
+    # proposed once and not taken, or read by a query that made it up after it was told.
+    "mapping_unsaid": {
+        "ko": (
+            "'{word}'은(는) 값마다의 수가 필요한데, 질문에도 답해 주신 말에도 문서에도 그 수가 "
+            "없어 계산하지 않았습니다."
+        ),
+        "en": (
+            "'{word}' needs a number for each value, and neither the question, your answers "
+            "nor the documents give one, so it was not calculated."
+        ),
+        "ja": (
+            "「{word}」には値ごとの数値が必要ですが、質問にもご回答にも文書にもその数値が"
+            "ないため、計算していません。"
+        ),
+    },
     # A choice the person made already, asked back again: stopped, not asked a third time
     # (application question_runner).
     "choice_repeated": {

@@ -60,6 +60,12 @@ def _json_fields(profile: TableProfile | None, column: str) -> list[JsonField]:
     return measured_fields(column, found.json_fields, profile.json_field_profiles)
 
 
+def _beyond_keys_read(profile: TableProfile | None, column: str) -> bool:
+    """Whether the JSON column's objects were read for fields beyond keys (its profile's)."""
+    found = next((c for c in profile.columns if c.name == column), None) if profile else None
+    return found is not None and bool(found.json_fields) and found.json_beyond_keys_read
+
+
 def measured_fields(
     column: str, fields: Sequence[JsonField], profiles: Sequence[FieldProfile]
 ) -> list[JsonField]:
@@ -576,6 +582,7 @@ def assemble(
                         column.description, *profiled(profile, column.name)
                     ),
                     json_fields=_json_fields(profile, column.name),
+                    json_beyond_keys_read=_beyond_keys_read(profile, column.name),
                 )
             )
         tables.append(

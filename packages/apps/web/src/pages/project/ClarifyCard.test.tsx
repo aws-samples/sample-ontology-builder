@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
+import i18n from '../../i18n';
+import { QUESTION_CHARACTERS } from '../../lib/question-limit';
 import type { Question } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
 
@@ -66,6 +68,26 @@ test("Enter on one's own words chooses them and waits for the words; a number ke
   const words = screen.getByRole('textbox');
   await userEvent.type(words, '7일 안에 두 번 이상 접속{Enter}');
   expect(onReply).toHaveBeenCalledWith({ text: '7일 안에 두 번 이상 접속', remember: false });
+});
+
+test('own words past the limit stay as written, say their length and the limit, and wait to be shortened', async () => {
+  const onReply = card();
+  await userEvent.click(screen.getAllByRole('radio')[3]);
+  const words = screen.getByRole('textbox');
+  const long = '접'.repeat(QUESTION_CHARACTERS + 1);
+  fireEvent.change(words, { target: { value: long } });
+  expect(words).toHaveValue(long);
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    '10,001자입니다. 10,000자까지 보낼 수 있으니 줄여 주세요.',
+  );
+  const send = screen.getByRole('button', { name: i18n.t('project:clarify.answerAndAsk') });
+  expect(send).toBeDisabled();
+  await userEvent.type(words, '{Enter}');
+  expect(onReply).not.toHaveBeenCalled();
+  fireEvent.change(words, { target: { value: long.slice(1) } });
+  expect(screen.queryByRole('alert')).toBeNull();
+  await userEvent.click(send);
+  expect(onReply).toHaveBeenCalledWith({ text: long.slice(1), remember: false });
 });
 
 test('a number key checks its option without sending it', async () => {
@@ -218,4 +240,33 @@ test('runtime failure after transport acceptance restores a direct clarification
   await userEvent.dblClick(retry);
   expect(onReply).toHaveBeenCalledTimes(2);
   expect(onReply.mock.calls[1][0]).toEqual(onReply.mock.calls[0][0]);
+});
+
+test("a number for each value Knoria proposed is this analysis's assumption: never kept", async () => {
+  const proposing = {
+    ...asked,
+    answer: {
+      ...asked.answer,
+      clarification: {
+        kind: 'term',
+        reads_as: 'mapping',
+        term: '평균 등급 점수',
+        question: '등급마다 몇 점으로 셀까요?',
+        options: [
+          { label: "'A' → 4, 'B' → 3, 'C' → 2", description: '', meaning: '', refers: [] },
+          { label: "'A' → 3, 'B' → 2, 'C' → 1", description: '', meaning: '', refers: [] },
+        ],
+      },
+    },
+  } as unknown as Question;
+  const onReply = vi.fn();
+  const { container } = render(
+    <ClarifyCard question={proposing} canReply busy={false} onReply={onReply} />,
+  );
+  expect(container.querySelector('.clarify-remember')).toBeNull();
+  expect(container.querySelector('.clarify-actions')).toHaveTextContent('이번 분석의 가정');
+  const options = screen.getAllByRole('radio');
+  options[0].focus();
+  await userEvent.keyboard('{Enter}');
+  expect(onReply).toHaveBeenCalledExactlyOnceWith({ option: 0, remember: false });
 });

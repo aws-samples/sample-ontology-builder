@@ -179,7 +179,7 @@ def test_both_writers_say_each_gap_s_kind_and_ways_with_their_columns():
 
     for model in (WrittenSql, SparqlAnswer):
         gap = model.model_json_schema()["$defs"]["Undefined"]["properties"]
-        assert gap["kind"]["enum"] == ["meaning", "derivable"]
+        assert gap["kind"]["enum"] == ["meaning", "derivable", "mapping"]
         assert gap["options"]["items"]["$ref"].endswith("/DerivedWay")
 
 

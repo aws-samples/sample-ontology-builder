@@ -24,8 +24,10 @@ test_trino_conformance.py):
   Athena answer (conformance/trino.json).
 - JSON_EXTRACT_SCALAR of text that is no JSON, or of a field holding an object or a list,
   is NULL on Trino: DuckDB's ->> fails on the first and answers the JSON of the second.
-  A key Trino brackets in a path ($["a b"]) DuckDB quotes ($."a b"). Not yet pinned by a
-  recorded Athena answer.
+  A key Trino brackets in a path ($["a b"]) DuckDB quotes ($."a b"). JSON_ARRAY_LENGTH of
+  JSON that is no list is NULL on Trino, 0 on DuckDB. Not yet pinned by a recorded Athena
+  answer. (Trino's JSONPath reads a key of digits of a list, and a position of an object,
+  as the other; DuckDB's does not: json_text.json_read guards both, so either reads alike.)
 - format is Java's printf on Trino (format('%.14e', x), query/exact_numbers.py): DuckDB's
   format is another syntax, its printf the same.
 
@@ -91,6 +93,12 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         count = f"COUNT({value})"
         rank = f"LEAST(CAST(FLOOR({quantile} * {count}) AS BIGINT), {count} - 1) + 1"
         return sqlglot.parse_one(f"LIST_EXTRACT({kept}, {rank})", read="duckdb")
+    if isinstance(node, exp.Anonymous) and node.name.upper() == "JSON_ARRAY_LENGTH":
+        value = node.expressions[0].sql("duckdb")
+        return sqlglot.parse_one(
+            f"CASE WHEN json_type({value}) = 'ARRAY' THEN json_array_length({value}) END",
+            read="duckdb",
+        )
     if isinstance(node, exp.JSONExtractScalar | exp.JSONExtract):
         text = (
             f"(CASE WHEN json_valid({node.this.sql('duckdb')}) THEN {node.this.sql('duckdb')} END)"

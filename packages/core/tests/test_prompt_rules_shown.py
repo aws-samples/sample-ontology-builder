@@ -99,10 +99,14 @@ PLAIN = snapshot(
 # each row compared, are a condition tree; a number chosen by conditions is a `case`; a
 # label of each row is a dimension's `labels`, of each group by its figures a measure's
 # (plan/conditions.py); a label or a line is the question's own.
+# Repinned 2026-12-05 for intent, sparql and direct: a number a calculation reads each
+# value of a column as is never assumed (query/semantics/mappings.md): asked with
+# concrete proposals, an agreed one this analysis's assumption, one taken none of left
+# out and named with what it needs (query/value_mappings.py, query/proposals.py).
 BEFORE = {
-    intent: "3f10afc364a12b3df40e716b80ee8ff27459b9c7b8683e911a210c3db28798ae",
-    sparql: "425133b2894c9dde9fa1cabe9e91131d5f0e50dd988c03c1fc46cc16d48fdc5f",
-    direct: "093abbaec162e927e0b83e86316233d9b666deea6a32e8828511348d7ad0608f",
+    intent: "5c72425a99d82979252f602328c681d41ec09c7159ee77eb1132ea77a7b0feb7",
+    sparql: "f60f3245219efb0389a4ce9a3b59eabcf07782078846b50145fe95ad2c8cdd16",
+    direct: "d8ee879a7cccf3099f8bac5c7eed480681bdbd5bc5bf67a52c16decc5668d241",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
