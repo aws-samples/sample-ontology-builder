@@ -764,6 +764,33 @@ def test_an_answer_asks_of_the_columns_it_reads_where_a_document_may_link_them()
     assert [len(r.graphs) for r in requests] == [60] and all(r.items == items for r in requests)
 
 
+def test_a_tree_s_columns_are_read_and_its_alternatives_are_not_what_it_is_about():
+    from core.documents.evidence import asked_about
+    from core.knowledge.rdf import column_property, table_class
+    from core.query.spec import Condition, ConditionTree, Measure, QuerySpec
+
+    known = snapshot()
+    picked = Condition(table="dw.sales", column="game_id", op="=", value="PC_ASTRARI")
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(aggregation="count", table="dw.sales", label="건수")],
+        filters=[
+            ConditionTree(
+                any_of=[picked, Condition(table="dw.unknown", column="x", op="=", value="1")]
+            )
+        ],
+    )
+    asked = asked_about(known, spec)
+    # Read inside the tree; but an alternative's game is not the game every row is of.
+    assert asked.items == (
+        str(table_class(known, "dw.sales")),
+        str(column_property(known, "dw.sales", "game_id")),
+    )
+    assert asked.entities == []
+    held = spec.model_copy(update={"filters": [ConditionTree(all_of=[picked])]})
+    assert asked_about(known, held).entities == ["urn:knoria:p:entity/game/PC_ASTRARI"]
+
+
 def test_the_documents_linked_to_an_item_are_read_in_one_request_however_many():
     from core.documents.evidence import CHUNK, Asked, evidence_requests
 

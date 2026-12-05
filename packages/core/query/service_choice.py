@@ -61,7 +61,15 @@ from core.knowledge.service_namesakes import registry_of
 from core.query.alike_tables import EACH, _each_spec, _mentioned, _read
 from core.query.asked_words import asked, listed
 from core.query.notes import Note, note
-from core.query.spec import Clarification, Condition, Option, QuerySpec
+from core.query.spec import (
+    Clarification,
+    Condition,
+    ConditionTree,
+    Option,
+    QuerySpec,
+    condition_columns,
+    required,
+)
 from core.query.stated_scopes import every_service, left_out, read_with, service_named, stated
 
 _person: ContextVar[str | None] = ContextVar("person_words", default=None)
@@ -538,9 +546,14 @@ def _carried(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, set[str]
     held: dict[str, set[str]] = {}
     metrics = {m.id: m for m in snapshot.metrics}
     for f in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
-        held.setdefault(f.table, set()).add(f.column)
+        for table, column in condition_columns(f):  # each column a tree reads, too
+            held.setdefault(table, set()).add(column)
     for d in spec.dimensions:
-        held.setdefault(d.table, set()).add(d.column)
+        if d.labels is not None:  # a breakdown by labels reads its conditions' columns
+            for table, column in (x for b in d.labels.branches for x in condition_columns(b.when)):
+                held.setdefault(table, set()).add(column)
+        else:
+            held.setdefault(d.table, set()).add(d.column)
     for measure in spec.measures:
         if (m := metrics.get(measure.metric or "")) is not None:
             held.setdefault(m.table, set()).update(f.column for f in m.filters)
@@ -594,8 +607,8 @@ def figure_columns(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> dict[str, se
     for measure in spec.measures:
         if measure.table and measure.column:
             found.setdefault(measure.table, set()).add(measure.column)
-        for f in measure.filters:
-            found.setdefault(f.table, set()).add(f.column)
+        for table, column in (x for f in measure.filters for x in condition_columns(f)):
+            found.setdefault(table, set()).add(column)
         metric(measure.metric, set())
     return found
 
@@ -1159,13 +1172,18 @@ def _is_result(snapshot: KnowledgeSnapshot, binding: Any) -> bool:
 
 def _held_per_figure(spec: QuerySpec, table_id: str) -> QuerySpec:
     """`spec` with its conditions on `table_id` moved into each figure of it (a figure's
-    own conditions count the same rows), so the figure can be read of a twin."""
-    moved = [f for f in spec.filters if f.table == table_id]
+    own conditions count the same rows), so the figure can be read of a twin. A tree is
+    moved when every column it reads is the table's, else left as it is."""
+
+    def on_table(f: Condition | ConditionTree) -> bool:
+        return {t for t, _ in condition_columns(f)} == {table_id}
+
+    moved = [f for f in spec.filters if on_table(f)]
     if not moved:
         return spec
     return spec.model_copy(
         update={
-            "filters": [f for f in spec.filters if f.table != table_id],
+            "filters": [f for f in spec.filters if not on_table(f)],
             "measures": [
                 m.model_copy(update={"filters": [*m.filters, *moved]}) for m in spec.measures
             ],
@@ -1390,7 +1408,9 @@ def _held_apart(
     within = set().union(*named.values()) if named else set()
     if named and read <= within:
         return None, None, None
-    for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
+    # An id every kept row is held to (never one alternative of any_of, nor one none_of
+    # leaves out): the rows it scopes are one service's.
+    for c in required([*spec.filters, *(f for m in spec.measures for f in m.filters)]):
         values = c.value if isinstance(c.value, list) else [c.value]
         if c.op not in ("=", "in") or not (set(values) & said):
             continue
@@ -1512,6 +1532,10 @@ def _apart(
 
     table_id = condition.table
     metrics = {m.id: m for m in snapshot.metrics}
+    asked = [*spec.filters, *(f for m in spec.measures for f in m.filters)]
+    if any(isinstance(f, ConditionTree) for f in asked):
+        return None  # a tree's conditions are not moved apart: asked
+    filters = [f for f in spec.filters if isinstance(f, Condition)]
     if (
         spec.dimensions
         or spec.top is not None
@@ -1519,13 +1543,14 @@ def _apart(
         or spec.top_per_group is not None
         or spec.funnel is not None
         or spec.over is not None
-        or any(f.table == table_id and f != condition for f in spec.filters)
+        or any(f.table == table_id and f != condition for f in filters)
     ):
         return None
     measures = []
     for service, (table, column) in holders.items():
         for m in spec.measures:
             metric = metrics.get(m.metric) if m.metric else None
+            own = [f for f in m.filters if isinstance(f, Condition)]
             aggregation = metric.aggregation if metric else m.aggregation
             counted = metric.target_column if metric else m.column
             if (
@@ -1533,7 +1558,8 @@ def _apart(
                 or aggregation not in ("count", "count_distinct")
                 or (metric is not None and metric.filters)
                 or m.derive is not None
-                or any(f.table == table_id and f != condition for f in m.filters)
+                or m.labels is not None
+                or any(f.table == table_id and f != condition for f in own)
             ):
                 return None
             mapped = counterpart(snapshot, table_id, counted, table) if counted else None
@@ -1542,7 +1568,7 @@ def _apart(
             # The id held in the service's own column; every condition on another table
             # (the measure's own and the spec's) kept as it is.
             moved = condition.model_copy(update={"table": table, "column": column})
-            others = [f for f in m.filters if f.table != table_id]
+            others = [f for f in own if f.table != table_id]
             measures.append(
                 m.model_copy(
                     update={
@@ -1553,14 +1579,14 @@ def _apart(
                 )
             )  # fmt: skip
     split = spec.model_copy(
-        update={"measures": measures, "filters": [f for f in spec.filters if f.table != table_id]}
+        update={"measures": measures, "filters": [f for f in filters if f.table != table_id]}
     )
     # Each part against the measure it was split from: every condition it had, and the
     # spec's, but the id's own (moved to the service's column), still holds its rows.
-    kept = [f for f in spec.filters if f != condition]
+    kept = [f for f in filters if f != condition]
     for part, m in zip(split.measures, [m for _ in holders for m in spec.measures], strict=True):
-        required = [*(f for f in m.filters if f != condition), *kept]
-        if unkept(snapshot, required, split, part) or lost_shape(snapshot, spec, m, part):
+        held = [*(f for f in m.filters if isinstance(f, Condition) and f != condition), *kept]
+        if unkept(snapshot, held, split, part) or lost_shape(snapshot, spec, m, part):
             return None  # a part that would count otherwise (a ratio as a sum): asked
     return split
 

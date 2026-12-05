@@ -19,6 +19,8 @@ from core.query.spec import Dimension
 from oracle.engine import differ
 from oracle.generator import (
     COMBINED_SHAPES,
+    CONDITION_KINDS,
+    CONDITION_REFUSED,
     DAY_SENSE_KINDS,
     EXPRESSION_KINDS,
     INNER_KINDS,
@@ -35,6 +37,7 @@ from oracle.generator import (
     RandomChooser,
     _time_column,
     code_set_example,
+    condition_example,
     day_sense_example,
     expression_example,
     first_value_over_example,
@@ -243,6 +246,30 @@ def test_the_other_figure_shapes_answer_as_the_interpreter_counts(kind):
             wrong.append((i, out.kind, out.detail[:200]))
     print(kind, dict(kinds))
     assert kinds["match"] >= n // 3, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", CONDITION_KINDS + CONDITION_REFUSED)
+def test_conditions_as_a_tree_a_case_and_labels_answer_as_the_interpreter_counts(kind):
+    """Definition table cond.tree, expression.case, dim.labels, measure.labels (D36-D39): an
+    alternative across columns, a complement, numbers of the row compared in the question's
+    conditions and a figure's own, a case in a number of the row, rows broken down by
+    labels and groups labelled by their figures answer as the interpreter counts them; each
+    of their refusals is refused by both."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = condition_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned", "unsupported"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    if kind in CONDITION_REFUSED:
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= max(50, n * 3 // 4), dict(kinds)
     assert not wrong, wrong[:5]
 
 

@@ -38,13 +38,15 @@ from core.query.contradiction import contradiction
 from core.query.firewall import Refused, guard_sql, source_columns
 from core.query.plan.bound import (
     BoundColumn,
+    BoundCompared,
     BoundJoin,
     BoundMembership,
     BoundPredicate,
     BoundSpec,
+    BoundTree,
 )
 from core.query.plan.errors import PlanBug, Unsupported
-from core.query.plan.expression import columns_of
+from core.query.plan.expression import columns_of, condition_columns
 from core.query.plan.lower import Lowered
 from core.query.plan.nodes import (
     Aggregate,
@@ -67,6 +69,7 @@ from core.query.plan.nodes import (
     JoinN1,
     JoinPeriods,
     Keep,
+    Labelled,
     Limit,
     Meet,
     MembershipRows,
@@ -211,8 +214,12 @@ def _check_i2(plan: Part, grouped: Aggregate | None, spec: BoundSpec) -> None:
 
 def _read_columns(plan: Part) -> Iterable[BoundColumn]:
     for n in walk_own(plan):
-        if isinstance(n, Filter) and isinstance(n.predicate, BoundPredicate):
-            yield n.predicate.column
+        if isinstance(n, Filter) and isinstance(
+            n.predicate, BoundPredicate | BoundCompared | BoundTree
+        ):
+            yield from condition_columns(n.predicate)
+        elif isinstance(n, GrainKey) and n.labels is not None:
+            yield from (x for c, _ in n.labels.branches for x in condition_columns(c))
         elif isinstance(n, GrainKey):
             yield n.column
         elif isinstance(n, TimedAgg | TimelessAgg):
@@ -220,7 +227,7 @@ def _read_columns(plan: Part) -> Iterable[BoundColumn]:
                 yield n.measure.target
             if n.measure.expression is not None:
                 yield from columns_of(n.measure.expression)
-            yield from (p.column for p in n.own)
+            yield from (x for p in n.own for x in condition_columns(p))
 
 
 def check_i6(plan: Part) -> None:
@@ -573,6 +580,9 @@ PLACE: dict[type[Part], int | None] = {
     # Beside the aggregated rows (measure.overall): a figure of more rows set beside every
     # group, over the calendar and the figures read back, before any figure is made of it.
     Beside: 3,
+    # Each group labelled by its figures (measure.labels), made figures included, before
+    # the groups are kept by them or the first n taken.
+    Labelled: 4,
     Keep: 4,
     Rank: 5,
     Limit: 6,
@@ -956,8 +966,10 @@ def changes_meaning(n: Part) -> bool:
         p = n.predicate
         if isinstance(p, SemiJoin | Nearby):
             return True
+        if isinstance(p, BoundCompared | BoundTree):
+            return True  # a tree or numbers compared, said in words (definition table cond.tree)
         return isinstance(p, BoundPredicate) and keeps_null(p)
-    if isinstance(n, GrainKey) and n.presence is not None:
+    if isinstance(n, GrainKey) and (n.presence is not None or n.labels is not None):
         return True
     if isinstance(n, Gaps | Funnel | Pick | MembershipRows | MembershipTotals):
         return True
@@ -969,6 +981,10 @@ def changes_meaning(n: Part) -> bool:
         return True  # a near-unique parent: rows of a repeated key read twice
     if isinstance(n, TimedAgg | TimelessAgg) and (n.presence or n.measure.expression):
         return True  # rows elsewhere; a number computed on each row (measure.expression)
+    if isinstance(n, TimedAgg | TimelessAgg) and any(
+        isinstance(c, BoundCompared | BoundTree) for c in n.own
+    ):
+        return True  # its own tree, or numbers compared (definition table cond.tree)
     if isinstance(n, TimedAgg | TimelessAgg) and (
         n.empty.past_data is not None or n.empty.before_data is not None
     ):
@@ -984,7 +1000,7 @@ def changes_meaning(n: Part) -> bool:
             or f.coverage.since is not None
             for f in n.figures
         )
-    return isinstance(n, Rank | Keep | Meet | Beside)
+    return isinstance(n, Rank | Keep | Labelled | Meet | Beside)
 
 
 def keeps_null(p: BoundPredicate) -> bool:
