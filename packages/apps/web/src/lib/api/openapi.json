@@ -17205,7 +17205,7 @@
       "anyOf": [
        {
         "type": "string",
-        "maxLength": 1000
+        "maxLength": 10000
        },
        {
         "type": "null"
@@ -22647,7 +22647,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 4000,
+      "maxLength": 10000,
       "title": "Question",
       "default": ""
      },
@@ -32850,7 +32850,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 1000,
+      "maxLength": 10000,
       "minLength": 1,
       "title": "Question"
      },
@@ -33821,7 +33821,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 4000,
+      "maxLength": 10000,
       "minLength": 1,
       "title": "Question"
      },
@@ -34034,7 +34034,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 4000,
+      "maxLength": 10000,
       "minLength": 1,
       "title": "Question"
      },
@@ -36305,7 +36305,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 1000,
+      "maxLength": 10000,
       "minLength": 1,
       "title": "Question"
      }
@@ -39505,7 +39505,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 1000,
+      "maxLength": 10000,
       "minLength": 1,
       "title": "Question"
      },
@@ -39885,7 +39885,7 @@
      },
      "question": {
       "type": "string",
-      "maxLength": 4000,
+      "maxLength": 10000,
       "minLength": 1,
       "title": "Question"
      },

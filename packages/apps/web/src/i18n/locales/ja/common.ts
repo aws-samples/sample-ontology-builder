@@ -19,6 +19,10 @@ export default {
       ' 次の期間のデータはまだありません。終了した期間について質問してください。',
   },
   toEnd: '最新へ',
+  textLimit: {
+    count: '{{length}} / {{limit}}文字',
+    over: '{{length}}文字です。{{limit}}文字以内に短くすると送信できます。',
+  },
   textPreparing: '翻訳を準備中',
   textPreparingNote: 'この言語の文言はまだ準備中です。元の言語で表示しています。',
   language: { label: '表示言語' },

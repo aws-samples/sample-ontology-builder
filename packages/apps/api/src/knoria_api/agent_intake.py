@@ -20,6 +20,7 @@ from application.refusals import Refused
 from core.query.asker import stated_asker
 from core.query.firewall import DataScope
 from core.query.follow_up import refers_back
+from core.query.question_limit import QUESTION_CHARACTERS
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge import Knowledge
 from knoria_api.projects import Repository as Projects
@@ -125,6 +126,10 @@ def _dispatch(
 
 # The turns before this one whose words a calculation is read with (service_choice).
 EARLIER_TURNS = 4
+# The most characters of the person's words a calculation is read with: this turn's
+# question and reply, each within the input limit, always whole; earlier turns' words
+# beside them while they fit, the newest first, each whole or not at all.
+PERSON_WORDS = 2 * QUESTION_CHARACTERS
 
 
 def _earlier(service: AgentService, turn: AgentTurn) -> list[AgentTurn]:
@@ -146,11 +151,20 @@ def person_words(service: AgentService, turn: AgentTurn) -> str:
     questions and replies, then this one's, oldest first, when this turn reads on from
     them (follow_up.refers_back, or a reply to a question asked back); else this turn's
     alone. A service they named earlier is theirs in a follow-up; an unrelated later
-    question is read by its own words. One only the agent wrote never is."""
+    question is read by its own words. One only the agent wrote never is. Nothing they
+    wrote is cut: an earlier turn's words past PERSON_WORDS are left out whole."""
     earlier = _earlier(service, turn)
     if not (turn.reply or refers_back(turn.question)):
         earlier = []
-    return "\n".join(_said([*earlier, turn])).strip()[-4000:]
+    own = _said([turn])
+    room = PERSON_WORDS - sum(len(words) + 1 for words in own)
+    kept: list[str] = []
+    for words in reversed(_said(earlier)):
+        room -= len(words) + 1
+        if room < 0:
+            break
+        kept.append(words)
+    return "\n".join([*reversed(kept), *own]).strip()
 
 
 def asked_as(service: AgentService, turn: AgentTurn) -> str:
