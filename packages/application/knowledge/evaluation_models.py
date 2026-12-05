@@ -22,6 +22,7 @@ from application.knowledge.ablation import Ablation
 from application.questions.pins import Pins
 from core.knowledge.edit import Change
 from core.query.column_schema import ColumnSchema, read_schema
+from core.query.question_limit import QUESTION_CHARACTERS
 
 DEFAULT_SCAN_BUDGET = 10 * 1024**3
 MAX_SCAN_BUDGET = 100 * 1024**3
@@ -104,7 +105,9 @@ class EvaluationCheck(BaseModel):
 class ReferenceInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     title: str = Field(min_length=1, max_length=160)
-    question: str = Field(min_length=1, max_length=4000)
+    # Asked as a person's question is, so within the same limit: a confirmed answer's
+    # question is kept as its case whole (verified_reference), never cut.
+    question: str = Field(min_length=1, max_length=QUESTION_CHARACTERS)
     suite: str = Field(default="default", min_length=1, max_length=120)
     checks: list[EvaluationCheck] = Field(min_length=1, max_length=12)
     knowledge_refs: list[Name] = Field(default=[], max_length=40)

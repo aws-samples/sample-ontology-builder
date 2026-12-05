@@ -369,11 +369,17 @@ export default {
     column_unread: "'{{term}}' の定義が指す {{column}} を SQL が読んでいません。",
     part_unheld:
       "'{{term}}' の定義のうち '{{words}}' を適用したとしましたが、SQL に {{missing}} がありません。",
+    mapping_unsourced:
+      '{{column}} の値を読んだ数 ({{mapping}}) のうち {{numbers}} は、質問、いただいた回答、文書、定義のどこにもない数です。',
+    assumed:
+      "この分析の仮定: {{assumption}} ('{{term}}')。この会話でのみ使い、知識には保存していません。",
     declined: "'{{term}}' の定義のうち '{{words}}' は適用しませんでした: {{why}}",
   },
   sent_back: {
     untold_value:
       "最初のクエリが、質問にもご回答にも定義にもない値({{column}} = '{{value}}')で行を絞り込んだため、書き直させました。",
+    mapping_unsourced:
+      '最初のクエリが誰も与えていない数で {{column}} の値を読んだ ({{mapping}}) ため、書き直させました。',
     restricting_dropped:
       "最初のクエリが質問の '{{word}}' で行を絞り込まなかったため、書き直させました。",
     restricting_guessed:
@@ -468,7 +474,10 @@ export default {
     retried_doubted: '最初の結果が質問と異なる計算に見えたため、解釈し直しました。',
     retried_constant_figure:
       '最初の結果のある数値がすべてのグループで同じ（他の数値はグループごとに異なる）だったため、解釈し直しました。',
+    retried_partial:
+      '最初の解釈が計算できない数値ひとつのために質問全体に答えなかったため、残りに答えるよう解釈し直しました。',
     retried_unshown: '最初の結果が質問の求めた表示を示していなかったため、解釈し直しました。',
+    figure_left_out: "'{{figure}}' は計算していません。計算に必要なもの: {{needs}}",
     constant_figure_kept: '{{measure}}はすべてのグループで{{value}}です。',
     catalog_linked: '質問に関係するテーブルだけを詳しく送りました（他のテーブルは名前のみ）。',
     asked_unshown: '質問が表示を求めた{{outputs}}を、結果は求められた形で表示していません。',

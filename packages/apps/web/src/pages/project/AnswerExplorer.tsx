@@ -39,6 +39,7 @@ import { ReviewLoading } from './ReviewLoading';
 import { AnswerDocumentEvidence } from './AnswerDocumentEvidence';
 import { ProgressSection, type AnswerProgress } from './ProgressTimeline';
 import './answer-explorer.css';
+import { AnswerAssumptions } from './AnswerAssumptions';
 
 export const ANSWER_EXPLORER_TABS = ['explore', 'process', 'basis'] as const;
 export type AnswerExplorerTab = (typeof ANSWER_EXPLORER_TABS)[number];
@@ -505,6 +506,7 @@ function ExplorerContent({
                       {(!singleResult || !recountNote(answer)) && (
                         <CalculationAvailability answer={answer} />
                       )}
+                      <AnswerAssumptions answer={answer} />
                       <AnswerPopulation answer={answer} snapshot={map.snapshot} />
                       <AnswerBoard
                         answer={recordedAnswer}
@@ -664,6 +666,7 @@ function ExplorerContent({
                         </section>
                       )}
                       <CalculationAvailability answer={answer} />
+                      <AnswerAssumptions answer={answer} />
                       {periods.length > 0 && (
                         <>
                           <h3>{t('explorer.board.appliedPeriod')}</h3>

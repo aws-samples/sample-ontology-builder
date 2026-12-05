@@ -51,8 +51,8 @@ def add(commands: Commands) -> None:
     parts.set_defaults(handler=measure_family_partitions)
     fields = commands.add_parser(
         "json-fields",
-        help="profile the JSON fields the active knowledge never profiled (a dry run unless "
-        "--prepare)",
+        help="profile the JSON fields the active knowledge never profiled, and find the "
+        "positions and JSON texts its JSON columns hold (a dry run unless --prepare)",
     )
     fields.add_argument("project_id")
     fields.add_argument(
@@ -331,12 +331,18 @@ def measure_family_partitions(args: argparse.Namespace) -> None:
 # synchronous response (at most 6 MB): a field's row holds up to VALUES_PER_COLUMN (250)
 # values of MAX_VALUE_LENGTH (100) characters, about 30 KB, so 40 stay near 1.2 MB.
 FIELDS_PER_RESPONSE = 40
+# The JSON columns one read of their objects whole asks: a column's answer holds up to
+# JSON_VALUES_PER_COLUMN (40) values of MAX_JSON_LENGTH (20,000) characters, at most 2.4 MB
+# written in UTF-8 (three bytes a character), so one stays within the response.
+OBJECT_COLUMNS_PER_RESPONSE = 1
 
 
 def refresh_json_fields(args: argparse.Namespace) -> None:
     """The fields of the active knowledge's JSON columns no profile measured (knowledge
     from before field profiles: application/knowledge/json_field_refresh.py), each
-    profiled as an analysis now profiles it, without a re-analysis: its queries run by the
+    profiled as an analysis now profiles it, and the fields beyond keys of the columns
+    never read for them (a tuple's positions, a text holding JSON: knowledge from before
+    those), found and profiled, without a re-analysis: its queries run by the
     deployed worker's source_query, each stopped past what --budget-gib has left. Prints
     each field as it would change. With --prepare, the knowledge so measured waits as a
     candidate version made from the active one, for a person to promote (knoria_ops
@@ -352,6 +358,7 @@ def refresh_json_fields(args: argparse.Namespace) -> None:
         measure,
         prepare,
         unprofiled,
+        unsought,
         waiting,
     )
     from application.knowledge.knowledge_store import load_snapshot
@@ -374,7 +381,7 @@ def refresh_json_fields(args: argparse.Namespace) -> None:
             print(f"  {change.said()}")
         print(f"to apply it: {promote.format(found.version)}")
         return
-    if not any(unprofiled(t) for t in snapshot.tables):
+    if not any(unprofiled(t) or unsought(t) for t in snapshot.tables):
         print(f"v{snapshot.version}: every JSON field is profiled; nothing to measure")
         return
     worker = deployed_function("OperatorWorker")
@@ -395,8 +402,15 @@ def refresh_json_fields(args: argparse.Namespace) -> None:
 
     refresh = measure(
         snapshot,
-        lambda table, pin, columns: profile_json_fields(
-            table, pin, columns, run, ScanMeter(lambda _: None), per_query=FIELDS_PER_RESPONSE
+        lambda table, pin, columns, sought: profile_json_fields(
+            table,
+            pin,
+            columns,
+            run,
+            ScanMeter(lambda _: None),
+            sought=sought,
+            per_query=FIELDS_PER_RESPONSE,
+            per_sample=OBJECT_COLUMNS_PER_RESPONSE,
         ),
         source_revision=revision,
     )
@@ -404,6 +418,8 @@ def refresh_json_fields(args: argparse.Namespace) -> None:
         f"v{snapshot.version}: {len(refresh.changes)} field(s) change, "
         f"{len(refresh.unread)} not read, {refresh.scanned_bytes / 1024**3:.3f} GiB scanned"
     )
+    for name in refresh.sought:
+        print(f"  {name}: its objects read for lists' positions and JSON written as text")
     for change in refresh.changes:
         print(f"  {change.said()}")
     for name in refresh.unread:
@@ -413,7 +429,7 @@ def refresh_json_fields(args: argparse.Namespace) -> None:
     if not args.prepare:
         print("dry run: nothing written (--prepare makes it a candidate version)")
         return
-    if not refresh.changes:
+    if not refresh.changes and not refresh.sought:
         return
     candidate = prepare(artifacts, knowledge, refresh)
     print(f"candidate v{candidate.version} made from v{snapshot.version}, not active")

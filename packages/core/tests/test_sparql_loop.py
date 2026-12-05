@@ -168,7 +168,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # inner query of its own (compare, top, figures of two) and a measure's `overall`.
         # Repinned 2026-12-05: condition trees, an expression's `case`, and `labels` of rows
         # and of groups (plan/conditions.py), a label or a line the question's own.
-        == "4e9f04aa5bf00fceb28e2f800cac3fbdcc1d5853b175a0de76ab7627ade3a23f"
+        # Repinned 2026-12-05: a number for each value of a column is never assumed
+        # (query/semantics/mappings.md).
+        # Repinned 2026-12-06 at the merge of the condition tree with main's value mappings.
+        == "70bf1ad2c464aa833522341290707e5dd39fe8b01325f49c0f1ebd849b8e0d29"
     )
 
 

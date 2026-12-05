@@ -8,7 +8,17 @@ import logging
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SerializerFunctionWrapHandler,
+    ValidationInfo,
+    model_serializer,
+    model_validator,
+)
+from pydantic.json_schema import SkipJsonSchema
 
 from core.analysis.interpret import (
     Aggregation,
@@ -19,7 +29,7 @@ from core.analysis.interpret import (
     TableRole,
     TimeSense,
 )
-from core.analysis.json_text import JsonField
+from core.analysis.json_text import JsonField, read_apart, written_apart
 from core.analysis.time_character import TimeCharacter
 from core.knowledge.identifiers import IdentifierFormat
 from core.knowledge.reference_reviews import ReferenceCase, ReferenceReview
@@ -223,7 +233,23 @@ class ColumnKnowledge(Persisted):
     i18n: dict[str, TextForm] = {}
     # A text column holding JSON objects: their fields, as the profile sample showed them
     # (core.analysis.json_text), each read in SQL by json_text.field_expr over the column.
+    # Those whose path steps beyond keys are written apart (json_text.written_apart), where
+    # a release reading keys only keeps them as they were (Persisted).
     json_fields: list[JsonField] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # Whether its objects were read for fields beyond keys too (a list's positions, a text
+    # read as JSON): an analysis's since they are, or knoria_ops json-fields'. False:
+    # knowledge from before, its fields keys only until they are read.
+    json_beyond_keys_read: bool = Field(default=False, exclude_if=lambda v: not v)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fields_read_apart(cls, data: Any) -> Any:
+        return read_apart(data, "json_fields")
+
+    # No return type: the schema stays the model's own.
+    @model_serializer(mode="wrap")
+    def _fields_written_apart(self, handler: SerializerFunctionWrapHandler):
+        return written_apart(handler(self), "json_fields")
 
 
 # A column's scope proposal, settled: what a decision on its exclusion clears.
@@ -936,6 +962,18 @@ class DefinitionStructure(Persisted):
     broader: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
+class Assumption(Persisted):
+    """A concrete proposal Knoria made in a question back (a number for each value of a
+    column it offered as options, or one written in its question) and what the person did
+    with it: `offered`, the options as they were offered (none when the question wrote
+    it); `agreed`, the one they picked or said yes to in their own words, empty when they
+    took none (left it to Knoria, or did not know). A reply that leaves the choice back is
+    no agreement: nothing is applied from it."""
+
+    offered: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    agreed: str = Field(default="", exclude_if=lambda v: not v)
+
+
 class TermKnowledge(Persisted):
     """A word of this project's own ("하늘별", "주요 국가"), defined by its users.
 
@@ -987,6 +1025,13 @@ class TermKnowledge(Persisted):
     # before (document_definitions.adopted). Additive: a release that does not know it
     # reads the term by its meaning and refers.
     document_definition: dict[str, Any] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # A person's answer to a proposal of Knoria's (Assumption): a term of its conversation
+    # only (source conversation:), never of the knowledge. Agreed, it is this analysis's
+    # assumption, applied and said in every answer of the conversation that reads it
+    # (told_parts.assumed); offered and not agreed, the proposal is not made again.
+    assumption: SkipJsonSchema[Assumption | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
 

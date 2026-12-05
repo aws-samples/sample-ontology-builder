@@ -522,12 +522,27 @@ KO = {
         "'{term}'의 정의 중 '{words}'을(를) 적용했다고 했지만 SQL에 {missing}이(가) 없습니다."
     ),
     "told.declined": "'{term}'의 정의 중 '{words}'은(는) 적용하지 않았습니다: {why}",
+    # A value mapping the answer's SQL reads that nothing given says (value_mappings): the
+    # path guards against serving one; said should one reach an answer.
+    "told.mapping_unsourced": (
+        "{column}의 값을 읽은 수({mapping}) 중 {numbers}은(는) 질문, 답해 주신 말, 문서, 정의 "
+        "어디에도 없는 수입니다."
+    ),
+    # A proposal of Knoria's the person picked or agreed to, computed with: this analysis's
+    # assumption, of its conversation only, never kept in the knowledge (told_parts.assumed).
+    "told.assumed": (
+        "이번 분석의 가정: {assumption} ('{term}'). 이 대화에서만 쓰고 지식에는 저장하지 "
+        "않았습니다."
+    ),
     # What a path's first writing did that the code sent back once to be written again
     # (untold_values, restricting_words, previous_answer, condition_coverage): said, so
     # which send-back shaped the answer is read from the answer, not only the log.
     "sent_back.untold_value": (
         "처음 쓴 쿼리가 질문, 답해 주신 말, 정의 어디에도 없는 값({column} = '{value}')으로 "
         "행을 걸러 다시 쓰게 했습니다."
+    ),
+    "sent_back.mapping_unsourced": (
+        "처음 쓴 쿼리가 아무도 주지 않은 수로 {column}의 값을 읽어({mapping}) 다시 쓰게 했습니다."
     ),
     "sent_back.restricting_dropped": (
         "처음 쓴 쿼리가 질문의 '{word}'(으)로 행을 좁히지 않아 다시 쓰게 했습니다."
@@ -665,6 +680,10 @@ KO = {
         "첫 결과의 한 수치가 모든 그룹에서 같아(다른 수치는 그룹마다 달라) 다시 해석했습니다."
     ),
     "answer.retried_unshown": "첫 결과가 질문이 보여 달라고 한 것을 보이지 않아 다시 해석했습니다.",
+    "answer.retried_partial": (
+        "첫 해석이 계산할 수 없는 수치 하나 때문에 질문 전체에 답하지 않아, 나머지를 답하도록 "
+        "다시 해석했습니다."
+    ),
     "answer.constant_figure_kept": "{measure}은(는) 모든 그룹에서 {value}(으)로 같습니다.",
     "answer.catalog_linked": "질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).",
     # What the question asked to be shown that the result does not show as asked (in its
@@ -672,6 +691,10 @@ KO = {
     "answer.asked_unshown": (
         "질문이 보여 달라고 한 {outputs}을(를) 결과가 물은 대로 보이지 않습니다."
     ),
+    # A figure the question asks that the answer does not compute, for want of what no one
+    # gave (a number for each value, a formula): the rest is the answer, this one named
+    # with what it needs (asked_outputs.left_out), never shown as if complete.
+    "answer.figure_left_out": "'{figure}'은(는) 계산하지 않았습니다. 계산에 필요한 것: {needs}",
     "answer.catalog_trimmed": (
         "지식이 커서 질문에 싣는 카탈로그의 일부(값 표본, 동의어 등)를 줄여 보냈습니다."
     ),

@@ -5,9 +5,12 @@ word only asked which column it is can still be asked for its formula (computed_
 
 from datetime import UTC, datetime
 
-from application.questions.question_store import Question, TermAnswer
-from application.questions.question_terms import answered_words
-from core.knowledge.model import TermKnowledge
+import pytest
+
+from application.knowledge.change_store import InMemoryChangeRepository
+from application.questions.question_store import KnowledgeAdded, Question, TermAnswer
+from application.questions.question_terms import answered_words, proposed
+from core.knowledge.model import Assumption, TermKnowledge
 from core.query.answer import Answer
 from core.query.spec import Clarification
 
@@ -54,3 +57,22 @@ def test_a_word_asked_how_it_is_computed_says_so_and_one_asked_which_column_does
     ]
     chain.append((_reply("r2", "r1", "I don't know it"), second))
     assert answered_words(taught, chain)[0]["asked"] == "formula"
+
+
+def test_an_answer_to_knoria_s_proposals_is_sent_as_agreed_or_as_offered_and_never_taught():
+    offered = ["A 4, B 3, C 2, D 1", "A 3, B 2, C 1, D 0"]
+    agreed = _term("grade score", "grade score: A 4, B 3, C 2, D 1").model_copy(
+        update={"assumption": Assumption(offered=offered, agreed=offered[0])}
+    )
+    none = _term("grade score", "I don't know").model_copy(
+        update={"assumption": Assumption(offered=offered)}
+    )
+    [sent] = answered_words([agreed], [])
+    assert sent["assumption"] == offered[0] and "offered" not in sent
+    [sent] = answered_words([none], [])
+    assert sent["offered"] == " | ".join(offered) and "assumption" not in sent
+    # Carried to the conversation's later questions with the answer it was applied as.
+    carried = KnowledgeAdded(term=agreed.term, meaning=agreed.meaning, assumption=agreed.assumption)
+    assert carried.model_dump(mode="json")["assumption"]["agreed"] == offered[0]
+    with pytest.raises(ValueError, match="never taught"):
+        proposed(InMemoryChangeRepository(), "p", 1, agreed)
