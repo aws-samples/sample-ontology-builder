@@ -4,7 +4,12 @@ from datetime import date
 import pytest
 
 from core.query.answer import Answer, _split
-from core.query.scope_selection import EXPLICIT_PARTS, scope_selection, selected_parts
+from core.query.scope_selection import (
+    EXPLICIT_PARTS,
+    PART_CHARACTERS,
+    scope_selection,
+    selected_parts,
+)
 from core.query.spec import QuerySpec
 
 
@@ -75,11 +80,14 @@ def test_more_than_most_parts_wait_for_explicit_selection(count):
 
 def test_unbounded_or_disabled_proposals_never_start_split_queries():
     result = Answer(question="q", status="running", knowledge_version=1)
-    for parts in ([str(i) for i in range(EXPLICIT_PARTS + 1)], ["x" * 1001, "second"]):
+    for parts in (
+        [str(i) for i in range(EXPLICIT_PARTS + 1)],
+        ["x" * (PART_CHARACTERS + 1), "second"],
+    ):
         offered = _split(result, parts, True)
         assert offered.status == "needs_clarification" and offered.scope_selection is None
         assert offered.parts == []
-    assert scope_selection("q", 1, ["x" * 1001]) is None
+    assert scope_selection("q", 1, ["x" * (PART_CHARACTERS + 1)]) is None
     disabled = _split(result, ["one", "two"], False)
     assert disabled.status == "not_answerable" and disabled.scope_selection is None
     assert disabled.parts == []
@@ -185,7 +193,9 @@ def test_unrelated_clarifications_never_become_legacy_scope_choices(change):
     assert Answer.model_validate(raw).scope_selection is None
 
 
-@pytest.mark.parametrize("parts", [[str(i) for i in range(17)], ["x" * 1001] * 5, ["x"] * 4])
+@pytest.mark.parametrize(
+    "parts", [[str(i) for i in range(17)], ["x" * (PART_CHARACTERS + 1)] * 5, ["x"] * 4]
+)
 def test_legacy_recovery_keeps_current_selection_bounds(parts):
     assert Answer.model_validate(legacy_overflow(parts)).scope_selection is None
 
@@ -235,14 +245,14 @@ def test_scope_plan_does_not_refresh_data_clocks_before_the_user_selects():
     assert result.status == "split" and result.parts == ["Calculate A", "Calculate B"]
 
 
-@pytest.mark.parametrize("parts", [["첫 조회", " "], ["첫 조회", "가" * 1001]])
+@pytest.mark.parametrize("parts", [["첫 조회", " "], ["첫 조회", "가" * (PART_CHARACTERS + 1)]])
 def test_an_unofferable_part_is_said_as_such_not_as_too_many(parts):
     """Two parts, one empty or too long, are not 'at most 16'."""
     asked = _split(
         Answer(question="질문", status="answered", knowledge_version=1), parts, split=True
     )
     assert asked.status == "needs_clarification" and asked.scope_selection is None
-    assert "최대" not in asked.message and "1000자" in asked.message
+    assert "최대" not in asked.message and f"{PART_CHARACTERS}자" in asked.message
 
 
 def test_too_many_parts_say_the_most_that_can_be_chosen():

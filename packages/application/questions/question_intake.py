@@ -27,10 +27,14 @@ from application.questions.question_store import (
 )
 from application.refusals import Refused
 from core.query.asker import stated_asker
+from core.query.question_limit import QUESTION_CHARACTERS
 from core.query.scope_selection import EXPLICIT_PARTS, selected_parts
 from core.response_language import ResponseLanguage
 
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+# A question as the person wrote it, whole: past the limit it is refused, never cut.
+Text = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=QUESTION_CHARACTERS)
+]
 
 
 # A model's id as a question names it (question_models.py): any other is read as the default.
@@ -52,7 +56,10 @@ class ClarificationReply(BaseModel):
     response_language: ResponseLanguage | None = None
 
     option: int | None = None
-    text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)] | None = None
+    text: (
+        Annotated[str, StringConstraints(strip_whitespace=True, max_length=QUESTION_CHARACTERS)]
+        | None
+    ) = None
     # Keep the answer as a term of the knowledge (waiting for review), for everyone.
     remember: bool = False
     # The model the question asked again is answered with; none: the one it was asked with.
@@ -153,7 +160,7 @@ def asked(
         model_id=model_id,
         agent_turn_id=agent_turn_id,
         reference_day=reference_day,
-        person_words=person_words[:4000],
+        person_words=person_words,
         asked_as=(asked_as or stated_asker(body.question))[:200],
     )
     questions.reserve(question)
