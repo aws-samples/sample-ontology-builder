@@ -1,0 +1,184 @@
+"""A figure a document defines by a formula, read as a stored column of a like name
+(query/like_named.py): direct is sent back once naming the definition; the QuerySpec path
+falls through; a column documented as the figure holds it."""
+
+import sys
+from datetime import date
+from pathlib import Path as FilePath
+
+from core.analysis.athena import QueryResult
+from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.query.direct import answer_directly
+from core.query.like_named import spec_misread, sql_misread
+from core.query.spec import Dimension, Measure, QuerySpec
+from core.query.told_parts import TOLD_UNHELD, Told, repair, told_with
+
+sys.path.insert(0, str(FilePath(__file__).parent))
+from test_query import SNAPSHOT, FakeModel, told
+
+READINGS = TableKnowledge(
+    id="dw.readings",
+    source_id="s",
+    database="dw",
+    name="readings",
+    role="event",
+    columns=[
+        ColumnKnowledge(name="unit_id", type="string", role="identifier"),
+        ColumnKnowledge(name="wobble_a", type="double", role="measure"),
+        ColumnKnowledge(name="wobble_b", type="double", role="measure"),
+        ColumnKnowledge(name="steadidx", type="double", role="measure", label="Steadiness index"),
+        ColumnKnowledge(name="kind_cd", type="string", role="code", label="Unit kind"),
+    ],
+)
+FORMULA = DocumentDefinition(
+    word="Steadiness Grade Score (SGS)",
+    meaning="SGS = 1 - (wobble_a + wobble_b) / 2",
+    document_id="doc-1",
+    document_name="guide",
+    named=[("dw.readings", "wobble_a"), ("dw.readings", "wobble_b")],
+)
+QUESTION = "Show each unit with its steadiness score."
+STORED = 'SELECT r.unit_id, r.steadidx AS "steadiness score" FROM dw.readings AS r'
+COMPUTED = (
+    'SELECT r.unit_id, 1 - (r.wobble_a + r.wobble_b) / 2 AS "steadiness score" '
+    "FROM dw.readings AS r"
+)
+
+
+def _snapshot(column: ColumnKnowledge | None = None) -> KnowledgeSnapshot:
+    table = READINGS
+    if column is not None:
+        columns = [column if c.name == column.name else c for c in READINGS.columns]
+        table = READINGS.model_copy(update={"columns": columns})
+    known = SNAPSHOT.model_copy(update={"tables": [*SNAPSHOT.tables, table]})
+    known._document_definitions = [FORMULA]
+    return known
+
+
+def test_a_formula_read_as_a_like_named_column_is_unheld_and_its_own_columns_hold_it():
+    found = sql_misread(_snapshot(), QUESTION, STORED, [])
+    assert [(u.kind, u.term, u.missing, u.why) for u in found] == [
+        ("formula", FORMULA.word, "steadidx", "wobble_a, wobble_b")
+    ]
+    sent = repair(found)
+    assert sent.startswith(TOLD_UNHELD)
+    assert "SGS = 1 - (wobble_a + wobble_b) / 2" in sent and "steadidx" in sent
+    assert sql_misread(_snapshot(), QUESTION, COMPUTED, []) == []
+
+
+def test_a_question_saying_too_little_of_the_word_or_none_of_the_column_s_words_is_not_read():
+    # One token of the figure's word ("score") is no saying of it.
+    assert sql_misread(_snapshot(), "Show each unit with its score.", STORED, []) == []
+    # A column of none of the words the question and the figure share is read for another.
+    other = "SELECT r.unit_id, r.kind_cd FROM dw.readings AS r"
+    assert sql_misread(_snapshot(), QUESTION, other, []) == []
+
+
+def test_a_column_documented_as_the_figure_holds_it():
+    described = READINGS.columns[3].model_copy(
+        update={"description": "The Steadiness Grade Score of the unit, as the guide defines it."}
+    )
+    assert sql_misread(_snapshot(described), QUESTION, STORED, []) == []
+    by_abbreviation = READINGS.columns[3].model_copy(update={"description": "SGS, stored."})
+    assert sql_misread(_snapshot(by_abbreviation), QUESTION, STORED, []) == []
+    named_whole = READINGS.columns[3].model_copy(update={"label": "Steadiness grade score"})
+    assert sql_misread(_snapshot(named_whole), QUESTION, STORED, []) == []
+
+
+def test_a_definition_in_hand_by_its_word_is_left_to_told_parts():
+    held = [Told(FORMULA.word, FORMULA.meaning, ("wobble_a", "wobble_b"))]
+    assert sql_misread(_snapshot(), QUESTION, STORED, held) == []
+
+
+def test_a_spec_reading_the_like_named_column_falls_to_a_later_path():
+    def spec(column: str) -> QuerySpec:
+        return QuerySpec(
+            answerable=True,
+            dimensions=[Dimension(table="dw.readings", column="unit_id", label="unit")],
+            measures=[
+                Measure(aggregation="avg", table="dw.readings", column=column, label="score")
+            ],
+        )
+
+    assert [u.missing for u in spec_misread(_snapshot(), QUESTION, spec("steadidx"))] == [
+        "steadidx"
+    ]
+    assert spec_misread(_snapshot(), QUESTION, spec("wobble_a")) == []
+    assert spec_misread(_snapshot(), "Show each unit with its average.", spec("steadidx")) == []
+
+
+def _writer(*sqls: str):
+    class Writer(FakeModel):
+        def converse(self, **request):
+            i = min(len(self.calls), len(sqls) - 1)
+            self.spec = {"answerable": True, "sql": sqls[i], "reason": "r", "told_parts": []}
+            return super().converse(**request)
+
+    return Writer({})
+
+
+def _direct(model, known: KnowledgeSnapshot):
+    def run(table, sql, *checked):
+        return QueryResult(["unit_id", "steadiness score"], [["u1", "0.9"]], 0)
+
+    return answer_directly(
+        QUESTION, known, client=model, model_id="m", run_sql=run, today=date(2026, 9, 30)
+    )
+
+
+def test_direct_reading_the_like_named_column_is_sent_back_once_naming_the_definition():
+    model = _writer(STORED, COMPUTED)
+    got = _direct(model, _snapshot())
+    assert got.status == "answered" and len(model.calls) == 2
+    retry = told(model.calls[1])
+    assert "SGS = 1 - (wobble_a + wobble_b) / 2" in retry and "steadidx" in retry
+    assert "wobble_a" in got.sql
+    # Documented as the figure: answered from the column at once.
+    described = READINGS.columns[3].model_copy(update={"description": "SGS of the unit."})
+    once = _writer(STORED)
+    assert _direct(once, _snapshot(described)).status == "answered" and len(once.calls) == 1
+
+
+BUILT_ON = FORMULA.model_copy(
+    update={
+        "meaning": "SGS = (1 - wobble_a / 10) x steadidx",
+        "named": [("dw.readings", "wobble_a"), ("dw.readings", "steadidx")],
+    }
+)
+
+
+def _built_on() -> KnowledgeSnapshot:
+    known = _snapshot()
+    known._document_definitions = [BUILT_ON]
+    return known
+
+
+def test_a_column_the_formula_is_built_on_read_alone_is_unheld_and_read_in_it_is_held():
+    found = sql_misread(_built_on(), QUESTION, STORED, [])
+    assert [(u.missing, u.why) for u in found] == [("steadidx", "wobble_a, steadidx")]
+    # Read elsewhere with another term (a condition on wobble_a) is no computing of it.
+    filtered = STORED + " WHERE r.wobble_a > 1"
+    assert [u.missing for u in sql_misread(_built_on(), QUESTION, filtered, [])] == ["steadidx"]
+    computed = (
+        'SELECT r.unit_id, (1 - r.wobble_a / 10) * r.steadidx AS "steadiness score" '
+        "FROM dw.readings AS r"
+    )
+    assert sql_misread(_built_on(), QUESTION, computed, []) == []
+
+
+def test_a_spec_figure_of_a_column_the_formula_is_built_on_falls_to_a_later_path():
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table="dw.readings", column="steadidx", label="steadiness")],
+        measures=[Measure(aggregation="count", label="units")],
+    )
+    assert [u.missing for u in spec_misread(_built_on(), QUESTION, spec)] == ["steadidx"]
+
+
+def test_a_column_the_person_named_when_asked_back_is_theirs_to_read():
+    reply = {"term": "steadiness score", "meaning": "Use the steadiness index as it is stored."}
+    with told_with([reply]):
+        assert sql_misread(_snapshot(), QUESTION, STORED, []) == []
+    with told_with([{"term": "steadiness score", "meaning": "The newest reading."}]):
+        assert [u.missing for u in sql_misread(_snapshot(), QUESTION, STORED, [])] == ["steadidx"]

@@ -108,10 +108,11 @@ class Told:
 class Unheld:
     """What a definition says that the SQL does not hold: a `number` it writes, a `value`
     it writes between quote marks, a `column` it names, a `part` said applied whose
-    `missing` values, output or columns the SQL lacks, or a part `declined` (said not
-    applied, `why`)."""
+    `missing` values, output or columns the SQL lacks, a part `declined` (said not
+    applied, `why`), or a document's `formula` read as the `missing` like-named column in
+    place of its own columns (`why`: those columns, query/like_named.py)."""
 
-    kind: Literal["number", "value", "column", "part", "declined"]
+    kind: Literal["number", "value", "column", "part", "declined", "formula"]
     term: str
     words: str
     missing: str = ""
@@ -124,6 +125,8 @@ class Unheld:
             return note("told.value_unheld", term=self.term, value=self.missing, words=self.words)
         if self.kind == "column":
             return note("told.column_unread", term=self.term, column=self.missing)
+        if self.kind == "formula":
+            return note("told.column_unread", term=self.term, column=self.why)
         if self.kind == "part":
             return note("told.part_unheld", term=self.term, words=self.words, missing=self.missing)
         return note("told.declined", term=self.term, words=self.words, why=self.why)
@@ -139,6 +142,12 @@ class Unheld:
             )
         if self.kind == "column":
             return f"'{self.term}'의 정의가 가리키는 컬럼 {self.missing}"
+        if self.kind == "formula":
+            return (
+                f"질문이 말한 '{self.term}'은(는) 문서가 식으로 정의한 수치입니다: "
+                f"'{self.words}'. SQL은 그 식의 컬럼({self.why}) 대신 이름이 비슷한 컬럼 "
+                f"{self.missing}을(를) 읽었습니다. 정의대로 계산하세요"
+            )
         return f"'{self.term}'의 '{self.words}': 적용했다고 했지만 {self.missing}이(가) 없음"
 
 
@@ -250,6 +259,13 @@ def _read(sql: str) -> _Read:
         frozenset(outputs),
         frozenset(tables),
     )
+
+
+def column_names_read(sql: str) -> tuple[frozenset[str], frozenset[str]]:
+    """The columns `sql` reads (their names, a JSON field's too) and the tables it reads
+    (their names), casefolded: none of a SQL that does not parse."""
+    read = _read(sql)
+    return read.columns, read.tables
 
 
 def _named_numbers(snapshot: KnowledgeSnapshot | None, read: _Read) -> set[float]:
