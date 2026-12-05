@@ -1,12 +1,11 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 
-/** The most of a draft kept: a question, not a document. */
-export const DRAFT_LIMIT = 10_000;
-
 /**
  * What is being written, kept for this tab only (sessionStorage, never localStorage):
- * a sign-in that expired and was begun again, or a reload, gives it back. Text only,
- * at most DRAFT_LIMIT characters; an empty draft is removed.
+ * a sign-in that expired and was begun again, or a reload, gives it back. Text only, and
+ * whole: one past the question limit (lib/question-limit) comes back as written, to be
+ * shortened, never cut. Storage refusing it only leaves it unkept; an empty draft is
+ * removed.
  */
 export function useDraft(key: string): [string, Dispatch<SetStateAction<string>>] {
   const [text, setText] = useState(() => read(key));
@@ -18,7 +17,7 @@ export function useDraft(key: string): [string, Dispatch<SetStateAction<string>>
   }
   useEffect(() => {
     try {
-      if (text) sessionStorage.setItem(key, text.slice(0, DRAFT_LIMIT));
+      if (text) sessionStorage.setItem(key, text);
       else sessionStorage.removeItem(key);
     } catch {
       // Storage full or refused: the draft is only not kept.
@@ -29,7 +28,7 @@ export function useDraft(key: string): [string, Dispatch<SetStateAction<string>>
 
 function read(key: string): string {
   try {
-    return (sessionStorage.getItem(key) ?? '').slice(0, DRAFT_LIMIT);
+    return sessionStorage.getItem(key) ?? '';
   } catch {
     return '';
   }
