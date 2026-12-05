@@ -351,14 +351,19 @@ def _same_rows(a: list[list[Any]], b: list[list[Any]]) -> bool:
 
 def picked(found: list[World], patterns: str) -> list[tuple[World, Case]]:
     """The cases a --cases filter names (a comma list of patterns on a case's id, its
-    reading or its world), every case for none."""
+    reading, its world or the unit it waits for), every case for none."""
     wanted = [p for p in patterns.split(",") if p.strip()]
     return [
         (w, c)
         for w in found
         for c in w.cases
         if not wanted
-        or any(fnmatch.fnmatch(x, p.strip()) for p in wanted for x in (c.id, c.reading, w.name))
+        or any(
+            fnmatch.fnmatch(x, p.strip())
+            for p in wanted
+            for x in (c.id, c.reading, w.name, c.until)
+            if x
+        )
     ]
 
 
@@ -603,6 +608,7 @@ def run_case(
         "reading": case.reading,
         "twin": case.twin,
         "until": case.until,
+        "uses": case.uses,
         "language": language,
         "question": question,
         "told": case.told_in(language),
@@ -658,6 +664,13 @@ def run_case(
         out["stage"], out["code"] = stage_of(found, recording.written)
     if out["stage"] != "pass":
         out["spec_alone"] = spec_alone(world, case, language, found, recording.written)
+    first = recording.written[0].get("spec", {}) if recording.written else {}
+    if len(recording.written) > 1 and first.get("answerable"):
+        # Was the reading sent back already right (a form check's turn), or mended?
+        from core.query.spec import QuerySpec
+
+        alone = alone_rows(world, case, language, QuerySpec.model_validate(first))
+        out["first_spec"] = {k: v for k, v in alone.items() if k != "sql"}
     return out
 
 
@@ -812,7 +825,8 @@ def measure(
 
 def summary(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Per reading: passes of the runs asked (a case of a unit not on main apart, by that
-    unit); per stage: how many runs ended there."""
+    unit); per spec feature a right answer uses (a case's `uses`); per stage: how many
+    runs ended there."""
     asked = [r for r in records if r.get("stage") != "unasked"]
     by_reading: dict[str, Counter[str]] = defaultdict(Counter)
     by_until: dict[str, Counter[str]] = defaultdict(Counter)
@@ -820,6 +834,11 @@ def summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         into = by_until[r["until"]] if r.get("until") else by_reading[r["reading"]]
         into["total"] += 1
         into["pass"] += r["stage"] == "pass"
+    by_feature: dict[str, Counter[str]] = defaultdict(Counter)
+    for r in asked:
+        for feature in r.get("uses", []) if not r.get("until") else ():
+            by_feature[feature]["total"] += 1
+            by_feature[feature]["pass"] += r["stage"] == "pass"
     stages = Counter(r.get("stage", "other") for r in records)
     supported = [r for r in asked if not r.get("until")]
     # A case right in one run and wrong in another (--repeat).
@@ -833,11 +852,14 @@ def summary(records: list[dict[str, Any]]) -> dict[str, Any]:
         "supported": len(supported),
         "readings": {k: dict(v) for k, v in sorted(by_reading.items())},
         "until": {k: dict(v) for k, v in sorted(by_until.items())},
+        "features": {k: dict(v) for k, v in sorted(by_feature.items())},
         "stages": {s: stages[s] for s in STAGES if stages[s]},
         "codes": dict(Counter(f"{r['stage']} {r['code']}" for r in asked if r.get("code"))),
         "unstable": sorted(f"{c}/{lang}" for (c, lang), seen in outcomes.items() if len(seen) > 1),
         # Right on the spec first written, not after a reading sent back.
         "passed_first": sum(r["stage"] == "pass" and r.get("attempts", 1) == 1 for r in supported),
+        # A first spec whose rows were already right, sent back all the same.
+        "sent_back_right": sum(bool(r.get("first_spec", {}).get("matches")) for r in supported),
         "silent_wrong": sorted(
             f"{r['case']}/{r['language']}" for r in supported if r["stage"] == "wrong_rows"
         ),
@@ -863,7 +885,10 @@ def show(totals: dict[str, Any], spent: float | None, calls: int) -> None:
     print("by stage:")
     for stage, n in totals["stages"].items():
         print(f"  {stage:<16} {n}")
-    print(f"right on the first spec written: {totals['passed_first']}/{totals['supported']}")
+    print(
+        f"right on the first spec written: {totals['passed_first']}/{totals['supported']}"
+        f" ({totals['sent_back_right']} more whose first spec, sent back, was right)"
+    )
     if totals["silent_wrong"]:
         print("answered with other rows: " + ", ".join(totals["silent_wrong"]))
     if totals["until_wrong"]:

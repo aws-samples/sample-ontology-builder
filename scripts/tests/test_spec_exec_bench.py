@@ -189,7 +189,20 @@ def test_a_reading_sent_back_and_mended_is_recorded_with_why_it_was_sent_back():
     assert (found["stage"], found["attempts"]) == ("pass", 2)
     assert "sent_back" not in found["written"][0]
     assert "열" in found["written"][1]["sent_back"]
-    assert bench.summary([found | {"run": 0}])["passed_first"] == 0
+    # The first spec was mended, not right: it compiles to nothing.
+    assert "error" in found["first_spec"]
+    totals = bench.summary([found])
+    assert (totals["passed"], totals["passed_first"], totals["sent_back_right"]) == (1, 0, 0)
+
+
+def test_a_right_first_spec_a_form_check_sent_back_is_told_from_a_mended_one():
+    _, right = BY_ID["shop_amount_july_1_before_4"]
+    # Its period quoted from the other language's question: not the question's words.
+    unquoted = right.spec_in("en")
+    found = ask("shop_amount_july_1_before_4", engine=Mended(unquoted, right.spec_in("ko")))
+    assert (found["stage"], found["attempts"]) == ("pass", 2)
+    assert found["first_spec"]["matches"] is True
+    assert bench.summary([found])["sent_back_right"] == 1
 
 
 class Spent(bench.NoModel):
@@ -284,6 +297,7 @@ def record(case, stage, *, reading="r1", until="", language="ko", attempts=1):
         "stage": stage,
         "code": "",
         "attempts": attempts,
+        "uses": ["aggregation"] if reading == "r1" else ["case"],
     }
 
 
@@ -306,6 +320,8 @@ def test_the_summary_counts_each_reading_apart_from_the_units_not_on_main():
     assert totals["unstable"] == ["a/ko"]
     # A wrong answer of a unit not on main is said apart from the supported cases'.
     assert (totals["silent_wrong"], totals["until_wrong"]) == (["a/ko"], ["c/ko"])
+    # Per feature, over the supported cases only.
+    assert totals["features"] == {"aggregation": {"total": 4, "pass": 2}}
 
 
 def test_told_definitions_are_added_as_terms_and_sent_as_answered():
@@ -341,6 +357,10 @@ def test_the_filter_picks_cases_by_id_reading_or_world():
     }
     assert {c.reading for _, c in bench.picked(WORLDS, "over_vs_*")} == {"over_vs_at_least"}
     assert len(bench.picked(WORLDS, "")) == len(BY_ID)
+    assert {c.id for _, c in bench.picked(WORLDS, "measure-overall")} == {
+        "shop_customers_above_overall_average",
+        "shop_customers_above_average_of_customers",
+    }
     # A case with no question in a language is not asked in it.
     assert len(bench.jobs_of(bench.picked(WORLDS, "trades"), ["ko", "en"], 2)) == 8
 
