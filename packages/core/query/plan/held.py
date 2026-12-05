@@ -55,7 +55,6 @@ from core.query.spec import (
     PlanSpec,
     QuerySpec,
 )
-from core.query.told_parts import numbers
 
 type Node = Expression | ConditionTree | Condition
 # What a rewrite reads of each node it is given: its place, the node, and whether a
@@ -69,6 +68,11 @@ _TREE_FIELDS = frozenset(
     for cls in (QuerySpec, PlanSpec, Measure, InnerQuery, CaseBranch, LabelBranch, ConditionTree)
     for name, info in cls.model_fields.items()
     if "ConditionTree" in str(info.annotation)
+)
+# A number as a person writes it (told_parts' reading, but a letter of another script after
+# it ends it: Korean and Japanese write a particle or a counter right after a number).
+_WRITTEN = re.compile(
+    r"(?<![A-Za-z0-9_.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?![A-Za-z0-9_])"
 )
 # A number written as a percent: its n/100 is the person's too.
 _PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
@@ -432,9 +436,20 @@ def literals(x: Any) -> list[Decimal]:
     return found
 
 
+def written_numbers(words: str) -> set[Decimal]:
+    """The numbers words write: digits, a decimal part, thousands grouped by commas, never
+    part of a Latin name (t0, x2, q3_sales); a letter of another script after it is a word
+    beside it ("0.3을", "5点"), not of it."""
+    found = set()
+    for m in _WRITTEN.finditer(words):
+        whole, part = m.group(1).replace(",", ""), m.group(2)
+        found.add(exact(float(f"{whole}.{part}" if part else whole)))
+    return found
+
+
 def said_numbers(words: str) -> set[Decimal]:
     """The numbers a person's words write, and n/100 of each written "n%"."""
-    found = {exact(n) for n in numbers(words)}
+    found = written_numbers(words)
     for m in _PERCENT.finditer(words):
         share = Decimal(m.group(1)) / 100
         found.add(exact(float(share)))
@@ -475,7 +490,7 @@ def minted(
     )
     allowed = said_numbers(words)
     own = literals(structure)
-    term_numbers = {exact(n) for n in numbers(term)}
+    term_numbers = written_numbers(term)
     percents = _percent_of(words)
     used = set(own)
     whole = (
@@ -483,7 +498,7 @@ def minted(
         and all(n in allowed for n in own)
         and all(
             n in used or percents.get(n) in used
-            for n in {exact(x) for x in numbers(words)}
+            for n in written_numbers(words)
             if n not in term_numbers
         )
     )
@@ -699,7 +714,7 @@ def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: 
         return HandWritten(spec)
     figures = [h for h in shapes if h.d.kind == "figure"]
     conditions = [h for h in shapes if h.d.kind == "condition"]
-    asked = {exact(n) for n in numbers(question)}
+    asked = written_numbers(question)
     unequal: list[Unequal] = []
 
     def holds_equal(x: Any, among: list[_Held]) -> bool:
