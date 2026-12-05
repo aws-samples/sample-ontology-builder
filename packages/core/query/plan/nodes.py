@@ -16,6 +16,7 @@ Four invariants are types: a constructor refuses the plan that breaks them.
 the fields used by hand.
 """
 
+import re
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, fields
 from datetime import date
@@ -23,11 +24,17 @@ from typing import Any, Literal, NoReturn
 
 from core.knowledge.model import PartitionLag
 from core.query.plan.bound import (
+    BoundArithmetic,
+    BoundCase,
     BoundColumn,
+    BoundCompared,
+    BoundCondition,
+    BoundExpression,
     BoundGap,
     BoundHaving,
     BoundInside,
     BoundJoin,
+    BoundLabels,
     BoundLater,
     BoundMembership,
     BoundPeriod,
@@ -36,6 +43,7 @@ from core.query.plan.bound import (
     BoundSpan,
     BoundTable,
     BoundTopShare,
+    BoundTree,
     Grain,
     OwnRule,
     ParentRule,
@@ -140,7 +148,7 @@ class AnyFigure:
     each of conditions of its own, are those any of them counts (each figure's conditions,
     all of them)."""
 
-    figures: tuple[tuple[BoundPredicate, ...], ...]
+    figures: tuple[tuple[BoundCondition, ...], ...]
 
 
 @dataclass(frozen=True)
@@ -190,6 +198,8 @@ class PartitionWindow:
 
 _Predicates = (
     BoundPredicate
+    | BoundCompared
+    | BoundTree
     | InPeriod
     | AnyInPeriod
     | InRanges
@@ -566,6 +576,9 @@ class GrainKey(Part):
     presence: SemiJoin | None = None
     # A number's range among these edges (definition table dim.bins).
     bins: tuple[float, ...] = ()
+    # The label each row's conditions choose (definition table dim.labels): `column` is then
+    # the first column they read, never the key's value.
+    labels: BoundLabels | None = None
     # Definition table id.per_group: who the row is, shown as two keys, the identifier's value
     # (`who`: "value") and which identifier it is (`who`: "kind"); `unless`: the column
     # whose marker leaves this key (a name of that identifier's) empty on the other's rows.
@@ -602,7 +615,7 @@ class TimedAgg(Part):
     name: str
     measure: TimedMeasure
     time_dim: BoundColumn
-    own: tuple[BoundPredicate, ...] = ()
+    own: tuple[BoundCondition, ...] = ()
     # The period, read on the figure's own time when figures of one table differ in it.
     period: InPeriod | None = None
     pick: LastPer | None = None
@@ -637,7 +650,7 @@ def as_of_days(timed: Iterable[TimedAgg], predicate: object) -> bool:
 class TimelessAgg(Part):
     name: str
     measure: TimelessMeasure
-    own: tuple[BoundPredicate, ...] = ()
+    own: tuple[BoundCondition, ...] = ()
     empty: Empty = Empty()
     shown: bool = True
     presence: tuple[SemiJoin, ...] = ()
@@ -1143,6 +1156,45 @@ class Keep(Part):
         _answers_only(self.input, self)
 
 
+@dataclass(frozen=True)
+class FigureTree:
+    """Groups whose figures hold every one of its conditions (all_of), any (any_of) or none
+    (none_of): a branch of labels (definition table measure.labels)."""
+
+    kind: Literal["all_of", "any_of", "none_of"]
+    items: tuple[Compared | FigureTree, ...]
+
+
+FigureCondition = Compared | FigureTree
+
+
+@dataclass(frozen=True)
+class GroupLabels:
+    """The label of each group (an output, `name`): the first branch whose condition its
+    figures hold, none `otherwise` (None: no label); a figure of no value holds no
+    comparison of it."""
+
+    name: str
+    branches: tuple[tuple[FigureCondition, str], ...]
+    otherwise: str | None
+    source: SpecPath = ""  # the measure's (measures[i]): its branches read by their places
+
+    def __post_init__(self) -> None:
+        if not self.branches:
+            raise PlanBug("bug.node", node="GroupLabels", detail="labels hold a branch")
+
+
+@dataclass(frozen=True, kw_only=True)
+class Labelled(Part):
+    """The rows, each group labelled by its figures (definition table measure.labels)."""
+
+    input: Relation
+    labels: tuple[GroupLabels, ...]
+
+    def __post_init__(self) -> None:
+        _answers_only(self.input, self)
+
+
 @dataclass(frozen=True, kw_only=True)
 class FunnelRows(Part):
     """One table's rows a funnel's steps read (D7): its rules, the question's conditions
@@ -1200,6 +1252,7 @@ Relation = (
     | Beside
     | Rank
     | Keep
+    | Labelled
     | Funnel
     | MembershipTotals
 )
@@ -1214,6 +1267,7 @@ _RELATIONS = (
     Beside,
     Rank,
     Keep,
+    Labelled,
     Funnel,
     MembershipTotals,
 )
@@ -1238,6 +1292,7 @@ Plan = (
     | Beside
     | Rank
     | Keep
+    | Labelled
     | Funnel
     | MembershipRows
     | MembershipTotals
@@ -1299,14 +1354,117 @@ def own_time_key(rows: Part, axis: str) -> tuple[GrainKey, GrainKey] | None:
 
 
 def consumed(plan: Part) -> frozenset[SpecPath]:
-    return frozenset(path for part in walk(plan) for path in part.source)
+    """Each node's source, and the branches it reads of the trees, cases and labels it holds
+    (read_paths)."""
+    return frozenset(path for part in walk(plan) for path in (*part.source, *read_paths(part)))
+
+
+# The places a tree, a case or labels holds a branch at (definition table cond.tree,
+# expression.case, dim.labels, measure.labels): an alternative's or a complement's
+# condition, numbers compared, a group's figure compared, a case's branch (its condition,
+# its number) and its otherwise, a label's branch (its condition, its label) and its
+# otherwise. An all_of's conditions are each where the all_of is: at a list's top it is the
+# list written once more, each of its conditions a node's own (conditions.row_conditions).
+_BRANCH = re.compile(
+    r"\.(?:any_of|none_of)\[\d+\]"
+    r"|\.(?:compared|figure)(?=[.\[]|$)"
+    r"|\.case\.branches\[\d+\]\.(?:when|then)(?=[.\[]|$)"
+    r"|\.labels\.branches\[\d+\]\.(?:when|label)(?=[.\[]|$)"
+    r"|\.(?:case|labels)\.otherwise(?=[.\[]|$)"
+)
+
+
+def _branch_of(path: SpecPath) -> SpecPath:
+    """The innermost branch a field is of ("" for a field of none)."""
+    ends = [m.end() for m in _BRANCH.finditer(path)]
+    return path[: ends[-1]] if ends else ""
 
 
 def covers(consumed_paths: frozenset[SpecPath], path: SpecPath) -> bool:
-    """A field is consumed when it, or a field holding it, is some node's source."""
+    """A field is consumed when it, or a field holding it, is some node's source. A field
+    of a branch (an alternative's condition, a case's branch, a label's) only by its branch,
+    or a field inside it: never by the field holding the tree, which would count a branch
+    the plan dropped as read (I1 of a tree)."""
+    branch = _branch_of(path)
     return any(
-        path == s or path.startswith(f"{s}.") or path.startswith(f"{s}[") for s in consumed_paths
+        (path == s or path.startswith(f"{s}.") or path.startswith(f"{s}["))
+        and len(s) >= len(branch)
+        for s in consumed_paths
     )
+
+
+def condition_paths(c: BoundCondition, at: SpecPath) -> Iterator[SpecPath]:
+    """The branches a bound condition written at `at` reads, by their places in it."""
+    if isinstance(c, BoundTree):
+        for i, inner in enumerate(c.items):
+            yield from condition_paths(inner, f"{at}.{c.kind}[{i}]")
+    elif isinstance(c, BoundCompared):
+        yield f"{at}.compared"
+        yield from expression_paths(c.left, f"{at}.compared.expression")
+        yield from expression_paths(c.right, f"{at}.compared.other")
+    else:
+        yield at
+
+
+def expression_paths(e: BoundExpression, at: SpecPath) -> Iterator[SpecPath]:
+    """The branches of the cases a bound number of the row written at `at` reads."""
+    if isinstance(e, BoundCase):
+        for i, (when, then) in enumerate(e.branches):
+            branch = f"{at}.case.branches[{i}]"
+            yield from condition_paths(when, f"{branch}.when")
+            yield f"{branch}.then"
+            yield from expression_paths(then, f"{branch}.then")
+        if e.otherwise is not None:
+            yield f"{at}.case.otherwise"
+            yield from expression_paths(e.otherwise, f"{at}.case.otherwise")
+    elif isinstance(e, BoundArithmetic):
+        yield from expression_paths(e.left, f"{at}.left")
+        yield from expression_paths(e.right, f"{at}.right")
+
+
+def _figure_paths(c: FigureCondition, at: SpecPath) -> Iterator[SpecPath]:
+    if isinstance(c, FigureTree):
+        for i, inner in enumerate(c.items):
+            yield from _figure_paths(inner, f"{at}.{c.kind}[{i}]")
+    else:
+        yield f"{at}.figure"
+
+
+def _label_paths(
+    branches: Iterable[tuple[object, str]], otherwise: str | None, at: SpecPath
+) -> Iterator[SpecPath]:
+    for i, _ in enumerate(branches):
+        yield f"{at}.labels.branches[{i}].label"
+    if otherwise is not None:
+        yield f"{at}.labels.otherwise"
+
+
+def read_paths(node: Part) -> Iterator[SpecPath]:
+    """The branches a node reads of the trees, cases and labels it holds, each by its place
+    (a list's own condition by its own, `source`): what it holds, not what it was made of,
+    so that a branch left out of a node is a branch not read (I1)."""
+    roots: tuple[object, ...] = ()
+    if isinstance(node, Filter):
+        p = node.predicate
+        roots = tuple(c for r in p.figures for c in r) if isinstance(p, AnyFigure) else (p,)
+    elif isinstance(node, TimedAgg | TimelessAgg):
+        roots = node.own
+        if node.measure.expression is not None:
+            at = f"{node.measure.source}.expression"
+            yield from expression_paths(node.measure.expression, at)
+    elif isinstance(node, GrainKey) and node.labels is not None:
+        labels = node.labels
+        yield from _label_paths(labels.branches, labels.otherwise, labels.source)
+        for i, (when, _) in enumerate(labels.branches):
+            yield from condition_paths(when, f"{labels.source}.labels.branches[{i}].when")
+    elif isinstance(node, Labelled):
+        for g in node.labels:
+            yield from _label_paths(g.branches, g.otherwise, g.source)
+            for i, (figures, _) in enumerate(g.branches):
+                yield from _figure_paths(figures, f"{g.source}.labels.branches[{i}].when")
+    for c in roots:
+        if isinstance(c, BoundTree | BoundCompared) and c.source:
+            yield from condition_paths(c, c.source)
 
 
 def scans(plan: Part) -> list[Scan]:

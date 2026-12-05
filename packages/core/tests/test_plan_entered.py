@@ -10,7 +10,7 @@ from test_query_semantics import _plain, _ran, column, loaded, snapshot, table
 from core.knowledge.model import ValueDynamics
 from core.query.plan import compile_plan
 from core.query.plan.errors import ResolveError
-from core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
+from core.query.spec import Condition, ConditionTree, Dimension, Measure, Period, QuerySpec
 
 USERS = table(
     "dw.users",
@@ -107,6 +107,22 @@ def test_entries_over_a_period_are_each_day_s_and_the_period_s_first_day_reads_t
     )
     # Each day of the period is a row, a day no one entered it said as 0.
     assert {str(d)[:10]: n for d, n in daily} == {"2026-07-26": 1, "2026-07-27": 0, "2026-07-28": 2}
+
+
+def entries_beside(kind: str) -> ConditionTree:
+    """Entries in a tree beside another condition on whose the rows are (cond.tree)."""
+    other = Condition(table="dw.users", column="guid", op="=", value="g4")
+    return ConditionTree.model_validate({kind: [churned("entries"), other]})
+
+
+def test_entries_in_an_all_of_are_entries_and_in_an_alternative_are_refused():
+    # An all_of written at the top is its conditions, each its own: entries as alone.
+    rows, _ = planned(spec(entries_beside("all_of")))
+    assert rows == [(0,)]  # g4 held it the day before
+    for kind in ("any_of", "none_of"):
+        with pytest.raises(ResolveError) as refused:
+            planned(spec(entries_beside(kind)))
+        assert refused.value.code == "condition.entries_alternative"
 
 
 def test_the_day_before_is_read_on_its_own_partitions_never_every_one():

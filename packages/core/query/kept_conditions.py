@@ -15,6 +15,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import join_path
 from core.query.spec import Condition, Measure, QuerySpec
+from core.query.spec import required as required_of
 
 
 def measured_table(snapshot: KnowledgeSnapshot, measure: Measure) -> str | None:
@@ -35,7 +36,8 @@ def unkept(
     its own filters nor the spec's, or on a table its own table reaches by no join (the
     compiler could not hold its rows to it). A derived figure (no table of its own) holds
     the conditions the figures it derives from do."""
-    held = [*measure.filters, *spec.filters]
+    # Held by a condition every counted row holds: alone, or under an all_of (cond.tree).
+    held = required_of([*measure.filters, *spec.filters])
     start = measured_table(snapshot, measure)
     return [
         c
