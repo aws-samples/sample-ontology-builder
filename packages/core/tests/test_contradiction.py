@@ -42,6 +42,29 @@ def test_distinct_single_value_in_conditions_in_inner_query_are_refused():
     assert error.value.code == "spec.contradiction"
 
 
+def test_in_of_one_value_written_alone_is_that_value_beside_another():
+    # A figure's own conditions, `in` of one value not in a list and `=` of another (or two
+    # such): refused before SQL, never left to I17 to find in the plan's.
+    events = table(
+        "d.events",
+        [column("id", "string", "identifier"), column("kind", "string", "code", values=["a", "b"])],
+    )
+    known = snapshot([events])
+    for second in ("=", "in"):
+        own = [
+            Condition(table=events.id, column="kind", op="in", value="a"),
+            Condition(table=events.id, column="kind", op=second, value="b"),
+        ]
+        spec = QuerySpec(
+            answerable=True,
+            measures=[Measure(table=events.id, aggregation="count", label="n", filters=own)],
+        )
+        assert in_spec(known, spec) == "d.events.kind"
+        with pytest.raises(PlanRefusal) as error:
+            compile_plan(known, spec, today_is=date(2026, 9, 27))
+        assert error.value.code == "spec.contradiction"
+
+
 def test_repeating_the_same_inner_condition_is_not_a_contradiction():
     known, spec = inner_case("2026-07-01 00:00:00")
     assert in_spec(known, spec) is None

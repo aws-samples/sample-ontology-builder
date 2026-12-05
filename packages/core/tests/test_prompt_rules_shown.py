@@ -95,8 +95,12 @@ PLAIN = snapshot(
 # Repinned 2026-12-05 for intent: an inner query `over` is a question of its own (tables
 # met on the subject, a figure of two or a share, its own compare and top), and a figure
 # beside the same figure over every row of the question is a measure with `overall`.
+# Repinned 2026-12-05 for intent: conditions joined by or or not, and numbers computed on
+# each row compared, are a condition tree; a number chosen by conditions is a `case`; a
+# label of each row is a dimension's `labels`, of each group by its figures a measure's
+# (plan/conditions.py); a label or a line is the question's own.
 BEFORE = {
-    intent: "dd48b11d7f84bbbfc0dd12f8a487709c90465db3148604917a5148f54e52a82f",
+    intent: "3f10afc364a12b3df40e716b80ee8ff27459b9c7b8683e911a210c3db28798ae",
     sparql: "425133b2894c9dde9fa1cabe9e91131d5f0e50dd988c03c1fc46cc16d48fdc5f",
     direct: "093abbaec162e927e0b83e86316233d9b666deea6a32e8828511348d7ad0608f",
 }

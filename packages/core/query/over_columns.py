@@ -8,7 +8,7 @@ than guessing again."""
 import re
 
 from core.query.notes import Note, note
-from core.query.spec import InnerQuery, QuerySpec
+from core.query.spec import Condition, ConditionTree, InnerQuery, QuerySpec
 
 _OUTPUT = re.compile(r"^([dm])(\d+)$")
 # What an outer query names its inner result's columns by (d0, m0): the spec's words.
@@ -67,23 +67,27 @@ def misnamed_over_columns(spec: QuerySpec) -> list[Note]:
     over = spec.over
     if over is None or not over.measures:
         return []  # an inner query of no measures is refused as such (over.measures)
+    # A tree or labels is not planned on an over query (plan.unplanned): left as written,
+    # for the plan to refuse by that, never read here as a column misnamed.
     for d in spec.dimensions:
-        if not _named(over, d.column):
+        if d.labels is None and not _named(over, d.column):
             hint = _meant(over, d.table, d.column, d.label)
             raise OverColumnMisnamed(
                 "spec.over_dimension", d.label, "기준", d.table or "", d.column or "", hint
             )
     for m in spec.measures:
-        if m.derive is not None or m.metric is not None:
+        if m.derive is not None or m.metric is not None or m.labels is not None:
             continue
-        read = [x for x in (m.column, m.by) if x] + [c.column for c in m.filters]
+        read = [x for x in (m.column, m.by) if x]
+        read += [c.column for c in m.filters if isinstance(c, Condition)]
         for column in read:
             if not _named(over, column):
                 hint = _meant(over, m.table, column, "")
                 raise OverColumnMisnamed(
                     "spec.over_measure", m.label, "측정값", m.table or "", column, hint
                 )
-    for c in spec.filters:
+    conditions = [c for c in spec.filters if isinstance(c, Condition)]
+    for c in conditions:
         if not _named(over, c.column):
             what = f"조건 {c.column} {c.op}"
             hint = _meant(over, c.table, c.column, "")
@@ -92,8 +96,12 @@ def misnamed_over_columns(spec: QuerySpec) -> list[Note]:
             )
     stated = [
         *((d.label, d.table) for d in spec.dimensions),
-        *((m.label, m.table) for m in spec.measures if m.derive is None and m.metric is None),
-        *((f"조건 {c.column} {c.op}", c.table) for c in spec.filters),
+        *(
+            (m.label, m.table)
+            for m in spec.measures
+            if m.derive is None and m.metric is None and m.labels is None
+        ),
+        *((f"조건 {c.column} {c.op}", c.table) for c in conditions),
     ]
     return [
         note("over.table_ignored", what=what, table=table)
@@ -112,10 +120,13 @@ def as_inner_columns(spec: QuerySpec) -> QuerySpec:
         return spec
 
     def own(x):
-        return x.model_copy(update={"table": "over"}) if _named(over, x.column) else x
+        # A tree, or a dimension of labels (no column), as written: plan.unplanned.
+        if isinstance(x, ConditionTree) or not _named(over, x.column):
+            return x
+        return x.model_copy(update={"table": "over"})
 
     def counted(m):
-        if m.metric is not None or m.derive is not None:
+        if m.metric is not None or m.derive is not None or m.labels is not None:
             return m
         kept = m.model_copy(update={"table": "over"}) if m.column is None else own(m)
         return kept.model_copy(update={"filters": [own(c) for c in m.filters]})

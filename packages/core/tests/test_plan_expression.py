@@ -575,8 +575,13 @@ def test_a_computation_past_what_a_decimal_holds_is_refused():
     assert error.value.params == {"measure": "m", "scale": "39"}
 
 
+def _no_condition(c: object) -> exp.Expr:
+    raise AssertionError(f"a condition in an expression of none: {c}")
+
+
 def sql_of(e: dict, known=KNOWN) -> str:
-    return expression_sql(lambda c: exp.column(c.name), bound(e, known)).sql(dialect="trino")
+    written = expression_sql(lambda c: exp.column(c.name), bound(e, known), _no_condition)
+    return written.sql(dialect="trino")
 
 
 def test_each_part_is_written_as_trino_computes_it_exactly():

@@ -43,7 +43,7 @@ from core.query.plan.resolve_tables import (
 )
 from core.query.plan.resolve_tables import predicate as kept_category
 from core.query.plan.single import grain_keys, ordered, part, sql_type
-from core.query.spec import QuerySpec
+from core.query.spec import Condition, QuerySpec
 
 
 def present(spec: QuerySpec) -> bool:
@@ -220,8 +220,13 @@ def bind(
     assert member is not None
     if member.time_basis != "current":
         raise Unsupported("membership.time")
-    if dim.via or dim.rows_in or dim.bins is not None or dim.time_grain or dim.fill:
+    if dim.via or dim.rows_in or dim.bins is not None or dim.time_grain or dim.fill or dim.labels:
         _unsupported("dimension modifiers")
+    # Conditions on a column only (a tree is not planned beside membership yet).
+    filters = [c for c in spec.filters if isinstance(c, Condition)]
+    own = [c for c in spec.measures[0].filters if isinstance(c, Condition)]
+    if len(filters) != len(spec.filters) or len(own) != len(spec.measures[0].filters):
+        _unsupported("condition trees")
     measure = spec.measures[0]
     allowed = {"metric", "aggregation", "table", "column", "label", "filters"}
     if set(measure.model_dump(exclude_defaults=True)) - allowed:
@@ -231,11 +236,11 @@ def bind(
         _unsupported("only a distinct canonical fact count is supported")
     # A condition on the category's own columns keeps those categories (one a document
     # names: 주요 장르 = four genres); any other on the classification's tables is not read.
-    kept = [c for c in spec.filters if c.table == dim.table]
+    kept = [c for c in filters if c.table == dim.table]
     if any(c.via or c.code_set for c in kept):
         _unsupported("category conditions read through a join or a code set")
-    if any(c.table == member.bridge.table for c in (*spec.filters, *measure.filters)) or any(
-        c.table == dim.table for c in measure.filters
+    if any(c.table == member.bridge.table for c in (*filters, *own)) or any(
+        c.table == dim.table for c in own
     ):
         _unsupported("membership table conditions")
     base = resolve(
@@ -246,7 +251,7 @@ def bind(
                 "top": None,
                 "sort": None,
                 "offset": 0,
-                "filters": [c for c in spec.filters if c.table != dim.table],
+                "filters": [c for c in filters if c.table != dim.table],
             }
         ),
         today=today,
@@ -335,7 +340,7 @@ def bind(
         category_name=label,
         categories=tuple(
             (f"filters[{i}]", kept_category(bound_column(category, c.column), c.op, c.value))
-            for i, c in enumerate(spec.filters)
+            for i, c in enumerate(filters)
             if c.table == dim.table
         ),
     )
@@ -350,9 +355,8 @@ def bind(
         rules[table.id] = _rules_checked(snapshot, evidence, table, source)
     # Existing fact conditions can read forward parents. Their evidence and complete
     # rule dependencies must obey the same source/read boundary.
-    for _, condition in base.filters:
-        _check_predicate(evidence, condition, source)
-    for predicate in (*counted.metric_filters, *counted.filters):
+    for predicate in (*(p for _, p in base.filters), *counted.metric_filters, *counted.filters):
+        assert isinstance(predicate, BoundPredicate)  # no tree beside membership (above)
         _check_predicate(evidence, predicate, source)
     return replace(
         base,
