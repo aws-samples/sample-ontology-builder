@@ -253,6 +253,45 @@ export default {
     bannerBody:
       '{{elapsed}} · When it finishes, the table map switches to the new version. View progress',
   },
+  reimport: {
+    open: 'Re-import',
+    title: 'Re-import tables',
+    intro:
+      "Imports the tables again with today's type reading. Table and column names stay as they are, and so does the knowledge built on them. Uploaded files are kept for 7 days only: if it has been longer, upload the same files again.",
+    goesTo: 'Table',
+    tableOf: 'Table for {{file}}',
+    noTable: 'Not re-imported',
+    tableTaken: 'Another file already goes to {{table}}.',
+    noSuchTable: 'This source has no table {{table}}. Choose the table it is for.',
+    withoutFile:
+      'The {{count}} tables without a file ({{tables}}) are read from the files first uploaded. Past 7 days, those tables stay as they are.',
+    withoutFile_one:
+      'The table without a file ({{tables}}) is read from the file first uploaded. Past 7 days, it stays as it is.',
+    importingNow: 'This source is importing now. Re-import it once that finishes.',
+    start: 'Start re-import',
+    starting: 'Starting…',
+    status: {
+      importing: 'Re-importing. It goes on if you close this window.',
+      done: 'Re-import finished.',
+      failed: 'The re-import failed. The tables stay as they were.',
+      nothing: 'No table would change, so nothing was imported.',
+    },
+    knowledgeAligned: "The knowledge's column types now match the data (version {{version}}).",
+    outcomes: 'Outcome by table',
+    changedCount: '{{count}} columns change type',
+    changedCount_one: '{{count}} column changes type',
+    changedColumns: 'Columns whose type changes',
+    table: {
+      importing: 'Re-importing',
+      ready: 'Re-imported',
+      failed: 'Failed',
+    },
+    outcome: {
+      unchanged: 'No change',
+      refused: 'Kept as it was',
+    },
+    close: 'Close',
+  },
   dataDocuments: {
     loading: 'Finding the documents about this…',
     failed: 'Could not load the documents.',
