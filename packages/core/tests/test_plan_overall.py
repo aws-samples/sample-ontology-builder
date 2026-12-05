@@ -6,6 +6,7 @@ keys (a group of no value meets the figures of no value), and compared or made i
 figure with the group's own. Compiled and run on DuckDB as Trino runs it. Synthetic data."""
 
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -13,7 +14,8 @@ import pytest
 
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.plan.check import check_beside
-from core.query.plan.errors import PlanBug
+from core.query.plan.errors import PlanBug, Unsupported
+from core.query.plan.lower import lower
 from core.query.plan.nodes import Aggregate, Beside, Filter, walk
 from core.query.plan.resolve import resolve
 from core.query.spec import QuerySpec
@@ -111,7 +113,10 @@ def test_within_a_dimension_each_group_beside_its_own_group_s_rows_null_alike():
         ],
         key=repr,
     )
-    assert "IS NOT DISTINCT FROM" in planned.sql
+    # Every group kept, its site's figure set beside it by name (a group of no site's too).
+    assert 'q0."m0", o0."m1" AS "m1" FROM' in planned.sql
+    assert ") AS q0 LEFT JOIN (SELECT" in planned.sql
+    assert ') AS o0 ON q0."d0" IS NOT DISTINCT FROM o0."d0"' in planned.sql
     said = next(n for n in planned.notes if n.code == "measure.overall_within")
     assert said.params["within"] == "site"
 
@@ -233,7 +238,7 @@ def test_i3_prime_the_figures_beside_are_of_the_groups_rows_by_fewer_of_their_ke
     )
     with pytest.raises(PlanBug) as error:
         check_beside(narrower, bound)
-    assert error.value.params["detail"] == "rows"
+    assert (error.value.code, error.value.params["detail"]) == ("bug.beside", "rows")
     # Every key the groups have: the same figure again, not one over more rows.
     main = next(n for n in walk(beside.input) if isinstance(n, Aggregate))
     whole = beside.other.__class__(
@@ -250,11 +255,65 @@ def test_i3_prime_the_figures_beside_are_of_the_groups_rows_by_fewer_of_their_ke
             ),
             bound,
         )
-    assert error.value.params["detail"] == "grain"
+    assert (error.value.code, error.value.params["detail"]) == ("bug.beside", "grain")
     # A figure over every row the plan dropped: not beside.
     with pytest.raises(PlanBug) as error:
         check_beside(beside.input, bound)
-    assert error.value.params["detail"] == "figures"
+    assert (error.value.code, error.value.params["detail"]) == ("bug.beside", "figures")
+    # Figures beside that are not a figure over every row: the groups' own again.
+    own = beside.other.__class__(
+        input=grouped.__class__(
+            input=rows,
+            grain=grouped.grain,
+            measures=tuple(
+                replace(m, measure=replace(m.measure, overall=None)) for m in grouped.measures
+            ),
+        ),
+        outputs=beside.other.outputs,
+    )
+    with pytest.raises(PlanBug) as error:
+        check_beside(replace(beside, other=own), bound)
+    assert (error.value.code, error.value.params["detail"]) == ("bug.beside", "figures")
+    # Beside rows that are no group's: nothing to set the figures beside.
+    with pytest.raises(PlanBug) as error:
+        check_beside(replace(beside, input=rows), bound)
+    assert (error.value.code, error.value.params["detail"]) == ("bug.beside", "groups")
+
+
+def test_a_group_s_conditioned_figure_beside_every_row_of_the_question_and_of_its_site():
+    planned, got = answered(
+        spec(
+            mean("air mean", filters=[_air()]),
+            mean("site mean", overall={"within": [0]}),
+            mean("overall mean", overall={}),
+            dimensions=[SITE, KIND],
+            period=JULY,
+            filters=[{"table": "lab.readings", "column": "level", "op": "<", "value": "80"}],
+        )
+    )
+    # The question's rows: July's, level under 80 (r1, r2, r4, r5), each group's figure of
+    # its air rows only; each site's rows and every row are the question's, not only the air
+    # rows: north 10, 20; south 40; no site 30; every row 25. Two figures beside, each by
+    # its own keys.
+    assert got == sorted(
+        [
+            ("north", "air", 15.0, 15.0, 25.0),
+            ("south", "air", 40.0, 40.0, 25.0),
+            (None, "soil", None, 30.0, 25.0),
+        ],
+        key=repr,
+    )
+    assert sum(isinstance(n, Beside) for n in walk(planned.plan)) == 2
+
+
+def test_a_plan_of_no_shown_rows_is_not_lowered():
+    planned = compile_plan(
+        KNOWN, spec(mean(), mean("o", overall={}), dimensions=[SITE]), today_is=T
+    )
+    beside = next(n for n in walk(planned.plan) if isinstance(n, Beside))
+    with pytest.raises(Unsupported) as refused:
+        lower(beside)
+    assert (refused.value.code, refused.value.params) == ("plan.unplanned", {"field": "Beside"})
 
 
 def _key_outputs(beside: Beside, main: Aggregate):

@@ -164,10 +164,6 @@ def check_beside(plan: Part, spec: BoundSpec) -> None:
         raise PlanBug("bug.beside", detail="figures")
 
 
-def _aggregate(plan: Part) -> Aggregate | None:
-    return next((n for n in walk(plan) if isinstance(n, Aggregate)), None)
-
-
 def _aggregates(plan: Part) -> list[Aggregate]:
     return [n for n in walk(plan) if isinstance(n, Aggregate)]
 
@@ -1015,10 +1011,6 @@ def check_i14(shown: Project, lowered: Lowered) -> None:
 
 def project_of(plan: Part) -> Project:
     return next(n for n in walk(plan) if isinstance(n, Project))
-
-
-def scan_of(plan: Part) -> Scan:
-    return scans(plan)[0]
 
 
 def check_i17(sql: str) -> None:
