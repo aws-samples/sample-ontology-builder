@@ -295,6 +295,29 @@ def test_scope_reply_schema_is_shared_with_intake_and_not_offered_to_the_first_p
     assert "explicit choice" in reply.description
 
 
+def test_ask_and_reply_take_the_question_limit_whole_and_refuse_past_it_before_any_request():
+    """One limit (core/query/question_limit), as the API and the screen take it: a question
+    or own words at it are sent whole, never cut; one past it is no request at all."""
+    from core.query.question_limit import QUESTION_CHARACTERS
+
+    server, seen = serve([{"id": "q1", "status": "answered", "answer": {"rows": []}}] * 2)
+    tools = {tool.name: tool for tool in anyio.run(server.list_tools)}
+    question = tools["ask"].input_schema["properties"]["question"]
+    text = tools["reply"].input_schema["properties"]["text"]
+    assert question["maxLength"] == QUESTION_CHARACTERS
+    assert [t["maxLength"] for t in text["anyOf"] if "maxLength" in t] == [QUESTION_CHARACTERS]
+    for tool, field in (("ask", "question"), ("reply", "text")):
+        ids = {"question_id": "q1"} if tool == "reply" else {}
+        with pytest.raises(ToolError):
+            call(server, tool, project_id="p1", **ids, **{field: "가" * (QUESTION_CHARACTERS + 1)})
+        assert seen == []
+    whole = "가" * QUESTION_CHARACTERS
+    call(server, "ask", project_id="p1", question=whole)
+    call(server, "reply", project_id="p1", question_id="q1", text=whole)
+    posted = [json.loads(body) for method, _, body in seen if method == "POST"]
+    assert [p.get("question") or p.get("text") for p in posted] == [whole, whole]
+
+
 def test_related_knowledge_of_a_well_connected_document_is_shortened_never_refused():
     """Was refused past the tool's budget (a glossary sharing many terms: each reason two
     texts and their forms), an error the reader could not shorten: the tool takes no

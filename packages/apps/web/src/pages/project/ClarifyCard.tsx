@@ -3,6 +3,8 @@ import { useRef, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import type { ClarifyReply, Question } from '../../lib/questions';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
+import { withinQuestionLimit } from '../../lib/question-limit';
+import { TextLimit } from '../../components/TextLimit';
 import { RevealWords } from './RevealWords';
 import { readScopeSelection, ScopeSelectionCard } from './ScopeSelectionCard';
 import { useChoiceSubmission } from './useChoiceSubmission';
@@ -70,12 +72,16 @@ function SingleClarifyCard({
   if (!clarification) return null;
   // A value the question left open is this question's; only an unknown word is kept.
   const relationship = clarification.options.some((option) => option.join_path);
-  const keepable = !relationship && clarification.kind !== 'choice';
+  // A number for each value Knoria proposed is this conversation's assumption, never kept.
+  const proposal = clarification.kind !== 'choice' && clarification.reads_as === 'mapping';
+  const keepable = !relationship && !proposal && clarification.kind !== 'choice';
   const answered = question.status === 'clarified' || sent;
   const readonly = !canReply || answered;
   type Choice = number | 'text';
   const choices: Choice[] = [...clarification.options.map((_, index) => index), 'text' as const];
-  const readyWith = (c: Choice | null) => (c === 'text' ? text.trim().length > 0 : c !== null);
+  // Own words past the limit are kept as written and wait to be shortened.
+  const readyWith = (c: Choice | null) =>
+    c === 'text' ? text.trim().length > 0 && withinQuestionLimit(text) : c !== null;
   const retain = (nextChoice: Choice | null, nextText: string, nextRemember: boolean) => {
     if (offer)
       retained.write(offer, {
@@ -250,21 +256,24 @@ function SingleClarifyCard({
         </button>
       </div>
       {choice === 'text' && !answered && (
-        <textarea
-          className="clarify-text"
-          rows={2}
-          autoFocus={write}
-          aria-label={t('clarify.meaningOf', { term: clarification.term })}
-          value={text}
-          disabled={readonly}
-          onChange={(event) => updateText(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              send();
-            }
-          }}
-        />
+        <>
+          <textarea
+            className="clarify-text"
+            rows={2}
+            autoFocus={write}
+            aria-label={t('clarify.meaningOf', { term: clarification.term })}
+            value={text}
+            disabled={readonly}
+            onChange={(event) => updateText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                send();
+              }
+            }}
+          />
+          <TextLimit text={text} />
+        </>
       )}
       {answered ? (
         <p className="clarify-done">
@@ -291,7 +300,7 @@ function SingleClarifyCard({
               </span>
             </label>
           ) : (
-            <span>{t('clarify.forThisQuestion')}</span>
+            <span>{t(proposal ? 'clarify.assumptionHint' : 'clarify.forThisQuestion')}</span>
           )}
           <button
             type="button"

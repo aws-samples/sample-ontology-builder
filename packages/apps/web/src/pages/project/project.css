@@ -1495,6 +1495,39 @@
   margin: 0;
 }
 
+.answer-assumption {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid rgb(var(--teal-rgb) / 18%);
+  border-radius: 10px;
+  background: rgb(var(--teal-rgb) / 6%);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.answer-assumption > svg {
+  flex: none;
+  margin-top: 4px;
+  color: var(--brand);
+}
+
+.answer-assumption p {
+  margin: 0;
+}
+
+.answer-assumption.answer-left-out {
+  border-color: color-mix(in srgb, var(--warning-ink) 28%, transparent);
+  background: color-mix(in srgb, var(--warning-soft) 60%, transparent);
+}
+
+.answer-assumption.answer-left-out > svg {
+  color: var(--warning-ink);
+}
+
 .answer-waiting {
   display: flex;
   align-items: center;

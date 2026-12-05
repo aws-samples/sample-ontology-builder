@@ -3,6 +3,8 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Question, QuestionModel } from '../../lib/questions';
 import { jobError } from '../../lib/jobs';
+import { withinQuestionLimit } from '../../lib/question-limit';
+import { TextLimit } from '../../components/TextLimit';
 import { ModelPicker } from './ModelPicker';
 
 /**
@@ -54,6 +56,8 @@ export function QuestionComposer({
   onStop: (id: string) => void;
 }) {
   const { t } = useTranslation('project');
+  // Past the limit what is written stays as it is, and waits to be shortened.
+  const fits = withinQuestionLimit(text);
   // The box grows with what is written, up to a few lines, then scrolls.
   const grow = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -68,7 +72,7 @@ export function QuestionComposer({
       className="question-composer"
       onSubmit={(event) => {
         event.preventDefault();
-        onSend(text);
+        if (fits) onSend(text);
       }}
     >
       {status}
@@ -87,7 +91,7 @@ export function QuestionComposer({
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              onSend(text);
+              if (fits) onSend(text);
             }
           }}
           placeholder={
@@ -101,6 +105,7 @@ export function QuestionComposer({
           }
         />
       </div>
+      <TextLimit text={text} className="composer-limit" />
       {busyNotice && (
         <p className="composer-notice" role="status">
           {busyNotice}
@@ -133,7 +138,7 @@ export function QuestionComposer({
               className="send-button"
               aria-label={t('page.send')}
               data-busy={answering || undefined}
-              disabled={!ready || !text.trim() || answering}
+              disabled={!ready || !text.trim() || !fits || answering}
             >
               {answering ? (
                 <span className="send-spinner" aria-hidden="true" />
