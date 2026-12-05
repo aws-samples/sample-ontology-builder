@@ -15,18 +15,30 @@ from pydantic import ValidationError
 from core.query.condition_coverage import dropped
 from core.query.contradiction import contradiction
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
-from core.query.plan.bound import BoundCase, BoundTree
+from core.query.plan.bound import (
+    BoundCase,
+    BoundCompare,
+    BoundFigureTree,
+    BoundGroupLabel,
+    BoundTree,
+)
 from core.query.plan.check import check_i1
 from core.query.plan.derived import made_after, plan_derived
 from core.query.plan.errors import PlanBug
 from core.query.plan.nodes import (
+    Beside,
+    Compared,
     FigureTree,
     Filter,
     GrainKey,
+    GroupLabels,
     Labelled,
     Part,
     TimedAgg,
     TimelessAgg,
+    Trim,
+    read_paths,
+    walk,
 )
 from core.query.plan.resolve import resolve
 from core.query.plan.single import plan_single
@@ -818,3 +830,456 @@ def test_a_plan_that_leaves_out_a_branch_has_not_read_it(asked, cut, lost):
         check_i1(_rebuilt(plan, cut), bound)
     assert found.value.code == "bug.unconsumed"
     assert all(path.startswith(lost) for path in found.value.params["fields"].split(", "))
+
+
+# ======================================================================================
+# What each refusal of a tree or of labels names, and the labels of each group by
+# alternatives and complements of its figures.
+# ======================================================================================
+
+
+def refusal(s: QuerySpec, known=KNOWN) -> tuple[str, dict]:
+    with pytest.raises(PlanRefusal) as found:
+        compile_plan(known, s, today_is=T)
+    return found.value.code, found.value.params
+
+
+HOURS = {"table": "lab.samples", "aggregation": "sum", "column": "hours", "label": "h"}
+
+
+def test_each_group_labelled_by_alternatives_and_complements_of_its_figures():
+    # By site: s1 2 samples 42 hours, s2 2 and 45, s3 1 and 20.
+    status = {
+        "label": "status",
+        "labels": {
+            "branches": [
+                # One figure alone, then an alternative, then a complement: in order.
+                {"when": above(1, 44), "label": "long"},
+                {"when": {"any_of": [above(0, 2), above(1, 41)]}, "label": "busy"},
+                {"when": {"none_of": [above(0, 1), above(1, 30)]}, "label": "quiet"},
+            ],
+            "otherwise": "other",
+        },
+    }
+    s = spec(measures=[count(), HOURS, status], dimensions=BY_SITE)
+    _, rows = answered(s)
+    assert rows == [("s1", 2, 42, "busy"), ("s2", 2, 45, "long"), ("s3", 1, 20, "quiet")]
+    bound = resolve(KNOWN, s, today=T)
+    at = "measures[2].labels"
+    assert bound.labels == (
+        BoundGroupLabel(
+            index=2,
+            label="status",
+            branches=(
+                (BoundCompare(1, ">", None, 44.0, at), "long"),
+                (
+                    BoundFigureTree(
+                        "any_of",
+                        (BoundCompare(0, ">", None, 2.0, at), BoundCompare(1, ">", None, 41.0, at)),
+                    ),
+                    "busy",
+                ),
+                (
+                    BoundFigureTree(
+                        "none_of",
+                        (BoundCompare(0, ">", None, 1.0, at), BoundCompare(1, ">", None, 30.0, at)),
+                    ),
+                    "quiet",
+                ),
+            ),
+            otherwise="other",
+            source="measures[2]",
+        ),
+    )
+
+
+def test_a_label_of_groups_by_a_row_s_condition_names_its_measure_however_deep():
+    alone = spec(measures=[count(), labels_of(cond("kind", "=", "A"))], dimensions=BY_SITE)
+    assert refusal(alone) == ("labels.row_on_group", {"measure": "s"})
+    inside = spec(
+        measures=[count(), labels_of({"any_of": [above(0), cond("kind", "=", "A")]})],
+        dimensions=BY_SITE,
+    )
+    assert refusal(inside) == ("labels.row_on_group", {"measure": "s"})
+    compared = {"compared": {"expression": col("hours"), "op": ">", "value": 1}}
+    inside = spec(
+        measures=[count(), labels_of({"none_of": [above(0), compared]})], dimensions=BY_SITE
+    )
+    assert refusal(inside) == ("labels.row_on_group", {"measure": "s"})
+
+
+def test_a_label_of_rows_by_a_group_s_figure_names_its_breakdown():
+    band = {"table": "lab.samples", **labels_of(above(0)), "label": "band"}
+    assert refusal(spec(measures=[count()], dimensions=[band])) == (
+        "labels.figure_on_row",
+        {"dimension": "band"},
+    )
+
+
+def _figures_nested(depth: int) -> dict:
+    tree: dict = above(0)
+    for i in range(depth):
+        tree = {("any_of" if i % 2 else "all_of"): [tree, above(0, i)]}
+    return tree
+
+
+def test_a_label_s_tree_of_figures_is_held_to_the_depth_and_the_nodes_of_any_tree():
+    def labelled(when: dict) -> QuerySpec:
+        return spec(measures=[count(), labels_of(when)], dimensions=BY_SITE)
+
+    field = "measures.1.labels.0.when"
+    assert compile_plan(KNOWN, labelled(_figures_nested(CONDITION_DEPTH)), today_is=T)
+    assert refusal(labelled(_figures_nested(CONDITION_DEPTH + 1))) == (
+        "condition.too_deep",
+        {"field": field, "depth": CONDITION_DEPTH},
+    )
+    fewest = {"any_of": [above(0, i) for i in range(CONDITION_NODES - 1)]}
+    assert tree_shape(ConditionTree.model_validate(fewest))[0] == CONDITION_NODES
+    assert compile_plan(KNOWN, labelled(fewest), today_is=T)
+    many = {"any_of": [above(0, i) for i in range(CONDITION_NODES)]}
+    assert refusal(labelled(many)) == (
+        "condition.too_many",
+        {"field": field, "nodes": CONDITION_NODES},
+    )
+
+
+def test_a_tree_of_a_breakdown_s_labels_or_a_figure_s_own_names_where_it_is():
+    deep = {"table": "lab.samples", **labels_of(_nested(CONDITION_DEPTH)), "label": "band"}
+    assert refusal(spec(measures=[count()], dimensions=[deep])) == (
+        "condition.too_deep",
+        {"field": "dimensions.0.labels.0.when", "depth": CONDITION_DEPTH},
+    )
+    # A number of a column that holds words: named by the figure or the breakdown reading it.
+    words = {"compared": {"expression": col("kind"), "op": ">", "value": 1}}
+    own = spec(measures=[count("own", filters=[{"any_of": [words, cond("hours", ">", "1")]}])])
+    code, params = refusal(own)
+    assert (code, params["measure"], params["column"]) == ("expression.not_number", "own", "kind")
+    band = {"table": "lab.samples", **labels_of(words), "label": "band"}
+    code, params = refusal(spec(measures=[count()], dimensions=[band]))
+    assert (code, params["measure"], params["column"]) == ("expression.not_number", "band", "kind")
+
+
+def test_what_labels_hold_besides_their_branches_is_named_field_by_field():
+    group = labels_of(above(0), aggregation="count", table="lab.samples")
+    assert refusal(spec(measures=[count(), group], dimensions=BY_SITE)) == (
+        "labels.fields",
+        {"label": "s", "fields": "aggregation, table"},
+    )
+    row = {
+        "table": "lab.samples",
+        "column": "kind",
+        "time_grain": "day",
+        **labels_of(cond("kind", "=", "A")),
+        "label": "band",
+    }
+    assert refusal(spec(measures=[count()], dimensions=[row])) == (
+        "labels.fields",
+        {"label": "band", "fields": "column, time_grain"},
+    )
+
+
+LABELLED_AS_FIGURE = [
+    dict(sort={"measure": 1}),
+    dict(top_per_group={"dimension": 0, "n": 1, "measure": 1}),
+    dict(compare=[{"measure": 0, "op": ">", "other": 1}]),
+    dict(compare=[{"measure": 1, "op": ">", "value": 1}]),
+    dict(extra=[{"label": "d", "derive": {"op": "difference", "of": 0, "other": 1}}]),
+    dict(extra=[{"label": "d", "derive": {"op": "difference", "of": 1, "other": 0}}]),
+    dict(extra=[labels_of({"figure": {"measure": 0, "op": ">", "other": 1}})]),
+    dict(extra=[labels_of({"figure": {"measure": 1, "op": ">", "value": 1}})]),
+]
+
+
+@pytest.mark.parametrize("used", LABELLED_AS_FIGURE)
+def test_a_label_of_groups_is_never_sorted_ranked_compared_derived_or_labelled_by(used):
+    used = dict(used)
+    extra = used.pop("extra", [])
+    labelled = {**labels_of(above(0)), "label": "status"}
+    s = spec(measures=[count(), labelled, *extra], dimensions=BY_SITE, **used)
+    assert refusal(s) == ("labels.as_figure", {"measure": "status"})
+
+
+def test_a_label_s_figure_compared_names_the_measure_it_is_and_the_kind_it_is_not():
+    first = {"table": "lab.samples", "aggregation": "max", "column": "kind", "label": "first"}
+
+    def labelled(figure: dict) -> QuerySpec:
+        return spec(measures=[count(), first, labels_of({"figure": figure})], dimensions=BY_SITE)
+
+    code, params = refusal(labelled({"measure": 0, "op": ">", "other": 1}))
+    assert (code, params["measure"], params["other"]) == ("compare.unlike", "n", "first")
+    code, params = refusal(labelled({"measure": 1, "op": ">", "value": 2}))
+    assert (code, params["measure"], params["other"]) == ("compare.unlike", "first", "2")
+    # Past the last measure: none of them.
+    assert refusal(labelled({"measure": 3, "op": ">", "value": 2})) == (
+        "compare.index",
+        {"measure": 3},
+    )
+
+
+def test_a_label_s_figure_compared_with_a_derived_figure_is_a_number_beside_a_number():
+    difference = {"label": "d", "derive": {"op": "difference", "of": 1, "other": 0}}
+    status = labels_of({"figure": {"measure": 0, "op": "<", "other": 2}})
+    s = spec(measures=[count(), HOURS, difference, status], dimensions=BY_SITE)
+    # n < h - n: s1 2 < 40, s2 2 < 43, s3 1 < 19: every group.
+    assert sorted(answered(s)[1]) == [
+        ("s1", 2, 42, 40, "x"),
+        ("s2", 2, 45, 43, "x"),
+        ("s3", 1, 20, 19, "x"),
+    ]
+
+
+def test_entries_in_an_alternative_name_their_column():
+    from test_plan_entered import churned, entries_beside, planned
+    from test_plan_entered import spec as sticky_spec
+
+    with pytest.raises(PlanRefusal) as found:
+        planned(sticky_spec(entries_beside("any_of")))
+    assert found.value.code == "condition.entries_alternative"
+    assert found.value.params == {"column": churned("entries").column}
+
+
+def test_a_tree_is_not_planned_yet_where_a_shape_reads_a_column_s_conditions_only():
+    from test_plan_resolve import SHOP
+
+    from core.query.spec import Funnel, Step
+
+    either = {
+        "any_of": [
+            cond("amt", ">", "10", "dw.orders"),
+            cond("user_id", "=", "u1", "dw.orders"),
+        ]
+    }
+    funnel = spec(
+        funnel=Funnel(
+            table="dw.orders",
+            subject="user_id",
+            time="ordered_on",
+            steps=[Step(label="a"), Step(label="b")],
+        ).model_dump(),
+        filters=[either],
+    )
+    # Refused for the whole spec where it is written, before the funnel is bound.
+    assert refusal(funnel, SHOP) == ("plan.unplanned", {"field": "filters[0]"})
+
+
+def test_a_shape_reading_a_column_s_conditions_only_takes_no_tree():
+    # The guards of the shapes that read conditions on a column only (a funnel's steps, an
+    # inner query's rows, a share's ranks): a tree among them is named by the field.
+    from core.query.plan.conditions import columns_written, on_columns
+
+    written = spec(
+        filters=[
+            cond("kind", "=", "A"),
+            {"any_of": [cond("kind", "=", "B"), cond("hours", ">", "1")]},
+        ]
+    ).filters
+    assert [c.column for c in columns_written(written[:1], "filters")] == ["kind"]
+    with pytest.raises(PlanRefusal) as found:
+        columns_written(written, "during")
+    assert (found.value.code, found.value.params) == ("plan.unplanned", {"field": "during"})
+    bound = resolve(KNOWN, spec(measures=[count()], filters=written), today=T)
+    conditions = [c for _, c in bound.filters]
+    assert len(on_columns(conditions[:1], "funnel")) == 1
+    with pytest.raises(PlanRefusal) as found:
+        on_columns(conditions, "top_share")
+    assert (found.value.code, found.value.params) == ("plan.unplanned", {"field": "top_share"})
+
+
+def test_a_top_share_s_figure_of_a_tree_is_refused_where_it_is_written():
+    from test_plan_top_share import KNOWN as MEMBERS_KNOWN
+    from test_plan_top_share import TOP_BY_DAY
+
+    either = ConditionTree.model_validate(
+        {
+            "any_of": [
+                {"table": "over", "column": "d2", "op": "=", "value": "GET"},
+                {"table": "over", "column": "d2", "op": "=", "value": "USE"},
+            ]
+        }
+    )
+    first = TOP_BY_DAY.measures[0].model_copy(update={"filters": [either]})
+    s = TOP_BY_DAY.model_copy(update={"measures": [first, *TOP_BY_DAY.measures[1:]]})
+    with pytest.raises(PlanRefusal) as found:
+        compile_plan(MEMBERS_KNOWN, s, today_is=date(2026, 9, 27))
+    assert (found.value.code, found.value.params) == (
+        "plan.unplanned",
+        {"field": "measures[0].filters"},
+    )
+
+
+def test_a_figure_s_partition_condition_only_in_an_alternative_reads_every_partition():
+    # Each figure's own condition on a partition key is its period (§2.3 rule 1's
+    # exception) only where every row it counts holds it: in an alternative it does not.
+    from test_query_semantics import FEB_TO_APR, MONTHLY, PAY, PAY_BY_PLATFORM, PAY_METRICS
+
+    from core.query.plan.nodes import InRanges, walk
+
+    partitioned = PAY.model_copy(
+        update={
+            "temporal_partition_keys": ["paid_on"],
+            "latest_partition": {"paid_on": "2026-04-30"},
+        }
+    )
+    knowing = snapshot([partitioned], metrics=PAY_METRICS)
+
+    def on(day: str) -> dict:
+        return cond("paid_on", "=", day, "dw.pay")
+
+    s = spec(
+        measures=[
+            {"metric": "dw.pay.revenue", "label": "a", "filters": [on("2026-04-10")]},
+            {
+                "metric": "dw.pay.revenue",
+                "label": "b",
+                "filters": [{"any_of": [on("2026-02-10"), cond("platform", "=", "ios", "dw.pay")]}],
+            },
+        ],
+        dimensions=[PAY_BY_PLATFORM.model_dump()],
+        period=FEB_TO_APR.model_dump(),
+    )
+    planned = compile_plan(knowing, s, today_is=date(2026, 9, 27))
+    kept = [n for n in walk(planned.plan) if isinstance(n, Filter)]
+    assert not [n for n in kept if isinstance(n.predicate, InRanges)]
+    got = sorted(tuple(r) for r in _ran(loaded(knowing, MONTHLY), planned.sql))
+    # ios's 30 on 4/11 is b's by its platform, on a day of neither figure's partition.
+    assert got == [("aos", 300.0, 100.0), ("ios", 0.0, 30.0)]
+
+
+# ======================================================================================
+# The nodes that hold trees, cases and labels: what each refuses being made, and the
+# branches each reads by their places (I1).
+# ======================================================================================
+
+
+def _node_refused(make: Callable[[], object]) -> dict:
+    with pytest.raises(PlanBug) as found:
+        make()
+    assert found.value.code == "bug.node"
+    return found.value.params
+
+
+def test_labels_of_each_group_hold_a_branch():
+    assert _node_refused(lambda: GroupLabels(name="m2", branches=(), otherwise="x")) == {
+        "node": "GroupLabels",
+        "detail": "labels hold a branch",
+    }
+    one = ((Compared(measure="m0", op=">", other=None, value=1.0), "x"),)
+    assert GroupLabels(name="m2", branches=one, otherwise=None).branches == one
+
+
+def test_labels_and_figures_beside_read_the_question_s_buckets_only_once_trimmed():
+    from test_plan_nodes import _back, _shown
+
+    shown = _shown()
+    back = _back(shown)
+    one = ((Compared(measure="m0", op=">", other=None, value=1.0), "x"),)
+    labels = (GroupLabels(name="m1", branches=one, otherwise=None),)
+    detail = "the answer's figures read the question's buckets only (Trim first)"
+    assert _node_refused(lambda: Labelled(input=back, labels=labels)) == {
+        "node": "Labelled",
+        "detail": detail,
+    }
+    assert _node_refused(lambda: Beside(input=back, other=shown, on=(), figures=())) == {
+        "node": "Beside",
+        "detail": detail,
+    }
+    trimmed = Trim(input=back, start=date(2026, 7, 1))
+    assert Labelled(input=trimmed, labels=labels).input is trimmed
+
+
+def test_a_row_is_near_another_within_a_distance_under_a_metre():
+    from test_plan_near import counted, degrees_north, homes, near, stores
+
+    rows = {
+        "re.homes": homes(("h1", 37.5, 127.0), ("h2", 10.0, 10.0)),
+        "re.stores": stores(("s1", "E", 37.5 + degrees_north(0.3), 127.0)),
+    }
+    assert counted(rows, near(within_m=0.5)) == [(1,)]
+
+
+def _paths(plan: Part) -> set[str]:
+    return {p for node in walk(plan) for p in read_paths(node)}
+
+
+def test_the_branches_of_cases_in_numbers_compared_are_read_by_their_places():
+    def case(then: dict, otherwise: dict | None = None) -> dict:
+        return {
+            "case": {
+                "branches": [{"when": cond("kind", "=", "A"), "then": then}],
+                "otherwise": otherwise,
+            }
+        }
+
+    # The row's number: a case whose number is a case, its otherwise a case; compared with
+    # a sum of a case and a number.
+    left = case(case(num(2), num(3)), case(num(4)))
+    right = op("+", num(1), case(col("hours")))
+    s = spec(
+        measures=[count()],
+        filters=[{"compared": {"expression": left, "op": ">", "other": right}}],
+    )
+    # x1 (A) 2 > 1 + 30 no; x2 (B) 4 > 1 + no number: none; … no row is A beside a bigger
+    # left, so every row's comparison is false or none.
+    assert answered(s)[1] == [(0,)]
+    _, plan = _plan(s)
+    at = "filters[0].compared"
+    e = f"{at}.expression.case"
+    inner = f"{e}.branches[0].then.case"
+    late = f"{e}.otherwise.case"
+    other = f"{at}.other.right.case"
+    assert _paths(plan) == {
+        at,
+        f"{e}.branches[0].when",
+        f"{e}.branches[0].then",
+        f"{inner}.branches[0].when",
+        f"{inner}.branches[0].then",
+        f"{inner}.otherwise",
+        f"{e}.otherwise",
+        f"{late}.branches[0].when",
+        f"{late}.branches[0].then",
+        f"{other}.branches[0].when",
+        f"{other}.branches[0].then",
+    }
+    flipped = spec(
+        measures=[count()],
+        filters=[
+            {"compared": {"expression": op("-", case(num(9)), num(1)), "op": ">", "value": 1}}
+        ],
+    )
+    assert answered(flipped)[1] == [(2,)]  # x1, x5 (A): 9 - 1 > 1
+    _, plan = _plan(flipped)
+    left_case = "filters[0].compared.expression.left.case"
+    assert _paths(plan) == {
+        "filters[0].compared",
+        f"{left_case}.branches[0].when",
+        f"{left_case}.branches[0].then",
+    }
+
+
+def test_the_figures_of_a_label_s_nested_tree_are_read_by_their_places():
+    status = labels_of({"all_of": [{"any_of": [above(0, 1), above(1, 44)]}, above(1, 30)]})
+    s = spec(measures=[count(), HOURS, status], dimensions=BY_SITE)
+    # s1 (2, 42) and s2 (2, 45) hold both; s3 (1, 20) neither.
+    assert sorted(answered(s)[1]) == [("s1", 2, 42, "x"), ("s2", 2, 45, "x"), ("s3", 1, 20, None)]
+    _, plan = _plan(s)
+    when = "measures[2].labels.branches[0].when"
+    assert _paths(plan) == {
+        "measures[2].labels.branches[0].label",
+        f"{when}.all_of[0].any_of[0].figure",
+        f"{when}.all_of[0].any_of[1].figure",
+        f"{when}.all_of[1].figure",
+    }
+
+
+def test_the_rows_any_figure_counts_are_read_by_each_figure_s_tree():
+    # A Filter of the rows any of several figures counts (over.inner) reads the branches of
+    # each figure's conditions, as one of a figure alone does.
+    from core.query.plan.nodes import AnyFigure
+
+    either = {"any_of": [cond("kind", "=", "B"), cond("hours", "<", "10")]}
+    _, plan = _plan(spec(measures=[count()], filters=[either]))
+    [kept] = [n for n in walk(plan) if isinstance(n, Filter) and isinstance(n.predicate, BoundTree)]
+    tree = kept.predicate
+    assert set(read_paths(kept)) == {"filters[0].any_of[0]", "filters[0].any_of[1]"}
+    anyone = replace(kept, predicate=AnyFigure(((tree,), ())))
+    assert set(read_paths(anyone)) == {"filters[0].any_of[0]", "filters[0].any_of[1]"}
