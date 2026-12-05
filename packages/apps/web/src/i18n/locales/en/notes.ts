@@ -284,7 +284,17 @@ export default {
     previous: 'The period before is {{start}}–{{end}}.',
     year_ago: 'A year before is {{start}}–{{end}}.',
   },
-  top: { per_group: 'Kept the top {{n}} by {{measure}} within each {{dimension}}.' },
+  top: {
+    per_group: 'Kept the top {{n}} by {{measure}} within each {{dimension}}.',
+    ties_key:
+      'Each row of {{table}} was picked on its own; rows tied on {{measure}} are taken by {{key}}, highest first.',
+    ties_key_low:
+      'Each row of {{table}} was picked on its own; rows tied on {{measure}} are taken by {{key}}, lowest first.',
+    ties_columns:
+      '{{table}} has no key telling its rows apart: rows alike in {{columns}} were read as one, and rows tied on {{measure}} are taken by {{columns}}, highest first.',
+    ties_columns_low:
+      '{{table}} has no key telling its rows apart: rows alike in {{columns}} were read as one, and rows tied on {{measure}} are taken by {{columns}}, lowest first.',
+  },
   compare: {
     kept: 'Kept only the groups where {{measure}} {{op}} {{other}}.',
     unknown: '{{n}} groups have no value of {{measures}} and were not compared.',

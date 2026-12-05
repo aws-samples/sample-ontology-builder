@@ -537,6 +537,20 @@ class BoundSort:
 
 
 @dataclass(frozen=True)
+class BoundRows:
+    """Definition table top.rows (D41): the groups a top or an offset cuts are the counted
+    table's rows, `table`. `keys`: the dimensions (by index) making each group one row, its
+    key's columns (`keyed`), else every column of it the answer reads; ties on the ranked
+    figure are broken by them, in the ranking's direction. `added`: those added to the
+    breakdown for it (top.rows), shown after the asked ones."""
+
+    table: BoundTable
+    keys: tuple[int, ...]
+    keyed: bool
+    added: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
 class BoundShareRank:
     """Definition table over.top_share: the inner rows outer measures (`measures`, of one ranking)
     count, those in the top share by the inner figure `by`, ranked among the rows their own
@@ -751,6 +765,9 @@ class BoundSpec:
     membership: BoundMembership | None = None
     # Labels of each group chosen by its figures (definition table measure.labels).
     labels: tuple[BoundGroupLabel, ...] = ()
+    # The groups a top or an offset cuts are rows of the counted table (definition table
+    # top.rows): their ties broken by what makes each one row.
+    rows: BoundRows | None = None
 
     def output_of(self, m: BoundMeasure) -> str:
         return m.name or f"m{m.index}"

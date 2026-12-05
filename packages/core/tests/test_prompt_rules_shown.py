@@ -103,8 +103,10 @@ PLAIN = snapshot(
 # value of a column as is never assumed (query/semantics/mappings.md): asked with
 # concrete proposals, an agreed one this analysis's assumption, one taken none of left
 # out and named with what it needs (query/value_mappings.py, query/proposals.py).
+# Repinned 2026-12-06 for intent: the n a top picks that are the counted table's rows are
+# `top.rows`, each row on its own, ties broken by the table's key (plan/row_pick.py).
 BEFORE = {
-    intent: "5c72425a99d82979252f602328c681d41ec09c7159ee77eb1132ea77a7b0feb7",
+    intent: "be317e9b145d4182690732ddba68413a465f6be245e83a7a3e42bdf0c585c89e",
     sparql: "f60f3245219efb0389a4ce9a3b59eabcf07782078846b50145fe95ad2c8cdd16",
     direct: "d8ee879a7cccf3099f8bac5c7eed480681bdbd5bc5bf67a52c16decc5668d241",
 }
