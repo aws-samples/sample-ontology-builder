@@ -73,6 +73,7 @@ def write(table: str, artifacts: Any, at: datetime) -> dict[str, Any]:
             source_version=1,
             source_digest="source",
             title="Independent definition",
+            requester_relative=False,
             changes=[
                 TermAdd(
                     term=TermKnowledge(
