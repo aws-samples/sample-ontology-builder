@@ -24367,6 +24367,80 @@
     ],
     "title": "Feedback"
    },
+   "FieldProfile": {
+    "properties": {
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "type": {
+      "type": "string",
+      "title": "Type"
+     },
+     "non_null": {
+      "type": "integer",
+      "title": "Non Null"
+     },
+     "distinct": {
+      "type": "integer",
+      "title": "Distinct"
+     },
+     "values_complete": {
+      "type": "boolean",
+      "title": "Values Complete"
+     },
+     "values": {
+      "items": {
+       "$ref": "#/components/schemas/ValueCount"
+      },
+      "type": "array",
+      "title": "Values"
+     },
+     "frequent": {
+      "items": {
+       "$ref": "#/components/schemas/ValueCount"
+      },
+      "type": "array",
+      "title": "Frequent",
+      "default": []
+     },
+     "rare": {
+      "items": {
+       "$ref": "#/components/schemas/ValueCount"
+      },
+      "type": "array",
+      "title": "Rare",
+      "default": []
+     },
+     "json_fields": {
+      "items": {
+       "$ref": "#/components/schemas/JsonField"
+      },
+      "type": "array",
+      "title": "Json Fields",
+      "default": []
+     },
+     "path": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Path"
+     }
+    },
+    "type": "object",
+    "required": [
+     "name",
+     "type",
+     "non_null",
+     "distinct",
+     "values_complete",
+     "values",
+     "path"
+    ],
+    "title": "FieldProfile",
+    "description": "A field of the JSON objects a text column holds (`name`), its values profiled as a\ncolumn's are: over the table's sample (reads_profile_sql of json_values.field_reads),\nand over the pinned partition when it holds few (rare). `type` is the text the field\nis read as (json_extract_scalar's); `json_fields` is never one's."
+   },
    "Figure": {
     "properties": {
      "kind": {
@@ -26908,6 +26982,22 @@
       "type": "array",
       "title": "Values",
       "default": []
+     },
+     "values_complete": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Values Complete"
+     },
+     "numeric_text": {
+      "type": "boolean",
+      "title": "Numeric Text",
+      "default": false
      }
     },
     "type": "object",
@@ -38346,6 +38436,14 @@
       },
       "type": "array",
       "title": "Columns",
+      "default": []
+     },
+     "json_field_profiles": {
+      "items": {
+       "$ref": "#/components/schemas/FieldProfile"
+      },
+      "type": "array",
+      "title": "Json Field Profiles",
       "default": []
      },
      "unreadable_columns": {
