@@ -3394,7 +3394,7 @@ def _tuples(data: Data) -> dict[str, list[tuple]]:
 
 
 def _refuse_overall(spec: QuerySpec) -> None:
-    """D34 (definition table measure.overall): a figure over every row of the question, or
+    """D35 (definition table measure.overall): a figure over every row of the question, or
     over each group of the dimensions it keeps, is an aggregate's or a metric's of the
     question's own period, over fewer groups than the answer's; never what the rows are
     ranked by, and of it only a figure of two is made (a share of it, or it read along

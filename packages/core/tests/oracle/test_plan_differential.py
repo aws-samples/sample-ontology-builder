@@ -467,7 +467,7 @@ def test_an_inner_query_of_its_own_answers_as_the_interpreter_counts(kind):
 
 @pytest.mark.parametrize("kind", OVERALL_KINDS)
 def test_a_figure_over_every_row_beside_each_group_answers_as_the_interpreter_counts(kind):
-    """Definition table measure.overall (D34): counted afresh over the question's rows, or each
+    """Definition table measure.overall (D35): counted afresh over the question's rows, or each
     group's of the dimensions kept (NULL alike), its own conditions within them; compared,
     made a figure of two; its refusals refused by both."""
     kinds: Counter = Counter()

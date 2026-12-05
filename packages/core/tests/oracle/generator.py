@@ -3549,7 +3549,7 @@ def inner_example(c: Chooser, kind: str | None = None) -> Example:
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
-# Definition table measure.overall (D34): a figure beside the same figure over every row of
+# Definition table measure.overall (D35): a figure beside the same figure over every row of
 # the question, or over each group of some of its dimensions; compared, made a figure of two
 # with the group's own, of conditions of its own; and its refusals, by both.
 OVERALL_KINDS = ("all", "within", "compare", "derive", "own", "bucket", "refused")
