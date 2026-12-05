@@ -163,7 +163,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # (query/asked_outputs.py), one no field shows recorded and passed on.
         # Repinned 2026-12-05: the first or last of an order asked with no n, none given
         # earlier, is asked back (how many), never shown whole.
-        == "74521f9699f37cc80b94cdaa9c42194aa42585e5c76ba9031cc0afa3d1d8b92b"
+        # Repinned 2026-12-05: a number computed on each row from a given formula is a
+        # measure's `expression`, written whole (plan/expression.py).
+        == "48750470178891608f40b3fff438fab414b79e4adbc522d626b880a619e5bd9a"
     )
 
 
