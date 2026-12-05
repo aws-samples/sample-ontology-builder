@@ -1,5 +1,5 @@
 """A figure beside the same figure over every row of the question, or over each group of
-some of its dimensions (definition table measure.overall, D34): counted afresh over the
+some of its dimensions (definition table measure.overall, D35): counted afresh over the
 question's rows (never from the groups' figures, which an average or a distinct count does
 not add up from), each figure's own conditions within them, set beside each group by its
 keys (a group of no value meets the figures of no value), and compared or made into a
