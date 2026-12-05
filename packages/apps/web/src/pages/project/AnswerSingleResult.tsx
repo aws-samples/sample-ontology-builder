@@ -9,6 +9,7 @@ import type { MapSelection } from './AnswerMap';
 import { CalculationAvailability, recountNote } from './CalculationAvailability';
 import { AnswerMeasureCalculation } from './AnswerMeasureCalculation';
 import './answer-single-result.css';
+import { AnswerAssumptions } from './AnswerAssumptions';
 
 /** A single result needs its actual scope, not an empty comparison board. */
 export function AnswerSingleResult({
@@ -168,6 +169,7 @@ export function AnswerSingleResult({
           <CalculationAvailability answer={answer} />
         </details>
       )}
+      <AnswerAssumptions answer={answer} />
       {answer.read && !answer.read.joins_complete && (
         <p className="answer-map-note">{t('basis.joinsIncomplete')}</p>
       )}

@@ -1,7 +1,8 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test } from 'vitest';
-import { DRAFT_LIMIT, useDraft } from './draft';
+import { useDraft } from './draft';
+import { QUESTION_CHARACTERS } from './question-limit';
 
 afterEach(() => sessionStorage.clear());
 
@@ -37,11 +38,11 @@ test('each conversation has its own draft, and sending clears it', async () => {
   expect(sessionStorage.getItem('draft:p1:c1')).toBeNull();
 });
 
-test('a draft is kept to its limit, and storage refusing it costs nothing else', () => {
-  sessionStorage.setItem('draft:p1:new', 'x'.repeat(DRAFT_LIMIT + 50));
+test('a draft past the question limit comes back whole, and storage refusing it costs nothing else', () => {
+  sessionStorage.setItem('draft:p1:new', 'x'.repeat(QUESTION_CHARACTERS + 50));
   render(<Box at="draft:p1:new" />);
   expect((screen.getByLabelText('question') as HTMLTextAreaElement).value).toHaveLength(
-    DRAFT_LIMIT,
+    QUESTION_CHARACTERS + 50,
   );
   const setItem = Storage.prototype.setItem;
   Storage.prototype.setItem = () => {

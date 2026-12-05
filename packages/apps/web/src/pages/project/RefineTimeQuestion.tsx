@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { TextLimit } from '../../components/TextLimit';
+import { withinQuestionLimit } from '../../lib/question-limit';
 
 /** The person edits the requested meaning; a refused time expression never changes itself. */
 export function RefineTimeQuestion({
@@ -12,12 +14,15 @@ export function RefineTimeQuestion({
   const { t } = useTranslation('project');
   const [text, setText] = useState(question);
   const [sent, setSent] = useState(false);
+  // Asked as a question: within its limit, never cut; past it, it waits to be shortened.
+  const unsendable =
+    sent || !text.trim() || text.trim() === question.trim() || !withinQuestionLimit(text);
   return (
     <form
       className="answer-refine-time"
       onSubmit={(event) => {
         event.preventDefault();
-        if (sent || !text.trim() || text.trim() === question.trim()) return;
+        if (unsendable) return;
         setSent(true);
         onAsk(text.trim());
       }}
@@ -28,16 +33,12 @@ export function RefineTimeQuestion({
           value={text}
           disabled={sent}
           rows={3}
-          maxLength={4000}
           onChange={(event) => setText(event.target.value)}
         />
       </label>
+      <TextLimit text={text} />
       <p className="field-hint">{t('answer.refineTimeHint')}</p>
-      <button
-        type="submit"
-        className="draft-button"
-        disabled={sent || !text.trim() || text.trim() === question.trim()}
-      >
+      <button type="submit" className="draft-button" disabled={unsendable}>
         {t(sent ? 'answer.refineTimeSent' : 'answer.refineTimeSend')}
       </button>
     </form>

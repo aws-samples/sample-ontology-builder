@@ -280,14 +280,20 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # average of a decimal result averages its values as doubles. Refused beside a metric, a
 # column, a gap, a between, a by, a denominator, and with any other aggregation.
 # D34 (definition table json.field) A field of a JSON column's text (its json_fields, a list
-# none) is a column of its table named `<column>.<path joined by dots>`, after its own (a
-# name it holds already is not one): each row's value the text parsed as JSON, read key by
-# key from the root. None where the text is no JSON, a key is missing, the value is JSON
-# null, an object or a list, or a step meets no object. A boolean is the text 'true' or
-# 'false', a number its JSON text, a text itself. A number or a number written as text
+# none) is a column of its table, after its own, named by its column and its path: the
+# column's name, then each step, a key `.key` (no dot before a key opening the name or
+# following `->`), or `["key"]` as JSON quotes it when the key is empty or holds `.`, `[`,
+# `]`, `"` or `->`; a position `[n]`; a text read as JSON `->`. A name the table holds
+# already, or two fields share, is none of theirs. Each row's value: the text parsed as
+# JSON, read step by step from the root, a key of an object only, a position (from 0) of
+# a list only, a text read as JSON only of a text that parses. None where the text is no
+# JSON, a key is missing, a position is past the list's end, a step meets what it does not
+# read (a key of a list, a position of an object, a text of anything else, a text that is
+# no JSON), or the value is JSON null, an object or a list. A boolean is the text 'true'
+# or 'false', a number its JSON text, a text itself. A number or a number written as text
 # (kind number, or text marked numeric_text) is that text read as a number: digits with an
-# optional sign,
-# fraction and exponent, spaces around it allowed; None where it is none (n/a, '', 1,000).
+# optional sign, fraction and exponent, spaces around it allowed; None where it is none
+# (n/a, '', 1,000).
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -392,7 +398,27 @@ def _stored_float(column: ColumnKnowledge, value: Any) -> Any:
 _FIELD_NUMBER = re.compile(r"\s*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\s*")
 
 
-def _field_value(text: Any, path: list[str], number: bool) -> Any:
+_D34_SYNTAX = (".", "[", "]", '"', "->")
+
+
+def _field_name(column: str, path: list[Any]) -> str:
+    """D34: a field's name, its column's then its steps'."""
+    written, parsed = column, False
+    for step in path:
+        if isinstance(step, str):
+            if step == "" or any(mark in step for mark in _D34_SYNTAX):
+                written += "[" + json.dumps(step, ensure_ascii=False) + "]"
+            else:
+                written += ("" if parsed else ".") + step
+        elif isinstance(step, int):
+            written += f"[{step}]"
+        else:
+            written += "->"
+        parsed = not isinstance(step, str | int)
+    return written
+
+
+def _field_value(text: Any, path: list[Any], number: bool) -> Any:
     """D34: a row's value of a JSON field."""
     if not isinstance(text, str):
         return None
@@ -400,10 +426,22 @@ def _field_value(text: Any, path: list[str], number: bool) -> Any:
         node = json.loads(text)
     except ValueError:
         return None
-    for key in path:
-        if not isinstance(node, dict) or key not in node:
-            return None
-        node = node[key]
+    for step in path:
+        if isinstance(step, str):
+            if not isinstance(node, dict) or step not in node:
+                return None
+            node = node[step]
+        elif isinstance(step, int):
+            if not isinstance(node, list) or step >= len(node):
+                return None
+            node = node[step]
+        else:  # a text read as the JSON it holds
+            if not isinstance(node, str):
+                return None
+            try:
+                node = json.loads(node)
+            except ValueError:
+                return None
     if node is None or isinstance(node, dict | list):
         return None
     if isinstance(node, bool):
@@ -424,13 +462,17 @@ def _with_json_fields(
     tables, read = [], dict(rows)
     for t in snapshot.tables:
         names = {c.name for c in t.columns}
-        fields = [
-            (i, f"{c.name}.{'.'.join(f.path)}", f)
+        every = [
+            (i, _field_name(c.name, list(f.path)), f)
             for i, c in enumerate(t.columns)
             for f in c.json_fields
-            if f.kind != "array"
         ]
-        fields = [(i, n, f) for i, n, f in fields if n not in names]
+        shared = Counter(n for _, n, _ in every)
+        fields = [
+            (i, n, f)
+            for i, n, f in every
+            if f.kind != "array" and n not in names and shared[n] == 1
+        ]
         if not fields:
             tables.append(t)
             continue

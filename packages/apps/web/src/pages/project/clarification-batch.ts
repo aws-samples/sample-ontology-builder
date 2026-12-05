@@ -1,4 +1,5 @@
 import type { ClarificationBatchItem, ClarifyReply, Question } from '../../lib/questions';
+import { withinQuestionLimit } from '../../lib/question-limit';
 import { readScopeSelection } from './ScopeSelectionCard';
 
 export type ClarificationOffer = {
@@ -73,7 +74,10 @@ export function clarificationReply(
   const remember =
     !relationship && offer.snapshot.clarification?.kind !== 'choice' && draft.remember;
   if (draft.choice === 'text') {
-    return draft.text.trim() ? { text: draft.text.trim(), remember } : undefined;
+    // Own words past the limit are no reply yet: kept as written, waiting to be shortened.
+    return draft.text.trim() && withinQuestionLimit(draft.text)
+      ? { text: draft.text.trim(), remember }
+      : undefined;
   }
   return draft.choice !== null && offer.snapshot.clarification?.options[draft.choice]
     ? { option: draft.choice, remember }

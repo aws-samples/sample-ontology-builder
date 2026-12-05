@@ -58,6 +58,8 @@ export type ClarifyOption = {
  */
 export type Clarification = {
   kind?: 'term' | 'choice';
+  /** mapping: a number for each value, asked with concrete proposals (used for this conversation only). */
+  reads_as?: 'stored' | 'computed' | 'condition' | 'mapping';
   term: string;
   question: string;
   options: ClarifyOption[];
@@ -231,7 +233,12 @@ export type Question = {
     selected_parts?: number[];
   } | null;
   /** The answer to a clarification this question was answered with, kept nowhere else. */
-  applied_answer?: { term: string; meaning: string } | null;
+  /** `assumption`: a proposal agreed to, this conversation's assumption, never kept in the knowledge. */
+  applied_answer?: {
+    term: string;
+    meaning: string;
+    assumption?: { offered?: string[]; agreed: string } | null;
+  } | null;
   /**
    * A word the question taught. `change_id`: it waits for review as a pending change;
    * `version`: taught before words waited, the version it went into.

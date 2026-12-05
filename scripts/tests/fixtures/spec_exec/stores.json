@@ -1,0 +1,93 @@
+{
+ "about": "Five stores' sales in July 2026: S1 100, S2 90, S3 80, S4 70, S5 60 (East S1, S3, S5 = 240; West S2, S4 = 160; all 400). The second-highest store is in the West, so ranking first and filtering after differs from filtering first; each store's share of all and of its region differ.",
+ "tables": [
+  {
+   "id": "retail.sales",
+   "role": "event",
+   "label": "매장 판매",
+   "description": "매장의 판매 한 건마다 한 행",
+   "grain": "판매 한 건",
+   "columns": [
+    {"name": "sale_id", "type": "string", "role": "identifier", "label": "판매 번호"},
+    {"name": "store_id", "type": "string", "role": "identifier", "label": "매장 ID"},
+    {"name": "region", "type": "string", "role": "code", "label": "매장 지역", "values": ["East", "West"]},
+    {"name": "sold_on", "type": "date", "role": "time", "label": "판매일"},
+    {"name": "amount", "type": "double", "role": "measure", "label": "판매 금액", "unit": "원"}
+   ]
+  }
+ ],
+ "rows": {
+  "retail.sales": [
+   ["s1", "S1", "East", "2026-07-01", 60.0],
+   ["s2", "S1", "East", "2026-07-02", 40.0],
+   ["s3", "S2", "West", "2026-07-01", 90.0],
+   ["s4", "S3", "East", "2026-07-03", 50.0],
+   ["s5", "S3", "East", "2026-07-04", 30.0],
+   ["s6", "S4", "West", "2026-07-02", 70.0],
+   ["s7", "S5", "East", "2026-07-05", 60.0]
+  ]
+ },
+ "cases": [
+  {
+   "id": "stores_share_of_all",
+   "reading": "share_of_all_vs_within_group",
+   "twin": "stores_share_within_region",
+   "question": {
+    "ko": "매장별 판매 금액이 전체 판매 금액에서 차지하는 비중을 보여 주세요.",
+    "en": "Show each store's share of the total sales amount."
+   },
+   "expected": {
+    "rows": [["S1", 0.25], ["S2", 0.225], ["S3", 0.2], ["S4", 0.175], ["S5", 0.15]]
+   },
+   "derivation": "store totals 100, 90, 80, 70, 60 over all 400",
+   "uses": ["derive:share"],
+   "spec": {"answerable": true, "measures": [{"table": "retail.sales", "aggregation": "sum", "label": "판매 금액", "column": "amount"}, {"label": "비중", "derive": {"op": "share", "of": 0}}], "dimensions": [{"table": "retail.sales", "column": "store_id", "label": "매장"}]}
+  },
+  {
+   "id": "stores_share_within_region",
+   "reading": "share_of_all_vs_within_group",
+   "twin": "stores_share_of_all",
+   "question": {
+    "ko": "매장별 판매 금액이 그 매장이 속한 지역의 판매 금액에서 차지하는 비중을 보여 주세요.",
+    "en": "Show each store's share of the sales amount of its own region."
+   },
+   "expected": {
+    "rows": [["S1", 0.416667], ["S3", 0.333333], ["S5", 0.25], ["S2", 0.5625], ["S4", 0.4375]]
+   },
+   "derivation": "East 240: S1 100/240, S3 80/240, S5 60/240; West 160: S2 90/160, S4 70/160",
+   "uses": ["derive:share_within"],
+   "spec": {"answerable": true, "measures": [{"table": "retail.sales", "aggregation": "sum", "label": "판매 금액", "column": "amount"}, {"label": "지역 내 비중", "derive": {"op": "share", "of": 0, "within": 0}}], "dimensions": [{"table": "retail.sales", "column": "region", "label": "지역"}, {"table": "retail.sales", "column": "store_id", "label": "매장"}]}
+  },
+  {
+   "id": "stores_top_2_of_east",
+   "reading": "filter_then_rank_vs_rank_then_filter",
+   "twin": "stores_east_among_top_2",
+   "question": {
+    "ko": "East 지역 매장 중 판매 금액 상위 2개 매장과 판매 금액을 보여 주세요.",
+    "en": "Show the top 2 stores by sales amount among the stores in the East region, with their sales."
+   },
+   "expected": {
+    "rows": [["S1", 100], ["S3", 80]],
+    "ordered": true
+   },
+   "derivation": "East stores S1 100, S3 80, S5 60: the first two, highest first",
+   "uses": ["top", "filter"],
+   "spec": {"answerable": true, "measures": [{"table": "retail.sales", "aggregation": "sum", "label": "판매 금액", "column": "amount"}], "dimensions": [{"table": "retail.sales", "column": "store_id", "label": "매장"}], "filters": [{"table": "retail.sales", "column": "region", "op": "=", "value": "East"}], "top": {"n": 2}}
+  },
+  {
+   "id": "stores_east_among_top_2",
+   "reading": "filter_then_rank_vs_rank_then_filter",
+   "twin": "stores_top_2_of_east",
+   "question": {
+    "ko": "전체 매장 중 판매 금액 상위 2개 매장을 고른 뒤, 그 가운데 East 지역 매장과 판매 금액을 보여 주세요.",
+    "en": "Of the top 2 stores by sales amount across all stores, show the ones in the East region, with their sales."
+   },
+   "expected": {
+    "rows": [["S1", 100]]
+   },
+   "derivation": "top 2 of all: S1 100, S2 90 (West); of those in the East: S1 alone",
+   "uses": ["top", "filter after top"],
+   "until": "rank-then-filter"
+  }
+ ]
+}
