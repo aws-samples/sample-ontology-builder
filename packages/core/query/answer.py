@@ -32,7 +32,8 @@ from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
 from core.query.asked_words import asked as asked_sentence
-from core.query.catalog_lacks import lacks_all
+from core.query.catalog_lacks import Found, lacks_all
+from core.query.catalog_lacks import found as found_held
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
 from core.query.code_set_choice import code_set_choice
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema, unknown_schema
@@ -1092,13 +1093,16 @@ def _spec_path(
     # The reading spent asking the rest of a question answered whose one figure was asked
     # already and cannot be computed (proposals.asked_again): it takes no other check's turn.
     partial_spent = 0
+    # The reading spent on a refusal for want of what the catalog or this conversation
+    # holds (_missing_found): once, taking no other check's turn.
+    missing_spent = 0
     # The restricting words sent back to be kept by what is given or asked (_sent_word_asked).
     sent_words: list[str] = []
     for attempt in itertools.count():
         # The readings spent on corrections, the one a value or a restricting word nothing
         # given says took aside (untold_values, restricting_words): it takes no other
         # check's turn, each still sends its reading back once.
-        tries = attempt - unsaid_spent - partial_spent
+        tries = attempt - unsaid_spent - partial_spent - missing_spent
         if not state.can_read(attempt):
             break
         on_step("retry" if attempt else "interpret")
@@ -1231,7 +1235,7 @@ def _spec_path(
         from core.query import condition_coverage, restricting_words, untold_values
         from core.query.restricting_words import ASK_CLARIFY
 
-        checked = attempt == partial_spent and not authored.replayed
+        checked = attempt == partial_spent + missing_spent and not authored.replayed
         if checked and state.via_repair is None:
             # A condition the question states by a number that the spec holds nowhere, or
             # a number of the person's answer to what it asked back (told_parts): read once
@@ -1459,6 +1463,37 @@ def _spec_path(
             deferred,
             narrow=_narrow(hinted, authored),
         )
+        if (
+            ended is not None
+            and not missing_spent
+            and not authored.replayed
+            and state.via_repair is None
+            and (named := _missing_found(state.snapshot, spec, ended[1], answered))
+        ):
+            again = replace(
+                state,
+                failed=(spec, _missing_repair(named)),
+                why="missing_found",
+                readings=state.readings + 1,
+            )
+            if again.can_read(attempt + 1):
+                # A refusal for want of data naming what the catalog or this conversation
+                # holds (catalog_lacks.found: a column, a JSON field, a metric, a term, a
+                # definition the person gave): read once more, told where each is; read so
+                # again, it stands as before (BIRD-Interact s2o: fields and columns every
+                # one of which the catalog held, refused as missing).
+                log.info(
+                    "spec.missing_found %s",
+                    json.dumps(
+                        {"lacks": spec.lacks, "found": {f.name: f.where for f in named}},
+                        ensure_ascii=False,
+                    ),
+                )
+                sent_back.append(
+                    note("sent_back.missing_found", names=", ".join(f.name for f in named))
+                )
+                missing_spent, state = 1, again
+                continue
         if ended is None:
             # One service's table of several the question did not pick (service_choice):
             # every service apart, or asked back.
@@ -3240,6 +3275,33 @@ _CONSTANT = (
 )
 _NO_DATA = frozenset({"period.no_data", "period.no_data_before"})
 _COVERS = frozenset({"period.covered_until", *_NO_DATA})
+# What the spec writer is told of what it said is missing and the code found held
+# (_missing_found): each name and where it is.
+_MISSING_FOUND = (
+    "lacks에 카탈로그에 없다고 적은 것 중 다음은 카탈로그나 이 대화에 있습니다:\n{found}\n"
+    "그것을 읽어 질문에 다시 답하세요. 이 대화에서 정의된 것은 그 정의대로 계산합니다. "
+    "카탈로그에도 이 대화에도 정말 없는 값만 lacks에 남기세요."
+)
+
+
+def _missing_found(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    fell: Fallthrough | None,
+    answered: Sequence[Mapping[str, str]] | None,
+) -> list[Found]:
+    """What a refusal for want of data (_what_it_asks: kind not_answerable) names in
+    `lacks` that the catalog, or a definition the person gave, holds (catalog_lacks.found);
+    none for any other end."""
+    if fell is None or fell.kind != "not_answerable" or spec.answerable or not spec.lacks:
+        return []
+    return found_held(snapshot, spec.lacks, answered or ())
+
+
+def _missing_repair(held: Sequence[Found]) -> str:
+    return _MISSING_FOUND.format(found="\n".join(f"- {f.name}: {'; '.join(f.where)}" for f in held))
+
+
 _RELATIVE_DAYS = (
     "질문이 연도와 함께 날짜로 말하지 않은 기간의 날짜를 period에 적었습니다. period에는 질문이 "
     "연도와 함께 말한 날짜만 적고, 그 말을 quote에 질문 그대로 적으세요. 상대로 말한 기간(어제, "

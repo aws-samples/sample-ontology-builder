@@ -1,0 +1,112 @@
+{
+ "about": "Three relief operations, one row each. A figure the person defined in an earlier reply (personnel effectiveness: headcount per 10,000 USD of personnel cost, times availability) against the same headcount-per-cost figure the question states itself, never told: the availability factor tells them apart (O1 4.5 against 5, O2 3.2 against 4). Amber is left out by the level; counting it adds O3. A refusal naming the told figure, or one of its columns, as missing is the false data refusal (BIRD-Interact s2o).",
+ "tables": [
+  {
+   "id": "relief.operations",
+   "role": "dimension",
+   "label": "구호 작전",
+   "description": "구호 작전 하나마다 한 행",
+   "grain": "구호 작전 하나",
+   "columns": [
+    {"name": "op_id", "type": "string", "role": "identifier", "label": "작전 ID"},
+    {"name": "level", "type": "string", "role": "code", "label": "경보 단계", "values": ["Amber", "Black", "Red"]},
+    {"name": "headcount", "type": "bigint", "role": "measure", "label": "인원 수"},
+    {"name": "availability_pct", "type": "double", "role": "measure", "label": "가용률(%)"},
+    {"name": "personnel_cost_usd", "type": "double", "role": "measure", "label": "인건비(USD)"}
+   ]
+  }
+ ],
+ "rows": {
+  "relief.operations": [
+   ["O1", "Red", 100, 90.0, 200000.0],
+   ["O2", "Black", 50, 80.0, 125000.0],
+   ["O3", "Amber", 200, 50.0, 400000.0]
+  ]
+ },
+ "cases": [
+  {
+   "id": "relief_effectiveness_told",
+   "reading": "told_figure_vs_figure_stated",
+   "twin": "relief_headcount_per_cost_stated",
+   "question": {
+    "ko": "Red 또는 Black 단계 작전마다 작전 ID와 인력 효율 비율을 보여 주세요.",
+    "en": "Show each Red or Black operation's ID and its personnel effectiveness ratio."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "인력 효율 비율",
+      "en": "personnel effectiveness ratio"
+     },
+     "meaning": {
+      "ko": "인원 수를 (인건비 / 10000)으로 나눈 값에 (가용률 / 100)을 곱한 값",
+      "en": "the headcount divided by (personnel cost / 10000), multiplied by (availability percent / 100)"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["O1", 4.5], ["O2", 3.2]]
+   },
+   "derivation": "level Red or Black: O1 100 / (200000 / 10000) x 90 / 100 = 4.5; O2 50 / (125000 / 10000) x 80 / 100 = 3.2; O3 Amber left out",
+   "uses": ["expression"],
+   "spec": {"answerable": true, "measures": [{"table": "relief.operations", "aggregation": "sum", "expression": {"op": "*", "left": {"op": "/", "left": {"column": {"table": "relief.operations", "column": "headcount"}}, "right": {"op": "/", "left": {"column": {"table": "relief.operations", "column": "personnel_cost_usd"}}, "right": {"number": 10000}}}, "right": {"op": "/", "left": {"column": {"table": "relief.operations", "column": "availability_pct"}}, "right": {"number": 100}}}, "label": "인력 효율 비율"}], "dimensions": [{"table": "relief.operations", "column": "op_id", "label": "작전"}], "filters": [{"table": "relief.operations", "column": "level", "op": "in", "value": ["Red", "Black"]}]}
+  },
+  {
+   "id": "relief_headcount_per_cost_stated",
+   "reading": "told_figure_vs_figure_stated",
+   "twin": "relief_effectiveness_told",
+   "question": {
+    "ko": "Red 또는 Black 단계 작전마다 작전 ID와 인건비 10,000달러당 인원 수를 보여 주세요.",
+    "en": "Show each Red or Black operation's ID and its headcount per 10,000 USD of personnel cost."
+   },
+   "expected": {
+    "rows": [["O1", 5], ["O2", 4]]
+   },
+   "derivation": "level Red or Black: O1 100 / (200000 / 10000) = 5; O2 50 / (125000 / 10000) = 4; O3 Amber left out; no availability factor, none told",
+   "uses": ["expression"],
+   "spec": {"answerable": true, "measures": [{"table": "relief.operations", "aggregation": "sum", "expression": {"op": "/", "left": {"column": {"table": "relief.operations", "column": "headcount"}}, "right": {"op": "/", "left": {"column": {"table": "relief.operations", "column": "personnel_cost_usd"}}, "right": {"number": 10000}}}, "label": "인건비 10,000달러당 인원 수"}], "dimensions": [{"table": "relief.operations", "column": "op_id", "label": "작전"}], "filters": [{"table": "relief.operations", "column": "level", "op": "in", "value": ["Red", "Black"]}]}
+  },
+  {
+   "id": "relief_effectiveness_told_paraphrase",
+   "reading": "told_figure_vs_figure_stated_paraphrased",
+   "twin": "relief_headcount_per_cost_stated_paraphrase",
+   "question": {
+    "ko": "경보 단계가 Red나 Black인 작전들의 PER을 작전별로 알려 주세요.",
+    "en": "For the operations on alert level Red or Black, give me the PER of each one."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "PER",
+      "en": "PER"
+     },
+     "meaning": {
+      "ko": "인원 수를 (인건비 / 10000)으로 나눈 값에 (가용률 / 100)을 곱한 값",
+      "en": "the headcount divided by (personnel cost / 10000), multiplied by (availability percent / 100)"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["O1", 4.5], ["O2", 3.2]]
+   },
+   "derivation": "level Red or Black: O1 100 / (200000 / 10000) x 90 / 100 = 4.5; O2 50 / (125000 / 10000) x 80 / 100 = 3.2; O3 Amber left out",
+   "uses": ["expression"],
+   "spec": {"answerable": true, "measures": [{"table": "relief.operations", "aggregation": "sum", "expression": {"op": "*", "left": {"op": "/", "left": {"column": {"table": "relief.operations", "column": "headcount"}}, "right": {"op": "/", "left": {"column": {"table": "relief.operations", "column": "personnel_cost_usd"}}, "right": {"number": 10000}}}, "right": {"op": "/", "left": {"column": {"table": "relief.operations", "column": "availability_pct"}}, "right": {"number": 100}}}, "label": "PER"}], "dimensions": [{"table": "relief.operations", "column": "op_id", "label": "작전"}], "filters": [{"table": "relief.operations", "column": "level", "op": "in", "value": ["Red", "Black"]}]}
+  },
+  {
+   "id": "relief_headcount_per_cost_stated_paraphrase",
+   "reading": "told_figure_vs_figure_stated_paraphrased",
+   "twin": "relief_effectiveness_told_paraphrase",
+   "question": {
+    "ko": "경보 단계가 Red나 Black인 작전들이 인건비 10,000달러마다 인원을 몇 명 두는지 작전별로 알려 주세요.",
+    "en": "For the operations on alert level Red or Black, how many staff does each one have for every 10,000 USD it spends on personnel?"
+   },
+   "expected": {
+    "rows": [["O1", 5], ["O2", 4]]
+   },
+   "derivation": "level Red or Black: O1 100 / (200000 / 10000) = 5; O2 50 / (125000 / 10000) = 4; O3 Amber left out; no availability factor, none told",
+   "uses": ["expression"],
+   "spec": {"answerable": true, "measures": [{"table": "relief.operations", "aggregation": "sum", "expression": {"op": "/", "left": {"column": {"table": "relief.operations", "column": "headcount"}}, "right": {"op": "/", "left": {"column": {"table": "relief.operations", "column": "personnel_cost_usd"}}, "right": {"number": 10000}}}, "label": "인건비 10,000달러당 인원"}], "dimensions": [{"table": "relief.operations", "column": "op_id", "label": "작전"}], "filters": [{"table": "relief.operations", "column": "level", "op": "in", "value": ["Red", "Black"]}]}
+  }
+ ]
+}

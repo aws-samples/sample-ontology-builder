@@ -397,6 +397,8 @@ export default {
       '앞 답을 고친 처음 쿼리가 {{condition}} 조건을 {{table}}의 행을 순위 매기거나 자른 뒤에야 걸어 다시 쓰게 했습니다.',
     condition_dropped:
       "처음 해석이 질문의 '{{words}}'을(를) 조건으로 담지 않아 다시 해석하게 했습니다.",
+    missing_found:
+      '처음 해석이 없다고 한 {{names}}이(가) 카탈로그나 이 대화에 있어 다시 해석하게 했습니다.',
   },
   figure: {
     document_definition_used:
@@ -484,6 +486,8 @@ export default {
       '첫 결과의 한 수치가 모든 그룹에서 같아(다른 수치는 그룹마다 달라) 다시 해석했습니다.',
     retried_partial:
       '첫 해석이 계산할 수 없는 수치 하나 때문에 질문 전체에 답하지 않아, 나머지를 답하도록 다시 해석했습니다.',
+    retried_missing_found:
+      '첫 해석이 카탈로그나 이 대화에 있는 것을 없다며 답하지 않아 다시 해석했습니다.',
     retried_unshown: '첫 결과가 질문이 보여 달라고 한 것을 보이지 않아 다시 해석했습니다.',
     figure_left_out: "'{{figure}}'은(는) 계산하지 않았습니다. 계산에 필요한 것: {{needs}}",
     constant_figure_kept: '{{measure}}은(는) 모든 그룹에서 {{value}}(으)로 같습니다.',

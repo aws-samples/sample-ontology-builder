@@ -1263,8 +1263,10 @@ class QuerySpec(BaseModel):
     )
     # What a refusal for want of data says is missing, as the catalog would name it: the
     # code looks each up (catalog_lacks), and only a refusal whose every name is absent
-    # from the catalog is final; one naming nothing, or something the catalog holds (a
-    # field inside a JSON column it reads), goes on to a later path (answer._what_it_asks).
+    # from the catalog is final; one naming something the catalog or this conversation
+    # holds (a field inside a JSON column it reads, a figure the person defined) is read
+    # once more, told where each is (answer._spec_path), and if refused again, like one
+    # naming nothing, goes on to a later path (answer._what_it_asks).
     lacks: list[str] = Field(
         default=[],
         exclude_if=lambda v: not v,
