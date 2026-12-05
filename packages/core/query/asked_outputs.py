@@ -63,6 +63,14 @@ class AskedOutput(BaseModel):
             "보이지 못하면 비우고 reason에 이유"
         ),
     )
+    needs: str = Field(
+        default="",
+        description=(
+            "column을 비운 까닭이, 그것을 계산하는 데 필요한 것(값마다의 수, 계산식, 기준값)을 "
+            "질문·사용자의 답·문서·정의 어디에서도 받지 못해서일 때만: 무엇이 필요한지 한 줄, "
+            "질문의 언어로. 그 밖에는 비움"
+        ),
+    )
 
 
 OUTPUTS_FIELD = (
@@ -125,6 +133,13 @@ def _why(output: AskedOutput, type_: str, values: list[str]) -> Why | None:
     return None
 
 
+def left_out(outputs: Sequence[AskedOutput]) -> list[AskedOutput]:
+    """The asked outputs the writer left out for want of what no one gave (`needs`, no
+    column): the answer shows the rest and names each of these with what it needs, never
+    shown as if complete, and no other path is asked for it (it would need the same)."""
+    return [o for o in outputs if o.needs.strip() and not o.column.strip()]
+
+
 def unshown(
     outputs: Sequence[AskedOutput],
     columns: Sequence[str],
@@ -132,10 +147,14 @@ def unshown(
     rows: Sequence[Sequence[str | None]] = (),
 ) -> list[Unshown]:
     """Each asked output the result does not show as asked: no column of its name, or
-    its column not in its form (by the engine's type, else by its values)."""
+    its column not in its form (by the engine's type, else by its values). One left out
+    for want of what no one gave (left_out) is said apart, not sent back."""
     found: list[Unshown] = []
     typed = len(types) == len(columns)
+    kept_out = left_out(outputs)
     for output in outputs:
+        if output in kept_out:
+            continue
         at = _at(columns, output.column)
         if at is None:
             found.append(Unshown(output, "missing"))

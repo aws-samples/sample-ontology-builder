@@ -809,10 +809,14 @@ class QuestionRunner(TermLearning, NewestData):
         snapshot, told = self._told(question, snapshot, turns, {t.term for t in answered})
         if question.term_answer and selected_relationship is None:
             snapshot, found, answered = self._learn(question, snapshot, answered)
-            if question.term_answer.remember:
+            # An answer to Knoria's proposals is this conversation's assumption: never
+            # taught to the knowledge, whatever the reply asked (2026-12-05 ruling).
+            if question.term_answer.remember and found.assumption is None:
                 added = self.learn(snapshot, found)
             else:
-                applied = KnowledgeAdded(term=found.term, meaning=found.meaning)
+                applied = KnowledgeAdded(
+                    term=found.term, meaning=found.meaning, assumption=found.assumption
+                )
         own_words = {t.term for t in answered}
         answered = [*(t for t in told if t.term not in own_words), *answered]
         earlier = history_of(turns, question)

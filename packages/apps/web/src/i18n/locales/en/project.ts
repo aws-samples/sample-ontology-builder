@@ -825,6 +825,8 @@ export default {
     ownRouteHint: 'Say how to connect them, e.g. neither, by the stopover instead',
     meaningOf: 'Meaning of {{term}}',
     answered: 'Answered. The question is answered again below with it.',
+    assumptionHint:
+      "The mapping you pick is this analysis's assumption: shown with the answer, used in this conversation only, not saved to the knowledge.",
     forThisQuestion: 'The answer is used for this question only.',
     remember: 'Keep what "{{term}}" means in the knowledge',
     rememberHint:

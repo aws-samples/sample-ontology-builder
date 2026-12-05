@@ -22,6 +22,8 @@ from core.query.spec import Clarification, QuerySpec
 # what it means (any other question back).
 ASKED_FORMULA = "formula"
 ASKED_MEANING = "meaning"
+# How the proposals offered are written apart in an `answered` entry's `offered`.
+OFFERED_APART = " | "
 
 
 def _key(term: str) -> str:
@@ -39,11 +41,21 @@ def formula_asked(asked_back: Iterable[Clarification]) -> set[str]:
 
 
 def answered_word(term: TermKnowledge, formula_terms: set[str]) -> dict[str, str]:
-    """A word the person answered, as the intent model reads it (`answered`)."""
+    """A word the person answered, as the intent model reads it (`answered`): of an answer
+    to Knoria's proposals, the one they agreed to (`assumption`, applied as this analysis's
+    assumption), else the ones offered that they took none of (`offered`, not offered
+    again)."""
+    proposal = term.assumption
     return {
         "term": term.term,
         "meaning": term.meaning,
         "asked": ASKED_FORMULA if _key(term.term) in formula_terms else ASKED_MEANING,
+        **({"assumption": proposal.agreed} if proposal and proposal.agreed else {}),
+        **(
+            {"offered": OFFERED_APART.join(proposal.offered)}
+            if proposal and proposal.offered and not proposal.agreed
+            else {}
+        ),
     }
 
 

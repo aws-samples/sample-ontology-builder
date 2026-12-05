@@ -61,6 +61,7 @@ from core.query.asked_outputs import (
     unshown,
 )
 from core.query.asked_outputs import said as unshown_said
+from core.query.asked_words import asked as asked_sentence
 from core.query.column_schema import unknown_schema
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
@@ -91,6 +92,7 @@ from core.query.previous_answer import (
 from core.query.previous_answer import payload as previous_payload
 from core.query.previous_answer import sent_notes as previous_notes
 from core.query.prompt_knowledge import description_shown
+from core.query.proposals import asked_before, rest_asked
 from core.query.read import answer_read
 from core.query.restricting_words import RESTRICTING_FIELD, RESTRICTING_SAID, Restricting
 from core.query.restricting_words import sent_back as restricting_back
@@ -114,7 +116,17 @@ from core.query.result_window import (
 from core.query.said import SAID_FIELD, Said
 from core.query.scan_estimate import estimate
 from core.query.shown_values import shown
-from core.query.told_parts import TOLD_UNHELD, Told, ToldPart, in_hand, repair, unheld
+from core.query.told_parts import (
+    ASK_MAPPING,
+    TOLD_UNHELD,
+    Told,
+    ToldPart,
+    in_hand,
+    mapping_sent,
+    repair,
+    unheld,
+    unsourced,
+)
 from core.query.tooluse import decoded
 from core.query.trim import TRIM_ORDER, Fitted, fit
 from core.query.untold_values import UNTOLD_SAID, Given, given, sql_conditions, untold_in
@@ -800,6 +812,25 @@ def _answer_once(
             )
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if not written.answerable:
+            again = next(
+                (
+                    u.term
+                    for u in written.undefined
+                    if u.term.strip() and asked_before(snapshot, u.term, u.kind, u.options)
+                ),
+                None,
+            )
+            if again is not None and may_send and not told_sent:
+                # The whole question refused for one piece this conversation asked already
+                # and could not get: read again for the rest, that figure left out and
+                # named with what it needs (proposals; 2026-12-05 ruling).
+                told_sent = True
+                failed = (
+                    written.sql.strip(),
+                    TOLD_UNHELD + rest_asked(snapshot, again, ASK_MAPPING),
+                )
+                failed_axis = written.time_axis
+                continue
             return PathAnswer(
                 status="not_answerable",
                 message=plain(written.reason),
@@ -827,12 +858,30 @@ def _answer_once(
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
             )
-        if may_send and not told_sent:
-            missing = (
-                [u for u in unheld(told, written.told_parts, sql, snapshot) if u.kind != "declined"]
-                if told
-                else []
+        if not (may_send and not told_sent) and (still := unsourced(told, sql, snapshot)):
+            # Told already, and still reading a column's values as numbers no one gave:
+            # never run so. Asked back, openly, when no path answers (answer._asked_undefined).
+            column = still[0].term
+            return PathAnswer(
+                status="not_answerable",
+                message=asked_sentence("mapping_unsaid", options="", word=column),
+                undefined=[
+                    Undefined(
+                        term=column,
+                        kind="mapping",
+                        question=asked_sentence("mapping", options="", word=column),
+                    )
+                ],
+                said=written.said,
+                tokens=tokens,
+                scanned_bytes=scanned_bytes,
             )
+        if may_send and not told_sent:
+            # What it left out of a definition in hand, and each column's values it reads
+            # as numbers no one gave (told_parts: with no definition in hand too).
+            missing = [
+                u for u in unheld(told, written.told_parts, sql, snapshot) if u.kind != "declined"
+            ]
             # A document's formula the question names, read as a like-named column instead.
             missing += sql_misread(snapshot, question, sql, told)
             names = _output_names(sql)
@@ -870,6 +919,7 @@ def _answer_once(
                     *([grain_repair(grains)] if grains else []),
                 ]
                 sent = [
+                    *(mapping_sent(u) for u in missing if u.kind == "mapping"),
                     *previous_notes(lost, late),
                     *untold_notes(untold),
                     *restricting_notes(unread),

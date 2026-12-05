@@ -165,7 +165,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # earlier, is asked back (how many), never shown whole.
         # Repinned 2026-12-05: a number computed on each row from a given formula is a
         # measure's `expression`, written whole (plan/expression.py).
-        == "48750470178891608f40b3fff438fab414b79e4adbc522d626b880a619e5bd9a"
+        # Repinned 2026-12-05: a number for each value of a column is never assumed
+        # (query/semantics/mappings.md).
+        == "c1ee1fb29e53543628e92ea72798597d1517e7d283d3be69c59a90a8eecc4a02"
     )
 
 

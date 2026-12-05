@@ -40,6 +40,7 @@ from pydantic import BaseModel, Field
 from sqlglot import exp
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.query import value_mappings
 from core.query.notes import Note, note
 from core.query.spec import QuerySpec
 
@@ -94,14 +95,24 @@ class ToldPart(BaseModel):
 
 @dataclass(frozen=True)
 class Told:
-    """A definition in hand: its word, its words as given, the catalog columns it names."""
+    """A definition in hand: its word, its words as given, the catalog columns it names;
+    of a person's answer to a proposal of Knoria's (knowledge.model.Assumption), the one
+    they agreed to (`assumption`: this analysis's assumption, said in its answer) and the
+    ones offered (`offered`: not offered again)."""
 
     term: str
     words: str
     columns: tuple[str, ...] = ()
+    assumption: str = ""
+    offered: tuple[str, ...] = ()
 
-    def payload(self) -> dict[str, str]:
-        return {"term": self.term, "definition": self.words}
+    def payload(self) -> dict[str, Any]:
+        return {
+            "term": self.term,
+            "definition": self.words,
+            **({"assumption": self.assumption} if self.assumption else {}),
+            **({"offered": list(self.offered)} if self.offered and not self.assumption else {}),
+        }
 
 
 @dataclass(frozen=True)
@@ -110,15 +121,21 @@ class Unheld:
     it writes between quote marks, a `column` it names, a `part` said applied whose
     `missing` values, output or columns the SQL lacks, a part `declined` (said not
     applied, `why`), or a document's `formula` read as the `missing` like-named column in
-    place of its own columns (`why`: those columns, query/like_named.py)."""
+    place of its own columns (`why`: those columns, query/like_named.py). Or the other
+    way: a `mapping` the SQL holds that nothing given says, a column's values (`term`)
+    read as numbers (`words`) of which the `missing` ones no one gave (_unsourced)."""
 
-    kind: Literal["number", "value", "column", "part", "declined", "formula"]
+    kind: Literal["number", "value", "column", "part", "declined", "formula", "mapping"]
     term: str
     words: str
     missing: str = ""
     why: str = ""
 
     def note(self) -> Note:
+        if self.kind == "mapping":
+            return note(
+                "told.mapping_unsourced", column=self.term, mapping=self.words, numbers=self.missing
+            )
         if self.kind == "number":
             return note("told.number_unheld", term=self.term, number=self.missing, words=self.words)
         if self.kind == "value":
@@ -142,6 +159,11 @@ class Unheld:
             )
         if self.kind == "column":
             return f"'{self.term}'의 정의가 가리키는 컬럼 {self.missing}"
+        if self.kind == "mapping":
+            return (
+                f"{self.term}의 값을 수로 읽었습니다({self.words}). 그중 {self.missing}은(는) "
+                "질문, 사용자의 답, 문서, 용어, 지표 어디에서도 받지 않은 수입니다"
+            )
         if self.kind == "formula":
             return (
                 f"질문이 말한 '{self.term}'은(는) 문서가 식으로 정의한 수치입니다: "
@@ -151,19 +173,53 @@ class Unheld:
         return f"'{self.term}'의 '{self.words}': 적용했다고 했지만 {self.missing}이(가) 없음"
 
 
-_answered: ContextVar[tuple[tuple[str, str], ...]] = ContextVar("told_answered", default=())
+@dataclass(frozen=True)
+class _Answered:
+    """A person's answer as the question is answered with it (computed_terms.answered_word)."""
+
+    term: str
+    meaning: str
+    assumption: str = ""
+    offered: tuple[str, ...] = ()
+
+
+_answered: ContextVar[tuple[_Answered, ...]] = ContextVar("told_answered", default=())
+# The person's own words this question is asked with: it, and the questions before it in
+# its conversation. What a number a query reads a value as may be said by (_unsourced).
+_asked: ContextVar[tuple[str, ...]] = ContextVar("told_asked", default=())
+
+
+def _offered(given: Mapping[str, Any]) -> tuple[str, ...]:
+    from core.query.computed_terms import OFFERED_APART
+
+    offered = given.get("offered") or ""
+    return tuple(o for o in str(offered).split(OFFERED_APART) if o.strip())
 
 
 @contextmanager
-def told_with(answered: Sequence[Mapping[str, str]] | None) -> Iterator[None]:
+def told_with(
+    answered: Sequence[Mapping[str, Any]] | None, asked: Sequence[str] = ()
+) -> Iterator[None]:
     """The person's answers to what this question asked back ({term, meaning}: the terms
-    they became, query/terms), in hand on every path while it is answered."""
+    they became, query/terms; `assumption` and `offered`, of an answer to a proposal), in
+    hand on every path while it is answered; `asked`, their own words of the question and
+    of those before it in the conversation."""
     token = _answered.set(
-        tuple((str(a.get("term", "")), str(a.get("meaning", ""))) for a in answered or ())
+        tuple(
+            _Answered(
+                str(a.get("term", "")),
+                str(a.get("meaning", "")),
+                str(a.get("assumption", "") or ""),
+                _offered(a),
+            )
+            for a in answered or ()
+        )
     )
+    said = _asked.set(tuple(a for a in asked if a.strip()))
     try:
         yield
     finally:
+        _asked.reset(said)
         _answered.reset(token)
 
 
@@ -187,11 +243,19 @@ def in_hand(snapshot: KnowledgeSnapshot, *, documents: bool = True) -> list[Told
     document_terms: added by the document, of this question only), each in the document's
     own words. One said twice is one."""
     found: dict[str, Told] = {}
-    for term, meaning in _answered.get():
+    for given in _answered.get():
         # Its columns are the writer's to list (ToldPart.columns): a reading's refers may
         # hold a column the person named only to say it is not the one meant.
-        if words := reply_of(meaning):
-            found.setdefault(_flat(words), Told(term, words))
+        words = reply_of(given.meaning)
+        if given.assumption and _flat(given.assumption) not in _flat(words):
+            # Agreed to in other words than the proposal's ("your example works"): the
+            # proposal is what they agreed to, its numbers held to the SQL as theirs.
+            words = f"{given.assumption}\n{words}".strip()
+        if words:
+            found.setdefault(
+                _flat(words),
+                Told(given.term, words, (), given.assumption, given.offered),
+            )
     if documents:
         definitions = getattr(snapshot, "_document_definitions", None) or []
         for t in snapshot.terms:
@@ -340,9 +404,21 @@ def unheld(
 ) -> list[Unheld]:
     """What each definition in hand says that `sql` does not hold (module docstring), the
     writer's `parts` read against it: a part whose quote is no definition's words is none
-    of theirs, and is not read. `snapshot`: the catalog whose columns' names and
-    descriptions hold their own numbers (_named_numbers)."""
-    if not definitions or not sql.strip():
+    of theirs, and is not read; and each value mapping it holds that nothing given says
+    (unsourced, with no definition in hand too). `snapshot`: the catalog whose columns'
+    names and descriptions hold their own numbers (_named_numbers)."""
+    if not sql.strip():
+        return []
+    return [*_unheld(definitions, parts, sql, snapshot), *unsourced(definitions, sql, snapshot)]
+
+
+def _unheld(
+    definitions: Sequence[Told],
+    parts: Sequence[ToldPart],
+    sql: str,
+    snapshot: KnowledgeSnapshot | None,
+) -> list[Unheld]:
+    if not definitions:
         return []
     read = _read(sql)
     of_columns = _named_numbers(snapshot, read)
@@ -404,26 +480,113 @@ def _missing(missing: Sequence[Unheld]) -> str:
     return "\n".join(f"- {u.told()}" for u in missing)
 
 
+# What the writer is told of a value mapping no one gave (value_mappings), `ask` how its
+# path asks back with proposals.
+_MAPPING_SAID = (
+    "값마다의 수는 지어내지 않습니다: 값의 순서만으로는 그 사이의 간격을 알 수 없습니다. "
+    "질문, 사용자의 답(사용자가 고르거나 동의한 제안 포함), 문서, 정의가 준 대응이 아니면 "
+    "쓰지 마세요. 아직 제안하지 않았으면 answerable=false로 두고 {ask} 값마다 수를 빠짐없이 "
+    "적은 구체적인 대응 2~3개를 제안해 되물으세요. 이미 제안했는데 사용자가 고르지 "
+    "않았으면(offered) 다시 묻지 말고, 그 수치는 빼고 outputs에 column을 비우고 needs에 "
+    "필요한 것을 적어 나머지 수치를 답하세요."
+)
+ASK_MAPPING = "undefined에 kind mapping으로"
+SPEC_ASK_MAPPING = "clarify(kind term, reads_as mapping)로"
+
+
+def _told_back(missing: Sequence[Unheld], head: str, tail: str, ask: str) -> str:
+    parts = [u for u in missing if u.kind != "mapping"]
+    mappings = [u for u in missing if u.kind == "mapping"]
+    said = [f"{head}\n{_missing(parts)}\n{tail}"] if parts else []
+    if mappings:
+        said.append(
+            "쿼리가 다음 값을 수로 읽었는데 그 수를 받은 적이 없습니다:\n"
+            + _missing(mappings)
+            + "\n"
+            + _MAPPING_SAID.format(ask=ask)
+        )
+    return TOLD_UNHELD + "\n".join(said)
+
+
 def repair(missing: Sequence[Unheld]) -> str:
-    """What the writer is told when its SQL left out parts of a definition in hand."""
-    return (
-        TOLD_UNHELD
-        + "받은 정의(told)의 다음 부분이 SQL에 없습니다:\n"
-        + _missing(missing)
-        + "\n각 부분을 정의대로 SQL에 적용하고 told_parts에 적으세요. 이 카탈로그로 정말 적용할 "
-        "수 없는 부분이면 applied=false와 why_not에 그 이유를 적으세요."
+    """What the writer is told when its SQL left out parts of a definition in hand, or
+    read values as numbers no one gave."""
+    return _told_back(
+        missing,
+        "받은 정의(told)의 다음 부분이 SQL에 없습니다:",
+        "각 부분을 정의대로 SQL에 적용하고 told_parts에 적으세요. 이 카탈로그로 정말 적용할 "
+        "수 없는 부분이면 applied=false와 why_not에 그 이유를 적으세요.",
+        ASK_MAPPING,
     )
 
 
 def sparql_repair(missing: Sequence[Unheld]) -> str:
     """What the SPARQL writer is told when the SQL Ontop made of its SPARQL left out parts
-    of a definition in hand (application/questions/paths.py)."""
-    return (
-        TOLD_UNHELD
-        + "받은 정의(told)의 다음 부분이 SPARQL(Ontop이 만든 SQL)에 없습니다:\n"
-        + _missing(missing)
-        + "\n각 부분을 정의대로 SPARQL에 적용하세요. 이 매핑으로 정말 적용할 수 없는 부분이면 "
-        "answerable=false와 reason에 그 이유를 적으세요."
+    of a definition in hand, or read values as numbers no one gave
+    (application/questions/paths.py)."""
+    return _told_back(
+        missing,
+        "받은 정의(told)의 다음 부분이 SPARQL(Ontop이 만든 SQL)에 없습니다:",
+        "각 부분을 정의대로 SPARQL에 적용하세요. 이 매핑으로 정말 적용할 수 없는 부분이면 "
+        "answerable=false와 reason에 그 이유를 적으세요.",
+        ASK_MAPPING,
+    )
+
+
+def spec_mapping_repair(missing: Sequence[Unheld]) -> str:
+    """What the spec writer is told when its spec reads values as numbers no one gave
+    (spec_unsourced)."""
+    return _told_back(missing, "", "", SPEC_ASK_MAPPING).removeprefix(TOLD_UNHELD)
+
+
+def mapping_sent(unsourced_: Unheld) -> Note:
+    """The answer's note of a mapping no one gave that its first writing was sent back for."""
+    return note("sent_back.mapping_unsourced", column=unsourced_.term, mapping=unsourced_.words)
+
+
+def _unsourced_held(found: Sequence[value_mappings.Unsourced]) -> list[Unheld]:
+    return [
+        Unheld(
+            "mapping",
+            u.mapping.named(),
+            u.mapping.written(),
+            ", ".join(f"{n:g}" for n in u.missing),
+        )
+        for u in found
+    ]
+
+
+def _given(definitions: Sequence[Told], snapshot: KnowledgeSnapshot | None) -> list[str]:
+    """What a value mapping's numbers may be said by: the person's own words (this question,
+    those before it, their answers and the proposals they agreed to), the definitions in
+    hand, the terms' meanings, the documents' definitions, the metrics' descriptions."""
+    texts = [*_asked.get(), *(d.words for d in definitions), *(d.assumption for d in definitions)]
+    if snapshot is not None:
+        texts += [t.meaning for t in snapshot.terms]
+        texts += [str(getattr(d, "meaning", "")) for d in snapshot._document_definitions]
+        texts += [m.description for m in snapshot.metrics]
+    return [t for t in texts if t]
+
+
+def unsourced(
+    definitions: Sequence[Told], sql: str, snapshot: KnowledgeSnapshot | None = None
+) -> list[Unheld]:
+    """Each value mapping `sql` holds whose numbers nothing given says (value_mappings)."""
+    mappings = value_mappings.sql_mappings(sql)
+    if not mappings:
+        return []
+    return _unsourced_held(
+        value_mappings.unsourced(mappings, _given(definitions, snapshot), snapshot)
+    )
+
+
+def spec_unsourced(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
+    """Each value mapping an answerable spec reads whose numbers nothing given says."""
+    mappings = value_mappings.spec_mappings(spec) if spec.answerable else []
+    if not mappings:
+        return []
+    return _unsourced_held(
+        value_mappings.unsourced(mappings, _given(in_hand(snapshot), snapshot), snapshot)
     )
 
 
@@ -444,9 +607,38 @@ def spec_repair(missing: Sequence[Unheld]) -> str:
     )
 
 
-def said(snapshot: KnowledgeSnapshot, sql: str, parts: Sequence[ToldPart] = ()) -> list[Note]:
-    """What an answer says of the definitions in hand its SQL does not hold (unheld)."""
-    return [u.note() for u in unheld(in_hand(snapshot), parts, sql, snapshot)]
+def said(
+    snapshot: KnowledgeSnapshot,
+    sql: str,
+    parts: Sequence[ToldPart] = (),
+    *,
+    mappings: bool = True,
+) -> list[Note]:
+    """What an answer says of the definitions in hand its SQL does not hold (unheld), and
+    each assumption of this analysis it computed with (assumed). `mappings` false: a SQL
+    the code compiled from a spec, whose own mappings were held as the spec's
+    (spec_unsourced), its other CASEs the code's own (an order, a bucket), no one's."""
+    definitions = in_hand(snapshot)
+    return [
+        *(
+            u.note()
+            for u in unheld(definitions, parts, sql, snapshot)
+            if mappings or u.kind != "mapping"
+        ),
+        *assumed(definitions, sql),
+    ]
+
+
+def assumed(definitions: Sequence[Told], sql: str) -> list[Note]:
+    """Each proposal the person agreed to that `sql` computes with (every number it writes
+    held by the SQL; one writing none, always), said as this analysis's assumption: of
+    this conversation only, never kept in the knowledge."""
+    held = _read(sql).numbers if sql.strip() else frozenset()
+    return [
+        note("told.assumed", term=d.term, assumption=d.assumption)
+        for d in definitions
+        if d.assumption and set(numbers(d.assumption)) <= held
+    ]
 
 
 # Its words, and what it records the question asks to show (in the question's words).

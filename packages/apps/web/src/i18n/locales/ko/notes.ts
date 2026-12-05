@@ -358,11 +358,17 @@ export default {
     column_unread: "'{{term}}'의 정의가 가리키는 {{column}}을(를) SQL이 읽지 않았습니다.",
     part_unheld:
       "'{{term}}'의 정의 중 '{{words}}'을(를) 적용했다고 했지만 SQL에 {{missing}}이(가) 없습니다.",
+    mapping_unsourced:
+      '{{column}}의 값을 읽은 수({{mapping}}) 중 {{numbers}}은(는) 질문, 답해 주신 말, 문서, 정의 어디에도 없는 수입니다.',
+    assumed:
+      "이번 분석의 가정: {{assumption}} ('{{term}}'). 이 대화에서만 쓰고 지식에는 저장하지 않았습니다.",
     declined: "'{{term}}'의 정의 중 '{{words}}'은(는) 적용하지 않았습니다: {{why}}",
   },
   sent_back: {
     untold_value:
       "처음 쓴 쿼리가 질문, 답해 주신 말, 정의 어디에도 없는 값({{column}} = '{{value}}')으로 행을 걸러 다시 쓰게 했습니다.",
+    mapping_unsourced:
+      '처음 쓴 쿼리가 아무도 주지 않은 수로 {{column}}의 값을 읽어({{mapping}}) 다시 쓰게 했습니다.',
     restricting_dropped:
       "처음 쓴 쿼리가 질문의 '{{word}}'(으)로 행을 좁히지 않아 다시 쓰게 했습니다.",
     restricting_guessed:
@@ -455,7 +461,10 @@ export default {
     retried_doubted: '첫 결과가 질문과 다른 계산으로 보여 다시 해석했습니다.',
     retried_constant_figure:
       '첫 결과의 한 수치가 모든 그룹에서 같아(다른 수치는 그룹마다 달라) 다시 해석했습니다.',
+    retried_partial:
+      '첫 해석이 계산할 수 없는 수치 하나 때문에 질문 전체에 답하지 않아, 나머지를 답하도록 다시 해석했습니다.',
     retried_unshown: '첫 결과가 질문이 보여 달라고 한 것을 보이지 않아 다시 해석했습니다.',
+    figure_left_out: "'{{figure}}'은(는) 계산하지 않았습니다. 계산에 필요한 것: {{needs}}",
     constant_figure_kept: '{{measure}}은(는) 모든 그룹에서 {{value}}(으)로 같습니다.',
     catalog_linked: '질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).',
     asked_unshown: '질문이 보여 달라고 한 {{outputs}}을(를) 결과가 물은 대로 보이지 않습니다.',
