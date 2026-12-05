@@ -2179,7 +2179,10 @@ def _leaf(c: Chooser, w: World) -> Condition:
     if pick == 1:
         return _cond(c, PAY, "qty", "number")
     t, column, k = c.pick(_conditions_for(w, PAY))
-    return _cond(c, t, column, k)
+    found = _cond(c, t, column, k)
+    while found.value == []:  # an empty list asks nothing (refused as such elsewhere)
+        found = _cond(c, t, column, k)
+    return found
 
 
 def _row_number(c: Chooser) -> Expression:
@@ -2319,7 +2322,7 @@ def condition_example(c: Chooser, kind: str | None = None) -> Example:
         when = lambda: c.pick([_leaf(c, w), _across(c, w), _compared(c), _tree(c, w, "none_of", 0)])  # noqa: E731
         dimensions.append(Dimension(table=PAY, label="구분", labels=_labels(c, when)))
     elif kind == "group_labels":
-        measures.append(Measure(table=PAY, aggregation="sum", column="amt", label="합"))
+        measures.append(Measure(table=PAY, aggregation="sum", column="qty", label="합"))
         n = len(measures)
         measures.append(Measure(label="상태", labels=_labels(c, lambda: _figures_tree(c, n))))
         if c.chance(0.4):
