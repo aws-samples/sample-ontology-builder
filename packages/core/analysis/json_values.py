@@ -19,7 +19,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 
-from core.analysis.json_text import JsonField, scalar_expr
+from core.analysis.json_text import JsonField, scalar_expr, written_path
 from core.analysis.profile import (
     ROWS_KEY,
     ColumnProfile,
@@ -42,7 +42,8 @@ _SCALAR_TYPE = "varchar"
 def field_key(column_name: str, field: JsonField) -> str:
     """A field's key in its profile's query and rows: its column and path as JSON (one
     field each, where `a.b` of a column and `b` of a column `a.` would be one name)."""
-    return json.dumps([column_name, *field.path], ensure_ascii=False, separators=(",", ":"))
+    path = written_path(field.path)
+    return json.dumps([column_name, *path], ensure_ascii=False, separators=(",", ":"))
 
 
 def profiled_fields(

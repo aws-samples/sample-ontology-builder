@@ -10,8 +10,9 @@ import re
 import sqlglot
 from test_profile import JSON_SAMPLE, SALES, TARGET, FakeAthena, budget_of, session  # noqa: F401
 
-from adapters.warehouse.profile import profile_table
+from adapters.warehouse.profile import profile_json_fields, profile_table
 from core.analysis.athena import QueryFailed, QueryResult
+from core.analysis.json_text import AS_JSON, JsonField, json_fields
 from core.analysis.profile import FEW_VALUES, ROWS_KEY, VALUES_PER_COLUMN
 
 VALUES = [
@@ -33,11 +34,19 @@ def _keys(sql):
     return [k.strip("'") for k in keys.split(", ")]
 
 
+def _named(key):
+    """The name of the field a profile key (json_values.field_key) is of."""
+    return JsonField.model_validate({"path": json.loads(key)[1:], "kind": "text", "seen": 1}).name
+
+
 class JsonAthena(FakeAthena):
     """FakeAthena whose `memo` holds JSON objects past the profile's value length."""
 
-    def __init__(self, fail=False, fail_fields=False, partition_rows=4):
+    def __init__(
+        self, fail=False, fail_fields=False, partition_rows=4, values=VALUES, sampled=None
+    ):
         super().__init__(partition_rows=partition_rows)
+        self.values, self.sampled = values, SAMPLED if sampled is None else sampled
         self.fail = fail
         self.fail_fields = fail_fields
         self.json_reads: list[str] = []
@@ -51,14 +60,14 @@ class JsonAthena(FakeAthena):
                 raise QueryFailed("HIVE_BAD_DATA", scanned_bytes=7)
             # `guid`'s values were listed for every sampled row, none an object: not asked.
             assert _keys(sql) == ["memo"]
-            rows = [["memo", "4", "4", v] for v in VALUES]
+            rows = [["memo", "4", "4", v] for v in self.values]
             return QueryResult(["k", "n", "o", "v"], rows, 50)
         if FIELD_READ in sql and "WHERE n <=" in sql:
             self.field_rare_reads.append(sql)
             rows = [
                 [key, value, str(count)]
                 for key in _keys(sql)
-                for value, count in PARTITION.get(".".join(json.loads(key)[1:]), [])
+                for value, count in PARTITION.get(_named(key), [])
             ]
             return QueryResult(["k", "v", "c"], rows, 30)
         if FIELD_READ in sql:
@@ -67,7 +76,7 @@ class JsonAthena(FakeAthena):
                 raise QueryFailed("HIVE_BAD_DATA", scanned_bytes=5)
             rows = [[ROWS_KEY, "1", "4", "1\x024"]]
             for key in _keys(sql)[1:]:
-                data = SAMPLED.get(".".join(json.loads(key)[1:]))
+                data = self.sampled.get(_named(key))
                 if data:
                     packed = "\x01".join(f"{v}\x02{c}" for v, c in data)
                     rows.append([key, str(len(data)), str(sum(c for _, c in data)), packed])
@@ -161,3 +170,74 @@ def test_a_failed_field_read_leaves_the_fields_unprofiled_and_counts_its_scan(se
     without = plain_scan(session, partition_rows=1000)
     assert profile.status == without.status
     assert profile.scanned_bytes == without.scanned_bytes + 50 + 5
+
+
+# Each row's `memo`: a tuple of two readings, and a JSON object written as text.
+TUPLES = [
+    json.dumps({"autopay": "Yes", "point": [1.5, "n"], "via": json.dumps({"app": "web"})}),
+    json.dumps({"autopay": "No", "point": [2, "s"], "via": json.dumps({"app": "ios"})}),
+]
+TUPLES_SAMPLED = {"point[0]": [("1.5", 1), ("2", 1)], "via->app": [("web", 3), ("ios", 1)]}
+
+
+def test_a_profile_knows_a_tuples_positions_and_a_json_texts_fields_and_profiles_them(
+    session,  # noqa: F811
+):
+    athena = JsonAthena(values=TUPLES, sampled=TUPLES_SAMPLED)
+    profile = profile_table(session, TARGET, SALES, budget_of(10**9)[0], query=athena)
+    memo = next(c for c in profile.columns if c.name == "memo")
+    assert [f.name for f in memo.json_fields] == [
+        "autopay",
+        "point",
+        "via",
+        "point[0]",
+        "point[1]",
+        "via->app",
+    ]
+    assert memo.json_beyond_keys_read
+    # Each profiled by its own key and read: a position, a text read as JSON.
+    [sql] = athena.field_reads
+    keys = _keys(sql)
+    assert '["memo","point",0]' in keys and '["memo","via",{"parse":"json"},"app"]' in keys
+    assert "'$.point[0]'" in sql and "JSON_EXTRACT_SCALAR(JSON_EXTRACT_SCALAR(" in sql
+    sqlglot.parse_one(sql, dialect="trino")
+    fields = {tuple(f.path): f for f in profile.json_field_profiles}
+    assert [(v.value, v.count) for v in fields[("via", AS_JSON, "app")].values] == [
+        ("web", 3),
+        ("ios", 1),
+    ]
+    assert fields[("point", 0)].distinct == 2 and fields[("point", 1)].non_null == 0
+
+
+def test_knowledge_from_before_has_its_objects_read_again_for_fields_beyond_keys(
+    session,  # noqa: F811
+):
+    known = [f for f in json_fields(2, 2, TUPLES) if f.path == f.keys]
+    athena = JsonAthena(values=TUPLES, sampled=TUPLES_SAMPLED)
+    profile = profile_json_fields(
+        SALES,
+        None,
+        [("memo", known)],
+        lambda sql: athena(session, TARGET, sql),
+        budget_of(10**9)[0],
+        sought=["memo"],
+    )
+    [memo] = profile.columns
+    assert memo.json_beyond_keys_read
+    assert [f.name for f in memo.json_fields][3:] == ["point[0]", "point[1]", "via->app"]
+    # The fields beyond keys profiled with those asked.
+    read = [tuple(f.path) for f in profile.json_field_profiles]
+    assert ("autopay",) in read and ("point", 0) in read and ("via", AS_JSON, "app") in read
+    # A read of the objects that fails leaves the column as it was: not read again.
+    failing = JsonAthena(fail=True, values=TUPLES, sampled=TUPLES_SAMPLED)
+    profile = profile_json_fields(
+        SALES,
+        None,
+        [("memo", known)],
+        lambda sql: failing(session, TARGET, sql),
+        budget_of(10**9)[0],
+        sought=["memo"],
+    )
+    assert profile.columns == [] and profile.scanned_bytes >= 7
+    asked = {tuple(f.path) for f in known if f.kind != "array"}
+    assert {tuple(f.path) for f in profile.json_field_profiles} == asked

@@ -18,6 +18,7 @@ import { ResultTable } from './ResultTable';
 import { AnswerPopulation } from './AnswerPopulation';
 import { CalculationAvailability } from './CalculationAvailability';
 import './answer-data.css';
+import { AnswerAssumptions } from './AnswerAssumptions';
 
 /**
  * The rows as CSV, with a byte-order mark so Excel reads Korean as it is. Values are
@@ -182,6 +183,7 @@ export function AnswerData({
   return (
     <div className="desk-data">
       <CalculationAvailability answer={answer} />
+      <AnswerAssumptions answer={answer} />
       <AnswerPopulation answer={answer} snapshot={snapshot} />
       {answer.rows.length === 1 ? (
         figures ? (
