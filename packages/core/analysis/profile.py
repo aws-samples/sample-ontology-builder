@@ -18,7 +18,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, SerializerFunctionWrapHandler, model_serializer, model_validator
 
 from core.analysis.json_text import (
     JSON_OBJECT_SHARE,
@@ -26,6 +26,9 @@ from core.analysis.json_text import (
     JSON_VALUES_PER_COLUMN,
     MAX_JSON_LENGTH,
     JsonField,
+    Step,
+    read_apart,
+    written_apart,
 )
 from core.sources.catalog import Column, Table
 
@@ -91,8 +94,22 @@ class ColumnProfile(BaseModel):
     # values (few_valued). Empty when it was not read, or the sample missed none.
     rare: list[ValueCount] = []
     # The fields of the JSON objects it holds, when most of its sampled values are ones
-    # (core.analysis.json_text); empty for any other column.
+    # (core.analysis.json_text); empty for any other column. Those whose path steps beyond
+    # keys are written apart (json_text.written_apart).
     json_fields: list[JsonField] = []
+    # Whether its objects were read for fields beyond keys too (a list's positions, a text
+    # read as JSON): every JSON column's, since they are (False: a profile from before).
+    json_beyond_keys_read: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fields_read_apart(cls, data: Any) -> Any:
+        return read_apart(data, "json_fields")
+
+    # No return type: the schema stays the model's own.
+    @model_serializer(mode="wrap")
+    def _fields_written_apart(self, handler: SerializerFunctionWrapHandler):
+        return written_apart(handler(self), "json_fields")
 
     def listed(self) -> list[ValueCount]:
         """Every value known of it: the sample's, then those only the partition showed."""
@@ -105,7 +122,7 @@ class FieldProfile(ColumnProfile):
     and over the pinned partition when it holds few (rare). `type` is the text the field
     is read as (json_extract_scalar's); `json_fields` is never one's."""
 
-    path: list[str]
+    path: list[Step]
 
 
 class TableProfile(BaseModel):
@@ -133,7 +150,8 @@ class TableProfile(BaseModel):
     partition: PartitionPin | None = None
     columns: list[ColumnProfile] = []
     # The fields of its JSON columns (ColumnProfile.json_fields), each profiled as a column
-    # is (core.analysis.json_values); a field not here was not profiled.
+    # is (core.analysis.json_values); a field not here was not profiled. Those whose path
+    # steps beyond keys are written apart (json_text.written_apart).
     json_field_profiles: list[FieldProfile] = []
     unreadable_columns: list[str] = []
     scanned_bytes: int = 0
@@ -144,6 +162,16 @@ class TableProfile(BaseModel):
     # A run with one fails, rather than publish what was not read (a version whose tables
     # mostly refused a grant would be published active).
     cause: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fields_read_apart(cls, data: Any) -> Any:
+        return read_apart(data, "json_field_profiles")
+
+    # No return type: the schema stays the model's own.
+    @model_serializer(mode="wrap")
+    def _fields_written_apart(self, handler: SerializerFunctionWrapHandler):
+        return written_apart(handler(self), "json_field_profiles")
 
 
 def ident(name: str) -> str:

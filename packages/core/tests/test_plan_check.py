@@ -89,6 +89,7 @@ from test_dead_join_paths import unmet_refused
 from test_family_partitions import combined_refused
 from test_join_days import BY_COUNTRY as DAYS_ASKED
 from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
+from test_json_fields import list_rows_refused
 from test_plan_entered import KNOWN as STICKY
 from test_plan_entered import USERS, _with_metrics, churned, metric_spec
 from test_plan_entered import spec as sticky_spec
@@ -1432,6 +1433,8 @@ def plan_refusals() -> set[str]:
         *(_refusal(s, k) for s, k in near_refused()),
         # A number computed on each row (test_plan_expression.py).
         *(_refusal(s, k) for s, k in expression_refused()),
+        # A JSON list's values counted as rows (test_json_fields.py).
+        *(_refusal(s, k) for s, k in list_rows_refused()),
     }
 
 

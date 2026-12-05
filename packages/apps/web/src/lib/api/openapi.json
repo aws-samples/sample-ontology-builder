@@ -14994,6 +14994,19 @@
     ],
     "title": "ApplyReading"
    },
+   "AsJson": {
+    "properties": {
+     "parse": {
+      "type": "string",
+      "const": "json",
+      "title": "Parse",
+      "default": "json"
+     }
+    },
+    "type": "object",
+    "title": "AsJson",
+    "description": "A step into a text that holds JSON: the text parsed, and its JSON read on. Written\n{\"parse\": \"json\"}."
+   },
    "Asked": {
     "properties": {
      "id": {
@@ -18057,6 +18070,11 @@
       },
       "type": "array",
       "title": "Json Fields"
+     },
+     "json_beyond_keys_read": {
+      "type": "boolean",
+      "title": "Json Beyond Keys Read",
+      "default": false
      }
     },
     "additionalProperties": false,
@@ -18119,6 +18137,11 @@
       "type": "array",
       "title": "Json Fields",
       "default": []
+     },
+     "json_beyond_keys_read": {
+      "type": "boolean",
+      "title": "Json Beyond Keys Read",
+      "default": false
      }
     },
     "type": "object",
@@ -24420,9 +24443,25 @@
       "title": "Json Fields",
       "default": []
      },
+     "json_beyond_keys_read": {
+      "type": "boolean",
+      "title": "Json Beyond Keys Read",
+      "default": false
+     },
      "path": {
       "items": {
-       "type": "string"
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer",
+         "minimum": 0.0
+        },
+        {
+         "$ref": "#/components/schemas/AsJson"
+        }
+       ]
       },
       "type": "array",
       "title": "Path"
@@ -26936,7 +26975,18 @@
     "properties": {
      "path": {
       "items": {
-       "type": "string"
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "integer",
+         "minimum": 0.0
+        },
+        {
+         "$ref": "#/components/schemas/AsJson"
+        }
+       ]
       },
       "type": "array",
       "title": "Path"

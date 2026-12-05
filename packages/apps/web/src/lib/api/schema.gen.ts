@@ -4385,6 +4385,19 @@ export interface components {
             /** Impact Token */
             impact_token: string;
         };
+        /**
+         * AsJson
+         * @description A step into a text that holds JSON: the text parsed, and its JSON read on. Written
+         *     {"parse": "json"}.
+         */
+        AsJson: {
+            /**
+             * Parse
+             * @default json
+             * @constant
+             */
+            parse: "json";
+        };
         /** Asked */
         Asked: {
             /** Id */
@@ -5589,6 +5602,11 @@ export interface components {
             };
             /** Json Fields */
             json_fields?: components["schemas"]["JsonField"][];
+            /**
+             * Json Beyond Keys Read
+             * @default false
+             */
+            json_beyond_keys_read: boolean;
         };
         /** ColumnProfile */
         ColumnProfile: {
@@ -5619,6 +5637,11 @@ export interface components {
              * @default []
              */
             json_fields: components["schemas"]["JsonField"][];
+            /**
+             * Json Beyond Keys Read
+             * @default false
+             */
+            json_beyond_keys_read: boolean;
         };
         /** ColumnRef */
         ColumnRef: {
@@ -8716,8 +8739,13 @@ export interface components {
              * @default []
              */
             json_fields: components["schemas"]["JsonField"][];
+            /**
+             * Json Beyond Keys Read
+             * @default false
+             */
+            json_beyond_keys_read: boolean;
             /** Path */
-            path: string[];
+            path: (string | number | components["schemas"]["AsJson"])[];
         };
         /**
          * Figure
@@ -9676,7 +9704,7 @@ export interface components {
          */
         JsonField: {
             /** Path */
-            path: string[];
+            path: (string | number | components["schemas"]["AsJson"])[];
             /**
              * Kind
              * @enum {string}
