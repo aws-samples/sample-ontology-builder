@@ -786,6 +786,7 @@ export default {
     ownWords: '직접 입력',
     ownWordsHint: '뜻을 문장으로 알려주세요. 예: "신규 고객"은 가입 후 30일이 안 된 고객이야',
     ownChoiceHint: '고를 값을 알려주세요. 예: 가장 최근 것으로',
+    ownRouteHint: '어떻게 이어 볼지 알려주세요. 예: 둘 다 아니고 경유지 기준으로',
     meaningOf: '{{term}}의 뜻',
     answered: '답했습니다. 아래에서 이 답으로 다시 답합니다.',
     forThisQuestion: '고른 답은 이 질문에만 씁니다.',

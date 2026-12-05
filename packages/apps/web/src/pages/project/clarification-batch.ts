@@ -73,7 +73,6 @@ export function clarificationReply(
   const remember =
     !relationship && offer.snapshot.clarification?.kind !== 'choice' && draft.remember;
   if (draft.choice === 'text') {
-    if (relationship) return undefined;
     return draft.text.trim() ? { text: draft.text.trim(), remember } : undefined;
   }
   return draft.choice !== null && offer.snapshot.clarification?.options[draft.choice]
