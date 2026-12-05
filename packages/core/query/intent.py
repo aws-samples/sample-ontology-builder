@@ -23,6 +23,9 @@ from core.query.catalog_blocks import compact_catalog_blocks
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
+from core.query.held import held_answered, is_session, with_references
+from core.query.held import reference as held_reference
+from core.query.held import shown as shown_held
 from core.query.prompt_knowledge import description_shown
 from core.query.spec import QuerySpec
 from core.query.trim import Fitted, fit
@@ -45,6 +48,7 @@ def system() -> str:
         "query/intent/lifecycle",
         "query/intent/code-sets",
         "query/intent/defined-terms",
+        "query/intent/held-definitions",
         "query/intent/concepts",
         "query/intent/document-rules",
     )
@@ -53,12 +57,14 @@ def system() -> str:
 def system_for(snapshot: KnowledgeSnapshot) -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
     column shows `dynamics`, the code sets' only where its catalog lists some, the defined
-    concepts' only where a person defined one (defined_concepts), the concepts' only where a
+    concepts' only where a person defined one (defined_concepts), the held definitions' only
+    where this conversation holds one whole (core.query.held), the concepts' only where a
     column is of one (concept_columns)."""
     left_out = [
         *([] if shows_dynamics(snapshot) else ["query/intent/lifecycle"]),
         *([] if code_set_list(snapshot) else ["query/intent/code-sets"]),
         *([] if any(t.structure for t in snapshot.terms) else ["query/intent/defined-terms"]),
+        *([] if shown_held(snapshot) else ["query/intent/held-definitions"]),
         *([] if concept_columns(snapshot) else ["query/intent/concepts"]),
         *([] if snapshot._document_rules else ["query/intent/document-rules"]),
     ]
@@ -193,6 +199,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         for join in sorted(snapshot.joins, key=lambda join: join.id)
     ]
     codes = {d.id: d.values for d in snapshot.code_domains if d.values}
+    held = shown_held(snapshot)
     terms = [
         # A concept a person defined is applied by the code as defined (defined_concepts):
         # named here with the table of its things, never its conditions, which the model
@@ -203,6 +210,14 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
             "defined": t.structure.table or "",
         }
         if t.structure is not None
+        # One the person defined in this conversation, held (core.query.held): named by its
+        # id, never its words, which the model would otherwise write out again.
+        else {
+            "term": t.term,
+            **({"synonyms": t.synonyms} if t.synonyms else {}),
+            **held_reference(held[key]),
+        }
+        if (key := t.term.strip().casefold()) in held and is_session(t)
         else {
             "term": t.term,
             "meaning": t.meaning,
@@ -380,6 +395,10 @@ def tool_spec(
     # The authoring tool always asks for the nullable declaration. Stored legacy
     # QuerySpecs still default to None; only fresh record lists require a table.
     schema["required"] = list(dict.fromkeys([*schema.get("required", []), "records_from"]))
+    if snapshot is not None and not membership and shown_held(snapshot):
+        # A definition held in this conversation is written by its id: the reference is the
+        # schema's only while one is (a request without one is as before).
+        schema = with_references(schema)
     if snapshot and snapshot.identifier_format == "scoped-v1":
         for model in [schema, *schema.get("$defs", {}).values()]:
             field = model.get("properties", {}).get("table")
@@ -542,7 +561,7 @@ def question_payload(
         # Relative dates ("this year", "last month") count from here, not from today.
         payload["data_until"] = newest
     if answered:
-        payload["answered"] = answered
+        payload["answered"] = held_answered(snapshot, answered)
     return payload
 
 
@@ -578,7 +597,10 @@ def _sent_back(spec: QuerySpec | None, error: str | InvalidSpec) -> list[dict[st
                 {"role": "user", "content": [{"text": retry}]},
             ]
     else:
-        given = json.loads(spec.model_dump_json())
+        from core.query.plan.held import collapsed
+
+        # A held definition the code placed is sent back as the reference it was written as.
+        given = json.loads(collapsed(spec).model_dump_json())
         retry = (
             f"이 spec으로는 답하지 못했습니다: {error}\n"
             "카탈로그에 있는 지표 id와 컬럼만 써서 다시 답하세요."

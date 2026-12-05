@@ -637,6 +637,12 @@ SAID_NOTES = frozenset(
         # to (value_mappings, proposals), in their own values and words.
         "told.mapping_unsourced",
         "told.assumed",
+        # A definition the person gave in this conversation, held and applied by the code,
+        # in its own words and columns (core.query.held, plan/binding.py).
+        "held.applied",
+        "held.changed",
+        "held.applied_over",
+        "told.misbound",
         # What a path's first writing did and was sent back for, in its own values.
         "sent_back.untold_value",
         "sent_back.mapping_unsourced",

@@ -91,6 +91,7 @@ from core.query.path import (
     types_for,
 )
 from core.query.period_calendar import calendar_asked, calendar_guessed
+from core.query.plan import binding
 from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
@@ -1056,6 +1057,7 @@ def _spec_path(
         author_reading,
         execute_query,
         own_rows,
+        read_held,
         read_matches,
         read_meaning,
         read_period,
@@ -1190,6 +1192,32 @@ def _spec_path(
                     }
                 )
         state = replace(state, written=spec)
+        # A definition the person gave in this conversation, held (core.query.held): placed
+        # by the code right after the spec is written, before anything reads it; written by
+        # hand otherwise, or by an id held nowhere, sent back with the reading's other
+        # repairs once (below), then applied over or refused, never silent.
+        held_checked = (
+            attempt == partial_spent and not authored.replayed and state.via_repair is None
+        )
+        held = read_held(
+            state.snapshot,
+            spec,
+            question,
+            may_send_back=held_checked,
+            replayed=authored.replayed,
+        )
+        if held.refused is not None:
+            code, params = held.refused
+            return result.model_copy(
+                update={
+                    "spec": spec,
+                    "status": "not_answerable",
+                    "message": KO[code].format(**params),
+                    "refusal": _refusal(code, params),
+                }
+            ), None
+        spec = held.spec
+        held_said = [*held.notes, *([] if held_checked else binding.said(held.misbound))]
         result.spec = spec
         # Re-authoring could silently change a selected relationship, including a
         # selection supplied by the model itself. Only this exact reading may run. A path
@@ -1248,18 +1276,26 @@ def _spec_path(
             untold, unread = _spec_unsaid(
                 state.snapshot, question, spec, today, history, answered, chosen
             )
-            if lost or told_lost or unsourced or untold or unread:
+            # A held definition written by hand otherwise, or by an id held nowhere, and a
+            # number of one held in parts written elsewhere than it applies (read_held).
+            held_repair, misbound = held.correction, list(held.misbound)
+            if lost or told_lost or unsourced or untold or unread or held_repair or misbound:
                 log.info(
-                    "spec.condition_dropped %s told=%d mapping=%d untold=%d restricting=%d",
+                    "spec.condition_dropped %s told=%d mapping=%d untold=%d restricting=%d "
+                    "held=%d misbound=%d",
                     json.dumps(lost, ensure_ascii=False),
                     len(told_lost),
                     len(unsourced),
                     len(untold),
                     len(unread),
+                    int(held_repair is not None),
+                    len(misbound),
                 )
                 repairs = [
                     *([condition_coverage.repair(lost)] if lost else []),
                     *([told_parts.spec_repair(told_lost)] if told_lost else []),
+                    *([held_repair] if held_repair else []),
+                    *([binding.repair(misbound)] if misbound else []),
                     *([told_parts.spec_mapping_repair(unsourced)] if unsourced else []),
                     *([untold_values.repair(untold, ASK_CLARIFY)] if untold else []),
                     *([restricting_words.sent_back(unread, ASK_CLARIFY)] if unread else []),
@@ -1275,7 +1311,13 @@ def _spec_path(
                 ]
                 sent_words += [u.record.words for u in unread]
                 state = replace(state, failed=(spec, "\n".join(repairs)), why="compile")
-                if not lost and not told_lost and not unsourced:
+                if (
+                    not lost
+                    and not told_lost
+                    and not unsourced
+                    and not held_repair
+                    and not misbound
+                ):
                     unsaid_spent = 1
                     state = replace(state, readings=state.readings + 1)
                 continue
@@ -1398,7 +1440,7 @@ def _spec_path(
                     "notes": list(meaning.notes),
                 }
             ), None
-        period_said = list(meaning.notes)
+        period_said = [*held_said, *meaning.notes]
         reading = meaning.reading
         # A sense refused is said after the family and service gates: a question back
         # they allow is asked, never lost to it.

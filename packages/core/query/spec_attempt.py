@@ -13,6 +13,7 @@ from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from core.analysis.athena import QueryResult
+from core.knowledge.identifiers import canonical_tables
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.age_reference import age_reference
 from core.query.default_filter import (
@@ -22,6 +23,7 @@ from core.query.default_filter import (
 )
 from core.query.engines import Authored, SpecEngine, SpecRequest
 from core.query.execution_trace import span
+from core.query.held import held_in
 from core.query.intent import SpecFailure
 from core.query.matched_values import (
     RunSpec,
@@ -31,8 +33,19 @@ from core.query.matched_values import (
     sent_back,
 )
 from core.query.membership_intent import requested_time
-from core.query.notes import Note
+from core.query.notes import Note, note
 from core.query.path import Fallthrough
+from core.query.plan.binding import Misbound, misbound
+from core.query.plan.held import (
+    HandWritten,
+    HeldRefused,
+    applied_over,
+    hand_written,
+    one_pairing,
+    placed,
+    tagged,
+    unplaced,
+)
 from core.query.relative_days import as_written, resolved
 from core.query.scope_choice import every_reading, picked, picked_all_notes, scope_choice
 from core.query.service_choice import person_words
@@ -131,6 +144,68 @@ def author_reading(
         spec=requested_time(
             question, authored.spec, membership_writer=engine.name == "llm_membership"
         ),
+    )
+
+
+@dataclass(frozen=True)
+class HeldReading:
+    """The spec with the conversation's held definitions placed (plan/held.py), the notes
+    saying each, and what is sent back with the reading's other repairs (an id no
+    definition holds, a definition written by hand otherwise; `correction`) or refused (a
+    definition gone, written otherwise again, or one past its sizes; `refused`); the numbers
+    of a definition held in parts written elsewhere than they apply (plan/binding.py)."""
+
+    spec: QuerySpec
+    notes: tuple[Note, ...] = ()
+    correction: str | None = None
+    refused: tuple[str, dict[str, Any]] | None = None
+    misbound: tuple[Misbound, ...] = ()
+
+
+def read_held(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    question: str,
+    *,
+    may_send_back: bool,
+    replayed: bool = False,
+) -> HeldReading:
+    """`spec` as the model wrote it, its held definitions placed right after: a reference
+    expanded and tagged, a figure or a condition written by hand as a definition is that
+    definition, one written otherwise sent back once (`may_send_back`), then applied over
+    when it is one definition in one place, else refused. A replayed spec is not compared
+    by hand (it is no new writing): placed as it was stored. With nothing held and nothing
+    referred to, `spec` as it is."""
+    held = held_in(snapshot)
+    if not held and not tagged(spec) and not unplaced(spec):
+        return HeldReading(spec)
+    spec = canonical_tables(spec, snapshot.table_aliases)
+    notes: list[Note] = []
+    repairs: list[str] = []
+    hand = hand_written(spec, held, question) if not replayed else HandWritten(spec)
+    spec = hand.spec
+    if hand.unequal:
+        if may_send_back:
+            repairs.append(hand.repair(held))
+        elif one_pairing(hand.unequal):
+            spec = applied_over(spec, hand.unequal)
+            notes.append(note("held.applied_over", term=hand.unequal[0].term))
+        else:
+            return HeldReading(spec, refused=("held.unapplied", {"term": hand.unequal[0].term}))
+    try:
+        found = placed(spec, held)
+    except HeldRefused as refused:
+        return HeldReading(spec, refused=(refused.code, refused.params))
+    if found.unknown or found.misplaced:
+        if not may_send_back:
+            first = (*found.unknown, *found.misplaced)[0]
+            return HeldReading(spec, refused=("held.unknown", {"definition": first}))
+        repairs.append(found.repair(held))
+    return HeldReading(
+        found.spec,
+        (*notes, *found.notes),
+        "\n".join(repairs) or None,
+        misbound=tuple(misbound(found.spec, held.values())),
     )
 
 

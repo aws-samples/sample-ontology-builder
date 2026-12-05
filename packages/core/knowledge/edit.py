@@ -53,6 +53,11 @@ class EditError(ValueError):
     """The change cannot be applied; the message says why, for the user."""
 
 
+# Where a conversation's (or an evaluation run's) own terms come from: the only terms that
+# hold a definition of theirs (TermKnowledge.held).
+SESSION_SOURCES = ("conversation:", "evaluation:")
+
+
 class TableUpdate(BaseModel):
     kind: Literal["table.update"] = "table.update"
     table: str
@@ -1199,6 +1204,10 @@ def _applied(snapshot: KnowledgeSnapshot, change: Change) -> KnowledgeSnapshot:
                 ),
             )
         case TermAdd():
+            if change.term.held is not None and not change.term.source.startswith(SESSION_SOURCES):
+                # A definition held of a conversation (core.query.held) is its own: never
+                # the project's through a change.
+                raise EditError(f"{change.term.term}: 대화에서 정한 정의는 지식에 넣지 않습니다")
             others = [t for t in snapshot.terms if t.term.casefold() != change.term.term.casefold()]
             # A defined concept others rest on, replaced by a word of no definition: they
             # would mean what no definition says (review N11). Defined again, or they first.

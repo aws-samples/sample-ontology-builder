@@ -1,0 +1,111 @@
+"""A reply minted into a held definition (terms.term_from_text, plan/held.minted): asked of a
+reply that writes a number or a word asked as a computed figure or a condition, every other
+term call as it was."""
+
+from test_plan_held import RISK, SCORE, SOURCE, col, num, times
+from test_query_semantics import snapshot
+
+from core.bedrock import READING_ANSWER_TOKENS, SHORT_ANSWER_TOKENS
+from core.knowledge.model import TermKnowledge
+from core.query.held import HeldDefinition, held_of
+from core.query.spec import Clarification
+from core.query.terms import TermDraft, held_rule, holds_structure, system, term_from_text
+
+SNAP = snapshot([RISK])
+
+
+class Scripted:
+    """A model client answering record_term with `draft`, every request kept."""
+
+    def __init__(self, draft: dict) -> None:
+        self.draft, self.calls = draft, []
+
+    def converse(self, **request):
+        self.calls.append(request)
+        return {
+            "output": {"message": {"content": [{"toolUse": {"input": self.draft}}]}},
+            "usage": {"inputTokens": 1, "outputTokens": 1},
+        }
+
+
+ASKED = Clarification(term="risk score", question="How is the risk score computed?")
+COMPUTED = ASKED.model_copy(update={"reads_as": "computed"})
+SAID = "risk score = 0.6 x behaviour + 0.4 x relation"
+
+
+def mint(said: str, draft: dict, asked: Clarification = ASKED, snap=SNAP):
+    client = Scripted(draft)
+    term = term_from_text(asked, said, snap, client, "m", source=SOURCE, added_by="u")
+    return term, client.calls[0]
+
+
+def test_a_reply_writing_no_number_of_a_word_asked_its_meaning_is_asked_as_before():
+    assert not holds_structure(ASKED, "the usual one")
+    term, request = mint("the usual one", {"meaning": "the usual score"})
+    schema = TermDraft.model_json_schema()
+    schema.pop("title", None)
+    assert request["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"] == schema
+    assert request["system"][0]["text"] == system()
+    assert request["inferenceConfig"] == {"maxTokens": SHORT_ANSWER_TOKENS}
+    assert "held" not in request["messages"][0]["content"][0]["text"]
+    assert term.held is None
+
+
+def test_a_formula_with_the_person_s_numbers_is_minted_whole():
+    assert holds_structure(ASKED, SAID) and holds_structure(COMPUTED, "behaviour and relation")
+    term, request = mint(
+        SAID, {"meaning": "a weighted score", "table": "bank.risk", "figure": SCORE}
+    )
+    schema = request["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"]
+    assert {"table", "figure", "condition"} <= set(schema["properties"])
+    # No other definition held: no reference offered.
+    assert "definition" not in schema["$defs"]["Expression"]["properties"]
+    assert request["system"][0]["text"] == system() + held_rule()
+    assert request["inferenceConfig"] == {"maxTokens": READING_ANSWER_TOKENS}
+    held = held_of(term)
+    assert held is not None and held.whole and held.words == SAID
+    assert held.figure is not None and held.figure.op == "+"
+
+
+def test_an_invented_number_holds_the_parts_and_a_bad_structure_none_but_the_meaning():
+    invented = {
+        "meaning": "m",
+        "table": "bank.risk",
+        "figure": {"op": "+", "left": SCORE, "right": num(5)},
+    }
+    held = held_of(mint(SAID, invented)[0])
+    assert held is not None and not held.whole and len(held.parts) == 2
+    broken = {"meaning": "a weighted score", "table": "bank.risk", "figure": {"op": "+"}}
+    term, _ = mint(SAID, broken)
+    assert term.held is None and term.meaning.startswith("a weighted score")
+
+
+def test_a_definition_held_already_is_offered_by_id_to_refer_to():
+    first = held_of(mint(SAID, {"meaning": "m", "table": "bank.risk", "figure": SCORE})[0])
+    assert isinstance(first, HeldDefinition)
+    taught = TermKnowledge(
+        term="risk score",
+        meaning="m",
+        source=SOURCE,
+        added_by="u",
+        added_at=SNAP.created_at,
+        held=first.model_dump(mode="json"),
+    )
+    snap = SNAP.model_copy(update={"terms": [taught]})
+    flag = {
+        "meaning": "m",
+        "table": "bank.risk",
+        "condition": {"compared": {"expression": {"definition": first.id}, "op": ">", "value": 5}},
+    }
+    asked = Clarification(term="high score", question="When is a score high?")
+    term, request = mint("high score: risk score over 5", flag, asked, snap)
+    schema = request["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"]
+    assert schema["$defs"]["Expression"]["properties"]["definition"]["type"] == "string"
+    assert first.id in request["messages"][0]["content"][0]["text"]
+    held = held_of(term)
+    assert held is not None and held.whole and held.kind == "condition"
+
+
+def test_a_weight_on_a_column_the_catalog_lacks_is_not_held():
+    draft = {"meaning": "m", "table": "bank.risk", "figure": times(num(0.6), col("missing"))}
+    assert mint("0.6 x missing", draft)[0].held is None
