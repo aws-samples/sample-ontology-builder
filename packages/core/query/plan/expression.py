@@ -22,7 +22,7 @@ from core.query.plan.bound import (
     BoundNumber,
 )
 from core.query.plan.errors import ResolveError
-from core.query.plan.resolve_tables import _reached, predicate
+from core.query.plan.resolve_tables import _reached, _typed_check
 from core.query.spec import Expression, Mapped
 
 # What a number on each row is aggregated by: an adding or ordering figure of numbers.
@@ -86,7 +86,7 @@ def _mapped(
             column_label=column.label,
         )
     for n in m.numbers:
-        predicate(column, "=", n.value)  # a value of the column's type (filter.value_type)
+        _typed_check(column, n.value)  # a value of the column's type (filter.value_type)
         if not _holds(column, held, n.value):
             raise ResolveError(
                 "expression.value_unheld",
@@ -107,13 +107,10 @@ def held_values(snapshot: KnowledgeSnapshot, column: BoundColumn) -> list[str] |
     """The values a column was measured to hold: every value of its profile when it held
     few (ColumnKnowledge.values, listed only when complete), and the codes of the code list
     it is read through, when the list is whole. None: neither was measured."""
-    known = next((c for c in column.table.knowledge.columns if c.name == column.name), None)
-    if known is None:
-        return None
+    known = next(c for c in column.table.knowledge.columns if c.name == column.name)
     found = list(known.values)
     domain = next((d for d in snapshot.code_domains if d.id == known.code_domain), None)
-    whole = domain is not None and 0 < len(domain.values) < MAX_DOMAIN_VALUES
-    if domain is not None and whole:
+    if domain is not None and len(domain.values) < MAX_DOMAIN_VALUES:
         found += [v for v in domain.values if v not in found]
     return found or None
 
@@ -166,8 +163,7 @@ def scale_of(value: Decimal) -> int:
 
 def digits_of(value: Decimal) -> int:
     """The digits a number is written with, its whole part and its fraction."""
-    whole = len(str(abs(int(value)))) if abs(value) >= 1 else 1
-    return whole + scale_of(value)
+    return len(str(abs(int(value)))) + scale_of(value)  # a fraction's whole part is one 0
 
 
 def column_kind(type_: str) -> tuple[Kind, int]:

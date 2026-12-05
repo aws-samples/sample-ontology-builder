@@ -317,7 +317,7 @@ def _exact_literal(value: Decimal, scale: int) -> exp.Expr:
         whole = format(value.quantize(Decimal(1)), "f")
         return exp.Neg(this=number(whole[1:])) if whole.startswith("-") else number(whole)
     written = value.quantize(Decimal(1).scaleb(-scale))
-    digits = len(str(abs(int(written)))) if abs(written) >= 1 else 1
+    digits = len(str(abs(int(written))))  # a fraction's whole part is one 0
     return cast(string(format(written, "f")), f"DECIMAL({digits + scale},{scale})")
 
 
