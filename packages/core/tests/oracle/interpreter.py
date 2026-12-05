@@ -3824,7 +3824,8 @@ def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None
     def equals(conditions: list[Condition]) -> dict[tuple[str, str, tuple[str, ...]], set[str]]:
         found: dict[tuple[str, str, tuple[str, ...]], set[str]] = {}
         for c in conditions:
-            if c.op == "=" or (c.op == "in" and isinstance(c.value, list) and len(c.value) == 1):
+            one = not isinstance(c.value, list) or len(c.value) == 1  # `in` of one value
+            if c.op == "=" or (c.op == "in" and one):
                 value = c.value[0] if isinstance(c.value, list) else c.value
                 said = day(value)
                 found.setdefault((c.table, c.column, tuple(c.via)), set()).add(

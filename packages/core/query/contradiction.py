@@ -101,9 +101,8 @@ def _asked_equal(
     found: dict[tuple[str, str, tuple[str, ...]], set[str]] = {}
     for c in conditions:
         listed = isinstance(c.value, list)
+        # `in` of one value written alone is that value (the plan reads it as a list of one).
         if c.op in ("=", "in") and (not listed or len(c.value) == 1):
-            if c.op == "in" and not listed:
-                continue
             value = str(c.value[0] if listed else c.value)
             said = day_of(value)
             if said is not None:
