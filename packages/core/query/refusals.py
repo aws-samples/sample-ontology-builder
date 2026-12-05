@@ -64,6 +64,10 @@ PLAN = {
         "날짜·글자는 같은 종류의 값과 비교합니다."
     ),
     "compare.value": "비교 조건에는 다른 측정값이나 숫자 하나가 필요합니다.",
+    "condition.entries_alternative": (
+        "{column}의 entries(그날 새로 그 값이 된 대상)는 any_of·none_of 안에 쓰지 "
+        "않습니다: 질문이나 측정값의 조건, 또는 그 all_of 안에만 씁니다."
+    ),
     "condition.entries_mixed": (
         "{column}의 entries는 유지되는 상태인 값({values})에만 씁니다. 그 밖의 값은 조건을 "
         "나눠 적으세요."
@@ -71,6 +75,10 @@ PLAN = {
     "condition.entries_where": (
         "{column}의 entries(그날 새로 그 값이 된 대상)는 질문이나 측정값의 조건에서, 세는 "
         "테이블의 자기 컬럼에만 씁니다. 그 테이블에 날짜 파티션과 검증된 대상 키가 있어야 합니다."
+    ),
+    "condition.grain": (
+        "{field}: figure(그룹 수치의 비교)는 측정값 labels의 조건에만 씁니다. 행의 "
+        "조건에는 컬럼의 조건이나 compared를 씁니다."
     ),
     "condition.reading_unneeded": (
         "{column}의 조건에는 reading({reading})을 쓰지 않습니다: 그날그날 바뀌는 값이거나 "
@@ -82,6 +90,10 @@ PLAN = {
         "holders(그날 그 값인 대상). 질문이 사건(이탈한, 가입한)을 묻는지 상태(~상태인, 기준, "
         "보유)를 묻는지로 정합니다."
     ),
+    "condition.too_deep": (
+        "{field}: 조건 묶음(all_of·any_of·none_of)은 {depth}겹까지 겹칩니다. 묶음을 펴서 적으세요."
+    ),
+    "condition.too_many": "{field}: 조건 하나에는 조건과 묶음이 모두 {nodes}개까지입니다.",
     "data.join_unmet": (
         "{start_label}의 행은 {goal_label}의 행과 이어지지 않습니다: 그 사이의 조인({joins})은 "
         "부모를 찾는 행이 하나도 없다고 측정됐습니다. 데이터가 이 둘을 잇지 않아, 다른 식으로 "
@@ -198,6 +210,21 @@ PLAN = {
     "join.unverified_scope": (
         "{join}: 비교 조건이나 조회 기간이 검증한 범위를 벗어납니다. "
         "이 범위에서 연결을 다시 확인해야 합니다."
+    ),
+    "labels.as_figure": (
+        "{measure}은(는) 그룹의 이름표(labels)라 비교·순위·정렬·파생이나 다른 이름표의 "
+        "수치로 쓰지 않습니다."
+    ),
+    "labels.fields": (
+        "{label}: 이름표(labels)는 {fields}와(과) 함께 쓰지 않습니다: 이름표가 그 값입니다."
+    ),
+    "labels.figure_on_row": (
+        "{dimension}: 차원의 이름표는 행의 조건(컬럼의 조건, compared)으로 고릅니다. "
+        "그룹 수치(figure)로 고르는 이름표는 측정값의 labels에 둡니다."
+    ),
+    "labels.row_on_group": (
+        "{measure}: 측정값의 이름표는 그룹의 수치(figure)로 고릅니다. 행의 조건으로 "
+        "고르는 이름표는 차원의 labels에 둡니다."
     ),
     "measure.by": (
         "{measure}: {aggregation}에는 값의 컬럼(column)과 순서의 컬럼(by)이 필요합니다."
@@ -534,9 +561,13 @@ PERSON = frozenset(
         "between.metric",
         "bug.contradiction",
         "bug.order",
+        "condition.entries_alternative",
         "condition.entries_mixed",
+        "condition.grain",
         "condition.reading_unneeded",
         "condition.sticky_reading",
+        "condition.too_deep",
+        "condition.too_many",
         "derive.fields",
         "derive.not_additive",
         "derive.two",
@@ -554,6 +585,10 @@ PERSON = frozenset(
         "gap.metric",
         "join.day_unmatched",
         "join.unverified_scope",
+        "labels.as_figure",
+        "labels.fields",
+        "labels.figure_on_row",
+        "labels.row_on_group",
         "measure.by",
         "measure.duplicate",
         "measure.incomplete",

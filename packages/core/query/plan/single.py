@@ -24,6 +24,7 @@ from core.knowledge.sql import partition_pin, spine_range
 from core.query.plan.bound import (
     BoundBetween,
     BoundColumn,
+    BoundCondition,
     BoundDimension,
     BoundJoin,
     BoundMeasure,
@@ -37,8 +38,9 @@ from core.query.plan.bound import (
     SpecPath,
     TimedMeasure,
 )
+from core.query.plan.conditions import required
 from core.query.plan.errors import PlanBug, ResolveError, Unsupported
-from core.query.plan.expression import columns_of, sql_type_of
+from core.query.plan.expression import columns_of, condition_columns, sql_type_of
 from core.query.plan.near import nearby
 from core.query.plan.nodes import (
     NOT_SNAPSHOT,
@@ -173,9 +175,12 @@ def _bucket_column(d: BoundDimension, figures: list[BoundMeasure]) -> BoundColum
 def _chains(spec: BoundSpec, keys: list[GrainKey]) -> list[tuple[BoundJoin, ...]]:
     """Each chain of joins the plan reads through, and every chain before it, in the
     order they are first needed."""
-    columns: list[BoundColumn] = [k.column for k in keys]
+    columns: list[BoundColumn] = [k.column for k in keys if k.labels is None]
+    for k in keys:
+        if k.labels is not None:
+            columns += [x for c, _ in k.labels.branches for x in condition_columns(c)]
     for _, p in spec.filters:
-        columns.append(p.column)
+        columns += condition_columns(p)
     presences = [
         *spec.rows_in,
         *(r for m in _figures(spec) for r in m.rows_in),
@@ -189,7 +194,7 @@ def _chains(spec: BoundSpec, keys: list[GrainKey]) -> list[tuple[BoundJoin, ...]
     windows = [*spec.windows, *(m.window for m in _figures(spec) if m.window is not None)]
     points = [w.anchor for w in windows]
     for m in _figures(spec):
-        columns += [p.column for p in (*m.metric_filters, *m.filters)]
+        columns += [x for p in (*m.metric_filters, *m.filters) for x in condition_columns(p)]
         if m.target is not None:
             columns.append(m.target)
         if m.expression is not None:
@@ -396,7 +401,9 @@ def _partition_ranges(spec: BoundSpec) -> tuple[tuple[BoundPredicate, ...], ...]
     keys = {(t.id, k) for t in spec.tables for k in t.partition_keys}
     ranges = tuple(
         tuple(
-            p for p in (*m.metric_filters, *m.filters) if (p.column.table.id, p.column.name) in keys
+            p
+            for p in (*m.metric_filters, *required(m.filters))
+            if isinstance(p, BoundPredicate) and (p.column.table.id, p.column.name) in keys
         )
         for m in spec.measures
     )
@@ -424,7 +431,7 @@ def _agg(
     empty = _empty(m, spec.period, keys, axis)
     presence = tuple(semi_join(spec, r, "measure", m.label, keys) for r in m.rows_in)
     if rows_kept:
-        own: tuple[BoundPredicate, ...] = ()
+        own: tuple[BoundCondition, ...] = ()
     elif apart_filters:
         own = (*m.metric_filters, *m.filters)
     else:
@@ -501,7 +508,7 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
         # placeholder as one group.
         who = (
             row_identity_of(column.table.knowledge, column.name)
-            if d.grain is None and not d.bins
+            if d.grain is None and not d.bins and d.labels is None
             else None
         )
         keys.append(
@@ -512,6 +519,7 @@ def grain_keys(spec: BoundSpec) -> list[GrainKey]:
                 grain=d.grain,
                 dimension=d.index,
                 bins=d.bins,
+                labels=d.labels,
                 source=frozenset({d.source}),
                 who="value" if who else None,
             )
@@ -954,7 +962,7 @@ def _key_outputs(keys: list[GrainKey]) -> list[Output]:
             "DATE"
             if k.grain
             else "VARCHAR"
-            if k.presence or k.bins or k.who == "kind"
+            if k.presence or k.bins or k.labels or k.who == "kind"
             else who_type(k.column)
             if k.who == "value"
             else sql_type(k.column.type)
@@ -1097,6 +1105,16 @@ def bin_labels(edges: tuple[float, ...]) -> tuple[str, ...]:
     )
 
 
+def among(k: GrainKey) -> tuple[str, ...]:
+    """A key's values in their own order: a number's ranges (dim.bins), or the labels in the
+    order their branches are written, `otherwise` last (dim.labels), each once."""
+    if k.labels is None:
+        return bin_labels(k.bins)
+    written = [label for _, label in k.labels.branches]
+    written += [k.labels.otherwise] if k.labels.otherwise is not None else []
+    return tuple(dict.fromkeys(written))
+
+
 def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
     """§D11 (T3): the first n asked are the first n by the ranked measure (top.measure,
     else the first), shown in the order asked (sort), else in time order when the rows
@@ -1168,10 +1186,10 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
             ),
             n=read,
         )
-    binned = next((k for k in keys if k.bins), None)
+    binned = next((k for k in keys if k.bins or k.labels), None)
     if binned is not None:
-        # In the ranges' order (definition table dim.bins).
-        ranges = SortKey(binned.name, among=bin_labels(binned.bins))
+        # In the ranges' order (definition table dim.bins), the labels' (dim.labels).
+        ranges = SortKey(binned.name, among=among(binned))
         others = [n for n in grain if n != binned.name]
         return Limit(
             input=Sort(

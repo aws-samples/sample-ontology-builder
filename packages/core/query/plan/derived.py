@@ -28,6 +28,7 @@ across its days.
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from functools import reduce
 
 from core.knowledge.days import covered_from, day_of
 from core.knowledge.labels import a_name
@@ -36,11 +37,16 @@ from core.knowledge.row_identity import row_identity_of
 from core.knowledge.sql import spine_range
 from core.query.plan.bound import (
     BoundColumn,
+    BoundCompare,
+    BoundCondition,
     BoundDerived,
     BoundDimension,
+    BoundFigureCondition,
     BoundMeasure,
+    BoundPredicate,
     BoundSpec,
     BoundTable,
+    BoundTree,
     TimedMeasure,
 )
 from core.query.plan.errors import Unsupported
@@ -56,10 +62,14 @@ from core.query.plan.nodes import (
     Derive,
     DerivedFigure,
     DeriveOp,
+    FigureCondition,
+    FigureTree,
     Filter,
     GrainKey,
+    GroupLabels,
     InPeriod,
     Keep,
+    Labelled,
     Meet,
     MetFigure,
     MetRatio,
@@ -81,9 +91,12 @@ from core.query.plan.nodes import (
 )
 from core.query.plan.periods import (
     EVERY_DAY,
+    Days,
+    apart_days,
     bucket_start,
     buckets_off,
     days_kept,
+    join_days,
     meet_days,
     shifted_bucket,
 )
@@ -117,6 +130,8 @@ def made_after(spec: BoundSpec) -> bool:
         or spec.derived
         or spec.top_per_group
         or spec.compare
+        # Each group labelled by its figures (measure.labels).
+        or spec.labels
         # A figure over every row of the question is set beside the groups' (measure.overall).
         or any(m.overall for m in spec.measures)
         # A time-bucketed answer is read over a calendar of its periods (§2.3); a bucket of
@@ -130,7 +145,19 @@ def _base(spec: BoundSpec) -> dict[int, BoundMeasure]:
 
 
 def _labels(spec: BoundSpec) -> dict[int, str]:
-    return {**{m.index: m.label for m in spec.measures}, **{d.index: d.label for d in spec.derived}}
+    return {
+        **{m.index: m.label for m in spec.measures},
+        **{d.index: d.label for d in spec.derived},
+        **{g.index: g.label for g in spec.labels},
+    }
+
+
+def _figure_node(c: BoundFigureCondition) -> FigureCondition:
+    """A condition of a group's figures (measure.labels) as the plan compares them."""
+    if isinstance(c, BoundCompare):
+        other = f"m{c.other}" if c.other is not None else None
+        return Compared(measure=f"m{c.measure}", op=c.op, other=other, value=c.value)
+    return FigureTree(c.kind, tuple(_figure_node(x) for x in c.items))
 
 
 @dataclass(frozen=True)
@@ -571,13 +598,36 @@ def _off_calendar(
         return ()
     kept = EVERY_DAY
     for _, f in spec.filters:
-        if f.code_set is not None or (f.column.table.id, f.column.name) not in axes:
-            continue
-        days = _days_written(f.column, f.values)
-        found = days_kept(f.op, days) if days is not None else None
-        if found is not None:
-            kept = meet_days(kept, found)
+        kept = meet_days(kept, _days_of(f, axes)[0])
     return buckets_off(kept, grain, start, end)
+
+
+def _days_of(c: BoundCondition, axes: set[tuple[str, str]]) -> tuple[Days, Days]:
+    """The days a row a condition keeps can be on (`may`), and those every row of the day is
+    kept on (`must`), by its conditions on the question's own date (spine.kept_days): a
+    condition on that date its days; any other, or a date of a form not said, every day
+    may and none must; a group's its conditions' met (all_of), joined (any_of), or the
+    complement of those any of them must, and must on the complement of those any may
+    (none_of)."""
+    if isinstance(c, BoundTree):
+        found = [_days_of(x, axes) for x in c.items]
+        may, must = [m for m, _ in found], [m for _, m in found]
+        if c.kind == "all_of":
+            return reduce(meet_days, may, EVERY_DAY), reduce(meet_days, must, EVERY_DAY)
+        nothing: Days = ()
+        either = reduce(join_days, may, nothing), reduce(join_days, must, nothing)
+        if c.kind == "any_of":
+            return either
+        return apart_days(either[1]), apart_days(either[0])
+    if (
+        not isinstance(c, BoundPredicate)
+        or c.code_set is not None
+        or (c.column.table.id, c.column.name) not in axes
+    ):
+        return EVERY_DAY, ()
+    written = _days_written(c.column, c.values)
+    kept = days_kept(c.op, written) if written is not None else None
+    return (kept, kept) if kept is not None else (EVERY_DAY, ())
 
 
 def _days_written(column: BoundColumn, values: tuple[str, ...]) -> list[date] | None:
@@ -725,6 +775,21 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
             ),
             source=frozenset(d.source for d in each),
         )
+    if spec.labels:
+        rel = Labelled(
+            input=rel,
+            labels=tuple(
+                GroupLabels(
+                    name=f"m{g.index}",
+                    branches=tuple((_figure_node(c), label) for c, label in g.branches),
+                    otherwise=g.otherwise,
+                    source=g.source,
+                )
+                for g in spec.labels
+            ),
+            source=frozenset(g.source for g in spec.labels),
+        )
+        types = {**types, **{f"m{g.index}": "VARCHAR" for g in spec.labels}}
     grain = tuple(k.name for k in keys)
     # D11: compare keeps groups before the first n of each is taken (I16).
     if spec.compare:
@@ -766,16 +831,24 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
         )
         for k in keys
     ]
+    labelled = {g.index: g for g in spec.labels}
     for i in range(spec.outputs):
         name = f"m{i}"
         found = derived.get(i)
+        source = (
+            found.source
+            if found
+            else labelled[i].source
+            if i in labelled
+            else _base(spec)[i].source
+        )
         outputs.append(
             Output(
                 name=name,
                 label=labels[i],
                 sql_type=_type(found, types) if found else types[name],
                 value=name,
-                source=frozenset({found.source if found else _base(spec)[i].source}),
+                source=frozenset({source}),
                 role="measure",
             )
         )

@@ -1,7 +1,11 @@
 """A number computed on each row (definition table measure.expression), bound: its columns
 reached from the counted row (its own, or N:1), each a number; a mapped column's values each
-one the column was measured to hold; and the SQL type the computation has, as Trino types
-it (exact but for a division, whose quotient is a DOUBLE).
+one the column was measured to hold; a number chosen by conditions on the row
+(expression.case); and the SQL type the computation has, as Trino types it (exact but for a
+division, whose quotient is a DOUBLE).
+
+A condition on the row (definition table cond.tree) is bound here too, the two reading each
+other: a case chooses by conditions, and a condition compares numbers computed on the row.
 
 The numbers are exact as the writer wrote them (a model's JSON number read back as its
 shortest decimal: 0.2 is 0.2, never the binary double nearest it).
@@ -16,14 +20,27 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.sql import is_number
 from core.query.plan.bound import (
     BoundArithmetic,
+    BoundCase,
     BoundColumn,
+    BoundCompared,
+    BoundCondition,
     BoundExpression,
     BoundMapped,
     BoundNumber,
+    BoundPredicate,
+    BoundTree,
 )
 from core.query.plan.errors import ResolveError
-from core.query.plan.resolve_tables import _reached, _typed_check
-from core.query.spec import Expression, Mapped
+from core.query.plan.resolve_tables import _condition, _reached, _typed_check
+from core.query.spec import (
+    CONDITION_DEPTH,
+    CONDITION_NODES,
+    Condition,
+    ConditionTree,
+    Expression,
+    Mapped,
+    tree_shape,
+)
 
 # What a number on each row is aggregated by: an adding or ordering figure of numbers.
 EXPRESSION_AGGREGATIONS = frozenset({"sum", "avg", "min", "max"})
@@ -65,12 +82,128 @@ def bound_expression(
         return BoundNumber(exact(e.number))
     if e.mapped is not None:
         return _mapped(snapshot, counted, e.mapped, measure, field)
+    if e.case is not None:
+        return BoundCase(
+            tuple(
+                (
+                    bound_condition(snapshot, counted, b.when, measure, f"{field}.case.{i}.when"),
+                    bound_expression(snapshot, counted, b.then, measure, f"{field}.case.{i}.then"),
+                )
+                for i, b in enumerate(e.case.branches)
+            ),
+            bound_expression(snapshot, counted, e.case.otherwise, measure, f"{field}.case.else")
+            if e.case.otherwise is not None
+            else None,
+        )
     assert e.op is not None and e.left is not None and e.right is not None
     return BoundArithmetic(
         e.op,
         bound_expression(snapshot, counted, e.left, measure, f"{field}.left"),
         bound_expression(snapshot, counted, e.right, measure, f"{field}.right"),
     )
+
+
+def bound_condition(
+    snapshot: KnowledgeSnapshot,
+    counted: str,
+    c: Condition | ConditionTree,
+    measure: str,
+    field: str,
+) -> BoundCondition:
+    """A condition on each row of `counted` (definition table cond.tree): a column's, as a
+    filter reads it; a number computed on the row compared; or a group of them. Refused past
+    CONDITION_DEPTH groups nested or CONDITION_NODES nodes, and where it compares a group's
+    figure (a group's labels only: plan/conditions.py)."""
+    nodes, depth = tree_shape(c)
+    if depth > CONDITION_DEPTH:
+        raise ResolveError("condition.too_deep", field=field, depth=CONDITION_DEPTH)
+    if nodes > CONDITION_NODES:
+        raise ResolveError("condition.too_many", field=field, nodes=CONDITION_NODES)
+    return _bound_condition(snapshot, counted, c, measure, field)
+
+
+def _bound_condition(
+    snapshot: KnowledgeSnapshot,
+    counted: str,
+    c: Condition | ConditionTree,
+    measure: str,
+    field: str,
+) -> BoundCondition:
+    if isinstance(c, Condition):
+        return _condition(snapshot, counted, c, field=field)
+    if c.figure is not None:
+        raise ResolveError("condition.grain", field=field)
+    if c.compared is not None:
+        x = c.compared
+        left = bound_expression(snapshot, counted, x.expression, measure, f"{field}.compared")
+        right: BoundExpression = (
+            BoundNumber(exact(x.value))
+            if x.value is not None
+            else bound_expression(
+                snapshot, counted, _other(x.other), measure, f"{field}.compared.other"
+            )
+        )
+        kind_of(left, measure)  # refused here when past what a decimal holds
+        kind_of(right, measure)
+        return BoundCompared(left, x.op, right)
+    kind: Literal["all_of", "any_of", "none_of"] = (
+        "all_of" if c.all_of else "any_of" if c.any_of else "none_of"
+    )
+    return BoundTree(
+        kind,
+        tuple(
+            _bound_condition(snapshot, counted, inner, measure, f"{field}.{kind}.{i}")
+            for i, inner in enumerate(c.items)
+        ),
+    )
+
+
+def _other(e: Expression | None) -> Expression:
+    assert e is not None  # a compared holds a value or another (its validator)
+    return e
+
+
+def condition_columns(c: BoundCondition) -> Iterator[BoundColumn]:
+    """The columns a condition on the row reads, its numbers' too, in order."""
+    if isinstance(c, BoundPredicate):
+        yield c.column
+    elif isinstance(c, BoundCompared):
+        yield from columns_of(c.left)
+        yield from columns_of(c.right)
+    elif isinstance(c, BoundTree):
+        for inner in c.items:
+            yield from condition_columns(inner)
+
+
+def predicates_in(c: BoundCondition) -> Iterator[BoundPredicate]:
+    """The conditions on a column anywhere in a condition (in a case it compares too), in
+    order."""
+    if isinstance(c, BoundPredicate):
+        yield c
+    elif isinstance(c, BoundCompared):
+        for e in (c.left, c.right):
+            yield from expression_predicates(e)
+    elif isinstance(c, BoundTree):
+        for inner in c.items:
+            yield from predicates_in(inner)
+
+
+def expression_predicates(e: BoundExpression) -> Iterator[BoundPredicate]:
+    """The conditions on a column a case of an expression chooses by, in order."""
+    if isinstance(e, BoundCase):
+        for when, _ in e.branches:
+            yield from predicates_in(when)
+    for inner in _inside(e):
+        yield from expression_predicates(inner)
+
+
+def compared_in(c: BoundCondition) -> Iterator[BoundCompared]:
+    """The numbers compared in a condition (not inside a case one of them holds)."""
+    if isinstance(c, BoundCompared):
+        yield c
+    elif isinstance(c, BoundTree):
+        for inner in c.items:
+            yield from compared_in(inner)
 
 
 def _mapped(
@@ -132,7 +265,7 @@ def _same_number(a: str, b: str) -> bool:
 
 
 def columns_of(e: BoundExpression) -> Iterator[BoundColumn]:
-    """The columns an expression reads, in order."""
+    """The columns an expression reads, a case's conditions' too, in order."""
     if isinstance(e, BoundColumn):
         yield e
     elif isinstance(e, BoundMapped):
@@ -140,18 +273,47 @@ def columns_of(e: BoundExpression) -> Iterator[BoundColumn]:
     elif isinstance(e, BoundArithmetic):
         yield from columns_of(e.left)
         yield from columns_of(e.right)
+    elif isinstance(e, BoundCase):
+        for when, then in e.branches:
+            yield from condition_columns(when)
+            yield from columns_of(then)
+        if e.otherwise is not None:
+            yield from columns_of(e.otherwise)
+
+
+def _inside(e: BoundExpression) -> Iterator[BoundExpression]:
+    """The expressions directly inside one: an operation's two; a case's numbers and those
+    its conditions compare."""
+    if isinstance(e, BoundArithmetic):
+        yield from (e.left, e.right)
+    elif isinstance(e, BoundCase):
+        for when, then in e.branches:
+            for compared in compared_in(when):
+                yield from (compared.left, compared.right)
+            yield then
+        if e.otherwise is not None:
+            yield e.otherwise
 
 
 def mapped_of(e: BoundExpression) -> Iterator[BoundMapped]:
     if isinstance(e, BoundMapped):
         yield e
-    elif isinstance(e, BoundArithmetic):
-        yield from mapped_of(e.left)
-        yield from mapped_of(e.right)
+    for inner in _inside(e):
+        yield from mapped_of(inner)
+
+
+def cases_of(e: BoundExpression) -> Iterator[BoundCase]:
+    """The cases an expression holds, outermost first."""
+    if isinstance(e, BoundCase):
+        yield e
+    for inner in _inside(e):
+        yield from cases_of(inner)
 
 
 def divides(e: BoundExpression) -> bool:
-    return isinstance(e, BoundArithmetic) and (e.op == "/" or divides(e.left) or divides(e.right))
+    return (isinstance(e, BoundArithmetic) and e.op == "/") or any(
+        divides(inner) for inner in _inside(e)
+    )
 
 
 def scale_of(value: Decimal) -> int:
@@ -198,6 +360,8 @@ def kind_of(e: BoundExpression, measure: str) -> tuple[Kind, int]:
         if any(digits_of(v) > MOST_SCALE for v in values):
             raise ResolveError("expression.too_precise", measure=measure, scale=str(MOST_SCALE))
         return numbers_kind(values)
+    if isinstance(e, BoundCase):
+        return case_kind(e, measure)
     if e.op == "/":
         return "double", 0
     left, right = kind_of(e.left, measure), kind_of(e.right, measure)
@@ -209,6 +373,24 @@ def kind_of(e: BoundExpression, measure: str) -> tuple[Kind, int]:
     if scale > MOST_SCALE:
         raise ResolveError("expression.too_precise", measure=measure, scale=str(scale))
     return "decimal", scale
+
+
+def case_kind(e: BoundCase, measure: str) -> tuple[Kind, int]:
+    """A case's numbers typed together as Trino types a CASE's results (their common
+    supertype): integers while all are, decimals of the most digits after the point any
+    has once one is, a DOUBLE once one is (each is cast to it: lower_values). The numbers
+    its conditions compare are typed too (refused past what a decimal holds), not with it."""
+    for when, _ in e.branches:
+        for compared in compared_in(when):
+            kind_of(compared.left, measure)
+            kind_of(compared.right, measure)
+    kinds = [kind_of(then, measure) for _, then in e.branches]
+    kinds += [kind_of(e.otherwise, measure)] if e.otherwise is not None else []
+    if any(k == "double" for k, _ in kinds):
+        return "double", 0
+    if all(k == "integer" for k, _ in kinds):
+        return "integer", 0
+    return "decimal", max(scale for _, scale in kinds)
 
 
 def sql_type_of(e: BoundExpression, measure: str) -> str:

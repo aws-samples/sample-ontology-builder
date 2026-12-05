@@ -17,7 +17,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query.default_filter import defaulted_by
 from core.query.notes import Note, note
 from core.query.plan.resolve_tables import _reaches
-from core.query.spec import Measure, QuerySpec
+from core.query.spec import Condition, ConditionTree, Measure, QuerySpec, condition_columns
 
 
 def _counted_on(snapshot: KnowledgeSnapshot, measure: Measure) -> str | None:
@@ -39,7 +39,11 @@ def _borrowed(
     share through its joins: it holds the asker's scope through it (resolve), which is
     then kept, never dropped with the figures left out (that part would be answered
     unscoped)."""
-    own = {c.table for c in spec.filters if defaulted_by(snapshot, spec, c) == term}
+    own = {
+        c.table
+        for c in spec.filters
+        if isinstance(c, Condition) and defaulted_by(snapshot, spec, c) == term
+    }
     return any(
         left is not None and left not in own and _reaches(snapshot, left, table) for left in still
     )
@@ -67,14 +71,24 @@ def without_figures(
         or spec.during is not None
     ):
         return None
-    if any(m.derive is not None or m.divide_by or m.ranked_by for m in spec.measures):
+    if any(
+        m.derive is not None or m.labels is not None or m.divide_by or m.ranked_by
+        for m in spec.measures
+    ):
         return None
     still = {_counted_on(snapshot, m) for m in left}
     gone = {_counted_on(snapshot, spec.measures[i]) for i in figures} - still
     if None in gone or None in still:
         return None
-    filters = []
+    filters: list[Condition | ConditionTree] = []
     for c in spec.filters:
+        if not isinstance(c, Condition):
+            # A tree (cond.tree) is the question's own, never a default's share: kept
+            # when it reads no table left out, else not left out unsaid.
+            if any(table in gone for table, _ in condition_columns(c)):
+                return None
+            filters.append(c)
+            continue
         term = defaulted_by(snapshot, spec, c)
         if c.table not in gone or (
             term is not None and _borrowed(snapshot, spec, still, term, c.table)

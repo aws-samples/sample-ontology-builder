@@ -23,7 +23,7 @@ from typing import Any
 from core.analysis.profile import SAMPLE_ROWS, ident, literal
 from core.knowledge.json_columns import read_expr
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from core.query.spec import QuerySpec
+from core.query.spec import QuerySpec, column_leaves
 from core.sqltree import render
 
 # What one probe may read at most, by its bound before it runs.
@@ -379,7 +379,7 @@ def resolved_by_value(
     said = set(literals(question)) | {v for ref in refs for v in ref.values if v.strip()}
     wanted = [
         (c.table, c.column, v)
-        for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]
+        for c in column_leaves([*spec.filters, *(f for m in spec.measures for f in m.filters)])
         if c.op in ("=", "in")
         for v in (c.value if isinstance(c.value, list) else [c.value])
         if v in said and c.table in tables

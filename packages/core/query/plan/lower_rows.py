@@ -15,20 +15,24 @@ from core.knowledge.json_columns import own_columns, read_expr
 from core.knowledge.row_identity import who as row_who
 from core.query.plan.bound import (
     BoundColumn,
+    BoundCompared,
+    BoundCondition,
     BoundInside,
     BoundJoin,
     BoundPredicate,
     BoundTable,
+    BoundTree,
     OwnRule,
     ParentRule,
 )
-from core.query.plan.errors import ResolveError
+from core.query.plan.errors import PlanBug, ResolveError
 from core.query.plan.lower_values import (
     _UNIT_SECONDS,
     _moment,
     as_day,
     bucket,
     compare,
+    expression_sql,
     in_period,
     typed,
 )
@@ -200,9 +204,43 @@ def _beside(
     return rows, flags
 
 
-def condition(q: _Query, p: BoundPredicate) -> exp.Expr:
-    """A condition as SQL: compare's, or a code set's (in_code_set)."""
-    return in_code_set(q, p) if p.code_set is not None else compare(p, q.ref(p.column))
+_COMPARED = {
+    "=": exp.EQ,
+    "!=": exp.NEQ,
+    ">": exp.GT,
+    ">=": exp.GTE,
+    "<": exp.LT,
+    "<=": exp.LTE,
+}
+
+
+def condition(q: _Query, c: BoundCondition) -> exp.Expr:
+    """A condition on the row as SQL (definition table cond.tree): a column's, compare's or
+    a code set's (in_code_set); numbers computed on the row compared, a row of no number on
+    either side kept by none (`!=` neither); every one of a group's (all_of), any (any_of),
+    or none: NOT of any, COALESCEd to FALSE, so that a row any one of them is unknown on is
+    in it, as each condition holds or does not (a NULL row in a complement's, §2.3)."""
+    if isinstance(c, BoundPredicate):
+        return in_code_set(q, c) if c.code_set is not None else compare(c, q.ref(c.column))
+    if isinstance(c, BoundCompared):
+
+        def inner(x: BoundCondition) -> exp.Expr:
+            return condition(q, x)
+
+        left = expression_sql(q.ref, c.left, inner)
+        right = expression_sql(q.ref, c.right, inner)
+        return _COMPARED[c.op](this=left, expression=right)
+    if isinstance(c, BoundTree):
+        items = [condition(q, x) for x in c.items]
+        if c.kind == "all_of":
+            kept = all_of(items)
+            assert kept is not None
+            return exp.paren(kept, copy=False)
+        either = exp.paren(any_of(items), copy=False)
+        if c.kind == "any_of":
+            return either
+        return exp.not_(exp.func("coalesce", either, exp.false()))
+    raise PlanBug("bug.node", node="condition", detail=f"a {type(c).__name__} on a row")
 
 
 def in_code_set(q: _Query, p: BoundPredicate) -> exp.Expr:
