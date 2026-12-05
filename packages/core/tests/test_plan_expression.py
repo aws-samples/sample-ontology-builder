@@ -289,6 +289,72 @@ def test_measure_holds_its_expression_in_the_spec_s_identity():
     assert plain.model_dump() != computed.model_dump()
 
 
+def refusal_of(s: QuerySpec, known=KNOWN) -> tuple[str, dict]:
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, s, today_is=T)
+    return refused.value.code, refused.value.params
+
+
+def test_each_field_an_expression_is_not_written_beside_is_named():
+    hops = col("hops")
+    day = {"table": "net.sessions", "column": "session_id"}
+    for extra, named in [
+        ({"column": "hops"}, "column"),
+        ({"by": "session_id"}, "by"),
+        ({"gap": {"by": "session_id", "per": "device_id"}}, "gap"),
+        ({"between": {"start": day, "end": day}}, "between"),
+        ({"divide_by": "net.sessions.hops"}, "divide_by"),
+        ({"column": "hops", "by": "session_id"}, "column, by"),
+    ]:
+        # A metric to divide by, so the expression is what is refused.
+        code, params = refusal_of(
+            spec(figure(hops, "sum", "x", **extra)), expression_refused()[5][1]
+        )
+        assert (code, params) == ("expression.fields", {"measure": "x", "fields": named}), extra
+    for agg in ("count", "count_distinct", "median", "first"):
+        code, params = refusal_of(spec(figure(hops, agg, "x")))
+        assert (code, params) == ("expression.aggregation", {"measure": "x", "aggregation": agg})
+    for agg in ("sum", "avg", "min", "max"):
+        assert compile_plan(KNOWN, spec(figure(hops, agg, "x")), today_is=T).sql
+    metric_spec, known = expression_refused()[5]
+    assert refusal_of(metric_spec, known) == ("expression.metric", {"measure": "x"})
+    code, params = refusal_of(spec(figure(op("*", num(1e-30), num(1e-20)), "sum", "x")))
+    assert (code, params) == ("expression.too_precise", {"measure": "x", "scale": "50"})
+
+
+def test_a_column_reached_two_ways_is_refused_at_its_place_in_the_expression():
+    twice = table(
+        "net.sessions",
+        [
+            column("hops", "bigint", "measure"),
+            column("device_id", "string", "identifier"),
+            column("spare_id", "string", "identifier"),
+        ],
+    )
+    known = snapshot(
+        [twice, DEVICES],
+        [
+            join("net.sessions", "net.devices", ("device_id", "device_id")),
+            join("net.sessions", "net.devices", ("spare_id", "device_id")).model_copy(
+                update={"id": "spare"}
+            ),
+        ],
+    )
+    tree = op("+", col("hops"), op("*", num(2), col("risk", "net.devices")))
+    code, params = refusal_of(spec(figure(tree, "sum")), known)
+    assert code == "path.ambiguous"
+    assert params["field"] == "measures[0].expression.right.right"
+    vpn = {
+        "mapped": {
+            "table": "net.devices",
+            "column": "risk",
+            "numbers": [{"value": "1", "number": 1}],
+        }
+    }
+    code, params = refusal_of(spec(figure(op("-", vpn, num(1)), "sum")), known)
+    assert (code, params["field"]) == ("path.ambiguous", "measures[0].expression.left")
+
+
 def test_an_expression_s_columns_are_read_and_its_figure_is_owed_a_note():
     from dataclasses import replace
 
@@ -547,3 +613,23 @@ def test_the_formula_and_each_mapped_column_s_numbers_are_said():
     assert said == [("measure.expression", {"measure": "level", "formula": "sessions.hops * 0.5"})]
     one = compile_plan(KNOWN, spec(figure(col("hops"), "sum")), today_is=T)
     assert "m0=sum(sessions.hops)" in one.explain
+
+
+def test_each_figure_is_declared_and_cast_as_its_aggregation_types_it():
+    decimal, whole = op("*", col("pattern"), num(0.2)), op("+", col("hops"), num(1))
+    for agg, e, declared, aggregated in [
+        (
+            "avg",
+            decimal,
+            "DOUBLE",
+            "AVG(CAST((t0.\"pattern\" * CAST('0.2' AS DECIMAL(2, 1))) AS DOUBLE))",
+        ),
+        ("sum", decimal, "DECIMAL(38,3)", "SUM((t0.\"pattern\" * CAST('0.2' AS DECIMAL(2, 1))))"),
+        ("max", decimal, "DECIMAL(38,3)", "MAX((t0.\"pattern\" * CAST('0.2' AS DECIMAL(2, 1))))"),
+        ("sum", whole, "BIGINT", 'SUM((t0."hops" + 1))'),
+        ("min", whole, "BIGINT", 'MIN((t0."hops" + 1))'),
+        ("avg", whole, "DOUBLE", 'AVG((t0."hops" + 1))'),
+    ]:
+        planned = compile_plan(KNOWN, spec(figure(e, agg, "x")), today_is=T)
+        assert f"Project outputs: m0 {declared}" in planned.explain, agg
+        assert aggregated in planned.sql, agg

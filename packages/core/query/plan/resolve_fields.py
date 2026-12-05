@@ -561,7 +561,6 @@ def _expression(
         "gap": m.gap,
         "between": m.between,
         "divide_by": m.divide_by,
-        "denominator_scope": m.denominator_scope,
     }
     taken = [name for name, value in beside.items() if value]
     if taken:

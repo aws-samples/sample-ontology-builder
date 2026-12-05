@@ -1222,7 +1222,7 @@ def _places(value: Decimal) -> int:
 
 def _expression_checked(data: Data, table: str, m: Measure, column: str | None, agg: str) -> str:
     """D33's refusals, then the SQL type of the number (integer, decimal, double)."""
-    beside = [m.column or column, m.by, m.gap, m.between, m.divide_by, m.denominator_scope]
+    beside = [m.column or column, m.by, m.gap, m.between, m.divide_by]
     if any(beside):
         raise Undefined("expression.fields", "a number of each row beside another value")
     if agg not in _EXPRESSION_AGGREGATIONS:
