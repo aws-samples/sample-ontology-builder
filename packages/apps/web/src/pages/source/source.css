@@ -2965,6 +2965,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  /* The row's own space below: its buttons are taller than the heading, whose margin
+     alone left them touching the first file. */
+  margin-bottom: 14px;
+}
+
+.csv-imports-head h2 {
+  margin-bottom: 0;
 }
 
 /* What a list lights on the map: its tables stand out, not only brighter */
