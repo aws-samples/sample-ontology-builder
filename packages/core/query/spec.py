@@ -425,6 +425,12 @@ class Mapped(BaseModel):
 
 # The most nodes one expression holds: a formula a person or a document writes out.
 EXPRESSION_NODES = 64
+
+
+def _unset(value: object) -> bool:
+    return value is None
+
+
 ExpressionOp = Literal["+", "-", "*", "/"]
 
 
@@ -451,13 +457,25 @@ class Expression(BaseModel):
         description="조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 "
         "맞는 조건의 then, 맞는 것이 없으면 otherwise(없으면 그 행은 값이 없다)",
     )
+    # A figure a person defined in this conversation, by its id (query/held.py): expanded
+    # by the code into its definition before anything reads the spec (plan/held.placed),
+    # never compiled as written. Its schema is the model's only while one is held
+    # (intent.tool_spec), so a request without one is as before.
+    definition: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
+    # "<id>@<digest>" on a node the code expanded from a held definition: taken out and
+    # placed again from the definitions as they are now. Never the model's.
+    held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
     def _one_node(self) -> Self:
-        kinds = [x is not None for x in (self.column, self.number, self.mapped, self.op, self.case)]
+        kinds = [
+            x is not None
+            for x in (self.column, self.number, self.mapped, self.op, self.case, self.definition)
+        ]
         if sum(kinds) != 1:
             raise PydanticCustomError(
-                "expression_node", "an expression node is one of column, number, mapped, op, case"
+                "expression_node",
+                "an expression node is one of column, number, mapped, op, case, definition",
             )
         if (self.op is not None) != (self.left is not None and self.right is not None) or (
             self.op is None and (self.left is not None or self.right is not None)
@@ -482,7 +500,7 @@ class Expression(BaseModel):
 
     def columns(self) -> list[tuple[str, str]]:
         """(table, column) of each column it reads, a mapped one's and a case's conditions'
-        too, in order."""
+        too, in order (a held definition not yet expanded: none)."""
         if self.column is not None:
             return [(self.column.table, self.column.column)]
         if self.mapped is not None:
@@ -580,6 +598,12 @@ class ConditionTree(BaseModel):
         description="그룹의 수치(measures의 순서)를 숫자나 다른 수치와 견주는 조건: 측정값의 "
         "labels에서만",
     )
+    # The rows a condition a person defined in this conversation keeps, by its id
+    # (query/held.py): expanded by the code as Expression.definition is.
+    definition: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
+    # "<id>@<digest>" on a tree the code expanded from a held definition (Expression.held);
+    # a held condition on one column is that condition alone under all_of.
+    held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
     def _one_node(self) -> Self:
@@ -589,11 +613,13 @@ class ConditionTree(BaseModel):
             bool(self.none_of),
             self.compared is not None,
             self.figure is not None,
+            self.definition is not None,
         ]
         if sum(kinds) != 1:
             raise PydanticCustomError(
                 "condition_node",
-                "a condition tree node is one of all_of, any_of, none_of, compared, figure",
+                "a condition tree node is one of all_of, any_of, none_of, compared, figure, "
+                "definition",
             )
         return self
 
@@ -606,7 +632,8 @@ class ConditionTree(BaseModel):
 def condition_leaves(
     c: Condition | ConditionTree,
 ) -> Iterator[Condition | NumbersCompared | MeasureCompare]:
-    """Every leaf of a condition (itself, when it is one), in order."""
+    """Every leaf of a condition (itself, when it is one), in order: a held definition not
+    yet expanded holds none."""
     if isinstance(c, Condition):
         yield c
     elif c.compared is not None:
