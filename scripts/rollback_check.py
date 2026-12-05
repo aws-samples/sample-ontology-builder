@@ -175,6 +175,7 @@ def _notes() -> list[Any]:
 
 def _snapshot() -> Any:
     from core.analysis.interpret import ColumnRole, Filter, TableRole
+    from core.analysis.json_text import JsonField
     from core.knowledge.model import (
         CodeDomain,
         ColumnKnowledge,
@@ -299,6 +300,30 @@ def _snapshot() -> Any:
                         proposed_exclusion_scope="row",
                         proposed_exclusion_scope_reason="행의 상태",
                         proposed_exclusion_scope_by=RUN,
+                    ),
+                    column(
+                        "attrs",
+                        "string",
+                        "attribute",
+                        # Known to a newer tree only: a field's values measured all, and
+                        # a field of numbers written as text.
+                        json_fields=[
+                            JsonField(
+                                path=["tier"],
+                                kind="text",
+                                seen=4,
+                                values=["high", "low"],
+                                values_complete=True,
+                            ),
+                            JsonField(
+                                path=["fee"],
+                                kind="text",
+                                seen=4,
+                                values=["12.5", "3"],
+                                values_complete=False,
+                                numeric_text=True,
+                            ),
+                        ],
                     ),
                     column("paid_at", "timestamp", "time"),
                     column("dt", "string", "time", partition_key=True),

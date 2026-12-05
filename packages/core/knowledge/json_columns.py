@@ -16,7 +16,7 @@ source_columns leaves the fields out): SQL naming a field as a column is refused
 
 from sqlglot import exp
 
-from core.analysis.json_text import FIELD_VALUES, NUMBER_KINDS, JsonField, field_expr
+from core.analysis.json_text import FIELD_VALUES, JsonField, field_expr
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.sqltree import column as col
 
@@ -34,7 +34,7 @@ def field_column(source: ColumnKnowledge, field: JsonField) -> ColumnKnowledge:
     listed when its profile measured them all (JsonField.values_complete), as a column's
     are. A field not profiled lists a text's or a boolean's when the objects read whole
     showed fewer than json_text keeps of one."""
-    type_, role = _NUMBER if field.kind in NUMBER_KINDS else _KINDS[field.kind]
+    type_, role = _NUMBER if field.reads_number else _KINDS[field.kind]
     listed = (
         field.values_complete
         if field.values_complete is not None

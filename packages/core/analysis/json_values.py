@@ -11,8 +11,8 @@ reads_sql), and the field is known by what that measures (measured):
   saw all of them and they are few and short. A condition's value, or a value a figure
   maps to a number, is then checked against them.
 - a field of text whose values are numbers (`{"fee": "12.5"}`, or numbers and such text
-  mixed) is numeric_text (numbers_as_text): read as a number is, a value that is none
-  NULL.
+  mixed) is numeric_text (JsonField.numeric_text, numbers_as_text): read as a number is,
+  a value that is none NULL.
 """
 
 import json
@@ -112,7 +112,9 @@ def measured(
     of them when `listed` (knowledge.assemble's listing of the profile: None, not listed)."""
     if profile is None:
         return field
-    kind = "numeric_text" if field.kind == "text" and numbers_as_text(profile) else field.kind
+    numeric = field.kind == "text" and numbers_as_text(profile)
     if listed is None:
-        return field.model_copy(update={"kind": kind, "values_complete": False})
-    return field.model_copy(update={"kind": kind, "values_complete": True, "values": listed})
+        return field.model_copy(update={"numeric_text": numeric, "values_complete": False})
+    return field.model_copy(
+        update={"numeric_text": numeric, "values_complete": True, "values": listed}
+    )

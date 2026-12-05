@@ -9657,7 +9657,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "text" | "number" | "numeric_text" | "boolean" | "array";
+            kind: "text" | "number" | "boolean" | "array";
             /** Seen */
             seen: number;
             /**
@@ -9667,6 +9667,11 @@ export interface components {
             values: string[];
             /** Values Complete */
             values_complete?: boolean | null;
+            /**
+             * Numeric Text
+             * @default false
+             */
+            numeric_text: boolean;
         };
         /** JsonImport */
         JsonImport: {

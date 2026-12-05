@@ -273,7 +273,8 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # key from the root. None where the text is no JSON, a key is missing, the value is JSON
 # null, an object or a list, or a step meets no object. A boolean is the text 'true' or
 # 'false', a number its JSON text, a text itself. A number or a number written as text
-# (kind number, numeric_text) is that text read as a number: digits with an optional sign,
+# (kind number, or text marked numeric_text) is that text read as a number: digits with an
+# optional sign,
 # fraction and exponent, spaces around it allowed; None where it is none (n/a, '', 1,000).
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
@@ -377,7 +378,7 @@ def _stored_float(column: ColumnKnowledge, value: Any) -> Any:
 _FIELD_NUMBER = re.compile(r"\s*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?\s*")
 
 
-def _field_value(text: Any, path: list[str], kind: str) -> Any:
+def _field_value(text: Any, path: list[str], number: bool) -> Any:
     """D34: a row's value of a JSON field."""
     if not isinstance(text, str):
         return None
@@ -397,7 +398,7 @@ def _field_value(text: Any, path: list[str], kind: str) -> Any:
         written = json.dumps(node)
     else:
         written = str(node)
-    if kind not in ("number", "numeric_text"):
+    if not number:
         return written
     return float(written) if _FIELD_NUMBER.fullmatch(written) else None
 
@@ -419,18 +420,20 @@ def _with_json_fields(
         if not fields:
             tables.append(t)
             continue
-        numbers = ("number", "numeric_text")
+        number = {
+            n: f.kind == "number" or (f.kind == "text" and f.numeric_text) for _, n, f in fields
+        }
         added = [
             ColumnKnowledge(
                 name=n,
-                type="double" if f.kind in numbers else "string",
-                role="measure" if f.kind in numbers else "dimension",
+                type="double" if number[n] else "string",
+                role="measure" if number[n] else "dimension",
             )
-            for _, n, f in fields
+            for _, n, _ in fields
         ]
         tables.append(t.model_copy(update={"columns": [*t.columns, *added]}))
         read[t.id] = [
-            (*r, *(_field_value(r[i], f.path, f.kind) for i, _, f in fields))
+            (*r, *(_field_value(r[i], f.path, number[n]) for i, n, f in fields))
             for r in rows.get(t.id, [])
         ]
     if read == rows:
