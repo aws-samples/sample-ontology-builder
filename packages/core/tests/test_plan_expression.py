@@ -353,6 +353,22 @@ def test_a_column_reached_two_ways_is_refused_at_its_place_in_the_expression():
     }
     code, params = refusal_of(spec(figure(op("-", vpn, num(1)), "sum")), known)
     assert (code, params["field"]) == ("path.ambiguous", "measures[0].expression.left")
+    # The join named (via) is the one read, for a column and for a mapped one.
+    graded = DEVICES.model_copy(
+        update={"columns": [*DEVICES.columns, column("grade", "string", "code", values=["A"])]}
+    )
+    known = known.model_copy(update={"tables": [twice, graded]})
+    risk = {"column": {"table": "net.devices", "column": "risk", "via": ["spare"]}}
+    grade = {
+        "mapped": {
+            "table": "net.devices",
+            "column": "grade",
+            "via": ["spare"],
+            "numbers": [{"value": "A", "number": 1}],
+        }
+    }
+    planned = compile_plan(known, spec(figure(op("+", risk, grade), "sum")), today_is=T)
+    assert planned.sql.count(" JOIN ") == 1 and 'ON t0."spare_id" = t1."device_id"' in planned.sql
 
 
 def test_an_expression_s_columns_are_read_and_its_figure_is_owed_a_note():
@@ -444,6 +460,8 @@ def test_a_mapped_value_is_one_of_the_column_s_type_and_a_number_by_its_value():
     assert bound(on("lvl", "2.0"), levels).numbers == (("2.0", Decimal(5)),)
     assert bound(on("lvl", "3"), levels).numbers == (("3", Decimal(5)),)
     assert refused(on("lvl", "4"), levels).code == "expression.value_unheld"
+    _, unread = one_column("lvl", "bigint", ["x"])
+    assert refused(on("lvl", "1"), unread).code == "expression.value_unheld"
     _, odd = one_column("lvl", "bigint", ["x", "1"])
     assert bound(on("lvl", "1"), odd).numbers == (("1", Decimal(5)),)
 
@@ -469,6 +487,7 @@ def test_the_values_held_are_the_profile_s_and_a_whole_code_list_s():
     assert coded({"A": "a", "B": "b"}, ["B", "C"]) == ["B", "C", "A"]
     assert coded({}, []) is None
     assert coded({}, ["B"]) == ["B"]
+    assert coded({"A": "a"}, []) == ["A"]
     assert coded({f"k{i}": "" for i in range(500)}, ["B"]) == ["B"]
     assert len(coded({f"k{i}": "" for i in range(499)}, [])) == 499
     t, _ = one_column("c", "string", ["Z"], code_domain="other")
@@ -498,6 +517,7 @@ def test_a_column_s_kind_as_its_type_says():
     assert column_kind("DECIMAL(10, 3)") == ("decimal", 3)
     assert column_kind("decimal(10)") == ("decimal", 0)
     assert column_kind("decimal") == ("decimal", 0)
+    assert column_kind("decimal (10,3)") == ("decimal", 3)
     assert [column_kind(t) for t in ("double", "float", "real")] == [("double", 0)] * 3
     assert [column_kind(t) for t in ("bigint", "integer", "tinyint")] == [("integer", 0)] * 3
     assert numbers_kind([Decimal(2), Decimal(-3)]) == ("integer", 0)
@@ -539,6 +559,15 @@ def test_a_computation_past_what_a_decimal_holds_is_refused():
     with pytest.raises(ResolveError):
         kind(mapped("vpn", {"Yes": 1.5e-38}))
     assert kind(num(1e-37)) == ("decimal", 37)
+    # Said of the measure at any depth of the expression, on either side.
+    deep = op("*", num(1e-20), num(1e-19))
+    for tree in (op("+", num(1), deep), op("+", deep, num(1))):
+        with pytest.raises(ResolveError) as error:
+            kind(tree)
+        assert error.value.params == {"measure": "m", "scale": "39"}
+    with pytest.raises(ResolveError) as error:
+        sql_type_of(bound(deep), "m")
+    assert error.value.params == {"measure": "m", "scale": "39"}
 
 
 def sql_of(e: dict, known=KNOWN) -> str:
@@ -548,12 +577,23 @@ def sql_of(e: dict, known=KNOWN) -> str:
 def test_each_part_is_written_as_trino_computes_it_exactly():
     narrow = table(
         "net.sessions",
-        [column(n, t, "measure") for n, t in (("a", "tinyint"), ("b", "smallint"), ("r", "real"))],
+        [
+            column(n, t, "measure")
+            for n, t in (("a", "tinyint"), ("b", "smallint"), ("r", "real"), ("f", "float"))
+        ],
     )
     known = snapshot([narrow])
     assert sql_of(col("a"), known) == "CAST(a AS BIGINT)"
     assert sql_of(col("b"), known) == "CAST(b AS BIGINT)"
     assert sql_of(col("r"), known) == "CAST(r AS DOUBLE)"
+    assert sql_of(col("f"), known) == "CAST(f AS DOUBLE)"
+    # Every number of a mapped column at one scale, its otherwise's too.
+    assert sql_of(mapped("vpn", {"Yes": 1}, 0.5)) == (
+        "CASE vpn WHEN 'Yes' THEN CAST('1.0' AS DECIMAL(2, 1)) "
+        "ELSE CAST('0.5' AS DECIMAL(2, 1)) END"
+    )
+    # A number written in an exponent is written out in digits.
+    assert sql_of(num(1e-7)) == "CAST('0.0000001' AS DECIMAL(8, 7))"
     assert sql_of(col("browsers")) == "CAST(browsers AS BIGINT)"
     assert [sql_of(col(n)) for n in ("hops", "pattern")] == ["hops", "pattern"]
     assert sql_of(col("risk", "net.devices")) == "risk"
@@ -633,3 +673,12 @@ def test_each_figure_is_declared_and_cast_as_its_aggregation_types_it():
         planned = compile_plan(KNOWN, spec(figure(e, agg, "x")), today_is=T)
         assert f"Project outputs: m0 {declared}" in planned.explain, agg
         assert aggregated in planned.sql, agg
+
+
+def test_a_number_written_in_an_exponent_is_said_in_digits():
+    tiny = mapped("vpn", {"Yes": 1e-7}, 2e-7)
+    planned = compile_plan(KNOWN, spec(figure(op("*", tiny, num(1e-7)), "sum")), today_is=T)
+    said = {n.code: n.params for n in planned.notes}
+    assert said["measure.expression"]["formula"] == "sessions.vpn * 0.0000001"
+    assert said["expression.mapped"]["numbers"] == "Yes = 0.0000001"
+    assert said["expression.mapped"]["otherwise"] == "0.0000002"
