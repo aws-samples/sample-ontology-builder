@@ -389,6 +389,8 @@ export default {
       '前の回答を直した最初のクエリが、{{table}} の行を順位付けまたは切り詰めた後でしか条件 {{condition}} をかけなかったため、書き直させました。',
     condition_dropped:
       "最初の解釈が質問の '{{words}}' を条件として持たなかったため、解釈し直させました。",
+    missing_found:
+      '最初の解釈がないとした {{names}} がカタログまたはこの会話にあるため、解釈し直させました。',
   },
   figure: {
     document_definition_used:
@@ -476,6 +478,8 @@ export default {
       '最初の結果のある数値がすべてのグループで同じ（他の数値はグループごとに異なる）だったため、解釈し直しました。',
     retried_partial:
       '最初の解釈が計算できない数値ひとつのために質問全体に答えなかったため、残りに答えるよう解釈し直しました。',
+    retried_missing_found:
+      '最初の解釈がカタログまたはこの会話にあるものをないとして答えなかったため、解釈し直しました。',
     retried_unshown: '最初の結果が質問の求めた表示を示していなかったため、解釈し直しました。',
     figure_left_out: "'{{figure}}' は計算していません。計算に必要なもの: {{needs}}",
     constant_figure_kept: '{{measure}}はすべてのグループで{{value}}です。',

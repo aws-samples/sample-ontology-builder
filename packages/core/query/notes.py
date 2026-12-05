@@ -558,6 +558,9 @@ KO = {
     "sent_back.condition_dropped": (
         "처음 해석이 질문의 '{words}'을(를) 조건으로 담지 않아 다시 해석하게 했습니다."
     ),
+    "sent_back.missing_found": (
+        "처음 해석이 없다고 한 {names}이(가) 카탈로그나 이 대화에 있어 다시 해석하게 했습니다."
+    ),
     "figure.project_definition": (
         "이 프로젝트의 정의는 {project}({project_table})입니다. 이 답은 다른 정의인 "
         "{metric}({table})으로 셌습니다."
@@ -683,6 +686,9 @@ KO = {
     "answer.retried_partial": (
         "첫 해석이 계산할 수 없는 수치 하나 때문에 질문 전체에 답하지 않아, 나머지를 답하도록 "
         "다시 해석했습니다."
+    ),
+    "answer.retried_missing_found": (
+        "첫 해석이 카탈로그나 이 대화에 있는 것을 없다며 답하지 않아 다시 해석했습니다."
     ),
     "answer.constant_figure_kept": "{measure}은(는) 모든 그룹에서 {value}(으)로 같습니다.",
     "answer.catalog_linked": "질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).",
