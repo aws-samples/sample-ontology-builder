@@ -40,6 +40,7 @@ from core.query.plan.bound import (
     BoundDerived,
     BoundDimension,
     BoundDuring,
+    BoundExpression,
     BoundGap,
     BoundHaving,
     BoundInside,
@@ -63,6 +64,12 @@ from core.query.plan.bound import (
     TimelessMeasure,
 )
 from core.query.plan.errors import PlanRefusal, ResolveError, Unsupported
+from core.query.plan.expression import (
+    EXPRESSION_AGGREGATIONS,
+    bound_expression,
+    columns_of,
+    kind_of,
+)
 from core.query.plan.near import bound_near
 from core.query.plan.periods import (
     bucket_start,
@@ -395,8 +402,15 @@ def _measure(
         agg, column, metric_time = aggregation, m.column, None
         conditions, below, caveats = list(m.filters), m.divide_by if divide else None, ()
         metric_conditions = []
-        if column is None and agg != "count" and m.gap is None and m.between is None:
+        if (
+            column is None
+            and agg != "count"
+            and m.gap is None
+            and m.between is None
+            and m.expression is None
+        ):
             raise ResolveError("measure.needs_column", measure=m.label, aggregation=agg)
+    expression = _expression(snapshot, table.id, m, source, metric is not None, column, agg)
     gap = None
     if m.gap is not None:
         if metric is not None:
@@ -502,6 +516,7 @@ def _measure(
         by=by,
         between=between,
         window=window,
+        expression=expression,
         source=source,
         metric=metric.id if metric else None,
         metric_filters=metric_filters,
@@ -522,6 +537,40 @@ def _measure(
             )
         raise ResolveError("period.no_time", measure=m.label, table=table.label or table.id)
     return TimelessMeasure(**common)
+
+
+def _expression(
+    snapshot: KnowledgeSnapshot,
+    counted: str,
+    m: Measure,
+    source: SpecPath,
+    of_metric: bool,
+    column: str | None,
+    agg: str,
+) -> BoundExpression | None:
+    """Definition table measure.expression: a number computed on each row, the measure's own
+    (no metric's), aggregated as numbers are, in place of a column and of any other value
+    of each row (a gap, a between) or a denominator."""
+    if m.expression is None:
+        return None
+    if of_metric:
+        raise ResolveError("expression.metric", measure=m.label)
+    beside = {
+        "column": column,
+        "by": m.by,
+        "gap": m.gap,
+        "between": m.between,
+        "divide_by": m.divide_by,
+        "denominator_scope": m.denominator_scope,
+    }
+    taken = [name for name, value in beside.items() if value]
+    if taken:
+        raise ResolveError("expression.fields", measure=m.label, fields=", ".join(taken))
+    if agg not in EXPRESSION_AGGREGATIONS:
+        raise ResolveError("expression.aggregation", measure=m.label, aggregation=agg)
+    bound = bound_expression(snapshot, counted, m.expression, m.label, f"{source}.expression")
+    kind_of(bound, m.label)  # refused here when past what a decimal holds
+    return bound
 
 
 def _name_beside(
@@ -914,6 +963,8 @@ def _states_of_the_rows_days(
         columns += [p.column for p in (*m.metric_filters, *m.filters)]
         if m.target is not None:
             columns.append(m.target)
+        if m.expression is not None:
+            columns += columns_of(m.expression)
     for column in columns:
         for j in column.via:
             if j.on_newest:

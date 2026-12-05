@@ -1786,11 +1786,13 @@ def _what_it_asks(
             result.model_copy(update={"status": "chat", "message": plain(spec.chat)}),
             None,
         )
-    if says_a_formula(snapshot, question):
+    if says_a_formula(snapshot, question, spec):
         # A word a document defines as a formula over a row's columns (CCS = (1 -
-        # FalsePosProb) x DecodeConf ...): no spec computes it, so the spec neither asks
-        # what it is nor refuses it; a later path, writing SQL with the formula, answers
-        # (2026-12-03: BIRD-Interact lite turns refused "a spec aggregates one column").
+        # FalsePosProb) x DecodeConf ...) this spec computes by no expression reading each
+        # of its columns: the spec neither asks what it is nor refuses it, nor answers by an
+        # approximation; a later path, writing SQL with the formula, answers (2026-12-03:
+        # BIRD-Interact lite turns refused "a spec aggregates one column"). One it computes
+        # on each row is compiled, its compile's checks holding it (2026-12-05).
         said = asked_sentence("refused_shape", options="")
         refused = result.model_copy(update={"status": "not_answerable", "message": said})
         return spec, (refused, _fell("shape", said, shape="definition.formula"))
@@ -1867,7 +1869,7 @@ def _what_it_asks(
             # fields a JSON column holds, ended answers SQL had given before).
             fell = fell.model_copy(update={"code": SPEC_UNVERIFIED})
         return spec, (refused, fell)
-    if needs_another_path(snapshot, question):
+    if needs_another_path(snapshot, question, spec):
         # A document's definition the question is read with compares two columns of a row:
         # no condition of a spec says it, so a later path, writing SQL, answers.
         said = asked_sentence("refused_shape", options="")

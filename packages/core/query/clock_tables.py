@@ -55,6 +55,7 @@ def _simple(spec: QuerySpec) -> bool:
             or m.window
             or m.gap
             or m.between
+            or m.expression
             or m.period_shift
             or m.ranked_by
             or m.reading

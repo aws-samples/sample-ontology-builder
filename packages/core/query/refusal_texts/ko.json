@@ -167,5 +167,12 @@
   "top_share.unranked": "상위 퍼센트를 매길 값을 정하지 못해 계산하지 않았습니다.",
   "window.anchor_self": "{{text}}",
   "window.empty": "{{text}}",
-  "window.unreachable": "{{table_label}}의 기록에서 기간 창의 날짜({{column_label}})에 닿지 않아 계산하지 않았습니다."
+  "window.unreachable": "{{table_label}}의 기록에서 기간 창의 날짜({{column_label}})에 닿지 않아 계산하지 않았습니다.",
+  "expression.aggregation": "{{measure}}: 행마다 계산한 값은 합계·평균·최솟값·최댓값으로만 집계할 수 있어 계산하지 않았습니다.",
+  "expression.fields": "{{measure}}: 행마다 계산하는 식과 행마다의 다른 값을 한 수치에 함께 쓸 수 없어 계산하지 않았습니다.",
+  "expression.metric": "{{measure}}: 등록된 지표에는 행마다 계산하는 식을 더할 수 없어 계산하지 않았습니다.",
+  "expression.not_number": "{{measure}}: {{column_label}}은(는) 수가 아니라 식에 쓸 수 없어 계산하지 않았습니다.",
+  "expression.too_precise": "{{measure}}: 식의 소수 자릿수가 {{scale}}자리를 넘어 정확히 계산할 수 없습니다.",
+  "expression.value_unheld": "{{measure}}: {{column_label}}에는 '{{value}}' 값이 없어 계산하지 않았습니다. 있는 값: {{held}}.",
+  "expression.values_unmeasured": "{{measure}}: {{column_label}}({{column}})이(가) 어떤 값을 갖는지 측정되지 않아, 수로 읽을 값이 그 컬럼의 값인지 확인할 수 없습니다."
 }

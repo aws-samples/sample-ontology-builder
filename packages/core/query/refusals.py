@@ -120,6 +120,31 @@ PLAN = {
         "{dimension}: 구간(bins)은 숫자 컬럼을 경계값으로 나눌 때 쓰고, 시간 단위와 함께 "
         "쓰지 않습니다."
     ),
+    "expression.aggregation": (
+        "{measure}: 행마다 계산하는 식(expression)은 sum·avg·min·max로 집계합니다"
+        " ({aggregation}이(가) 아니라)."
+    ),
+    "expression.fields": (
+        "{measure}: 식(expression)은 {fields}와(과) 함께 쓰지 않습니다: 식이 행마다의 값입니다."
+    ),
+    "expression.metric": (
+        "{measure}: 식(expression)은 지표가 아닌 측정값에 씁니다(table과 aggregation으로)."
+    ),
+    "expression.not_number": (
+        "{measure}: {column_label}({column})은(는) 수가 아니라 식의 수로 쓸 수 없습니다. "
+        "값마다 수를 정했다면 mapped로 씁니다."
+    ),
+    "expression.too_precise": (
+        "{measure}: 식의 소수 자릿수가 {scale}자리를 넘어 정확히 계산할 수 없습니다."
+    ),
+    "expression.value_unheld": (
+        "{measure}: {column_label}({column})에는 '{value}' 값이 없습니다. 있는 값: {held}. "
+        "mapped에는 컬럼에 저장된 값을 그대로 씁니다."
+    ),
+    "expression.values_unmeasured": (
+        "{measure}: {column_label}({column})이(가) 어떤 값을 갖는지 측정되지 않아, 수로 읽을 "
+        "값이 그 컬럼의 값인지 확인할 수 없습니다."
+    ),
     # The definition table's family.combined: a family read combined, as one population
     # in parts.
     "family.columns_differ": (
@@ -492,6 +517,11 @@ PERSON = frozenset(
         "derive.two",
         "derive.within_whole",
         "dimension.bins",
+        "expression.aggregation",
+        "expression.fields",
+        "expression.metric",
+        "expression.not_number",
+        "expression.value_unheld",
         "filter.empty_list",
         "filter.value_unchecked",
         "gap.between",

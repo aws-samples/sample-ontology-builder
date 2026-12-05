@@ -8527,6 +8527,30 @@ export interface components {
             scope?: ("entity" | "row") | null;
         };
         /**
+         * Expression
+         * @description A number computed on each row (definition table measure.expression): a column, a
+         *     number, a column's values read as numbers (`mapped`), or two expressions combined by
+         *     `op`. Exactly one of them.
+         */
+        Expression: {
+            /** @description 수 컬럼 하나 (측정값 테이블, 또는 N:1 조인으로 닿는 테이블) */
+            column?: components["schemas"]["ColumnRef"] | null;
+            /**
+             * Number
+             * @description 수 하나 (가중치, 나누는 수)
+             */
+            number?: number | null;
+            /** @description 값을 수로 읽는 컬럼 */
+            mapped?: components["schemas"]["Mapped"] | null;
+            /**
+             * Op
+             * @description left와 right를 잇는 연산: + - * /. 0으로 나누면 그 행은 값이 없다
+             */
+            op?: ("+" | "-" | "*" | "/") | null;
+            left?: components["schemas"]["Expression"] | null;
+            right?: components["schemas"]["Expression"] | null;
+        };
+        /**
          * Fallthrough
          * @description A path that did not answer, and why: what the QuerySpec should learn next.
          */
@@ -10193,6 +10217,58 @@ export interface components {
              */
             error: string;
         };
+        /**
+         * Mapped
+         * @description A column's values read as numbers, as the person's or a document's words map them
+         *     ("Yes = 1, Suspected = 0.5, anything else = 0"): each value the column holds that the
+         *     words name, its number; every other row (one of no value too, as a complement keeps it,
+         *     §2.3) `otherwise`, or no number at all when the words give none. The compiler checks
+         *     each value against the values the column was measured to hold.
+         */
+        Mapped: {
+            /**
+             * Table
+             * @description database.table
+             */
+            table: string;
+            /**
+             * Column
+             * @description 값을 수로 읽을 컬럼
+             */
+            column: string;
+            /**
+             * Via
+             * @description 이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. 예: 출발 공항과 도착 공항 중 출발 관계. 비우면 유일한 경로만 자동으로 따른다
+             * @default []
+             */
+            via: string[];
+            /**
+             * Numbers
+             * @description 질문·답변·문서가 말한 값마다 그 수 (Yes → 1, Suspected → 0.5)
+             */
+            numbers: components["schemas"]["MappedNumber"][];
+            /**
+             * Otherwise
+             * @description 목록에 없는 값(값이 없는 행도)의 수: 말이 정했을 때만(그 밖은 0 → 0). 말하지 않았으면 null, 그 행은 값이 없다
+             */
+            otherwise?: number | null;
+        };
+        /**
+         * MappedNumber
+         * @description One value of a column and the number it is read as.
+         */
+        MappedNumber: {
+            /**
+             * Value
+             * @description 컬럼에 저장된 값 그대로(코드 컬럼이면 코드 값)
+             */
+            value: string;
+            /**
+             * Number
+             * @description 그 값을 읽을 수
+             */
+            number: number;
+        };
         /** Mapping */
         Mapping: {
             /** Document Id */
@@ -10510,6 +10586,8 @@ export interface components {
              * @description 지표가 없을 때만. count(*)면 null
              */
             column?: string | null;
+            /** @description 지표가 없을 때 행마다 계산하는 수(점수·지수처럼 컬럼 여럿을 식으로 묶은 값, 값을 수로 읽는 mapped 포함): 이때 column은 비우고 aggregation(sum·avg·min·max)이 그 값을 집계한다. 행이 대상마다 하나가 아니면 대상의 키로 나눈 차원과 max로 대상마다 한 값 */
+            expression?: components["schemas"]["Expression"] | null;
             /**
              * Label
              * @description 결과 컬럼 이름(한국어)
