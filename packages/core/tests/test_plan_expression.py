@@ -316,6 +316,11 @@ def test_each_field_an_expression_is_not_written_beside_is_named():
         assert (code, params) == ("expression.aggregation", {"measure": "x", "aggregation": agg})
     for agg in ("sum", "avg", "min", "max"):
         assert compile_plan(KNOWN, spec(figure(hops, agg, "x")), today_is=T).sql
+    code, params = refusal_of(spec(figure(op("*", col("note"), num(2)), "sum", "x")))
+    assert (code, params) == (
+        "expression.not_number",
+        {"measure": "x", "column": "note", "column_label": "note"},
+    )
     metric_spec, known = expression_refused()[5]
     assert refusal_of(metric_spec, known) == ("expression.metric", {"measure": "x"})
     code, params = refusal_of(spec(figure(op("*", num(1e-30), num(1e-20)), "sum", "x")))
@@ -673,6 +678,25 @@ def test_each_figure_is_declared_and_cast_as_its_aggregation_types_it():
         planned = compile_plan(KNOWN, spec(figure(e, agg, "x")), today_is=T)
         assert f"Project outputs: m0 {declared}" in planned.explain, agg
         assert aggregated in planned.sql, agg
+
+
+def test_a_daily_snapshot_s_column_in_an_expression_is_its_state_on_the_row_s_own_day():
+    from test_plan_join_snapshot_day import ALIGNED, CHARS, HOLD, UNALIGNED, WEEK
+    from test_query_semantics import compiled
+
+    tree = op("*", col("qty", HOLD.id), col("level", CHARS.id))
+    figure_of_each_row = {"table": HOLD.id, "aggregation": "sum", "label": "x", "expression": tree}
+    asked = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": [figure_of_each_row],
+            "period": WEEK.model_dump(mode="json"),
+        }
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(UNALIGNED, asked)
+    assert refused.value.code == "join.day_unmatched"
+    assert compiled(ALIGNED, asked).sql
 
 
 def test_a_number_written_in_an_exponent_is_said_in_digits():
