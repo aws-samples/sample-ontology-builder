@@ -199,9 +199,60 @@ class BoundArithmetic:
     right: BoundExpression
 
 
+@dataclass(frozen=True)
+class BoundCase:
+    """A number chosen by ordered conditions on the row (definition table expression.case): the
+    first branch whose condition holds gives its number, none `otherwise` (None: NULL)."""
+
+    branches: tuple[tuple[BoundCondition, BoundExpression], ...]
+    otherwise: BoundExpression | None
+
+
 # A number on each row (definition table measure.expression): a numeric column (its own, or
-# one it reaches N:1), a number, a mapped column, or two of them combined.
-BoundExpression = BoundColumn | BoundNumber | BoundMapped | BoundArithmetic
+# one it reaches N:1), a number, a mapped column, two of them combined, or one of several
+# chosen by conditions on the row (expression.case).
+BoundExpression = BoundColumn | BoundNumber | BoundMapped | BoundArithmetic | BoundCase
+
+
+@dataclass(frozen=True)
+class BoundCompared:
+    """A number computed on each row compared with another (a number written: BoundNumber),
+    definition table cond.tree: a row of no number on either side holds no comparison."""
+
+    left: BoundExpression
+    op: CompareOp
+    right: BoundExpression
+    # Where the spec writes it, when it is a list's own condition (nodes.read_paths): the
+    # branches of one inside a tree are read by their place in it.
+    source: SpecPath = ""
+
+
+@dataclass(frozen=True)
+class BoundTree:
+    """The rows where every one of its conditions holds (all_of), at least one (any_of), or
+    none (none_of): definition table cond.tree. Each condition holds or does not (a NULL row
+    is in a complement's, §2.3, and in no comparison's), so none_of is the complement of
+    any_of, its NULL rows in."""
+
+    kind: Literal["all_of", "any_of", "none_of"]
+    items: tuple[BoundCondition, ...]
+    # Where the spec writes it, when it is a list's own condition (nodes.read_paths).
+    source: SpecPath = ""
+
+
+# A condition on each row (definition table cond.tree): on a column of the row, a number
+# computed on the row compared, or a tree of them.
+BoundCondition = BoundPredicate | BoundCompared | BoundTree
+
+
+@dataclass(frozen=True)
+class BoundLabels:
+    """A label of each row chosen by ordered branches (definition table dim.labels): the
+    first whose condition holds gives its label, none `otherwise` (None: no label, NULL)."""
+
+    branches: tuple[tuple[BoundCondition, str], ...]
+    otherwise: str | None
+    source: SpecPath = ""  # the breakdown's (dimensions[i])
 
 
 @dataclass(frozen=True)
@@ -221,7 +272,7 @@ class TimedMeasure:
     label: str
     agg: Aggregation
     target: BoundColumn | None
-    filters: tuple[BoundPredicate, ...]
+    filters: tuple[BoundCondition, ...]
     table: BoundTable
     time: BoundColumn
     additivity: Additivity
@@ -268,7 +319,7 @@ class TimelessMeasure:
     label: str
     agg: Aggregation
     target: BoundColumn | None
-    filters: tuple[BoundPredicate, ...]
+    filters: tuple[BoundCondition, ...]
     table: BoundTable
     additivity: Additivity
     source: SpecPath
@@ -524,6 +575,34 @@ class BoundCompare:
 
 
 @dataclass(frozen=True)
+class BoundFigureTree:
+    """Groups whose figures hold every one of its conditions (all_of), any (any_of) or none
+    (none_of): definition table measure.labels, a tree of BoundCompare."""
+
+    kind: Literal["all_of", "any_of", "none_of"]
+    items: tuple[BoundFigureCondition, ...]
+
+
+# A condition of a group's figures (definition table measure.labels): one compared, or a tree
+# of them. Of a grain of its own: never a row's (BoundCondition), so no plan reads one where
+# the other is.
+BoundFigureCondition = BoundCompare | BoundFigureTree
+
+
+@dataclass(frozen=True)
+class BoundGroupLabel:
+    """A label of each group chosen by its figures (definition table measure.labels), at its
+    place among the measures: the first branch whose condition holds gives its label, none
+    `otherwise` (None: no label, NULL)."""
+
+    index: int
+    label: str
+    branches: tuple[tuple[BoundFigureCondition, str], ...]
+    otherwise: str | None
+    source: SpecPath
+
+
+@dataclass(frozen=True)
 class BoundDimension:
     index: int
     label: str
@@ -542,6 +621,9 @@ class BoundDimension:
     rows_in: BoundRowsIn | None = None
     # A number's range among these edges (definition table dim.bins).
     bins: tuple[float, ...] = ()
+    # A label of each row chosen by conditions on it (definition table dim.labels); `column`
+    # is then the first column they read, of the row's own reading.
+    labels: BoundLabels | None = None
 
 
 @dataclass(frozen=True)
@@ -624,7 +706,7 @@ class BoundSpec:
     tables: tuple[BoundTable, ...]  # the counted tables, in order
     measures: tuple[BoundMeasure, ...]
     dimensions: tuple[BoundDimension, ...]
-    filters: tuple[tuple[SpecPath, BoundPredicate], ...]
+    filters: tuple[tuple[SpecPath, BoundCondition], ...]
     period: BoundPeriod | None
     rules: tuple[tuple[str, tuple[BoundRule, ...]], ...]  # table -> its rules
     top: int | None
@@ -667,14 +749,17 @@ class BoundSpec:
     # over.top_share).
     top_share: BoundTopShare | None = None
     membership: BoundMembership | None = None
+    # Labels of each group chosen by its figures (definition table measure.labels).
+    labels: tuple[BoundGroupLabel, ...] = ()
 
     def output_of(self, m: BoundMeasure) -> str:
         return m.name or f"m{m.index}"
 
     @property
     def outputs(self) -> int:
-        """How many figures the answer shows: the measures and the derived ones."""
-        return len(self.measures) + len(self.derived)
+        """How many figures the answer shows: the measures, the derived ones and the
+        labels of the groups."""
+        return len(self.measures) + len(self.derived) + len(self.labels)
 
     def rules_of(self, table_id: str) -> tuple[BoundRule, ...]:
         return dict(self.rules).get(table_id, ())

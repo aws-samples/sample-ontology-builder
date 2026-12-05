@@ -22,7 +22,7 @@ from core.knowledge.semantics import _norm
 from core.query.notes import Note, note
 from core.query.plan.periods import said_in
 from core.query.relative_days import stated_bound
-from core.query.spec import Condition, QuerySpec, StatedKind
+from core.query.spec import Condition, ConditionTree, QuerySpec, StatedKind
 
 _ORDER = (">", ">=", "<", "<=", "between")
 # Most an age or a tenure said in years is.
@@ -145,10 +145,28 @@ def age_reference(
             )
         return moved
 
+    def held_required(
+        items: list[Condition | ConditionTree],
+    ) -> list[Condition | ConditionTree]:
+        """`items` with each bound every row they keep holds moved: one alone, or one
+        under an all_of; a bound under any_of or none_of (cond.tree) is an alternative or
+        a complement, not a day the rows are counted back from, and stays as written."""
+        found: list[Condition | ConditionTree] = []
+        for c in items:
+            if isinstance(c, Condition):
+                found += held([c])
+            elif c.all_of:
+                found.append(c.model_copy(update={"all_of": held_required(c.all_of)}))
+            else:
+                found.append(c)
+        return found
+
     # The spec's own conditions, and each measure's: a bound one figure alone is held to
     # ("전체 방문 수와 65세 이상 환자의 방문 수") is the same bound.
-    filters = held(list(spec.filters))
-    measures = [m.model_copy(update={"filters": held(list(m.filters))}) for m in spec.measures]
+    filters = held_required(list(spec.filters))
+    measures = [
+        m.model_copy(update={"filters": held_required(list(m.filters))}) for m in spec.measures
+    ]
     if not notes:
         return spec, []
     notes = list({n.text: n for n in notes}.values())

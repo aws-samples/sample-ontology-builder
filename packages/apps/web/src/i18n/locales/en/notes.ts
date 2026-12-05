@@ -47,6 +47,8 @@ export default {
     once: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in several periods counts once.',
   },
   groups: {
+    labels:
+      '{{dimension}}: rows grouped by the label of the first condition each meets: {{branches}}.',
     elsewhere: '{{label}}: split into subjects with rows in {{other}} and those without.',
     other_identifier:
       '{{label}}: rows told apart by {{other}} have no name of this identifier, left empty.',
@@ -80,6 +82,9 @@ export default {
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
   },
   measure: {
+    labels:
+      "{{measure}}: each group's label is that of the first condition its figures meet: {{branches}}.",
+    filter_tree: '{{measure}}: counted only rows where {{condition}}.',
     history_period:
       '{{metric}}: the current state keeps only the last activity and cannot count a past period, so {{other}}, the activity history of the same subjects, was read.',
     last_activity_past:
@@ -102,6 +107,7 @@ export default {
     overall_within: '{{measure}}: counted over all the rows of each {{within}}, not each group’s.',
   },
   expression: {
+    case: '{{measure}}: {{case}} is, on each row, the value of the first condition the row meets: {{branches}}.',
     mapped:
       '{{measure}}: {{column}} read as numbers ({{numbers}}). Any other value, and rows without one, count as {{otherwise}}.',
     mapped_unlisted:
@@ -109,6 +115,15 @@ export default {
     divided: '{{measure}}: rows that would divide by 0 have no value.',
   },
   condition: {
+    no_label: 'no label otherwise',
+    no_value: 'no value otherwise',
+    otherwise: '{{value}} otherwise',
+    next: '{{first}}, {{rest}}',
+    then: '{{value}} if {{condition}}',
+    not: 'not {{condition}}',
+    or: '{{left}} or {{right}}',
+    and: '{{left}} and {{right}}',
+    group: '({{condition}})',
     age_reference:
       'The age or tenure condition on {{column}} is held on the last day of the period ({{day}}).',
     entries:
@@ -395,6 +410,9 @@ export default {
       "This project's definition is {{project}} ({{project_table}}). This answer counted the other one, {{metric}} ({{table}}).",
   },
   filter: {
+    tree_null:
+      "A row with no value meets no condition on that value, so it is in each 'not' condition.",
+    tree: 'Counted only rows where {{condition}}.',
     matched_values:
       "{{column}}: counted the {{n}} values holding '{{pattern}}' as a word: {{values}}.",
     shared_name:

@@ -1,0 +1,820 @@
+"""Conditions as a tree, a case in a number computed on each row, and labels (COMPILER-DESIGN.md
+definition table cond.tree, expression.case, dim.labels, measure.labels): their SQL run on
+DuckDB as Trino runs it, their refusals by code, and what the answer says of them."""
+
+import sys
+from collections.abc import Callable
+from dataclasses import fields, replace
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from core.query.condition_coverage import dropped
+from core.query.contradiction import contradiction
+from core.query.plan import PlanRefusal, answer_rows, compile_plan
+from core.query.plan.bound import BoundCase, BoundTree
+from core.query.plan.check import check_i1
+from core.query.plan.derived import made_after, plan_derived
+from core.query.plan.errors import PlanBug
+from core.query.plan.nodes import (
+    FigureTree,
+    Filter,
+    GrainKey,
+    Labelled,
+    Part,
+    TimedAgg,
+    TimelessAgg,
+)
+from core.query.plan.resolve import resolve
+from core.query.plan.single import plan_single
+from core.query.spec import (
+    CONDITION_DEPTH,
+    CONDITION_NODES,
+    ConditionTree,
+    QuerySpec,
+    column_leaves,
+    required,
+    tree_shape,
+)
+
+sys.path.insert(0, str(Path(__file__).parent))
+from oracle.engine import differ
+from test_query_semantics import _ran, column, join, loaded, snapshot, table
+
+T = date(2026, 7, 31)
+SAMPLES = table(
+    "lab.samples",
+    [
+        column("sample_id", "string", "identifier"),
+        column("kind", "string", "code", values=["A", "B", "C"]),
+        column("hours", "bigint", "measure"),
+        column("dose", "decimal(6,2)", "measure"),
+        column("ratio", "double", "measure"),
+        column("site_id", "string", "identifier"),
+    ],
+    key_columns=["sample_id"],
+    key_verified=True,
+)
+SITES = table(
+    "lab.sites",
+    [
+        column("site_id", "string", "identifier"),
+        column("region", "string", "code", values=["north", "south"]),
+        column("capacity", "bigint", "measure"),
+    ],
+    role="dimension",
+    key_columns=["site_id"],
+    key_verified=True,
+)
+KNOWN = snapshot([SAMPLES, SITES], [join("lab.samples", "lab.sites", ("site_id", "site_id"))])
+ROWS = {
+    "lab.samples": [
+        ("x1", "A", 30, Decimal("90.00"), 0.1, "s1"),
+        ("x2", "B", 12, Decimal("18.00"), 0.5, "s1"),
+        ("x3", None, 40, None, None, "s2"),
+        ("x4", "C", 5, Decimal("150.00"), 0.0, "s2"),
+        ("x5", "A", 20, Decimal("36.00"), 0.2, "s3"),
+    ],
+    "lab.sites": [("s1", "north", 10), ("s2", "south", 3), ("s3", "north", 7)],
+}
+
+
+def cond(column: str, op: str, value: object = "", table_id: str = "lab.samples") -> dict:
+    return {"table": table_id, "column": column, "op": op, "value": value}
+
+
+def col(name: str) -> dict:
+    return {"column": {"table": "lab.samples", "column": name}}
+
+
+def num(value: float) -> dict:
+    return {"number": value}
+
+
+def op(o: str, left: dict, right: dict) -> dict:
+    return {"op": o, "left": left, "right": right}
+
+
+def count(label: str = "n", **extra: object) -> dict:
+    return {"table": "lab.samples", "aggregation": "count", "label": label, **extra}
+
+
+def spec(**fields: object) -> QuerySpec:
+    return QuerySpec.model_validate({"answerable": True, **fields})
+
+
+def answered(s: QuerySpec, rows: dict = ROWS):
+    """The answer, and that the interpreter (tests/oracle) counts it alike from the spec."""
+    planned = compile_plan(KNOWN, s, today_is=T)
+    got, _ = answer_rows(planned, _ran(loaded(KNOWN, rows), planned.sql))
+    counted = differ(KNOWN, s, rows)
+    assert counted.kind == "match", (counted.kind, counted.detail)
+    return planned, [tuple(r) for r in got]
+
+
+def refused(s: QuerySpec) -> str:
+    with pytest.raises(PlanRefusal) as found:
+        compile_plan(KNOWN, s, today_is=T)
+    return found.value.code
+
+
+# (1 - dose / 180) * (1 - ratio): x1 0.45, x2 0.45, x3 none, x4 0.1666…, x5 0.64.
+SCORE = op("*", op("-", num(1), op("/", col("dose"), num(180))), op("-", num(1), col("ratio")))
+
+
+def test_an_alternative_across_two_columns_keeps_the_rows_either_holds():
+    s = spec(
+        measures=[count()],
+        filters=[{"any_of": [cond("kind", "=", "B"), cond("hours", "<", "10")]}],
+    )
+    planned, rows = answered(s)
+    assert rows == [(2,)]  # x2 (B) and x4 (5 hours)
+    assert " OR " in planned.sql
+    assert any("또는" in n.text for n in planned.notes)
+
+
+def test_an_alternative_beside_a_condition_is_both_kept_by_every_row():
+    s = spec(
+        measures=[count()],
+        filters=[
+            {"any_of": [cond("kind", "=", "B"), cond("hours", "<", "25")]},
+            cond("region", "=", "north", "lab.sites"),
+        ],
+    )
+    assert answered(s)[1] == [(2,)]  # x2, x5 (north); x4 is south
+
+
+def test_a_number_computed_on_each_row_compared_counts_the_rows_above_it():
+    s = spec(
+        measures=[count()],
+        filters=[{"compared": {"expression": SCORE, "op": ">", "value": 0.5}}],
+    )
+    assert answered(s)[1] == [(1,)]  # x5 only; x3 has no number and is no row of it
+
+
+def test_numbers_compared_with_not_equal_keep_no_row_of_no_number():
+    s = spec(
+        measures=[count()],
+        filters=[{"compared": {"expression": col("dose"), "op": "!=", "value": 90}}],
+    )
+    assert answered(s)[1] == [(3,)]  # x2, x4, x5: x3 has no dose
+
+
+def test_two_numbers_computed_on_each_row_compared():
+    s = spec(
+        measures=[count()],
+        filters=[
+            {
+                "compared": {
+                    "expression": col("hours"),
+                    "op": ">",
+                    "other": op("*", col("ratio"), num(100)),
+                }
+            }
+        ],
+    )
+    assert answered(s)[1] == [(2,)]  # x1 30>10, x4 5>0; x5 20=20, x2 12<50, x3 none
+
+
+def test_none_of_is_the_complement_its_rows_of_no_value_in():
+    s = spec(measures=[count()], filters=[{"none_of": [cond("kind", "=", "A")]}])
+    assert answered(s)[1] == [(3,)]  # x2, x3 (no kind), x4
+    both = spec(
+        measures=[count()],
+        filters=[{"none_of": [cond("kind", "=", "A"), cond("hours", ">", "35")]}],
+    )
+    planned, rows = answered(both)
+    assert rows == [(2,)]  # x2, x4
+    assert any(n.code == "filter.tree_null" for n in planned.notes)
+
+
+def test_an_all_of_at_the_top_is_its_conditions_each_its_own():
+    tree = spec(
+        measures=[count()],
+        filters=[{"all_of": [cond("kind", "=", "A"), cond("hours", ">", "25")]}],
+    )
+    flat = spec(measures=[count()], filters=[cond("kind", "=", "A"), cond("hours", ">", "25")])
+    assert answered(tree)[1] == answered(flat)[1] == [(1,)]
+    assert compile_plan(KNOWN, tree, today_is=T).sql == compile_plan(KNOWN, flat, today_is=T).sql
+
+
+def test_a_figure_s_own_tree_stays_inside_its_aggregate():
+    s = spec(
+        measures=[
+            count("all"),
+            count(
+                "either", filters=[{"any_of": [cond("kind", "=", "C"), cond("hours", ">", "35")]}]
+            ),
+        ],
+    )
+    planned, rows = answered(s)
+    assert rows == [(5, 2)]  # x3 (40 hours), x4 (C)
+    assert any(n.code == "measure.filter_tree" for n in planned.notes)
+
+
+def test_a_case_chooses_each_row_s_number_by_its_conditions_in_order():
+    weight = {
+        "case": {
+            "branches": [
+                {
+                    "when": {"any_of": [cond("hours", ">", "25"), cond("kind", "=", "C")]},
+                    "then": num(0.5),
+                },
+                {"when": cond("kind", "=", "B"), "then": num(0.8)},
+            ],
+            "otherwise": num(1),
+        }
+    }
+    s = spec(
+        measures=[
+            {"table": "lab.samples", "aggregation": "sum", "label": "w", "expression": weight}
+        ]
+    )
+    planned, rows = answered(s)
+    # x1 0.5, x2 0.8, x3 0.5 (40 hours), x4 0.5 (C), x5 1: 3.3, exact.
+    assert rows == [(Decimal("3.3"),)]
+    assert "DECIMAL(38, 1)" in planned.sql
+    assert any(n.code == "expression.case" for n in planned.notes)
+
+
+def test_a_case_of_integers_stays_whole_and_one_of_a_double_is_a_double():
+    whole = {
+        "case": {
+            "branches": [{"when": cond("kind", "=", "A"), "then": num(2)}],
+            "otherwise": num(0),
+        }
+    }
+    s = spec(
+        measures=[{"table": "lab.samples", "aggregation": "sum", "label": "w", "expression": whole}]
+    )
+    assert answered(s)[1] == [(4,)]
+    double = {"case": {"branches": [{"when": cond("kind", "=", "A"), "then": col("ratio")}]}}
+    s = spec(
+        measures=[
+            {"table": "lab.samples", "aggregation": "sum", "label": "w", "expression": double}
+        ]
+    )
+    planned, rows = answered(s)
+    assert rows[0][0] == pytest.approx(0.3)
+    assert "AS DOUBLE" in planned.sql
+
+
+def test_a_case_s_condition_is_no_figure_condition_of_its_aggregate():
+    # Its branch reads kind = 'A' beside a question's kind = 'B': a choice of a number,
+    # not two values required of one column (I17).
+    weight = {
+        "case": {
+            "branches": [{"when": cond("kind", "=", "A"), "then": num(1)}],
+            "otherwise": num(0),
+        }
+    }
+    s = spec(
+        measures=[
+            {"table": "lab.samples", "aggregation": "sum", "label": "w", "expression": weight}
+        ],
+        filters=[cond("kind", "=", "B")],
+    )
+    planned, rows = answered(s)
+    assert rows == [(0,)]
+    assert contradiction(planned.sql) is None
+
+
+def test_rows_grouped_by_their_labels_in_the_order_written():
+    band = {
+        "table": "lab.samples",
+        "label": "band",
+        "labels": {
+            "branches": [
+                {
+                    "when": {"compared": {"expression": SCORE, "op": ">", "value": 0.5}},
+                    "label": "high",
+                },
+                {
+                    "when": {"any_of": [cond("kind", "=", "B"), cond("hours", "<", "10")]},
+                    "label": "mid",
+                },
+            ],
+            "otherwise": "low",
+        },
+    }
+    planned, rows = answered(spec(measures=[count()], dimensions=[band]))
+    assert rows == [("high", 1), ("mid", 2), ("low", 2)]
+    assert any(n.code == "groups.labels" for n in planned.notes)
+
+
+def test_a_row_of_no_label_is_a_group_of_none():
+    band = {
+        "table": "lab.samples",
+        "label": "band",
+        "labels": {"branches": [{"when": cond("kind", "=", "A"), "label": "first"}]},
+    }
+    assert answered(spec(measures=[count()], dimensions=[band]))[1] == [("first", 2), (None, 3)]
+
+
+def test_each_group_labelled_by_its_figures():
+    by_site = [{"table": "lab.samples", "column": "site_id", "label": "site"}]
+    status = {
+        "label": "status",
+        "labels": {
+            "branches": [
+                {
+                    "when": {
+                        "all_of": [
+                            {"figure": {"measure": 0, "op": ">=", "value": 2}},
+                            {"figure": {"measure": 1, "op": ">", "value": 30}},
+                        ]
+                    },
+                    "label": "HIGH",
+                }
+            ],
+            "otherwise": "NORMAL",
+        },
+    }
+    s = spec(
+        measures=[
+            count(),
+            {"table": "lab.samples", "aggregation": "sum", "column": "hours", "label": "h"},
+            status,
+        ],
+        dimensions=by_site,
+    )
+    planned, rows = answered(s)
+    assert rows == [("s1", 2, 42, "HIGH"), ("s2", 2, 45, "HIGH"), ("s3", 1, 20, "NORMAL")]
+    assert 'CAST("m2" AS VARCHAR) AS "m2"' in planned.sql
+    assert any(n.code == "measure.labels" for n in planned.notes)
+
+
+BY_SITE = [{"table": "lab.samples", "column": "site_id", "label": "site"}]
+
+
+def labels_of(when: dict, **extra: object) -> dict:
+    return {"label": "s", "labels": {"branches": [{"when": when, "label": "x"}]}, **extra}
+
+
+def above(measure: int, value: float = 1) -> dict:
+    return {"figure": {"measure": measure, "op": ">", "value": value}}
+
+
+def _nested(depth: int) -> dict:
+    tree: dict = cond("kind", "=", "A")
+    for i in range(depth):
+        tree = {("any_of" if i % 2 else "all_of"): [tree, cond("hours", ">", str(i))]}
+    return {"none_of": [tree]}
+
+
+REFUSED: list[tuple[dict, str]] = [
+    # A label is no figure: nothing is ranked, compared or derived by it.
+    (
+        dict(
+            measures=[count(), labels_of(above(0))], dimensions=BY_SITE, top={"n": 1, "measure": 1}
+        ),
+        "labels.as_figure",
+    ),
+    # A label of each group is chosen by its figures, not by a row's column.
+    (
+        dict(measures=[count(), labels_of(cond("kind", "=", "A"))], dimensions=BY_SITE),
+        "labels.row_on_group",
+    ),
+    # A label of each row is chosen by the row, not by a group's figures.
+    (
+        dict(measures=[count()], dimensions=[{"table": "lab.samples", **labels_of(above(0))}]),
+        "labels.figure_on_row",
+    ),
+    # Labels are the value: no aggregation, no column of their own.
+    (
+        dict(measures=[count(), labels_of(above(0), aggregation="count", table="lab.samples")]),
+        "labels.fields",
+    ),
+    (
+        dict(
+            measures=[count()],
+            dimensions=[
+                {"table": "lab.samples", "column": "kind", **labels_of(cond("kind", "=", "A"))}
+            ],
+        ),
+        "labels.fields",
+    ),
+    # A group's figure compared where rows are chosen.
+    (
+        dict(measures=[count()], filters=[{"any_of": [above(0), cond("kind", "=", "A")]}]),
+        "condition.grain",
+    ),
+    # Past the depth and the nodes a tree holds.
+    (dict(measures=[count()], filters=[_nested(CONDITION_DEPTH)]), "condition.too_deep"),
+    (
+        dict(
+            measures=[count()],
+            filters=[{"any_of": [cond("hours", "=", str(i)) for i in range(CONDITION_NODES)]}],
+        ),
+        "condition.too_many",
+    ),
+]
+
+
+def conditions_refused() -> list[tuple[QuerySpec, object]]:
+    """Each refusal of trees and labels made by a spec (test_plan_check)."""
+    return [(spec(**asked), KNOWN) for asked, _ in REFUSED]
+
+
+@pytest.mark.parametrize(("asked", "code"), REFUSED)
+def test_what_a_tree_or_labels_cannot_be_is_refused_by_its_code(asked, code):
+    assert refused(spec(**asked)) == code
+
+
+def test_a_tree_past_its_depth_or_its_nodes_is_refused():
+    deep = ConditionTree.model_validate(_nested(CONDITION_DEPTH))
+    assert tree_shape(deep)[1] == CONDITION_DEPTH + 1
+    assert compile_plan(
+        KNOWN, spec(measures=[count()], filters=[_nested(CONDITION_DEPTH - 1)]), today_is=T
+    )
+    many = {"any_of": [cond("hours", "=", str(i)) for i in range(CONDITION_NODES)]}
+    assert tree_shape(ConditionTree.model_validate(many))[0] == CONDITION_NODES + 1
+    fewer = {"any_of": [cond("hours", "=", str(i)) for i in range(CONDITION_NODES - 1)]}
+    assert compile_plan(KNOWN, spec(measures=[count()], filters=[fewer]), today_is=T)
+
+
+def test_a_tree_is_not_planned_yet_in_an_inner_query_or_parts_met():
+    inner = {
+        "measures": [
+            count(filters=[{"any_of": [cond("kind", "=", "A"), cond("hours", ">", "1")]}])
+        ],
+        "dimensions": [{"table": "lab.samples", "column": "site_id", "label": "site"}],
+    }
+    s = spec(
+        over=inner, measures=[{"table": "over", "aggregation": "avg", "column": "m0", "label": "a"}]
+    )
+    assert refused(s) == "plan.unplanned"
+
+
+def test_the_conditions_a_list_requires_are_never_its_alternatives():
+    tree = ConditionTree.model_validate(
+        {
+            "all_of": [
+                cond("kind", "=", "A"),
+                {"any_of": [cond("hours", ">", "1"), cond("dose", "<", "2")]},
+            ]
+        }
+    )
+    assert [(c.column, c.op) for c in required([tree])] == [("kind", "=")]
+    assert [c.column for c in column_leaves([tree])] == ["kind", "hours", "dose"]
+
+
+# ======================================================================================
+# The contracts each reading of a tree keeps, each shown by data a one-word change of the
+# question answers apart (COMPILER-DESIGN D36-D39).
+# ======================================================================================
+
+
+def test_not_of_a_condition_keeps_the_rows_its_complement_keeps_its_null_rows_in():
+    # D36: two-valued, each leaf as it reads alone. kind = 'A' holds on no NULL row, so
+    # its complement holds there: none_of [kind = A] is kind != A (x3, of no kind, in).
+    def counted(*filters: dict) -> list[tuple]:
+        return answered(spec(measures=[count()], filters=list(filters)))[1]
+
+    assert counted({"none_of": [cond("kind", "=", "A")]}) == counted(cond("kind", "!=", "A"))
+    assert counted(cond("kind", "!=", "A")) == [(3,)]
+    # kind != A holds on the NULL row (§2.3): none_of it is kind = A, the NULL row out.
+    assert counted({"none_of": [cond("kind", "!=", "A")]}) == counted(cond("kind", "=", "A"))
+    assert counted(cond("kind", "=", "A")) == [(2,)]
+    # A row of no number holds no comparison of it, so a complement of one keeps it.
+    no_dose = {"compared": {"expression": col("dose"), "op": ">", "value": 50}}
+    assert counted(no_dose) == [(2,)]  # x1 90, x4 150
+    assert counted({"none_of": [no_dose]}) == [(3,)]  # x2, x3 (no dose), x5
+    # A NULL leaf beside another in an alternative: the other decides (x3: 40 hours).
+    assert counted({"any_of": [cond("kind", "=", "A"), cond("hours", ">", "35")]}) == [(3,)]
+
+
+def test_over_and_at_least_are_answered_apart_at_the_bound():
+    def counted(o: str) -> list[tuple]:
+        compared = {"compared": {"expression": op("*", col("hours"), num(1)), "op": o, "value": 20}}
+        return answered(
+            spec(measures=[count()], filters=[{"any_of": [compared, cond("kind", "=", "C")]}])
+        )[1]
+
+    assert counted(">") == [(3,)]  # x1 30, x3 40, x4 (C); x2 12 under, x5 20 at it
+    assert counted(">=") == [(4,)]  # and x5 at 20
+
+
+def test_a_row_counted_and_a_subject_counted_are_answered_apart():
+    either = {"any_of": [cond("kind", "=", "B"), cond("hours", ">", "25")]}
+    rows = answered(spec(measures=[count()], filters=[either]))[1]
+    sites = answered(
+        spec(
+            measures=[
+                {
+                    "table": "lab.samples",
+                    "aggregation": "count_distinct",
+                    "column": "site_id",
+                    "label": "n",
+                }
+            ],
+            filters=[either],
+        )
+    )[1]
+    assert rows == [(3,)]  # x1, x2, x3
+    assert sites == [(2,)]  # s1 (x1, x2), s2 (x3)
+
+
+# A sample of each kind at a site, and one of both at another: kind A and 40 hours at s1
+# apart, in one row at s2.
+SCOPED = {
+    "lab.samples": [
+        ("y1", "A", 10, Decimal("1.00"), 0.1, "s1"),
+        ("y2", "B", 40, Decimal("1.00"), 0.1, "s1"),
+        ("y3", "A", 40, Decimal("1.00"), 0.1, "s2"),
+    ],
+    "lab.sites": [("s1", "north", 10), ("s2", "south", 3), ("s3", "north", 7)],
+}
+SITES_COUNTED = {"table": "lab.sites", "aggregation": "count", "label": "sites"}
+
+
+def test_one_row_holding_both_and_each_held_by_some_row_are_answered_apart():
+    # D36: one rows_in's conditions are one related row's (the same sample holds both);
+    # two rows_in are two rows, never merged for reading the same table.
+    one = spec(
+        measures=[SITES_COUNTED],
+        rows_in=[
+            {"table": "lab.samples", "filters": [cond("kind", "=", "A"), cond("hours", ">", "25")]}
+        ],
+    )
+    two = spec(
+        measures=[SITES_COUNTED],
+        rows_in=[
+            {"table": "lab.samples", "filters": [cond("kind", "=", "A")]},
+            {"table": "lab.samples", "filters": [cond("hours", ">", "25")]},
+        ],
+    )
+    assert answered(one, SCOPED)[1] == [(1,)]  # s2
+    assert answered(two, SCOPED)[1] == [(2,)]  # s1 and s2
+    # A tree of the counted rows is each row's own: an all_of is one sample holding both.
+    both = {"all_of": [cond("kind", "=", "A"), cond("hours", ">", "25")]}
+    assert answered(spec(measures=[count()], filters=[both]), SCOPED)[1] == [(1,)]  # y3
+
+
+def test_ranking_the_rows_kept_and_ranking_every_row_are_answered_apart():
+    # Hours by site: s1 42, s2 45, s3 20; of the rows of kind A or under 10 hours: s1 30,
+    # s2 5, s3 20. A tree of the question's keeps the rows before the groups are ranked; a
+    # figure's own counts inside its aggregate, every row ranked by the other figure.
+    either = {"any_of": [cond("kind", "=", "A"), cond("hours", "<", "10")]}
+    hours = {"table": "lab.samples", "aggregation": "sum", "column": "hours", "label": "h"}
+    kept = spec(measures=[hours], dimensions=BY_SITE, filters=[either], top={"n": 1, "measure": 0})
+    every = spec(
+        measures=[hours, {**hours, "label": "of them", "filters": [either]}],
+        dimensions=BY_SITE,
+        top={"n": 1, "measure": 0},
+    )
+    assert answered(kept)[1] == [("s1", 30)]
+    assert answered(every)[1] == [("s2", 45, 5)]
+
+
+def test_a_case_s_first_branch_that_holds_wins_and_no_otherwise_is_no_number():
+    first = {
+        "case": {
+            "branches": [
+                {"when": cond("kind", "in", ["A", "B"]), "then": num(1)},
+                {"when": cond("hours", ">", "10"), "then": num(2)},
+            ],
+            "otherwise": num(0),
+        }
+    }
+    summed = spec(
+        measures=[{"table": "lab.samples", "aggregation": "sum", "label": "w", "expression": first}]
+    )
+    # x1, x2, x5 hold both branches: the first's 1 (2 had the last won); x3 2, x4 0.
+    assert answered(summed)[1] == [(5,)]
+
+    def averaged(otherwise: dict | None) -> list[tuple]:
+        case = {
+            "branches": [{"when": cond("kind", "=", "A"), "then": num(1)}],
+            "otherwise": otherwise,
+        }
+        m = {
+            "table": "lab.samples",
+            "aggregation": "avg",
+            "label": "w",
+            "expression": {"case": case},
+        }
+        planned, rows = answered(spec(measures=[count(), m]))
+        assert " WHERE " not in planned.sql  # its condition keeps no row from the count
+        return rows
+
+    # Every row (0 where no branch holds) and the rows a branch holds (else none) apart.
+    assert averaged(num(0)) == [(5, pytest.approx(0.4))]
+    assert averaged(None) == [(5, pytest.approx(1.0))]
+
+
+def test_a_case_s_numbers_are_numbers_a_label_is_text():
+    # A case chooses a number (an Expression); words are a breakdown's or a measure's labels.
+    with pytest.raises(ValidationError):
+        QuerySpec.model_validate(
+            {
+                "answerable": True,
+                "measures": [
+                    {
+                        "table": "lab.samples",
+                        "aggregation": "sum",
+                        "label": "w",
+                        "expression": {
+                            "case": {"branches": [{"when": cond("kind", "=", "A"), "then": "high"}]}
+                        },
+                    }
+                ],
+            }
+        )
+
+
+def test_a_number_a_tree_or_a_case_compares_is_a_number_the_spec_holds():
+    # condition_coverage reads the whole spec: a number stated in the question and held by
+    # a compared leaf or a case's branch is not dropped; one held nowhere is.
+    stated = [{"kind": "number", "quote": "0.5 넘는", "value": 0.5, "op": ">"}]
+    asked = "점수가 0.5 넘는 표본 수"
+    held = spec(
+        measures=[count()],
+        filters=[{"compared": {"expression": SCORE, "op": ">", "value": 0.5}}],
+        stated=stated,
+    )
+    assert dropped(asked, held) == []
+    lost = spec(measures=[count()], filters=[cond("kind", "=", "A")], stated=stated)
+    assert dropped(asked, lost) == ["0.5 넘는"]
+
+
+# ======================================================================================
+# I1 of a tree: each branch is read by the node that holds it, never by the field holding
+# the tree. A plan that leaves one out is a plan bug.
+# ======================================================================================
+
+
+def _plan(s: QuerySpec):
+    bound = resolve(KNOWN, s, today=T)
+    return bound, plan_derived(bound) if made_after(bound) else plan_single(bound)
+
+
+def _rebuilt(node: Part, f: Callable[[Part], Part | None]) -> Part:
+    """The plan with the first node `f` changes changed."""
+    found = f(node)
+    if found is not None:
+        return found
+    changes = {}
+    for x in fields(node):
+        value = getattr(node, x.name)
+        if isinstance(value, Part):
+            changes[x.name] = _rebuilt(value, f)
+        elif isinstance(value, tuple) and any(isinstance(v, Part) for v in value):
+            changes[x.name] = tuple(_rebuilt(v, f) if isinstance(v, Part) else v for v in value)
+    return replace(node, **changes) if changes else node
+
+
+def _last_arm(n: Part) -> Part | None:
+    if isinstance(n, Filter) and isinstance(n.predicate, BoundTree):
+        return replace(n, predicate=replace(n.predicate, items=n.predicate.items[:-1]))
+    return None
+
+
+def _last_own_arm(n: Part) -> Part | None:
+    if isinstance(n, TimedAgg | TimelessAgg) and any(isinstance(c, BoundTree) for c in n.own):
+        own = tuple(
+            replace(c, items=c.items[:-1]) if isinstance(c, BoundTree) else c for c in n.own
+        )
+        return replace(n, own=own)
+    return None
+
+
+def _case_cut(cut: Callable[[BoundCase], BoundCase]) -> Callable[[Part], Part | None]:
+    def changed(n: Part) -> Part | None:
+        if isinstance(n, TimedAgg | TimelessAgg) and isinstance(n.measure.expression, BoundCase):
+            return replace(n, measure=replace(n.measure, expression=cut(n.measure.expression)))
+        return None
+
+    return changed
+
+
+def _last_label(n: Part) -> Part | None:
+    if isinstance(n, GrainKey) and n.labels is not None:
+        return replace(n, labels=replace(n.labels, branches=n.labels.branches[:-1]))
+    return None
+
+
+def _last_figure(n: Part) -> Part | None:
+    if isinstance(n, Labelled):
+        [g] = n.labels
+        [(tree, label)] = g.branches
+        assert isinstance(tree, FigureTree)
+        cut = replace(tree, items=tree.items[:-1])
+        return replace(n, labels=(replace(g, branches=((cut, label),)),))
+    return None
+
+
+WEIGHT = {
+    "case": {
+        "branches": [
+            {"when": cond("kind", "=", "A"), "then": num(1)},
+            {
+                "when": {"any_of": [cond("kind", "=", "B"), cond("hours", "<", "10")]},
+                "then": num(2),
+            },
+        ],
+        "otherwise": num(0),
+    }
+}
+TREE_READ = [
+    (
+        spec(
+            measures=[count()],
+            filters=[{"any_of": [cond("kind", "=", "B"), cond("hours", "<", "10")]}],
+        ),
+        _last_arm,
+        "filters[0].any_of[1]",
+    ),
+    (
+        spec(
+            measures=[
+                count(),
+                count(
+                    "own",
+                    filters=[
+                        {
+                            "none_of": [
+                                cond("kind", "=", "B"),
+                                {"compared": {"expression": SCORE, "op": ">", "value": 0.5}},
+                            ]
+                        }
+                    ],
+                ),
+            ]
+        ),
+        _last_own_arm,
+        "measures[1].filters[0].none_of[1].compared",
+    ),
+    (
+        spec(
+            measures=[
+                {"table": "lab.samples", "aggregation": "sum", "label": "w", "expression": WEIGHT}
+            ]
+        ),
+        _case_cut(lambda e: replace(e, branches=e.branches[:-1])),
+        "measures[0].expression.case.branches[1]",
+    ),
+    (
+        spec(
+            measures=[
+                {"table": "lab.samples", "aggregation": "sum", "label": "w", "expression": WEIGHT}
+            ]
+        ),
+        _case_cut(lambda e: replace(e, otherwise=None)),
+        "measures[0].expression.case.otherwise",
+    ),
+    (
+        spec(
+            measures=[count()],
+            dimensions=[
+                {
+                    "table": "lab.samples",
+                    "label": "band",
+                    "labels": {
+                        "branches": [
+                            {"when": cond("kind", "=", "A"), "label": "a"},
+                            {
+                                "when": {
+                                    "any_of": [cond("kind", "=", "B"), cond("hours", "<", "10")]
+                                },
+                                "label": "b",
+                            },
+                        ]
+                    },
+                }
+            ],
+        ),
+        _last_label,
+        "dimensions[0].labels.branches[1]",
+    ),
+    (
+        spec(
+            measures=[
+                count(),
+                {"table": "lab.samples", "aggregation": "sum", "column": "hours", "label": "h"},
+                {
+                    "label": "s",
+                    "labels": {
+                        "branches": [{"when": {"all_of": [above(0), above(1, 30)]}, "label": "x"}]
+                    },
+                },
+            ],
+            dimensions=BY_SITE,
+        ),
+        _last_figure,
+        "measures[2].labels.branches[0].when.all_of[1]",
+    ),
+]
+
+
+@pytest.mark.parametrize(("asked", "cut", "lost"), TREE_READ)
+def test_a_plan_that_leaves_out_a_branch_has_not_read_it(asked, cut, lost):
+    bound, plan = _plan(asked)
+    check_i1(plan, bound)  # the plan made reads every branch
+    with pytest.raises(PlanBug) as found:
+        check_i1(_rebuilt(plan, cut), bound)
+    assert found.value.code == "bug.unconsumed"
+    assert all(path.startswith(lost) for path in found.value.params["fields"].split(", "))

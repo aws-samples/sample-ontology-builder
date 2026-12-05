@@ -73,7 +73,17 @@ from core.knowledge.model import (
 from core.knowledge.sql import date_form
 from core.query.defined_near import DefinitionTarget, Reading, realized
 from core.query.notes import Note, note
-from core.query.spec import Clarification, Condition, InnerQuery, Measure, Near, QuerySpec, RowsIn
+from core.query.spec import (
+    Clarification,
+    Condition,
+    ConditionTree,
+    InnerQuery,
+    Measure,
+    Near,
+    QuerySpec,
+    RowsIn,
+    required,
+)
 
 _SIGNS = {"!=": "≠", ">=": "≥", "<=": "≤"}
 
@@ -313,7 +323,7 @@ class Use:
     at: Place = None
 
 
-def _own_filters(spec: QuerySpec) -> list[Condition]:
+def _own_filters(spec: QuerySpec) -> list[Condition | ConditionTree]:
     return [*spec.filters, *(spec.over.filters if spec.over else [])]
 
 
@@ -323,12 +333,16 @@ def _question_filters(
     """The conditions a concept (`term`) placed at `holder` is counted with: its own and, for
     one figure, the question's whole; the question's, and those another definition placed
     (review M07: two definitions of one column at two values leave none), never its own."""
-    own = list(holder.filters)
+    own = list[Condition | ConditionTree](holder.filters)
     if isinstance(holder, Measure):
         own += _own_filters(spec)
     elif holder is spec.over:
         own += spec.filters
-    return [c for c in own if c.defined is None or (term is not None and c.defined != term)]
+    # Those every counted row holds only: never one alternative of a tree, nor one it
+    # leaves out.
+    return [
+        c for c in required(own) if c.defined is None or (term is not None and c.defined != term)
+    ]
 
 
 def _figures(spec: QuerySpec) -> list[tuple[Place, Measure]]:
@@ -583,7 +597,10 @@ def _unplaced(spec: QuerySpec) -> QuerySpec:
     spec kept is held to the definitions as they are now, not as they were."""
     spec = spec.model_copy(deep=True)
     for holder in _every_holder(spec):
-        holder.filters = [c for c in holder.filters if c.defined is None]
+        # A tree is the question's own (a definition places conditions alone).
+        holder.filters = [
+            c for c in holder.filters if isinstance(c, ConditionTree) or c.defined is None
+        ]
         holder.rows_in = [r for r in holder.rows_in if r.defined is None]
     spec.near = [n for n in spec.near if n.defined is None]
     return spec
@@ -628,9 +645,10 @@ def _place(
                 if n.model_copy(update={"defined": None, "answered": False}) not in bare
             ),
         ]
+    written = [o for o in holder.filters if isinstance(o, Condition)]
     holder.filters = [
         *holder.filters,
-        *(c for c in conditions if not any(_same(c, o, numeric) for o in holder.filters)),
+        *(c for c in conditions if not any(_same(c, o, numeric) for o in written)),
     ]
     holder.rows_in = [
         *holder.rows_in,
@@ -806,7 +824,10 @@ def with_definitions(
         question = _question_filters(spec, holder, use.term.term)
         if not isinstance(holder, Measure):
             question += [
-                c for m in holder.measures for c in m.filters if c.defined != use.term.term
+                c
+                for m in holder.measures
+                for c in required(m.filters)
+                if c.defined != use.term.term
             ]
         if not use.out and (met := next((c for c in question if _disjoint(whole, c)), None)):
             # Within it, a condition none of its things meets: an empty set, by the definition,
