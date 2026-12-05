@@ -522,6 +522,16 @@ KO = {
         "'{term}'의 정의 중 '{words}'을(를) 적용했다고 했지만 SQL에 {missing}이(가) 없습니다."
     ),
     "told.declined": "'{term}'의 정의 중 '{words}'은(는) 적용하지 않았습니다: {why}",
+    # A definition the person gave in this conversation, held and applied by the code
+    # (core.query.held, plan/held.py, plan/binding.py).
+    "held.applied": "'{term}'은(는) 이 대화에서 정한 정의대로 계산했습니다: {words}",
+    "held.changed": "'{term}'의 정의가 바뀌어, 바뀐 정의로 다시 계산했습니다.",
+    "held.applied_over": (
+        "처음 해석이 '{term}'을(를) 정한 정의와 다르게 써서, 정한 정의로 바꿔 계산했습니다."
+    ),
+    "told.misbound": (
+        "'{term}'의 정의는 {number}을(를) {told}에 쓰는데, 이 답은 {written}에 썼습니다."
+    ),
     # A value mapping the answer's SQL reads that nothing given says (value_mappings): the
     # path guards against serving one; said should one reach an answer.
     "told.mapping_unsourced": (

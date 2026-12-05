@@ -1034,6 +1034,13 @@ class TermKnowledge(Persisted):
     assumption: SkipJsonSchema[Assumption | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # A conversation's definition of the word, minted once from the person's reply into a
+    # structure the catalog binds (core.query.held.HeldDefinition, as stored): applied by
+    # the code wherever the spec refers to it. A session term's only (a conversation's or
+    # an evaluation's): a change set never carries it (edit.py). Additive.
+    held: SkipJsonSchema[dict[str, Any] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class MeaningDecision(Persisted):
