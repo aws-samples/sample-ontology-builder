@@ -191,6 +191,77 @@
   font-size: 12px;
 }
 
+.csv-imports-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* A CSV source's tables imported again (CsvReimportDialog): the source's import, then
+   each table's outcome and the columns whose type changes. */
+.csv-reimport .csv-imports {
+  margin: 0;
+}
+
+.csv-reimport-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--glass-border);
+  border-radius: 11px;
+  background: var(--glass-fill);
+  font-size: 13px;
+}
+
+.csv-reimport-status[data-status='ready'] strong {
+  color: var(--success-ink);
+}
+
+.csv-reimport-status[data-status='importing'] strong {
+  color: var(--info-ink);
+}
+
+.csv-reimport-status[data-status='failed'] strong {
+  color: var(--danger-ink);
+}
+
+.csv-reimport-status small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.csv-imports ul.csv-reimport-columns {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  gap: 4px 14px;
+}
+
+.csv-imports .csv-reimport-columns li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.csv-reimport-columns strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.csv-reimport-note {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .dialog.file-management-dialog {
   width: min(820px, calc(100vw - 32px));
 }
@@ -2894,6 +2965,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  /* The row's own space below: its buttons are taller than the heading, whose margin
+     alone left them touching the first file. */
+  margin-bottom: 14px;
+}
+
+.csv-imports-head h2 {
+  margin-bottom: 0;
 }
 
 /* What a list lights on the map: its tables stand out, not only brighter */
