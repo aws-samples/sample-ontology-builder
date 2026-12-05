@@ -1,4 +1,6 @@
-"""Only a model's one malformed relationship may be rewritten, with meaning locked."""
+"""Only a model's one malformed relationship may be rewritten, with meaning locked. One
+it still cannot write, with no route to ask, goes on to the later paths (2026-12-05 ruling:
+no longer the end of the answer); none answering, its refusal is the answer."""
 
 import importlib
 from datetime import date
@@ -9,11 +11,11 @@ from test_query_semantics import join, on_duck
 
 from core.analysis.athena import QueryFailed
 from core.knowledge.model import TermRef
-from core.query.answer import answer
+from core.query.answer import ROUTE_UNWRITTEN, answer
 from core.query.context import ContextTooLarge, ModelBusy
 from core.query.engines import ReplayEngine
 from core.query.intent import MAX_DIAGNOSTIC, IntentError
-from core.query.path import Path
+from core.query.path import Path, PathAnswer
 from core.query.review import Review
 from core.query.spec import Clarification, Condition, Dimension, JoinPathChoice, Option, QuerySpec
 from core.query.via_repair import prepare
@@ -45,6 +47,15 @@ def forbidden(*_args, **_kwargs):
     pytest.fail("An unresolved or selected relationship must not use a later engine")
 
 
+# The later paths, asked and answering nothing: the QuerySpec's refusal is the answer.
+DECLINED: list[str] = []
+
+
+def declined(question, _snapshot, _previous):
+    DECLINED.append(question)
+    return PathAnswer(status="not_answerable", notes=["no answer"])
+
+
 def unique():
     known, spec, rows = world()
     known = known.model_copy(update={"joins": [known.joins[0]]})
@@ -65,9 +76,27 @@ def ask(known, model, run_sql=forbidden, **options):
         model_id="scripted",
         today=TODAY,
         run_sql=run_sql,
-        later=[Path("ontop", forbidden), Path("direct", forbidden)],
+        later=options.pop("later", [Path("ontop", declined), Path("direct", declined)]),
         **options,
     )
+
+
+def test_a_route_the_spec_cannot_write_with_none_to_ask_goes_on_to_the_later_paths():
+    # 2026-12-05 ruling: a relationship refusal with no route asked no longer ends the
+    # answer. The later paths read the question; one answering is the answer, the
+    # QuerySpec's refusal kept as its fall-through, coded.
+    known, invalid, _fixed, _rows = unique()
+    shown = PathAnswer(status="answered", sql="SELECT 1 AS n", columns=["n"], rows=[["1"]])
+    direct = Path("direct", lambda *_: shown)
+    found = ask(known, Model(invalid, invalid), later=[direct])
+    assert found.status == "answered" and found.engine == "direct"
+    [fell] = [f for f in found.fallthrough if f.engine == "queryspec"]
+    assert fell.code == "path.invalid" and fell.kind == ROUTE_UNWRITTEN
+    # None answering: the QuerySpec's refusal is the answer, as before.
+    DECLINED.clear()
+    refused = ask(known, Model(invalid, invalid))
+    assert len(DECLINED) == 2
+    assert refused.status == "not_answerable" and refused.refusal.code == "path.invalid"
 
 
 def test_one_model_rewrite_preserves_its_original_input_and_returns_the_known_values(caplog):

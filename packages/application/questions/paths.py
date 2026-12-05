@@ -28,6 +28,7 @@ from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.exact_numbers import exact_numbers
 from core.query.execution_trace import span
 from core.query.grounding import check as grounding_check
+from core.query.like_named import sql_misread
 from core.query.notes import note, plain, texts
 from core.query.ontop_head import (
     PROJECTION_UNREAD,
@@ -76,7 +77,7 @@ from core.query.sparql import (
     unmapped_namesakes,
 )
 from core.query.text_match import insensitive_like
-from core.query.told_parts import sparql_repair, sql_unheld
+from core.query.told_parts import Unheld, in_hand, sparql_repair, sql_unheld
 from core.query.unrequired_properties import made_optional
 from core.stopping import Stopped
 from core.stopping import check as check_stopped
@@ -170,7 +171,15 @@ def sparql_path(
         direct.py). The answer holding fewer of them missing is kept, the first on a tie
         or when the second is no answer; what is still missing is said in its notes
         (answer.py, told_parts.said)."""
-        missing = sql_unheld(snapshot, first.sql)
+
+        def lacking(sql: str) -> list[Unheld]:
+            # A document's formula the question names read as a like-named column too.
+            return [
+                *sql_unheld(snapshot, sql),
+                *sql_misread(snapshot, question, sql, in_hand(snapshot)),
+            ]
+
+        missing = lacking(first.sql)
         if not missing:
             return first
         log.info("ontop.told_unheld %d", len(missing))
@@ -185,7 +194,7 @@ def sparql_path(
         better = (
             again.status == "answered"
             and bool(again.sql)
-            and len(sql_unheld(snapshot, again.sql)) < len(missing)
+            and len(lacking(again.sql)) < len(missing)
         )
         kept = again if better else first
         spent = {

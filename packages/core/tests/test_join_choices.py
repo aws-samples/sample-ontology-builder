@@ -8,7 +8,7 @@ from test_query_semantics import column, join, on_duck, snapshot, table
 from core.query.answer import answer
 from core.query.engines import ReplayEngine
 from core.query.join_choice import apply, offer
-from core.query.path import Path
+from core.query.path import Path, PathAnswer
 from core.query.spec import Dimension, Measure, QuerySpec
 
 
@@ -216,7 +216,20 @@ def test_recovery_never_chooses_the_only_remaining_safe_path_automatically():
     invalid = spec.model_copy(
         update={"dimensions": [spec.dimensions[0].model_copy(update={"via": ["missing"]})]}
     )
-    result = ask(known, invalid, lambda *_: pytest.fail("do not choose the remaining role"))
+    later = []
+
+    def declined(*_args):
+        later.append(True)
+        return PathAnswer(status="not_answerable", notes=["no answer"])
+
+    result = answer(
+        "주별 항공편 수", known, client=None, model_id="unused", engine=ReplayEngine(invalid),
+        run_sql=lambda *_: pytest.fail("do not choose the remaining role"),
+        today=date(2026, 11, 5), check=False, later=[Path("direct", declined)],
+    )  # fmt: skip
+    # The plan chooses no role; with no route to ask, the later path reads the question
+    # (2026-12-05 ruling), and none answering, the plan's refusal is the answer.
+    assert later == [True]
     assert result.status == "not_answerable"
     assert result.refusal.code == "path.invalid"
     assert result.clarification is None

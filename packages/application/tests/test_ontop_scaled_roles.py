@@ -6,13 +6,14 @@ expression shape with invented data, not the complete original captured executio
 
 import copy
 import json
+import sys
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 
 import duckdb
 import pytest
-import sqlglot
 from mcp_contract.views import answer_view
 
 from application.artifacts import InMemoryArtifactStore
@@ -30,6 +31,10 @@ from core.knowledge.rdf import column_property, table_class
 from core.query.ontop_order import ProjectionAnalysis
 from core.query.spec import Measure, QuerySpec
 from knoria_api.questions import get_question
+
+# As Trino runs it (format's printf among the rest): the tests' executor.
+sys.path.insert(0, str(Path(__file__).parents[2] / "core/tests"))
+from trino_duckdb import to_duckdb
 
 TABLE = TableKnowledge(
     id="dw.samples",
@@ -147,7 +152,7 @@ def run_to_public(values):
         def query_factory(_source, *_args, **_kwargs):
             def query(sql):
                 queries.append(sql)
-                cursor = database.execute(sqlglot.transpile(sql, read="trino", write="duckdb")[0])
+                cursor = database.execute(to_duckdb(sql))
                 return QueryResult(
                     [column[0] for column in cursor.description],
                     [

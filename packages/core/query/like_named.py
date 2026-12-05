@@ -1,0 +1,227 @@
+"""A figure a document defines by a formula, read as a stored column of a like name.
+
+A question naming a figure a document defines as a formula over the catalog's columns
+(DocumentDefinition.named: "TSS = ... of tempread, tempdev") is answered by computing
+it, never by reading a stored column whose name only looks like it (BIRD-Interact full1:
+"stability score" read as a stability index column, "temperature impact" as a
+temperature coefficient, with no ask and no definition said). The question need not
+say the figure's whole word: one saying its words in part ("stability score" of
+"Temperature Stability Score") means it when the answer then reads a column named by
+those same words. What is checked is structure, never a list of words:
+
+- the definition is a document's formula whose columns are bound to the catalog, and
+  the question says at least two of its word's tokens (all of a one-token form: its
+  abbreviation), as linking tokenizes them;
+- the answer reads a column whose name, label or synonyms say a token the question and
+  the figure's word share: the like-named column read for it;
+- it reads that column apart from the formula: none of the formula's columns anywhere
+  (the column no term of it), or, the column a term of the formula itself ("TSS = (1 -
+  TempDevCount/100) x ... x TempStabIdx"), at a place (an output, a condition) reading
+  none of its other terms.
+
+A column the person named when asked back (their reply in hand) is theirs to read. A
+column documented as that figure (its label, description or synonyms say the figure's
+word or abbreviation whole, or its name/label carries every token of the word) holds it:
+the stored figure is the document's, no misreading. A definition already in hand
+(told_parts.in_hand: its word said whole) is checked there, by its columns.
+
+Direct sends its SQL back once naming the definition (told_parts.repair), the SPARQL
+writer likewise (application/questions/paths.py, told_parts.sparql_repair); the QuerySpec
+path falls through (answer: definition.like_named_column) so a later path computes it.
+"""
+
+import re
+from collections.abc import Callable, Set
+
+import sqlglot
+from sqlglot import exp
+
+from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
+from core.query.spec import InnerQuery, QuerySpec
+from core.query.told_parts import Told, Unheld, column_names_read, in_hand
+
+# Tokens of the figure's word the question says, at least (all of a shorter form's).
+_SHARED = 2
+
+
+def _tokens(text: str) -> set[str]:
+    from core.query.linking import tokens
+
+    return set(tokens(text))
+
+
+def _forms(d: DocumentDefinition) -> list[str]:
+    from core.query.definition_choice import word_forms
+
+    return word_forms(d.word)
+
+
+def _said(question: set[str], d: DocumentDefinition) -> set[str]:
+    """The tokens of the figure's word (any form) the question says, when it says enough
+    of one form (_SHARED, or all of a shorter one); else none."""
+    found: set[str] = set()
+    for form in _forms(d):
+        own = _tokens(form)
+        shared = own & question
+        if own and len(shared) >= min(_SHARED, len(own)):
+            found |= shared
+    return found
+
+
+def _documented(column: ColumnKnowledge, d: DocumentDefinition) -> bool:
+    """Whether the column is documented as the figure: its own words say a form of the
+    figure's word whole, or its name and label carry every token of the word."""
+    said = " ".join(
+        [column.name, column.label, column.description, column.source_description, *column.synonyms]
+    ).casefold()
+    for form in _forms(d):
+        if re.search(rf"(?<!\w){re.escape(form.casefold())}(?!\w)", said):
+            return True
+    own = _tokens(f"{column.name} {column.label}")
+    return any(_tokens(form) and _tokens(form) <= own for form in _forms(d))
+
+
+def _named_in(column: ColumnKnowledge, text: str) -> bool:
+    """Whether `text` (casefolded) names the column: its name or label, whole."""
+    return any(
+        re.search(rf"(?<!\w){re.escape(n.casefold())}(?!\w)", text)
+        for n in (column.name, column.label)
+        if n.strip()
+    )
+
+
+def _formulas(snapshot: KnowledgeSnapshot, held: list[Told]) -> list[DocumentDefinition]:
+    """The documents' formulas bound to the catalog, none already in hand by its word."""
+    definitions: list[DocumentDefinition] = getattr(snapshot, "_document_definitions", None) or []
+    in_hand = {t.term.casefold() for t in held}
+    return [
+        d for d in definitions if d.named and d.word.strip() and d.word.casefold() not in in_hand
+    ]
+
+
+def _misread(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    read: list[ColumnKnowledge],
+    held: list[Told],
+    apart: Callable[[str, set[str]], bool],
+) -> list[Unheld]:
+    """`apart(column, own)`: whether the answer reads the like-named `column` apart from
+    the formula's `own` columns (casefolded names), not as a term of it."""
+    asked = _tokens(question)
+    # What the person answered when asked back: a column they name is theirs to read.
+    replied = " ".join(t.words for t in in_hand(snapshot, documents=False)).casefold()
+    found: list[Unheld] = []
+    for d in _formulas(snapshot, held):
+        said = _said(asked, d)
+        if not said:
+            continue
+        own = {column.casefold() for _, column in d.named}
+        like = [
+            c
+            for c in read
+            if _tokens(" ".join([c.name, c.label, *c.synonyms])) & said
+            and not _documented(c, d)
+            and not _named_in(c, replied)
+            and apart(c.name.casefold(), own)
+        ]
+        if like:
+            columns = ", ".join(dict.fromkeys(column for _, column in d.named))
+            words = " ".join(d.meaning.split())
+            found.append(Unheld("formula", d.word, words, missing=like[0].name, why=columns))
+    return found
+
+
+# What a column is read within, as one figure or condition: an output, a condition of a
+# WHERE/HAVING/JOIN (each side of an AND/OR its own), a grouping or an ordering key.
+_UNITS = (exp.Select, exp.Where, exp.Having, exp.Join, exp.Group, exp.Order, exp.Connector)
+
+
+def _units(sql: str, column: str) -> list[set[str]]:
+    """The columns each place `sql` reads `column` at reads with it (_UNITS): one place
+    reading it alone ({column}) shows the stored value, no term of a formula."""
+    try:
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except sqlglot.errors.ParseError:
+        return []
+    found = []
+    for node in tree.find_all(exp.Column):
+        if node.name.casefold() != column:
+            continue
+        unit: exp.Expr = node
+        while unit.parent is not None and not isinstance(unit.parent, _UNITS):
+            unit = unit.parent
+        found.append({c.name.casefold() for c in unit.find_all(exp.Column) if c.name})
+    return found
+
+
+def _columns(
+    snapshot: KnowledgeSnapshot, names: Set[str], tables: Set[str] | None
+) -> list[ColumnKnowledge]:
+    """The catalog's columns of these names, of these tables (their names or ids) when
+    given."""
+    return [
+        c
+        for t in snapshot.tables
+        if tables is None or t.name.casefold() in tables or t.id.casefold() in tables
+        for c in t.columns
+        if c.name.casefold() in names
+    ]
+
+
+def sql_misread(
+    snapshot: KnowledgeSnapshot, question: str, sql: str, held: list[Told]
+) -> list[Unheld]:
+    """The documents' formulas the question names that `sql` reads as a like-named column
+    (module docstring). `held`: the definitions in hand, checked by told_parts."""
+    if not question.strip() or not sql.strip():
+        return []
+    names, tables = column_names_read(sql)
+    if not names:
+        return []
+
+    def apart(column: str, own: set[str]) -> bool:
+        others = own - {column}
+        if column not in own:
+            # A column of no term of the formula: read apart when none of its terms is.
+            return not others & names
+        # A term of the formula itself (TSS of tempstabidx and two more): read apart where
+        # it is read with none of the others.
+        return bool(others) and any(not others & unit for unit in _units(sql, column))
+
+    return _misread(snapshot, question, _columns(snapshot, names, tables or None), held, apart)
+
+
+def spec_misread(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec) -> list[Unheld]:
+    """The documents' formulas the question names that the spec's figures read as a
+    like-named column: its measures' columns, its metrics' and its dimensions' (a figure
+    shown per row), its own and inner (module docstring)."""
+    if not spec.answerable or not question.strip():
+        return []
+    queries: list[QuerySpec | InnerQuery] = [spec, *([spec.over] if spec.over else [])]
+    measures = [m for q in queries for m in q.measures]
+    metrics = {m.id: m for m in snapshot.metrics}
+    pairs = {(m.table, m.column) for m in measures if m.table and m.column}
+    pairs |= {(d.table, d.column) for q in queries for d in q.dimensions if d.column}
+    for m in measures:
+        if m.metric and (k := metrics.get(m.metric)) is not None and k.target_column:
+            pairs.add((k.table, k.target_column))
+    by_id = {t.id: t for t in snapshot.tables}
+    read = [
+        c
+        for table, column in pairs
+        if (t := by_id.get(table)) is not None
+        for c in t.columns
+        if c.name == column
+    ]
+    if not read:
+        return []
+    names = {c.name.casefold() for c in read}
+
+    def apart(column: str, own: set[str]) -> bool:
+        # A spec's figure reads one column: a term of the formula alone is no formula.
+        others = own - {column}
+        return bool(others) if column in own else not others & names
+
+    return _misread(snapshot, question, read, [], apart)

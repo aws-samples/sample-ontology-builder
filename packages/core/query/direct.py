@@ -74,6 +74,7 @@ from core.query.exact_numbers import exact_numbers
 from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
+from core.query.like_named import sql_misread
 from core.query.notes import Note, note, plain, texts
 from core.query.path import UNDEFINED_FIELD, PathAnswer, StatedPeriod, Undefined, types_for
 from core.query.previous_answer import (
@@ -832,6 +833,8 @@ def _answer_once(
                 if told
                 else []
             )
+            # A document's formula the question names, read as a like-named column instead.
+            missing += sql_misread(snapshot, question, sql, told)
             names = _output_names(sql)
             absent = unshown(written.outputs, names) if names is not None else []
             lost: list[str] = []
