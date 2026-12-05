@@ -16,11 +16,11 @@ left_out); a figure whose formula was asked once and not told is read so too
 (computed_terms). Never a whole refusal for one figure, never asked a third time.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Protocol
 
 from core.knowledge.model import KnowledgeSnapshot, TermRef
-from core.query.computed_terms import asks_formula
+from core.query.computed_terms import formula_unsaid
 from core.query.spec import Clarification, Option, QuerySpec
 
 
@@ -137,15 +137,21 @@ def rest_asked(snapshot: KnowledgeSnapshot, word: str, ask: str) -> str:
     return _REST.format(word=word, propose=propose)
 
 
-def asked_again(snapshot: KnowledgeSnapshot, written: QuerySpec, spec: QuerySpec) -> str | None:
+def asked_again(
+    snapshot: KnowledgeSnapshot,
+    written: QuerySpec,
+    spec: QuerySpec,
+    answered: Sequence[Mapping[str, str]] | None = None,
+) -> str | None:
     """The word of a reading that asks back what this conversation asked already and could
     not get: how a figure is computed, asked once (computed_terms.as_asked made `spec` a
-    refusal of it), or a number for each value, proposed once. None otherwise."""
+    refusal of it; of the words it asks together, the one whose formula is unsaid), or a
+    number for each value, proposed once. None otherwise."""
     asking = written.clarify
     if written.answerable or asking is None or not asking.term.strip():
         return None
-    if asks_formula(asking) and spec.clarify is None:
-        return asking.term.strip()
+    if spec.clarify is None and (word := formula_unsaid(asking, answered)):
+        return word
     if proposes(asking) and proposed_before(snapshot, asking.term, asking.options):
         return asking.term.strip()
     return None

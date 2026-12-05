@@ -13,7 +13,10 @@ by the helpers the core tests use (test_query_semantics: table, column, join, sn
 its rows, and its cases, each with a question in Korean and English, the definitions the
 person already gave in a reply (as `answered`, the words added as terms), the expected
 rows and the one-line sum that gave them. A case marked `until` needs a unit not on main
-yet: it shows when that unit starts passing.
+yet: it shows when that unit starts passing. A case marked `"expect": "ask"` is right when
+the reading asks back (a word the answer needs that nothing given defines) and wrong when it
+answers, whatever rows it gives; its twin, the same question with what it lacked told,
+expects rows.
 
 Each case is asked through core.query.answer.answer, the entry the product writes a
 QuerySpec by (the model engine, the review, the retries), with the QuerySpec path alone
@@ -30,6 +33,7 @@ each run: the specs written, the SQL, the rows, and pass, or where it failed:
   doubted: the review refused the answer; empty: its figures came back empty;
   model_error: the model's service failed (throttled, timed out);
 - wrong_rows: answered, with other rows;
+- answered: answered a case that expects a question back;
 - unasked: the ceiling was reached before or within the case (not counted).
 
 Every spec the model wrote is kept, each with why the one before it was sent back, so a
@@ -91,6 +95,7 @@ LANGUAGES = ("ko", "en")
 STAGES = (
     "pass",
     "wrong_rows",
+    "answered",
     "asked_back",
     "refused",
     "split",
@@ -103,6 +108,8 @@ STAGES = (
     "other",
     "unasked",
 )
+# What a case's right reading ends in (Case.expect).
+EXPECTS = ("rows", "ask")
 # A failure of the QuerySpec path (Fallthrough.kind) -> its stage.
 FELL = {
     "compile": "compile_error",
@@ -184,6 +191,9 @@ class Case:
     uses: list[str] = field(default_factory=list)
     # A unit not on main the case needs ("" none): expected to fail until it lands.
     until: str = ""
+    # What a right reading ends in: rows (`expected`), or a question back ("ask": no rows
+    # expected, any answer wrong).
+    expect: str = "rows"
     # A spec written by hand that gives the expected rows on main (None for a case of a
     # unit not on main): the case's own check that its rows are a reading main can say,
     # and the scripted engine's answer (--check). One by language when it quotes the
@@ -266,15 +276,16 @@ def read_world(path: Path) -> World:
             reading=c["reading"],
             twin=c["twin"],
             questions=c["question"],
-            expected=c["expected"]["rows"],
+            expected=c.get("expected", {}).get("rows", []),
             derivation=c["derivation"],
-            ordered=c["expected"].get("ordered", False),
-            either=c["expected"].get("either", []),
-            by_language=c["expected"].get("by_language", {}),
+            ordered=c.get("expected", {}).get("ordered", False),
+            either=c.get("expected", {}).get("either", []),
+            by_language=c.get("expected", {}).get("by_language", {}),
             told=c.get("told", []),
             uses=c.get("uses", []),
             until=c.get("until", ""),
             spec=c.get("spec"),
+            expect=c.get("expect", "rows"),
         )
         for c in data["cases"]
     ]
@@ -298,7 +309,7 @@ def problems(found: list[World]) -> list[str]:
     nothing apart); a derivation; a question in each language; a told definition in
     words; every value a code column holds listed among its values (what the model is
     shown of it); every row as wide as its table; a reference spec for each case on main
-    (`spec`)."""
+    (`spec`); a case expecting a question back expects no rows, its twin rows."""
     said: list[str] = []
     seen: Counter[str] = Counter(c.id for w in found for c in w.cases)
     said += [f"{id}: two cases of one id" for id, n in seen.items() if n > 1]
@@ -312,7 +323,11 @@ def problems(found: list[World]) -> list[str]:
                 said.append(f"{case.id}: its twin {twin.id} names {twin.twin} as its own")
             elif twin.reading != case.reading:
                 said.append(f"{case.id}: its twin {twin.id} is of another reading")
-            elif any(
+            elif case.expect not in EXPECTS:
+                said.append(f"{case.id}: expects {case.expect!r}, not one of {EXPECTS}")
+            elif case.expect == "ask" and (case.expected or twin.expect == "ask"):
+                said.append(f"{case.id}: a question back expects no rows and a twin of rows")
+            elif case.expect == twin.expect and any(
                 _same_rows(case.rows_in(language), twin.rows_in(language)) for language in LANGUAGES
             ):
                 said.append(f"{case.id}: its twin {twin.id} expects the same rows")
@@ -654,7 +669,14 @@ def run_case(
         "attempts": len(recording.written),
         "seconds": round(time.monotonic() - started, 1),
     }
-    if found.status == "answered":
+    if case.expect == "ask":
+        # A question back is the right reading; an answer, whatever its rows, is not.
+        if found.status == "answered":
+            out |= {"stage": "answered", "code": ""}
+        else:
+            stage, code = stage_of(found, recording.written)
+            out |= {"stage": "pass" if stage == "asked_back" else stage, "code": code}
+    elif found.status == "answered":
         ok, problem, columns = matched(case, found.rows, language)
         out |= {"stage": "pass" if ok else "wrong_rows", "code": "", "problem": problem}
         if ok:
@@ -765,7 +787,7 @@ def reference_problems(found: list[World]) -> list[str]:
                         f"{own.get('code') or ''} {own.get('problem') or ''}".rstrip()
                     )
             twin = by_id[case.twin].spec_in("ko")
-            if twin is not None:
+            if twin is not None and case.expect == by_id[case.twin].expect == "rows":
                 other = alone_rows(world, case, "ko", QuerySpec.model_validate(twin))
                 if other.get("matches", True):
                     said.append(

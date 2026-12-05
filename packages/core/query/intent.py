@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from core.bedrock import READING_ANSWER_TOKENS, tokens_of
 from core.knowledge.definitions import catalog_marks
@@ -24,7 +24,7 @@ from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
 from core.query.prompt_knowledge import description_shown
-from core.query.spec import QuerySpec
+from core.query.spec import AlsoAsked, QuerySpec
 from core.query.trim import Fitted, fit
 from core.sources.catalog import labels_shown
 from core.untrusted import BLOCK
@@ -372,6 +372,10 @@ def tool_spec(
     if "required" in option:
         option["required"] = [field for field in option["required"] if field != "join_path"]
     definitions.pop("JoinPathChoice", None)
+    # The other words one question back asks about: the model's to write, left out of the
+    # API's schema (Clarification.also), so a screen reading `question` alone is unchanged.
+    if not membership:
+        _with_also(definitions)
     # A newly authored spec is a closed contract, including nested objects. Storage
     # readers keep their permissive defaults for specs written by another release.
     for model in [schema, *definitions.values()]:
@@ -394,6 +398,20 @@ def tool_spec(
             "measures, dimensions, filters and period at the top level.",
             "inputSchema": {"json": schema},
         }
+    }
+
+
+def _with_also(definitions: dict[str, Any]) -> None:
+    """Clarification.also shown in the record_query tool's schema (its own is skipped)."""
+    clarification = definitions.get("Clarification")
+    if clarification is None:
+        return
+    also = TypeAdapter(list[AlsoAsked]).json_schema(ref_template="#/$defs/{model}")
+    definitions.update(also.pop("$defs", {}))
+    clarification.setdefault("properties", {})["also"] = also | {
+        "default": [],
+        "description": "kind term일 때 같은 질문으로 함께 묻는 다른 말들 (답에 필요한데 아직 "
+        "모르는 말이 둘 이상이면 모두 한 번에). 이때 options는 비우고 question은 말마다 묻는다",
     }
 
 

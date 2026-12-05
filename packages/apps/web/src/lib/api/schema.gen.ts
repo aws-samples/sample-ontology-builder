@@ -3881,6 +3881,25 @@ export interface components {
             snapshot: components["schemas"]["KnowledgeSnapshot"];
         };
         /**
+         * AlsoAsked
+         * @description Another word the same question back asks about beside its `term`: every word the
+         *     answer still needs is asked in one turn, never one a turn.
+         */
+        AlsoAsked: {
+            /**
+             * Term
+             * @description 질문 속의 그 말 그대로
+             */
+            term: string;
+            /**
+             * Reads As
+             * @description 이 말이 무엇으로 읽히는지, term의 reads_as와 같은 뜻
+             * @default stored
+             * @enum {string}
+             */
+            reads_as: "stored" | "computed" | "condition";
+        };
+        /**
          * AnalysisBudget
          * @description What an analysis of a source started now may scan, and what it may be set to.
          */

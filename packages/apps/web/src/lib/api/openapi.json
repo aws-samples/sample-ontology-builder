@@ -13965,6 +13965,32 @@
     ],
     "title": "ActiveKnowledge"
    },
+   "AlsoAsked": {
+    "properties": {
+     "term": {
+      "type": "string",
+      "title": "Term",
+      "description": "질문 속의 그 말 그대로"
+     },
+     "reads_as": {
+      "type": "string",
+      "enum": [
+       "stored",
+       "computed",
+       "condition"
+      ],
+      "title": "Reads As",
+      "description": "이 말이 무엇으로 읽히는지, term의 reads_as와 같은 뜻",
+      "default": "stored"
+     }
+    },
+    "type": "object",
+    "required": [
+     "term"
+    ],
+    "title": "AlsoAsked",
+    "description": "Another word the same question back asks about beside its `term`: every word the\nanswer still needs is asked in one turn, never one a turn."
+   },
    "AnalysisBudget": {
     "properties": {
      "bytes": {

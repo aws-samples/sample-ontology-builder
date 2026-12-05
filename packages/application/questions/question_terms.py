@@ -10,6 +10,7 @@ from application.questions.question_store import KnowledgeAdded, Question, Quest
 from core.knowledge.edit import EditError, TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.computed_terms import answered_word, formula_asked
+from core.query.spec import Clarification
 from core.query.terms import term_from_option, term_from_text
 
 # How many answers to one question's clarifications are followed back.
@@ -92,6 +93,19 @@ class TermLearning:
             assumption=kept.assumption,
         )
 
+    def _terms(
+        self, holder: Question, asked: Question, snapshot: KnowledgeSnapshot, *, now: bool
+    ) -> list[TermKnowledge]:
+        """One answer read as terms: its question back's word (_term), then each other word
+        it asked about in the same turn (Clarification.also), read from the same reply."""
+        term = self._term(holder, asked, snapshot, now=now)
+        if term is None:
+            return []
+        clarification = asked.answer.clarification if asked.answer else None
+        reply = holder.term_answer
+        assert clarification is not None and reply is not None  # _term read both
+        return [term, *also_answered(clarification, reply.text or "", holder)]
+
     def _inherited_terms(
         self, question: Question, snapshot: KnowledgeSnapshot, turns: list[Question]
     ) -> tuple[KnowledgeSnapshot, list[TermKnowledge]]:
@@ -160,8 +174,7 @@ class TermLearning:
             kept = holder.applied_answer or holder.knowledge_added
             if reply.option is None and kept is not None and kept.term != clarification.term:
                 return snapshot, []
-            term = self._term(holder, asked, snapshot, now=False)
-            if term is not None:
+            for term in self._terms(holder, asked, snapshot, now=False):
                 _add_term(terms, term)
         inherited = list(terms.values())
         return apply_changes(snapshot, [TermAdd(term=t) for t in inherited]), inherited
@@ -203,13 +216,13 @@ class TermLearning:
                 continue
             if clarification.kind == "choice" and reply.option is not None:
                 continue
-            term = self._term(holder, before, snapshot, now=False)
-            if term is None or term.term in kept:
-                continue
-            said = terms.get(term.term)
-            if said is not None and said.meaning == term.meaning:
-                continue
-            _add_term(terms, term)
+            for term in self._terms(holder, before, snapshot, now=False):
+                if term.term in kept:
+                    continue
+                said = terms.get(term.term)
+                if said is not None and said.meaning == term.meaning:
+                    continue
+                _add_term(terms, term)
         told: list[TermKnowledge] = []
         for term in terms.values():
             try:
@@ -233,14 +246,15 @@ class TermLearning:
         found: TermKnowledge | None = None
         for holder, asked in self._replies(question):
             now = holder is question
-            term = self._term(holder, asked, snapshot, now=now)
-            if term is None:
+            read = self._terms(holder, asked, snapshot, now=now)
+            if not read:
                 if now:
                     raise LookupError("되물은 질문을 찾을 수 없습니다.")
                 continue
             if now:
-                found = term
-            _add_term(terms, term)
+                found = read[0]
+            for term in read:
+                _add_term(terms, term)
         if found is None:
             raise LookupError("되물은 질문을 찾을 수 없습니다.")
         answered = list(terms.values())
@@ -249,6 +263,27 @@ class TermLearning:
     def learn(self, snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeAdded:
         """`term` as a pending change: its teacher uses it now, everyone once it is applied."""
         return proposed(self.changes, snapshot.project_id, snapshot.version, term)
+
+
+def also_answered(clarification: Clarification, said: str, holder: Question) -> list[TermKnowledge]:
+    """The other words a question back asked about in the same turn (Clarification.also),
+    each read as the person's reply in their own words: one reply defines them all, and
+    each is read from it by the question it is asked with (no model call, so a later turn
+    reads them as this one did). Only a reply in words: an option answers its one word."""
+    said = " ".join(said.split())
+    if not said or holder.term_answer is None or holder.term_answer.option is not None:
+        return []
+    return [
+        TermKnowledge(
+            term=word.term.strip(),
+            meaning=said,
+            source=f"conversation:{holder.conversation_id}",
+            added_by=holder.asked_by,
+            added_at=holder.asked_at,
+        )
+        for word in clarification.also
+        if word.term.strip()
+    ]
 
 
 def answered_words(

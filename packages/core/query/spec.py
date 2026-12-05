@@ -1017,6 +1017,17 @@ class OutsideAsk(BaseModel):
     language: str = ""
 
 
+class AlsoAsked(BaseModel):
+    """Another word the same question back asks about beside its `term`: every word the
+    answer still needs is asked in one turn, never one a turn."""
+
+    term: str = Field(description="질문 속의 그 말 그대로")
+    reads_as: Literal["stored", "computed", "condition"] = Field(
+        default="stored",
+        description="이 말이 무엇으로 읽히는지, term의 reads_as와 같은 뜻",
+    )
+
+
 class Clarification(BaseModel):
     # "value": a number the question needs in a unit (`unit`) that a definition left
     # unstated ("역 근처" with no distance, query/defined_concepts.py): asked by the code,
@@ -1051,6 +1062,11 @@ class Clarification(BaseModel):
             "그 컬럼). 사람이 고르거나 동의하기 전에는 어느 것도 쓰지 않는다"
         ),
     )
+    # The other words this one question back asks about (kind "term"), each answered in the
+    # same reply (computed_terms.as_asked shapes it; application question_terms reads the
+    # reply for each). The model writes it (intent.tool_spec shows it the field); the API's
+    # schema leaves it out, so a screen that knows only `question` shows it unchanged.
+    also: SkipJsonSchema[list[AlsoAsked]] = Field(default=[], exclude_if=lambda v: not v)
     unit: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda v: v is None)
     # A question back of rows outside a default (OutsideAsk): the code's, never the
     # model's (its schema leaves it out, and a model's is refused).

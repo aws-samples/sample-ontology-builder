@@ -115,6 +115,22 @@ _SAID: dict[str, dict[str, str]] = {
             "(計算式)を教えてください。"
         ),
     },
+    # Several such figures asked in one question back (computed_terms.as_asked): each how
+    # it is computed, in one turn. `words`: each word quoted, as the language quotes it.
+    "formulas": {
+        "ko": (
+            "다음은 각각 어떻게 계산하나요? {words}. 말마다 어떤 값들로 계산하는지, 그 값들을 "
+            "어떻게 합치는지(계산식) 알려 주세요."
+        ),
+        "en": (
+            "How is each of these calculated? {words}. For each, please say which values it is "
+            "computed from and how they are combined (the formula)."
+        ),
+        "ja": (
+            "次はそれぞれどのように計算しますか? {words}。それぞれ、どの値から計算し、それらを"
+            "どう組み合わせるか(計算式)を教えてください。"
+        ),
+    },
     # A word of the question narrowing its rows that nothing given defines, sent back to be
     # kept or asked and refused instead (answer._sent_word_asked): which rows it means.
     "restricting": {

@@ -3,6 +3,7 @@ hold their rules, a spec written by hand gives each case's rows and its twin's g
 others, the rows are compared as the oracle compares them, and each way an answer can
 end is told apart (a scripted engine and a scripted review in place of the model)."""
 
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -133,6 +134,57 @@ def test_each_way_an_answer_ends_without_rows_is_its_stage(spec, stage):
     assert found.get("rows", []) == []
     if stage == "compile_error":
         assert found["code"] == "filter.value_type"
+
+
+ASKED_BACK = {
+    "answerable": False,
+    "clarify": {
+        "kind": "term",
+        "term": "upkeep score",
+        "question": "How is the upkeep score computed?",
+        "reads_as": "computed",
+    },
+}
+
+
+def test_a_case_expecting_a_question_back_passes_when_asked_and_fails_when_answered():
+    world, case = BY_ID["plants_capacity_beside_cost"]
+    asks = dataclasses.replace(case, expect="ask", expected=[])
+
+    def run(spec):
+        return bench.run_case(
+            world, asks, "en", client=bench.NoModel(), model="scripted",
+            engine=bench.Scripted(spec),
+        )  # fmt: skip
+
+    found = run(ASKED_BACK)
+    assert found["stage"] == "pass" and found["code"] == "upkeep score"
+    # Answered, its rows right or not, it is wrong: the reading was to ask.
+    assert run(case.spec_in("en"))["stage"] == "answered"
+    refused = {"answerable": False, "reason": "cannot", "refused_for": "shape"}
+    assert run(refused)["stage"] == "refused"
+    assert bench.summary([found | {"run": 0}])["passed"] == 1
+
+
+def test_a_question_back_case_is_held_to_its_rules(tmp_path):
+    data = json.loads((bench.CASES / "plants.json").read_text(encoding="utf-8"))
+    first = data["cases"][0]
+    first |= {"expect": "ask", "spec": ASKED_BACK}
+    (tmp_path / "plants.json").write_text(json.dumps(data), encoding="utf-8")
+    # It still expects the rows it was written with: a question back expects none.
+    said = bench.problems(bench.worlds(tmp_path))
+    assert said == [
+        "plants_capacity_beside_cost: a question back expects no rows and a twin of rows"
+    ]
+    del first["expected"]
+    (tmp_path / "plants.json").write_text(json.dumps(data), encoding="utf-8")
+    held = bench.worlds(tmp_path)
+    assert bench.problems(held) == [] and bench.reference_problems(held) == []
+    first["expect"] = "maybe"
+    (tmp_path / "plants.json").write_text(json.dumps(data), encoding="utf-8")
+    assert bench.problems(bench.worlds(tmp_path))[0].startswith(
+        "plants_capacity_beside_cost: expects 'maybe'"
+    )
 
 
 class Unwritten:
@@ -347,7 +399,7 @@ def test_only_a_claude_model_is_asked():
 
 def test_the_check_runs_from_main_with_no_model(capsys):
     assert bench.main(["--check"]) == 0
-    assert "cases in 5 worlds hold" in capsys.readouterr().out
+    assert "cases in 6 worlds hold" in capsys.readouterr().out
 
 
 def test_the_filter_picks_cases_by_id_reading_or_world():

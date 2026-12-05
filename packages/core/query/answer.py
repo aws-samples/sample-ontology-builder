@@ -90,6 +90,7 @@ from core.query.path import (
     stated_periods,
     types_for,
 )
+from core.query.per_subject import not_a_choice
 from core.query.period_calendar import calendar_asked, calendar_guessed
 from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
@@ -1166,7 +1167,7 @@ def _spec_path(
                 return refused_via()
         # A word read as a computed figure is asked how it is computed (computed_terms).
         spec = as_asked(authored.spec, answered)
-        if (word := asked_again(state.snapshot, authored.spec, spec)) is not None:
+        if (word := asked_again(state.snapshot, authored.spec, spec, answered)) is not None:
             if not partial_spent and not authored.replayed and state.via_repair is None:
                 # Its one figure asked already and still not computable: the rest of the
                 # question is answered, that figure named with what it needs; never a
@@ -1428,6 +1429,12 @@ def _spec_path(
                 return result.model_copy(
                     update={"status": "not_answerable", "message": said}
                 ), _fell("scope.already_resolved", scope)
+            # Ways to aggregate a column of which each subject shown has one value: no
+            # choice (per_subject). Read again with the value shown per subject, once;
+            # asked as written after that.
+            if not tries and (alone := not_a_choice(state.snapshot, spec)) is not None:
+                state = replace(state, failed=(spec, alone), why="compile")
+                continue
         # A value the question names, found in the table that holds it (value_probe).
         # Not in a question its spec splits: each part, asked on its own, probes for
         # itself; what the whole would measure is dropped with the split.
