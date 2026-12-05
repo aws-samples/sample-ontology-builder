@@ -15,6 +15,7 @@ from core.analysis.json_text import (
     JsonField,
     json_candidates,
     json_fields,
+    keys_only,
     sampled,
 )
 from core.analysis.json_values import (
@@ -197,23 +198,58 @@ def profile_json_fields(
     run: Callable[[str], QueryResult],
     meter: ScanMeter,
     *,
+    sought: Sequence[str] = (),
     sample_rows: int = SAMPLE_ROWS,
     per_column: int = VALUES_PER_COLUMN,
     per_query: int = FIELDS_PER_QUERY,
+    per_sample: int = JSON_COLUMNS_PER_QUERY,
 ) -> TableProfile:
     """The fields of the table's JSON columns (`columns`: each one's name and fields)
     profiled as profile_table profiles them (_read_fields), and nothing else read: the
     pinned partition counted first, for the sample's share of it. Each query is run by
     `run`, wherever it runs (knowledge from before field profiles, measured again by an
     operator: knoria_ops json-fields), `per_query` fields a query where what one returns
-    is bounded more closely than an Athena result is."""
+    is bounded more closely than an Athena result is.
+
+    The objects of the JSON columns `sought` are read whole again first, as profile_table
+    reads them (`per_sample` columns a query): each one read is a column of the profile,
+    its json_fields what they hold now (json_beyond_keys_read), and those of its fields
+    whose path steps beyond keys (a list's positions, a text read as JSON) that `columns`
+    do not name are profiled with them (knowledge from before such paths)."""
     result = TableProfile(
         database=table.database, table=table.name, status="profiled", partition=pin
     )
     where = partition_filter(table, pin)
     _count(table, where, result, meter, run, sample_rows)
+    asked = {name: list(fields) for name, fields in columns}
+    if sought:
+        found, read_names = _sample_objects(
+            table, where, result, meter, run, list(sought), per_sample
+        )
+        types = {c.name: c.type for c in table.columns}
+        read = []
+        for name in read_names:
+            # A column none of whose sampled values are objects now returns no row.
+            fields = json_fields(*found[name]) if name in found else []
+            read.append(
+                ColumnProfile(
+                    name=name,
+                    type=types.get(name, "string"),
+                    non_null=found[name][0] if name in found else 0,
+                    distinct=0,
+                    values_complete=False,
+                    values=[],
+                    json_fields=fields,
+                    json_beyond_keys_read=True,
+                )
+            )
+            held = {tuple(f.path) for f in asked.get(name, [])}
+            beyond = [f for f in fields if not keys_only(f.path) and tuple(f.path) not in held]
+            if beyond:
+                asked[name] = [*asked.get(name, []), *beyond]
+        result.columns = read
     return _read_fields(
-        table, where, result, meter, run, columns, sample_rows, per_column, per_query
+        table, where, result, meter, run, list(asked.items()), sample_rows, per_column, per_query
     )
 
 
@@ -301,12 +337,36 @@ def _read_json(
     query. A read that fails leaves those columns as text: what it scanned is counted."""
     profiled = {c.name: c for c in result.columns}
     candidates = json_candidates(table, profiled, result.sample_rows)
+    found, _ = _sample_objects(table, where, result, meter, run, candidates, JSON_COLUMNS_PER_QUERY)
+    if not found:
+        return result
+    columns = []
+    for column in result.columns:
+        fields = json_fields(*found[column.name]) if column.name in found else []
+        known = {"json_fields": fields, "json_beyond_keys_read": True}
+        columns.append(column.model_copy(update=known) if fields else column)
+    return result.model_copy(update={"columns": columns})
+
+
+def _sample_objects(
+    table: Table,
+    where: str,
+    result: TableProfile,
+    meter: ScanMeter,
+    run: Callable[[str], QueryResult],
+    names: list[str],
+    per_query: int,
+) -> tuple[dict[str, tuple[int, int, list[str]]], list[str]]:
+    """json_sample_sql's answer for the columns `names`, `per_query` a query (json_text.
+    sampled), and the columns it read: those of a read that failed are in neither, what
+    it scanned counted."""
     found: dict[str, tuple[int, int, list[str]]] = {}
-    for start in range(0, len(candidates), JSON_COLUMNS_PER_QUERY):
+    read: list[str] = []
+    for start in range(0, len(names), per_query):
         if result.queries >= MAX_QUERIES_PER_TABLE:
             break
         result.queries += 1
-        asked = candidates[start : start + JSON_COLUMNS_PER_QUERY]
+        asked = names[start : start + per_query]
         try:
             answer = run(json_sample_sql(table, where, asked, result.sample_percent))
         except QueryFailed as error:
@@ -317,13 +377,8 @@ def _read_json(
         meter.consume(answer.scanned_bytes)
         result.scanned_bytes += answer.scanned_bytes
         found |= sampled(answer.rows)
-    if not found:
-        return result
-    columns = []
-    for column in result.columns:
-        fields = json_fields(*found[column.name]) if column.name in found else []
-        columns.append(column.model_copy(update={"json_fields": fields}) if fields else column)
-    return result.model_copy(update={"columns": columns})
+        read += asked
+    return found, read
 
 
 def _read_fields(

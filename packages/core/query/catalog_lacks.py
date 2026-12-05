@@ -58,8 +58,8 @@ def _names(snapshot: KnowledgeSnapshot) -> tuple[set[str], set[str]]:
             for field in column.json_fields:
                 exact.add(field.name.casefold())
                 exact.add(f"{name}.{field.name}".casefold())
-                if field.path:
-                    exact.add(field.path[-1].casefold())
+                if field.keys:
+                    exact.add(field.keys[-1].casefold())
     for metric in snapshot.metrics:
         exact |= {metric.id.casefold(), metric.name.casefold()}
     for term in snapshot.terms:

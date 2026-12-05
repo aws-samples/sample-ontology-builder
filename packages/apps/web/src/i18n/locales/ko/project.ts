@@ -789,6 +789,8 @@ export default {
     ownRouteHint: '어떻게 이어 볼지 알려주세요. 예: 둘 다 아니고 경유지 기준으로',
     meaningOf: '{{term}}의 뜻',
     answered: '답했습니다. 아래에서 이 답으로 다시 답합니다.',
+    assumptionHint:
+      '고른 대응은 이번 분석의 가정으로 답에 함께 보이고, 이 대화에서만 쓰며 지식에는 저장하지 않습니다.',
     forThisQuestion: '고른 답은 이 질문에만 씁니다.',
     remember: '"{{term}}"의 뜻을 지식에 기억하기',
     rememberHint:

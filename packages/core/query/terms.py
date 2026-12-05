@@ -7,10 +7,11 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from core.bedrock import SHORT_ANSWER_TOKENS
-from core.knowledge.model import MODEL, KnowledgeSnapshot, TermKnowledge, TermRef
+from core.knowledge.model import MODEL, Assumption, KnowledgeSnapshot, TermKnowledge, TermRef
 from core.prompts import text
 from core.query.context import converse_within
 from core.query.intent import fitted_catalog
+from core.query.proposals import offered, proposes
 from core.query.spec import AssumedTerm, Clarification, Option
 from core.query.told_parts import beside
 from core.untrusted import BLOCK
@@ -55,6 +56,8 @@ def term_from_assumption(
 def term_from_option(
     clarification: Clarification, option: Option, *, source: str, added_by: str
 ) -> TermKnowledge:
+    """A picked option read as the term. A proposal picked (proposes) is this analysis's
+    assumption: its label, as offered, what the person agreed to."""
     return TermKnowledge(
         term=clarification.term,
         meaning=option.meaning or " ".join(p for p in (option.label, option.description) if p),
@@ -62,6 +65,11 @@ def term_from_option(
         source=source,
         added_by=added_by,
         added_at=datetime.now(UTC),
+        assumption=(
+            Assumption(offered=offered(clarification), agreed=option.label)
+            if proposes(clarification)
+            else None
+        ),
     )
 
 
@@ -73,6 +81,15 @@ class TermDraft(BaseModel):
     meaning: str = Field(description="용어의 뜻, 한국어 한 문장")
     refers: list[TermRef] = []
     synonyms: list[str] = Field(default=[], description="사용자가 함께 쓴 다른 이름")
+    agreed: str = Field(
+        default="",
+        description=(
+            "되물음이 구체적인 값을 제안했고(offered의 선택지, 또는 질문 속의 예) 사용자가 그중 "
+            "하나에 동의했을 때만: 동의한 그 제안을 빠짐없이 구체적으로(값마다의 수 등), "
+            "제안에 적힌 대로. 사용자가 제 값을 정했거나, 정하는 것을 맡기거나 모른다고 "
+            "했으면 비움"
+        ),
+    )
 
 
 def with_words(meaning: str, said: str) -> str:
@@ -98,7 +115,12 @@ def term_from_text(
 ) -> TermKnowledge:
     schema = TermDraft.model_json_schema()
     schema.pop("title", None)
-    payload = {"term": clarification.term, "asked": clarification.question, "answer": text}
+    payload: dict[str, Any] = {
+        "term": clarification.term,
+        "asked": clarification.question,
+        **({"offered": offered(clarification)} if offered(clarification) else {}),
+        "answer": text,
+    }
     response = converse_within(
         client,
         "terms",
@@ -129,6 +151,10 @@ def term_from_text(
     draft = (
         TermDraft.model_validate(tool["input"], context=MODEL) if tool else TermDraft(meaning=text)
     )
+    # A reply to a proposal: what was offered, and the one agreed to, if any (a reply that
+    # leaves the choice back agrees to none, and nothing is applied from it).
+    agreed = draft.agreed.strip()
+    shown = offered(clarification)
     return TermKnowledge(
         term=clarification.term,
         meaning=with_words(draft.meaning, text),
@@ -137,4 +163,5 @@ def term_from_text(
         source=source,
         added_by=added_by,
         added_at=datetime.now(UTC),
+        assumption=Assumption(offered=shown, agreed=agreed) if agreed or shown else None,
     )

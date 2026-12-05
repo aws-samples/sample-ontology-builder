@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QUESTION_CHARACTERS } from '../../lib/question-limit';
 import { sending, type Clarification, type Question } from '../../lib/questions';
 import { ClarifyCard } from './ClarifyCard';
 import { ClarificationGroup } from './ClarificationGroup';
@@ -185,4 +186,31 @@ test('a retained own-words draft for a relationship is sent as words, never reme
     option: 0,
     remember: false,
   });
+});
+
+test('grouped own words past the limit are kept, said too long, and hold the submission', async () => {
+  const questions = [roleQuestion('q1'), roleQuestion('q2', 'term')];
+  const onReplyBatch = vi.fn();
+  render(
+    <ClarificationGroup
+      questions={questions}
+      canReply
+      busy={false}
+      onReply={vi.fn()}
+      onReplyBatch={onReplyBatch}
+    />,
+  );
+  await userEvent.click(screen.getByRole('radio', { name: /직접 입력/ }));
+  const long = '경'.repeat(QUESTION_CHARACTERS + 1);
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: long } });
+  expect(screen.getByRole('textbox')).toHaveValue(long);
+  expect(screen.getByRole('alert')).toHaveTextContent('10,001자입니다.');
+  const offer = clarificationOffer(questions[0])!;
+  const draft = { ...emptyClarificationDraft(offer), choice: 'text' as const, text: long };
+  expect(clarificationReply(offer, draft)).toBeUndefined();
+  await userEvent.click(screen.getByRole('tab', { name: questions[1].question }));
+  await userEvent.click(screen.getByRole('radio', { name: '도착 공항 기준' }));
+  await userEvent.click(screen.getByRole('tab', { name: '검토' }));
+  expect(screen.getByRole('button', { name: '답변 제출하고 계속' })).toBeDisabled();
+  expect(onReplyBatch).not.toHaveBeenCalled();
 });

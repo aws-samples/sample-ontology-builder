@@ -15,6 +15,10 @@ export default {
     nextPeriodUnavailable: ' 그 다음 기간은 아직 없습니다. 끝난 기간으로 물어 주세요.',
   },
   toEnd: '맨 아래로',
+  textLimit: {
+    count: '{{length}} / {{limit}}자',
+    over: '{{length}}자입니다. {{limit}}자까지 보낼 수 있으니 줄여 주세요.',
+  },
   textPreparing: '번역 준비 중',
   textPreparingNote: '이 언어의 문구를 아직 준비하는 중입니다. 원래 언어로 표시합니다.',
   language: { label: '화면 언어' },

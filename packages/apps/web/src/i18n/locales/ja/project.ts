@@ -793,6 +793,8 @@ export default {
     ownRouteHint: 'どうつなぐかを教えてください。例: どちらでもなく経由地で',
     meaningOf: '{{term}} の意味',
     answered: '回答しました。下でこの回答をもとに答え直します。',
+    assumptionHint:
+      '選んだ対応はこの分析の仮定として回答に表示され、この会話でのみ使い、知識には保存しません。',
     forThisQuestion: '選んだ回答はこの質問だけに使います。',
     remember: '「{{term}}」の意味をナレッジに記憶する',
     rememberHint:
