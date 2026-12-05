@@ -42,7 +42,16 @@ ABSENT = ("missing", "null", "object", "list")
 
 
 def _field(path, kind, values, complete) -> JsonField:
-    return JsonField(path=path, kind=kind, seen=10, values=values, values_complete=complete)
+    """A field as its profile knows it: `numeric_text` a text marked as numbers."""
+    numeric = kind == "numeric_text"
+    return JsonField(
+        path=path,
+        kind="text" if numeric else kind,
+        seen=10,
+        values=values,
+        values_complete=complete,
+        numeric_text=numeric,
+    )
 
 
 ORDER_FIELDS = [

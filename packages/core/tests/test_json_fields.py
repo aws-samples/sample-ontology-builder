@@ -439,11 +439,13 @@ def test_a_field_is_known_by_its_profile():
     text = JsonField(path=["fee"], kind="text", seen=3, values=["12.5", "3"])
     numbers = field_profile(["fee"], [("12.5", 1), ("3", 2)])
     found = measured(text, numbers, ["3", "12.5"])
-    assert (found.kind, found.values, found.values_complete) == (
-        "numeric_text",
+    assert (found.kind, found.numeric_text, found.values, found.values_complete) == (
+        "text",
+        True,
         ["3", "12.5"],
         True,
     )
+    assert found.reads_number and not text.reads_number
     # Its values not all listed: the objects' few kept, said to be not all.
     unlisted = measured(text, numbers, None)
     assert (unlisted.values, unlisted.values_complete) == (["12.5", "3"], False)
@@ -455,8 +457,14 @@ def test_a_field_is_known_by_its_profile():
     assert measured(fee, field_profile(["fee"], [("1", 1)]), ["1"]).kind == "number"
     assert measured(text, None, None) is text
     # A field never profiled is stored as it was: no `values_complete` written.
-    assert "values_complete" not in text.model_dump(mode="json")
-    assert found.model_dump(mode="json")["values_complete"] is True
+    assert {"values_complete", "numeric_text"}.isdisjoint(text.model_dump(mode="json"))
+    stored = found.model_dump(mode="json")
+    # Its kind stays the JSON's (text): a release knowing no flag reads it as text.
+    assert (stored["kind"], stored["numeric_text"], stored["values_complete"]) == (
+        "text",
+        True,
+        True,
+    )
 
 
 def test_the_knowledge_lists_a_fields_values_as_it_lists_a_columns():
@@ -502,7 +510,7 @@ def test_the_knowledge_lists_a_fields_values_as_it_lists_a_columns():
         ["12.5", "3", "20", "1.5"],
     )
     assert found["paperless"].values_complete is False
-    assert (found["autopay"].kind, found["autopay"].values) == ("numeric_text", ["1", "2"])
+    assert (found["autopay"].numeric_text, found["autopay"].values) == (True, ["1", "2"])
     # Not profiled: as the objects read whole showed it.
     assert found["tags"] == next(f for f in fields if f.name == "tags")
     assert _json_fields(None, "attrs") == [] and _json_fields(profile, "nothing") == []
@@ -524,7 +532,7 @@ def test_a_field_column_lists_the_values_its_profile_measured_whatever_their_num
         "measure",
         ["1", "2"],
     )
-    qty = JsonField(path=["qty"], kind="numeric_text", seen=9, values=["5"], values_complete=False)
+    qty = JsonField(path=["qty"], kind="text", seen=9, values=["5"], numeric_text=True)
     assert (field_column(source, qty).type, field_column(source, qty).role) == ("double", "measure")
     # Not profiled: a text's or a boolean's, when the objects showed fewer than kept of one.
     unprofiled = tier.model_copy(update={"values": ["a", "b"], "values_complete": None})

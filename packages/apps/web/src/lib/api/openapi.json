@@ -26866,7 +26866,6 @@
       "enum": [
        "text",
        "number",
-       "numeric_text",
        "boolean",
        "array"
       ],
@@ -26894,6 +26893,11 @@
        }
       ],
       "title": "Values Complete"
+     },
+     "numeric_text": {
+      "type": "boolean",
+      "title": "Numeric Text",
+      "default": false
      }
     },
     "type": "object",

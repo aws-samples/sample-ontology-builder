@@ -51,11 +51,7 @@ FIELD_VALUE_LENGTH = 100
 _TEXT_TYPES = ("string", "varchar", "char", "text")
 _PLAIN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
-# numeric_text: text values that are numbers (`{"fee": "12.5"}`), or numbers and such text
-# mixed, as the field's profile measures it (json_values.numbers_as_text); read as a
-# number is, a value that is none NULL.
-FieldKind = Literal["text", "number", "numeric_text", "boolean", "array"]
-NUMBER_KINDS = ("number", "numeric_text")
+FieldKind = Literal["text", "number", "boolean", "array"]
 
 
 class JsonField(BaseModel):
@@ -74,6 +70,17 @@ class JsonField(BaseModel):
     # objects read whole showed it: knowledge from before field profiles, or a profile
     # read that failed).
     values_complete: bool | None = Field(default=None, exclude_if=lambda v: v is None)
+    # A field of text whose values are numbers (`{"fee": "12.5"}`, or numbers and such text
+    # mixed), as its profile measured them (json_values.numbers_as_text): read as a number
+    # is, a value that is none NULL. A flag beside `kind`, not a kind of its own: `kind` is
+    # what the JSON holds (text), and a release that knows no such flag reads the field as
+    # the text it is (a kind it does not know it could not read at all).
+    numeric_text: bool = Field(default=False, exclude_if=lambda v: not v)
+
+    @property
+    def reads_number(self) -> bool:
+        """Whether the field is read as a number: one, or a number written as text."""
+        return self.kind == "number" or (self.kind == "text" and self.numeric_text)
 
     @property
     def name(self) -> str:
@@ -210,7 +217,7 @@ def field_expr(ref: exp.Expr, field: JsonField) -> exp.Expr:
     as text as a DOUBLE (NULL where a row's is not one), anything else as text."""
     if field.kind == "array":
         return fragment("json_extract(:r, :p)", r=ref, p=string(json_path(field.path)))
-    if field.kind in NUMBER_KINDS:
+    if field.reads_number:
         return fragment("try_cast(:s AS DOUBLE)", s=scalar_expr(ref, field))
     return scalar_expr(ref, field)
 
@@ -229,7 +236,7 @@ def fields_shown(
     return [
         {
             "field": f.name,
-            "type": "number" if f.kind in NUMBER_KINDS else f.kind,
+            "type": "number" if f.reads_number else f.kind,
             **({"values": f.values[:8]} if f.values else {}),
             "sql": field_sql(column_name, f, alias),
         }
