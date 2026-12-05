@@ -5,8 +5,8 @@ A question's conditions, a figure's own and a case's branches are one model (spe
 and spec.ConditionTree): a column's condition, a number computed on the row compared, and
 groups of them (all_of, any_of, none_of). A written list of them is kept by every row that
 holds each; a group of all_of at its top is the same list written once more, so it is read
-as its conditions, each its own (`flat`): what every kept row holds is then each one of the
-list (required), the alternatives (any_of) and complements (none_of) whole conditions of
+as its conditions, each its own (`row_conditions`): what every kept row holds is then each
+one of the list (required), the alternatives (any_of) and complements (none_of) whole conditions of
 their own. Only the conditions every kept row holds are read by what reasons on the rows a
 question keeps (a partition's range, the days a snapshot is read on, a contradiction).
 
@@ -74,16 +74,6 @@ _NOT_LABELLED = (
 _NOT_LABELLED_ROW = ("column", "via", "rows_in", "bins", "time_grain", "fill")
 
 
-def flat(items: Iterable[Condition | ConditionTree]) -> Iterator[Condition | ConditionTree]:
-    """The conditions a written list of them keeps every row by, in order: each of the
-    list, a group of all_of each of its own (the same list, written once more)."""
-    for c in items:
-        if isinstance(c, ConditionTree) and c.all_of:
-            yield from flat(c.all_of)
-        else:
-            yield c
-
-
 def row_conditions(
     snapshot: KnowledgeSnapshot,
     counted: str,
@@ -110,7 +100,8 @@ def row_conditions(
 def _flat_at(
     c: Condition | ConditionTree, at: SpecPath
 ) -> Iterator[tuple[Condition | ConditionTree, SpecPath]]:
-    """`flat` of one written condition, each with its place."""
+    """One written condition as the conditions every row it keeps holds, each with its
+    place: a group of all_of each of its own (the same list, written once more)."""
     if isinstance(c, ConditionTree) and c.all_of:
         for k, inner in enumerate(c.all_of):
             yield from _flat_at(inner, f"{at}.all_of[{k}]")
