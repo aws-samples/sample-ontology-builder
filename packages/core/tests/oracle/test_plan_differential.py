@@ -21,7 +21,9 @@ from oracle.generator import (
     COMBINED_SHAPES,
     DAY_SENSE_KINDS,
     EXPRESSION_KINDS,
+    INNER_KINDS,
     JOIN_DAY_KINDS,
+    OVERALL_KINDS,
     PAY,
     PAY_COPY,
     RATIO_CASES,
@@ -37,8 +39,10 @@ from oracle.generator import (
     expression_example,
     first_value_over_example,
     identity_example,
+    inner_example,
     joined_day_example,
     over_example,
+    overall_example,
     partitioned_example,
     population_example,
     ranged_example,
@@ -431,4 +435,53 @@ def test_a_family_read_combined_answers_as_the_interpreter_counts_and_as_the_row
                 wrong.append((i, "uncut differs", f"{whole.rows!r} != {parts.rows!r}"[:200]))
     print("combined", shape, dict(kinds))
     assert kinds["match"] >= n // 3, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+# Of the draws of each kind, at least this many answered alike by both (or, of a refused
+# kind, refused by both): the coverage a field new to the plan is held to.
+DRAWN_AT_LEAST = 50
+
+
+@pytest.mark.parametrize("kind", INNER_KINDS)
+def test_an_inner_query_of_its_own_answers_as_the_interpreter_counts(kind):
+    """Definition table over.inner_cut: figures of two tables met on the subject, a figure of
+    two of a subject's, a share among its group, the subjects a comparison keeps, the first
+    n by a figure (ties by the subjects); an inner figure read along time refused by both."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = inner_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    if kind == "along":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", OVERALL_KINDS)
+def test_a_figure_over_every_row_beside_each_group_answers_as_the_interpreter_counts(kind):
+    """Definition table measure.overall (D34): counted afresh over the question's rows, or each
+    group's of the dimensions kept (NULL alike), its own conditions within them; compared,
+    made a figure of two; its refusals refused by both."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = overall_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    if kind == "refused":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
     assert not wrong, wrong[:5]
