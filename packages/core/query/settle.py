@@ -36,6 +36,7 @@ def _plain(measure: Measure) -> bool:
         and not (measure.filters or measure.rows_in or measure.window)
         and not (measure.gap or measure.between or measure.period_shift or measure.divide_by)
         and measure.expression is None
+        and measure.overall is None
         and measure.denominator_scope is None
     )
 

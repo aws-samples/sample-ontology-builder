@@ -98,6 +98,8 @@ export default {
       '{{measure}}: rows without a {{per}} belong to no subject, so no gap was counted for them.',
     between: '{{measure}}: {{between}}, for each row.',
     expression: '{{measure}}: {{formula}}, computed for each row and then aggregated.',
+    overall: '{{measure}}: counted over all of the question’s rows, not each group’s.',
+    overall_within: '{{measure}}: counted over all the rows of each {{within}}, not each group’s.',
   },
   expression: {
     mapped:
@@ -277,6 +279,10 @@ export default {
     twice: 'First {{measures}} for each {{by}}, then those values aggregated again.',
     population: 'Subjects: only the {{by}} with {{measures}}.',
     population_any: 'Subjects: only the {{by}} with any of {{measures}}.',
+    inner_top:
+      'Only the first {{n}} {{by}} by {{measure}}, highest first, were counted; ties are broken by {{by}}.',
+    inner_bottom:
+      'Only the first {{n}} {{by}} by {{measure}}, lowest first, were counted; ties are broken by {{by}}.',
     table_ignored:
       '{{what}}: the table written, {{table}}, is not read; the inner query’s rows are counted.',
     top_share:
