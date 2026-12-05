@@ -2,13 +2,13 @@
 
 A column known by its JSON fields (ColumnKnowledge.json_fields, core.analysis.json_text)
 holds one object per row. The spec path reads a table's columns: here each field of a
-text, a number or a boolean is one more column of its table, named `<column>.<field
-path>` (attrs.plan.tier), in a view of the knowledge made for a question
-(with_field_columns) and never stored. A condition, a breakdown or an aggregate names it
-as it names any column; the compiler reads it from its JSON column (read_expr), so the
-SQL names only the column the knowledge holds, and a person kept from that column sees
-neither it nor its fields (firewall.visible runs before the view is made). A list field
-is not a column: no one value of a row is it.
+text, a number (or a number written as text) or a boolean is one more column of its
+table, named `<column>.<field path>` (attrs.plan.tier), in a view of the knowledge made
+for a question (with_field_columns) and never stored. A condition, a breakdown or an
+aggregate names it as it names any column; the compiler reads it from its JSON column
+(read_expr), so the SQL names only the column the knowledge holds, and a person kept from
+that column sees neither it nor its fields (firewall.visible runs before the view is
+made). A list field is not a column: no one value of a row is it.
 
 Only the knowledge's own columns are what a query may name in SQL (firewall.
 source_columns leaves the fields out): SQL naming a field as a column is refused.
@@ -29,11 +29,17 @@ def field_name(source: ColumnKnowledge, field: JsonField) -> str:
 
 
 def field_column(source: ColumnKnowledge, field: JsonField) -> ColumnKnowledge:
-    """`field` of the JSON text column `source` as a column: a number a measure, a text or
-    a boolean ('true' or 'false') a dimension; its values listed when the sample showed
-    them all (fewer than json_text keeps of one)."""
-    type_, role = _NUMBER if field.kind == "number" else _KINDS[field.kind]
-    listed = role == "dimension" and len(field.values) < FIELD_VALUES
+    """`field` of the JSON text column `source` as a column: a number (or one written as
+    text) a measure, a text or a boolean ('true' or 'false') a dimension; its values
+    listed when its profile measured them all (JsonField.values_complete), as a column's
+    are. A field not profiled lists a text's or a boolean's when the objects read whole
+    showed fewer than json_text keeps of one."""
+    type_, role = _NUMBER if field.reads_number else _KINDS[field.kind]
+    listed = (
+        field.values_complete
+        if field.values_complete is not None
+        else role == "dimension" and len(field.values) < FIELD_VALUES
+    )
     label = source.label or source.name
     return ColumnKnowledge(
         name=field_name(source, field),

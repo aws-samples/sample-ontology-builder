@@ -14,7 +14,7 @@ set is bisected until the unreadable columns are isolated.
 import logging
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -99,6 +99,15 @@ class ColumnProfile(BaseModel):
         return [*self.values, *self.rare]
 
 
+class FieldProfile(ColumnProfile):
+    """A field of the JSON objects a text column holds (`name`), its values profiled as a
+    column's are: over the table's sample (reads_profile_sql of json_values.field_reads),
+    and over the pinned partition when it holds few (rare). `type` is the text the field
+    is read as (json_extract_scalar's); `json_fields` is never one's."""
+
+    path: list[str]
+
+
 class TableProfile(BaseModel):
     database: str
     table: str
@@ -123,6 +132,9 @@ class TableProfile(BaseModel):
     sample_rows: int = 0
     partition: PartitionPin | None = None
     columns: list[ColumnProfile] = []
+    # The fields of its JSON columns (ColumnProfile.json_fields), each profiled as a column
+    # is (core.analysis.json_values); a field not here was not profiled.
+    json_field_profiles: list[FieldProfile] = []
     unreadable_columns: list[str] = []
     scanned_bytes: int = 0
     queries: int = 0
@@ -209,6 +221,10 @@ def sample_percent(rows: int | None, sample_rows: int) -> float:
     return max(round(100.0 * sample_rows * 1.2 / rows, 6), 0.000001)
 
 
+def column_text(column: str) -> str:
+    return f"CAST({ident(column)} AS VARCHAR)"
+
+
 def profile_sql(
     table: Table,
     where: str,
@@ -218,13 +234,37 @@ def profile_sql(
     per_column: int,
     percent: float = 100.0,
 ) -> str:
-    keys = ", ".join(literal(c) for c in [ROWS_KEY, *columns])
-    casts = ", ".join(["'1'", *(f"CAST({ident(c)} AS VARCHAR)" for c in columns)])
-    selected = ", ".join(ident(c) for c in columns)
+    """Per column of `columns`, its sampled values (reads_profile_sql) read as text."""
+    return reads_profile_sql(
+        table,
+        where,
+        columns,
+        [(c, column_text(c)) for c in columns],
+        sample_rows=sample_rows,
+        per_column=per_column,
+        percent=percent,
+    )
+
+
+def reads_profile_sql(
+    table: Table,
+    where: str,
+    selected: Sequence[str],
+    reads: Sequence[tuple[str, str]],
+    *,
+    sample_rows: int,
+    per_column: int,
+    percent: float = 100.0,
+) -> str:
+    """profile_sql of what each of `reads` (its key, and the SQL reading a text from the
+    columns `selected`) reads: a column's text, or a JSON field's (json_values)."""
+    keys = ", ".join(literal(k) for k in [ROWS_KEY, *(k for k, _ in reads)])
+    casts = ", ".join(["'1'", *(sql for _, sql in reads)])
+    columns = ", ".join(ident(c) for c in selected)
     source = f"{ident(table.database)}.{ident(table.name)}"
     sampling = f" TABLESAMPLE BERNOULLI ({percent:g})" if percent < 100 else ""
     return (
-        f"WITH s AS (SELECT {selected} FROM {source}{sampling}{where} LIMIT {sample_rows}), "
+        f"WITH s AS (SELECT {columns} FROM {source}{sampling}{where} LIMIT {sample_rows}), "
         "u AS (SELECT k, v FROM s "
         f"CROSS JOIN UNNEST(MAP(ARRAY[{keys}], ARRAY[{casts}])) AS m(k, v) "
         f"WHERE v IS NOT NULL AND length(v) BETWEEN 1 AND {MAX_VALUE_LENGTH}), "
@@ -276,30 +316,43 @@ def json_sample_sql(table: Table, where: str, columns: list[str], percent: float
 FEW_VALUES = 40
 
 
+def sample_read_whole(profile: TableProfile) -> bool:
+    """Whether the sample read every row of the pinned partition: it missed no value."""
+    return profile.partition_rows is not None and profile.sample_rows >= profile.partition_rows
+
+
+def few(column: ColumnProfile) -> bool:
+    """Whether every value of the column's sample is listed, and at most FEW_VALUES."""
+    return column.values_complete and 1 <= column.distinct <= FEW_VALUES
+
+
 def few_valued(profile: TableProfile) -> list[str]:
-    """The columns read whole for their rare values: every value of the sample listed, at
-    most FEW_VALUES of them, where the sample did not read the whole partition. A pinned
-    partition key holds its one value."""
-    if profile.partition_rows is not None and profile.sample_rows >= profile.partition_rows:
+    """The columns read whole for their rare values: few ones (`few`), where the sample did
+    not read the whole partition. A pinned partition key holds its one value."""
+    if sample_read_whole(profile):
         return []
     pinned = set(profile.partition.values) if profile.partition else set()
-    return [
-        c.name
-        for c in profile.columns
-        if c.values_complete and 1 <= c.distinct <= FEW_VALUES and c.name not in pinned
-    ]
+    return [c.name for c in profile.columns if few(c) and c.name not in pinned]
 
 
 def rare_values_sql(table: Table, where: str, columns: list[str]) -> str:
     """Each column's values over the whole pinned partition with their rows, one scan for
-    them all (unpivoted as profile_sql is): only of a column that holds at most
-    FEW_VALUES there, so what comes back is bounded by the columns asked."""
-    keys = ", ".join(literal(c) for c in columns)
-    casts = ", ".join(f"CAST({ident(c)} AS VARCHAR)" for c in columns)
-    selected = ", ".join(ident(c) for c in columns)
+    them all (unpivoted as profile_sql is): rare_reads_sql of the columns' text."""
+    return rare_reads_sql(table, where, columns, [(c, column_text(c)) for c in columns])
+
+
+def rare_reads_sql(
+    table: Table, where: str, selected: Sequence[str], reads: Sequence[tuple[str, str]]
+) -> str:
+    """Each of `reads`' values (reads_profile_sql's) over the whole pinned partition with
+    their rows, one scan for them all: only of one that holds at most FEW_VALUES there,
+    so what comes back is bounded by the reads asked."""
+    keys = ", ".join(literal(k) for k, _ in reads)
+    casts = ", ".join(sql for _, sql in reads)
+    columns = ", ".join(ident(c) for c in selected)
     source = f"{ident(table.database)}.{ident(table.name)}"
     return (
-        f"WITH s AS (SELECT {selected} FROM {source}{where}), "
+        f"WITH s AS (SELECT {columns} FROM {source}{where}), "
         "u AS (SELECT k, v FROM s "
         f"CROSS JOIN UNNEST(MAP(ARRAY[{keys}], ARRAY[{casts}])) AS m(k, v) "
         f"WHERE v IS NOT NULL AND length(v) BETWEEN 1 AND {MAX_VALUE_LENGTH}), "
@@ -309,19 +362,29 @@ def rare_values_sql(table: Table, where: str, columns: list[str]) -> str:
     )
 
 
-def with_rare(profile: TableProfile, rows: list[list[str | None]]) -> TableProfile:
-    """The profile, each column read whole (rare_values_sql's rows) knowing the values
-    the partition holds and its sample did not show, most first."""
+def rare_by_key(rows: list[list[str | None]]) -> dict[str, list[ValueCount]]:
+    """rare_reads_sql's rows by key: each value the partition holds, with its rows."""
     whole: dict[str, list[ValueCount]] = {}
     for name, value, count in rows:
         if name is not None and value is not None:
             whole.setdefault(name, []).append(ValueCount(value=value, count=int(count or 0)))
-    columns = []
-    for column in profile.columns:
-        seen = {v.value for v in column.values}
-        rare = [v for v in whole.get(column.name, []) if v.value not in seen]
-        rare.sort(key=lambda v: (-v.count, v.value))
-        columns.append(column.model_copy(update={"rare": rare}) if rare else column)
+    return whole
+
+
+def with_rare_values[P: ColumnProfile](column: P, whole: list[ValueCount]) -> P:
+    """The profile knowing the values of `whole` (the partition's) its sample did not show,
+    most first."""
+    seen = {v.value for v in column.values}
+    rare = [v for v in whole if v.value not in seen]
+    rare.sort(key=lambda v: (-v.count, v.value))
+    return column.model_copy(update={"rare": rare}) if rare else column
+
+
+def with_rare(profile: TableProfile, rows: list[list[str | None]]) -> TableProfile:
+    """The profile, each column read whole (rare_values_sql's rows) knowing the values
+    the partition holds and its sample did not show, most first."""
+    whole = rare_by_key(rows)
+    columns = [with_rare_values(c, whole.get(c.name, [])) for c in profile.columns]
     return profile.model_copy(update={"columns": columns})
 
 
@@ -416,22 +479,25 @@ class Shape:
         return ["\\p{L}" if k == "a" else "\\p{N}" for k in sorted(self.kinds)]
 
 
+def dominant(column: ColumnProfile, holds: Callable[[str], bool]) -> bool:
+    """Whether the values that `holds` are DOMINANT_SHARE of the column's sample: of its
+    listed values, each once, where they are a sample of its distinct ones; where every
+    one is listed, of its distinct values or of its rows, the other at least HALF_SHARE."""
+    values, rows = len(column.values), sum(v.count for v in column.values)
+    if not values or not rows:
+        return False
+    holding = [v for v in column.values if holds(v.value)]
+    by_value = len(holding) / values
+    if not column.values_complete:
+        return by_value >= DOMINANT_SHARE
+    by_row = sum(v.count for v in holding) / rows
+    return max(by_value, by_row) >= DOMINANT_SHARE and min(by_value, by_row) >= HALF_SHARE
+
+
 def dominant_shape(column: ColumnProfile) -> Shape | None:
     """The column's shape: a digit, when values holding one are DOMINANT_SHARE of its
     sample. None otherwise (words, free text, a mixture): then no value is out of shape."""
-    values, rows = len(column.values), sum(v.count for v in column.values)
-    if not values or not rows:
-        return None
-
-    def dominant(kind: str) -> bool:
-        holding = [v for v in column.values if kind in kinds(v.value)]
-        by_value = len(holding) / values
-        if not column.values_complete:
-            return by_value >= DOMINANT_SHARE
-        by_row = sum(v.count for v in holding) / rows
-        return max(by_value, by_row) >= DOMINANT_SHARE and min(by_value, by_row) >= HALF_SHARE
-
-    return Shape(frozenset({"9"})) if dominant("9") else None
+    return Shape(frozenset({"9"})) if dominant(column, lambda v: "9" in kinds(v)) else None
 
 
 def out_of_shape(column: ColumnProfile, shape: Shape | None = None) -> list[ValueCount]:

@@ -15,6 +15,7 @@ from typing import Any
 import duckdb
 from trino_duckdb import to_duckdb
 
+from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan import answer_rows as plan_rows
@@ -120,11 +121,14 @@ def sensed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, tup
 def execute(snapshot, spec, rows) -> tuple[list[tuple], str, list[str]]:
     """The compiled answer as the answer path shows it (query/answer.py): its sense of time
     read first (sensed), the SQL's rows, the columns carried after them taken off
-    (answer_rows), and cut to spec.limit (T3: a series keeps its newest rows)."""
-    spec, read = sensed(snapshot, spec)
+    (answer_rows), and cut to spec.limit (T3: a series keeps its newest rows). Read, as
+    the answer path reads it, over the knowledge whose JSON fields are columns (json_
+    columns.with_field_columns); the rows are of the tables' own columns."""
+    view = with_field_columns(snapshot)
+    spec, read = sensed(view, spec)
     try:
         planned = compile_plan(
-            snapshot, spec, today_is=date(2026, 9, 27), rewrite=REWRITE, sense_read=read
+            view, spec, today_is=date(2026, 9, 27), rewrite=REWRITE, sense_read=read
         )
     except PlanRefusal as error:
         if error.code == "plan.unplanned":

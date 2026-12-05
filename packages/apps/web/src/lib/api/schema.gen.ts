@@ -8682,6 +8682,44 @@ export interface components {
             reason: string;
         };
         /**
+         * FieldProfile
+         * @description A field of the JSON objects a text column holds (`name`), its values profiled as a
+         *     column's are: over the table's sample (reads_profile_sql of json_values.field_reads),
+         *     and over the pinned partition when it holds few (rare). `type` is the text the field
+         *     is read as (json_extract_scalar's); `json_fields` is never one's.
+         */
+        FieldProfile: {
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Non Null */
+            non_null: number;
+            /** Distinct */
+            distinct: number;
+            /** Values Complete */
+            values_complete: boolean;
+            /** Values */
+            values: components["schemas"]["ValueCount"][];
+            /**
+             * Frequent
+             * @default []
+             */
+            frequent: components["schemas"]["ValueCount"][];
+            /**
+             * Rare
+             * @default []
+             */
+            rare: components["schemas"]["ValueCount"][];
+            /**
+             * Json Fields
+             * @default []
+             */
+            json_fields: components["schemas"]["JsonField"][];
+            /** Path */
+            path: string[];
+        };
+        /**
          * Figure
          * @description A picture on the page, as the model reads it: what it shows and what it says.
          */
@@ -9659,6 +9697,13 @@ export interface components {
              * @default []
              */
             values: string[];
+            /** Values Complete */
+            values_complete?: boolean | null;
+            /**
+             * Numeric Text
+             * @default false
+             */
+            numeric_text: boolean;
         };
         /** JsonImport */
         JsonImport: {
@@ -14956,6 +15001,11 @@ export interface components {
              * @default []
              */
             columns: components["schemas"]["ColumnProfile"][];
+            /**
+             * Json Field Profiles
+             * @default []
+             */
+            json_field_profiles: components["schemas"]["FieldProfile"][];
             /**
              * Unreadable Columns
              * @default []
