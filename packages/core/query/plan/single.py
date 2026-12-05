@@ -14,7 +14,7 @@ shown. What the rows are read over is decided here once:
 """
 
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from itertools import pairwise
 from typing import Literal
@@ -416,14 +416,19 @@ def _agg(
     *,
     shown: bool = True,
     rows_kept: bool = False,
+    apart_filters: bool = False,
 ) -> AggMeasure:
+    """`rows_kept`: its conditions keep the rows read (part); `apart_filters`: they keep
+    none, each counted within the aggregate (beside_parts)."""
     source = frozenset({m.source, *m.read_with})
     empty = _empty(m, spec.period, keys, axis)
     presence = tuple(semi_join(spec, r, "measure", m.label, keys) for r in m.rows_in)
     if rows_kept:
-        own: tuple[BoundPredicate, ...] = ()  # its conditions keep the rows read (part)
+        own: tuple[BoundPredicate, ...] = ()
+    elif apart_filters:
+        own = (*m.metric_filters, *m.filters)
     else:
-        own = m.filters if _alone(spec) else (*m.metric_filters, *m.filters)
+        own = m.filters if _alone(own_figures(spec)) else (*m.metric_filters, *m.filters)
     window = in_window(spec, m.window) if m.window is not None else None
     elapsed = _elapsed(spec, m.between, m.source) if m.between is not None else None
     if m.gap is not None:
@@ -674,39 +679,47 @@ def _gaps(
     return _partition(spec, rows, days, times, keys)
 
 
-def _inner_part(inner: BoundSpec) -> Project:
-    """The inner query of an over, as one part (figures made after aggregating, or of
-    several tables, are not planned inside one yet)."""
-    if (
-        inner.parts
-        or inner.derived
-        or inner.top_per_group
-        or inner.compare
-        or any(d.fill for d in inner.dimensions)
-    ):
+def _inner_part(inner: BoundSpec) -> Project | Limit:
+    """The inner query of an over (definition table over.inner, over.inner_cut): a question
+    of its own, each row one subject the question over it counts. Figures of several
+    tables met on the subjects, figures made of two of a subject's or a share among the
+    subjects, the subjects compare keeps; of those the first n by a figure, ties by the
+    subjects themselves in order, so that the n are always the same."""
+    if inner.top_per_group or any(d.fill for d in inner.dimensions):
         raise Unsupported("plan.unplanned", field="over")
     # Its rows are the subjects of the statistic over them: those its figure counts, its
     # conditions a row filter (post.prefilter_keeps_groups, inner); of several figures each
     # of conditions of their own, those any of them counts (part: AnyFigure). Not beside
-    # a figure's rows elsewhere, window, denominator or gaps yet.
+    # a figure's rows elsewhere, window, denominator or gaps yet, nor across tables.
     conditioned = [m for m in inner.measures if m.filters or m.metric_filters]
-    if conditioned and any(m.rows_in or m.window or m.divided_by or m.gap for m in inner.measures):
-        raise Unsupported("plan.unplanned", field=f"{conditioned[0].source}.filters")
-    shown, keys = part(inner, inner=True)
-    axis = axis_of(inner, keys)
-    if any(d.grain for d in inner.dimensions) and not (
-        axis is not None and own_time_key(shown, axis.name)
+    if conditioned and (
+        any(m.rows_in or m.window or m.divided_by or m.gap for m in inner.measures)
+        or (inner.parts and len(conditioned) == len(inner.measures))
     ):
-        # D9 by over.inner (Q1): an inner time bucket walks the calendar of each group,
-        # an empty bucket a row the question over it counts; beside a breakdown on its
-        # own column, the rows' groups (§2.3, nodes.own_time_key). The inner query is a
-        # question of its own, planned by derived.py, which plans an outer question's
-        # rows through this module: the one recursion between the two.
-        from core.query.plan import derived
+        raise Unsupported("plan.unplanned", field=f"{conditioned[0].source}.filters")
+    # The inner query is a question of its own, planned by derived.py where it makes
+    # figures after aggregating, which plans an outer question's rows through this
+    # module: the one recursion between the two.
+    from core.query.plan import derived
 
-        calendared, _ = derived.derived_rows(inner, inner=True)
-        return calendared
-    return shown
+    if inner.parts or inner.derived or inner.compare:
+        shown, keys = derived.derived_rows(inner, inner=True)
+    else:
+        shown, keys = part(inner, inner=True)
+        axis = axis_of(inner, keys)
+        if any(d.grain for d in inner.dimensions) and not (
+            axis is not None and own_time_key(shown, axis.name)
+        ):
+            # D9 by over.inner (Q1): an inner time bucket walks the calendar of each group,
+            # an empty bucket a row the question over it counts; beside a breakdown on its
+            # own column, the rows' groups (§2.3, nodes.own_time_key).
+            shown, keys = derived.derived_rows(inner, inner=True)
+    if inner.top is None:
+        return shown
+    grain = tuple(k.name for k in keys)
+    rank = SortKey(f"m{inner.ranked}", desc=not inner.lowest, nulls_first=False)
+    first = Sort(input=shown, keys=TotalOrder((rank, *(SortKey(n) for n in grain)), grain))
+    return Limit(input=first, n=inner.top, source=frozenset({"top"}))
 
 
 def semi_join(
@@ -851,14 +864,24 @@ def _elapsed(spec: BoundSpec, b: BoundBetween, source: SpecPath) -> Elapsed:
     )
 
 
-def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKey]]:
-    """The measures aggregated by the grain over the spec's period, typed: every figure
-    made after aggregating is made from this. `inner`: an inner query's (over), whose
-    one figure's conditions keep the rows read (_inner_part)."""
-    ranges = _partition_ranges(spec)
-    keys = grain_keys(spec)
-    axis = axis_of(spec, keys)
-    gap = _gap_of(spec)
+def own_figures(spec: BoundSpec) -> BoundSpec:
+    """The spec with only its groups' own figures: those counted over every row of the
+    question (definition table measure.overall) are aggregated apart (beside_parts)."""
+    if not any(m.overall for m in spec.measures):
+        return spec
+    return replace(spec, measures=tuple(m for m in spec.measures if m.overall is None))
+
+
+def _read(
+    spec: BoundSpec, keys: list[GrainKey], gap: BoundMeasure | None, *, inner: bool, measured: bool
+) -> tuple[Plan, DaySelection, list[BoundColumn], bool]:
+    """The rows the spec's figures are aggregated over: its table's as it counts them
+    (rows_of), within its rows_in, near, windows and period, a breakdown's subject held.
+    `measured`: also by the conditions its own figures keep the rows by where no group is
+    lost by them (§2.3 rule 1's exceptions) or that make an inner query's subjects; else
+    the question's rows, every figure over them counted by its own conditions (beside)."""
+    own = own_figures(spec)
+    ranges = _partition_ranges(own) if measured else ()
     plan, days, times, partition_period = rows_of(spec, keys, gap=gap is not None)
     if ranges:
         # Every figure's condition on a partition key is its period: the rows inside any
@@ -867,7 +890,7 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
             input=plan,
             predicate=InRanges(ranges),
             scope="row",
-            source=frozenset(m.source for m in spec.measures),
+            source=frozenset(m.source for m in own.measures),
         )
     for r in spec.rows_in:
         found = semi_join(spec, r, "rows", "", keys)
@@ -892,36 +915,40 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
                 )
     if gap is not None:
         plan, partition_period = _gaps(spec, plan, keys, gap, times)
-    elif inner and len(spec.measures) == 1:
-        alone = spec.measures[0]
+    elif not measured:
+        pass
+    elif inner and len(own.measures) == 1:
+        alone = own.measures[0]
         for predicate in (*alone.metric_filters, *alone.filters):
             plan = Filter(
                 input=plan, predicate=predicate, scope="row", source=frozenset({alone.source})
             )
-    elif inner and all(m.filters or m.metric_filters for m in spec.measures):
+    elif inner and all(m.filters or m.metric_filters for m in own.measures):
         # Several figures, each of conditions of its own: the rows any of them counts
         # (definition table over.inner, over.population); each counts its own within them.
-        figures = tuple((*m.metric_filters, *m.filters) for m in spec.measures)
+        figures = tuple((*m.metric_filters, *m.filters) for m in own.measures)
         plan = Filter(
             input=plan,
             predicate=AnyFigure(figures),
             scope="row",
-            source=frozenset(m.source for m in spec.measures),
+            source=frozenset(m.source for m in own.measures),
         )
-    elif _alone(spec):
-        alone = spec.measures[0]
+    elif _alone(own):
+        alone = own.measures[0]
         for predicate in alone.metric_filters:
             plan = Filter(
                 input=plan, predicate=predicate, scope="row", source=frozenset({alone.source})
             )
-    apart = len(times) > 1
     if spec.period is not None and not partition_period:
         period = spec.period
         parts = tuple(InPeriod(t, period.start, period.end) for t in times)
         ranged: InPeriod | AnyInPeriod = parts[0] if len(parts) == 1 else AnyInPeriod(parts)
         plan = Filter(input=plan, predicate=ranged, scope="row", source=frozenset({"period"}))
-    measures: list[AggMeasure] = []
-    outputs: list[Output] = []
+    return plan, days, times, partition_period
+
+
+def _key_outputs(keys: list[GrainKey]) -> list[Output]:
+    outputs = []
     for k in keys:
         kind = (
             "DATE"
@@ -943,14 +970,50 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
                 of=f"d{k.dimension}" if k.output_role != "dimension" else None,
             )
         )
-    for m in spec.measures:
+    return outputs
+
+
+@dataclass(frozen=True)
+class _Read:
+    """How the rows below an aggregate were read, which each figure of it is counted by."""
+
+    apart: bool
+    days: DaySelection
+    keys: list[GrainKey]
+    axis: GrainKey | None
+
+
+def _figure_outputs(
+    spec: BoundSpec,
+    measures: tuple[BoundMeasure, ...],
+    read: _Read,
+    *,
+    rows_kept: bool = False,
+    apart_filters: bool = False,
+) -> tuple[list[AggMeasure], list[Output]]:
+    """Each figure aggregated (a ratio's two sides, divided), and its typed output."""
+    aggregated: list[AggMeasure] = []
+    outputs: list[Output] = []
+    apart, days, keys, axis = read.apart, read.days, read.keys, read.axis
+    for m in measures:
         name = spec.output_of(m)
-        kept = inner and len(spec.measures) == 1 and gap is None
-        measures.append(_agg(name, m, spec, apart, days, keys, axis, rows_kept=kept))
+        aggregated.append(
+            _agg(
+                name,
+                m,
+                spec,
+                apart,
+                days,
+                keys,
+                axis,
+                rows_kept=rows_kept,
+                apart_filters=apart_filters,
+            )
+        )
         value: str | Ratio = name
         if m.divided_by is not None:
             below = f"{name}_below"
-            measures.append(_agg(below, m.divided_by, spec, apart, days, keys, axis, shown=False))
+            aggregated.append(_agg(below, m.divided_by, spec, apart, days, keys, axis, shown=False))
             value = Ratio(name, below)
         outputs.append(
             Output(
@@ -962,8 +1025,61 @@ def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKe
                 role="measure",
             )
         )
+    return aggregated, outputs
+
+
+def part(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list[GrainKey]]:
+    """The measures aggregated by the grain over the spec's period, typed: every figure
+    made after aggregating is made from this. `inner`: an inner query's (over), whose
+    one figure's conditions keep the rows read (_inner_part). A figure counted over every
+    row of the question is not of it (beside_parts)."""
+    own = own_figures(spec)
+    keys = grain_keys(spec)
+    gap = _gap_of(own)
+    plan, days, times, _ = _read(spec, keys, gap, inner=inner, measured=True)
+    kept = inner and len(own.measures) == 1 and gap is None
+    read = _Read(len(times) > 1, days, keys, axis_of(spec, keys))
+    measures, outputs = _figure_outputs(own, own.measures, read, rows_kept=kept)
     grouped = Aggregate(input=plan, grain=tuple(keys), measures=tuple(measures))
-    return Project(input=grouped, outputs=tuple(outputs)), keys
+    return Project(input=grouped, outputs=(*_key_outputs(keys), *outputs)), keys
+
+
+def beside_parts(spec: BoundSpec, keys: list[GrainKey]) -> list[Project]:
+    """Definition table measure.overall: the figures counted over every row of the question
+    (or over each group of the dimensions they keep), aggregated over the rows the groups
+    are made of by the keys of those dimensions only, one part for each set kept. A
+    figure's own conditions count within those rows, never only within the groups the
+    answer keeps. The rows are the groups' own: a figure of another date is not planned."""
+    beside = [m for m in spec.measures if m.overall is not None]
+    if not beside:
+        return []
+    own = own_figures(spec)
+    times = {m.time.name if isinstance(m, TimedMeasure) else None for m in _figures(own)}
+    for m in beside:
+        assert m.overall is not None
+        mine = {
+            x.time.name if isinstance(x, TimedMeasure) else None
+            for x in (m, m.divided_by)
+            if x is not None
+        }
+        if len(times) > 1 or (times and mine != times) or len(mine) > 1 or _gap_of(own):
+            raise Unsupported("plan.unplanned", field=m.overall.source)
+    axis = axis_of(spec, keys)
+    rows, days, read_on, _ = _read(spec, keys, None, inner=False, measured=False)
+    found: list[Project] = []
+    for kept in dict.fromkeys(m.overall.keeps for m in beside if m.overall is not None):
+        on = [k for k in keys if k.dimension in kept]
+        figures = tuple(m for m in beside if m.overall is not None and m.overall.keeps == kept)
+        read = _Read(len(read_on) > 1, days, on, axis if axis is not None and axis in on else None)
+        measures, outputs = _figure_outputs(spec, figures, read, apart_filters=True)
+        grouped = Aggregate(
+            input=rows,
+            grain=tuple(on),
+            measures=tuple(measures),
+            source=frozenset(m.overall.source for m in figures if m.overall is not None),
+        )
+        found.append(Project(input=grouped, outputs=(*_key_outputs(on), *outputs)))
+    return found
 
 
 def _key_dimensions(spec: BoundSpec, keys: list[GrainKey]) -> list[BoundDimension]:

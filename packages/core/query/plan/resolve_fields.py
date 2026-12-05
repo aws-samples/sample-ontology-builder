@@ -47,6 +47,7 @@ from core.query.plan.bound import (
     BoundJoin,
     BoundLater,
     BoundMeasure,
+    BoundOverall,
     BoundPeriod,
     BoundPoint,
     BoundPredicate,
@@ -102,6 +103,7 @@ from core.query.spec import (
     Condition,
     Dimension,
     Measure,
+    Overall,
     Period,
     QuerySpec,
     RelativePeriod,
@@ -140,7 +142,9 @@ def set_fields(spec: QuerySpec) -> frozenset[SpecPath]:
             if value == info.get_default(call_default_factory=True):
                 continue
             path = f"{prefix}{name}"
-            if isinstance(value, BaseModel):
+            if isinstance(value, Overall) and not value.within:
+                found.add(path)  # set with its defaults (over every row): set all the same
+            elif isinstance(value, BaseModel):
                 walk(value, f"{path}.")
             elif isinstance(value, list) and value and isinstance(value[0], BaseModel):
                 for i, inner in enumerate(value):
@@ -524,6 +528,9 @@ def _measure(
         caveats=caveats,
         divided_by=divided,
         read_with=(f"{source}.denominator_scope",) if m.denominator_scope is not None else (),
+        overall=BoundOverall(tuple(m.overall.within), f"{source}.overall")
+        if m.overall is not None
+        else None,
     )
     if time is not None:
         return TimedMeasure(time=bound_column(table, time), **common)
@@ -1548,11 +1555,55 @@ def _derived(spec: QuerySpec) -> tuple[BoundDerived, ...]:
     return tuple(found)
 
 
+def overall_checked(spec: QuerySpec) -> None:
+    """Definition table measure.overall: a figure over every row of the question (or over
+    each group of the dimensions it keeps) is an aggregate's or a metric's, of the
+    question's own period, over fewer groups than the answer's; beside them, never what
+    they are ranked or read along by."""
+    beside = {i for i, m in enumerate(spec.measures) if m.overall is not None}
+    if not beside:
+        return
+    for i in sorted(beside):
+        m = spec.measures[i]
+        assert m.overall is not None
+        if m.derive is not None:
+            raise ResolveError("overall.derived", measure=m.label)
+        if m.period_shift is not None:
+            raise ResolveError("overall.shift", measure=m.label)
+        within = m.overall.within
+        wrong = next((w for w in within if not 0 <= w < len(spec.dimensions)), None)
+        if wrong is not None:
+            raise ResolveError("overall.within", measure=m.label, within=wrong)
+        if len(within) == len(spec.dimensions):
+            raise ResolveError("overall.within_all", measure=m.label)
+        if m.gap is not None or m.ranked_by is not None or spec.top_share is not None:
+            raise Unsupported("plan.unplanned", field=f"measures[{i}].overall")
+    ranks = [
+        *([spec.top.measure] if spec.top else []),
+        *([spec.sort.measure] if spec.sort else []),
+        *([spec.top_per_group.measure] if spec.top_per_group else []),
+    ]
+    for ref in ranks:
+        if ref in beside:
+            raise ResolveError("overall.ranked", measure=spec.measures[ref].label)
+    for m in spec.measures:
+        d = m.derive
+        if d is None or d.op in ("difference", "sum", "ratio"):
+            continue
+        if d.op == "change_rate" and d.other is not None:
+            continue
+        if d.of in beside or d.other in beside:
+            # A share of it, or it read along time: a figure of every group is no group's.
+            raise Unsupported("overall.along", measure=m.label)
+
+
 def ranking(spec: QuerySpec) -> tuple[int, BoundSort | None]:
-    """The measure the rows are ranked by for top and offset (top.measure, else the first)
-    and the order the question asks them shown in (sort), each a measure of the spec
-    (definition table order.asked)."""
-    ranked = spec.top.measure if spec.top else 0
+    """The measure the rows are ranked by for top and offset (top.measure, else the first
+    not counted over every row: definition table measure.overall) and the order the
+    question asks them shown in (sort), each a measure of the spec (definition table
+    order.asked)."""
+    first = next((i for i, m in enumerate(spec.measures) if m.overall is None), 0)
+    ranked = spec.top.measure if spec.top else first
     asked = spec.sort
     for measure in (ranked, *([asked.measure] if asked else [])):
         if spec.measures and not 0 <= measure < len(spec.measures):

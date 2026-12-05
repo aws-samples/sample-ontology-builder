@@ -122,6 +122,12 @@ KO = {
     # A number computed on each row (definition table measure.expression), what it read
     # each mapped column's values as, and its quotients by 0.
     "measure.expression": "{measure}: 행마다 {formula}을(를) 계산해 집계했습니다.",
+    # A figure over every row of the question, or of each group of some dimensions,
+    # beside each group's own (definition table measure.overall).
+    "measure.overall": "{measure}: 그룹마다가 아니라 질문의 모든 행으로 센 값입니다.",
+    "measure.overall_within": (
+        "{measure}: 그룹마다가 아니라 {within}마다 그 모든 행으로 센 값입니다."
+    ),
     "expression.mapped": (
         "{measure}: {column}의 값을 수로 읽었습니다({numbers}). 그 밖의 값과 값이 없는 행은 "
         "{otherwise}입니다."
@@ -329,6 +335,13 @@ KO = {
     "over.twice": "먼저 {by}마다 {measures}을(를) 구한 뒤, 그 값을 다시 집계했습니다.",
     "over.population": "대상은 {measures}이(가) 있는 {by}만입니다.",
     "over.population_any": "대상은 {measures} 중 하나라도 있는 {by}만입니다.",
+    # The first n subjects of the inner query, ties by the subjects (over.inner_cut).
+    "over.inner_top": (
+        "{measure}이(가) 큰 순으로 처음 {n}개 {by}만 셌습니다. 같은 값이면 {by} 순입니다."
+    ),
+    "over.inner_bottom": (
+        "{measure}이(가) 작은 순으로 처음 {n}개 {by}만 셌습니다. 같은 값이면 {by} 순입니다."
+    ),
     "over.table_ignored": "{what}: 적힌 테이블 {table}은(는) 읽지 않고 안쪽 질의의 결과로 셉니다.",
     "over.top_share": (
         "{measures}: {within} 안쪽 행 중 {by}이(가) 0보다 큰 행을 큰 순으로 세워 상위 "

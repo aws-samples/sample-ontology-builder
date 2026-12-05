@@ -47111,7 +47111,7 @@
     "refusal": {
      "code": "over.measures",
      "params": {},
-     "text": "안쪽 질의에는 파생 값 없이 집계할 측정값을 둡니다."
+     "text": "안쪽 질의에는 대상마다 셀 측정값을 둡니다."
     }
    },
    "features": [

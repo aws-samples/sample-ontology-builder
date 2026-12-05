@@ -107,6 +107,8 @@ export default {
       '{{measure}}: {{per}} 값이 없는 행은 어느 대상의 행도 아니라 간격을 세지 않았습니다.',
     between: '{{measure}}: {{between}}를 행마다 계산했습니다.',
     expression: '{{measure}}: 행마다 {{formula}}을(를) 계산해 집계했습니다.',
+    overall: '{{measure}}: 그룹마다가 아니라 질문의 모든 행으로 센 값입니다.',
+    overall_within: '{{measure}}: 그룹마다가 아니라 {{within}}마다 그 모든 행으로 센 값입니다.',
   },
   expression: {
     mapped:
@@ -278,6 +280,10 @@ export default {
   over: {
     population: '대상은 {{measures}}이(가) 있는 {{by}}만입니다.',
     population_any: '대상은 {{measures}} 중 하나라도 있는 {{by}}만입니다.',
+    inner_top:
+      '{{measure}}이(가) 큰 순으로 처음 {{n}}개 {{by}}만 셌습니다. 같은 값이면 {{by}} 순입니다.',
+    inner_bottom:
+      '{{measure}}이(가) 작은 순으로 처음 {{n}}개 {{by}}만 셌습니다. 같은 값이면 {{by}} 순입니다.',
     table_ignored: '{{what}}: 적힌 테이블 {{table}}은(는) 읽지 않고 안쪽 질의의 결과로 셉니다.',
     top_share:
       '{{measures}}: {{within}} 안쪽 행 중 {{by}}이(가) 0보다 큰 행을 큰 순으로 세워 상위 {{percents}}%만 셌습니다. 커트라인은 행 수 * 퍼센트 / 100을 올린 수이고, 같은 값은 {{order}} 순으로 끊었습니다.',

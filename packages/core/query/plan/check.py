@@ -26,6 +26,7 @@ cannot answer (a date whose form is not known) is refused (Unsupported).
 """
 
 from collections.abc import Collection, Iterable
+from dataclasses import replace
 from datetime import date
 from itertools import pairwise
 
@@ -48,6 +49,7 @@ from core.query.plan.lower import Lowered
 from core.query.plan.nodes import (
     Aggregate,
     AnyInPeriod,
+    Beside,
     Combine,
     Derive,
     Each,
@@ -75,6 +77,7 @@ from core.query.plan.nodes import (
     PartitionWindow,
     Pick,
     Pin,
+    Plan,
     PointAt,
     Project,
     Rank,
@@ -111,9 +114,54 @@ def unconsumed(plan: Part, spec: BoundSpec) -> list[str]:
 
 
 def check_i1(plan: Part, spec: BoundSpec) -> None:
+    """I1, and of a question over an inner one, I1 of the inner query on its own plan: the
+    outer reads every inner field by reading the inner rows (definition table over.inner_cut)."""
     left = unconsumed(plan, spec)
     if left:
         raise PlanBug("bug.unconsumed", fields=", ".join(left))
+    if spec.inner is not None:
+        for n in walk(plan):
+            if isinstance(n, InnerRows):
+                check_i1(n.query, spec.inner)
+
+
+def _question_rows(rows: Plan, figures: frozenset[str]) -> Plan:
+    """The rows below an aggregate without the conditions its figures keep them by (rule
+    1's exceptions, an inner query's population): the question's rows."""
+    if isinstance(rows, Filter) and rows.scope == "row" and rows.source <= figures:
+        return _question_rows(rows.input, figures)
+    if isinstance(rows, Filter | JoinN1 | JoinPeriods):
+        return replace(rows, input=_question_rows(rows.input, figures))
+    return rows
+
+
+def check_beside(plan: Part, spec: BoundSpec) -> None:
+    """I3' and I5' (definition table measure.overall): each figure counted over every row of
+    the question is beside the groups, aggregated by fewer of their keys over the very rows
+    they are made of (never from the groups' figures, which do not add up to it), but for
+    the conditions the groups' own figures keep the rows by."""
+    asked = {spec.output_of(m) for m in spec.measures if m.overall is not None}
+    found: set[str] = set()
+    for n in walk(plan):
+        if not isinstance(n, Beside):
+            continue
+        main = next((x for x in walk_own(n.input) if is_part(x)), None)
+        if not isinstance(main, Project) or not isinstance(main.input, Aggregate):
+            raise PlanBug("bug.beside", detail="groups")
+        grouped, other = main.input, n.other.input
+        assert isinstance(other, Aggregate)
+        keys = {k.name: k for k in grouped.grain}
+        if any(keys.get(k.name) != k for k in other.grain) or len(other.grain) >= len(keys):
+            raise PlanBug("bug.beside", detail="grain")
+        figures = frozenset(m.measure.source for m in grouped.measures)
+        if _question_rows(grouped.input, figures) != other.input:
+            raise PlanBug("bug.beside", detail="rows")
+        overall = {m.name for m in other.measures if m.measure.overall is not None}
+        if not set(n.figures) <= overall:
+            raise PlanBug("bug.beside", detail="figures")
+        found |= set(n.figures)
+    if found != asked:
+        raise PlanBug("bug.beside", detail="figures")
 
 
 def _aggregate(plan: Part) -> Aggregate | None:
@@ -196,7 +244,11 @@ def _scopes(plan: Part) -> Iterable[Part]:
     """The plan's own reading, then each reading below it apart from it (walk_own)."""
     yield plan
     for n in walk(plan):
-        if isinstance(n, SemiJoin | InnerRows | Pick | Nearby):
+        if isinstance(n, InnerRows):
+            # Each aggregation of an inner query on its own: figures of several tables are
+            # each part's reading (a Meet's), as an outer question's are (check_i6).
+            yield from _aggregates(n.query)
+        elif isinstance(n, SemiJoin | Pick | Nearby):
             yield from children(n)
         elif isinstance(n, MembershipRows):
             yield from n.lookups
@@ -390,7 +442,7 @@ def _figures_of(plan: Part) -> dict[str, tuple[TimedAgg | TimelessAgg, bool, Pro
     """Each output of the plan's parts: its measure, whether it is a ratio, and the part
     that aggregates it (a drill-across's parts each their own)."""
     found: dict[str, tuple[TimedAgg | TimelessAgg, bool, Project]] = {}
-    for n in walk(plan):
+    for n in walk_own(plan):
         if not is_part(n):
             continue
         assert isinstance(n, Project) and isinstance(n.input, Aggregate)
@@ -418,7 +470,15 @@ def _one_day_each(part: Project, day: str | None) -> bool:
 
 def check_i5(plan: Part) -> None:
     """Each figure added up again is read on the part that aggregates it: its own groups
-    and its own rows (the refusal's reading, plan/derived._refuse_readding)."""
+    and its own rows (the refusal's reading, plan/derived._refuse_readding). An inner
+    query's figures (over) on their own, by their own names."""
+    for n in walk(plan):
+        if isinstance(n, InnerRows):
+            _check_i5(n.query)
+    _check_i5(plan)
+
+
+def _check_i5(plan: Part) -> None:
     figures = _figures_of(plan)
 
     def readd(
@@ -447,7 +507,7 @@ def check_i5(plan: Part) -> None:
         if readds_snapshot_days(m.measure.agg, one_day_each=one_day, sums_its_day=sums):
             raise PlanBug("bug.additive", measure=m.measure.label, what=what)
 
-    for n in walk(plan):
+    for n in walk_own(plan):
         if isinstance(n, Window):
             axis = spine_of(n).axis
             for f in n.figures:
@@ -514,6 +574,9 @@ PLACE: dict[type[Part], int | None] = {
     MembershipTotals: 3,
     Trim: 3,
     Derive: 3,
+    # Beside the aggregated rows (measure.overall): a figure of more rows set beside every
+    # group, over the calendar and the figures read back, before any figure is made of it.
+    Beside: 3,
     Keep: 4,
     Rank: 5,
     Limit: 6,
@@ -554,6 +617,7 @@ def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
     check_i9(plan)
     check_i13(plan)
     check_i16(plan)
+    check_beside(plan, spec)
     check_membership(plan, spec)
     check_spine_groups(plan)
 
@@ -924,7 +988,7 @@ def changes_meaning(n: Part) -> bool:
             or f.coverage.since is not None
             for f in n.figures
         )
-    return isinstance(n, Rank | Keep | Meet)
+    return isinstance(n, Rank | Keep | Meet | Beside)
 
 
 def keeps_null(p: BoundPredicate) -> bool:

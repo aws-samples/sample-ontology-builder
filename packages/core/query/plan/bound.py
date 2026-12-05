@@ -205,6 +205,16 @@ BoundExpression = BoundColumn | BoundNumber | BoundMapped | BoundArithmetic
 
 
 @dataclass(frozen=True)
+class BoundOverall:
+    """A figure counted over every row of the question, or over each group of the kept
+    dimensions only (`keeps`, their places), shown beside each group's own (definition
+    table measure.overall)."""
+
+    keeps: tuple[int, ...]
+    source: SpecPath
+
+
+@dataclass(frozen=True)
 class TimedMeasure:
     """A measure that takes a period: its time dimension is not optional."""
 
@@ -246,6 +256,8 @@ class TimedMeasure:
     window: BoundWindow | None = None
     # Aggregates a number computed on each row (definition table measure.expression).
     expression: BoundExpression | None = None
+    # Counted over the question's rows, not each group's (definition table measure.overall).
+    overall: BoundOverall | None = None
 
 
 @dataclass(frozen=True)
@@ -275,6 +287,7 @@ class TimelessMeasure:
     between: BoundBetween | None = None
     window: BoundWindow | None = None
     expression: BoundExpression | None = None
+    overall: BoundOverall | None = None
 
 
 BoundMeasure = TimedMeasure | TimelessMeasure

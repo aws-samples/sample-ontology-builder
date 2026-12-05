@@ -26362,7 +26362,7 @@
       },
       "type": "array",
       "title": "Measures",
-      "description": "파생(derive) 없이 집계만"
+      "description": "대상마다의 값: 테이블 여럿의 집계도 되고, 두 값의 차이·비율·합·증감률이나 안쪽 기준 그룹 안의 비중(derive)도 된다 (시간 순으로 읽는 파생은 아니다)"
      },
      "dimensions": {
       "items": {
@@ -26405,6 +26405,26 @@
       "type": "array",
       "title": "Rows In",
       "default": []
+     },
+     "compare": {
+      "items": {
+       "$ref": "#/components/schemas/MeasureCompare"
+      },
+      "type": "array",
+      "title": "Compare",
+      "description": "바깥 질의가 세기 전에 대상을 거르는 조건 (예: 합계가 100을 넘는 대상만)",
+      "default": []
+     },
+     "top": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Top"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "안쪽 측정값 순으로 처음 n개 대상만 바깥 질의가 셀 때 (예: 상위 10명의 평균)"
      }
     },
     "type": "object",
@@ -28919,6 +28939,17 @@
       "title": "Denominator Scope",
       "description": "비율의 분모 범위를 질문이 명시할 때만: all_rows(값이 없는 행도 포함한 전체 모집단), defined_rows(분자가 비교하거나 합산하는 값이 있는 행만). 예: '전체 운행 중 지연 비율'은 all_rows. '전체 기간'이나 '모든 숫자를 소수점 둘째 자리로 표시'는 분모 범위가 아니므로 null. null이면 등록된 분모 정의와 측정값의 유효 범위를 따른다"
      },
+     "overall": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Overall"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "그룹의 값 옆에 같은 값을 질문의 모든 행(또는 within 그룹의 행)으로 센 값 (예: 전체 평균, 그 지역 전체 합계). 비교(compare)나 파생(derive)에 쓴다. 집계나 지표일 때만, 순위의 기준은 아니다"
+     },
      "ranked_by": {
       "anyOf": [
        {
@@ -30404,6 +30435,24 @@
     "type": "object",
     "title": "OutsideAsk",
     "description": "What a question back of rows outside a default (outside_default.asked_back) asks\nof: the default's values, and the language it was asked in. Server-issued, carried so\nthe code reading the question back later (application outside_parts) knows it as one,\nand of which values, without reading its sentences."
+   },
+   "Overall": {
+    "properties": {
+     "within": {
+      "items": {
+       "type": "integer"
+      },
+      "type": "array",
+      "maxItems": 4,
+      "title": "Within",
+      "description": "이 dimensions 순서의 그룹마다 셀 때 (예: 지역별 행에서 그 지역 전체). 비우면 질문의 모든 행",
+      "default": []
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "Overall",
+    "description": "The same figure over every row of the question, or over each group of the kept\ndimensions only (definition table measure.overall): shown beside each group's own,\nto compare it with or to make a figure of the two."
    },
    "OwnedConnectionOut": {
     "properties": {
