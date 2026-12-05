@@ -8,6 +8,13 @@ profile.profile_json_fields, its queries run wherever the caller runs them), ove
 partition the version was analysed on (TableKnowledge.latest_partition), and known by
 what that measures (knowledge.assemble.measured_fields).
 
+Knowledge published before paths stepped beyond keys (core.analysis.json_text: a tuple's
+positions, a text read as JSON) knows a JSON column by its keys only (ColumnKnowledge.
+json_beyond_keys_read False). Its objects are read whole again, as an analysis reads them,
+and each field beyond keys they hold that the knowledge does not is added (its fields of
+keys kept as they are, by path) and profiled with the rest; the column is then known as
+read, whether or not it holds one.
+
 The knowledge so changed waits as a candidate version made from the active one, for a
 person to promote (knoria_ops promote): nothing else of it may change (`unexpected`), a
 candidate already made from the same active version is taken again, and a field once
@@ -30,7 +37,7 @@ from application.knowledge.knowledge_store import (
     prepare_snapshot,
     publish_version,
 )
-from core.analysis.json_text import JsonField
+from core.analysis.json_text import BEYOND_KEYS, JsonField, keys_only
 from core.analysis.profile import PartitionPin, TableProfile
 from core.knowledge.assemble import measured_fields
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
@@ -42,34 +49,53 @@ ORIGIN = "json-fields:"
 _VERSION = {"version", "created_at"}
 # The values a change shows of a field (FieldChange.said): enough to recognise it.
 _SHOWN = 8
+# What a column's dump holds of its JSON fields (ColumnKnowledge): all a refresh changes.
+_FIELDS = {"json_fields", f"json_fields{BEYOND_KEYS}", "json_beyond_keys_read"}
 
-# A table's JSON columns, each with the fields to profile, profiled: its TableProfile,
-# whose json_field_profiles are the fields measured (a field not there was not read).
-Profile = Callable[[Table, PartitionPin | None, list[tuple[str, list[JsonField]]]], TableProfile]
+# A table's JSON columns, each with the fields to profile, and those whose objects are
+# read whole again (`sought`), profiled: its TableProfile, whose json_field_profiles are
+# the fields measured (a field not there was not read) and whose columns those read again,
+# each with the fields its objects hold now (profile_json_fields).
+Profile = Callable[
+    [Table, PartitionPin | None, list[tuple[str, list[JsonField]]], list[str]], TableProfile
+]
+
+
+def _named(column: str, field: JsonField) -> str:
+    """The field's name as a column of its table (json_columns.field_name)."""
+    name = field.name
+    return column + ("" if name.startswith("[") else ".") + name
 
 
 class FieldChange(BaseModel):
-    """One field of a JSON column as the active version knows it, and as measured."""
+    """One field of a JSON column as the active version knows it (None: a field beyond
+    keys it did not know), and as measured."""
 
     table: str
     column: str
-    before: JsonField
+    before: JsonField | None
     after: JsonField
 
     def said(self) -> str:
         after, before = self.after, self.before
-        if after.values_complete:
+        if after.kind == "array":
+            listed = "a list (its tuple's positions are fields of their own)"
+        elif after.values_complete:
             shown = ", ".join(after.values[:_SHOWN]) + (
                 ", ..." if len(after.values) > _SHOWN else ""
             )
             listed = f"every value listed, {len(after.values)} ({shown})"
+        elif after.values_complete is None:
+            listed = f"not profiled: its {len(after.values)} seen in its objects"
         else:
             listed = f"not every value listed (many or long): its {len(after.values)} kept"
         number = "; numbers written as text, read as numbers" if after.numeric_text else ""
-        return (
-            f"{self.table} {self.column}.{after.name}: {listed}{number}"
-            f" (was {len(before.values)} seen in its objects)"
+        was = (
+            f"was {len(before.values)} seen in its objects"
+            if before is not None
+            else f"new: a {after.kind} field beyond keys"
         )
+        return f"{self.table} {_named(self.column, after)}: {listed}{number} ({was})"
 
 
 @dataclass
@@ -83,6 +109,9 @@ class Refresh:
     # The active version with the fields measured: the candidate's knowledge.
     snapshot: KnowledgeSnapshot
     changes: list[FieldChange]
+    # The JSON columns whose objects were read again for fields beyond keys (table and
+    # column): each known as read now, whether or not it holds one, a change of its own.
+    sought: list[str]
     # The fields left unprofiled (a read failed, or nothing was left to scan): table,
     # column and field, asked again by the next run.
     unread: list[str]
@@ -104,6 +133,11 @@ def unprofiled(table: TableKnowledge) -> list[tuple[str, list[JsonField]]]:
         if fields:
             found.append((column.name, fields))
     return found
+
+
+def unsought(table: TableKnowledge) -> list[str]:
+    """The table's JSON columns whose objects were never read for fields beyond keys."""
+    return [c.name for c in table.columns if c.json_fields and not c.json_beyond_keys_read]
 
 
 def catalog_table(table: TableKnowledge) -> tuple[Table, PartitionPin | None]:
@@ -131,34 +165,44 @@ def measure(snapshot: KnowledgeSnapshot, profile: Profile, *, source_revision: i
     table) and known by what it measured; the snapshot otherwise as it is."""
     tables = []
     unread: list[str] = []
+    sought: list[str] = []
     scanned = 0
     for table in snapshot.tables:
-        asked = unprofiled(table)
-        if not asked:
+        asked, seeking = unprofiled(table), unsought(table)
+        if not asked and not seeking:
             tables.append(table)
             continue
         found, pin = catalog_table(table)
-        measured = profile(found, pin, asked)
+        measured = profile(found, pin, asked, seeking)
         scanned += measured.scanned_bytes
         read = {(p.name, tuple(p.path)) for p in measured.json_field_profiles}
-        unread += [
-            f"{table.id} {name}.{f.name}"
-            for name, fields in asked
-            for f in fields
-            if (name, tuple(f.path)) not in read
-        ]
-        columns = [
-            c.model_copy(
-                update={
-                    "json_fields": measured_fields(
-                        c.name, c.json_fields, measured.json_field_profiles
-                    )
-                }
+        again = {c.name: c.json_fields for c in measured.columns if c.json_beyond_keys_read}
+        columns = []
+        for c in table.columns:
+            if not c.json_fields:
+                columns.append(c)
+                continue
+            fields, known = list(c.json_fields), c.json_beyond_keys_read
+            if c.name in again:
+                held = {tuple(f.path) for f in fields}
+                fields += [
+                    f for f in again[c.name] if not keys_only(f.path) and tuple(f.path) not in held
+                ]
+                known = True
+                sought.append(f"{table.id} {c.name}")
+            elif c.name in seeking:
+                unread.append(f"{table.id} {c.name}: its objects not read again")
+            unread += [
+                f"{table.id} {_named(c.name, f)}"
+                for f in fields
+                if f.kind != "array"
+                and f.values_complete is None
+                and (c.name, tuple(f.path)) not in read
+            ]
+            now = measured_fields(c.name, fields, measured.json_field_profiles)
+            columns.append(
+                c.model_copy(update={"json_fields": now, "json_beyond_keys_read": known})
             )
-            if c.json_fields
-            else c
-            for c in table.columns
-        ]
         tables.append(table.model_copy(update={"columns": columns}))
     refreshed = snapshot.model_copy(update={"tables": tables})
     return Refresh(
@@ -168,6 +212,7 @@ def measure(snapshot: KnowledgeSnapshot, profile: Profile, *, source_revision: i
         digest=digest_of(snapshot),
         snapshot=refreshed,
         changes=changes_between(snapshot, refreshed),
+        sought=sought,
         unread=unread,
         unexpected=unexpected(snapshot, refreshed),
         scanned_bytes=scanned,
@@ -187,7 +232,7 @@ def changes_between(before: KnowledgeSnapshot, after: KnowledgeSnapshot) -> list
         for column in table.columns:
             for field in column.json_fields:
                 old = was.get((table.id, column.name, tuple(field.path)))
-                if old is not None and old != field:
+                if old != field and (old is not None or not keys_only(field.path)):
                     changes.append(
                         FieldChange(table=table.id, column=column.name, before=old, after=field)
                     )
@@ -211,8 +256,7 @@ def _without_fields(dumped: dict[str, Any]) -> dict[str, Any]:
         {
             **table,
             "columns": [
-                {k: v for k, v in column.items() if k != "json_fields"}
-                for column in table["columns"]
+                {k: v for k, v in column.items() if k not in _FIELDS} for column in table["columns"]
             ],
         }
         for table in dumped.get("tables", [])
@@ -248,7 +292,7 @@ def prepare(
     if refresh.unexpected:
         changed = ", ".join(refresh.unexpected)
         raise DecisionRefused(f"The refresh changes more than JSON fields: {changed}.")
-    if not refresh.changes:
+    if not refresh.changes and not refresh.sought:
         raise DecisionRefused("No JSON field changes: there is nothing to prepare.")
     found = waiting(
         knowledge,

@@ -8,7 +8,16 @@ import logging
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SerializerFunctionWrapHandler,
+    ValidationInfo,
+    model_serializer,
+    model_validator,
+)
 
 from core.analysis.interpret import (
     Aggregation,
@@ -19,7 +28,7 @@ from core.analysis.interpret import (
     TableRole,
     TimeSense,
 )
-from core.analysis.json_text import JsonField
+from core.analysis.json_text import JsonField, read_apart, written_apart
 from core.analysis.time_character import TimeCharacter
 from core.knowledge.identifiers import IdentifierFormat
 from core.knowledge.reference_reviews import ReferenceCase, ReferenceReview
@@ -223,7 +232,23 @@ class ColumnKnowledge(Persisted):
     i18n: dict[str, TextForm] = {}
     # A text column holding JSON objects: their fields, as the profile sample showed them
     # (core.analysis.json_text), each read in SQL by json_text.field_expr over the column.
+    # Those whose path steps beyond keys are written apart (json_text.written_apart), where
+    # a release reading keys only keeps them as they were (Persisted).
     json_fields: list[JsonField] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # Whether its objects were read for fields beyond keys too (a list's positions, a text
+    # read as JSON): an analysis's since they are, or knoria_ops json-fields'. False:
+    # knowledge from before, its fields keys only until they are read.
+    json_beyond_keys_read: bool = Field(default=False, exclude_if=lambda v: not v)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fields_read_apart(cls, data: Any) -> Any:
+        return read_apart(data, "json_fields")
+
+    # No return type: the schema stays the model's own.
+    @model_serializer(mode="wrap")
+    def _fields_written_apart(self, handler: SerializerFunctionWrapHandler):
+        return written_apart(handler(self), "json_fields")
 
 
 # A column's scope proposal, settled: what a decision on its exclusion clears.
