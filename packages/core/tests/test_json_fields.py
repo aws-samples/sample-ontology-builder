@@ -24,8 +24,15 @@ from core.analysis.json_text import (
     json_path,
     sampled,
 )
-from core.analysis.profile import ColumnProfile, ValueCount, json_sample_sql
-from core.knowledge.json_columns import with_field_columns
+from core.analysis.json_values import measured, number_text, numbers_as_text
+from core.analysis.profile import (
+    ColumnProfile,
+    FieldProfile,
+    TableProfile,
+    ValueCount,
+    json_sample_sql,
+)
+from core.knowledge.json_columns import field_column, with_field_columns
 from core.query import direct, intent
 from core.query.firewall import DataScope, Refused, guard_sql, source_columns, visible
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
@@ -388,3 +395,231 @@ def test_rows_read_whole_with_their_gaps_carry_the_json_column_its_fields_are_re
     found, _ = answer_rows(plan, [list(r) for r in _ran(loaded(ORDERS, ORDER_ROWS), plan.sql)])
     # Each order's gap to the user's order before it: web 2 (u1) and 4 (u2), app 6.
     assert sorted(found) == [["app", 6.0], ["web", 3.0]]
+
+
+# --- each field's values, profiled as a column's are (json_values) ----------------------
+
+
+def field_profile(path, values, complete=True, rare=()):
+    """A field's profile: `values` (value, rows) of the sample, `rare` the partition's."""
+    return FieldProfile(
+        name="attrs",
+        type="varchar",
+        path=path,
+        non_null=sum(c for _, c in values),
+        distinct=len(values),
+        values_complete=complete,
+        values=[ValueCount(value=v, count=c) for v, c in values],
+        rare=[ValueCount(value=v, count=c) for v, c in rare],
+    )
+
+
+def test_a_field_of_text_holding_numbers_is_measured_as_numbers():
+    numbers = [("12.5", 3), ("3", 1), ("-0.5", 2), ("1e3", 1), ("0", 4), ("0.25", 1)]
+    assert numbers_as_text(field_profile(["fee"], numbers))
+    # A placeholder among them (on many rows: a third) leaves them numbers, read NULL.
+    many = [(str(i), 1) for i in range(1, 20)]
+    assert numbers_as_text(field_profile(["fee"], [*many, ("n/a", 10)]))
+    # Few numbers and the placeholder on most rows: as much a code as a number.
+    assert not numbers_as_text(field_profile(["fee"], [("1", 1), ("2", 1), ("n/a", 8)]))
+    # Not a JSON number's text: a leading zero (a code), a separator, spaces, a sign.
+    for written in ("007", "1,000", " 12", "+5", "NaN", "1.", ".5", "0x10"):
+        assert not number_text(written), written
+    codes = [("007", 2), ("012", 3), ("100", 1)]
+    assert not numbers_as_text(field_profile(["code"], codes))
+    assert not numbers_as_text(field_profile(["tier"], [("High", 2), ("Low", 1)]))
+    assert not numbers_as_text(field_profile(["tier"], []))
+    # A sample of many values, not all listed: measured by value (each listed one once).
+    sampled = [(str(i), 50) for i in range(95)] + [(f"x{i}", 1) for i in range(5)]
+    assert numbers_as_text(field_profile(["qty"], sampled, complete=False))
+    assert not numbers_as_text(field_profile(["qty"], sampled[85:], complete=False))
+
+
+def test_a_field_is_known_by_its_profile():
+    text = JsonField(path=["fee"], kind="text", seen=3, values=["12.5", "3"])
+    numbers = field_profile(["fee"], [("12.5", 1), ("3", 2)])
+    found = measured(text, numbers, ["3", "12.5"])
+    assert (found.kind, found.values, found.values_complete) == (
+        "numeric_text",
+        ["3", "12.5"],
+        True,
+    )
+    # Its values not all listed: the objects' few kept, said to be not all.
+    unlisted = measured(text, numbers, None)
+    assert (unlisted.values, unlisted.values_complete) == (["12.5", "3"], False)
+    # A number or a boolean keeps its kind; a field not profiled is as its objects showed.
+    flag = JsonField(path=["paperless"], kind="boolean", seen=3, values=["true", "false"])
+    flags = field_profile(["paperless"], [("true", 2), ("false", 1)])
+    assert measured(flag, flags, ["true", "false"]).kind == "boolean"
+    fee = JsonField(path=["fee"], kind="number", seen=3, values=["1"])
+    assert measured(fee, field_profile(["fee"], [("1", 1)]), ["1"]).kind == "number"
+    assert measured(text, None, None) is text
+    # A field never profiled is stored as it was: no `values_complete` written.
+    assert "values_complete" not in text.model_dump(mode="json")
+    assert found.model_dump(mode="json")["values_complete"] is True
+
+
+def test_the_knowledge_lists_a_fields_values_as_it_lists_a_columns():
+    from core.knowledge.assemble import MAX_LISTED_LENGTH, MAX_LISTED_VALUES, _json_fields
+
+    fields = fields_of()
+    tiers = [(f"tier {i}", 1) for i in range(15)]
+    profile = TableProfile(
+        database="dw",
+        table="accounts",
+        status="profiled",
+        columns=[
+            ColumnProfile(
+                name="attrs",
+                type="string",
+                non_null=4,
+                distinct=4,
+                values_complete=False,
+                values=[],
+                json_fields=fields,
+            )
+        ],
+        json_field_profiles=[
+            # Fifteen tiers and one only the partition showed: every one listed.
+            field_profile(["plan", "tier"], tiers, rare=[("tier 15", 1)]),
+            # More than a column lists.
+            field_profile(["plan", "fee"], [(str(i), 1) for i in range(MAX_LISTED_VALUES + 1)]),
+            # Free text, not codes.
+            field_profile(["paperless"], [("x" * (MAX_LISTED_LENGTH + 1), 1)]),
+            # Numbers written as text, all listed.
+            field_profile(["autopay"], [("1", 3), ("2", 1)]),
+            # Of another column: not this one's.
+            field_profile(["tags"], [("a", 1)]).model_copy(update={"name": "other"}),
+        ],
+    )
+    found = {f.name: f for f in _json_fields(profile, "attrs")}
+    assert found["plan.tier"].values_complete
+    assert found["plan.tier"].values == [*(v for v, _ in tiers), "tier 15"]
+    fee = found["plan.fee"]
+    assert (fee.kind, fee.values_complete, fee.values) == (
+        "number",
+        False,
+        ["12.5", "3", "20", "1.5"],
+    )
+    assert found["paperless"].values_complete is False
+    assert (found["autopay"].kind, found["autopay"].values) == ("numeric_text", ["1", "2"])
+    # Not profiled: as the objects read whole showed it.
+    assert found["tags"] == next(f for f in fields if f.name == "tags")
+    assert _json_fields(None, "attrs") == [] and _json_fields(profile, "nothing") == []
+
+
+def test_a_field_column_lists_the_values_its_profile_measured_whatever_their_number():
+    source = column("attrs", "string", "attribute")
+    tiers = [f"t{i}" for i in range(20)]
+    tier = JsonField(path=["tier"], kind="text", seen=9, values=tiers, values_complete=True)
+    assert field_column(source, tier).values == tiers  # past what a sample of objects keeps
+    # Measured, not all: none listed, however few were seen.
+    few = tier.model_copy(update={"values": ["a", "b"], "values_complete": False})
+    assert field_column(source, few).values == []
+    # A number's values are listed when measured (what a mapped value is checked against).
+    level = JsonField(
+        path=["level"], kind="number", seen=9, values=["1", "2"], values_complete=True
+    )
+    assert (field_column(source, level).role, field_column(source, level).values) == (
+        "measure",
+        ["1", "2"],
+    )
+    qty = JsonField(path=["qty"], kind="numeric_text", seen=9, values=["5"], values_complete=False)
+    assert (field_column(source, qty).type, field_column(source, qty).role) == ("double", "measure")
+    # Not profiled: a text's or a boolean's, when the objects showed fewer than kept of one.
+    unprofiled = tier.model_copy(update={"values": ["a", "b"], "values_complete": None})
+    assert field_column(source, unprofiled).values == ["a", "b"]
+
+
+QTY_ROWS = [
+    {"qty": "12.5", "grade": "g1"},
+    {"qty": "3", "grade": "g2"},
+    {"qty": 4, "grade": "g1"},  # a number among the texts
+    {"qty": "n/a", "grade": "g2"},  # no number: NULL
+    {"qty": "", "grade": "g3"},
+    {"grade": "g3"},
+]
+QTY_FIELDS = [
+    measured(
+        JsonField(path=["qty"], kind="text", seen=5, values=["12.5", "3", "4", "n/a"]),
+        # Nine numbers and a placeholder: numbers (numbers_as_text).
+        field_profile(
+            ["qty"], [*((str(n), 1) for n in (12.5, 3, 4, 5, 6, 7, 8, 9, 10)), ("n/a", 1)]
+        ),
+        None,
+    ),
+    JsonField(
+        path=["grade"],
+        kind="text",
+        seen=6,
+        values=[f"g{i}" for i in range(1, 16)],
+        values_complete=True,
+    ),
+]
+QTY = snapshot(
+    [
+        table(
+            "dw.orders",
+            [
+                column("order_id", "string", "identifier"),
+                column("attrs", "string", "attribute", json_fields=QTY_FIELDS),
+            ],
+            role="dimension",
+        )
+    ]
+)
+QTY_DATA = {
+    "dw.orders": [
+        *((f"o{i}", json.dumps(r)) for i, r in enumerate(QTY_ROWS)),
+        ("o9", "not json"),
+        ("o10", None),
+    ]
+}
+
+
+def _qty_answer(spec):
+    view = with_field_columns(QTY)
+    plan = compile_plan(view, spec, today_is=TODAY)
+    assert guard_sql(plan.sql, source_columns(QTY)) == {"dw.orders"}
+    rows, _ = answer_rows(plan, [list(r) for r in _ran(loaded(QTY, QTY_DATA), plan.sql)])
+    return rows
+
+
+def test_a_number_written_as_text_is_summed_compared_and_its_others_read_null():
+    view = with_field_columns(QTY)
+    qty = next(c for c in view.tables[0].columns if c.name == "attrs.qty")
+    assert (qty.type, qty.role, qty.values) == ("double", "measure", [])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="dw.orders", column="attrs.qty", aggregation="sum", label="qty"),
+            Measure(table="dw.orders", column="attrs.qty", aggregation="count", label="n"),
+        ],
+        dimensions=[Dimension(table="dw.orders", column="attrs.grade", label="grade")],
+        filters=[Condition(table="dw.orders", column="attrs.qty", op=">", value="3")],
+    )
+    # 12.5 and 4 of g1 are past 3 (compared as numbers: '12.5' > '3' as text is not).
+    assert _qty_answer(spec) == [["g1", 16.5, 2]]
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.orders", column="attrs.qty", aggregation="avg", label="q")],
+    )
+    assert _qty_answer(spec) == [[pytest.approx(19.5 / 3)]]
+    # The SQL writer is shown it as a number, read by that number's SQL.
+    [shown] = [c for c in direct.catalog(QTY)["tables"][0]["columns"] if c["name"] == "attrs"]
+    qty_shown = next(f for f in shown["json_fields"] if f["field"] == "qty")
+    assert qty_shown["type"] == "number" and qty_shown["sql"].startswith("TRY_CAST(")
+
+
+def test_a_condition_names_a_field_by_any_of_its_measured_values():
+    view = with_field_columns(QTY)
+    grade = next(c for c in view.tables[0].columns if c.name == "attrs.grade")
+    assert len(grade.values) == 15  # every one measured, past what objects read whole keep
+    shown = {c["name"]: c for c in intent.catalog(view)["tables"][0]["columns"]}
+    assert shown["attrs.grade"]["values"] == grade.values
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.orders", aggregation="count", label="orders")],
+        filters=[Condition(table="dw.orders", column="attrs.grade", op="in", value=["g2", "g3"])],
+    )
+    assert _qty_answer(spec) == [[4]]

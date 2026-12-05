@@ -11,17 +11,26 @@ from adapters.warehouse.athena import run_query
 from adapters.warehouse.size import column_bytes, partition_bytes
 from core.analysis.athena import AthenaTarget, QueryFailed, outside_the_data
 from core.analysis.json_text import JSON_COLUMNS_PER_QUERY, json_candidates, json_fields, sampled
+from core.analysis.json_values import (
+    FIELDS_PER_QUERY,
+    field_profiles,
+    field_reads,
+    profiled_fields,
+)
 from core.analysis.profile import (
     MAX_QUERIES_PER_TABLE,
     ROWS_KEY,
     SAMPLE_ROWS,
     VALUES_PER_COLUMN,
     ColumnProfile,
+    FieldProfile,
     PartitionPin,
     ScanMeter,
     TableProfile,
     column_profile_of,
+    column_text,
     count_sql,
+    few,
     few_valued,
     json_sample_sql,
     log,
@@ -29,9 +38,13 @@ from core.analysis.profile import (
     pin_of,
     profile_sql,
     profiled_column,
-    rare_values_sql,
+    rare_by_key,
+    rare_reads_sql,
+    reads_profile_sql,
     sample_percent,
+    sample_read_whole,
     with_rare,
+    with_rare_values,
 )
 from core.analysis.size import file_layout
 from core.sources.catalog import Table
@@ -170,6 +183,9 @@ def profile_table(
     result.columns = [profiled[n] for n in names if n in profiled]
     result = _read_rare(session, target, table, where, result, meter, query)
     result = _read_json(session, target, table, where, result, meter, query)
+    result = _read_fields(
+        session, target, table, where, result, meter, query, sample_rows, per_column
+    )
     result.unreadable_columns = unreadable
     if unreadable:
         result.status = "partial" if profiled else "failed"
@@ -188,19 +204,35 @@ def _read_rare(
     query: Callable[..., Any],
 ) -> TableProfile:
     """The profile with the values its few-valued columns hold beyond the sample, read
-    over the whole pinned partition (core.analysis.profile.few_valued), RARE_PER_QUERY
-    columns a query so a result stays within the rows a query returns. A read that fails
-    leaves those columns' values as the sample had them: what it scanned is still counted."""
+    over the whole pinned partition (core.analysis.profile.few_valued, _read_whole)."""
     columns = few_valued(result)
+    asked = [(c, c, column_text(c)) for c in columns]
+    rows = _read_whole(session, target, table, where, result, meter, query, asked)
+    return with_rare(result, rows) if rows else result
+
+
+def _read_whole(
+    session: boto3.Session,
+    target: AthenaTarget,
+    table: Table,
+    where: str,
+    result: TableProfile,
+    meter: ScanMeter,
+    query: Callable[..., Any],
+    asked: list[tuple[str, str, str]],
+) -> list[list[str | None]]:
+    """rare_reads_sql's rows of each of `asked` (its key, the column it reads and the SQL
+    reading its text), RARE_PER_QUERY a query so a result stays within the rows a query
+    returns. A read that fails leaves its values as the sample had them: what it scanned
+    is still counted."""
     rows: list[list[str | None]] = []
-    for start in range(0, len(columns), RARE_PER_QUERY):
+    for start in range(0, len(asked), RARE_PER_QUERY):
         result.queries += 1
+        chunk = asked[start : start + RARE_PER_QUERY]
+        selected = list(dict.fromkeys(name for _, name, _ in chunk))
+        sql = rare_reads_sql(table, where, selected, [(k, read) for k, _, read in chunk])
         try:
-            answer = query(
-                session,
-                target,
-                rare_values_sql(table, where, columns[start : start + RARE_PER_QUERY]),
-            )
+            answer = query(session, target, sql)
         except QueryFailed as error:
             meter.consume(error.scanned_bytes)
             result.scanned_bytes += error.scanned_bytes
@@ -209,7 +241,7 @@ def _read_rare(
         meter.consume(answer.scanned_bytes)
         result.scanned_bytes += answer.scanned_bytes
         rows += answer.rows
-    return with_rare(result, rows) if rows else result
+    return rows
 
 
 def _read_json(
@@ -251,3 +283,67 @@ def _read_json(
         fields = json_fields(*found[column.name]) if column.name in found else []
         columns.append(column.model_copy(update={"json_fields": fields}) if fields else column)
     return result.model_copy(update={"columns": columns})
+
+
+def _read_fields(
+    session: boto3.Session,
+    target: AthenaTarget,
+    table: Table,
+    where: str,
+    result: TableProfile,
+    meter: ScanMeter,
+    query: Callable[..., Any],
+    sample_rows: int,
+    per_column: int,
+) -> TableProfile:
+    """The profile with each field of its JSON columns profiled as a column is (core.
+    analysis.json_values): over a sample as the columns were, FIELDS_PER_QUERY fields a
+    query, and a field of few values over the pinned partition too (_read_whole). A read
+    that fails leaves its fields unprofiled: what it scanned is still counted."""
+    asked = profiled_fields((c.name, c.json_fields) for c in result.columns)
+    keys = list(asked)
+    profiled: dict[str, FieldProfile] = {}
+    for start in range(0, len(keys), FIELDS_PER_QUERY):
+        if result.queries >= MAX_QUERIES_PER_TABLE:
+            break
+        result.queries += 1
+        chunk = {k: asked[k] for k in keys[start : start + FIELDS_PER_QUERY]}
+        selected = list(dict.fromkeys(name for name, _ in chunk.values()))
+        sql = reads_profile_sql(
+            table,
+            where,
+            selected,
+            field_reads(chunk),
+            sample_rows=sample_rows,
+            per_column=per_column,
+            percent=result.sample_percent,
+        )
+        try:
+            answer = query(session, target, sql)
+        except QueryFailed as error:
+            meter.consume(error.scanned_bytes)
+            result.scanned_bytes += error.scanned_bytes
+            log.warning(
+                "JSON field values of %s.%s not read: %s", table.database, table.name, error
+            )
+            continue
+        meter.consume(answer.scanned_bytes)
+        result.scanned_bytes += answer.scanned_bytes
+        profiled |= dict(zip(chunk, field_profiles(answer.rows, chunk, per_column), strict=True))
+    if not profiled:
+        return result
+    whole = [] if sample_read_whole(result) else [k for k, p in profiled.items() if few(p)]
+    reads = dict(field_reads({k: asked[k] for k in whole}))
+    rows = _read_whole(
+        session,
+        target,
+        table,
+        where,
+        result,
+        meter,
+        query,
+        [(k, asked[k][0], reads[k]) for k in whole],
+    )
+    rare = rare_by_key(rows)
+    fields = [with_rare_values(p, rare.get(k, [])) for k, p in profiled.items()]
+    return result.model_copy(update={"json_field_profiles": fields})

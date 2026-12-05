@@ -11,6 +11,10 @@ A field is read in SQL by json_extract_scalar over its column (field_sql): a tex
 boolean ('true'/'false') or a number cast to DOUBLE; a list by json_extract. Who may not
 read the column reads none of its fields: the SQL names the column, and the firewall
 checks the column it names.
+
+Each field's values are then profiled as a column's are (core.analysis.json_values): that
+profile says whether its values are all listed, and finds a field of text that holds
+numbers (numeric_text), read as a number is.
 """
 
 import json
@@ -18,7 +22,7 @@ import re
 from collections.abc import Iterable, Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlglot import exp
 
 from core.sources.catalog import Column, Table
@@ -47,7 +51,11 @@ FIELD_VALUE_LENGTH = 100
 _TEXT_TYPES = ("string", "varchar", "char", "text")
 _PLAIN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
-FieldKind = Literal["text", "number", "boolean", "array"]
+# numeric_text: text values that are numbers (`{"fee": "12.5"}`), or numbers and such text
+# mixed, as the field's profile measures it (json_values.numbers_as_text); read as a
+# number is, a value that is none NULL.
+FieldKind = Literal["text", "number", "numeric_text", "boolean", "array"]
+NUMBER_KINDS = ("number", "numeric_text")
 
 
 class JsonField(BaseModel):
@@ -58,8 +66,14 @@ class JsonField(BaseModel):
     kind: FieldKind
     # Of the sampled objects, how many hold it (a value, not null).
     seen: int
-    # A few of its values as json_extract_scalar returns them ('true', '12.5').
+    # A few of its values as json_extract_scalar returns them ('true', '12.5'); every one,
+    # when values_complete.
     values: list[str] = []
+    # Whether `values` are all the values it holds, as its profile measured them (json_
+    # values.measured: listed as a column's are); None when it was not profiled (only the
+    # objects read whole showed it: knowledge from before field profiles, or a profile
+    # read that failed).
+    values_complete: bool | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @property
     def name(self) -> str:
@@ -185,15 +199,20 @@ def json_path(path: Sequence[str]) -> str:
     return "".join(parts)
 
 
+def scalar_expr(ref: exp.Expr, field: JsonField) -> exp.Expr:
+    """`field` read from the JSON text `ref` as the text json_extract_scalar returns: NULL
+    where the text is no JSON, holds no such field, or holds an object or a list there."""
+    return fragment("json_extract_scalar(:r, :p)", r=ref, p=string(json_path(field.path)))
+
+
 def field_expr(ref: exp.Expr, field: JsonField) -> exp.Expr:
-    """`field` read from the JSON text `ref`: a list as JSON, a number as a DOUBLE (NULL
-    where a row's is not one), anything else as text."""
-    path = string(json_path(field.path))
+    """`field` read from the JSON text `ref`: a list as JSON, a number or a number written
+    as text as a DOUBLE (NULL where a row's is not one), anything else as text."""
     if field.kind == "array":
-        return fragment("json_extract(:r, :p)", r=ref, p=path)
-    if field.kind == "number":
-        return fragment("try_cast(json_extract_scalar(:r, :p) AS DOUBLE)", r=ref, p=path)
-    return fragment("json_extract_scalar(:r, :p)", r=ref, p=path)
+        return fragment("json_extract(:r, :p)", r=ref, p=string(json_path(field.path)))
+    if field.kind in NUMBER_KINDS:
+        return fragment("try_cast(:s AS DOUBLE)", s=scalar_expr(ref, field))
+    return scalar_expr(ref, field)
 
 
 def field_sql(column_name: str, field: JsonField, alias: str | None = None) -> str:
@@ -205,11 +224,12 @@ def fields_shown(
     column_name: str, fields: Sequence[JsonField], alias: str = "t"
 ) -> list[dict[str, Any]]:
     """The fields of a JSON column as a catalog shows them to a model writing SQL: each
-    one's path, kind, a few values and the SQL reading it (over `alias`)."""
+    one's path, kind (a number written as text is a number: its SQL reads one), a few
+    values and the SQL reading it (over `alias`)."""
     return [
         {
             "field": f.name,
-            "type": f.kind,
+            "type": "number" if f.kind in NUMBER_KINDS else f.kind,
             **({"values": f.values[:8]} if f.values else {}),
             "sql": field_sql(column_name, f, alias),
         }
