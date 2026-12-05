@@ -209,6 +209,16 @@ never force a question into fields that do not mean it.
   (table "over"), with bins and filters on them as on any column. The share of subjects
   that pass a line is, on the outer query, a count with that line as its own `filters`,
   a count of all, and a ratio `derive` between them (by a group's dimension, within it).
+  The inner query is a question of its own: figures of several tables met on the subject,
+  a `derive` of two of them or a share, its own `compare` keeping the subjects whose
+  figures pass a line, its own `top` keeping the first or last n subjects by a figure
+  (ties broken by the subject). A figure read along time stays on the outer query.
+- A group's figure beside the same figure over all the question's rows (each month's
+  average sale against the average of every sale, a store's count against all stores')
+  is a second measure, the same figure with `overall`; `overall.within` the positions of
+  the dimensions kept (the average of each region's rows beside each store's). It is
+  used in `compare` (the groups above the overall figure) or `derive` (their difference
+  or ratio); its own `filters` count within those rows. It is never what `top` ranks by.
 - The top percents of subjects by a figure (the top 1% and 5% of [subjects] by what they
   [did] each day, and what those [did]) are a query `over` too: the inner query one row
   per subject and per what the ranking is within (a day), its figures m0, m1…;

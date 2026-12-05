@@ -80,6 +80,7 @@
   "join.day_form": "{{join}}: the child date ({{child}}) and parent date ({{parent}}) use different formats and cannot be matched to the same day.",
   "join.day_unmatched": "The state in {{table_label}} cannot be read on each counted row's day: no relationship joining the two tables day by day was confirmed, so only the newest day's ({{newest}}) state is read. Please ask as of now, without a period.",
   "join.unverified_scope": "The relationship joining the two tables is not verified for this period or condition, so it was not calculated.",
+  "json.list_rows": "{{column}} is a JSON list, so a row holds more than one value there: counting a list's values as rows is not done yet. One position of a list is read as that position's field (counted from [0]).",
   "measure.by": "{{measure}}: the value and the order that {{aggregation}} needs could not be decided, so it was not calculated.",
   "measure.duplicate": "The same calculation appeared twice under different names, so it was not calculated. To compare groups, please say in the question what to split them by.",
   "measure.incomplete": "{{measure}}: what to count and how could not be decided, so it was not calculated.{{hint}}",
@@ -98,7 +99,7 @@
   "near.table": "Nearness is read of the counted table's ({{counted}}) rows only: the relation is defined of the rows of {{table}}.",
   "order.index": "The ranking or order refers to a measure ({{measure}}) that does not exist.",
   "over.aggregation": "{{measure}}: how to combine the step's results again could not be decided, so it was not calculated.",
-  "over.measures": "The inner query must contain measures to aggregate, without derived values.",
+  "over.measures": "The per-subject step of a calculation done in steps needs a figure to count for each subject.",
   "over.period": "In a calculation done in steps, the period was read twice differently, so it was not calculated.",
   "path.ambiguous": "There are several relationships from {{start_label}} to {{goal_label}}, so which one to calculate by cannot be chosen automatically: {{routes}}.{{hint}}",
   "path.none": "There is no verified join from {{start}} to {{goal}}.",
@@ -174,5 +175,13 @@
   "expression.not_number": "{{measure}}: {{column_label}} is not a number and cannot be used in a formula, so it was not calculated.",
   "expression.too_precise": "{{measure}}: the formula needs more than {{scale}} digits after the decimal point and cannot be calculated exactly.",
   "expression.value_unheld": "{{measure}}: {{column_label}} holds no value '{{value}}', so it was not calculated. Values it holds: {{held}}.",
-  "expression.values_unmeasured": "{{measure}}: the values {{column_label}} ({{column}}) holds were not measured, so the values read as numbers cannot be checked against it."
+  "expression.values_unmeasured": "{{measure}}: the values {{column_label}} ({{column}}) holds were not measured, so the values read as numbers cannot be checked against it.",
+  "over.inner_along": "{{measure}}: in the per-subject step of a calculation done in steps, only a figure made of two of the same subject's figures (their difference, sum, ratio or rate of change) or a share is calculated; figures read along time (running totals, moving averages, the period before) are not.",
+  "overall.along": "{{measure}}: a figure over all of the question's rows is used only in a difference, sum, ratio or rate of change with another; a share or a figure read along time is made from each group's own figure.",
+  "overall.derived": "{{measure}}: a figure over all of the question's rows is an aggregate or a metric, not a figure made of others.",
+  "overall.ranked": "{{measure}}: a figure over all of the question's rows is the same for every group, so the rows are not ranked or ordered by it.",
+  "overall.shift": "{{measure}}: a figure moved to another period is not also counted over all of the question's rows.",
+  "overall.within": "{{measure}}: a figure over all of the question's rows was asked within a breakdown ({{within}}) the question does not have.",
+  "overall.within_all": "{{measure}}: a figure over all of the question's rows was asked within every breakdown, which is each group's own figure again.",
+  "bug.beside": "A figure over all the rows set beside the groups differs from them in {{detail}}."
 }

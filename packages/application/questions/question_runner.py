@@ -1314,7 +1314,7 @@ class QuestionRunner(TermLearning, NewestData):
             writer as membership_writer,
         )
         from core.query.membership_intent import protected as membership_present
-        from core.query.plan_only import selected_join_paths
+        from core.query.plan_only import chooses_a_role, selected_join_paths
 
         if isinstance(engine, ReplayEngine):
             admit_spec(engine.spec, enabled=self.membership_writes)
@@ -1468,7 +1468,7 @@ class QuestionRunner(TermLearning, NewestData):
         # A new authoring episode would forget this relationship, even if the first
         # episode refused its repair. Keep that relationship boundary across retries.
         relationship_failed = found.spec is not None and (
-            selected_join_paths(found.spec) or membership_present(found.spec)
+            chooses_a_role(found.spec, snapshot) or membership_present(found.spec)
         )
         choice_failure = (
             found.status == "needs_clarification"

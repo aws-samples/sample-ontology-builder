@@ -97,6 +97,8 @@ from test_plan_expression import expression_refused
 from test_plan_join_snapshot_day import DAY_BY_DAY as JOINED_STATE_ASKED
 from test_plan_join_snapshot_day import UNALIGNED as JOINED_NOT_BY_DAY
 from test_plan_near import near_refused
+from test_plan_over_inner import inner_refused
+from test_plan_overall import overall_refused
 from test_plan_population import KNOWN as POPULATION
 from test_plan_population import QUESTION as POPULATION_ASKED
 from test_plan_population import REFUSED as POPULATION_REFUSED
@@ -1072,6 +1074,7 @@ def _bugs() -> set[str]:
         "bug.order",
         "bug.contradiction",
         "bug.no_target",
+        "bug.beside",  # test_plan_overall (a figure over every row beside the groups)
     }
 
 
@@ -1435,6 +1438,10 @@ def plan_refusals() -> set[str]:
         *(_refusal(s, k) for s, k in expression_refused()),
         # A JSON list's values counted as rows (test_json_fields.py).
         *(_refusal(s, k) for s, k in list_rows_refused()),
+        # An inner query of its own, and a figure over every row (test_plan_over_inner.py,
+        # test_plan_overall.py).
+        *(_refusal(s, k) for s, k in inner_refused()),
+        *(_refusal(s, k) for s, k in overall_refused()),
     }
 
 

@@ -2749,6 +2749,7 @@ def _interpret(
         raise Undefined("top_share.missing", "a figure ranked with no percents")
     if spec.top_share is not None and spec.over is None:
         raise Undefined("top_share.no_inner", "percents of no inner rows")
+    _refuse_overall(spec)
     if spec.over is not None:
         return over_answer(ctx)
     if any(m.period_shift for m in spec.measures):
@@ -2954,6 +2955,17 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
         d = over.dimensions[index]
         return "date" if d.time_grain else data.column(d.table, d.column).type
     m = over.measures[index]
+    if m.derive is not None:
+        # Of two whole numbers' difference or sum, whole; of one type both, that type;
+        # else, and any other figure of two or a share, a fraction (as the plan types it).
+        d = m.derive
+        if d.op in ("difference", "sum") and d.other is not None:
+            of, other = (_inner_type(data, over, f"m{i}") for i in (d.of, d.other))
+            if of in _WHOLE_TYPES and other in _WHOLE_TYPES:
+                return "bigint"
+            if of == other:
+                return of
+        return "double"
     if m.metric:
         metric = _metric(data.snapshot, m.metric)
         agg, table, target = metric.aggregation, metric.table, metric.target_column
@@ -2965,6 +2977,9 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
         # A row's own value (a first purchase's platform), typed as its column.
         return data.column(table, target).type
     return "double"
+
+
+_WHOLE_TYPES = frozenset({"tinyint", "smallint", "int", "integer", "bigint"})
 
 
 def _inner_key(over: contract.InnerQuery, spec: QuerySpec, names: list[str]) -> dict[str, Any]:
@@ -2990,7 +3005,7 @@ def _inner_column(data: Data, over: contract.InnerQuery, column: str) -> ColumnK
     else:
         m = over.measures[index]
         metric = _metric(data.snapshot, m.metric) if m.metric else None
-        agg = metric.aggregation if metric else m.aggregation
+        agg = None if m.derive is not None else metric.aggregation if metric else m.aggregation
         source = (
             ((metric.table, metric.target_column) if metric else (m.table, m.column))
             if agg in ("min", "max", "first", "last")
@@ -3100,8 +3115,17 @@ def over_answer(ctx: Context) -> Answer:
     data, spec = ctx.data, ctx.spec
     over = spec.over
     assert over is not None
-    if not over.measures or any(m.derive for m in over.measures):
-        raise Undefined("over.measures", "an inner query of aggregates only")
+    if not over.measures:
+        raise Undefined("over.measures", "an inner query of no figure")
+    for m in over.measures:
+        # D20 by over.inner_cut: the inner query is a question of its own, one row of each
+        # subject read along no time: a figure of two of the subject's, or a share.
+        if m.derive is not None and not (of_two(m.derive) or m.derive.op == "share"):
+            raise Undefined("over.inner_along", m.label)
+        if m.overall is not None:
+            raise uncovered("over.inner_overall", m.label)
+    if spec.top_share is not None and over.top is not None:
+        raise uncovered("over.top_share_cut", "the top percents of the first n")
     if not spec.measures:
         # The inner rows are only counted again, never shown (definition table over.inner).
         raise Undefined("measures.none", "no figure over the inner rows")
@@ -3132,7 +3156,10 @@ def over_answer(ctx: Context) -> Answer:
         period=over.period or spec.period,
         windows=over.windows,
         rows_in=over.rows_in,
+        compare=over.compare,
     )
+    if over.top is not None and not 0 <= over.top.measure < len(over.measures):
+        raise Undefined("order.index", "an inner figure ranked that is not")
     inner = interpret(
         data.snapshot, inner_spec, _counted_rows(data, over), data.readings, shown=False
     )
@@ -3143,8 +3170,12 @@ def over_answer(ctx: Context) -> Answer:
         raise uncovered("over.inner_rows_shown")
     if any(not r.required or any(isinstance(v, Loose) for v in r.values) for r in inner.rows):
         raise uncovered("over.loose")
+    if over.top is not None:
+        inner = replace(inner, rows=_first_subjects(inner.rows, len(over.dimensions), over.top))
     if inner_spec.period is not None:
         for m in over.measures:
+            if m.derive is not None:
+                continue  # of the others' tables
             table = _metric(data.snapshot, m.metric).table if m.metric else m.table
             t = data.table(table or "")
             end, start = coverage_end(t), coverage_start(t)
@@ -3315,6 +3346,23 @@ def _same_ranking(a: Measure, b: Measure) -> bool:
     return a.ranked_by == b.ranked_by and own(a) == own(b)
 
 
+def _first_subjects(rows: list[Row], keys: int, top: contract.Top) -> list[Row]:
+    """Definition table over.inner_cut: the first n subjects by an inner figure (the
+    highest, or the lowest; no value last), ties broken by the subjects themselves in
+    order, each key ascending with no value last: the same n every time."""
+    by = keys + top.measure
+
+    def place(r: Row) -> list[tuple[bool, Any]]:
+        value = number(r.values[by])
+        first = [(value is None, 0 if value is None else (value if top.lowest else -value))]
+        return first + [
+            (r.values[i] is None, r.values[i] if r.values[i] is not None else 0)
+            for i in range(keys)
+        ]
+
+    return sorted(rows, key=place)[: top.n]
+
+
 def _counted_rows(data: Data, over: contract.InnerQuery) -> dict[str, list[tuple]]:
     """D20: the inner query's rows are the subjects its figures count; when each figure
     has conditions of its own (its filters, a metric's), the counted rows are those any
@@ -3323,6 +3371,8 @@ def _counted_rows(data: Data, over: contract.InnerQuery) -> dict[str, list[tuple
     own: list[list[Condition]] = []
     tables = set()
     for m in over.measures:
+        if m.derive is not None:
+            continue  # made of the others: the subjects are theirs
         if m.metric:
             metric = _metric(data.snapshot, m.metric)
             tables.add(metric.table)
@@ -3383,6 +3433,44 @@ def _tuples(data: Data) -> dict[str, list[tuple]]:
         t.id: [tuple(r[c.name] for c in t.columns) for r in data.rows[t.id]]
         for t in data.snapshot.tables
     }
+
+
+def _refuse_overall(spec: QuerySpec) -> None:
+    """D35 (definition table measure.overall): a figure over every row of the question, or
+    over each group of the dimensions it keeps, is an aggregate's or a metric's of the
+    question's own period, over fewer groups than the answer's; never what the rows are
+    ranked by, and of it only a figure of two is made (a share of it, or it read along
+    time, is no group's)."""
+    beside = {i for i, m in enumerate(spec.measures) if m.overall is not None}
+    if not beside:
+        return
+    for i in sorted(beside):
+        m = spec.measures[i]
+        assert m.overall is not None
+        if m.derive is not None:
+            raise Undefined("overall.derived", m.label)
+        if m.period_shift is not None:
+            raise Undefined("overall.shift", m.label)
+        within = m.overall.within
+        if any(not 0 <= w < len(spec.dimensions) for w in within):
+            raise Undefined("overall.within", m.label)
+        if len(within) == len(spec.dimensions):
+            raise Undefined("overall.within_all", m.label)
+        if m.gap is not None or m.ranked_by is not None or spec.top_share is not None:
+            raise uncovered("overall.unplanned", m.label)
+    for ref in [
+        *([spec.top.measure] if spec.top else []),
+        *([spec.sort.measure] if spec.sort else []),
+        *([spec.top_per_group.measure] if spec.top_per_group else []),
+    ]:
+        if ref in beside:
+            raise Undefined("overall.ranked", spec.measures[ref].label)
+    for m in spec.measures:
+        d = m.derive
+        if d is None or of_two(d):
+            continue
+        if d.of in beside or d.other in beside:
+            raise Undefined("overall.along", m.label)
 
 
 def _refuse_twice_asked(spec: QuerySpec) -> None:
@@ -3519,6 +3607,21 @@ def aggregated_answer(ctx: Context) -> Answer:
     if not base:
         raise Undefined("measures.none", "only derived figures")
     everything = [*base, *(f.divide_by for f in base if f.divide_by)]
+    # D34: the figures over every row of the question (or of each group of the dimensions
+    # they keep) make no group; the groups are the others'.
+    keeps = {
+        f.index: tuple(m.overall.within)
+        for f in base
+        if (m := spec.measures[f.index]).overall is not None
+    }
+    own_figures = [f for f in base if f.index not in keeps]
+    groups_of = [*own_figures, *(f.divide_by for f in own_figures if f.divide_by)]
+    if keeps:
+        times = {g.time for f in base for g in (f, f.divide_by) if g is not None}
+        if len({f.table for f in base}) > 1 or len(times) > 1 or any(f.gap for f in base):
+            # Figures of several tables, dates or gaps beside one over every row: not
+            # defined here (the plan refuses them, plan.unplanned).
+            raise uncovered("overall.apart")
     _check_period_column(ctx, everything)
     if ctx.period is not None:
         for f in everything:
@@ -3535,7 +3638,7 @@ def aggregated_answer(ctx: Context) -> Answer:
     # own time (a bucket on another date than a figure's is not a calendar of its data);
     # a figure read back walks it to compute, and adds no row before the period.
     own_times = t_i is not None and all(
-        _bucket_column(dims[t_i], f, data.readings) == f.time for f in everything
+        _bucket_column(dims[t_i], f, data.readings) == f.time for f in groups_of
     )
     spine = t_i is not None and (fill or (own_times and "spine_fill_only" not in data.readings))
     if t_i is not None and dims[t_i].dim.table == "over":
@@ -3552,7 +3655,7 @@ def aggregated_answer(ctx: Context) -> Answer:
     # (its own date, D12; any figure's: one calendar serves all, 4302 and 6817) decides
     # the bucket: the rows' groups, no calendar; a figure read along it, or every period
     # filled, refused.
-    if t_i is not None and _own_bucketed(data, dims, t_i, everything):
+    if t_i is not None and _own_bucketed(data, dims, t_i, groups_of):
         along = any(
             x.derive.op in READ_BACK_OPS
             or x.derive.op == "running_total"
@@ -3739,7 +3842,7 @@ def aggregated_answer(ctx: Context) -> Answer:
     else:
         # D9: a group is a row where a figure has rows in the question's period (on any
         # of its days: a snapshot's count reads one of them, and is 0 where it has none).
-        for f in everything:
+        for f in groups_of:
             for key in grouped(f, ctx.period):
                 if not lookback(key, f) and chosen(f, key, pick=False):
                     keys[key] = True
@@ -3747,8 +3850,8 @@ def aggregated_answer(ctx: Context) -> Answer:
         # ("question_groups_optional": the reading before, either way). The one
         # exception: when every figure's own conditions hold one on a partition key,
         # that is its period, and the groups are those of the rows within their union.
-        ranges = [_partition_range(data, f) for f in base] if dims else []
-        ranged = bool(ranges) and all(ranges) and all(f.divide_by is None for f in base)
+        ranges = [_partition_range(data, f) for f in own_figures] if dims else []
+        ranged = bool(ranges) and all(ranges) and all(f.divide_by is None for f in own_figures)
 
         def within_ranges(f: Figure, rows: list[Counted]) -> bool:
             if not ranged:
@@ -3760,14 +3863,14 @@ def aggregated_answer(ctx: Context) -> Answer:
             )
 
         optional = "question_groups_optional" in data.readings
-        for f in everything:
+        for f in groups_of:
             for key in grouped(f, ctx.period):
                 if key in keys or lookback(key, f):
                     continue
                 if within_ranges(f, chosen(f, key, own=False, pick=False)):
                     keys[key] = not optional
         if "groups_outside_period" in data.readings:
-            for f in everything:
+            for f in groups_of:
                 for key, members in grouped(f, ctx.period).items():
                     if key not in keys and members:
                         keys[key] = False
@@ -3794,13 +3897,13 @@ def aggregated_answer(ctx: Context) -> Answer:
             # beside them are optional).
             seen = sorted(k[t_i] for k, req in keys.items() if req and k[t_i] is not None)
             every = sorted(k[t_i] for k in keys if k[t_i] is not None)
-            starts = [coverage_start(data.table(f.table)) if dated(f) else None for f in everything]
-            ends = [coverage_end(data.table(f.table)) if dated(f) else None for f in everything]
+            starts = [coverage_start(data.table(f.table)) if dated(f) else None for f in groups_of]
+            ends = [coverage_end(data.table(f.table)) if dated(f) else None for f in groups_of]
             modern = "spine_fill_only" not in data.readings
             bounded = modern and all(starts) and all(ends)
             lo = min(starts) if bounded else (seen[0] if seen else None)
             hi = max(ends) if bounded else (seen[-1] if seen else None)
-            partitioned = all(data.table(f.table).temporal_partition_keys for f in everything)
+            partitioned = all(data.table(f.table).temporal_partition_keys for f in groups_of)
             calendar_cover = (
                 ("partitions" if partitioned else "earliest_date") if bounded else "rows"
             )
@@ -3826,11 +3929,51 @@ def aggregated_answer(ctx: Context) -> Answer:
             for w in calendar:
                 full = (*rest[:t_i], w, *rest[t_i:])
                 keys[full] = keys.get(full, False) or req
+    if calendar_walked and t_i is not None and any(t_i in kept for kept in keys_kept(keeps)):
+        # A figure of each bucket's rows over a calendar: a bucket of no row holds none of
+        # its own (the plan refuses it, plan.unplanned).
+        raise uncovered("overall.calendar_bucket")
+
+    def overall_cell(f: Figure, key: tuple) -> Any:
+        """D34: the figure over every row of the question whose kept dimensions are the
+        group's (a group of no value with those of no value), counted afresh: never from
+        the groups' figures. Its own conditions count within those rows."""
+        kept = keeps[f.index]
+        if f.divide_by is not None:
+            num = number(overall_value(f, key, kept))
+            den = number(overall_value(f.divide_by, key, kept))
+            return None if num is None or not den else num / den
+        return overall_value(f, key, kept)
+
+    def overall_value(f: Figure, key: tuple, kept: tuple[int, ...]) -> Any:
+        rows: list[Counted] = []
+        for k, members in grouped(f, ctx.period).items():
+            if lookback(k, f) or any(k[i] != key[i] for i in kept):
+                continue
+            if any(dr.kind == "rows_in" and k[i] is None for i, dr in enumerate(dims)):
+                continue  # D8: a row of no subject is in no group
+            rows += members
+        within = ctx.period or EVERYTHING
+        bucket = key[t_i] if t_i is not None and t_i in kept else None
+        if bucket is not None and on_time(f):
+            within = within.meet(Range(bucket, bucket_end(bucket, grain)))
+        found = select_days(data, f, rows, within, own=True, pick=True, period=ctx.period)
+        if found:
+            return aggregate(f, found)
+        if f.agg not in ADDING:
+            return None
+        if t_i is not None and t_i in kept and timed(f, key):
+            cover = covered(f, key)
+            return None if cover is None else 0 if cover else None
+        if any(dims[i].grain and key[i] is None for i in kept):
+            return None
+        return 0 if untimed_covered(f) else None
+
     values: dict[tuple, list[Any]] = {}
     for key in keys:
         values[key] = [None] * len(resolved)
         for f in base:
-            values[key][f.index] = cell(f, key)
+            values[key][f.index] = overall_cell(f, key) if f.index in keeps else cell(f, key)
 
     def series(f: Figure, key: tuple, b: date) -> Any:
         return cell(f, (*key[:t_i], b, *key[t_i + 1 :]))
@@ -3853,6 +3996,11 @@ def aggregated_answer(ctx: Context) -> Answer:
     labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
     answer = Answer(labels, len(dims), rows, shape=shape, cover=calendar_cover)
     return _cut(answer, spec, dims, order_dim(dims))
+
+
+def keys_kept(keeps: dict[int, tuple[int, ...]]) -> list[tuple[int, ...]]:
+    """The dimensions each figure over more rows than its group's keeps (D34)."""
+    return list(dict.fromkeys(keeps.values()))
 
 
 def _loosened(value: Any, raw: list) -> Any:
@@ -4321,7 +4469,8 @@ def _made_ranks(spec: QuerySpec) -> int:
         if d is None or d.other is None or d.op in READ_BACK_OPS or d.op == "running_total":
             continue
         return i
-    return 0
+    # D34: never by a figure over every row, the same in every group.
+    return next((i for i, m in enumerate(spec.measures) if m.overall is None), 0)
 
 
 def _compares(values: tuple, mc: contract.MeasureCompare, zero: bool = True) -> bool:

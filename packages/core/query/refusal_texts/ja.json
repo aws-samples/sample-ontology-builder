@@ -80,6 +80,7 @@
   "join.day_form": "{{join}}：子の日付（{{child}}）と親の日付（{{parent}}）の形式が異なり、同じ日に対応付けられません。",
   "join.day_unmatched": "{{table_label}}の状態は数える行の日付に合わせて読めません。二つの表を同じ日同士でつなぐ関係が確認されておらず、期間内の各日の状態ではなく最新日（{{newest}}）の状態だけが読まれます。期間なしで現在基準で質問してください。",
   "join.unverified_scope": "二つの表をつなぐ関係がこの期間や条件では検証されていないため、計算しませんでした。",
+  "json.list_rows": "{{column}}はJSONのリストのため、行ごとの値が一つではありません: リストの値を行に展開して数える計算はまだ行いません。リストの一つの位置は、その位置のフィールド([0]から)として読みます。",
   "measure.by": "{{measure}}: {{aggregation}}に必要な値と順序の基準を決められず、計算しませんでした。",
   "measure.duplicate": "名前だけ違い計算が同じ値が二回入ったため、計算しませんでした。対象を分けて比べるなら、何で分けるかを質問に書いてください。",
   "measure.incomplete": "{{measure}}: 何をどう数えるかを決められず、計算しませんでした。{{hint}}",
@@ -98,7 +99,7 @@
   "near.table": "近いかどうかは数えるテーブル（{{counted}}）の行でだけ見ます：{{table}}の行で定義した関係です。",
   "order.index": "順位または並び順を決める測定値({{measure}})がありません。",
   "over.aggregation": "{{measure}}: 段階ごとの結果を再び集める方法を決められず、計算しませんでした。",
-  "over.measures": "内側のクエリには、派生値を含めず、集計する測定値を指定してください。",
+  "over.measures": "段階に分けて計算する質問の対象ごとの段階には、対象ごとに数える値が必要です。",
   "over.period": "段階に分けて計算する質問で期間が二回異なって読まれたため、計算しませんでした。",
   "path.ambiguous": "{{start_label}}から{{goal_label}}への関係が複数あるため、どれを基準にするか自動では選べません：{{routes}}。{{hint}}",
   "path.none": "{{start}}から{{goal}}につながる確認済みの結合がありません。",
@@ -174,5 +175,13 @@
   "expression.not_number": "{{measure}}: {{column_label}}は数ではなく式に使えないため、計算しませんでした。",
   "expression.too_precise": "{{measure}}: 式の小数点以下の桁数が{{scale}}桁を超えるため、正確に計算できません。",
   "expression.value_unheld": "{{measure}}: {{column_label}}には「{{value}}」という値がないため、計算しませんでした。ある値: {{held}}。",
-  "expression.values_unmeasured": "{{measure}}: {{column_label}}({{column}})がどの値を持つか測定されていないため、数として読む値がその列の値か確認できません。"
+  "expression.values_unmeasured": "{{measure}}: {{column_label}}({{column}})がどの値を持つか測定されていないため、数として読む値がその列の値か確認できません。",
+  "over.inner_along": "{{measure}}: 段階に分けて計算する質問の対象ごとの段階では、同じ対象の二つの値の差・和・比率・増減率か構成比だけを計算します。時間順に読む値（累計・移動平均・直前の値）は計算しません。",
+  "overall.along": "{{measure}}: 質問全体の値は、別の値との差・和・比率・増減率にだけ使います。構成比や時間順に読む値は各グループの値から作ります。",
+  "overall.derived": "{{measure}}: 質問全体の値は集計か指標の値で、他の値から作った値ではありません。",
+  "overall.ranked": "{{measure}}: 質問全体の値はどのグループでも同じなので、順位や並び順の基準にはなりません。",
+  "overall.shift": "{{measure}}: 別の期間に移した値は、質問全体の値としては数えません。",
+  "overall.within": "{{measure}}: 質問全体の値を、質問にない区分（{{within}}）ごとに数えるよう求められました。",
+  "overall.within_all": "{{measure}}: 質問全体の値をすべての区分ごとに数えるよう求められました。それは各グループの値と同じです。",
+  "bug.beside": "グループの横に置いた全体の値とグループの{{detail}}が一致しません。"
 }

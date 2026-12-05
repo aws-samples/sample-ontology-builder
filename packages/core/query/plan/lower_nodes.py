@@ -78,6 +78,7 @@ from core.query.plan.nodes import (
     Aggregate,
     AnyFigure,
     AnyInPeriod,
+    Beside,
     Combine,
     Derive,
     Elapsed,
@@ -94,6 +95,7 @@ from core.query.plan.nodes import (
     JoinN1,
     JoinPeriods,
     Keep,
+    Limit,
     Meet,
     MembershipRows,
     MembershipTotals,
@@ -108,6 +110,7 @@ from core.query.plan.nodes import (
     Relation,
     Scan,
     SemiJoin,
+    Sort,
     TimedAgg,
     TimeSpine,
     Trim,
@@ -116,7 +119,18 @@ from core.query.plan.nodes import (
     spine_of,
 )
 from core.query.snapshot_taken import taken_columns
-from core.sqltree import aliased, all_of, any_of, cast, fragment, number, string, subquery
+from core.sqltree import (
+    Key,
+    aliased,
+    all_of,
+    any_of,
+    cast,
+    cut_first,
+    fragment,
+    number,
+    string,
+    subquery,
+)
 from core.sqltree import column as col
 from core.sqltree import table as table_ref
 
@@ -457,17 +471,23 @@ def _rows(q: _Query, plan: Plan) -> exp.Expr:
 
         source = membership_rows(q, node, _rows)
     elif isinstance(node, InnerRows):
-        # The inner query's rows, read as a table: one aggregation, or over a calendar.
-        q.input_types = {output.name: output.sql_type for output in node.query.outputs}
+        # The inner query's rows, read as a table: one aggregation, or a relation of its
+        # figures (over a calendar, met across tables, made after aggregating), its first
+        # n subjects when it asks them.
+        shown = node.shown
+        assert isinstance(shown, Project)
+        q.input_types = {output.name: output.sql_type for output in shown.outputs}
+        select: exp.Query
         if is_part(node.query):
             inner = _Query(q.names, drop_hidden=q.drop_hidden)
-            select = _select(inner, node.query)
+            select = _select(inner, shown)
             q.reads |= inner.reads
         else:
-            calendared = _Lowering(q.names, q.drop_hidden)
-            select = _shown(calendared, node.query)
-            q.reads |= calendared.reads
+            relation = _Lowering(q.names, q.drop_hidden)
+            select, _, _ = ordered_query(relation, node.query)
+            q.reads |= relation.reads
         if node.shares is not None:
+            assert isinstance(select, exp.Select)  # no first n beside a top share (resolve)
             select = ranked_rows(q.names, select, node)
         q.base = q.names("q")
         q.aliases[()] = q.base
@@ -582,6 +602,8 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
         return _derive(ctx, node)
     if isinstance(node, Rank):
         return _rank(ctx, node)
+    if isinstance(node, Beside):
+        return _beside(ctx, node)
     if isinstance(node, Keep):
         below = _relation(ctx, node.input)
         compared = all_of([_compared(c) for c in node.compared])
@@ -950,3 +972,93 @@ def _shown(ctx: _Lowering, shown: Project) -> exp.Select:
     for name, cte in below.ctes:
         query = query.with_(name, as_=cte)
     return query
+
+
+def ordered_query(ctx: _Lowering, plan: Plan) -> tuple[exp.Query, exp.Select, Project]:
+    """A Project's SELECT ordered and cut by the Sort and Limit layers above it (the answer's,
+    or an inner query's first n subjects: definition table over.inner_cut); the SELECT before
+    them, its outputs in order, and the Project."""
+    layers: list[Sort | Limit] = []
+    node = plan
+    while isinstance(node, Sort | Limit):
+        layers.append(node)
+        node = node.input
+    if not isinstance(node, Project):
+        raise Unsupported("plan.unplanned", field=type(node).__name__)
+    select = _part(ctx, node).query if is_part(node) else _shown(ctx, node)
+    assert isinstance(select, exp.Select)
+    query: exp.Query = select
+    positions = {o.name: i + 1 for i, o in enumerate(node.outputs)}
+    if layers and isinstance(layers[0], Sort) and layers[0].beyond_first:
+        shown, limit, cut = layers
+        assert isinstance(shown, Sort) and isinstance(limit, Limit) and isinstance(cut, Sort)
+
+        def keys(sort: Sort) -> list[Key]:
+            return [(positions[k.output], k.desc, k.nulls_first) for k in sort.keys.keys]
+
+        query = cut_first(select, keys(cut), keys(shown), limit.n, ctx.names)
+        layers = []
+    for layer in reversed(layers):
+        if isinstance(layer, Sort):
+            among = any(k.among for k in layer.keys.keys)
+            if (
+                isinstance(query, exp.Select)
+                and not query.args.get("limit")
+                and not query.args.get("order")
+                and not among
+            ):
+                target = query
+                alias = None
+            else:
+                alias = ctx.names("s")
+                target = exp.select(exp.Star()).from_(
+                    exp.Subquery(
+                        this=query,
+                        alias=exp.TableAlias(this=exp.to_identifier(alias, quoted=False)),
+                    )
+                )
+            query = target.order_by(
+                *(
+                    exp.Ordered(
+                        this=_placed(col(alias, k.output), k.among)
+                        if k.among
+                        else number(positions[k.output]),
+                        desc=k.desc,
+                        nulls_first=k.nulls_first,
+                    )
+                    for k in layer.keys.keys
+                )
+            )
+        else:
+            if layer.offset:
+                query = query.offset(layer.offset)
+            query = query.limit(layer.n)
+    return query, select, node
+
+
+def _placed(value: exp.Expr, among: tuple[str, ...]) -> exp.Expr:
+    """A value's place among `among` (NULL for any other)."""
+    return exp.Case(
+        ifs=[
+            exp.If(this=exp.EQ(this=value.copy(), expression=string(v)), true=number(i))
+            for i, v in enumerate(among)
+        ]
+    )
+
+
+def _beside(ctx: _Lowering, node: Beside) -> _Rel:
+    """Each row of the relation below with the figures of `other` whose keys are its own
+    (IS NOT DISTINCT FROM: a group of no value meets the figures of no value), or of every
+    row when there are no keys (one row, beside each)."""
+    below = _relation(ctx, node.input)
+    other = _part(ctx, node.other)
+    left, rows = _over(ctx, below)
+    right, figures = _over(ctx, other, "o")
+    items = [*_named(below.columns, left), *(aliased(col(right, f), f) for f in node.figures)]
+    query = exp.Select(expressions=items).from_(rows)
+    if node.on:
+        on = all_of([exp.NullSafeEQ(this=col(left, k), expression=col(right, k)) for k in node.on])
+        query = query.join(figures, on=on, join_type="LEFT")
+    else:
+        query = query.join(figures, join_type="CROSS")
+    return _Rel(query, (*below.columns, *node.figures), below.ctes)

@@ -38,6 +38,7 @@ PLAN = {
     "between.metric": "{measure}: 사이(between)는 지표가 아닌 측정값에 씁니다.",
     "bug.additive": "{measure}: 더할 수 없는 값을 {what}(으)로 다시 더합니다.",
     "bug.base_table": "SQL을 실행할 테이블 {table}이(가) 지식에 없습니다.",
+    "bug.beside": "그룹 옆에 둔 전체 값과 그룹의 {detail}이(가) 서로 다릅니다.",
     "bug.combine": "합치는 계산들의 {detail}이(가) 서로 다릅니다.",
     "bug.contradiction": "SQL이 {column}에 서로 다른 두 값을 동시에 요구합니다(I17).",
     "bug.date_form": "날짜 형식을 모르는 {column}이(가) {use}에 쓰였습니다.",
@@ -259,9 +260,33 @@ PLAN = {
     ),
     "order.index": "순위나 순서를 정할 측정값({measure})이 없습니다.",
     "over.aggregation": "{measure}: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다.",
-    "over.measures": "안쪽 질의에는 파생 값 없이 집계할 측정값을 둡니다.",
+    "over.inner_along": (
+        "{measure}: 안쪽 질의의 파생 값은 같은 대상의 두 값(차이·합·비율·증감률)이나 비중만 "
+        "계산합니다. 시간 순으로 읽는 값(누적·이동 평균·직전 값)은 계산하지 않습니다."
+    ),
+    "over.measures": "안쪽 질의에는 대상마다 셀 측정값을 둡니다.",
     "over.period": (
         "안쪽 질의와 바깥 질문의 기간이 다릅니다: 기간은 안쪽 질의(over.period) 하나에 적습니다."
+    ),
+    "overall.along": (
+        "{measure}: 질문 전체의 값(overall)으로는 두 값의 차이·합·비율·증감률만 만듭니다. "
+        "비중이나 시간 순으로 읽는 값은 그룹의 값으로 만듭니다."
+    ),
+    "overall.derived": (
+        "{measure}: 질문 전체의 값(overall)은 집계나 지표의 값입니다. 파생 값에는 두지 않고, "
+        "overall을 둔 측정값으로 파생 값을 만듭니다."
+    ),
+    "overall.ranked": (
+        "{measure}: 질문 전체의 값(overall)은 모든 그룹에 같은 값이라 순위나 정렬의 기준이 "
+        "되지 않습니다. 그룹의 값으로 순위를 매깁니다."
+    ),
+    "overall.shift": (
+        "{measure}: 옮긴 기간(period_shift)의 값에는 질문 전체의 값(overall)을 두지 않습니다."
+    ),
+    "overall.within": "{measure}: 질문 전체의 값을 나눌 기준 {within}은(는) 없는 기준입니다.",
+    "overall.within_all": (
+        "{measure}: overall.within이 모든 기준을 담으면 그룹의 값과 같습니다. 그보다 넓은 "
+        "범위의 기준만 적거나, 질문의 모든 행이면 비웁니다."
     ),
     "path.ambiguous": (
         "{start_label}에서 {goal_label}(으)로 가는 관계가 여럿이라 어떤 기준인지 자동으로 "

@@ -50,6 +50,7 @@ from core.query.plan.resolve_fields import (
     _time_columns,
     _top_per_group,
     incomplete,
+    overall_checked,
     ranking,
     set_fields,
     time_of,
@@ -71,6 +72,7 @@ from core.query.plan.resolve_tables import (
     table_rules,
     with_scope_orphans,
 )
+from core.query.plan.single import sql_type
 from core.query.plan.top_share import bound_share, check_asked, ranked_spec
 from core.query.spec import (
     Condition,
@@ -209,6 +211,7 @@ def _resolved(
         # and which of a listing's rows one picks is not planned yet.
         raise Unsupported("plan.unplanned", field="time_sense")
     check_asked(spec)
+    overall_checked(spec)
     if spec.over is not None:
         # Definition table over.inner: the inner rows are never shown, only counted again (a list of
         # them with no figure over them is no answer), and an outer figure is of the inner
@@ -231,6 +234,10 @@ def _resolved(
             raise ResolveError("shift.period")
     placed = _placed(snapshot, spec, counted_ids)
     if len(placed) > 1:
+        beside = next((i for i, m in enumerate(spec.measures) if m.overall is not None), None)
+        if beside is not None:
+            # Figures of several parts met: over every row of which part, not planned yet.
+            raise Unsupported("plan.unplanned", field=f"measures[{beside}].overall")
         if spec.near:
             # Figures of several tables or dates, each a part: not yet planned near another's.
             raise Unsupported("plan.unplanned", field="near")
@@ -357,6 +364,8 @@ def _inner_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> s
         known = next((c for c in _table(snapshot, d.table).columns if c.name == d.column), None)
         return known.type if known else "string"
     m = inner.measures[index]
+    if m.derive is not None:
+        return _derived_type(snapshot, inner, m.derive)
     agg: str | None
     table: str | None
     target: str | None
@@ -373,6 +382,22 @@ def _inner_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> s
         known = next((c for c in _table(snapshot, table).columns if c.name == target), None)
         return known.type if known else "double"
     return "double"
+
+
+def _derived_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, d: Derived) -> str:
+    """An inner figure made of the others, typed as the plan makes it (derived._type): a
+    difference or a sum of two whole numbers whole, any other a fraction."""
+    if d.op in ("difference", "sum") and d.other is not None:
+        of, other = (_inner_type(snapshot, inner, f"m{i}") for i in (d.of, d.other))
+        if sql_type(of) in _WHOLE and sql_type(other) in _WHOLE:
+            return "bigint"
+        if sql_type(of) == sql_type(other):
+            return of
+    return "double"
+
+
+# The whole-number types a sum of two keeps whole (derived._INTEGERS).
+_WHOLE = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})
 
 
 def _inner_column(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> ColumnKnowledge:
@@ -424,8 +449,15 @@ def _over(
     a table of the inner result's columns."""
     over = spec.over
     assert over is not None
-    if not over.measures or any(m.derive for m in over.measures):
+    if not over.measures:
         raise ResolveError("over.measures")
+    for i, m in enumerate(over.measures):
+        # Definition table over.inner_cut: the inner query is a question of its own, but
+        # one result row of each subject, read along no time (no calendar of its rows).
+        if m.derive is not None and not (_of_two(m.derive) or m.derive.op == "share"):
+            raise Unsupported("over.inner_along", measure=m.label)
+        if m.overall is not None:
+            raise Unsupported("plan.unplanned", field=f"over.measures[{i}].overall")
     # Its outer columns read by their inner position, as phase 1 reads them (one function).
     spec = as_inner_columns(spec)
     if spec.rows_in or any(d.rows_in for d in spec.dimensions):
@@ -441,6 +473,9 @@ def _over(
             raise ResolveError("over.aggregation", measure=m.label)
     if spec.period and over.period and spec.period != over.period:
         raise ResolveError("over.period")
+    if spec.top_share is not None and over.top is not None:
+        # The top percents of the first n subjects: not planned yet.
+        raise Unsupported("plan.unplanned", field="over.top")
     inner_spec = QuerySpec(
         answerable=True,
         measures=over.measures,
@@ -449,6 +484,8 @@ def _over(
         period=over.period or spec.period,
         windows=over.windows,
         rows_in=over.rows_in,
+        compare=over.compare,
+        top=over.top,
     )
     inner = resolve(snapshot, inner_spec, today=today, question=question)
     names = [f"d{i}" for i in range(len(over.dimensions))] + [
