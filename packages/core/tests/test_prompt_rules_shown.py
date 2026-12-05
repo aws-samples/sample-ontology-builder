@@ -92,8 +92,11 @@ PLAIN = snapshot(
 # Repinned 2026-12-05 for intent: a number computed on each row from a given formula is a
 # measure's `expression` (columns, numbers, a column's values read as numbers, + - * /),
 # written whole (plan/expression.py; definition_choice reads which formula it computes).
+# Repinned 2026-12-05 for intent: an inner query `over` is a question of its own (tables
+# met on the subject, a figure of two or a share, its own compare and top), and a figure
+# beside the same figure over every row of the question is a measure with `overall`.
 BEFORE = {
-    intent: "db5f6a72f187af6f46ee84ef611488ff768703a0f794eed4371cd5ecc443e22f",
+    intent: "dd48b11d7f84bbbfc0dd12f8a487709c90465db3148604917a5148f54e52a82f",
     sparql: "425133b2894c9dde9fa1cabe9e91131d5f0e50dd988c03c1fc46cc16d48fdc5f",
     direct: "093abbaec162e927e0b83e86316233d9b666deea6a32e8828511348d7ad0608f",
 }
