@@ -267,6 +267,18 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # D18 = C7 (decided) The interpreter refuses strictly what phase 1 refuses of the fields
 # it reads: two measures equal but for their labels, a rows_in condition on another
 # table than its own.
+# D33 (definition table measure.expression) A number computed on each counted row, then
+# aggregated (sum, avg, min, max) as a column's values are: a column (the row's own or one
+# it reaches N:1; an orphan's parent column is NULL) of a number type, a number exact as it
+# was written, a column's values each read as a number (one the column was measured to
+# hold: its profile's listed values or its code list's; none measured, or a value it does
+# not hold, is refused), any other value and none read as `otherwise` (else NULL), and two
+# combined by + - * /. Typed as SQL types it: integers stay integers, a decimal anywhere
+# makes the result a decimal (a sum's digits after the point the larger, a product's the
+# two added; past 38 refused), a double anywhere a double; a quotient is always a double,
+# its operands taken as doubles, NULL when the divisor is 0. NULL in, NULL out. An
+# average of a decimal result averages its values as doubles. Refused beside a metric, a
+# column, a gap, a between, a by, a denominator, and with any other aggregation.
 # D34 (definition table json.field) A field of a JSON column's text (its json_fields, a list
 # none) is a column of its table named `<column>.<path joined by dots>`, after its own (a
 # name it holds already is not one): each row's value the text parsed as JSON, read key by
@@ -991,6 +1003,8 @@ class Figure:
     shift: str | None = None  # D26
     # AVG's DECIMAL input is read as binary64 before adding; SUM remains exact.
     decimal_average: bool = False
+    expression: contract.Expression | None = None  # D33
+    expression_kind: str = ""  # D33: integer, decimal or double
 
 
 @dataclass
@@ -1128,7 +1142,7 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
         if m.derive is not None:
             # D17: the base's own fields written again on it are the same words twice.
             base = spec.measures[m.derive.of] if 0 <= m.derive.of < len(spec.measures) else None
-            fields = ("metric", "aggregation", "period_shift", "gap", "between")
+            fields = ("metric", "aggregation", "period_shift", "gap", "between", "expression")
             if any(
                 getattr(m, f) and (base is None or getattr(base, f) != getattr(m, f))
                 for f in fields
@@ -1167,6 +1181,8 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         raise Undefined("gap.between", "a gap and a between at once")
     if m.between is not None and m.metric:
         raise Undefined("between.metric", "a between on a metric")
+    if m.metric and m.expression is not None:
+        raise Undefined("expression.metric", "a number of each row on a metric")
     if m.metric:
         if m.gap is not None:
             raise Undefined("gap.metric", "a gap on a metric")
@@ -1184,7 +1200,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         data.table(table)
         if column:
             data.column(table, column)
-        elif agg not in ("count",) and m.gap is None and m.between is None:
+        elif agg not in ("count",) and m.gap is None and m.between is None and not m.expression:
             raise Undefined("measure.column", f"{agg} needs a column")
     numbers = ("sum", "avg", "median", "p90", "p95", "p99")
     if agg in numbers and column and not _numeric(data.column(table, column).type):
@@ -1204,6 +1220,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         data.column(table, m.gap.by)
         data.column(table, m.gap.per)
         column = None
+    kind = _expression_checked(data, table, m, column, agg) if m.expression is not None else ""
     time, candidates = resolve_time(data, spec, table, metric_time=metric_time)
     figure = Figure(
         index=i,
@@ -1227,7 +1244,10 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
             agg == "avg"
             and column
             and data.column(table, column).type.lower().startswith("decimal")
-        ),
+        )
+        or (agg == "avg" and kind == "decimal"),
+        expression=m.expression,
+        expression_kind=kind,
     )
     if m.denominator_scope is not None and not divide:
         raise Undefined("denominator_scope.unsupported", "a population needs a denominator")
@@ -1256,6 +1276,136 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
             ),
         )
     return figure
+
+
+# ======================================================================================
+# D33: a number computed on each row
+# ======================================================================================
+
+_EXPRESSION_AGGREGATIONS = ("sum", "avg", "min", "max")
+_INTEGERS = ("tinyint", "smallint", "int", "integer", "bigint")
+
+
+def _written(number: float) -> Decimal:
+    """A number exact as it was written: its shortest repr."""
+    return Decimal(repr(number))
+
+
+def _places(value: Decimal) -> int:
+    exponent = value.normalize().as_tuple().exponent
+    return max(0, -exponent) if isinstance(exponent, int) else 0
+
+
+def _expression_checked(data: Data, table: str, m: Measure, column: str | None, agg: str) -> str:
+    """D33's refusals, then the SQL type of the number (integer, decimal, double)."""
+    beside = [m.column or column, m.by, m.gap, m.between, m.divide_by]
+    if any(beside):
+        raise Undefined("expression.fields", "a number of each row beside another value")
+    if agg not in _EXPRESSION_AGGREGATIONS:
+        raise Undefined("expression.aggregation", agg)
+    assert m.expression is not None
+    kind, scale = _expression_type(data, table, m.expression)
+    if scale > 38:
+        raise Undefined("expression.too_precise", str(scale))
+    return kind
+
+
+def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[str, int]:
+    if e.column is not None:
+        if not data.reaches(table, e.column.table, e.column.via):
+            raise Undefined("expression.unreachable", f"{table} -> {e.column.table}")
+        kind = data.column(e.column.table, e.column.column).type.lower()
+        if not _numeric(kind):
+            raise Undefined("expression.not_number", e.column.column)
+        if kind.startswith("decimal"):
+            inside = kind.replace(" ", "")[len("decimal") :].strip("()").split(",")
+            return "decimal", int(inside[1]) if len(inside) == 2 else 0
+        return ("integer", 0) if kind.startswith(_INTEGERS) else ("double", 0)
+    if e.number is not None or e.mapped is not None:
+        numbers = [_written(e.number)] if e.number is not None else _mapped_checked(data, table, e)
+        if any(len(n.normalize().as_tuple().digits) > 38 for n in numbers):
+            raise Undefined("expression.too_precise", "a number of more than 38 digits")
+        scale = max(_places(n) for n in numbers)
+        return ("decimal", scale) if scale else ("integer", 0)
+    assert e.left is not None and e.right is not None
+    left, right = _expression_type(data, table, e.left), _expression_type(data, table, e.right)
+    if e.op == "/" or "double" in (left[0], right[0]):
+        return "double", 0
+    if left[0] == right[0] == "integer":
+        return "integer", 0
+    return "decimal", left[1] + right[1] if e.op == "*" else max(left[1], right[1])
+
+
+def _mapped_checked(data: Data, table: str, e: contract.Expression) -> list[Decimal]:
+    """A mapped column's numbers, each of its values one the column was measured to hold."""
+    mapped = e.mapped
+    assert mapped is not None
+    if not data.reaches(table, mapped.table, mapped.via):
+        raise Undefined("expression.unreachable", f"{table} -> {mapped.table}")
+    col = data.column(mapped.table, mapped.column)
+    domain = next((d for d in data.snapshot.code_domains if d.id == col.code_domain), None)
+    held = [*col.values, *(domain.values if domain and len(domain.values) < 500 else ())]
+    if not held:
+        raise Undefined("expression.values_unmeasured", mapped.column)
+    kept = {_literal(col, v) for v in held}
+    for n in mapped.numbers:
+        if _literal(col, n.value) not in kept:
+            raise Undefined("expression.value_unheld", f"{mapped.column}={n.value!r}")
+    numbers = [_written(n.number) for n in mapped.numbers]
+    return numbers + ([_written(mapped.otherwise)] if mapped.otherwise is not None else [])
+
+
+def row_number(data: Data, table: str, row: dict, e: contract.Expression, kind: str) -> Any:
+    """D33: the row's number, of the expression's SQL type."""
+    with localcontext() as context:
+        context.prec = 120
+        value = _row_value(data, table, row, e)
+    if value is None:
+        return None
+    if kind == "double":
+        return float(value)
+    if kind == "integer":
+        return int(value)
+    return Decimal(value)
+
+
+def _row_value(data: Data, table: str, row: dict, e: contract.Expression) -> Any:
+    if e.column is not None:
+        value = data.value(table, row, e.column.table, e.column.column, e.column.via)
+        if value is None:
+            return None
+        kind = data.column(e.column.table, e.column.column).type.lower()
+        if kind.startswith(_INTEGERS):
+            return int(value)
+        return Decimal(str(value)) if kind.startswith("decimal") else float(value)
+    if e.number is not None:
+        return _written(e.number)
+    if e.mapped is not None:
+        m = e.mapped
+        col = data.column(m.table, m.column)
+        value = data.value(table, row, m.table, m.column, m.via)
+        held = _comparable(col, value)
+        for n in m.numbers:
+            if held is not None and held == _literal(col, n.value):
+                return _written(n.number)
+        return _written(m.otherwise) if m.otherwise is not None else None
+    assert e.left is not None and e.right is not None
+    a, b = _row_value(data, table, row, e.left), _row_value(data, table, row, e.right)
+    if a is None or b is None:
+        return None
+    if e.op == "/":
+        return None if float(b) == 0 else float(a) / float(b)
+    if isinstance(a, float) or isinstance(b, float):
+        a, b = float(a), float(b)
+    elif isinstance(a, int) and isinstance(b, int):
+        pass
+    else:
+        a, b = Decimal(a), Decimal(b)
+    if e.op == "+":
+        return a + b
+    if e.op == "-":
+        return a - b
+    return a * b
 
 
 def _defined(
@@ -2037,6 +2187,9 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
         points = Points(ctx)
         for c in counted:
             c.gap = points.between(f.table, c.row, f.between)
+    if f.expression is not None:
+        for c in counted:
+            c.gap = row_number(data, f.table, c.row, f.expression, f.expression_kind)
     if f.gap is not None:
         if "rules_after_gap" in data.readings:
             every = [Counted(r, None) for r in data.rows[f.table]]
@@ -2164,7 +2317,7 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
     """The figure over its rows. D6 for the empty cases."""
     if f.agg in ("first", "last"):
         return _first_last(f, counted)
-    if f.gap is not None or f.between is not None:
+    if f.gap is not None or f.between is not None or f.expression is not None:
         values = [c.gap for c in counted if c.gap is not None]
     elif f.column is None:
         values = [1 for _ in counted]

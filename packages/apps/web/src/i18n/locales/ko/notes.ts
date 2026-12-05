@@ -106,6 +106,14 @@ export default {
     gap_no_subject:
       '{{measure}}: {{per}} 값이 없는 행은 어느 대상의 행도 아니라 간격을 세지 않았습니다.',
     between: '{{measure}}: {{between}}를 행마다 계산했습니다.',
+    expression: '{{measure}}: 행마다 {{formula}}을(를) 계산해 집계했습니다.',
+  },
+  expression: {
+    mapped:
+      '{{measure}}: {{column}}의 값을 수로 읽었습니다({{numbers}}). 그 밖의 값과 값이 없는 행은 {{otherwise}}입니다.',
+    mapped_unlisted:
+      '{{measure}}: {{column}}의 값을 수로 읽었습니다({{numbers}}). 그 밖의 값과 값이 없는 행은 수가 없어 계산에서 빠졌습니다.',
+    divided: '{{measure}}: 0으로 나누는 행은 값이 없는 것으로 보았습니다.',
   },
   condition: {
     age_reference: '{{column}}의 나이·기간 조건은 기간의 마지막 날({{day}}) 기준으로 셌습니다.',

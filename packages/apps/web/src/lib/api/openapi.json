@@ -24077,6 +24077,86 @@
     "title": "ExclusionSet",
     "description": "Leave rows holding `value` out of every figure from the table; `value=None` clears it.\n`scope`: whom the rule is about, as confirmed: \"entity\" (rows referring to what is\nmarked are left out too) or \"row\" (this table's rows alone); None: as proposed."
    },
+   "Expression": {
+    "properties": {
+     "column": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ColumnRef"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "수 컬럼 하나 (측정값 테이블, 또는 N:1 조인으로 닿는 테이블)"
+     },
+     "number": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Number",
+      "description": "수 하나 (가중치, 나누는 수)"
+     },
+     "mapped": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Mapped"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "값을 수로 읽는 컬럼"
+     },
+     "op": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "+",
+         "-",
+         "*",
+         "/"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Op",
+      "description": "left와 right를 잇는 연산: + - * /. 0으로 나누면 그 행은 값이 없다"
+     },
+     "left": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Expression"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "right": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Expression"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "Expression",
+    "description": "A number computed on each row (definition table measure.expression): a column, a\nnumber, a column's values read as numbers (`mapped`), or two expressions combined by\n`op`. Exactly one of them."
+   },
    "Fallthrough": {
     "properties": {
      "engine": {
@@ -28070,6 +28150,83 @@
     ],
     "title": "ManagedConnection"
    },
+   "Mapped": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table",
+      "description": "database.table"
+     },
+     "column": {
+      "type": "string",
+      "title": "Column",
+      "description": "값을 수로 읽을 컬럼"
+     },
+     "via": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "maxItems": 32,
+      "title": "Via",
+      "description": "이 컬럼에 도달하는 역할을 명시할 때 카탈로그의 조인 id를 순서대로 적는다. 예: 출발 공항과 도착 공항 중 출발 관계. 비우면 유일한 경로만 자동으로 따른다",
+      "default": []
+     },
+     "numbers": {
+      "items": {
+       "$ref": "#/components/schemas/MappedNumber"
+      },
+      "type": "array",
+      "maxItems": 64,
+      "minItems": 1,
+      "title": "Numbers",
+      "description": "질문·답변·문서가 말한 값마다 그 수 (Yes → 1, Suspected → 0.5)"
+     },
+     "otherwise": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Otherwise",
+      "description": "목록에 없는 값(값이 없는 행도)의 수: 말이 정했을 때만(그 밖은 0 → 0). 말하지 않았으면 null, 그 행은 값이 없다"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "table",
+     "column",
+     "numbers"
+    ],
+    "title": "Mapped",
+    "description": "A column's values read as numbers, as the person's or a document's words map them\n(\"Yes = 1, Suspected = 0.5, anything else = 0\"): each value the column holds that the\nwords name, its number; every other row (one of no value too, as a complement keeps it,\n§2.3) `otherwise`, or no number at all when the words give none. The compiler checks\neach value against the values the column was measured to hold."
+   },
+   "MappedNumber": {
+    "properties": {
+     "value": {
+      "type": "string",
+      "title": "Value",
+      "description": "컬럼에 저장된 값 그대로(코드 컬럼이면 코드 값)"
+     },
+     "number": {
+      "type": "number",
+      "title": "Number",
+      "description": "그 값을 읽을 수"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "value",
+     "number"
+    ],
+    "title": "MappedNumber",
+    "description": "One value of a column and the number it is read as."
+   },
    "Mapping": {
     "properties": {
      "document_id": {
@@ -28747,6 +28904,17 @@
       ],
       "title": "Column",
       "description": "지표가 없을 때만. count(*)면 null"
+     },
+     "expression": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Expression"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "지표가 없을 때 행마다 계산하는 수(점수·지수처럼 컬럼 여럿을 식으로 묶은 값, 값을 수로 읽는 mapped 포함): 이때 column은 비우고 aggregation(sum·avg·min·max)이 그 값을 집계한다. 행이 대상마다 하나가 아니면 대상의 키로 나눈 차원과 max로 대상마다 한 값"
      },
      "label": {
       "type": "string",

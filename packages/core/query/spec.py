@@ -5,6 +5,7 @@ The model writes only this; the compiler decides tables, joins and SQL.
 
 import hashlib
 import json
+import math
 from datetime import date
 from typing import Any, Literal, Self
 
@@ -381,6 +382,101 @@ class Derived(BaseModel):
     periods: int | None = Field(default=None, description="moving_average의 행 수")
 
 
+class MappedNumber(BaseModel):
+    """One value of a column and the number it is read as."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value: str = Field(description="컬럼에 저장된 값 그대로(코드 컬럼이면 코드 값)")
+    number: float = Field(description="그 값을 읽을 수")
+
+
+class Mapped(BaseModel):
+    """A column's values read as numbers, as the person's or a document's words map them
+    ("Yes = 1, Suspected = 0.5, anything else = 0"): each value the column holds that the
+    words name, its number; every other row (one of no value too, as a complement keeps it,
+    §2.3) `otherwise`, or no number at all when the words give none. The compiler checks
+    each value against the values the column was measured to hold."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    table: str = Field(description="database.table")
+    column: str = Field(description="값을 수로 읽을 컬럼")
+    via: list[str] = Field(default=[], max_length=32, description=_VIA)
+    numbers: list[MappedNumber] = Field(
+        min_length=1,
+        max_length=64,
+        description="질문·답변·문서가 말한 값마다 그 수 (Yes → 1, Suspected → 0.5)",
+    )
+    otherwise: float | None = Field(
+        default=None,
+        description="목록에 없는 값(값이 없는 행도)의 수: 말이 정했을 때만(그 밖은 0 → 0). "
+        "말하지 않았으면 null, 그 행은 값이 없다",
+    )
+
+    @model_validator(mode="after")
+    def _each_value_once(self) -> Self:
+        values = [n.value for n in self.numbers]
+        if len(set(values)) != len(values):
+            raise PydanticCustomError("mapped_twice", "each value of mapped.numbers once")
+        return self
+
+
+# The most nodes one expression holds: a formula a person or a document writes out.
+EXPRESSION_NODES = 64
+ExpressionOp = Literal["+", "-", "*", "/"]
+
+
+class Expression(BaseModel):
+    """A number computed on each row (definition table measure.expression): a column, a
+    number, a column's values read as numbers (`mapped`), or two expressions combined by
+    `op`. Exactly one of them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column: ColumnRef | None = Field(
+        default=None, description="수 컬럼 하나 (측정값 테이블, 또는 N:1 조인으로 닿는 테이블)"
+    )
+    number: float | None = Field(default=None, description="수 하나 (가중치, 나누는 수)")
+    mapped: Mapped | None = Field(default=None, description="값을 수로 읽는 컬럼")
+    op: ExpressionOp | None = Field(
+        default=None,
+        description="left와 right를 잇는 연산: + - * /. 0으로 나누면 그 행은 값이 없다",
+    )
+    left: Expression | None = None
+    right: Expression | None = None
+
+    @model_validator(mode="after")
+    def _one_node(self) -> Self:
+        kinds = [x is not None for x in (self.column, self.number, self.mapped, self.op)]
+        if sum(kinds) != 1:
+            raise PydanticCustomError(
+                "expression_node", "an expression node is one of column, number, mapped, op"
+            )
+        if (self.op is not None) != (self.left is not None and self.right is not None) or (
+            self.op is None and (self.left is not None or self.right is not None)
+        ):
+            raise PydanticCustomError("expression_operands", "op takes left and right, only op")
+        if self.number is not None and not math.isfinite(self.number):
+            raise PydanticCustomError("expression_number", "a number of an expression is finite")
+        if self.size() > EXPRESSION_NODES:
+            raise PydanticCustomError(
+                "expression_size", f"an expression holds at most {EXPRESSION_NODES} nodes"
+            )
+        return self
+
+    def size(self) -> int:
+        return 1 + sum(e.size() for e in (self.left, self.right) if e is not None)
+
+    def columns(self) -> list[tuple[str, str]]:
+        """(table, column) of each column it reads, a mapped one's too, in order."""
+        if self.column is not None:
+            return [(self.column.table, self.column.column)]
+        if self.mapped is not None:
+            return [(self.mapped.table, self.mapped.column)]
+        return [c for e in (self.left, self.right) if e is not None for c in e.columns()]
+
+
 class Measure(BaseModel):
     """A published metric, an ad-hoc aggregate over one mapped column, or a figure
     derived from the other measures."""
@@ -435,6 +531,13 @@ class Measure(BaseModel):
     )
     table: str | None = Field(default=None, description="지표가 없을 때만: database.table")
     column: str | None = Field(default=None, description="지표가 없을 때만. count(*)면 null")
+    expression: Expression | None = Field(
+        default=None,
+        description="지표가 없을 때 행마다 계산하는 수(점수·지수처럼 컬럼 여럿을 식으로 묶은 "
+        "값, 값을 수로 읽는 mapped 포함): 이때 column은 비우고 aggregation(sum·avg·min·max)이 "
+        "그 값을 집계한다. 행이 대상마다 하나가 아니면 대상의 키로 나눈 차원과 max로 대상마다 "
+        "한 값",
+    )
     label: str = Field(description="결과 컬럼 이름(한국어)")
     derive: Derived | None = Field(
         default=None,

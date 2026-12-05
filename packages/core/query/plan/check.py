@@ -43,6 +43,7 @@ from core.query.plan.bound import (
     BoundSpec,
 )
 from core.query.plan.errors import PlanBug, Unsupported
+from core.query.plan.expression import columns_of
 from core.query.plan.lower import Lowered
 from core.query.plan.nodes import (
     Aggregate,
@@ -173,6 +174,8 @@ def _read_columns(plan: Part) -> Iterable[BoundColumn]:
         elif isinstance(n, TimedAgg | TimelessAgg):
             if n.measure.target is not None:
                 yield n.measure.target
+            if n.measure.expression is not None:
+                yield from columns_of(n.measure.expression)
             yield from (p.column for p in n.own)
 
 
@@ -904,8 +907,8 @@ def changes_meaning(n: Part) -> bool:
         return True  # a daily snapshot read on its newest day (join.snapshot_day)
     if isinstance(n, JoinN1) and n.via[-1].evidence.parent_repeats:
         return True  # a near-unique parent: rows of a repeated key read twice
-    if isinstance(n, TimedAgg | TimelessAgg) and n.presence:
-        return True
+    if isinstance(n, TimedAgg | TimelessAgg) and (n.presence or n.measure.expression):
+        return True  # rows elsewhere; a number computed on each row (measure.expression)
     if isinstance(n, TimedAgg | TimelessAgg) and (
         n.empty.past_data is not None or n.empty.before_data is not None
     ):

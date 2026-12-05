@@ -38,6 +38,7 @@ from core.query.plan.bound import (
     TimedMeasure,
 )
 from core.query.plan.errors import PlanBug, ResolveError, Unsupported
+from core.query.plan.expression import columns_of, sql_type_of
 from core.query.plan.near import nearby
 from core.query.plan.nodes import (
     NOT_SNAPSHOT,
@@ -135,6 +136,8 @@ def _measure_type(m: BoundMeasure) -> str:
         return "DOUBLE"
     if m.between is not None:
         return "BIGINT"  # whole days, hours or minutes
+    if m.expression is not None:
+        return sql_type_of(m.expression, m.label)
     if m.target is None:  # every other figure reads a column (resolve: measure.needs_column)
         raise PlanBug("bug.no_target", measure=m.label)
     target = sql_type(m.target.type)
@@ -189,6 +192,8 @@ def _chains(spec: BoundSpec, keys: list[GrainKey]) -> list[tuple[BoundJoin, ...]
         columns += [p.column for p in (*m.metric_filters, *m.filters)]
         if m.target is not None:
             columns.append(m.target)
+        if m.expression is not None:
+            columns += columns_of(m.expression)
         if m.between is not None:
             points += [m.between.start, m.between.end]
     columns += [w.column for w in windows]
