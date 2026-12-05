@@ -117,3 +117,39 @@ def test_failed_selected_relationships_neither_rewrite_nor_fall_back(mode, stage
         assert not found.columns and found.read is None and found.total_rows is None
     if stage == "cap":
         assert found.fallthrough[0].kind == "cost.cap"
+
+
+def test_a_named_relationship_that_is_the_only_one_is_no_selection_and_its_doubt_passes_on(
+    monkeypatch,
+):
+    """A path named that is the one relationship between its tables is the join every
+    path takes unasked (plan_only.chooses_a_role): a doubted answer over it is read again
+    and kept beside its doubt, as any other is, for the later paths to answer over; never
+    refused as a relationship left unconfirmed."""
+    known, spec, rows = selected()
+    known = known.model_copy(update={"joins": [j for j in known.joins if j.id == "origin"]})
+    monkeypatch.setattr(
+        answer_module,
+        "review",
+        lambda *_args, **_kwargs: (
+            Review(answers=False, kind="breakdown", problem="Not confirmed.", stated="출발 주"),
+            {},
+        ),
+    )
+    found = answer(
+        "출발 주별 항공편 수",
+        known,
+        client=None,
+        model_id="scripted",
+        engine=ReplayEngine(spec),
+        run_sql=on_duck(known, rows),
+        today=date(2026, 11, 5),
+        check=True,
+        later=[],
+    )
+    assert found.refusal is None and found.status == "answered"
+    assert "answer.retried_doubted" in [n.code for n in found.notes]
+    assert [f.kind for f in found.fallthrough] == ["plan_refused"]
+    # The same doubt over one of two relationships is refused (the test above).
+    two, _, _ = selected()
+    assert len(two.joins) == 2
