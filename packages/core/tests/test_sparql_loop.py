@@ -169,8 +169,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-05: condition trees, an expression's `case`, and `labels` of rows
         # and of groups (plan/conditions.py), a label or a line the question's own.
         # Repinned 2026-12-05: a number for each value of a column is never assumed
-        # (query/semantics/mappings.md).
-        == "70bf1ad2c464aa833522341290707e5dd39fe8b01325f49c0f1ebd849b8e0d29"
+        # (query/semantics/mappings.md). Repinned 2026-12-06: a definition the person gave
+        # in this conversation, held, is written by its id (query/intent/held-definitions,
+        # sent only while one is held: core.query.held).
+        == "b50cfaa082212f882a290afd5bc910146237f0ebc0da0e377e4cfc16c3226175"
     )
 
 

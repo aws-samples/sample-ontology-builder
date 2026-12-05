@@ -815,7 +815,10 @@ class QuestionRunner(TermLearning, NewestData):
                 added = self.learn(snapshot, found)
             else:
                 applied = KnowledgeAdded(
-                    term=found.term, meaning=found.meaning, assumption=found.assumption
+                    term=found.term,
+                    meaning=found.meaning,
+                    assumption=found.assumption,
+                    held=found.held,
                 )
         own_words = {t.term for t in answered}
         answered = [*(t for t in told if t.term not in own_words), *answered]

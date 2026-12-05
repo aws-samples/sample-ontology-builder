@@ -4,16 +4,25 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
-from core.bedrock import SHORT_ANSWER_TOKENS
+from core.bedrock import READING_ANSWER_TOKENS, SHORT_ANSWER_TOKENS
 from core.knowledge.model import MODEL, Assumption, KnowledgeSnapshot, TermKnowledge, TermRef
 from core.prompts import text
 from core.query.context import converse_within
+from core.query.held import held_in, with_references
 from core.query.intent import fitted_catalog
+from core.query.plan.held import minted
 from core.query.proposals import offered, proposes
-from core.query.spec import AssumedTerm, Clarification, Option
-from core.query.told_parts import beside
+from core.query.spec import (
+    AssumedTerm,
+    Clarification,
+    Condition,
+    ConditionTree,
+    Expression,
+    Option,
+)
+from core.query.told_parts import beside, numbers
 from core.untrusted import BLOCK
 
 
@@ -77,6 +86,26 @@ def system() -> str:
     return text("query/terms/system")
 
 
+def held_rule() -> str:
+    """The lines a reply asked for its definition's structure is read by too (HeldDraft)."""
+    return "\n" + text("query/terms/held")
+
+
+_STRUCTURE = ("table", "figure", "condition")
+
+
+def _draft(kind: type[TermDraft], given: Any) -> TermDraft:
+    """The model's draft read as `kind`: a structure that does not validate is dropped (no
+    definition held), its meaning kept as any reply's."""
+    try:
+        return kind.model_validate(given, context=MODEL)
+    except ValidationError:
+        if kind is TermDraft or not isinstance(given, dict):
+            raise
+        rest = {k: v for k, v in given.items() if k not in _STRUCTURE}
+        return TermDraft.model_validate(rest, context=MODEL)
+
+
 class TermDraft(BaseModel):
     meaning: str = Field(description="용어의 뜻, 한국어 한 문장")
     refers: list[TermRef] = []
@@ -90,6 +119,34 @@ class TermDraft(BaseModel):
             "했으면 비움"
         ),
     )
+
+
+class HeldDraft(TermDraft):
+    """A draft that may also write the definition as a structure (query/held.py), asked
+    only of a reply that writes a number or a word asked as a computed figure or a
+    condition: every other term call is as it was."""
+
+    table: str | None = Field(
+        default=None,
+        description="figure·condition을 행마다 계산하는 카탈로그 테이블(database.table)",
+    )
+    figure: Expression | None = Field(
+        default=None,
+        description="정의가 행마다 계산하는 수(점수·지수·가중합)일 때 그 식: 카탈로그의 컬럼과 "
+        "사용자가 쓴 숫자만",
+    )
+    condition: Condition | ConditionTree | None = Field(
+        default=None,
+        description="정의가 어떤 행을 남기는지(기준값·조건)일 때 그 조건: 카탈로그의 컬럼과 "
+        "사용자가 쓴 숫자만",
+    )
+
+
+def holds_structure(clarification: Clarification, text: str) -> bool:
+    """Whether a reply is asked for its definition's structure too: it writes a number, or
+    its word was asked as a computed figure or as a condition (Clarification.reads_as). By
+    its shape and what was asked, never by its words."""
+    return bool(numbers(text)) or clarification.reads_as in ("computed", "condition")
 
 
 def with_words(meaning: str, said: str) -> str:
@@ -113,20 +170,31 @@ def term_from_text(
     source: str,
     added_by: str,
 ) -> TermKnowledge:
-    schema = TermDraft.model_json_schema()
+    # The definitions this conversation holds already: a new one may refer to them.
+    others = held_in(snapshot)
+    structured = holds_structure(clarification, text)
+    draft_type = HeldDraft if structured else TermDraft
+    schema = draft_type.model_json_schema()
     schema.pop("title", None)
+    if structured and others:
+        schema = with_references(schema)
     payload: dict[str, Any] = {
         "term": clarification.term,
         "asked": clarification.question,
         **({"offered": offered(clarification)} if offered(clarification) else {}),
         "answer": text,
+        **(
+            {"held": [{"id": d.id, "term": d.term, "kind": d.kind} for d in others.values()]}
+            if structured and others
+            else {}
+        ),
     }
     response = converse_within(
         client,
         "terms",
         modelId=model_id,
         system=[
-            {"text": system()},
+            {"text": system() + (held_rule() if structured else "")},
             BLOCK,
             {"text": fitted_catalog(snapshot).text},
             {"cachePoint": {"type": "default"}},
@@ -144,12 +212,25 @@ def term_from_text(
             ],
             "toolChoice": {"tool": {"name": "record_term"}},
         },
-        inferenceConfig={"maxTokens": SHORT_ANSWER_TOKENS},
+        # A structure is longer than a sentence: room for it only when it is asked.
+        inferenceConfig={"maxTokens": READING_ANSWER_TOKENS if structured else SHORT_ANSWER_TOKENS},
     )
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
-    draft = (
-        TermDraft.model_validate(tool["input"], context=MODEL) if tool else TermDraft(meaning=text)
+    draft = _draft(draft_type, tool["input"]) if tool else TermDraft(meaning=text)
+    held = (
+        minted(
+            snapshot,
+            term=clarification.term,
+            source=source,
+            words=" ".join(text.split()),
+            table=draft.table,
+            figure=draft.figure,
+            condition=draft.condition,
+            others=others,
+        )
+        if isinstance(draft, HeldDraft)
+        else None
     )
     # A reply to a proposal: what was offered, and the one agreed to, if any (a reply that
     # leaves the choice back agrees to none, and nothing is applied from it).
@@ -164,4 +245,5 @@ def term_from_text(
         added_by=added_by,
         added_at=datetime.now(UTC),
         assumption=Assumption(offered=shown, agreed=agreed) if agreed or shown else None,
+        held=held.model_dump(mode="json") if held is not None else None,
     )

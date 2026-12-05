@@ -19,6 +19,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
 from pydantic_core import PydanticCustomError
 
+from core.knowledge.edit import SESSION_SOURCES
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.spec import CompareOp, Condition, ConditionTree, Expression, ExpressionOp
 
@@ -26,8 +27,6 @@ from core.query.spec import CompareOp, Condition, ConditionTree, Expression, Exp
 SESSION_PREFIX = "d"
 # The project's own, reserved for later units: a metric's formula, a document's.
 RESERVED_PREFIXES = ("metric:", "doc:")
-# Where the terms a conversation (or an evaluation run) taught come from.
-SESSION_SOURCES = ("conversation:", "evaluation:")
 
 Role = Literal["weight", "addend", "divisor", "threshold", "mapped"]
 
@@ -138,3 +137,45 @@ def shown(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
 def reference(held: HeldDefinition) -> dict[str, str]:
     """What the writer is shown of a definition it refers to by id, in place of its words."""
     return {"definition": held.id, "reads": held.kind, "table": held.table}
+
+
+def held_answered(
+    snapshot: KnowledgeSnapshot, answered: list[dict[str, str]]
+) -> list[dict[str, str]]:
+    """The person's answers as the writer reads them: one held whole named by its id in
+    place of its meaning. Their words stay the told checks' (told_parts.told_with reads the
+    answers as given, not this)."""
+    held = shown(snapshot)
+    if not held:
+        return answered
+    found = []
+    for given in answered:
+        d = held.get(str(given.get("term", "")).strip().casefold())
+        found.append(
+            given
+            if d is None
+            else {k: v for k, v in given.items() if k != "meaning"} | reference(d)
+        )
+    return found
+
+
+# The reference a writer may write where a figure or a condition stands, while one is held:
+# its schema's alone (Expression.definition and ConditionTree.definition skip the schema
+# otherwise, so a request with none held is as before).
+_REFERENCE = {
+    "Expression": "이 대화에서 정한 정의(reads figure)의 id: 그 식 대신 이것 하나만 쓴다",
+    "ConditionTree": "이 대화에서 정한 정의(reads condition)의 id: 그 조건 대신 이것 하나만 쓴다",
+}
+
+
+def with_references(schema: dict[str, Any]) -> dict[str, Any]:
+    """`schema` with the reference to a held definition added where a figure (Expression)
+    and a condition tree (ConditionTree) stand."""
+    for name, description in _REFERENCE.items():
+        found = schema.get("$defs", {}).get(name)
+        if found is not None:
+            found.setdefault("properties", {})["definition"] = {
+                "type": "string",
+                "description": description,
+            }
+    return schema
