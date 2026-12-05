@@ -105,6 +105,7 @@ from core.query.plan.resolve_tables import (
     join_path,
     table_rules,
 )
+from core.query.plan.row_pick import picked_rows
 from core.query.spec import (
     Between,
     ColumnRef,
@@ -970,6 +971,7 @@ def _one(
             if period.column is None:
                 period = replace(period, column=bound_column(counted[0], time))
     ranked, shown_in = ranking(spec)
+    dimensions, picked = picked_rows(spec, counted[0], dimensions, measures)
     return BoundSpec(
         tables=tuple(bound_table(t) for t in counted),
         measures=measures,
@@ -991,6 +993,7 @@ def _one(
         windows=windows,
         during=during,
         near=near,
+        rows=picked,
     )
 
 

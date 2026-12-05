@@ -239,6 +239,7 @@ def _resolved(
     for code, values in reading_problems(snapshot, spec):
         raise ResolveError(code, **values)
     _entries_placed(spec)
+    _rows_planned(spec)
     if spec.funnel is not None:
         return _funnel(snapshot, spec, today, question)
     if not (spec.measures or spec.dimensions):
@@ -276,6 +277,9 @@ def _resolved(
             raise ResolveError("shift.period")
     placed = _placed(snapshot, spec, counted_ids)
     if len(placed) > 1:
+        if spec.top is not None and spec.top.rows:
+            # Figures of several parts met: whose rows a pick would be, not planned yet.
+            raise Unsupported("plan.unplanned", field="top.rows")
         trees = _trees(spec)
         if trees:
             # Figures of several parts met: a tree, a case or labels not planned across them.
@@ -299,6 +303,15 @@ def _resolved(
             bound, period=replace(bound.period, shift=shift), set_fields=set_fields(spec)
         )
     return _one(snapshot, spec, counted_ids, today, question)
+
+
+def _rows_planned(spec: QuerySpec) -> None:
+    """Definition table top.rows: rows are picked of one table's question; of an inner query or
+    over one, not planned yet."""
+    if spec.over is not None and spec.over.top is not None and spec.over.top.rows:
+        raise Unsupported("plan.unplanned", field="over.top.rows")
+    if spec.over is not None and spec.top is not None and spec.top.rows:
+        raise Unsupported("plan.unplanned", field="top.rows")
 
 
 def _written(table: str, conditions: Sequence[Condition]) -> tuple[str, frozenset[Any]]:

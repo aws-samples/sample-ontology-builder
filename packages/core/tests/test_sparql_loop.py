@@ -169,8 +169,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-05: condition trees, an expression's `case`, and `labels` of rows
         # and of groups (plan/conditions.py), a label or a line the question's own.
         # Repinned 2026-12-05: a number for each value of a column is never assumed
-        # (query/semantics/mappings.md).
-        == "70bf1ad2c464aa833522341290707e5dd39fe8b01325f49c0f1ebd849b8e0d29"
+        # (query/semantics/mappings.md). Repinned 2026-12-06: the rows a top picks of the
+        # counted table, `top.rows`, ties broken by its key (plan/row_pick.py).
+        == "18ddbe300e38fbd72dad387e8559ebe561736725ad7a66a6cbe4400f73395fd4"
     )
 
 

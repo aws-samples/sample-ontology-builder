@@ -294,6 +294,18 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # (kind number, or text marked numeric_text) is that text read as a number: digits with an
 # optional sign, fraction and exponent, spaces around it allowed; None where it is none
 # (n/a, '', 1,000).
+# D41 (definition table top.rows) A top or an offset over the groups of one table's question
+# picks rows of it when its breakdown holds the table's whole key (key_columns counted
+# unique), each a dimension of the table's own column as it is (no join, bucket, range,
+# label or presence); `top.rows` adds the key's columns missing after the asked ones. A
+# table with no key adds instead every column of it the figures read (each figure's column,
+# its `by`, its expression's columns in order, a case's conditions' too, and for a parent's
+# column the columns its first join leaves from), after the dimensions; rows alike in all
+# of them are one group. Rows tied on the ranked figure are ordered by the key's columns,
+# else by every dimension, in the ranking's direction (highest first unless top.lowest),
+# NULL last, then the other dimensions ascending, NULL last: the cut is the same every
+# time. Groups that are no rows keep D11's ties (any of the tied is right). Not defined over
+# an inner query, across tables or a funnel (the plan does not plan it).
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -1918,6 +1930,8 @@ class Context:
     spec: QuerySpec
     period: Range | None
     figure_tables: frozenset = frozenset()
+    # D41: the dimensions rows tied on the ranked figure are ordered by (None: groups).
+    ties: tuple[int, ...] | None = None
 
 
 def _any_parent_excluded(data: Data, table_id: str) -> bool:
@@ -3099,7 +3113,9 @@ def _interpret(
         if spec.period.start > spec.period.end:
             raise Undefined("period.order", "start after end")
         period = Range(spec.period.start, spec.period.end)
-    ctx = Context(data, spec, period)
+    asked = len(spec.dimensions)
+    spec, ties = _rows_picked(data, spec)
+    ctx = Context(data, spec, period, ties=ties)
     if spec.top_share is None and any(m.ranked_by for m in spec.measures):
         raise Undefined("top_share.missing", "a figure ranked with no percents")
     if spec.top_share is not None and spec.over is None:
@@ -3108,13 +3124,32 @@ def _interpret(
     if spec.over is not None:
         return over_answer(ctx)
     if any(m.period_shift for m in spec.measures):
-        return shifted_answer(ctx)
+        return _unshown(shifted_answer(ctx), asked)
     if spec.funnel is not None:
         return funnel_answer(ctx)
     if not spec.measures:
         raise Undefined("measures.none")
     _refuse_twice_asked(spec)
-    return aggregated_answer(ctx)
+    return _unshown(aggregated_answer(ctx), asked)
+
+
+def _unshown(answer: Answer, asked: int) -> Answer:
+    """D41: the dimensions a row pick added (after the `asked` ones) order and cut the
+    rows, never shown: the answer's columns are the question's."""
+    added = answer.keys - asked
+    if added <= 0:
+        return answer
+
+    def own(row: Row) -> Row:
+        return Row((*row.values[:asked], *row.values[answer.keys :]), row.required)
+
+    return replace(
+        answer,
+        labels=[*answer.labels[:asked], *answer.labels[answer.keys :]],
+        keys=asked,
+        rows=[own(r) for r in answer.rows],
+        candidates=[own(r) for r in answer.candidates],
+    )
 
 
 def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
@@ -3462,7 +3497,9 @@ def shifted_answer(ctx: Context) -> Answer:
             values[key][d.index] = _either(*readings)
     rows = [Row(tuple(key) + tuple(values[key]), req) for key, req in keys.items()]
     labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
-    return _cut(Answer(labels, len(dims), rows), spec, dims, order_dim(dims))
+    # D41: one moving of every figure is one table's question, its rows picked as any.
+    ties = ctx.ties if len({f.shift for f in base}) == 1 else None
+    return _cut(Answer(labels, len(dims), rows), spec, dims, order_dim(dims), ties)
 
 
 def over_answer(ctx: Context) -> Answer:
@@ -4367,7 +4404,7 @@ def aggregated_answer(ctx: Context) -> Answer:
     rows = [Row(tuple(key) + tuple(values[key]), req) for key, req in keys.items()]
     labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
     answer = Answer(labels, len(dims), rows, shape=shape, cover=calendar_cover)
-    return _cut(answer, spec, dims, order_dim(dims))
+    return _cut(answer, spec, dims, order_dim(dims), ctx.ties)
 
 
 def keys_kept(keeps: dict[int, tuple[int, ...]]) -> list[tuple[int, ...]]:
@@ -4708,10 +4745,137 @@ def _rank_key(value: Any, descending: bool) -> tuple:
     return (0, -v if descending else v, "")
 
 
-def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) -> Answer:
+def _measure_table(data: Data, m: Measure) -> str:
+    """The table a base figure counts rows of ("" for a derived figure or a label)."""
+    if m.derive is not None or m.labels is not None:
+        return ""
+    return _metric(data.snapshot, m.metric).table if m.metric else (m.table or "")
+
+
+def _condition_columns(c: Any) -> Iterator[tuple[str, str, list[str]]]:
+    """D41: the columns a condition on the row reads, its numbers' too, in order."""
+    if isinstance(c, Condition):
+        yield c.table, c.column, list(c.via)
+        return
+    for inner in (*c.all_of, *c.any_of, *c.none_of):
+        yield from _condition_columns(inner)
+    if c.compared is not None:
+        yield from _expression_columns(c.compared.expression)
+        if c.compared.other is not None:
+            yield from _expression_columns(c.compared.other)
+
+
+def _expression_columns(e: contract.Expression) -> Iterator[tuple[str, str, list[str]]]:
+    """D41: the columns a number of the row reads, in order: left before right, a case's
+    branches each its condition's then its number's, its otherwise last."""
+    if e.column is not None:
+        yield e.column.table, e.column.column, list(e.column.via)
+    elif e.mapped is not None:
+        yield e.mapped.column.table, e.mapped.column.column, list(e.mapped.column.via)
+    elif e.case is not None:
+        for b in e.case.branches:
+            yield from _condition_columns(b.when)
+            yield from _expression_columns(b.then)
+        if e.case.otherwise is not None:
+            yield from _expression_columns(e.case.otherwise)
+    else:
+        for side in (e.left, e.right):
+            if side is not None:
+                yield from _expression_columns(side)
+
+
+def _figures_read(data: Data, table: str, measures: list[Measure]) -> Iterator[str]:
+    """D41: the columns of `table` its figures read on the row; a parent's column, the
+    columns the first join to it leaves from."""
+    for m in measures:
+        if _measure_table(data, m) != table:
+            continue
+        target = _metric(data.snapshot, m.metric).target_column if m.metric else m.column
+        read = [
+            *([(table, target, [])] if target else []),
+            *([(table, m.by, [])] if m.by else []),
+            *(_expression_columns(m.expression) if m.expression is not None else []),
+        ]
+        for other, column, via in read:
+            if other == table and not via:
+                yield column
+                continue
+            chain = data.path(table, other, via)
+            if not chain:
+                raise uncovered("top.rows_unreachable", f"{table} -> {other}")
+            yield from (mine for mine, _ in chain[0].pairs)
+
+
+def _rows_picked(data: Data, spec: QuerySpec) -> tuple[QuerySpec, tuple[int, ...] | None]:
+    """D41: the spec with the dimensions top.rows adds, and those ties are broken by."""
+    asked = spec.top is not None and spec.top.rows
+    if spec.top is None and not spec.offset:
+        return spec, None
+    if spec.over is not None or spec.funnel is not None:
+        if asked:
+            raise uncovered("top.rows_inner", "rows of an inner query or a funnel")
+        return spec, None
+    tables = list(dict.fromkeys(t for m in spec.measures if (t := _measure_table(data, m))))
+    if len(tables) != 1:
+        if asked:
+            raise uncovered("top.rows_across", "rows of several tables")
+        return spec, None
+    table = data.table(tables[0])
+    shown = {
+        d.column: i
+        for i, d in enumerate(spec.dimensions)
+        if d.table == table.id
+        and d.column
+        and not d.via
+        and not d.time_grain
+        and d.bins is None
+        and d.labels is None
+        and d.rows_in is None
+    }
+    key = list(table.key_columns) if table.key_verified else []
+    if not asked and not (key and set(key) <= set(shown)):
+        return spec, None
+    wanted = key or list(dict.fromkeys([*shown, *_figures_read(data, table.id, spec.measures)]))
+    dims = list(spec.dimensions)
+    for name in wanted:
+        if name in shown:
+            continue
+        col = data.column(table.id, name)
+        shown[name] = len(dims)
+        dims.append(Dimension(table=table.id, column=name, label=col.label or name))
+    ties = tuple(shown[k] for k in key) if key else tuple(range(len(dims)))
+    return spec.model_copy(update={"dimensions": dims}), ties
+
+
+def _tie_key(value: Any, descending: bool) -> tuple:
+    """D41: a key's place among rows tied on the ranked figure, as SQL orders its type
+    (a text as text, never as the number it reads as), NULL last."""
+    if value is None:
+        return (1, 0)
+    if isinstance(value, str):
+        return (0, _Reversed(value) if descending else value)
+    if isinstance(value, datetime):
+        v: Any = value.timestamp()
+    elif isinstance(value, date):
+        v = value.toordinal()
+    elif isinstance(value, Decimal):
+        v = Fraction(value)
+    else:
+        v = value
+    return (0, -v if descending else v)
+
+
+def _cut(
+    answer: Answer,
+    spec: QuerySpec,
+    dims: list[DimRead],
+    t_i: int | None,
+    ties: tuple[int, ...] | None = None,
+) -> Answer:
     """D11: compare, n per group, rank and top/offset, the rows shown. A cut inside tied
     values, or among optional rows (D6, D9), can keep several row sets; the answer then
-    carries every candidate and the bounds of how many rows are kept."""
+    carries every candidate and the bounds of how many rows are kept. Rows (D41, `ties`)
+    tied on the ranked figure are ordered by their key: one cut."""
     k = answer.keys
     rows = answer.rows
     for mc in spec.compare:
@@ -4781,8 +4945,17 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
         loose = True  # a value read two ways (D6) ranks two ways
     if spec.top or spec.offset:
         start, stop = spec.offset, spec.offset + limit
+        if ties is not None:
+            rest = [i for i in range(k) if i not in ties]
+            ranked.sort(
+                key=lambda r: (
+                    _rank_key(r.values[by], descending),
+                    *(_tie_key(r.values[i], descending) for i in ties),
+                    *(_tie_key(r.values[i], False) for i in rest),
+                )
+            )
         chosen = ranked[start:stop]
-        for edge in (start, stop):
+        for edge in (start, stop) if ties is None else ():
             if 0 < edge < len(ranked) and _rank_key(ranked[edge - 1].values[by], descending) == (
                 _rank_key(ranked[edge].values[by], descending)
             ):
