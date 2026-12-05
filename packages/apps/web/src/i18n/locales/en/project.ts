@@ -822,6 +822,7 @@ export default {
     ownWordsHint:
       'Say what it means in a sentence, e.g. "new customers" are those who joined less than 30 days ago',
     ownChoiceHint: 'Say which value to use, e.g. the most recent one',
+    ownRouteHint: 'Say how to connect them, e.g. neither, by the stopover instead',
     meaningOf: 'Meaning of {{term}}',
     answered: 'Answered. The question is answered again below with it.',
     forThisQuestion: 'The answer is used for this question only.',

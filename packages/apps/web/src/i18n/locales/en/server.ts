@@ -1589,4 +1589,12 @@ export default {
     "{{value0}}: the decimal column's digits were not measured.",
   'JSON 숫자는 decimal로 바꿀 수 없습니다. double을 쓰세요.':
     'A JSON number cannot be made decimal. Use double.',
+  '처음 올린 파일의 보존 기간(7일)이 지나 다시 읽을 수 없습니다. 같은 파일을 다시 올려 미리보기한 뒤, 그 업로드로 다시 가져오세요.':
+    'The file first uploaded is past its 7 days and cannot be read again. Upload the same file again, preview it, and re-import with that upload.',
+  'JSON 파일의 숫자는 지금도 double로 가져오므로 바뀌는 것이 없습니다.':
+    'Numbers in a JSON file are still imported as double, so nothing changes.',
+  "가져오지 못한 테이블입니다. '다시 시도'로 가져오세요.":
+    'This table was never imported. Import it with the retry first.',
+  '{{value0}}: 파일의 컬럼이 처음 가져온 때와 다릅니다 (전에는 {{value1}}).':
+    "{{value0}}: the file's columns differ from those first imported (they were {{value1}}).",
 } satisfies Record<keyof typeof ko, string>;

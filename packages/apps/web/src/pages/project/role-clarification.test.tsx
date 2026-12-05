@@ -51,9 +51,10 @@ function roleQuestion(id: string, kind: Clarification['kind'] = 'choice'): Quest
   };
 }
 
-function expectOnlyOfferedRoles() {
-  expect(screen.getAllByRole('radio')).toHaveLength(2);
-  expect(screen.queryByRole('radio', { name: /직접 입력/ })).toBeNull();
+/** The offered routes and one's own words, as any ask offers; a route is never learned. */
+function expectOfferedRolesAndOwnWords() {
+  expect(screen.getAllByRole('radio')).toHaveLength(3);
+  expect(screen.getByRole('radio', { name: /직접 입력/ })).toBeInTheDocument();
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(screen.queryByText(/지식에 기억하기/)).toBeNull();
@@ -66,7 +67,7 @@ test.each(['choice', 'term'] as const)(
     render(
       <ClarifyCard question={roleQuestion('q1', kind)} canReply busy={false} onReply={onReply} />,
     );
-    expectOnlyOfferedRoles();
+    expectOfferedRolesAndOwnWords();
     await userEvent.click(screen.getByRole('radio', { name: /도착 공항 기준/ }));
     expect(onReply).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: '답하기' }));
@@ -77,7 +78,7 @@ test.each(['choice', 'term'] as const)(
 test('Enter submits the focused relationship, not the previously selected one', async () => {
   const onReply = vi.fn();
   render(<ClarifyCard question={roleQuestion('q1')} canReply busy={false} onReply={onReply} />);
-  expectOnlyOfferedRoles();
+  expectOfferedRolesAndOwnWords();
   await userEvent.click(screen.getByRole('radio', { name: /출발 공항 기준/ }));
   screen.getByRole('radio', { name: /도착 공항 기준/ }).focus();
   await userEvent.keyboard('{Enter}');
@@ -97,10 +98,10 @@ test('grouped relationship choices preserve both offers and submit their indexes
       onReplyBatch={onReplyBatch}
     />,
   );
-  expectOnlyOfferedRoles();
+  expectOfferedRolesAndOwnWords();
   await userEvent.click(screen.getByRole('radio', { name: '출발 공항 기준' }));
   await userEvent.click(screen.getByRole('tab', { name: questions[1].question }));
-  expectOnlyOfferedRoles();
+  expectOfferedRolesAndOwnWords();
   await userEvent.click(screen.getByRole('radio', { name: '도착 공항 기준' }));
   await userEvent.click(screen.getByRole('tab', { name: '검토' }));
   expect(screen.getByText('출발 공항 기준')).toBeVisible();
@@ -121,16 +122,66 @@ test('grouped relationship choices preserve both offers and submit their indexes
   );
 });
 
-test('a retained free-text draft cannot become a relationship reply or remembered term', () => {
+test.each(['choice', 'term'] as const)(
+  'a relationship answered in words sends the words, never learned, when kind is %s',
+  async (kind) => {
+    const onReply = vi.fn();
+    render(
+      <ClarifyCard question={roleQuestion('q1', kind)} canReply busy={false} onReply={onReply} />,
+    );
+    await userEvent.click(screen.getByRole('radio', { name: /직접 입력/ }));
+    const submit = screen.getByRole('button', { name: '답하기' });
+    expect(submit).toBeDisabled();
+    await userEvent.type(screen.getByRole('textbox'), '  둘 다 아니고 경유 공항 기준  ');
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    await userEvent.click(submit);
+    expect(onReply).toHaveBeenCalledExactlyOnceWith({
+      text: '둘 다 아니고 경유 공항 기준',
+      remember: false,
+    });
+  },
+);
+
+test('grouped relationship choices take one answered in words beside a pick', async () => {
+  const questions = [roleQuestion('q1'), roleQuestion('q2', 'term')];
+  const onReplyBatch = vi.fn();
+  render(
+    <ClarificationGroup
+      questions={questions}
+      canReply
+      busy={false}
+      onReply={vi.fn()}
+      onReplyBatch={onReplyBatch}
+    />,
+  );
+  await userEvent.click(screen.getByRole('radio', { name: /직접 입력/ }));
+  await userEvent.type(screen.getByRole('textbox'), '둘 다 아니고 경유 공항 기준');
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  await userEvent.click(screen.getByRole('tab', { name: questions[1].question }));
+  await userEvent.click(screen.getByRole('radio', { name: '도착 공항 기준' }));
+  await userEvent.click(screen.getByRole('tab', { name: '검토' }));
+  expect(screen.getByText('둘 다 아니고 경유 공항 기준')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: '답변 제출하고 계속' }));
+  expect(onReplyBatch).toHaveBeenCalledExactlyOnceWith([
+    expect.objectContaining({
+      question_id: 'q1',
+      reply: { text: '둘 다 아니고 경유 공항 기준', remember: false },
+    }),
+    expect.objectContaining({ question_id: 'q2', reply: { option: 1, remember: false } }),
+  ]);
+});
+
+test('a retained own-words draft for a relationship is sent as words, never remembered', () => {
   const offer = clarificationOffer(roleQuestion('q1', 'term'))!;
-  const stale = {
+  const retained = {
     ...emptyClarificationDraft(offer),
     choice: 'text' as const,
-    text: '출발 공항',
+    text: ' 경유 공항 기준 ',
     remember: true,
   };
-  expect(clarificationReply(offer, stale)).toBeUndefined();
-  expect(clarificationReply(offer, { ...stale, choice: 0 })).toEqual({
+  expect(clarificationReply(offer, retained)).toEqual({ text: '경유 공항 기준', remember: false });
+  expect(clarificationReply(offer, { ...retained, text: '   ' })).toBeUndefined();
+  expect(clarificationReply(offer, { ...retained, choice: 0 })).toEqual({
     option: 0,
     remember: false,
   });
