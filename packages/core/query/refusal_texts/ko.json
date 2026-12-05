@@ -98,7 +98,7 @@
   "near.table": "가까운지는 세는 테이블({{counted}})의 행으로만 봅니다: {{table}}의 행으로 정의한 관계입니다.",
   "order.index": "순위나 순서를 정할 측정값({{measure}})이 없습니다.",
   "over.aggregation": "{{measure}}: 단계별 결과를 다시 모을 방법을 정하지 못해 계산하지 않았습니다.",
-  "over.measures": "안쪽 질의에는 파생 값 없이 집계할 측정값을 둡니다.",
+  "over.measures": "안쪽 질의에는 대상마다 셀 측정값을 둡니다.",
   "over.period": "단계를 나눠 계산하는 질문에서 기간이 서로 다르게 두 번 읽혀 계산하지 않았습니다.",
   "path.ambiguous": "{{start_label}}에서 {{goal_label}}(으)로 가는 관계가 여럿이라 어떤 기준인지 자동으로 선택할 수 없습니다: {{routes}}.{{hint}}",
   "path.none": "{{start}}에서 {{goal}}(으)로 이어지는 확인된 조인이 없습니다.",
@@ -174,5 +174,13 @@
   "expression.not_number": "{{measure}}: {{column_label}}은(는) 수가 아니라 식에 쓸 수 없어 계산하지 않았습니다.",
   "expression.too_precise": "{{measure}}: 식의 소수 자릿수가 {{scale}}자리를 넘어 정확히 계산할 수 없습니다.",
   "expression.value_unheld": "{{measure}}: {{column_label}}에는 '{{value}}' 값이 없어 계산하지 않았습니다. 있는 값: {{held}}.",
-  "expression.values_unmeasured": "{{measure}}: {{column_label}}({{column}})이(가) 어떤 값을 갖는지 측정되지 않아, 수로 읽을 값이 그 컬럼의 값인지 확인할 수 없습니다."
+  "expression.values_unmeasured": "{{measure}}: {{column_label}}({{column}})이(가) 어떤 값을 갖는지 측정되지 않아, 수로 읽을 값이 그 컬럼의 값인지 확인할 수 없습니다.",
+  "over.inner_along": "{{measure}}: 안쪽 질의의 파생 값은 같은 대상의 두 값(차이·합·비율·증감률)이나 비중만 계산합니다. 시간 순으로 읽는 값(누적·이동 평균·직전 값)은 계산하지 않습니다.",
+  "overall.along": "{{measure}}: 질문 전체의 값(overall)으로는 두 값의 차이·합·비율·증감률만 만듭니다. 비중이나 시간 순으로 읽는 값은 그룹의 값으로 만듭니다.",
+  "overall.derived": "{{measure}}: 질문 전체의 값(overall)은 집계나 지표의 값입니다. 파생 값에는 두지 않고, overall을 둔 측정값으로 파생 값을 만듭니다.",
+  "overall.ranked": "{{measure}}: 질문 전체의 값(overall)은 모든 그룹에 같은 값이라 순위나 정렬의 기준이 되지 않습니다. 그룹의 값으로 순위를 매깁니다.",
+  "overall.shift": "{{measure}}: 옮긴 기간(period_shift)의 값에는 질문 전체의 값(overall)을 두지 않습니다.",
+  "overall.within": "{{measure}}: 질문 전체의 값을 나눌 기준 {{within}}은(는) 없는 기준입니다.",
+  "overall.within_all": "{{measure}}: overall.within이 모든 기준을 담으면 그룹의 값과 같습니다. 그보다 넓은 범위의 기준만 적거나, 질문의 모든 행이면 비웁니다.",
+  "bug.beside": "그룹 옆에 둔 전체 값과 그룹의 {{detail}}이(가) 서로 다릅니다."
 }

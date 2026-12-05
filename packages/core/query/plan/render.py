@@ -36,6 +36,7 @@ from core.query.plan.expression import divides, mapped_of
 from core.query.plan.nodes import (
     Aggregate,
     AnyInPeriod,
+    Beside,
     Combine,
     Derive,
     Each,
@@ -607,6 +608,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 said.add(n, note(code, by=subjects, measures=measures))
             if n.shares is not None:
                 _share_notes(said, n, n.shares, spec, inner)
+            _inner_cut_notes(said, n, inner)
             continue
         if isinstance(n, Filter) and isinstance(n.predicate, Nearby):
             _near_notes(said, n, n.predicate)
@@ -790,7 +792,7 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             else:
                 said.add(n, note("across.dates", table=n.tables[0] if n.tables else ""))
         elif isinstance(n, Rank):
-            labels = _output_labels(plan)
+            labels = _inner_labels(plan) if id(n) in under else _output_labels(plan)
             said.add(
                 n,
                 note(
@@ -800,8 +802,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     n=n.n,
                 ),
             )
+        elif isinstance(n, Beside):
+            _beside_notes(said, n, spec)
         elif isinstance(n, Keep):
-            labels = _output_labels(plan)
+            # An inner query's (over) compares its own figures, by their own labels.
+            labels = _inner_labels(plan) if id(n) in under else _output_labels(plan)
             for c in n.compared:
                 other = labels.get(c.other, c.other) if c.other else f"{c.value:g}"
                 said.add(
@@ -873,6 +878,40 @@ def _one_cover(said: Said, plan: Plan) -> None:
         said.head = [n for n in said.head if n not in covered]
     else:
         said.notes = [n for n in said.notes if n not in after]
+
+
+def _inner_labels(plan: Plan) -> dict[str, str]:
+    """The labels of an inner query's outputs (over): its rows' columns."""
+    for n in walk(plan):
+        if isinstance(n, InnerRows):
+            shown = n.shown
+            assert isinstance(shown, Project)
+            return {o.name: o.label for o in shown.outputs}
+    return {}
+
+
+def _beside_notes(said: Said, n: Beside, spec: BoundSpec) -> None:
+    """Definition table measure.overall: each figure counted over every row of the question,
+    or over each group of the dimensions it keeps, not each answer row's group."""
+    for m in spec.measures:
+        if m.overall is None or spec.output_of(m) not in n.figures:
+            continue
+        kept = [d.label for d in spec.dimensions if d.index in m.overall.keeps]
+        if kept:
+            said.add(n, note("measure.overall_within", measure=m.label, within=", ".join(kept)))
+        else:
+            said.add(n, note("measure.overall", measure=m.label))
+
+
+def _inner_cut_notes(said: Said, n: InnerRows, inner: BoundSpec) -> None:
+    """Definition table over.inner_cut: the first n subjects by an inner figure, ties broken by
+    the subjects in order (always the same n)."""
+    if not isinstance(n.query, Limit) or inner.top is None:
+        return
+    labels = _inner_labels(n)
+    code = "over.inner_bottom" if inner.lowest else "over.inner_top"
+    by = ", ".join(d.label for d in inner.dimensions)
+    said.add(n, note(code, measure=labels.get(f"m{inner.ranked}", ""), n=inner.top, by=by))
 
 
 def _output_labels(plan: Plan) -> dict[str, str]:
@@ -1234,8 +1273,12 @@ def describe(node: Part) -> dict[str, Any]:
             ],
             ratios=[f"{r.name}={r.above} / {r.below}" for r in node.ratios],
         )
+    elif isinstance(node, Beside):
+        out.update(on=list(node.on) or "every row", figures=list(node.figures))
     if isinstance(node, Combine | Meet):
         out["parts"] = [describe(p) for p in node.parts]
+    elif isinstance(node, Beside):
+        out["parts"] = [describe(node.other)]
     child = getattr(node, "input", None)
     if isinstance(child, Part):
         out["input"] = describe(child)

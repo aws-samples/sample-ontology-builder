@@ -479,21 +479,31 @@ class InnerRows(Part):
     the inner part, or its rows over a calendar when it has a time bucket (D9 by
     over.inner), its outputs `table`'s columns (d0…, m0…)."""
 
-    query: Project
+    query: Project | Limit
     table: BoundTable
     # Definition table over.top_share: each row read once for each percent, and in whose share.
     shares: BoundTopShare | None = None
 
     def __post_init__(self) -> None:
-        if not is_part(self.query):
-            spine_of(self.query.input)  # else its rows over a calendar, refused otherwise
-        names = {o.name for o in self.query.outputs}
+        shown = self.shown
+        if not isinstance(shown, Project):
+            _refuse(self, "the inner rows are a Project's, cut by a limit or not")
+        names = {o.name for o in shown.outputs}
         if self.shares is not None:
             names |= {self.shares.tier, *(r.name for r in self.shares.ranks)}
             if not {r.by for r in self.shares.ranks} <= names:
                 _refuse(self, "a share is ranked by an inner figure")
         if not {c.name for c in self.table.knowledge.columns} <= names:
             _refuse(self, "the inner rows' columns are the inner query's outputs")
+
+    @property
+    def shown(self) -> Plan:
+        """The inner query's Project, below the first n of its subjects when it asks them
+        (definition table over.inner_cut)."""
+        node: Plan = self.query
+        while isinstance(node, Limit | Sort):
+            node = node.input
+        return node
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1037,6 +1047,30 @@ def _answers_only(node: object, what: Part) -> None:
         _refuse(what, "the answer's figures read the question's buckets only (Trim first)")
 
 
+@dataclass(frozen=True, kw_only=True)
+class Beside(Part):
+    """Each answer row with figures counted over more rows than its own group's (definition
+    table measure.overall): `other` the same rows aggregated by fewer keys (`on`, none: every
+    row), its `figures` set beside each row whose keys `on` are its (NULL alike)."""
+
+    input: Relation
+    other: Project
+    on: tuple[str, ...]
+    figures: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        _answers_only(self.input, self)
+        if not is_part(self.other):
+            _refuse(self, "the figures beside are an aggregation's")
+        grouped = self.other.input
+        assert isinstance(grouped, Aggregate)
+        if tuple(k.name for k in grouped.grain) != self.on:
+            _refuse(self, "the rows beside are joined by every key they are grouped by")
+        names = [o.name for o in self.other.outputs]
+        if names != [*self.on, *self.figures]:
+            _refuse(self, "the rows beside hold their keys and the figures set beside")
+
+
 DeriveOp = Literal["difference", "sum", "ratio", "change_rate", "share"]
 
 
@@ -1163,6 +1197,7 @@ Relation = (
     | Window
     | Trim
     | Derive
+    | Beside
     | Rank
     | Keep
     | Funnel
@@ -1176,6 +1211,7 @@ _RELATIONS = (
     Window,
     Trim,
     Derive,
+    Beside,
     Rank,
     Keep,
     Funnel,
@@ -1199,6 +1235,7 @@ Plan = (
     | Window
     | Trim
     | Derive
+    | Beside
     | Rank
     | Keep
     | Funnel
