@@ -158,6 +158,26 @@
   opacity: 0.85;
 }
 
+/* How long a question is near its limit (TextLimit); past it, why it cannot be sent. */
+.text-limit {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  text-align: right;
+}
+
+.text-limit[data-over] {
+  color: var(--danger-ink);
+  text-align: left;
+}
+
+.question-composer .composer-limit {
+  margin: 0;
+  padding: 0 18px;
+}
+
 .field select {
   width: 100%;
   padding: 10px 12px;

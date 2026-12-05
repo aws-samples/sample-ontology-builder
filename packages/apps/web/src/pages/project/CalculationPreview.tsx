@@ -6,6 +6,7 @@ import { CalculationResult } from './AnswerCard';
 import { CalculationAvailability } from './CalculationAvailability';
 import { AnswerNotes } from './AnswerNotes';
 import { AnswerPopulation } from './AnswerPopulation';
+import { AnswerAssumptions } from './AnswerAssumptions';
 
 /** The checked answer's recorded reads, never the in-flight plan or today's knowledge.
  * The full basis dialog may show technical fallbacks; this compact explanation uses
@@ -91,6 +92,7 @@ export function CalculationPreview({
       <div className="calculation-preview-result">
         <AnswerPopulation answer={preview.answer} snapshot={snapshot} />
         <CalculationAvailability answer={preview.answer} />
+        <AnswerAssumptions answer={preview.answer} />
         <CalculationResult answer={preview.answer} snapshot={snapshot} />
       </div>
       <AnswerNotes notes={preview.answer.notes} />

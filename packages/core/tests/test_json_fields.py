@@ -10,12 +10,18 @@ firewall lets it read a column the person may see, and none of a column they may
 import json
 import re
 from datetime import date
+from typing import Literal
 
 import pytest
 import sqlglot
+from hypothesis import given
+from hypothesis import strategies as st
+from pydantic import BaseModel, ConfigDict
 from test_query_semantics import TODAY, _ran, column, loaded, snapshot, table
 
 from core.analysis.json_text import (
+    AS_JSON,
+    MAX_POSITIONS,
     JsonField,
     field_sql,
     fields_shown,
@@ -23,6 +29,7 @@ from core.analysis.json_text import (
     json_fields,
     json_path,
     sampled,
+    written_path,
 )
 from core.analysis.json_values import measured, number_text, numbers_as_text
 from core.analysis.profile import (
@@ -32,7 +39,7 @@ from core.analysis.profile import (
     ValueCount,
     json_sample_sql,
 )
-from core.knowledge.json_columns import field_column, with_field_columns
+from core.knowledge.json_columns import field_column, field_of, with_field_columns
 from core.query import direct, intent
 from core.query.firewall import DataScope, Refused, guard_sql, source_columns, visible
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
@@ -631,3 +638,313 @@ def test_a_condition_names_a_field_by_any_of_its_measured_values():
         filters=[Condition(table="dw.orders", column="attrs.grade", op="in", value=["g2", "g3"])],
     )
     assert _qty_answer(spec) == [[4]]
+
+
+# --- paths beyond keys: a tuple's positions, a text holding JSON (json_text.Step) -------
+
+SENSOR_DOCS = [
+    {
+        "a.b": 1,
+        "a": {"b": 20},
+        "bands": [1.5, "2", 3, 40],
+        "tags": ["x"],
+        "grid": [[1, 2], [3, 4]],
+        "items": [{"sku": "k1"}, {"sku": "k2"}],
+        "flow": json.dumps({"side": "buy", "force": 1.5}),
+    },
+    {
+        "a.b": 2,
+        "a": {"b": 30},
+        "bands": [2.5, "n/a", None, 50],
+        "tags": ["x", "y"],
+        "grid": [[5, 6], [7, 8]],
+        "items": [{"sku": "k3"}, {"sku": "k4"}],
+        "flow": json.dumps({"side": "sell", "force": "2"}),
+    },
+    {
+        "a.b": 3,
+        "a": {"b": 40},
+        "bands": [],
+        "tags": [],
+        "series": list(range(12)),
+        "grid": [[9, 10], [11, 12]],
+        "items": [{"sku": "k5"}, {"sku": "k6"}],
+        "flow": "no JSON here",
+    },
+]
+SENSOR_FIELDS = json_fields(3, 3, [json.dumps(d) for d in SENSOR_DOCS])
+
+
+def test_a_key_holding_a_dot_and_the_nested_key_its_name_would_be_are_two_fields():
+    found = {f.name: f for f in SENSOR_FIELDS}
+    assert found['["a.b"]'].path == ["a.b"] and found["a.b"].path == ["a", "b"]
+    view = with_field_columns(SENSORS)
+    names = [c.name for c in view.tables[0].columns]
+    assert 'env["a.b"]' in names and "env.a.b" in names
+    assert field_of(view.tables[0], 'env["a.b"]')[1].path == ["a.b"]
+    assert field_of(view.tables[0], "env.a.b")[1].path == ["a", "b"]
+    assert field_sql("env", found['["a.b"]']) == (
+        'TRY_CAST(JSON_EXTRACT_SCALAR("env", \'$["a.b"]\') AS DOUBLE)'
+    )
+    assert field_sql("env", found["a.b"]) == (
+        "TRY_CAST(JSON_EXTRACT_SCALAR(\"env\", '$.a.b') AS DOUBLE)"
+    )
+
+
+_KEYS = st.text(alphabet='ab.[]"->3 ', max_size=4)
+_STEPS = st.lists(st.one_of(_KEYS, st.integers(0, 12), st.just(AS_JSON)), max_size=5)
+
+
+@given(st.lists(st.tuples(_KEYS, _STEPS), min_size=2, max_size=6))
+def test_no_two_paths_share_a_name(paths):
+    """A name is one path (json_text.path_name), whatever its keys hold."""
+    known = []
+    for first, rest in paths:
+        path = [first, *rest]
+        try:
+            known.append(JsonField(path=path, kind="text", seen=1))
+        except ValueError:
+            continue  # a text read as JSON read into nothing
+    by_name: dict[str, list] = {}
+    for f in known:
+        by_name.setdefault(f.name, []).append(f.path)
+    assert all(len({json.dumps(written_path(p)) for p in held}) == 1 for held in by_name.values())
+
+
+def test_a_tuples_positions_are_fields_and_a_collections_are_none():
+    found = {f.name: f for f in SENSOR_FIELDS}
+    # One length (four) in every row holding a value: a tuple, each position a field.
+    assert [found[f"bands[{i}]"].path for i in range(4)] == [["bands", i] for i in range(4)]
+    assert found["bands[0]"].kind == "number" and found["bands[0]"].values == ["1.5", "2.5"]
+    # A number in one row and a text in another: text, as for a key.
+    assert found["bands[1]"].kind == "text" and found["bands[3]"].seen == 2
+    assert found["bands"].kind == "array"  # the list itself, as before
+    # A list of no one length, and one past MAX_POSITIONS: no positions.
+    assert not any(n.startswith(("tags[", "series[")) for n in found)
+    assert found["tags"].kind == "array" and found["series"].kind == "array"
+    # A list of lists, and a list of objects.
+    assert found["grid[1][0]"].path == ["grid", 1, 0] and found["grid[1][0]"].values[:1] == ["3"]
+    assert found["items[1].sku"].path == ["items", 1, "sku"]
+    # Those of keys only first, then those beyond.
+    kinds = [f.path == f.keys for f in SENSOR_FIELDS]
+    assert kinds == sorted(kinds, reverse=True)
+    # One row is no convention; a list in some rows and a value in others has no positions.
+    once = [json.dumps({"p": [1, 2]}), json.dumps({"q": 1})]
+    assert [f.name for f in fields_of(once)] == ["p", "q"]
+    mixed = [json.dumps({"p": [1, 2]}), json.dumps({"p": [3, 4]}), json.dumps({"p": 5})]
+    assert [f.name for f in fields_of(mixed)] == []
+    # A tuple of MAX_POSITIONS is one; a position counts toward the depth.
+    longest = [json.dumps({"p": list(range(MAX_POSITIONS))})] * 2
+    assert len(fields_of(longest)) == MAX_POSITIONS + 1
+    deep = [json.dumps({"a": {"b": {"c": [[1, 2], [3, 4]]}}})] * 2
+    assert [f.name for f in fields_of(deep)] == ["a.b.c", "a.b.c[0]", "a.b.c[1]"]
+
+
+def test_a_text_holding_a_json_object_is_read_into():
+    found = {f.name: f for f in SENSOR_FIELDS}
+    side = found["flow->side"]
+    assert side.path == ["flow", AS_JSON, "side"] and side.values == ["buy", "sell"]
+    assert found["flow"].kind == "text"  # the text itself, as before
+    assert found["flow->force"].kind == "text"  # 1.5 and "2": numeric_text, once profiled
+    assert field_sql("env", side, "t") == (
+        "JSON_EXTRACT_SCALAR(JSON_EXTRACT_SCALAR(t.\"env\", '$.flow'), '$.side')"
+    )
+    # Stored as JSON writes it, and read back the same.
+    assert written_path(side.path) == ["flow", {"parse": "json"}, "side"]
+    assert JsonField.model_validate(side.model_dump(mode="json")) == side
+    # A text read as JSON is read on into: never last, never twice.
+    for path in (["flow", AS_JSON], ["flow", AS_JSON, AS_JSON, "x"], [AS_JSON, "x"], [0]):
+        with pytest.raises(ValueError):
+            JsonField(path=path, kind="text", seen=1)
+
+
+def test_a_position_reads_only_a_list_and_a_key_of_digits_only_what_is_no_list():
+    """Trino's JSONPath reads `[3]` of an object's key "3", and `["3"]` of a list's fourth
+    value (JsonExtract's ObjectFieldJsonExtractor); the SQL asks first which it holds."""
+    position = JsonField(path=["bands", 3], kind="number", seen=1)
+    assert field_sql("env", position) == (
+        "TRY_CAST(CASE WHEN NOT JSON_ARRAY_LENGTH(JSON_EXTRACT(\"env\", '$.bands')) IS NULL "
+        "THEN JSON_EXTRACT_SCALAR(\"env\", '$.bands[3]') END AS DOUBLE)"
+    )
+    digits = JsonField(path=["by_year", "2024"], kind="number", seen=1)
+    assert field_sql("env", digits) == (
+        "TRY_CAST(CASE WHEN JSON_ARRAY_LENGTH(JSON_EXTRACT(\"env\", '$.by_year')) IS NULL "
+        'THEN JSON_EXTRACT_SCALAR("env", \'$.by_year["2024"]\') END AS DOUBLE)'
+    )
+    # A key Integer.parseInt reads no position of (a negative, a word) needs no guard.
+    for key in ("-3", "3a", "x"):
+        assert "CASE" not in field_sql("env", JsonField(path=[key], kind="text", seen=1))
+    for key in ("+3", "-0", "٣", "007"):
+        assert "CASE" in field_sql("env", JsonField(path=[key], kind="text", seen=1))
+    with pytest.raises(ValueError):
+        JsonField(path=["bands", -1], kind="number", seen=1)
+
+
+SENSORS = snapshot(
+    [
+        table(
+            "dw.sensors",
+            [
+                column("sensor_id", "string", "identifier"),
+                column("env", "string", "attribute", json_fields=SENSOR_FIELDS),
+            ],
+            role="dimension",
+        )
+    ]
+)
+SENSOR_ROWS = {
+    "dw.sensors": [
+        ("s1", json.dumps(SENSOR_DOCS[0])),
+        ("s2", json.dumps(SENSOR_DOCS[1])),
+        ("s3", json.dumps(SENSOR_DOCS[2])),
+        # Keys "0" and "3" where the tuple is; the list of lists an object.
+        ("s4", json.dumps({"bands": {"0": 7, "3": 9}, "grid": {"1": [5]}, "flow": {"side": "x"}})),
+        ("s5", json.dumps([1, 2, 3, 4])),
+        ("s6", "not json"),
+        ("s7", None),
+    ]
+}
+
+
+def sensors(spec):
+    plan = compile_plan(with_field_columns(SENSORS), spec, today_is=TODAY)
+    assert guard_sql(plan.sql, source_columns(SENSORS)) == {"dw.sensors"}
+    own, _ = answer_rows(plan, [list(r) for r in _ran(loaded(SENSORS, SENSOR_ROWS), plan.sql)])
+    return sorted(own, key=lambda row: [str(v) for v in row])
+
+
+def test_a_spec_reads_positions_and_json_texts_null_where_a_row_holds_none():
+    by_sensor = Dimension(table="dw.sensors", column="sensor_id", label="sensor")
+
+    def each(name):
+        spec = QuerySpec(
+            answerable=True,
+            measures=[Measure(table="dw.sensors", column=name, aggregation="max", label="v")],
+            dimensions=[by_sensor],
+        )
+        return {r[0]: r[1] for r in sensors(spec) if r[1] is not None}
+
+    # In range; past a row's end, an object's key "3", JSON null: none.
+    assert each("env.bands[0]") == {"s1": 1.5, "s2": 2.5}
+    assert each("env.bands[3]") == {"s1": 40.0, "s2": 50.0}
+    assert each("env.grid[1][0]") == {"s1": 3.0, "s2": 7.0, "s3": 11.0}
+    # 1.5 and "2": a text (numeric_text once its profile measures it), read as written.
+    assert each("env.flow->force") == {"s1": "1.5", "s2": "2"}
+    side = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.sensors", aggregation="count", label="n")],
+        dimensions=[Dimension(table="dw.sensors", column="env.flow->side", label="side")],
+    )
+    assert sensors(side) == [[None, 5], ["buy", 1], ["sell", 1]]
+    # Text that is no number in a number's position fails its cast: NULL, never an error.
+    failed = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.sensors", aggregation="count", label="n")],
+        filters=[Condition(table="dw.sensors", column="env.bands[2]", op=">", value="0")],
+    )
+    assert sensors(failed) == [[1]]
+
+
+def list_rows_refused():
+    """A spec counting a list's values as rows (json.list_rows: test_plan_check)."""
+    view = with_field_columns(SENSORS)
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.sensors", aggregation="count", label="n")],
+        dimensions=[Dimension(table="dw.sensors", column="env.tags", label="tag")],
+    )
+    return [(spec, view)]
+
+
+def test_a_spec_counting_a_lists_values_as_rows_is_refused_by_its_own_code():
+    [(spec, view)] = list_rows_refused()
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(view, spec, today_is=TODAY)
+    assert refused.value.code == "json.list_rows"
+    # A position past what the knowledge holds is no column, as any name it does not hold.
+    unknown = spec.model_copy(
+        update={"dimensions": [Dimension(table="dw.sensors", column="env.tags[0]", label="t")]}
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(view, unknown, today_is=TODAY)
+    assert refused.value.code == "column.unknown"
+
+
+def test_the_sql_writer_sees_positions_and_json_texts_with_the_sql_reading_them():
+    [shown] = [c for c in direct.catalog(SENSORS)["tables"][0]["columns"] if c["name"] == "env"]
+    fields = {f["field"]: f for f in shown["json_fields"]}
+    assert fields["bands[3]"]["type"] == "number" and "'$.bands[3]'" in fields["bands[3]"]["sql"]
+    assert fields["flow->side"]["sql"].count("JSON_EXTRACT_SCALAR(") == 2
+    assert fields['["a.b"]']["sql"] != fields["a.b"]["sql"]
+    # Read only through the column it is a field of, which the firewall checks.
+    sql = f"SELECT {fields['bands[3]']['sql']} FROM dw.sensors t"
+    assert guard_sql(sql, source_columns(SENSORS)) == {"dw.sensors"}
+    scope = DataScope(denied_columns=frozenset({"dw.sensors.env"}))
+    with pytest.raises(Refused, match=re.escape("dw.sensors.env")):
+        guard_sql(sql, source_columns(SENSORS), scope)
+    seen = with_field_columns(visible(SENSORS, scope))
+    assert [c.name for c in seen.tables[0].columns] == ["sensor_id"]
+    # Its field columns' descriptions say a position counts from 0.
+    view = with_field_columns(SENSORS)
+    band = next(c for c in view.tables[0].columns if c.name == "env.bands[3]")
+    assert band.source_description.endswith("(a list's positions counted from 0)")
+
+
+# --- the stored form: what a release reading keys only reads ---------------------------
+
+
+class _KeysOnlyField(BaseModel):
+    """A field as a release from before paths beyond keys reads it."""
+
+    path: list[str]
+    kind: Literal["text", "number", "boolean", "array"]
+    seen: int
+    values: list[str] = []
+    values_complete: bool | None = None
+    numeric_text: bool = False
+
+
+class _KeysOnlyColumn(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+    json_fields: list[_KeysOnlyField] = []
+
+
+def test_fields_beyond_keys_are_written_apart_and_read_back_whole():
+    source = column("env", "string", "attribute", json_fields=SENSOR_FIELDS)
+    stored = source.model_dump(mode="json")
+    # A release reading keys only reads every field it can, and keeps the rest as it was.
+    old = _KeysOnlyColumn.model_validate(stored)
+    assert [f.path for f in old.json_fields] == [f.path for f in SENSOR_FIELDS if f.path == f.keys]
+    assert old.model_extra["json_fields_beyond_keys"] == stored["json_fields_beyond_keys"]
+    # This release reads both back as one list, in its order.
+    again = type(source).model_validate(json.loads(json.dumps(old.model_dump(mode="json"))))
+    assert again.json_fields == SENSOR_FIELDS
+    assert type(source).model_validate(stored) == source
+    # Knowledge from before (keys only): read as it was, and written as it was.
+    keys = column("env", "string", "attribute", json_fields=FIELDS)
+    assert "json_fields_beyond_keys" not in keys.model_dump(mode="json")
+    # A profile alike: its fields and its fields' profiles.
+    profile = TableProfile(
+        database="dw",
+        table="sensors",
+        status="profiled",
+        columns=[
+            ColumnProfile(
+                name="env",
+                type="string",
+                non_null=3,
+                distinct=3,
+                values_complete=False,
+                values=[],
+                json_fields=SENSOR_FIELDS,
+                json_beyond_keys_read=True,
+            )
+        ],
+        json_field_profiles=[field_profile(["bands", 3], [("40", 1)]), field_profile(["a"], [])],
+    )
+    written = profile.model_dump(mode="json")
+    assert [p["path"] for p in written["json_field_profiles"]] == [["a"]]
+    assert [p["path"] for p in written["json_field_profiles_beyond_keys"]] == [["bands", 3]]
+    assert TableProfile.model_validate_json(profile.model_dump_json()) == profile

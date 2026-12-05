@@ -5,9 +5,12 @@ import json
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
+from core.query.question_limit import QUESTION_CHARACTERS
+
 EXPLICIT_PARTS = 16
-# The most characters one saved query's text may have.
-PART_CHARACTERS = 1000
+# The most characters one saved query's text may have: a part of the person's question,
+# asked as a question of its own, is never longer than a question may be.
+PART_CHARACTERS = QUESTION_CHARACTERS
 
 
 class ScopePart(BaseModel):
