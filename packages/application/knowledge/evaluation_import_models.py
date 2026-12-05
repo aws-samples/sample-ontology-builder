@@ -13,6 +13,7 @@ from application.knowledge.evaluation_models import (
     check_day,
 )
 from application.knowledge.evaluation_validation import validate_reference
+from core.query.question_limit import QUESTION_CHARACTERS
 from core.sqltree import DIALECT
 
 MAX_FILE_BYTES = 4 * 1024**2
@@ -23,7 +24,7 @@ FORMATS = {"xlsx", "csv", "tsv", "pdf", "docx", "txt", "md"}
 
 class DraftReference(ReferenceInput):
     title: str = Field(default="", max_length=160)
-    question: str = Field(default="", max_length=4000)
+    question: str = Field(default="", max_length=QUESTION_CHARACTERS)
     checks: list[EvaluationCheck] = Field(default=[], max_length=12)
 
     @model_validator(mode="after")
