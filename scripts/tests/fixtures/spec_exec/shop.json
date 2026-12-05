@@ -1,0 +1,383 @@
+{
+ "about": "Seven orders of four customers (c5 has none) in two channels over July and August 2026. Totals: c1 80 (60 APP + 20 WEB), c2 80 (70 WEB + 10 APP), c3 90 (50 APP + 40 WEB), c4 30 (WEB); all 280, July 210. c2's app order is small and its large order is on the web, so one order meeting both conditions and each met by some order differ; 50 and 80 sit on a boundary.",
+ "tables": [
+  {
+   "id": "shop.orders",
+   "role": "event",
+   "label": "주문 내역",
+   "description": "주문 한 건마다 한 행",
+   "grain": "주문 한 건",
+   "columns": [
+    {"name": "order_id", "type": "string", "role": "identifier", "label": "주문 번호"},
+    {"name": "customer_id", "type": "string", "role": "identifier", "label": "고객 ID"},
+    {"name": "ordered_on", "type": "date", "role": "time", "label": "주문일"},
+    {"name": "channel", "type": "string", "role": "code", "label": "주문 채널", "values": ["APP", "WEB"], "description": "APP: 앱 주문, WEB: 웹 주문"},
+    {"name": "amount", "type": "double", "role": "measure", "label": "주문 금액", "unit": "원"}
+   ]
+  },
+  {
+   "id": "shop.customers",
+   "role": "dimension",
+   "label": "고객",
+   "description": "가입한 고객 한 명마다 한 행",
+   "grain": "고객 한 명",
+   "columns": [
+    {"name": "customer_id", "type": "string", "role": "identifier", "label": "고객 ID"},
+    {"name": "region", "type": "string", "role": "code", "label": "지역", "values": ["East", "West"]}
+   ]
+  }
+ ],
+ "joins": [
+  ["shop.orders", "shop.customers", [["customer_id", "customer_id"]]]
+ ],
+ "rows": {
+  "shop.orders": [
+   ["o1", "c1", "2026-07-01", "APP", 60.0],
+   ["o2", "c1", "2026-07-05", "WEB", 20.0],
+   ["o3", "c2", "2026-07-02", "WEB", 70.0],
+   ["o4", "c2", "2026-07-03", "APP", 10.0],
+   ["o5", "c3", "2026-07-04", "APP", 50.0],
+   ["o6", "c3", "2026-08-02", "WEB", 40.0],
+   ["o7", "c4", "2026-08-03", "WEB", 30.0]
+  ],
+  "shop.customers": [["c1", "East"], ["c2", "East"], ["c3", "West"], ["c4", "West"], ["c5", "West"]]
+ },
+ "cases": [
+  {
+   "id": "shop_orders_over_50",
+   "reading": "over_vs_at_least",
+   "twin": "shop_orders_at_least_50",
+   "question": {
+    "ko": "주문 금액이 50원을 넘는 주문은 몇 건인가요?",
+    "en": "How many orders have an amount over 50?"
+   },
+   "expected": {
+    "rows": [[2]]
+   },
+   "derivation": "amounts above 50: o1 60, o3 70 = 2 (o5's 50 is not over)",
+   "uses": ["aggregation", "filter"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "count", "label": "주문 건수"}], "filters": [{"table": "shop.orders", "column": "amount", "op": ">", "value": "50"}]}
+  },
+  {
+   "id": "shop_orders_at_least_50",
+   "reading": "over_vs_at_least",
+   "twin": "shop_orders_over_50",
+   "question": {
+    "ko": "주문 금액이 50원 이상인 주문은 몇 건인가요?",
+    "en": "How many orders have an amount of at least 50?"
+   },
+   "expected": {
+    "rows": [[3]]
+   },
+   "derivation": "amounts of 50 or more: o1 60, o3 70, o5 50 = 3",
+   "uses": ["aggregation", "filter"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "count", "label": "주문 건수"}], "filters": [{"table": "shop.orders", "column": "amount", "op": ">=", "value": "50"}]}
+  },
+  {
+   "id": "shop_customers_total_at_least_80",
+   "reading": "over_vs_at_least",
+   "twin": "shop_customers_total_over_80",
+   "question": {
+    "ko": "주문 금액 합계가 80원 이상인 고객과 그 합계를 보여 주세요.",
+    "en": "Show the customers whose total order amount is at least 80, with the total."
+   },
+   "expected": {
+    "rows": [["c1", 80], ["c2", 80], ["c3", 90]]
+   },
+   "derivation": "totals c1 60+20=80, c2 70+10=80, c3 50+40=90, c4 30: 80 or more are c1, c2, c3",
+   "uses": ["aggregation", "compare"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "sum", "label": "주문 금액 합계", "column": "amount"}], "dimensions": [{"table": "shop.orders", "column": "customer_id", "label": "고객"}], "compare": [{"measure": 0, "op": ">=", "value": 80}]}
+  },
+  {
+   "id": "shop_customers_total_over_80",
+   "reading": "over_vs_at_least",
+   "twin": "shop_customers_total_at_least_80",
+   "question": {
+    "ko": "주문 금액 합계가 80원을 넘는 고객과 그 합계를 보여 주세요.",
+    "en": "Show the customers whose total order amount is more than 80, with the total."
+   },
+   "expected": {
+    "rows": [["c3", 90]]
+   },
+   "derivation": "totals c1 80, c2 80, c3 90, c4 30: above 80 is c3 alone",
+   "uses": ["aggregation", "compare"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "sum", "label": "주문 금액 합계", "column": "amount"}], "dimensions": [{"table": "shop.orders", "column": "customer_id", "label": "고객"}], "compare": [{"measure": 0, "op": ">", "value": 80}]}
+  },
+  {
+   "id": "shop_customers_one_app_order_of_50",
+   "reading": "same_record_vs_each_record",
+   "twin": "shop_customers_app_order_and_order_of_50",
+   "question": {
+    "ko": "금액이 50원 이상인 앱 주문이 있는 고객은 몇 명인가요?",
+    "en": "How many customers have an app order of at least 50?"
+   },
+   "expected": {
+    "rows": [[2]]
+   },
+   "derivation": "app orders of 50 or more: o1 (c1, 60), o5 (c3, 50) = 2 customers; c2's app order is 10",
+   "uses": ["aggregation", "filter"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "count_distinct", "label": "고객 수", "column": "customer_id"}], "filters": [{"table": "shop.orders", "column": "channel", "op": "=", "value": "APP"}, {"table": "shop.orders", "column": "amount", "op": ">=", "value": "50"}]}
+  },
+  {
+   "id": "shop_customers_app_order_and_order_of_50",
+   "reading": "same_record_vs_each_record",
+   "twin": "shop_customers_one_app_order_of_50",
+   "question": {
+    "ko": "앱 주문이 있고, 채널과 상관없이 금액이 50원 이상인 주문도 있는 고객은 몇 명인가요?",
+    "en": "How many customers have an app order and also an order of at least 50 in any channel?"
+   },
+   "expected": {
+    "rows": [[3]]
+   },
+   "derivation": "with an app order: c1, c2, c3; with an order of 50 or more: c1 (o1), c2 (o3 web 70), c3 (o5); both: 3",
+   "uses": ["rows_in"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.customers", "aggregation": "count", "label": "고객 수"}], "rows_in": [{"table": "shop.orders", "filters": [{"table": "shop.orders", "column": "channel", "op": "=", "value": "APP"}], "within": "ever"}, {"table": "shop.orders", "filters": [{"table": "shop.orders", "column": "amount", "op": ">=", "value": "50"}], "within": "ever"}]}
+  },
+  {
+   "id": "shop_july_orders",
+   "reading": "per_row_vs_per_person",
+   "twin": "shop_july_customers",
+   "question": {
+    "ko": "7월 주문은 몇 건인가요?",
+    "en": "How many orders were placed in July?"
+   },
+   "expected": {
+    "rows": [[5]]
+   },
+   "derivation": "orders dated 2026-07: o1, o2, o3, o4, o5 = 5 (o6, o7 are in August)",
+   "uses": ["aggregation", "period"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "count", "label": "주문 건수"}], "period_relative": {"relative": "named", "month": 7}}
+  },
+  {
+   "id": "shop_july_customers",
+   "reading": "per_row_vs_per_person",
+   "twin": "shop_july_orders",
+   "question": {
+    "ko": "7월에 주문한 고객은 몇 명인가요?",
+    "en": "How many customers placed an order in July?"
+   },
+   "expected": {
+    "rows": [[3]]
+   },
+   "derivation": "customers of the July orders o1..o5: c1, c1, c2, c2, c3 = 3 distinct",
+   "uses": ["aggregation", "period"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "count_distinct", "label": "고객 수", "column": "customer_id"}], "period_relative": {"relative": "named", "month": 7}}
+  },
+  {
+   "id": "shop_average_per_order",
+   "reading": "per_row_vs_per_person",
+   "twin": "shop_average_total_per_customer",
+   "question": {
+    "ko": "주문 한 건당 평균 주문 금액은 얼마인가요?",
+    "en": "What is the average order amount per order?"
+   },
+   "expected": {
+    "rows": [[40]]
+   },
+   "derivation": "280 over 7 orders = 40",
+   "uses": ["aggregation"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "avg", "label": "평균 주문 금액", "column": "amount"}]}
+  },
+  {
+   "id": "shop_average_total_per_customer",
+   "reading": "per_row_vs_per_person",
+   "twin": "shop_average_per_order",
+   "question": {
+    "ko": "주문한 고객 한 명당 주문 금액 합계의 평균은 얼마인가요?",
+    "en": "What is the average total order amount per customer who ordered?"
+   },
+   "expected": {
+    "rows": [[70]]
+   },
+   "derivation": "totals c1 80, c2 80, c3 90, c4 30: 280 over 4 customers = 70",
+   "uses": ["over"],
+   "spec": {"answerable": true, "over": {"measures": [{"table": "shop.orders", "aggregation": "sum", "label": "고객별 합계", "column": "amount"}], "dimensions": [{"table": "shop.orders", "column": "customer_id", "label": "고객"}]}, "measures": [{"table": "over", "aggregation": "avg", "label": "고객 한 명당 평균 합계", "column": "m0"}]}
+  },
+  {
+   "id": "shop_customers_without_orders",
+   "reading": "rows_present_vs_absent",
+   "twin": "shop_customers_with_orders",
+   "question": {
+    "ko": "주문이 한 번도 없는 고객은 몇 명인가요?",
+    "en": "How many customers have never placed an order?"
+   },
+   "expected": {
+    "rows": [[1]]
+   },
+   "derivation": "customers c1..c5; c1, c2, c3, c4 have orders: c5 alone = 1",
+   "uses": ["rows_in"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.customers", "aggregation": "count", "label": "고객 수"}], "rows_in": [{"table": "shop.orders", "present": false, "within": "ever"}]}
+  },
+  {
+   "id": "shop_customers_with_orders",
+   "reading": "rows_present_vs_absent",
+   "twin": "shop_customers_without_orders",
+   "question": {
+    "ko": "주문이 한 번이라도 있는 고객은 몇 명인가요?",
+    "en": "How many customers have placed at least one order?"
+   },
+   "expected": {
+    "rows": [[4]]
+   },
+   "derivation": "customers with an order: c1, c2, c3, c4 = 4",
+   "uses": ["rows_in"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.customers", "aggregation": "count", "label": "고객 수"}], "rows_in": [{"table": "shop.orders", "present": true, "within": "ever"}]}
+  },
+  {
+   "id": "shop_latest_order_amount",
+   "reading": "latest_row_per_group",
+   "twin": "shop_largest_order_amount",
+   "question": {
+    "ko": "고객별로 가장 최근 주문의 금액을 보여 주세요.",
+    "en": "For each customer, show the amount of their most recent order."
+   },
+   "expected": {
+    "rows": [["c1", 20], ["c2", 10], ["c3", 40], ["c4", 30]]
+   },
+   "derivation": "newest order of each: c1 o2 (07-05) 20, c2 o4 (07-03) 10, c3 o6 (08-02) 40, c4 o7 30",
+   "uses": ["aggregation:last"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "last", "label": "최근 주문 금액", "by": "ordered_on", "column": "amount"}], "dimensions": [{"table": "shop.orders", "column": "customer_id", "label": "고객"}]}
+  },
+  {
+   "id": "shop_largest_order_amount",
+   "reading": "latest_row_per_group",
+   "twin": "shop_latest_order_amount",
+   "question": {
+    "ko": "고객별로 가장 큰 주문의 금액을 보여 주세요.",
+    "en": "For each customer, show the amount of their largest order."
+   },
+   "expected": {
+    "rows": [["c1", 60], ["c2", 70], ["c3", 50], ["c4", 30]]
+   },
+   "derivation": "largest order of each: c1 max(60, 20) = 60, c2 max(70, 10) = 70, c3 max(50, 40) = 50, c4 30",
+   "uses": ["aggregation"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "max", "label": "가장 큰 주문 금액", "column": "amount"}], "dimensions": [{"table": "shop.orders", "column": "customer_id", "label": "고객"}]}
+  },
+  {
+   "id": "shop_amount_july_1_before_4",
+   "reading": "period_end_inclusive",
+   "twin": "shop_amount_july_1_through_4",
+   "question": {
+    "ko": "2026년 7월 1일부터 7월 4일 전까지의 주문 금액 합계는 얼마인가요?",
+    "en": "What is the total order amount from July 1, 2026 up to but not including July 4?"
+   },
+   "expected": {
+    "rows": [[140]]
+   },
+   "derivation": "orders 07-01..07-03: o1 60 + o3 70 + o4 10 = 140",
+   "uses": ["aggregation", "period"],
+   "spec": {"ko": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "sum", "label": "주문 금액 합계", "column": "amount"}], "period": {"start": "2026-07-01", "end": "2026-07-03", "quote": "2026년 7월 1일부터 7월 4일 전까지"}}, "en": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "sum", "label": "주문 금액 합계", "column": "amount"}], "period": {"start": "2026-07-01", "end": "2026-07-03", "quote": "July 1, 2026 up to but not including July 4"}}}
+  },
+  {
+   "id": "shop_amount_july_1_through_4",
+   "reading": "period_end_inclusive",
+   "twin": "shop_amount_july_1_before_4",
+   "question": {
+    "ko": "2026년 7월 1일부터 7월 4일까지의 주문 금액 합계는 얼마인가요?",
+    "en": "What is the total order amount from July 1 through July 4, 2026?"
+   },
+   "expected": {
+    "rows": [[190]]
+   },
+   "derivation": "orders 07-01..07-04: 60 + 70 + 10 + o5 50 = 190 (o2 is 07-05)",
+   "uses": ["aggregation", "period"],
+   "spec": {"ko": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "sum", "label": "주문 금액 합계", "column": "amount"}], "period": {"start": "2026-07-01", "end": "2026-07-04", "quote": "2026년 7월 1일부터 7월 4일까지"}}, "en": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "sum", "label": "주문 금액 합계", "column": "amount"}], "period": {"start": "2026-07-01", "end": "2026-07-04", "quote": "July 1 through July 4, 2026"}}}
+  },
+  {
+   "id": "shop_app_or_at_least_60",
+   "reading": "or_vs_and",
+   "twin": "shop_app_and_at_least_60",
+   "question": {
+    "ko": "앱으로 들어왔거나 금액이 60원 이상인 주문은 몇 건인가요?",
+    "en": "How many orders came through the app or have an amount of at least 60?"
+   },
+   "expected": {
+    "rows": [[4]]
+   },
+   "derivation": "app: o1, o4, o5; 60 or more: o1, o3; either: o1, o3, o4, o5 = 4",
+   "uses": ["predicate:or"],
+   "until": "predicate-or"
+  },
+  {
+   "id": "shop_app_and_at_least_60",
+   "reading": "or_vs_and",
+   "twin": "shop_app_or_at_least_60",
+   "question": {
+    "ko": "앱으로 들어왔고 금액이 60원 이상인 주문은 몇 건인가요?",
+    "en": "How many orders came through the app and have an amount of at least 60?"
+   },
+   "expected": {
+    "rows": [[1]]
+   },
+   "derivation": "app orders o1 60, o4 10, o5 50: 60 or more is o1 alone = 1",
+   "uses": ["aggregation", "filter"],
+   "spec": {"answerable": true, "measures": [{"table": "shop.orders", "aggregation": "count", "label": "주문 건수"}], "filters": [{"table": "shop.orders", "column": "channel", "op": "=", "value": "APP"}, {"table": "shop.orders", "column": "amount", "op": ">=", "value": "60"}]}
+  },
+  {
+   "id": "shop_size_labels_at_least_50",
+   "reading": "case_label_boundary",
+   "twin": "shop_size_labels_over_50",
+   "question": {
+    "ko": "주문 금액이 50원 이상이면 '대형', 아니면 '소형'으로 나눠서 구분별 주문 건수를 보여 주세요.",
+    "en": "Label each order 'large' when its amount is at least 50 and 'small' otherwise, and count the orders of each label."
+   },
+   "expected": {
+    "rows": [["대형", 3], ["소형", 4]],
+    "by_language": {
+     "en": [["large", 3], ["small", 4]]
+    }
+   },
+   "derivation": "50 or more: o1 60, o3 70, o5 50 = 3; the rest 20, 10, 40, 30 = 4",
+   "uses": ["case"],
+   "until": "case-labels"
+  },
+  {
+   "id": "shop_size_labels_over_50",
+   "reading": "case_label_boundary",
+   "twin": "shop_size_labels_at_least_50",
+   "question": {
+    "ko": "주문 금액이 50원을 넘으면 '대형', 아니면 '소형'으로 나눠서 구분별 주문 건수를 보여 주세요.",
+    "en": "Label each order 'large' when its amount is over 50 and 'small' otherwise, and count the orders of each label."
+   },
+   "expected": {
+    "rows": [["대형", 2], ["소형", 5]],
+    "by_language": {
+     "en": [["large", 2], ["small", 5]]
+    }
+   },
+   "derivation": "above 50: o1 60, o3 70 = 2; the rest 20, 10, 50, 40, 30 = 5",
+   "uses": ["case"],
+   "until": "case-labels"
+  },
+  {
+   "id": "shop_customers_above_overall_average",
+   "reading": "overall_rows_vs_group_averages",
+   "twin": "shop_customers_above_average_of_customers",
+   "question": {
+    "ko": "평균 주문 금액이 전체 주문의 평균 주문 금액보다 높은 고객은 누구인가요?",
+    "en": "Which customers have an average order amount above the average amount of all orders?"
+   },
+   "expected": {
+    "rows": [["c3"]]
+   },
+   "derivation": "all orders 280 / 7 = 40; customer averages c1 40, c2 40, c3 45, c4 30: above 40 is c3",
+   "uses": ["overall", "compare"],
+   "until": "measure-overall"
+  },
+  {
+   "id": "shop_customers_above_average_of_customers",
+   "reading": "overall_rows_vs_group_averages",
+   "twin": "shop_customers_above_overall_average",
+   "question": {
+    "ko": "평균 주문 금액이 고객별 평균 주문 금액들의 평균보다 높은 고객은 누구인가요?",
+    "en": "Which customers have an average order amount above the average of the customers' average order amounts?"
+   },
+   "expected": {
+    "rows": [["c1"], ["c2"], ["c3"]]
+   },
+   "derivation": "customer averages 40, 40, 45, 30; their average 155 / 4 = 38.75: above it c1, c2, c3",
+   "uses": ["overall", "over", "compare"],
+   "until": "measure-overall"
+  }
+ ]
+}

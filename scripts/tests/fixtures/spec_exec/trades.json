@@ -1,0 +1,58 @@
+{
+ "about": "Trader A has 1 trade of 10, trader B has 3 trades of 30: the average per trade (25) and the average of the traders' averages (20) differ.",
+ "tables": [
+  {
+   "id": "desk.trades",
+   "role": "event",
+   "label": "거래 내역",
+   "description": "체결된 거래 한 건마다 한 행",
+   "grain": "거래 한 건",
+   "columns": [
+    {"name": "trade_id", "type": "string", "role": "identifier", "label": "거래 ID"},
+    {"name": "trader_id", "type": "string", "role": "identifier", "label": "트레이더 ID"},
+    {"name": "traded_on", "type": "date", "role": "time", "label": "거래일"},
+    {"name": "amount", "type": "double", "role": "measure", "label": "거래 금액", "unit": "원"}
+   ]
+  }
+ ],
+ "rows": {
+  "desk.trades": [
+   ["t1", "A", "2026-07-01", 10.0],
+   ["t2", "B", "2026-07-02", 30.0],
+   ["t3", "B", "2026-07-03", 30.0],
+   ["t4", "B", "2026-07-04", 30.0]
+  ]
+ },
+ "cases": [
+  {
+   "id": "trades_average_per_trade",
+   "reading": "average_of_rows_vs_of_group_averages",
+   "twin": "trades_average_of_trader_averages",
+   "question": {
+    "ko": "거래 한 건당 평균 거래 금액은 얼마인가요?",
+    "en": "What is the average amount per trade?"
+   },
+   "expected": {
+    "rows": [[25]]
+   },
+   "derivation": "(10 + 30 + 30 + 30) / 4 trades = 25",
+   "uses": ["aggregation"],
+   "spec": {"answerable": true, "measures": [{"table": "desk.trades", "aggregation": "avg", "label": "평균 거래 금액", "column": "amount"}]}
+  },
+  {
+   "id": "trades_average_of_trader_averages",
+   "reading": "average_of_rows_vs_of_group_averages",
+   "twin": "trades_average_per_trade",
+   "question": {
+    "ko": "트레이더마다 거래 금액의 평균을 구한 뒤, 그 평균들의 평균은 얼마인가요?",
+    "en": "Take each trader's average trade amount; what is the average of those averages?"
+   },
+   "expected": {
+    "rows": [[20]]
+   },
+   "derivation": "A: 10 / 1 = 10; B: 90 / 3 = 30; (10 + 30) / 2 traders = 20",
+   "uses": ["over"],
+   "spec": {"answerable": true, "over": {"measures": [{"table": "desk.trades", "aggregation": "avg", "label": "트레이더별 평균", "column": "amount"}], "dimensions": [{"table": "desk.trades", "column": "trader_id", "label": "트레이더"}]}, "measures": [{"table": "over", "aggregation": "avg", "label": "평균들의 평균", "column": "m0"}]}
+  }
+ ]
+}
