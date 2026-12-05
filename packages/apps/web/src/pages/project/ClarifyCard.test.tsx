@@ -241,3 +241,32 @@ test('runtime failure after transport acceptance restores a direct clarification
   expect(onReply).toHaveBeenCalledTimes(2);
   expect(onReply.mock.calls[1][0]).toEqual(onReply.mock.calls[0][0]);
 });
+
+test("a number for each value Knoria proposed is this analysis's assumption: never kept", async () => {
+  const proposing = {
+    ...asked,
+    answer: {
+      ...asked.answer,
+      clarification: {
+        kind: 'term',
+        reads_as: 'mapping',
+        term: '평균 등급 점수',
+        question: '등급마다 몇 점으로 셀까요?',
+        options: [
+          { label: "'A' → 4, 'B' → 3, 'C' → 2", description: '', meaning: '', refers: [] },
+          { label: "'A' → 3, 'B' → 2, 'C' → 1", description: '', meaning: '', refers: [] },
+        ],
+      },
+    },
+  } as unknown as Question;
+  const onReply = vi.fn();
+  const { container } = render(
+    <ClarifyCard question={proposing} canReply busy={false} onReply={onReply} />,
+  );
+  expect(container.querySelector('.clarify-remember')).toBeNull();
+  expect(container.querySelector('.clarify-actions')).toHaveTextContent('이번 분석의 가정');
+  const options = screen.getAllByRole('radio');
+  options[0].focus();
+  await userEvent.keyboard('{Enter}');
+  expect(onReply).toHaveBeenCalledExactlyOnceWith({ option: 0, remember: false });
+});

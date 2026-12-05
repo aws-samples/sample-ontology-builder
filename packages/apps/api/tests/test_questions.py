@@ -640,6 +640,55 @@ def test_a_reply_answers_its_question_alone_unless_it_is_kept(client, project_id
     assert "하늘별는 sales_txn" not in str(model.calls[-1])
 
 
+PROPOSING = {
+    "answerable": False,
+    "clarify": {
+        "term": "등급 점수",
+        "kind": "term",
+        "reads_as": "mapping",
+        "question": "등급마다 몇 점으로 셀까요?",
+        "options": [
+            {"label": "A 4, B 3, C 2", "meaning": "등급 점수: A 4, B 3, C 2", "refers": []},
+            {"label": "A 3, B 2, C 1", "meaning": "등급 점수: A 3, B 2, C 1", "refers": []},
+        ],
+    },
+}
+
+
+def test_a_proposal_picked_is_this_conversation_s_assumption_never_kept_even_when_asked(
+    client, project_id, as_user, model
+):
+    connected(client, project_id, as_user)
+    model.spec = PROPOSING
+    asked = ask(client, project_id, as_user("alice"), "등급 점수 평균").json()
+    assert asked["answer"]["clarification"]["reads_as"] == "mapping"
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "결제 건수"}]}
+    answered = client.post(
+        f"/projects/{project_id}/questions/{asked['id']}/reply",
+        json={"option": 0, "remember": True},
+        headers=as_user("alice"),
+    ).json()
+    assert answered["status"] == "answered"
+    assert answered["knowledge_added"] is None
+    assert answered["applied_answer"]["assumption"] == {
+        "offered": ["A 4, B 3, C 2", "A 3, B 2, C 1"],
+        "agreed": "A 4, B 3, C 2",
+    }
+    sent = str(model.calls[-1])
+    assert "'assumption': 'A 4, B 3, C 2'" in sent or '"assumption": "A 4, B 3, C 2"' in sent
+    changes = client.get(f"/projects/{project_id}/knowledge/changes", headers=as_user("alice"))
+    assert changes.json()["changes"] == []
+    # A later question of the conversation is read with it; another conversation is not.
+    client.post(
+        f"/projects/{project_id}/questions",
+        json={"question": "그럼 지난주는?", "conversation_id": asked["conversation_id"]},
+        headers=as_user("alice"),
+    )
+    assert "A 4, B 3, C 2" in str(model.calls[-1])
+    ask(client, project_id, as_user("alice"), "결제 건수")
+    assert "A 4, B 3, C 2" not in str(model.calls[-1])
+
+
 def test_answers_about_one_word_add_up_and_are_not_asked_again(client, project_id, as_user, model):
     connected(client, project_id, as_user)
     model.spec = CLARIFY
