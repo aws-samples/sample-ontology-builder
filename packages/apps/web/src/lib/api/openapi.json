@@ -15754,6 +15754,65 @@
     ],
     "title": "CaptureSummary"
    },
+   "Case": {
+    "properties": {
+     "branches": {
+      "items": {
+       "$ref": "#/components/schemas/CaseBranch"
+      },
+      "type": "array",
+      "maxItems": 16,
+      "minItems": 1,
+      "title": "Branches"
+     },
+     "otherwise": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Expression"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "어느 조건도 아닐 때의 수. 말이 정하지 않았으면 null"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "branches"
+    ],
+    "title": "Case",
+    "description": "A number chosen by ordered conditions on the row (definition table expression.case):\nthe first branch whose condition holds gives its number, none `otherwise` (None: no\nnumber, NULL)."
+   },
+   "CaseBranch": {
+    "properties": {
+     "when": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Condition"
+       },
+       {
+        "$ref": "#/components/schemas/ConditionTree"
+       }
+      ],
+      "title": "When",
+      "description": "이 행의 조건 (filters와 같은 꼴)"
+     },
+     "then": {
+      "$ref": "#/components/schemas/Expression",
+      "description": "그 조건일 때의 수 (number 하나, 또는 식)"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "when",
+     "then"
+    ],
+    "title": "CaseBranch",
+    "description": "One branch of a case: the number of the rows its condition holds on."
+   },
    "CaseLabel": {
     "properties": {
      "id": {
@@ -19012,6 +19071,84 @@
     ],
     "title": "Condition"
    },
+   "ConditionTree": {
+    "properties": {
+     "all_of": {
+      "items": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/Condition"
+        },
+        {
+         "$ref": "#/components/schemas/ConditionTree"
+        }
+       ]
+      },
+      "type": "array",
+      "title": "All Of",
+      "description": "모두 맞는 행 (그리고, AND)",
+      "default": []
+     },
+     "any_of": {
+      "items": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/Condition"
+        },
+        {
+         "$ref": "#/components/schemas/ConditionTree"
+        }
+       ]
+      },
+      "type": "array",
+      "title": "Any Of",
+      "description": "하나라도 맞는 행 (또는, OR): 서로 다른 컬럼의 조건도 된다",
+      "default": []
+     },
+     "none_of": {
+      "items": {
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/Condition"
+        },
+        {
+         "$ref": "#/components/schemas/ConditionTree"
+        }
+       ]
+      },
+      "type": "array",
+      "title": "None Of",
+      "description": "어느 것도 맞지 않는 행 (아닌, NOT): 그 컬럼 값이 없는 행도 든다",
+      "default": []
+     },
+     "compared": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/NumbersCompared"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "행마다 계산한 수를 숫자나 다른 식과 견주는 조건"
+     },
+     "figure": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/MeasureCompare"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "그룹의 수치(measures의 순서)를 숫자나 다른 수치와 견주는 조건: 측정값의 labels에서만"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "ConditionTree",
+    "description": "A node of a condition tree (definition table cond.tree): the rows where every one of\nits conditions holds (all_of), at least one (any_of) or none (none_of); or a leaf that\nis no column's condition: a number computed on each row compared (compared), or a\ngroup's figure compared (figure: the branches of a measure's labels only). Its other\nleaves are Conditions on a column, each read as a filter is. Exactly one of them."
+   },
    "ConnectedDatabase": {
     "properties": {
      "kind": {
@@ -20929,6 +21066,17 @@
       "title": "Fill",
       "description": "time_grain 기준에서 행이 없는 구간도 0으로 채워 보일 때 (시간 기준 하나일 때만)",
       "default": false
+     },
+     "labels": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Labels"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "행마다 조건으로 고르는 이름표로 나누거나 보일 때(구간·등급의 이름): branches의 when은 행의 조건. 이때 column은 비우고 table은 세는 테이블"
      }
     },
     "type": "object",
@@ -24150,6 +24298,17 @@
         "type": "null"
        }
       ]
+     },
+     "case": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Case"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 맞는 조건의 then, 맞는 것이 없으면 otherwise(없으면 그 행은 값이 없다)"
      }
     },
     "additionalProperties": false,
@@ -27643,6 +27802,71 @@
     ],
     "title": "KnowledgeVersion"
    },
+   "LabelBranch": {
+    "properties": {
+     "when": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Condition"
+       },
+       {
+        "$ref": "#/components/schemas/ConditionTree"
+       }
+      ],
+      "title": "When",
+      "description": "이 이름표의 조건: 차원이면 행의 조건(filters와 같은 꼴), 측정값이면 그룹 수치의 조건(figure)"
+     },
+     "label": {
+      "type": "string",
+      "maxLength": 200,
+      "minLength": 1,
+      "title": "Label",
+      "description": "그 조건일 때 보일 이름표: 질문·답변·문서가 쓴 말 그대로"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "when",
+     "label"
+    ],
+    "title": "LabelBranch",
+    "description": "One branch of labels: the label of what its condition holds on."
+   },
+   "Labels": {
+    "properties": {
+     "branches": {
+      "items": {
+       "$ref": "#/components/schemas/LabelBranch"
+      },
+      "type": "array",
+      "maxItems": 16,
+      "minItems": 1,
+      "title": "Branches"
+     },
+     "otherwise": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200,
+        "minLength": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Otherwise",
+      "description": "어느 조건도 아닐 때의 이름표. 말하지 않았으면 null(이름표 없음)"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "branches"
+    ],
+    "title": "Labels",
+    "description": "A label chosen by ordered branches (definition table dim.labels, measure.labels): the\nfirst branch whose condition holds gives its label, none `otherwise` (None: no label).\nThe labels are the question's words, carried as they are."
+   },
    "LanguageCount": {
     "properties": {
      "done": {
@@ -28866,7 +29090,14 @@
      },
      "filters": {
       "items": {
-       "$ref": "#/components/schemas/Condition"
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/Condition"
+        },
+        {
+         "$ref": "#/components/schemas/ConditionTree"
+        }
+       ]
       },
       "type": "array",
       "title": "Filters",
@@ -29040,6 +29271,17 @@
       ],
       "description": "그룹의 값 옆에 같은 값을 질문의 모든 행(또는 within 그룹의 행)으로 센 값 (예: 전체 평균, 그 지역 전체 합계). 비교(compare)나 파생(derive)에 쓴다. 집계나 지표일 때만, 순위의 기준은 아니다"
      },
+     "labels": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Labels"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "그룹마다 그 그룹의 수치로 고르는 이름표(상태·등급): branches의 when은 figure(measures의 순서로 그 그룹의 수치를 견줌). 이때 metric·aggregation·table·column은 비운다. 순위·비교·파생의 기준은 아니다"
+     },
      "ranked_by": {
       "anyOf": [
        {
@@ -29058,7 +29300,7 @@
      "label"
     ],
     "title": "Measure",
-    "description": "A published metric, an ad-hoc aggregate over one mapped column, or a figure\nderived from the other measures."
+    "description": "A published metric, an ad-hoc aggregate over one mapped column, a figure derived\nfrom the other measures, or a label chosen by its group's figures."
    },
    "MeasureCompare": {
     "properties": {
@@ -30187,6 +30429,57 @@
      "text"
     ],
     "title": "Note"
+   },
+   "NumbersCompared": {
+    "properties": {
+     "expression": {
+      "$ref": "#/components/schemas/Expression",
+      "description": "행마다 계산하는 수 (measures의 expression과 같은 꼴)"
+     },
+     "op": {
+      "type": "string",
+      "enum": [
+       "=",
+       "!=",
+       ">",
+       ">=",
+       "<",
+       "<="
+      ],
+      "title": "Op"
+     },
+     "value": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Value",
+      "description": "숫자와 견줄 때 그 숫자"
+     },
+     "other": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Expression"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "행마다 계산하는 다른 수와 견줄 때 그 식"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "expression",
+     "op"
+    ],
+    "title": "NumbersCompared",
+    "description": "A number computed on each row compared with a number, or with another number computed\non it (definition table cond.tree): a row of no number on either side holds no\ncomparison, `!=` none either."
    },
    "Observation": {
     "properties": {
@@ -32575,10 +32868,18 @@
      },
      "filters": {
       "items": {
-       "$ref": "#/components/schemas/Condition"
+       "anyOf": [
+        {
+         "$ref": "#/components/schemas/Condition"
+        },
+        {
+         "$ref": "#/components/schemas/ConditionTree"
+        }
+       ]
       },
       "type": "array",
       "title": "Filters",
+      "description": "질문의 행 조건: 모두 맞는 행만(AND). 서로 다른 컬럼의 또는(OR)·아닌(NOT)과 행마다 계산한 수의 비교는 조건 나무(any_of·all_of·none_of·compared)로",
       "default": []
      },
      "time_sense": {

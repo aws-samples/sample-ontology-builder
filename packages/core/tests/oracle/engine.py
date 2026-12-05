@@ -282,6 +282,11 @@ def _ordered(expected: Answer, actual: list[tuple]) -> str | None:
         ranks = [bin_rank(r[expected.time_key]) for r in actual]
         if any(a > b for a, b in itertools.pairwise(ranks)):
             return "order: not in the ranges' order"
+    if expected.order == "labels" and expected.time_key is not None:
+        place = {label: i for i, label in enumerate(expected.among)}
+        ranks = [place.get(r[expected.time_key], len(place)) for r in actual]
+        if any(a > b for a, b in itertools.pairwise(ranks)):
+            return "order: not in the labels' order"
     if expected.order == "steps" and [r[0] for r in actual] != sorted(r[0] for r in actual):
         return "order: steps"
     return None

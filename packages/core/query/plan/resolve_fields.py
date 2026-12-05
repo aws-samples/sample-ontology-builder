@@ -37,6 +37,7 @@ from core.query.plan.bound import (
     BoundBetween,
     BoundColumn,
     BoundCompare,
+    BoundCondition,
     BoundDerived,
     BoundDimension,
     BoundDuring,
@@ -50,7 +51,6 @@ from core.query.plan.bound import (
     BoundOverall,
     BoundPeriod,
     BoundPoint,
-    BoundPredicate,
     BoundRowsIn,
     BoundRule,
     BoundSort,
@@ -64,11 +64,19 @@ from core.query.plan.bound import (
     TimedMeasure,
     TimelessMeasure,
 )
+from core.query.plan.conditions import (
+    columns_written,
+    figure_compared,
+    group_labels,
+    row_conditions,
+    row_labels,
+)
 from core.query.plan.errors import PlanRefusal, ResolveError, Unsupported
 from core.query.plan.expression import (
     EXPRESSION_AGGREGATIONS,
     bound_expression,
     columns_of,
+    condition_columns,
     kind_of,
 )
 from core.query.plan.near import bound_near
@@ -101,6 +109,7 @@ from core.query.spec import (
     Between,
     ColumnRef,
     Condition,
+    ConditionTree,
     Dimension,
     Measure,
     Overall,
@@ -109,6 +118,8 @@ from core.query.spec import (
     RelativePeriod,
     RowsIn,
     Window,
+    column_leaves,
+    required,
 )
 from core.query.sticky import conditions as sticky_conditions
 from core.query.sticky import sticky_values
@@ -459,7 +470,14 @@ def _measure(
         if not m.by or target is None:
             raise ResolveError("measure.by", measure=m.label, aggregation=agg)
         by = bound_column(table, m.by)
-    filters = tuple(_condition(snapshot, table.id, c) for c in conditions)
+    written = [
+        (j, c, bound)
+        for j, w in enumerate(conditions)
+        for c, bound, _ in row_conditions(
+            snapshot, table.id, w, m.label, f"{source}.filters.{j}", f"{source}.filters[{j}]"
+        )
+    ]
+    filters = tuple(bound for _, _, bound in written)
     presences = (
         tuple(
             rows_in(snapshot, spec, table.id, r, f"{source}.rows_in[{j}]", reading)
@@ -467,8 +485,8 @@ def _measure(
         )
         + tuple(
             _entered(snapshot, table.id, c, f"{source}.filters[{j}]")
-            for j, c in enumerate(conditions)
-            if c.reading == "entries"
+            for j, c, _ in written
+            if isinstance(c, Condition) and c.reading == "entries"
         )
         + tuple(
             _entered(snapshot, table.id, c, f"{source}.metric")
@@ -484,7 +502,7 @@ def _measure(
             raise Unsupported("plan.unplanned", field=f"{source}.divide_by")
         defined = _defined_rows(
             table,
-            [*conditions, *metric_conditions],
+            [*required(conditions), *metric_conditions],
             other,
             m.denominator_scope,
             # A sum over the rows the count counts (one time column): their average.
@@ -494,7 +512,7 @@ def _measure(
             snapshot,
             spec,
             index,
-            Measure(label=f"{m.label}/", filters=defined),
+            Measure(label=f"{m.label}/", filters=list[Condition | ConditionTree](defined)),
             period,
             metric=other,
             source=source,
@@ -642,6 +660,13 @@ def _dimension(
         return BoundDimension(
             i, d.label, found.mine[0], None, False, f"dimensions[{i}]", rows_in=found
         )
+    if d.labels is not None:
+        # A label of each row its conditions choose (definition table dim.labels).
+        labels = row_labels(snapshot, counted, i, d)
+        read = [x for c, _ in labels.branches for x in condition_columns(c)]
+        if not read:
+            raise Unsupported("plan.unplanned", field=f"dimensions[{i}].labels")
+        return BoundDimension(i, d.label, read[0], None, False, f"dimensions[{i}]", labels=labels)
     if not d.column:
         raise ResolveError("column.unknown", table=d.table, column="")
     column = _reached(snapshot, counted, d.table, d.column, via=d.via, field=f"dimensions.{i}")
@@ -854,7 +879,11 @@ def _one(
     `filter_paths`: each condition's place in it."""
     period_asked = spec.period is not None
     if figures is None:
-        figures = [Placed(i, m) for i, m in enumerate(spec.measures) if m.derive is None]
+        figures = [
+            Placed(i, m)
+            for i, m in enumerate(spec.measures)
+            if m.derive is None and m.labels is None
+        ]
     measures = tuple(
         _measure(
             snapshot,
@@ -881,22 +910,32 @@ def _one(
     )
     # A name the answer shows as a breakdown of its own (an artifact's name asked beside
     # its id) is shown once, as asked: not again as the key's name.
-    broken_down = {d.column for d in dimensions if d.grain is None and not d.bins}
+    broken_down = {
+        d.column for d in dimensions if d.grain is None and not d.bins and d.labels is None
+    }
     dimensions = tuple(replace(d, name=None) if d.name in broken_down else d for d in dimensions)
     # A condition on the periods' table chooses the periods (definition table during), not the rows.
-    filters = tuple(
-        (f"filters[{i}]", _condition(snapshot, base, c, field=f"filters.{i}"))
-        for i, c in zip(paths, spec.filters, strict=True)
-        if during is None or c.table != during.rows.other.id
-    )
+    kept = [
+        (i, w)
+        for i, w in zip(paths, spec.filters, strict=True)
+        if during is None or not isinstance(w, Condition) or w.table != during.rows.other.id
+    ]
+    written = [
+        (path, c, bound)
+        for i, w in kept
+        for c, bound, path in row_conditions(
+            snapshot, base, w, "-", f"filters.{i}", f"filters[{i}]"
+        )
+    ]
+    filters = tuple((path, bound) for path, _, bound in written)
     period = _period(snapshot, spec, counted, today, question)
     presences = tuple(
         rows_in(snapshot, spec, base, r, f"rows_in[{i}]", reading)
         for i, r in enumerate(spec.rows_in)
     ) + tuple(
-        _entered(snapshot, base, c, f"filters[{i}]")
-        for i, c in zip(paths, spec.filters, strict=True)
-        if c.reading == "entries"
+        _entered(snapshot, base, c, path)
+        for path, c, _ in written
+        if isinstance(c, Condition) and c.reading == "entries"
     )
     named = frozenset(counted_columns(snapshot, spec, base))
     windows = tuple(
@@ -947,6 +986,7 @@ def _one(
         derived=derived,
         top_per_group=_top_per_group(spec),
         compare=_compare(spec, measures),
+        labels=group_labels(spec, {m.index: figure_kind(m) for m in measures}),
         rows_in=presences,
         windows=windows,
         during=during,
@@ -957,16 +997,20 @@ def _one(
 def _states_of_the_rows_days(
     measures: Iterable[BoundMeasure],
     dimensions: Iterable[BoundDimension],
-    filters: Iterable[tuple[SpecPath, BoundPredicate]],
+    filters: Iterable[tuple[SpecPath, BoundCondition]],
 ) -> None:
     """Definition table join.snapshot_day: a condition, a breakdown or a figure read from a daily
     snapshot the counted rows reach is its state on each row's own day, met by a join
     aligned by day. Over a period the rows have days of their own: through a join not
     aligned it would be read on the snapshot's newest day instead (another day's state),
     refused."""
-    columns = [p.column for _, p in filters] + [d.column for d in dimensions]
+    columns = [x for _, p in filters for x in condition_columns(p)]
+    columns += [d.column for d in dimensions if d.labels is None]
+    for d in dimensions:
+        if d.labels is not None:
+            columns += [x for c, _ in d.labels.branches for x in condition_columns(c)]
     for m in measures:
-        columns += [p.column for p in (*m.metric_filters, *m.filters)]
+        columns += [x for p in (*m.metric_filters, *m.filters) for x in condition_columns(p)]
         if m.target is not None:
             columns.append(m.target)
         if m.expression is not None:
@@ -999,7 +1043,7 @@ def _during(
     periods = _table(snapshot, asked.table)
     if any(m.table == periods.id for m in spec.measures):
         raise Unsupported("plan.unplanned", field="during")  # a figure of the periods
-    own = [c for c in spec.filters if c.table == periods.id]
+    own = [c for c in columns_written(spec.filters, "during") if c.table == periods.id]
     # The subject the periods are of: the one asked (`per`), else the periods' table
     # itself where the counted rows hold its key (orders inside their user's periods: the
     # user), else the subject their rows_in would tie through (phase 1's `tie`, its direct
@@ -1092,8 +1136,11 @@ def _bare(table: str, f: Any) -> Condition:
 def _entries_placed(spec: QuerySpec) -> None:
     """Entries are read of the question's or a measure's own conditions (where a row is
     counted); anywhere else (another table's rows, a window's anchor) they would be the
-    entries of rows the question does not count."""
-    placed = {id(c) for c in spec.filters} | {id(c) for m in spec.measures for c in m.filters}
+    entries of rows the question does not count. One in a tree of them is placed (and
+    refused there unless every row holds it: condition.entries_alternative)."""
+    placed = {id(c) for c in column_leaves(spec.filters)} | {
+        id(c) for m in spec.measures for c in column_leaves(m.filters)
+    }
     for c in sticky_conditions(spec):
         if c.reading == "entries" and id(c) not in placed:
             raise ResolveError("condition.entries_where", column=c.column)
@@ -1602,7 +1649,9 @@ def ranking(spec: QuerySpec) -> tuple[int, BoundSort | None]:
     not counted over every row: definition table measure.overall) and the order the
     question asks them shown in (sort), each a measure of the spec (definition table
     order.asked)."""
-    first = next((i for i, m in enumerate(spec.measures) if m.overall is None), 0)
+    first = next(
+        (i for i, m in enumerate(spec.measures) if m.overall is None and m.labels is None), 0
+    )
     ranked = spec.top.measure if spec.top else first
     asked = spec.sort
     for measure in (ranked, *([asked.measure] if asked else [])):
@@ -1631,26 +1680,8 @@ def figure_kind(m: BoundMeasure) -> str:
 
 
 def _compare(spec: QuerySpec, measures: Iterable[BoundMeasure]) -> tuple[BoundCompare, ...]:
-    """Each comparison of a figure with a number or another figure of its kind (Trino
-    compares no date, text or boolean with a number: TYPE_MISMATCH)."""
+    """Each comparison of a figure with a number or another figure of its kind."""
     kinds = {m.index: figure_kind(m) for m in measures}
-    found = []
-    for i, c in enumerate(spec.compare):
-        for ref in (c.measure, c.other):
-            if ref is not None and not 0 <= ref < len(spec.measures):
-                raise ResolveError("compare.index", measure=ref)
-        if (c.other is None) == (c.value is None):
-            raise ResolveError("compare.value")
-        mine = kinds.get(c.measure, "number")
-        theirs = kinds.get(c.other, "number") if c.other is not None else "number"
-        if mine != theirs:
-            other = spec.measures[c.other].label if c.other is not None else f"{c.value:g}"
-            raise ResolveError(
-                "compare.unlike", measure=spec.measures[c.measure].label, kind=mine, other=other
-            )
-        found.append(
-            BoundCompare(
-                measure=c.measure, op=c.op, other=c.other, value=c.value, source=f"compare[{i}]"
-            )
-        )
-    return tuple(found)
+    return tuple(
+        figure_compared(spec, kinds, c, f"compare[{i}]") for i, c in enumerate(spec.compare)
+    )

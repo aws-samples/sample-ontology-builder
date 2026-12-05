@@ -39,7 +39,7 @@ from collections import Counter
 from typing import Any
 
 import sqlglot
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 from sqlglot import exp
 
 from core.knowledge.identifiers import physical_ids
@@ -47,7 +47,13 @@ from core.knowledge.labels import name_words, note_names
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
 from core.query.alike_tables import _mentioned, _read, named_values
 from core.query.notes import Note, note
-from core.query.spec import Condition, QuerySpec
+from core.query.spec import (
+    Condition,
+    ConditionTree,
+    QuerySpec,
+    condition_columns,
+    required,
+)
 from core.query.stated_scopes import every_of, kind_said, left_out, stated
 
 # A test of the column's nulls holds no value and names none other (F11): the default
@@ -353,6 +359,10 @@ def _condition(ref: TermRef) -> Condition:
     return Condition(table=ref.table or "", column=ref.column or "", op="in", value=values)
 
 
+# A written condition: on a column, or a tree of them (spec.ConditionTree).
+_WRITTEN: TypeAdapter[Condition | ConditionTree] = TypeAdapter(Condition | ConditionTree)
+
+
 def _level_tables(snapshot: KnowledgeSnapshot, level: Any) -> set[str]:
     """The tables whose rows a query level (the spec, or its inner query) counts: its
     figures' (and their denominators'), its breakdowns', its conditions', its funnel's and
@@ -366,7 +376,7 @@ def _level_tables(snapshot: KnowledgeSnapshot, level: Any) -> set[str]:
         if below in metrics:
             found.add(metrics[below].table)
     found |= {d.table for d in level.dimensions}
-    found |= {c.table for c in level.filters}
+    found |= {table for c in level.filters for table, _ in condition_columns(c)}
     if isinstance(level, QuerySpec):
         if level.records_from is not None:
             found.add(level.records_from.table)
@@ -410,7 +420,7 @@ def _places(
         found += [
             at["measures"][i]
             for i, m in enumerate(level.measures)
-            if any(c.table == ref.table for c in m.filters)
+            if any(table == ref.table for c in m.filters for table, _ in condition_columns(c))
         ]
     found += [r for r in _rows_ins(written) if r.get("table") == ref.table]
     if written.get("during") and written["during"].get("table") == ref.table:
@@ -424,7 +434,8 @@ def _placed(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> Query
     shown = json.loads(_condition(ref).model_dump_json())
     written = json.loads(spec.model_dump_json())
     for where in _places(snapshot, spec, written, ref):
-        held = [Condition.model_validate(c) for c in where.get("filters") or []]
+        # Held by a condition every row it keeps holds (never one of an alternative).
+        held = required(_WRITTEN.validate_python(c) for c in where.get("filters") or [])
         if not any((c.table, c.column) == (ref.table, ref.column) and _own(c, ref) for c in held):
             where["filters"] = [*(where.get("filters") or []), shown]
     return QuerySpec.model_validate(written)
@@ -918,7 +929,10 @@ def without_default(spec: QuerySpec, term: TermKnowledge) -> QuerySpec:
     refs = [r for r in term.refers if r.table and r.column and r.values]
 
     def own(condition: dict[str, Any]) -> bool:
-        found = Condition.model_validate(condition)
+        # A default is placed as a condition of its own, never inside a tree.
+        found = _WRITTEN.validate_python(condition)
+        if not isinstance(found, Condition):
+            return False
         return any(
             (found.table, found.column) == (r.table, r.column) and _own(found, r) for r in refs
         )

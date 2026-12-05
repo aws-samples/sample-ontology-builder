@@ -22,7 +22,7 @@ from typing import Any
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.notes import Note, note
-from core.query.spec import Condition, Dimension, QuerySpec
+from core.query.spec import Condition, Dimension, QuerySpec, with_leaves
 
 
 @dataclass(frozen=True)
@@ -121,12 +121,21 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
         notes.append(note("document.route", reference=reference, document=document))
         return ref.model_copy(update={"table": table, "column": column, "via": list(via)})
 
+    def read_condition(c: Condition) -> Condition:
+        routed = read(c)
+        assert isinstance(routed, Condition)
+        return routed
+
+    # A tree's conditions on a column are each read as one alone is (cond.tree); its
+    # numbers computed on each row are as written.
     changed = spec.model_copy(
         update={
-            "filters": [read(f) for f in spec.filters],
+            "filters": [with_leaves(f, read_condition) for f in spec.filters],
             "dimensions": [read(d) for d in spec.dimensions],
             "measures": [
-                m.model_copy(update={"filters": [read(f) for f in m.filters]})
+                m.model_copy(
+                    update={"filters": [with_leaves(f, read_condition) for f in m.filters]}
+                )
                 for m in spec.measures
             ],
         }
