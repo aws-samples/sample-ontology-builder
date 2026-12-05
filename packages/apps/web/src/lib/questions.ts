@@ -29,12 +29,25 @@ export type Measure = {
   table?: string | null;
   column?: string | null;
   /** Conditions on this measure alone (a ratio's numerator), and the rows it needs elsewhere. */
-  filters?: Condition[];
+  filters?: ConditionNode[];
   rows_in?: object[];
   derive?: Derived | null;
 };
 
 export type Condition = { table: string; column: string; op: string; value: string | string[] };
+/**
+ * A node of a condition tree: the rows where every one of its conditions holds (all_of),
+ * at least one (any_of) or none (none_of), or a number computed on each row compared.
+ */
+export type ConditionTree = {
+  all_of: ConditionNode[];
+  any_of: ConditionNode[];
+  none_of: ConditionNode[];
+};
+/** A filter: one column's condition, or a tree of conditions. */
+export type ConditionNode = Condition | ConditionTree;
+/** Whether a filter is one column's condition (not a tree of them). */
+export const isCondition = (c: ConditionNode): c is Condition => 'column' in c;
 export type TermRef = { table?: string | null; column?: string | null; values?: string[] };
 
 export type ClarifyOption = {
@@ -58,6 +71,8 @@ export type ClarifyOption = {
  */
 export type Clarification = {
   kind?: 'term' | 'choice';
+  /** mapping: a number for each value, asked with concrete proposals (used for this conversation only). */
+  reads_as?: 'stored' | 'computed' | 'condition' | 'mapping';
   term: string;
   question: string;
   options: ClarifyOption[];
@@ -104,7 +119,7 @@ export type Answer = {
     dimensions: Dimension[];
     /** The declared population of a record list; absent in older answers. */
     records_from?: { table: string } | null;
-    filters?: { table: string; column: string; op: string; value: string | string[] }[];
+    filters?: ConditionNode[];
     period: { start: string; end: string } | null;
     /** The first or last n, when the question asked for them. */
     top?: { n: number; lowest: boolean } | null;
@@ -231,7 +246,12 @@ export type Question = {
     selected_parts?: number[];
   } | null;
   /** The answer to a clarification this question was answered with, kept nowhere else. */
-  applied_answer?: { term: string; meaning: string } | null;
+  /** `assumption`: a proposal agreed to, this conversation's assumption, never kept in the knowledge. */
+  applied_answer?: {
+    term: string;
+    meaning: string;
+    assumption?: { offered?: string[]; agreed: string } | null;
+  } | null;
   /**
    * A word the question taught. `change_id`: it waits for review as a pending change;
    * `version`: taught before words waited, the version it went into.

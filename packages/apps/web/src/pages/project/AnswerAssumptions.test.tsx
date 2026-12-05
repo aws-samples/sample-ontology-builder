@@ -1,0 +1,71 @@
+import { cleanup, render } from '@testing-library/react';
+import { afterEach, expect, test } from 'vitest';
+import i18n from '../../i18n';
+import type { Note } from '../../lib/notes';
+import type { Answer } from '../../lib/questions';
+import { AnswerAssumptions } from './AnswerAssumptions';
+
+afterEach(async () => {
+  cleanup();
+  await i18n.changeLanguage('ko');
+});
+
+// Made-up schema: a grade column on a made-up review table.
+const assumed: Note = {
+  code: 'told.assumed',
+  params: { assumption: "'A' → 4, 'B' → 3, 'C' → 2", term: '평균 등급 점수' },
+  text: '이번 분석의 가정',
+};
+const leftOut: Note = {
+  code: 'answer.figure_left_out',
+  params: { figure: '평균 등급 점수', needs: '등급마다 셀 점수' },
+  text: '계산하지 않았습니다',
+};
+
+function answer(notes: Note[]): Answer {
+  return {
+    question: '리뷰 수와 평균 등급 점수',
+    status: 'answered',
+    engine: 'queryspec',
+    spec: null,
+    sql: 'SELECT COUNT(*) AS reviews FROM fixture_reviews',
+    columns: ['리뷰 수'],
+    column_types: ['bigint'],
+    rows: [['12']],
+    notes,
+    message: '',
+    clarification: null,
+    knowledge_version: 1,
+    elapsed_ms: {},
+    scanned_bytes: 0,
+  };
+}
+
+test('an agreed assumption and a figure left out are shown beside the figures', async () => {
+  await i18n.changeLanguage('en');
+  const { container } = render(<AnswerAssumptions answer={answer([assumed, leftOut])} />);
+  const [shown, out] = [...container.querySelectorAll('.answer-assumption')];
+  expect(shown).toHaveTextContent("This analysis's assumption: 'A' → 4, 'B' → 3, 'C' → 2");
+  expect(shown).toHaveTextContent('not saved to the knowledge');
+  expect(out).toHaveClass('answer-left-out');
+  expect(out).toHaveTextContent("'평균 등급 점수' was not calculated. It needs: 등급마다 셀 점수");
+  expect(container.textContent).not.toContain('—');
+});
+
+test('each language says both notes', async () => {
+  for (const [language, said] of [
+    ['ko', '이번 분석의 가정'],
+    ['ja', 'この分析の仮定'],
+  ]) {
+    await i18n.changeLanguage(language);
+    const { container } = render(<AnswerAssumptions answer={answer([assumed, leftOut])} />);
+    expect(container).toHaveTextContent(said);
+    expect(container.querySelector('.answer-left-out')?.textContent).toMatch(/평균 등급 점수/);
+    cleanup();
+  }
+});
+
+test('an answer resting on nothing unsaid shows neither', () => {
+  const { container } = render(<AnswerAssumptions answer={answer([])} />);
+  expect(container.querySelector('.answer-assumption')).toBeNull();
+});

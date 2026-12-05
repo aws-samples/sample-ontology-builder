@@ -13,6 +13,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
 import { Dialog } from '../../components/Dialog';
+import { TextLimit } from '../../components/TextLimit';
+import { withinQuestionLimit } from '../../lib/question-limit';
 import {
   evaluationsApi,
   evaluationKeys,
@@ -157,6 +159,11 @@ export function ReferenceEditor({
       question.current?.focus();
       return;
     }
+    // Past the limit the question stays as written; TextLimit says how long it is.
+    if (!withinQuestionLimit(draft.question)) {
+      question.current?.focus();
+      return;
+    }
     const missing = draft.checks.findIndex((c) => !checkReady(c));
     if (missing >= 0) {
       setExpanded(checkKeys[missing]);
@@ -222,12 +229,12 @@ export function ReferenceEditor({
             autoFocus
             required
             rows={2}
-            maxLength={4000}
             placeholder={t('editor.questionPlaceholder')}
             aria-describedby={`${prefix}-question-hint`}
             value={draft.question}
             onChange={(e) => field('question', e.target.value)}
           />
+          <TextLimit text={draft.question} />
         </div>
         <p id={`${prefix}-question-hint`}>{t('editor.questionHint')}</p>
       </div>
@@ -508,7 +515,10 @@ export function ReferenceEditor({
           <Button variant="secondary" onClick={onCancel}>
             {t('cancel')}
           </Button>
-          <Button type="submit" disabled={save.isPending || disabled}>
+          <Button
+            type="submit"
+            disabled={save.isPending || disabled || !withinQuestionLimit(draft.question)}
+          >
             {save.isPending ? t('saving') : (saveLabel ?? t('save'))}
           </Button>
         </div>

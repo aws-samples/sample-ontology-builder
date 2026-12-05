@@ -21,6 +21,7 @@ from pydantic import (
     model_validator,
 )
 
+from core.knowledge.model import Assumption
 from core.query.answer import Answer
 from core.query.column_schema import ColumnSchema, read_schema
 from core.query.firewall import DataScope
@@ -110,6 +111,9 @@ class KnowledgeAdded(BaseModel):
     change_id: str | None = None
     # Set on words taught before they waited for review: the version they went into.
     version: int | None = None
+    # An answer to Knoria's proposals (core.knowledge.model.Assumption): the one agreed to
+    # is this conversation's assumption, carried to its later questions; never taught.
+    assumption: Assumption | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AnsweredScope(BaseModel):

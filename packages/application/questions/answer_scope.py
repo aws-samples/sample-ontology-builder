@@ -599,6 +599,7 @@ COMPUTED_NOTES = frozenset(
         "answer.retried_doubted",
         "answer.retried_constant_figure",
         "answer.retried_unshown",
+        "answer.retried_partial",
         "answer.constant_figure_kept",
         "answer.catalog_linked",
         "answer.catalog_trimmed",
@@ -632,8 +633,13 @@ SAID_NOTES = frozenset(
         "told.column_unread",
         "told.part_unheld",
         "told.declined",
+        # A column's values read as numbers no one gave, and a proposal the person agreed
+        # to (value_mappings, proposals), in their own values and words.
+        "told.mapping_unsourced",
+        "told.assumed",
         # What a path's first writing did and was sent back for, in its own values.
         "sent_back.untold_value",
+        "sent_back.mapping_unsourced",
         "sent_back.restricting_dropped",
         "sent_back.restricting_guessed",
         "sent_back.unkept",
@@ -645,6 +651,7 @@ SAID_NOTES = frozenset(
         "group.no_value",
         "group.named",  # the table of names it read beside the answer's SQL
         "answer.asked_unshown",  # the question's words for what the result does not show
+        "answer.figure_left_out",  # the question's words for a figure left out, its needs
         "value.document_labels",
         "value.document_names",
         "table.picked_by_value",

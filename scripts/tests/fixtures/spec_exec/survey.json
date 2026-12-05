@@ -1,0 +1,89 @@
+{
+ "about": "Five survey responses, two without a score: an average over the scored responses (3) and one counting a missing score as 0 (1.8) differ, as do every response (5) and the scored ones (3).",
+ "tables": [
+  {
+   "id": "survey.responses",
+   "role": "event",
+   "label": "설문 응답",
+   "description": "설문 응답 한 건마다 한 행. 점수를 남기지 않은 응답은 점수가 비어 있다",
+   "grain": "응답 한 건",
+   "columns": [
+    {"name": "response_id", "type": "string", "role": "identifier", "label": "응답 ID"},
+    {"name": "respondent_id", "type": "string", "role": "identifier", "label": "응답자 ID"},
+    {"name": "answered_on", "type": "date", "role": "time", "label": "응답일"},
+    {"name": "score", "type": "double", "role": "measure", "label": "만족도 점수"}
+   ]
+  }
+ ],
+ "rows": {
+  "survey.responses": [
+   ["r1", "u1", "2026-07-01", 4.0],
+   ["r2", "u2", "2026-07-01", null],
+   ["r3", "u3", "2026-07-02", 2.0],
+   ["r4", "u4", "2026-07-02", null],
+   ["r5", "u5", "2026-07-03", 3.0]
+  ]
+ },
+ "cases": [
+  {
+   "id": "survey_average_of_scored",
+   "reading": "every_row_vs_valid_values",
+   "twin": "survey_average_missing_as_zero",
+   "question": {
+    "ko": "점수를 남긴 응답만 놓고 만족도 점수 평균은 얼마인가요?",
+    "en": "Over the responses that left a score, what is the average satisfaction score?"
+   },
+   "expected": {
+    "rows": [[3]]
+   },
+   "derivation": "scored r1 4, r3 2, r5 3: 9 / 3 = 3",
+   "uses": ["aggregation"],
+   "spec": {"answerable": true, "measures": [{"table": "survey.responses", "aggregation": "avg", "label": "평균 점수", "column": "score"}]}
+  },
+  {
+   "id": "survey_average_missing_as_zero",
+   "reading": "every_row_vs_valid_values",
+   "twin": "survey_average_of_scored",
+   "question": {
+    "ko": "점수를 남기지 않은 응답은 0점으로 쳐서, 모든 응답의 만족도 점수 평균은 얼마인가요?",
+    "en": "Counting a response without a score as 0, what is the average satisfaction score of all responses?"
+   },
+   "expected": {
+    "rows": [[1.8]]
+   },
+   "derivation": "(4 + 0 + 2 + 0 + 3) / 5 responses = 1.8",
+   "uses": ["derive:ratio"],
+   "spec": {"answerable": true, "measures": [{"table": "survey.responses", "aggregation": "sum", "label": "점수 합계", "column": "score"}, {"table": "survey.responses", "aggregation": "count", "label": "응답 수"}, {"label": "평균 점수", "derive": {"op": "ratio", "of": 0, "other": 1}}]}
+  },
+  {
+   "id": "survey_responses",
+   "reading": "every_row_vs_valid_values",
+   "twin": "survey_responses_with_score",
+   "question": {
+    "ko": "설문 응답은 모두 몇 건인가요?",
+    "en": "How many survey responses are there in all?"
+   },
+   "expected": {
+    "rows": [[5]]
+   },
+   "derivation": "r1..r5 = 5",
+   "uses": ["aggregation"],
+   "spec": {"answerable": true, "measures": [{"table": "survey.responses", "aggregation": "count", "label": "응답 수"}]}
+  },
+  {
+   "id": "survey_responses_with_score",
+   "reading": "every_row_vs_valid_values",
+   "twin": "survey_responses",
+   "question": {
+    "ko": "만족도 점수가 기록된 설문 응답은 몇 건인가요?",
+    "en": "How many survey responses have a satisfaction score recorded?"
+   },
+   "expected": {
+    "rows": [[3]]
+   },
+   "derivation": "r1, r3, r5 have a score = 3",
+   "uses": ["aggregation", "filter"],
+   "spec": {"answerable": true, "measures": [{"table": "survey.responses", "aggregation": "count", "label": "응답 수"}], "filters": [{"table": "survey.responses", "column": "score", "op": "is not null", "value": ""}]}
+  }
+ ]
+}

@@ -175,7 +175,7 @@ def _notes() -> list[Any]:
 
 def _snapshot() -> Any:
     from core.analysis.interpret import ColumnRole, Filter, TableRole
-    from core.analysis.json_text import JsonField
+    from core.analysis.json_text import AS_JSON, JsonField
     from core.knowledge.model import (
         CodeDomain,
         ColumnKnowledge,
@@ -305,8 +305,10 @@ def _snapshot() -> Any:
                         "attrs",
                         "string",
                         "attribute",
-                        # Known to a newer tree only: a field's values measured all, and
-                        # a field of numbers written as text.
+                        # Known to a newer tree only: a field's values measured all, a
+                        # field of numbers written as text, and fields beyond keys (a
+                        # tuple's position, a JSON object written as text), kept apart.
+                        json_beyond_keys_read=True,
                         json_fields=[
                             JsonField(
                                 path=["tier"],
@@ -322,6 +324,14 @@ def _snapshot() -> Any:
                                 values=["12.5", "3"],
                                 values_complete=False,
                                 numeric_text=True,
+                            ),
+                            JsonField(path=["point", 0], kind="number", seen=4),
+                            JsonField(
+                                path=["via", AS_JSON, "app"],
+                                kind="text",
+                                seen=3,
+                                values=["ios", "web"],
+                                values_complete=True,
                             ),
                         ],
                     ),
@@ -767,7 +777,8 @@ def _write() -> dict[str, Any]:
             Pair,
             Relationship,
         )
-    from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+    from core.analysis.json_text import AS_JSON, JsonField
+    from core.analysis.profile import ColumnProfile, FieldProfile, TableProfile, ValueCount
     from core.documents.model import (
         Document,
         DocumentKnowledgeBasis,
@@ -1438,6 +1449,37 @@ def _write() -> dict[str, Any]:
                     distinct=300,
                     values_complete=False,
                     values=[ValueCount(value="1", count=2), ValueCount(value="2", count=1)],
+                ),
+                # Known to a newer tree only: fields beyond keys and their profiles, kept
+                # apart from those of keys only.
+                ColumnProfile(
+                    name="attrs",
+                    type="string",
+                    non_null=500,
+                    distinct=480,
+                    values_complete=False,
+                    values=[],
+                    json_fields=[
+                        JsonField(path=["tier"], kind="text", seen=4),
+                        JsonField(path=["point", 0], kind="number", seen=4),
+                        JsonField(path=["via", AS_JSON, "app"], kind="text", seen=3),
+                    ],
+                    json_beyond_keys_read=True,
+                ),
+            ],
+            json_field_profiles=[
+                FieldProfile(
+                    name=f"attrs.{field.name}",
+                    type="varchar",
+                    path=field.path,
+                    non_null=4,
+                    distinct=2,
+                    values_complete=True,
+                    values=[ValueCount(value="1", count=2), ValueCount(value="2", count=2)],
+                )
+                for field in (
+                    JsonField(path=["tier"], kind="text", seen=4),
+                    JsonField(path=["point", 0], kind="number", seen=4),
                 )
             ],
             scanned_bytes=10,

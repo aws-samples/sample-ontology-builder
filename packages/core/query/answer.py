@@ -96,6 +96,7 @@ from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
 from core.query.plan_only import chooses_a_role, plan_only
 from core.query.previous_answer import FOLLOWS_ELSEWHERE
+from core.query.proposals import asked_again, asked_before, options_of, rest_asked
 from core.query.read import Read, ReadJoin, ReadMembership, answer_read
 from core.query.refusals import KO, UNRESOLVED_EMPTY
 from core.query.relative_days import (
@@ -1088,13 +1089,16 @@ def _spec_path(
         ), failure
 
     unsaid_spent = 0
+    # The reading spent asking the rest of a question answered whose one figure was asked
+    # already and cannot be computed (proposals.asked_again): it takes no other check's turn.
+    partial_spent = 0
     # The restricting words sent back to be kept by what is given or asked (_sent_word_asked).
     sent_words: list[str] = []
     for attempt in itertools.count():
         # The readings spent on corrections, the one a value or a restricting word nothing
         # given says took aside (untold_values, restricting_words): it takes no other
         # check's turn, each still sends its reading back once.
-        tries = attempt - unsaid_spent
+        tries = attempt - unsaid_spent - partial_spent
         if not state.can_read(attempt):
             break
         on_step("retry" if attempt else "interpret")
@@ -1162,6 +1166,29 @@ def _spec_path(
                 return refused_via()
         # A word read as a computed figure is asked how it is computed (computed_terms).
         spec = as_asked(authored.spec, answered)
+        if (word := asked_again(state.snapshot, authored.spec, spec)) is not None:
+            if not partial_spent and not authored.replayed and state.via_repair is None:
+                # Its one figure asked already and still not computable: the rest of the
+                # question is answered, that figure named with what it needs; never a
+                # whole refusal for it, never asked a third time (2026-12-05 ruling).
+                partial_spent = 1
+                state = replace(
+                    state,
+                    failed=(
+                        authored.spec,
+                        rest_asked(state.snapshot, word, told_parts.SPEC_ASK_MAPPING),
+                    ),
+                    why="partial",
+                    readings=state.readings + 1,
+                )
+                continue
+            if spec.clarify is not None:
+                spec = spec.model_copy(
+                    update={
+                        "clarify": None,
+                        "reason": asked_sentence("mapping_unsaid", options="", word=word),
+                    }
+                )
         state = replace(state, written=spec)
         result.spec = spec
         # Re-authoring could silently change a selected relationship, including a
@@ -1204,30 +1231,36 @@ def _spec_path(
         from core.query import condition_coverage, restricting_words, untold_values
         from core.query.restricting_words import ASK_CLARIFY
 
-        if not attempt and not authored.replayed and state.via_repair is None:
+        checked = attempt == partial_spent and not authored.replayed
+        if checked and state.via_repair is None:
             # A condition the question states by a number that the spec holds nowhere, or
             # a number of the person's answer to what it asked back (told_parts): read once
             # more, told which. Read so again, it goes on as read: a number the spec says
             # another way (a share, a unit) is not refused for its form.
             lost = condition_coverage.dropped(question, spec)
             told_lost = told_parts.spec_unheld(state.snapshot, spec)
+            # A column's values read as numbers no one gave (value_mappings): read once
+            # more, told to ask with proposals or to leave that figure out.
+            unsourced = told_parts.spec_unsourced(state.snapshot, spec)
             # A value its conditions keep rows by that nothing given says, or a word of
             # the question narrowing its rows kept by nothing given (untold_values,
             # restricting_words): in the same turn, once.
             untold, unread = _spec_unsaid(
                 state.snapshot, question, spec, today, history, answered, chosen
             )
-            if lost or told_lost or untold or unread:
+            if lost or told_lost or unsourced or untold or unread:
                 log.info(
-                    "spec.condition_dropped %s told=%d untold=%d restricting=%d",
+                    "spec.condition_dropped %s told=%d mapping=%d untold=%d restricting=%d",
                     json.dumps(lost, ensure_ascii=False),
                     len(told_lost),
+                    len(unsourced),
                     len(untold),
                     len(unread),
                 )
                 repairs = [
                     *([condition_coverage.repair(lost)] if lost else []),
                     *([told_parts.spec_repair(told_lost)] if told_lost else []),
+                    *([told_parts.spec_mapping_repair(unsourced)] if unsourced else []),
                     *([untold_values.repair(untold, ASK_CLARIFY)] if untold else []),
                     *([restricting_words.sent_back(unread, ASK_CLARIFY)] if unread else []),
                 ]
@@ -1236,15 +1269,24 @@ def _spec_path(
                 # the next reading refuses without asking (_sent_word_asked).
                 sent_back += [
                     *(note("sent_back.condition_dropped", words=w) for w in lost),
+                    *(told_parts.mapping_sent(u) for u in unsourced),
                     *untold_values.sent_notes(untold),
                     *restricting_words.sent_notes(unread),
                 ]
                 sent_words += [u.record.words for u in unread]
                 state = replace(state, failed=(spec, "\n".join(repairs)), why="compile")
-                if not lost and not told_lost:
+                if not lost and not told_lost and not unsourced:
                     unsaid_spent = 1
                     state = replace(state, readings=state.readings + 1)
                 continue
+        if not authored.replayed and (still := told_parts.spec_unsourced(state.snapshot, spec)):
+            # Read again and still reading values as numbers no one gave: never computed so.
+            # A later path, writing its own query, is held to the same (told_parts).
+            said = asked_sentence("mapping_unsaid", options="", word=still[0].term)
+            refused = result.model_copy(
+                update={"status": "not_answerable", "message": said, "spec": spec}
+            )
+            return refused, _fell(MAPPING_UNSOURCED, said)
         if (
             fresh is not None
             and (
@@ -1787,6 +1829,11 @@ def _asks_through_self_join(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> boo
     )
 
 
+# A reading still reading a column's values as numbers no one gave, after it was told
+# (value_mappings): not computed; a later path, held to the same, tries.
+MAPPING_UNSOURCED = "told.mapping_unsourced"
+
+
 def _what_it_asks(
     result: Answer,
     spec: QuerySpec,
@@ -2268,6 +2315,9 @@ def _found(
         # Written over a cut catalog (trim.py): a reader knows not all of it was shown.
         result.notes.append(note("answer.catalog_trimmed"))
     result.notes += said
+    # A figure asked that the spec left out for want of what no one gave: named, with what
+    # it needs, before the review reads the notes (a figure left out so is no difference).
+    result.notes += [n for n in left_out_said(spec.outputs) if n not in result.notes]
     if len(rows.rows) > spec.limit:
         # Read one row beyond those shown: cut only when there were more. A series
         # keeps its newest rows, the one beyond them read first.
@@ -4036,7 +4086,7 @@ def _cascade(
     if first.status == "answered" and first.engine == "queryspec" and first.sql:
         # What its SQL left out of a definition in hand, said (told_parts).
         first = first.model_copy(
-            update={"notes": [*first.notes, *told_parts.said(snapshot, first.sql)]}
+            update={"notes": [*first.notes, *told_parts.said(snapshot, first.sql, mappings=False)]}
         )
     if fell is None or not goes_on(fell) or not later:
         return _gated(first.model_copy(update={"fallthrough": [fell] if fell else []}), fell)
@@ -4098,6 +4148,8 @@ def _cascade(
         if got.unshown:
             # What the question asked to be shown and the result does not show as asked.
             notes.append(note(ASKED_UNSHOWN, outputs=", ".join(got.unshown)))
+        # A figure left out for want of what no one gave: named, with what it needs.
+        notes += left_out_said(got.outputs)
         own = next((n.text for n in notes if n.code == "text"), "")
         # The attempts before it, as shown: one whose words deny a step this SQL takes is
         # a neutral word on the attempt (its reason kept for the fall-through report).
@@ -4537,15 +4589,22 @@ def _asked_undefined(
     meaning (Undefined kind meaning: a formula, a threshold) is the asker's to tell, asked
     with no options, whatever the writer offered. A value the data gives in ways the
     person picks (kind derivable) is asked with those ways (_derived_ways), an option
-    picked being the term's meaning (terms.term_from_option)."""
-    named = {
-        t.term.strip().casefold() for t in snapshot.terms if t.source.startswith("conversation:")
-    }
+    picked being the term's meaning (terms.term_from_option). A number for each value of
+    a column no one gave (kind mapping) is asked with the writer's concrete proposals,
+    none applied until the person picks or agrees to one, even of a word they answered
+    before without giving it ("use whatever you use"); proposed once, never again: the
+    answer names the figure as left out (proposals)."""
     for word in undefined:
         term, question = word.term.strip(), word.question.strip()
-        if term and question and term.casefold() not in named:
-            ways = _derived_ways(snapshot, word) if word.kind == "derivable" else []
-            return Clarification(kind="term", term=term, question=question, options=ways)
+        if not term or not question or asked_before(snapshot, term, word.kind, word.options):
+            continue
+        if word.kind == "mapping":
+            options = options_of(snapshot, term, word.options)
+            return Clarification(
+                kind="term", term=term, question=question, options=options, reads_as="mapping"
+            )
+        ways = _derived_ways(snapshot, word) if word.kind == "derivable" else []
+        return Clarification(kind="term", term=term, question=question, options=ways)
     return None
 
 
@@ -4577,6 +4636,17 @@ def _derived_ways(snapshot: KnowledgeSnapshot, word: Undefined) -> list[Option]:
 PERIOD_COLUMN = "period.column_differs"
 # A later path's result not showing what the question asked (asked_outputs.py).
 ASKED_UNSHOWN = "answer.asked_unshown"
+# A figure the question asks that its writer left out for want of what no one gave.
+FIGURE_LEFT_OUT = "answer.figure_left_out"
+
+
+def left_out_said(outputs: Sequence[AskedOutput]) -> list[Note]:
+    """Each asked figure left out for want of what no one gave (asked_outputs.left_out),
+    named with what it needs: the answer is the rest, never shown as if complete."""
+    return [
+        note(FIGURE_LEFT_OUT, figure=o.asked.strip(), needs=plain(o.needs, 300))
+        for o in asked_outputs.left_out(outputs)
+    ]
 
 
 def _later_window(got: PathAnswer) -> tuple[PathAnswer, list[Note]]:
@@ -4870,7 +4940,7 @@ def _later_doubt(
             **({"default_scope": default_scope} if default_scope else {}),
         },
         got.sql,
-        [*got.notes, *texts(cut)],
+        [*got.notes, *texts(cut), *texts(left_out_said(got.outputs))],
         got.columns,
         got.rows,
         client=client,
@@ -4941,7 +5011,10 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     try:
         with (
             question_read(),
-            told_parts.told_with(options.get("answered")),
+            told_parts.told_with(
+                options.get("answered"),
+                [question, *(str(t.get("question", "")) for t in options.get("history") or ())],
+            ),
             lifting(snapshot, question) as (snapshot, chosen_all),
         ):
             given = _rows_said(_answer(question, snapshot, **options))
