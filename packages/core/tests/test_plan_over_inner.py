@@ -229,3 +229,40 @@ def test_each_inner_refusal_is_said_by_its_code():
             compile_plan(known, s, today_is=T)
         codes.append(refused.value.code)
     assert codes == ["over.inner_along"]
+
+
+def test_the_inner_cut_is_said_by_the_figure_it_ranks_its_count_and_its_subjects():
+    """over.inner_top / over.inner_bottom name the figure ranked (by its own label, the
+    second when `measure` names it), how many are kept and the subjects ties break by."""
+    planned, _ = answered(
+        over(PAID, MINUTES, outer=[outer("sum", "m0", "top paid")], top={"n": 2, "measure": 1})
+    )
+    [said] = [n for n in planned.notes if n.code.startswith("over.inner_")]
+    assert (said.code, said.params) == (
+        "over.inner_top",
+        {"measure": "minutes", "n": 2, "by": "member, city"},
+    )
+    planned, _ = answered(
+        over(PAID, outer=[outer("sum", "m0", "least paid")], top={"n": 1, "lowest": True})
+    )
+    [said] = [n for n in planned.notes if n.code.startswith("over.inner_")]
+    assert (said.code, said.params) == (
+        "over.inner_bottom",
+        {"measure": "paid", "n": 1, "by": "member, city"},
+    )
+    # No inner top: no cut said.
+    planned, _ = answered(over(PAID, outer=[outer("sum", "m0", "all paid")]))
+    assert not [n for n in planned.notes if n.code.startswith("over.inner_")]
+
+
+def test_an_inner_comparison_is_said_by_the_inner_figures_own_labels():
+    planned, _ = answered(
+        over(
+            PAID,
+            MINUTES,
+            outer=[outer("count", "d0", "members")],
+            compare=[{"measure": 0, "op": ">", "other": 1}],
+        )
+    )
+    [said] = [n for n in planned.notes if n.code == "compare.kept"]
+    assert said.params["measure"] == "paid" and said.params["other"] == "minutes"

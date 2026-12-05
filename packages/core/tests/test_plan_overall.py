@@ -319,3 +319,55 @@ def test_a_plan_of_no_shown_rows_is_not_lowered():
 def _key_outputs(beside: Beside, main: Aggregate):
     shown = next(n for n in walk(beside.input) if hasattr(n, "outputs"))
     return [o for o in shown.outputs if o.name in {k.name for k in main.grain}]
+
+
+SHIFTED = table(
+    "lab.shifted",
+    [
+        column("reading_id", "string", "identifier"),
+        column("site", "string", "code", values=["north", "south"]),
+        column("kind", "string", "code", values=["air", "soil"]),
+        column("shift", "string", "code", values=["day", "night"]),
+        column("level", "bigint", "measure"),
+        column("taken_on", "date", "time"),
+    ],
+    key_columns=["reading_id"],
+    key_verified=True,
+)
+
+
+def test_an_overall_is_said_by_its_figure_and_the_dimensions_it_keeps_in_order():
+    from core.query.plan.render import describe
+
+    planned, _ = answered(
+        spec(mean(), mean("overall mean", overall={}), dimensions=[SITE], period=JULY)
+    )
+    [said] = [n for n in planned.notes if n.code.startswith("measure.overall")]
+    assert (said.code, said.params) == ("measure.overall", {"measure": "overall mean"})
+    beside = next(n for n in walk(planned.plan) if isinstance(n, Beside))
+    shown = describe(beside)
+    assert shown["on"] == "every row" and shown["figures"] == list(beside.figures)
+    assert shown["parts"] == [describe(beside.other)] and "input" in shown
+
+    known = snapshot([SHIFTED])
+    rows = {"lab.shifted": [("r1", "north", "air", "day", 10, date(2026, 7, 1))]}
+    shifted = {"table": "lab.shifted", "column": "level", "aggregation": "avg"}
+    planned, _ = answered(
+        spec(
+            {**shifted, "label": "mean level"},
+            {**shifted, "label": "site and kind mean", "overall": {"within": [0, 1]}},
+            dimensions=[
+                {"table": "lab.shifted", "column": c, "label": c} for c in ("site", "kind", "shift")
+            ],
+            period=JULY,
+        ),
+        known,
+        rows,
+    )
+    [said] = [n for n in planned.notes if n.code.startswith("measure.overall")]
+    assert (said.code, said.params) == (
+        "measure.overall_within",
+        {"measure": "site and kind mean", "within": "site, kind"},
+    )
+    beside = next(n for n in walk(planned.plan) if isinstance(n, Beside))
+    assert describe(beside)["on"] == list(beside.on) and len(beside.on) == 2
