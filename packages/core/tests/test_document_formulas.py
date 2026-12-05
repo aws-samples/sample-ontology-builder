@@ -169,3 +169,27 @@ def test_a_definition_naming_no_column_is_given_as_its_words_and_never_to_a_scop
     assert term.term == cohort.word and "OMI is above 30%" in term.meaning
     # A reader kept to part of the data is given no document text it reads nothing by.
     assert not within_view(SHOT, read)
+
+
+def test_a_formula_the_spec_computes_on_each_row_is_compiled_and_a_part_of_it_is_not():
+    def times(left, right, op="*"):
+        return {"op": op, "left": left, "right": right}
+
+    def read(name):
+        return {"column": {"table": "lab.signals", "column": name}}
+
+    whole = times(
+        times(times({"number": 1}, read("FalsePosProb"), "-"), read("DecodeConf")),
+        times(read("SnrDb"), {"number": 0.1}, "-"),
+    )
+    measure = {"table": "lab.signals", "aggregation": "avg", "label": "CCS"}
+    found = _through_the_answer(
+        {"answerable": True, "measures": [{**measure, "expression": whole}]}
+    )
+    assert found.sql and "DecodeConf" in found.sql
+    assert not any(f.shape == "definition.formula" for f in found.fallthrough)
+    # A part of it (SNQI's column read by no expression) is the approximation, never compiled.
+    part = times(read("FalsePosProb"), read("DecodeConf"))
+    found = _through_the_answer({"answerable": True, "measures": [{**measure, "expression": part}]})
+    assert found.sql == ""
+    assert any(f.shape == "definition.formula" for f in found.fallthrough)

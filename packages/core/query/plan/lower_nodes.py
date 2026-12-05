@@ -12,6 +12,7 @@ from sqlglot import exp
 
 from core.query.plan.bound import BoundColumn, BoundPredicate, OwnRule, ParentRule
 from core.query.plan.errors import PlanBug, Unsupported
+from core.query.plan.expression import sql_type_of
 from core.query.plan.lower_calendar import (
     _covered,
     _covered_from,
@@ -64,6 +65,7 @@ from core.query.plan.lower_values import (
     as_day,
     bucket,
     compare,
+    expression_sql,
     in_period,
     typed,
 )
@@ -395,6 +397,8 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
         target = col(q.base, GAP)
     if m.elapsed is not None:
         target = _elapsed(q, m.elapsed)
+    if measure.expression is not None:
+        target = expression_sql(q.ref, measure.expression)
     kept = all_of(own)
     if kept is not None:
         # A figure's own conditions stay inside its aggregate, beside the others.
@@ -405,6 +409,8 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
     input_type = (
         q.type_of(measure.target)
         if measure.target is not None and measure.gap is None and m.elapsed is None
+        else sql_type_of(measure.expression, measure.label)
+        if measure.expression is not None
         else ""
     )
     return _empty_as_said(q, m, _aggregate(measure.agg, target, by, input_type=input_type), kept)

@@ -440,17 +440,40 @@ def document_term(
     )
 
 
-def says_a_formula(snapshot: KnowledgeSnapshot, question: str) -> bool:
+def _expressions_read(spec: QuerySpec) -> set[tuple[str, str]]:
+    """(table, column) of every column the spec's numbers computed on each row read (its
+    measures' expressions, its own and an inner query's)."""
+    queries = [spec, *([spec.over] if spec.over else [])]
+    return {c for q in queries for m in q.measures if m.expression for c in m.expression.columns()}
+
+
+def _computed(formulas: list[DocumentDefinition], spec: QuerySpec) -> bool:
+    """Whether an answerable spec computes each formula on each row: an expression of its
+    reads every column the formula names. Its compile then holds it (each column bound and
+    a number, each mapped value one its column holds, exact arithmetic); a formula naming no
+    column, or one these operators cannot say, is written by no expression of it."""
+    read = _expressions_read(spec) if spec.answerable else set()
+    return all(d.named and set(d.named) <= read for d in formulas)
+
+
+def says_a_formula(
+    snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None = None
+) -> bool:
     """Whether the question says a word a document defines as a formula over the
-    catalog's columns (_formulas): a figure of a row's columns at once no spec computes."""
-    return bool(_formulas(snapshot, question))
+    catalog's columns (_formulas) that the spec does not compute (_computed): a figure of a
+    row's columns at once a later path writes."""
+    found = _formulas(snapshot, question)
+    return bool(found) and not (spec is not None and _computed(found, spec))
 
 
-def needs_another_path(snapshot: KnowledgeSnapshot, question: str) -> bool:
+def needs_another_path(
+    snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None = None
+) -> bool:
     """Whether a document definition the question is read with compares a column with
-    another of its row (a share of it): no QuerySpec condition says that, so the spec
-    path does not answer with one of its own; a later path writing SQL does."""
-    return bool(_formulas(snapshot, question)) or any(
+    another of its row (a share of it), or is a formula the spec does not compute: no
+    QuerySpec condition says the first, so the spec path does not answer with one of its
+    own; a later path writing SQL does."""
+    return says_a_formula(snapshot, question, spec) or any(
         StructuredDefinition.model_validate(d.structure).comparisons
         for d in _usable(snapshot, question)
     )
