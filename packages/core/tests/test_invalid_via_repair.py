@@ -385,9 +385,15 @@ def test_a_valid_repair_still_obeys_execution_and_review_refusals(stage, monkeyp
         )
     found = ask(known, model, run, check=stage == "review")
     assert len(model.calls) == 2 and calls == ["run"]
-    assert found.status == "not_answerable"
     assert found.spec.dimensions[0].via == ["origin"]
-    assert not found.rows
+    if stage == "query":
+        assert found.status == "not_answerable" and not found.rows
+        return
+    # The repaired path is the one join between its tables (plan_only.chooses_a_role): no
+    # selection to keep from the later paths, so its doubt is kept beside it as any
+    # other's, never refused as a relationship left unconfirmed (2026-12-05).
+    assert found.refusal is None or found.refusal.code != "review.relationship_unconfirmed"
+    assert "plan_refused" in [f.kind for f in found.fallthrough]
 
 
 def test_a_relationship_changed_before_the_rewrite_cannot_use_stale_meaning():
