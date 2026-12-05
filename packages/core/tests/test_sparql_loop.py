@@ -166,7 +166,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-05: a number computed on each row from a given formula is a
         # measure's `expression`, written whole (plan/expression.py). Repinned 2026-12-05: an
         # inner query of its own (compare, top, figures of two) and a measure's `overall`.
-        == "21d824c57898b4708fd554efc39c67edc16ef8acf5345f6151cb997a2bcbc98d"
+        # Repinned 2026-12-05: a number for each value of a column is never assumed
+        # (query/semantics/mappings.md).
+        == "746578ad4046ce8255d4d6c9de701dd50de3bec93b48540fde6b556d78930cf3"
     )
 
 

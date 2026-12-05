@@ -72,7 +72,9 @@ function SingleClarifyCard({
   if (!clarification) return null;
   // A value the question left open is this question's; only an unknown word is kept.
   const relationship = clarification.options.some((option) => option.join_path);
-  const keepable = !relationship && clarification.kind !== 'choice';
+  // A number for each value Knoria proposed is this conversation's assumption, never kept.
+  const proposal = clarification.kind !== 'choice' && clarification.reads_as === 'mapping';
+  const keepable = !relationship && !proposal && clarification.kind !== 'choice';
   const answered = question.status === 'clarified' || sent;
   const readonly = !canReply || answered;
   type Choice = number | 'text';
@@ -298,7 +300,7 @@ function SingleClarifyCard({
               </span>
             </label>
           ) : (
-            <span>{t('clarify.forThisQuestion')}</span>
+            <span>{t(proposal ? 'clarify.assumptionHint' : 'clarify.forThisQuestion')}</span>
           )}
           <button
             type="button"

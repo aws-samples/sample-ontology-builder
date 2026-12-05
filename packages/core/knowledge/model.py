@@ -18,6 +18,7 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from core.analysis.interpret import (
     Aggregation,
@@ -961,6 +962,18 @@ class DefinitionStructure(Persisted):
     broader: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
+class Assumption(Persisted):
+    """A concrete proposal Knoria made in a question back (a number for each value of a
+    column it offered as options, or one written in its question) and what the person did
+    with it: `offered`, the options as they were offered (none when the question wrote
+    it); `agreed`, the one they picked or said yes to in their own words, empty when they
+    took none (left it to Knoria, or did not know). A reply that leaves the choice back is
+    no agreement: nothing is applied from it."""
+
+    offered: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    agreed: str = Field(default="", exclude_if=lambda v: not v)
+
+
 class TermKnowledge(Persisted):
     """A word of this project's own ("하늘별", "주요 국가"), defined by its users.
 
@@ -1012,6 +1025,13 @@ class TermKnowledge(Persisted):
     # before (document_definitions.adopted). Additive: a release that does not know it
     # reads the term by its meaning and refers.
     document_definition: dict[str, Any] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # A person's answer to a proposal of Knoria's (Assumption): a term of its conversation
+    # only (source conversation:), never of the knowledge. Agreed, it is this analysis's
+    # assumption, applied and said in every answer of the conversation that reads it
+    # (told_parts.assumed); offered and not agreed, the proposal is not made again.
+    assumption: SkipJsonSchema[Assumption | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
 

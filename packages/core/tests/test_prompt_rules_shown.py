@@ -95,10 +95,14 @@ PLAIN = snapshot(
 # Repinned 2026-12-05 for intent: an inner query `over` is a question of its own (tables
 # met on the subject, a figure of two or a share, its own compare and top), and a figure
 # beside the same figure over every row of the question is a measure with `overall`.
+# Repinned 2026-12-05 for intent, sparql and direct: a number a calculation reads each
+# value of a column as is never assumed (query/semantics/mappings.md): asked with
+# concrete proposals, an agreed one this analysis's assumption, one taken none of left
+# out and named with what it needs (query/value_mappings.py, query/proposals.py).
 BEFORE = {
-    intent: "dd48b11d7f84bbbfc0dd12f8a487709c90465db3148604917a5148f54e52a82f",
-    sparql: "425133b2894c9dde9fa1cabe9e91131d5f0e50dd988c03c1fc46cc16d48fdc5f",
-    direct: "093abbaec162e927e0b83e86316233d9b666deea6a32e8828511348d7ad0608f",
+    intent: "a80b6ed689dadb990789e3d33b09db22c0e4c9c4c175e55eda31651485bb47f6",
+    sparql: "f60f3245219efb0389a4ce9a3b59eabcf07782078846b50145fe95ad2c8cdd16",
+    direct: "d8ee879a7cccf3099f8bac5c7eed480681bdbd5bc5bf67a52c16decc5668d241",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
