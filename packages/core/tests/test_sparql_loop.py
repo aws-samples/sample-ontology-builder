@@ -166,7 +166,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-05: a number computed on each row from a given formula is a
         # measure's `expression`, written whole (plan/expression.py). Repinned 2026-12-05: an
         # inner query of its own (compare, top, figures of two) and a measure's `overall`.
-        == "21d824c57898b4708fd554efc39c67edc16ef8acf5345f6151cb997a2bcbc98d"
+        # Repinned 2026-12-05: condition trees, an expression's `case`, and `labels` of rows
+        # and of groups (plan/conditions.py), a label or a line the question's own.
+        == "4e9f04aa5bf00fceb28e2f800cac3fbdcc1d5853b175a0de76ab7627ade3a23f"
     )
 
 

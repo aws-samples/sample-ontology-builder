@@ -28,7 +28,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.prompts import text
 from core.query.intent import catalog
 from core.query.plan import PlanBug, PlanRefusal, answer_rows, compile_plan
-from core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
+from core.query.spec import Condition, ConditionTree, Dimension, Measure, Period, QuerySpec
 from core.untrusted import BLOCK
 
 log = logging.getLogger(__name__)
@@ -145,7 +145,7 @@ def measure(
         answerable=True,
         measures=request.measures,
         dimensions=request.dimensions,
-        filters=request.filters,
+        filters=list[Condition | ConditionTree](request.filters),
         period=request.period,
     )
     label = " · ".join(m.label for m in request.measures)
