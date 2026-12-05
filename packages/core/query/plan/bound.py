@@ -173,6 +173,38 @@ class BoundGap:
 
 
 @dataclass(frozen=True)
+class BoundNumber:
+    """A number of an expression, exact as it was written."""
+
+    value: Decimal
+
+
+@dataclass(frozen=True)
+class BoundMapped:
+    """A column's values read as numbers (spec Mapped): each value the column was measured
+    to hold, its number; every other row `otherwise` (None: no number, NULL)."""
+
+    column: BoundColumn
+    numbers: tuple[tuple[str, Decimal], ...]
+    otherwise: Decimal | None
+
+
+@dataclass(frozen=True)
+class BoundArithmetic:
+    """Two expressions combined (definition table measure.expression): exact but for `/`, a
+    DOUBLE quotient, NULL where the divisor is 0."""
+
+    op: Literal["+", "-", "*", "/"]
+    left: BoundExpression
+    right: BoundExpression
+
+
+# A number on each row (definition table measure.expression): a numeric column (its own, or
+# one it reaches N:1), a number, a mapped column, or two of them combined.
+BoundExpression = BoundColumn | BoundNumber | BoundMapped | BoundArithmetic
+
+
+@dataclass(frozen=True)
 class TimedMeasure:
     """A measure that takes a period: its time dimension is not optional."""
 
@@ -212,6 +244,8 @@ class TimedMeasure:
     between: BoundBetween | None = None
     # Counts only its rows within a window of days of another date (definition table window).
     window: BoundWindow | None = None
+    # Aggregates a number computed on each row (definition table measure.expression).
+    expression: BoundExpression | None = None
 
 
 @dataclass(frozen=True)
@@ -240,6 +274,7 @@ class TimelessMeasure:
     by: BoundColumn | None = None
     between: BoundBetween | None = None
     window: BoundWindow | None = None
+    expression: BoundExpression | None = None
 
 
 BoundMeasure = TimedMeasure | TimelessMeasure

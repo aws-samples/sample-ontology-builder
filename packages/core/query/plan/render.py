@@ -16,9 +16,13 @@ from core.knowledge.row_identity import row_identity_of
 from core.knowledge.sql import coverage
 from core.query.notes import Note, note
 from core.query.plan.bound import (
+    BoundArithmetic,
     BoundColumn,
+    BoundExpression,
     BoundHaving,
     BoundInside,
+    BoundMapped,
+    BoundNumber,
     BoundPeriod,
     BoundPredicate,
     BoundSpec,
@@ -28,6 +32,7 @@ from core.query.plan.bound import (
     ParentRule,
 )
 from core.query.plan.check import keeps_null
+from core.query.plan.expression import divides, mapped_of
 from core.query.plan.nodes import (
     Aggregate,
     AnyInPeriod,
@@ -343,6 +348,46 @@ def _between_phrase(said: Said, e: Elapsed) -> Note:
     return note("between", start=start, end=end, unit=note(f"unit.{e.unit}"))
 
 
+def formula_text(e: BoundExpression, top: bool = True) -> str:
+    """Definition table measure.expression as the answer says it: the columns by their
+    labels, the numbers as written, a mapped column by its label (its numbers said apart)."""
+    if isinstance(e, BoundColumn):
+        return _column_label(e)
+    if isinstance(e, BoundNumber):
+        return format(e.value, "f")
+    if isinstance(e, BoundMapped):
+        return _column_label(e.column)
+    assert isinstance(e, BoundArithmetic)
+    text = f"{formula_text(e.left, False)} {e.op} {formula_text(e.right, False)}"
+    return text if top else f"({text})"
+
+
+def _expression_notes(said: Said, n: TimedAgg | TimelessAgg, e: BoundExpression) -> None:
+    label = n.measure.label
+    said.add(n, note("measure.expression", measure=label, formula=formula_text(e)))
+    for m in dict.fromkeys(mapped_of(e)):
+        numbers = ", ".join(f"{value} = {format(number, 'f')}" for value, number in m.numbers)
+        column = _column_label(m.column)
+        if m.otherwise is None:
+            said.add(
+                n, note("expression.mapped_unlisted", measure=label, column=column, numbers=numbers)
+            )
+        else:
+            otherwise = format(m.otherwise, "f")
+            said.add(
+                n,
+                note(
+                    "expression.mapped",
+                    measure=label,
+                    column=column,
+                    numbers=numbers,
+                    otherwise=otherwise,
+                ),
+            )
+    if divides(e):
+        said.add(n, note("expression.divided", measure=label))
+
+
 def _figure_phrase(h: BoundHaving) -> Note:
     if h.column is None:
         # Their number, the one figure of no column (resolve_fields: rows_in.having_column).
@@ -604,6 +649,8 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             if n.elapsed is not None:
                 between = _between_phrase(said, n.elapsed)
                 said.add(n, note("measure.between", measure=label, between=between))
+            if n.measure.expression is not None:
+                _expression_notes(said, n, n.measure.expression)
         if isinstance(n, Filter):
             p = n.predicate
             if n.scope == "rule":
@@ -1019,6 +1066,8 @@ def _agg(m: TimedAgg | TimelessAgg) -> dict[str, Any]:
     if m.elapsed is not None:
         e = m.elapsed
         out["target"] = f"{e.unit}s from {_point_text(e.start)} to {_point_text(e.end)}"
+    if measure.expression is not None:
+        out["target"] = formula_text(measure.expression)
     if isinstance(m, TimedAgg):
         out["time"] = _column(m.time_dim)
         if m.period:

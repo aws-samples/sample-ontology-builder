@@ -167,6 +167,14 @@ never force a question into fields that do not mean it.
   a share of the total (`within` a dimension for a share inside each group), a running
   total, a moving average, the previous row, a change rate. The ones along time need a
   dimension with time_grain.
+- A number computed on each row before it is aggregated (a score or index whose formula
+  the question, a term, a document or the person gives over columns) is a measure with
+  `expression` and no `column`: a tree of `column`, `number`, `mapped` (a column's values
+  each read as the number the formula gives it, `otherwise` the rest) and `op` (+ - * /)
+  with `left` and `right`, aggregated by sum, avg, min or max. One value per subject is a
+  dimension on its key and max. Its columns are the measure table's or a table it meets
+  N:1 (`via`); a mapped value is one the catalog lists for its column, as it is written.
+  Write the formula whole, every column it names; a number no one gave is asked back.
 - A question about the groups where figures disagree or pass a line (a count stored in a
   column against the rows counted in another table, a figure above a number) is those
   figures as measures, grouped by what they describe, and `compare` between them. It is
