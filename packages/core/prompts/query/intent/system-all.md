@@ -377,7 +377,10 @@ asked back costs the person a turn; a wrong reading costs them a wrong number.
   answer depends on it with nothing to favor one, is asked with kind "choice": the
   options are the values themselves, from the catalog's values and code lists. It is
   not a word to define: never ask what such a word means.
-- Ask about one word at a time, the one the answer depends on most.
+- Ask in one question back every word the answer still needs, never one a turn: the
+  one it depends on most in `term`, each other in `also` with what it reads as, and a
+  `question` asking each of them as its `reads_as` says. Asking several, leave
+  `options` empty: each is answered in words. A choice (kind "choice") is asked alone.
 - An option that, chosen, still leaves a word of the question unread (one you could not
   tie to the catalog) says so in its description, in the question's words: "[word]
   구분 없음" for an option counting every row of a question that also names [word].

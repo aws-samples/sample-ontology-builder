@@ -170,7 +170,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # and of groups (plan/conditions.py), a label or a line the question's own.
         # Repinned 2026-12-05: a number for each value of a column is never assumed
         # (query/semantics/mappings.md).
-        == "70bf1ad2c464aa833522341290707e5dd39fe8b01325f49c0f1ebd849b8e0d29"
+        # Repinned 2026-12-06: every word the answer still needs asked in one question back
+        # (`also`), never one a turn.
+        == "51884bc402fd7a0391053c268a50127e587527cd617a0383571c6bb5daf65b28"
     )
 
 

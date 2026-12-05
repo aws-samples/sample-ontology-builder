@@ -1,0 +1,130 @@
+{
+ "about": "Three plants and five maintenance jobs: K1 Alpha 50 MW (jobs 100, 200, 300), K2 Beta 20 MW (40), K3 Gamma 10 MW (10). A plant's capacity is one value of the plant shown beside a figure over its jobs; summed over its jobs it fans out (Alpha 150, all 180), and asking how to aggregate it per plant is no question. Totals over all plants: capacity 80, cost 650.",
+ "tables": [
+  {
+   "id": "site.plants",
+   "role": "dimension",
+   "label": "발전소",
+   "description": "발전소 한 곳마다 한 행",
+   "grain": "발전소 한 곳",
+   "key_columns": ["plant_id"],
+   "key_verified": true,
+   "columns": [
+    {"name": "plant_id", "type": "string", "role": "identifier", "label": "발전소 ID"},
+    {"name": "name", "type": "string", "role": "attribute", "label": "발전소 이름"},
+    {"name": "capacity_mw", "type": "double", "role": "measure", "label": "설비 용량", "unit": "MW"}
+   ]
+  },
+  {
+   "id": "site.maintenance",
+   "role": "event",
+   "label": "정비 작업",
+   "description": "발전소의 정비 작업 한 건마다 한 행",
+   "grain": "정비 작업 한 건",
+   "key_columns": ["work_id"],
+   "key_verified": true,
+   "columns": [
+    {"name": "work_id", "type": "string", "role": "identifier", "label": "작업 ID"},
+    {"name": "plant_id", "type": "string", "role": "identifier", "label": "발전소 ID"},
+    {"name": "cost", "type": "double", "role": "measure", "label": "정비 비용", "unit": "원"}
+   ]
+  }
+ ],
+ "joins": [["site.maintenance", "site.plants", [["plant_id", "plant_id"]]]],
+ "rows": {
+  "site.plants": [["K1", "Alpha", 50.0], ["K2", "Beta", 20.0], ["K3", "Gamma", 10.0]],
+  "site.maintenance": [
+   ["W1", "K1", 100.0],
+   ["W2", "K1", 200.0],
+   ["W3", "K1", 300.0],
+   ["W4", "K2", 40.0],
+   ["W5", "K3", 10.0]
+  ]
+ },
+ "cases": [
+  {
+   "id": "plants_capacity_beside_cost",
+   "reading": "per_subject_value_vs_total_across_subjects",
+   "twin": "plants_capacity_and_cost_totals",
+   "question": {
+    "ko": "발전소마다 이름, 설비 용량(MW), 총 정비 비용을 보여 주세요.",
+    "en": "For each plant, show its name, capacity in MW and total maintenance cost."
+   },
+   "expected": {"rows": [["Alpha", 50, 600], ["Beta", 20, 40], ["Gamma", 10, 10]]},
+   "derivation": "Alpha: capacity 50 (once, not 150 over its 3 jobs), cost 100 + 200 + 300 = 600; Beta: 20, 40; Gamma: 10, 10. An ask how to aggregate the capacity is no question (one value a plant).",
+   "uses": ["aggregation", "join"],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {"table": "site.maintenance", "aggregation": "sum", "label": "총 정비 비용", "column": "cost"}
+    ],
+    "dimensions": [
+     {"table": "site.plants", "column": "plant_id", "label": "발전소 ID"},
+     {"table": "site.plants", "column": "name", "label": "발전소 이름"},
+     {"table": "site.plants", "column": "capacity_mw", "label": "설비 용량(MW)"}
+    ]
+   }
+  },
+  {
+   "id": "plants_capacity_and_cost_totals",
+   "reading": "per_subject_value_vs_total_across_subjects",
+   "twin": "plants_capacity_beside_cost",
+   "question": {
+    "ko": "모든 발전소의 설비 용량(MW) 합계와 총 정비 비용은 얼마인가요?",
+    "en": "What is the total capacity in MW of all plants, and their total maintenance cost?"
+   },
+   "expected": {"rows": [[80, 650]]},
+   "derivation": "capacity 50 + 20 + 10 = 80 over the plants (not 180 over the 5 jobs); cost 100 + 200 + 300 + 40 + 10 = 650",
+   "uses": ["aggregation"],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {"table": "site.plants", "aggregation": "sum", "label": "설비 용량 합계", "column": "capacity_mw"},
+     {"table": "site.maintenance", "aggregation": "sum", "label": "총 정비 비용", "column": "cost"}
+    ]
+   }
+  },
+  {
+   "id": "plants_rated_capacity_next_to_cost",
+   "reading": "per_subject_value_vs_total_across_subjects",
+   "twin": "plants_rated_capacity_all_together",
+   "question": {
+    "ko": "발전소별 정격 용량(MW)과 그 발전소의 정비 비용 합계를 함께 보여 주세요.",
+    "en": "List every plant with its rated capacity (MW) next to the sum of its maintenance costs."
+   },
+   "expected": {"rows": [["Alpha", 50, 600], ["Beta", 20, 40], ["Gamma", 10, 10]]},
+   "derivation": "The first case in other words: Alpha 50 and 100 + 200 + 300 = 600; Beta 20 and 40; Gamma 10 and 10.",
+   "uses": ["aggregation", "join"],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {"table": "site.maintenance", "aggregation": "sum", "label": "정비 비용 합계", "column": "cost"}
+    ],
+    "dimensions": [
+     {"table": "site.plants", "column": "plant_id", "label": "발전소 ID"},
+     {"table": "site.plants", "column": "name", "label": "발전소 이름"},
+     {"table": "site.plants", "column": "capacity_mw", "label": "정격 용량(MW)"}
+    ]
+   }
+  },
+  {
+   "id": "plants_rated_capacity_all_together",
+   "reading": "per_subject_value_vs_total_across_subjects",
+   "twin": "plants_rated_capacity_next_to_cost",
+   "question": {
+    "ko": "전체 발전소를 합쳐 정격 용량(MW)과 정비 비용은 각각 얼마인가요?",
+    "en": "Taking all plants together, how much rated capacity (MW) and how much maintenance cost are there?"
+   },
+   "expected": {"rows": [[80, 650]]},
+   "derivation": "The second case in other words: 50 + 20 + 10 = 80 MW; 650 of maintenance cost.",
+   "uses": ["aggregation"],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {"table": "site.plants", "aggregation": "sum", "label": "정격 용량 합계", "column": "capacity_mw"},
+     {"table": "site.maintenance", "aggregation": "sum", "label": "정비 비용 합계", "column": "cost"}
+    ]
+   }
+  }
+ ]
+}
