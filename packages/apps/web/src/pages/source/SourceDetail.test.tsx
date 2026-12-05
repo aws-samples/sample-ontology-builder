@@ -104,3 +104,53 @@ test("a table in the analysis's list opens in the tables tab, chosen there and b
     }),
   ).toHaveAttribute('aria-pressed', 'true');
 });
+
+test("an editor re-imports a CSV source's tables from its files", async () => {
+  const csv = {
+    ...source,
+    kind: 'csv_upload',
+    config: {
+      glue_database: 'shop',
+      tables: [
+        {
+          table_name: 'orders',
+          upload_id: 'u1',
+          file_name: 'orders.csv',
+          spec: { table_name: 'orders', columns: [] },
+          encoding: 'utf-8',
+          delimiter: ',',
+          status: 'ready',
+          lossy_rows: {},
+          error: '',
+          imported_at: null,
+        },
+      ],
+    },
+  } as unknown as Source;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const path = String(url);
+      if (path.endsWith('/sources/s1')) return Response.json(csv);
+      if (path.includes('/analyses')) return Response.json({ analyses: [run] });
+      return Response.json({ detail: 'not in this test' }, { status: 404 });
+    }),
+  );
+  const shown = (canEdit: boolean) =>
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <SourceDetail projectId="p1" sourceId="s1" canEdit={canEdit} />
+      </QueryClientProvider>,
+    );
+  const viewer = shown(false);
+  await userEvent.click(await screen.findByRole('button', { name: '파일 관리' }));
+  expect(screen.queryByRole('button', { name: '다시 가져오기' })).toBeNull();
+  viewer.unmount();
+
+  shown(true);
+  await userEvent.click(await screen.findByRole('button', { name: '파일 관리' }));
+  await userEvent.click(screen.getByRole('button', { name: '다시 가져오기' }));
+  expect(screen.getByRole('dialog', { name: '테이블 다시 가져오기' })).toBeInTheDocument();
+});

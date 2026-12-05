@@ -790,6 +790,7 @@ export default {
     ownWords: '直接入力',
     ownWordsHint: '意味を文章で教えてください。例:「新規顧客」は登録から 30 日未満の顧客のこと',
     ownChoiceHint: '使う値を教えてください。例: いちばん新しいもの',
+    ownRouteHint: 'どうつなぐかを教えてください。例: どちらでもなく経由地で',
     meaningOf: '{{term}} の意味',
     answered: '回答しました。下でこの回答をもとに答え直します。',
     forThisQuestion: '選んだ回答はこの質問だけに使います。',
