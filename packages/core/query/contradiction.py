@@ -18,7 +18,7 @@ from sqlglot import exp
 
 from core.knowledge.concept_inference import canonical, numeric_columns
 from core.knowledge.days import day_of
-from core.query.spec import Condition
+from core.query.spec import Condition, required
 from core.sqltree import DIALECT
 
 
@@ -121,13 +121,14 @@ def in_spec(snapshot, spec) -> str | None:
     refused before the compiler writes SQL (the plan's I17 then holds of what it
     writes itself)."""
     numeric = numeric_columns(snapshot)
-    asked = _asked_equal(spec.filters, numeric)
+    # Only conditions every kept row holds: two values under an any_of are alternatives.
+    asked = _asked_equal(required(spec.filters), numeric)
     for (table, column, _via), values in asked.items():
         if len(values) > 1:
             return f"{table}.{column}"
     metrics = {m.id: m for m in snapshot.metrics}
     for m in spec.measures:
-        own = list(m.filters)
+        own = required(m.filters)
         metric = metrics.get(m.metric or "")
         if metric is not None:
             own += [

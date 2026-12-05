@@ -10,6 +10,7 @@ a day is reached on the day of the step before.
 from dataclasses import replace
 
 from core.query.plan.bound import BoundColumn, BoundSpec
+from core.query.plan.conditions import on_columns
 from core.query.plan.nodes import (
     AnyInPeriod,
     Filter,
@@ -42,7 +43,11 @@ def plan_funnel(spec: BoundSpec) -> Plan:
             tables=(t,),
             measures=(),
             dimensions=(),
-            filters=tuple(f for f in spec.filters if f[1].column.table.id == t.id),
+            filters=tuple(
+                (path, f)
+                for path, f in spec.filters
+                if on_columns([f], "funnel")[0].column.table.id == t.id
+            ),
             period=replace(period, column=times[0]) if period is not None else None,
             rules=((t.id, spec.rules_of(t.id)),),
             top=None,

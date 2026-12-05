@@ -4761,6 +4761,31 @@ export interface components {
             /** Catalog Key */
             catalog_key: string;
         };
+        /**
+         * Case
+         * @description A number chosen by ordered conditions on the row (definition table expression.case):
+         *     the first branch whose condition holds gives its number, none `otherwise` (None: no
+         *     number, NULL).
+         */
+        Case: {
+            /** Branches */
+            branches: components["schemas"]["CaseBranch"][];
+            /** @description 어느 조건도 아닐 때의 수. 말이 정하지 않았으면 null */
+            otherwise?: components["schemas"]["Expression"] | null;
+        };
+        /**
+         * CaseBranch
+         * @description One branch of a case: the number of the rows its condition holds on.
+         */
+        CaseBranch: {
+            /**
+             * When
+             * @description 이 행의 조건 (filters와 같은 꼴)
+             */
+            when: components["schemas"]["Condition"] | components["schemas"]["ConditionTree"];
+            /** @description 그 조건일 때의 수 (number 하나, 또는 식) */
+            then: components["schemas"]["Expression"];
+        };
         /** CaseLabel */
         CaseLabel: {
             /** Id */
@@ -5996,6 +6021,38 @@ export interface components {
              */
             reading?: ("entries" | "holders") | null;
         };
+        /**
+         * ConditionTree
+         * @description A node of a condition tree (definition table cond.tree): the rows where every one of
+         *     its conditions holds (all_of), at least one (any_of) or none (none_of); or a leaf that
+         *     is no column's condition: a number computed on each row compared (compared), or a
+         *     group's figure compared (figure: the branches of a measure's labels only). Its other
+         *     leaves are Conditions on a column, each read as a filter is. Exactly one of them.
+         */
+        ConditionTree: {
+            /**
+             * All Of
+             * @description 모두 맞는 행 (그리고, AND)
+             * @default []
+             */
+            all_of: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
+            /**
+             * Any Of
+             * @description 하나라도 맞는 행 (또는, OR): 서로 다른 컬럼의 조건도 된다
+             * @default []
+             */
+            any_of: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
+            /**
+             * None Of
+             * @description 어느 것도 맞지 않는 행 (아닌, NOT): 그 컬럼 값이 없는 행도 든다
+             * @default []
+             */
+            none_of: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
+            /** @description 행마다 계산한 수를 숫자나 다른 식과 견주는 조건 */
+            compared?: components["schemas"]["NumbersCompared"] | null;
+            /** @description 그룹의 수치(measures의 순서)를 숫자나 다른 수치와 견주는 조건: 측정값의 labels에서만 */
+            figure?: components["schemas"]["MeasureCompare"] | null;
+        };
         /** ConnectedDatabase */
         ConnectedDatabase: {
             /**
@@ -6926,6 +6983,8 @@ export interface components {
              * @default false
              */
             fill: boolean;
+            /** @description 행마다 조건으로 고르는 이름표로 나누거나 보일 때(구간·등급의 이름): branches의 when은 행의 조건. 이때 column은 비우고 table은 세는 테이블 */
+            labels?: components["schemas"]["Labels"] | null;
         };
         /** DiscardInput */
         DiscardInput: {
@@ -8549,6 +8608,8 @@ export interface components {
             op?: ("+" | "-" | "*" | "/") | null;
             left?: components["schemas"]["Expression"] | null;
             right?: components["schemas"]["Expression"] | null;
+            /** @description 조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 맞는 조건의 then, 맞는 것이 없으면 otherwise(없으면 그 행은 값이 없다) */
+            case?: components["schemas"]["Case"] | null;
         };
         /**
          * Fallthrough
@@ -10010,6 +10071,37 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * LabelBranch
+         * @description One branch of labels: the label of what its condition holds on.
+         */
+        LabelBranch: {
+            /**
+             * When
+             * @description 이 이름표의 조건: 차원이면 행의 조건(filters와 같은 꼴), 측정값이면 그룹 수치의 조건(figure)
+             */
+            when: components["schemas"]["Condition"] | components["schemas"]["ConditionTree"];
+            /**
+             * Label
+             * @description 그 조건일 때 보일 이름표: 질문·답변·문서가 쓴 말 그대로
+             */
+            label: string;
+        };
+        /**
+         * Labels
+         * @description A label chosen by ordered branches (definition table dim.labels, measure.labels): the
+         *     first branch whose condition holds gives its label, none `otherwise` (None: no label).
+         *     The labels are the question's words, carried as they are.
+         */
+        Labels: {
+            /** Branches */
+            branches: components["schemas"]["LabelBranch"][];
+            /**
+             * Otherwise
+             * @description 어느 조건도 아닐 때의 이름표. 말하지 않았으면 null(이름표 없음)
+             */
+            otherwise?: string | null;
+        };
+        /**
          * LanguageCount
          * @description Of the items with words: how many have a form in the language that fits them, have
          *     none, and hold a person's form to read again (its base words changed since).
@@ -10575,8 +10667,8 @@ export interface components {
         };
         /**
          * Measure
-         * @description A published metric, an ad-hoc aggregate over one mapped column, or a figure
-         *     derived from the other measures.
+         * @description A published metric, an ad-hoc aggregate over one mapped column, a figure derived
+         *     from the other measures, or a label chosen by its group's figures.
          */
         Measure: {
             /**
@@ -10610,7 +10702,7 @@ export interface components {
              * @description 이 측정값에만 걸리는 조건: 조건을 만족하는 행만 세거나 더할 때 (예: 비율의 분자). 질문 전체에 걸 조건은 QuerySpec.filters
              * @default []
              */
-            filters: components["schemas"]["Condition"][];
+            filters: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
             /**
              * Used Terms
              * @description 이 측정값만 defined 용어로 셀 때 그 용어들 (예: 장편 영화 수와 전체 영화 수의 앞의 것). 그 조건은 쓰지 않는다. 질문 전체가 그 용어면 QuerySpec.used_terms
@@ -10671,6 +10763,8 @@ export interface components {
             denominator_scope?: ("all_rows" | "defined_rows") | null;
             /** @description 그룹의 값 옆에 같은 값을 질문의 모든 행(또는 within 그룹의 행)으로 센 값 (예: 전체 평균, 그 지역 전체 합계). 비교(compare)나 파생(derive)에 쓴다. 집계나 지표일 때만, 순위의 기준은 아니다 */
             overall?: components["schemas"]["Overall"] | null;
+            /** @description 그룹마다 그 그룹의 수치로 고르는 이름표(상태·등급): branches의 when은 figure(measures의 순서로 그 그룹의 수치를 견줌). 이때 metric·aggregation·table·column은 비운다. 순위·비교·파생의 기준은 아니다 */
+            labels?: components["schemas"]["Labels"] | null;
             /**
              * Ranked By
              * @description top_share가 있을 때만: 이 측정값은 바깥 그룹마다 안쪽 행 중 이 안쪽 측정값(m0…)이 높은 상위 퍼센트의 행만 센다 (상위 1% 유저의 획득량: column m0, ranked_by m0). 순위는 이 측정값 자기 조건이 남긴 행 중 그 값이 0보다 큰 행 사이에서 매긴다
@@ -11151,6 +11245,28 @@ export interface components {
              * @description The note in Korean.
              */
             readonly text: string;
+        };
+        /**
+         * NumbersCompared
+         * @description A number computed on each row compared with a number, or with another number computed
+         *     on it (definition table cond.tree): a row of no number on either side holds no
+         *     comparison, `!=` none either.
+         */
+        NumbersCompared: {
+            /** @description 행마다 계산하는 수 (measures의 expression과 같은 꼴) */
+            expression: components["schemas"]["Expression"];
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "=" | "!=" | ">" | ">=" | "<" | "<=";
+            /**
+             * Value
+             * @description 숫자와 견줄 때 그 숫자
+             */
+            value?: number | null;
+            /** @description 행마다 계산하는 다른 수와 견줄 때 그 식 */
+            other?: components["schemas"]["Expression"] | null;
         };
         /** Observation */
         Observation: {
@@ -12282,9 +12398,10 @@ export interface components {
             records_from?: components["schemas"]["RecordSource"] | null;
             /**
              * Filters
+             * @description 질문의 행 조건: 모두 맞는 행만(AND). 서로 다른 컬럼의 또는(OR)·아닌(NOT)과 행마다 계산한 수의 비교는 조건 나무(any_of·all_of·none_of·compared)로
              * @default []
              */
-            filters: components["schemas"]["Condition"][];
+            filters: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
             /**
              * Time Sense
              * @description 질문이 뜻하는 시간 기준: period(기간 동안 일어난 것, 일별·월별로 나눠도 period), day_state(그날 기준으로 가진 상태), to_date(그날까지의 누적), unstated(질문이 말하지 않음). 질문의 말로만 정합니다

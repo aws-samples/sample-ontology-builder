@@ -58,6 +58,7 @@ from core.query.spec import (
     QuerySpec,
     RowsIn,
     Window,
+    condition_columns,
 )
 from core.query.stated_scopes import every_part, part_named, read_with, stated
 from core.query.value_probe import Probe, one_holder
@@ -513,8 +514,10 @@ def _each_spec(
         or spec.sort is not None
         or spec.top_per_group is not None
         or any(d.table == table_id for d in spec.dimensions)
-        or any(f.table == table_id for f in spec.filters)
-        or any(m.derive is not None or of(m) != table_id for m in spec.measures)
+        or any(t == table_id for f in spec.filters for t, _ in condition_columns(f))
+        or any(
+            m.derive is not None or m.labels is not None or of(m) != table_id for m in spec.measures
+        )
     ):
         return None
     measures = []

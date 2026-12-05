@@ -22,7 +22,7 @@ import math
 import re
 import struct
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
@@ -340,8 +340,10 @@ class Answer:
     labels: list[str]
     keys: int  # leading key columns (the breakdown, or the funnel's step)
     rows: list[Row]
-    order: str | None = None  # "time" | "rank" | "steps" | None
+    order: str | None = None  # "time" | "rank" | "steps" | "bins" | "labels" | None
     time_key: int | None = None  # which key column is the time order
+    # D38: a breakdown's labels in the order written, otherwise last ("labels" order).
+    among: tuple[str, ...] = ()
     # Which measure (after the keys) a "rank" order is by: top.measure, or sort's.
     ranked: int = 0
     descending: bool = True
@@ -885,7 +887,9 @@ def holds(
     raise Undefined("filter.op", op)
 
 
-def condition_holds(data: Data, table_id: str, row: dict, cond: Condition) -> bool:
+def condition_holds(data: Data, table_id: str, row: dict, cond: Written) -> bool:
+    if isinstance(cond, contract.ConditionTree):
+        return _tree_holds(data, table_id, row, cond)
     if cond.code_set is not None:
         return in_code_set(data, table_id, row, cond)
     col = data.column(cond.table, cond.column)
@@ -917,6 +921,279 @@ def condition_holds(data: Data, table_id: str, row: dict, cond: Condition) -> bo
         and kept_by_rules(data, table_id, other)
         and holds(cond.op, col, other[cond.column], literal, data.readings)
         for other in data.rows[table_id]
+    )
+
+
+# D36 (cond.tree): a condition is a column's, or a tree of them and of numbers compared.
+Written = Condition | contract.ConditionTree
+
+
+def _tree_holds(data: Data, table_id: str, row: dict, tree: contract.ConditionTree) -> bool:
+    """D36 (cond.tree), two-valued: a group's conditions each read on the row as one alone
+    is (a column's complement keeps its NULL rows, §2.3), then every one (all_of), any
+    (any_of) or none (none_of); a number compared holds where both sides are a number.
+    Every condition of a group is read, so that one the definitions refuse is refused
+    wherever it is written. A group's figure compared is no condition on a row."""
+    if tree.compared is not None:
+        return _compared_holds(data, table_id, row, tree.compared)
+    if tree.figure is not None:
+        raise Undefined("condition.grain", "a group's figure where rows are chosen")
+    held = [condition_holds(data, table_id, row, x) for x in tree.items]
+    if tree.all_of:
+        return all(held)
+    if tree.any_of:
+        return any(held)
+    return not any(held)
+
+
+def _compared_holds(data: Data, table: str, row: dict, x: contract.NumbersCompared) -> bool:
+    """D36: the row's number (D33) compared with a number as written or with another of the
+    row's; no number on either side, no comparison (`!=` too). Exact unless a side is a
+    double (SQL compares a decimal with a double as doubles)."""
+    with localcontext() as context:
+        context.prec = 120
+        a = _row_value(data, table, row, x.expression)
+        if x.value is not None:
+            b = _written(x.value)
+        else:
+            assert x.other is not None
+            b = _row_value(data, table, row, x.other)
+    if a is None or b is None:
+        return False
+    if isinstance(a, float) or isinstance(b, float):
+        a, b = float(a), float(b)
+    return _COMPARED[x.op](a, b)
+
+
+_COMPARED: dict[str, Callable[[Any, Any], bool]] = {
+    "=": lambda a, b: a == b,
+    "!=": lambda a, b: a != b,
+    ">": lambda a, b: a > b,
+    ">=": lambda a, b: a >= b,
+    "<": lambda a, b: a < b,
+    "<=": lambda a, b: a <= b,
+}
+
+
+def _flat(items: Iterable[Written]) -> list[Written]:
+    """D36: a list of conditions keeps a row that holds each; an all_of in it is the same
+    list written once more, read as its conditions, each its own."""
+    found: list[Written] = []
+    for c in items:
+        if isinstance(c, contract.ConditionTree) and c.all_of:
+            found += _flat(c.all_of)
+        else:
+            found.append(c)
+    return found
+
+
+def _leaves(c: Written) -> Iterator[Condition | contract.NumbersCompared | contract.MeasureCompare]:
+    if isinstance(c, Condition):
+        yield c
+    elif c.compared is not None:
+        yield c.compared
+    elif c.figure is not None:
+        yield c.figure
+    else:
+        for x in c.items:
+            yield from _leaves(x)
+
+
+def _column_leaves(items: Iterable[Written]) -> list[Condition]:
+    return [x for c in items for x in _leaves(c) if isinstance(x, Condition)]
+
+
+def _required(items: Iterable[Written]) -> list[Condition]:
+    """D36: the conditions on a column every row a list keeps holds: each of the list, and
+    those of an all_of in it; never one of an alternative or a complement."""
+    found: list[Condition] = []
+    for c in items:
+        if isinstance(c, Condition):
+            found.append(c)
+        elif c.all_of:
+            found += _required(c.all_of)
+    return found
+
+
+def _expression_reads(e: contract.Expression) -> Iterator[tuple[str, tuple[str, ...]]]:
+    """(table, via) of each column a number of the row reads, its case's conditions' too."""
+    if e.column is not None:
+        yield e.column.table, tuple(e.column.via)
+    if e.mapped is not None:
+        yield e.mapped.table, tuple(e.mapped.via)
+    if e.case is not None:
+        for b in e.case.branches:
+            yield from _reads([b.when])
+            yield from _expression_reads(b.then)
+        if e.case.otherwise is not None:
+            yield from _expression_reads(e.case.otherwise)
+    for x in (e.left, e.right):
+        if x is not None:
+            yield from _expression_reads(x)
+
+
+def _reads(items: Iterable[Written]) -> list[tuple[str, tuple[str, ...]]]:
+    """(table, via) of each column the conditions read, the numbers they compare too."""
+    found: list[tuple[str, tuple[str, ...]]] = []
+    for c in items:
+        for x in _leaves(c):
+            if isinstance(x, Condition):
+                found.append((x.table, tuple(x.via)))
+            elif isinstance(x, contract.NumbersCompared):
+                found += _expression_reads(x.expression)
+                if x.other is not None:
+                    found += _expression_reads(x.other)
+    return found
+
+
+def _shape(c: Written) -> tuple[int, int]:
+    """D36: a condition's nodes (groups and leaves) and the groups nested along its deepest
+    path (a leaf: one node, no depth)."""
+    if isinstance(c, Condition) or not c.items:
+        return 1, 0
+    shapes = [_shape(x) for x in c.items]
+    return 1 + sum(n for n, _ in shapes), 1 + max(d for _, d in shapes)
+
+
+def _shaped(c: Written) -> None:
+    nodes, depth = _shape(c)
+    if depth > contract.CONDITION_DEPTH:
+        raise Undefined("condition.too_deep", f"{depth} groups nested")
+    if nodes > contract.CONDITION_NODES:
+        raise Undefined("condition.too_many", f"{nodes} nodes")
+
+
+def _on_rows(c: Written) -> None:
+    """D36: a condition on the row, within its limits, of no group's figure."""
+    _shaped(c)
+    if any(isinstance(x, contract.MeasureCompare) for x in _leaves(c)):
+        raise Undefined("condition.grain", "a group's figure where rows are chosen")
+
+
+def _cases(e: contract.Expression | None) -> Iterator[contract.Case]:
+    if e is None:
+        return
+    if e.case is not None:
+        yield e.case
+        for b in e.case.branches:
+            yield from _cases(b.then)
+        yield from _cases(e.case.otherwise)
+    yield from _cases(e.left)
+    yield from _cases(e.right)
+
+
+def _treed(measures: Iterable[Measure], filters: Iterable[Written]) -> bool:
+    """D36-D39: a tree, a case or labels written anywhere among these."""
+    return any(not isinstance(c, Condition) for c in filters) or any(
+        m.labels is not None
+        or any(True for _ in _cases(m.expression))
+        or any(not isinstance(c, Condition) for c in m.filters)
+        for m in measures
+    )
+
+
+# The fields a measure of labels (D39) and a breakdown by labels (D38) take none of.
+_NOT_LABELLED = (
+    "metric",
+    "aggregation",
+    "table",
+    "column",
+    "by",
+    "filters",
+    "rows_in",
+    "gap",
+    "between",
+    "expression",
+    "window",
+    "period_shift",
+    "divide_by",
+    "denominator_scope",
+    "ranked_by",
+    "derive",
+    "overall",
+    "reading",
+)
+_NOT_LABELLED_ROW = ("column", "via", "rows_in", "bins", "time_grain", "fill")
+
+
+def _with_trees(spec: QuerySpec) -> QuerySpec:
+    """D36-D39 read before anything else reads the spec's conditions: the refusals they
+    define, the shapes the definitions do not cover with them yet (not covered), and each
+    list's all_of read as its conditions (D36)."""
+    dims = [*spec.dimensions, *(spec.over.dimensions if spec.over else [])]
+    inner = spec.over is not None and _treed(spec.over.measures, [])
+    if not _treed(spec.measures, spec.filters) and not any(d.labels for d in dims) and not inner:
+        return spec
+    for d in spec.dimensions:
+        if d.labels is not None:
+            taken = [n for n in _NOT_LABELLED_ROW if getattr(d, n)]
+            if taken:
+                raise Undefined("labels.fields", f"{d.label}: {taken}")
+    labelled = {i for i, m in enumerate(spec.measures) if m.labels is not None}
+    for i in sorted(labelled):
+        m = spec.measures[i]
+        taken = [n for n in _NOT_LABELLED if getattr(m, n)]
+        if taken:
+            raise Undefined("labels.fields", f"{m.label}: {taken}")
+    used = [
+        *([spec.top.measure] if spec.top else []),
+        *([spec.sort.measure] if spec.sort else []),
+        *([spec.top_per_group.measure] if spec.top_per_group else []),
+        *(x for c in spec.compare for x in (c.measure, c.other) if x is not None),
+        *(x for m in spec.measures if m.derive for x in (m.derive.of, m.derive.other)),
+        *(
+            x
+            for m in spec.measures
+            if m.labels is not None
+            for b in m.labels.branches
+            for f in _leaves(b.when)
+            if isinstance(f, contract.MeasureCompare)
+            for x in (f.measure, f.other)
+        ),
+    ]
+    if any(x in labelled for x in used if x is not None):
+        raise Undefined("labels.as_figure", "a label is no figure")
+    if (
+        spec.over is not None
+        or spec.funnel is not None
+        or spec.during is not None
+        or spec.top_share is not None
+        or any(d.membership is not None for d in dims)
+    ):
+        raise uncovered("plan.unplanned", "a tree, a case or labels in this shape")
+    written: list[Written] = [*spec.filters, *(c for m in spec.measures for c in m.filters)]
+    for c in _flat(written):
+        if isinstance(c, contract.ConditionTree):
+            _on_rows(c)
+            if any(isinstance(x, Condition) and x.reading == "entries" for x in _leaves(c)):
+                raise Undefined("condition.entries_alternative", "entries in an alternative")
+    for m in spec.measures:
+        for case in _cases(m.expression):
+            for b in case.branches:
+                _on_rows(b.when)
+    for d in spec.dimensions:
+        for b in d.labels.branches if d.labels else []:
+            if any(isinstance(x, contract.MeasureCompare) for x in _leaves(b.when)):
+                raise Undefined("labels.figure_on_row", d.label)
+            _shaped(b.when)
+    for m in spec.measures:
+        for b in m.labels.branches if m.labels else []:
+            _shaped(b.when)
+            if any(not isinstance(x, contract.MeasureCompare) for x in _leaves(b.when)):
+                raise Undefined("labels.row_on_group", m.label)
+            for f in _leaves(b.when):
+                assert isinstance(f, contract.MeasureCompare)
+                if any(
+                    x is not None and not 0 <= x < len(spec.measures) for x in (f.measure, f.other)
+                ):
+                    raise Undefined("compare.index")
+                if (f.other is None) == (f.value is None):
+                    raise Undefined("compare.value")
+    return spec.model_copy(
+        update={
+            "filters": _flat(spec.filters),
+            "measures": [m.model_copy(update={"filters": _flat(m.filters)}) for m in spec.measures],
+        }
     )
 
 
@@ -988,7 +1265,7 @@ class Figure:
     table: str
     agg: str
     column: str | None
-    conditions: list[Condition]
+    conditions: list[Written]
     rows_in: list[RowsIn]
     time: str | None  # the aggregation time column (§2.1), None: timeless
     time_ambiguous: list[str] = field(default_factory=list)
@@ -1005,6 +1282,15 @@ class Figure:
     decimal_average: bool = False
     expression: contract.Expression | None = None  # D33
     expression_kind: str = ""  # D33: integer, decimal or double
+
+
+@dataclass
+class LabelFigure:
+    """D39 (measure.labels): the label each group's figures choose."""
+
+    index: int
+    label: str
+    labels: contract.Labels
 
 
 @dataclass
@@ -1043,6 +1329,8 @@ def _partition_range(data: Data, f: Figure) -> list[Condition]:
     """A figure's own conditions on a partition key: its period (§2.3 rule 1's exception)."""
     found = []
     for c in f.conditions:
+        if not isinstance(c, Condition):
+            continue  # D36: an alternative or a complement is no range
         t = data.table(c.table)
         keys = {*t.temporal_partition_keys, *(x.name for x in t.columns if x.partition_key)}
         if c.column in keys:
@@ -1136,9 +1424,12 @@ def _key_target(t: TableKnowledge, column: str | None) -> bool:
     return entity == [column]
 
 
-def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure]:
-    out: list[Figure | DerivedFigure] = []
+def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure | LabelFigure]:
+    out: list[Figure | DerivedFigure | LabelFigure] = []
     for i, m in enumerate(spec.measures):
+        if m.labels is not None:
+            out.append(LabelFigure(i, m.label, m.labels))
+            continue
         if m.derive is not None:
             # D17: the base's own fields written again on it are the same words twice.
             base = spec.measures[m.derive.of] if 0 <= m.derive.of < len(spec.measures) else None
@@ -1155,7 +1446,15 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
         if isinstance(d, DerivedFigure) and 0 <= d.derive.of < len(out):
             target = out[d.derive.of]
             d.figure_of = target if isinstance(target, Figure) else None
-    for mc in spec.compare:
+    labels_compare = [
+        f
+        for m in spec.measures
+        if m.labels is not None
+        for b in m.labels.branches
+        for f in _leaves(b.when)
+        if isinstance(f, contract.MeasureCompare)
+    ]
+    for mc in [*spec.compare, *labels_compare]:
         # A number with a number, a date or text with its own kind (Trino: TYPE_MISMATCH).
         kinds = [
             _figure_kind(data, out[i]) if i is not None and 0 <= i < len(out) else "number"
@@ -1166,7 +1465,7 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
     return out
 
 
-def _figure_kind(data: Data, f: Figure | DerivedFigure) -> str:
+def _figure_kind(data: Data, f: Figure | DerivedFigure | LabelFigure) -> str:
     """`number`, or the type of the row's value a first, last, minimum or maximum picks."""
     if not isinstance(f, Figure) or f.divide_by or f.gap or f.between or not f.column:
         return "number"
@@ -1189,14 +1488,14 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         metric = _metric(data.snapshot, m.metric)
         table = metric.table
         agg, column = metric.aggregation, metric.target_column
-        conditions = _as_conditions(table, metric.filters) + list(m.filters)
+        conditions = [*_as_conditions(table, metric.filters), *m.filters]
         metric_time = metric.time_column
         divide = m.divide_by or metric.divide_by
     else:
         if not m.table or not m.aggregation:
             raise Undefined("measure.incomplete", "an ad-hoc figure without table/aggregation")
         table, agg, column = m.table, m.aggregation, m.column
-        conditions, metric_time, divide = list(m.filters), None, m.divide_by
+        conditions, metric_time, divide = list[Written](m.filters), None, m.divide_by
         data.table(table)
         if column:
             data.column(table, column)
@@ -1249,6 +1548,8 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         expression=m.expression,
         expression_kind=kind,
     )
+    if divide and any(not isinstance(c, Condition) for c in conditions):
+        raise uncovered("plan.unplanned", "a tree beside a denominator")
     if m.denominator_scope is not None and not divide:
         raise Undefined("denominator_scope.unsupported", "a population needs a denominator")
     if divide:
@@ -1327,6 +1628,24 @@ def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[st
             raise Undefined("expression.too_precise", "a number of more than 38 digits")
         scale = max(_places(n) for n in numbers)
         return ("decimal", scale) if scale else ("integer", 0)
+    if e.case is not None:
+        # D37: the numbers its conditions compare are typed (refused as any is), and its
+        # own as Trino types a CASE's results: integers while all are, a decimal of the
+        # most places once one is, a double once one is.
+        for b in e.case.branches:
+            for x in _leaves(b.when):
+                if isinstance(x, contract.NumbersCompared):
+                    for side in (x.expression, x.other):
+                        if side is not None:
+                            _expression_typed(data, table, side)
+        thens = [b.then for b in e.case.branches]
+        thens += [e.case.otherwise] if e.case.otherwise is not None else []
+        kinds = [_expression_type(data, table, x) for x in thens]
+        if any(k == "double" for k, _ in kinds):
+            return "double", 0
+        if all(k == "integer" for k, _ in kinds):
+            return "integer", 0
+        return "decimal", max(s for _, s in kinds)
     assert e.left is not None and e.right is not None
     left, right = _expression_type(data, table, e.left), _expression_type(data, table, e.right)
     if e.op == "/" or "double" in (left[0], right[0]):
@@ -1334,6 +1653,14 @@ def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[st
     if left[0] == right[0] == "integer":
         return "integer", 0
     return "decimal", left[1] + right[1] if e.op == "*" else max(left[1], right[1])
+
+
+def _expression_typed(data: Data, table: str, e: contract.Expression) -> str:
+    """D33's refusals of a number of the row wherever it is (a compared one, D36), its type."""
+    kind, scale = _expression_type(data, table, e)
+    if scale > 38:
+        raise Undefined("expression.too_precise", str(scale))
+    return kind
 
 
 def _mapped_checked(data: Data, table: str, e: contract.Expression) -> list[Decimal]:
@@ -1389,6 +1716,20 @@ def _row_value(data: Data, table: str, row: dict, e: contract.Expression) -> Any
             if held is not None and held == _literal(col, n.value):
                 return _written(n.number)
         return _written(m.otherwise) if m.otherwise is not None else None
+    if e.case is not None:
+        # D37: the first branch whose condition holds on the row, else otherwise (else no
+        # number), of the case's type.
+        kind = _expression_type(data, table, e)[0]
+        then = next(
+            (b.then for b in e.case.branches if condition_holds(data, table, row, b.when)),
+            e.case.otherwise,
+        )
+        value = _row_value(data, table, row, then) if then is not None else None
+        if value is None:
+            return None
+        if kind == "double":
+            return float(value)
+        return int(value) if kind == "integer" else Decimal(value)
     assert e.left is not None and e.right is not None
     a, b = _row_value(data, table, row, e.left), _row_value(data, table, row, e.right)
     if a is None or b is None:
@@ -2146,15 +2487,15 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     rows = [r for r in rows if kept_by_rules(data, f.table, r)]
     during = spec.during
     periods_table = during.table if during is not None else None
-    question = [c for c in spec.filters if c.table != periods_table]
+    question = [c for c in spec.filters if not isinstance(c, Condition) or c.table != periods_table]
     if during is not None:
         rows = During(ctx, f.table, during).rows(rows)
-    for c in question:
-        if not data.reaches(f.table, c.table, c.via):
-            raise uncovered("condition.unreachable", f"{f.table} -> {c.table}")  # D15
-    for c in f.conditions:
-        if not data.reaches(f.table, c.table, c.via):
-            raise Undefined("measure.filter_table", c.table)
+    for table, via in _reads(question):
+        if not data.reaches(f.table, table, list(via)):
+            raise uncovered("condition.unreachable", f"{f.table} -> {table}")  # D15
+    for table, via in _reads(f.conditions):
+        if not data.reaches(f.table, table, list(via)):
+            raise Undefined("measure.filter_table", table)
     rows = [r for r in rows if all(condition_holds(data, f.table, r, c) for c in question)]
     if spec.windows:
         points = Points(ctx)
@@ -2414,6 +2755,9 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
     tables = {f.table for f in figures}
     out = []
     for d in spec.dimensions:
+        if d.labels is not None:
+            out.append(DimRead(d, "labels"))
+            continue
         if d.via:
             if d.rows_in is not None:
                 raise Undefined("dimension.via_unsupported", "rows_in is a separate population")
@@ -2458,6 +2802,14 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
 
 def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) -> Any:
     data, d = ctx.data, dr.dim
+    if dr.kind == "labels":
+        # D38: the label of the first branch whose condition holds on the row, else
+        # otherwise (else none: a group of none).
+        assert d.labels is not None
+        return next(
+            (b.label for b in d.labels.branches if condition_holds(data, f.table, c.row, b.when)),
+            d.labels.otherwise,
+        )
     if dr.kind == "rows_in":
         p = presence[id(dr)].of(c.row)
         return None if p is None else ("있음" if p else "없음")
@@ -2633,6 +2985,8 @@ def _key_day(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
     condition narrows the rows as any does; a snapshot's meets the one day D5 reads."""
 
     def keyed(c) -> bool:
+        if not isinstance(c, Condition):
+            return False  # D36: an alternative or a complement names no day
         t = next((x for x in snapshot.tables if x.id == c.table), None)
         return (
             t is not None
@@ -2685,6 +3039,7 @@ def _interpret(
     readings: frozenset[str],
 ) -> Answer:
     _refuse_unread(spec)
+    spec = _with_trees(spec)
     _refuse_empty_lists(spec)
     _refuse_derived_fields(spec)
     _refuse_windows_of_no_rows(spec)
@@ -2761,7 +3116,7 @@ def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
         if t is None:
             continue
         own = "period" if t.role == "event" else "day_state" if snapshot_day(t) else None
-        entries = [c for c in [*m.filters, *spec.filters] if c.reading == "entries"]
+        entries = [c for c in _required([*m.filters, *spec.filters]) if c.reading == "entries"]
         entered = own == "day_state" and bool(m.reading == "entries" or entries)
         if entered:
             own = "period"  # a day's entries are what happened that day
@@ -2869,7 +3224,7 @@ def _states_of_its_day(
     that same day's state, met through joins aligned by day (D30); through one that is
     not, it would be the newest day's: refused (sense.state_newest)."""
     data = Data(snapshot, {})
-    asked = {(c.table, tuple(c.via)) for c in [*spec.filters, *m.filters]}
+    asked = set(_reads([*spec.filters, *m.filters]))
     asked |= {(d.table, tuple(d.via)) for d in spec.dimensions if d.table and not d.time_grain}
     for other, via in sorted(asked - {(t.id, ())}):
         try:
@@ -2894,7 +3249,7 @@ def _refuse_other_days(data: Data, spec: QuerySpec | contract.InnerQuery) -> Non
         counted = m.table or metrics.get(m.metric or "")
         if counted is None or counted not in data.tables:
             continue
-        read = [(c.table, tuple(c.via)) for c in [*spec.filters, *m.filters]]
+        read = _reads([*spec.filters, *m.filters])
         read += [(d.table, tuple(d.via)) for d in spec.dimensions if d.column and d.rows_in is None]
         for other, via in sorted(set(read) - {(counted, ())}):
             try:
@@ -3440,10 +3795,15 @@ def _refuse_twice_asked(spec: QuerySpec) -> None:
 
 
 def spec_conditions(spec: QuerySpec) -> Iterable[Condition]:
-    """Every condition the spec writes (not the knowledge's metric filters)."""
-    yield from spec.filters
+    """Every condition on a column the spec writes (not the knowledge's metric filters),
+    those in its trees, cases and labels too (D36-D38)."""
+    yield from _column_leaves(spec.filters)
+    for d in spec.dimensions:
+        yield from _column_leaves(b.when for b in (d.labels.branches if d.labels else []))
     for m in spec.measures:
-        yield from m.filters
+        yield from _column_leaves(m.filters)
+        for case in _cases(m.expression):
+            yield from _column_leaves(b.when for b in case.branches)
         for ri in m.rows_in:
             yield from ri.filters
     for ri in spec.rows_in:
@@ -3472,12 +3832,12 @@ def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None
                 )
         return found
 
-    asked = equals(spec.filters)
+    asked = equals(_required(spec.filters))
     if any(len(v) > 1 for v in asked.values()):
         raise Undefined("spec.contradiction", "two values of one column asked")
     metrics = {x.id: x for x in snapshot.metrics}
     for m in spec.measures:
-        own = list(m.filters)
+        own = _required(m.filters)
         if m.metric in metrics:
             x = metrics[m.metric]
             own += [
@@ -3587,9 +3947,14 @@ def aggregated_answer(ctx: Context) -> Answer:
     dims = read_dims(data, spec, base)
     t_i = time_dim(dims)
     derived = [f for f in resolved if isinstance(f, DerivedFigure)]
+    labelled = [f for f in resolved if isinstance(f, LabelFigure)]
     for d in derived:
         _check_derived(data, spec, resolved, dims, t_i, d)
     shape = "across" if len({f.table for f in base}) > 1 else "single"
+    if shape == "across" and (
+        _treed(spec.measures, spec.filters) or any(d.labels for d in spec.dimensions)
+    ):
+        raise uncovered("plan.unplanned", "a tree, a case or labels across tables")
     fill = any(d.dim.fill for d in dims)
     # D9: a time bucket dimension shows every bucket, with fill or not ("spine_fill_only":
     # the earlier reading, only with fill), where it buckets each figure by its
@@ -3949,6 +4314,12 @@ def aggregated_answer(ctx: Context) -> Answer:
                 for zero in (True, False)
             ]
             values[key][d.index] = _either(*readings)
+    for g in labelled:
+        # D39: each group's label chosen by its figures, as compare keeps groups (an
+        # empty cell, D6, read as 0 and as NULL: either label).
+        for key in keys:
+            both = {_group_label(tuple(values[key]), g.labels, zero) for zero in (True, False)}
+            values[key][g.index] = both.pop() if len(both) == 1 else Loose(tuple(both))
 
     rows = [Row(tuple(key) + tuple(values[key]), req) for key, req in keys.items()]
     labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
@@ -3996,14 +4367,18 @@ def _own_time_column(data: Data, dr: DimRead, f: Figure) -> str | None:
 
 
 def _bucket_kept(data: Data, spec: QuerySpec, dim: Dimension, b: date, grain: str) -> bool:
-    """D9 (spine.kept_days): a day of bucket `b` every condition of the question on the
-    bucketed date holds for, the day written as the column's rows write it."""
-    conditions = [
-        c
-        for c in spec.filters
-        if c.table == dim.table and c.column == dim.column and c.code_set is None
+    """D9 (spine.kept_days): a day of bucket `b` no condition of the question is false on,
+    each read on the bucketed date as the column's rows write it. D36: a tree is read in
+    three values, a condition on that date its days, any other unknown on every day;
+    all, any or none of them by Kleene's AND, OR and NOT."""
+
+    def on_axis(c: Condition) -> bool:
+        return c.table == dim.table and c.column == dim.column and c.code_set is None
+
+    asked = [
+        c for c in spec.filters if any(isinstance(x, Condition) and on_axis(x) for x in _leaves(c))
     ]
-    if not conditions:
+    if not asked:
         return True
     col = data.column(dim.table, dim.column)
     if col.type.startswith("timestamp"):
@@ -4023,31 +4398,38 @@ def _bucket_kept(data: Data, spec: QuerySpec, dim: Dimension, b: date, grain: st
     if col.type != "date" and not (iso or compact):
         return True
     pattern = _ISO_DAY if col.type == "date" or iso else _COMPACT_DAY
-    conditions = [
-        c
-        for c in conditions
-        if c.op in ("is null", "is not null")
-        or (
+
+    def readable(c: Condition) -> bool:
+        return c.op in ("is null", "is not null") or (
             c.op not in ("like", "not like")
             and all(
                 pattern.fullmatch(str(value)) and day(value) is not None
                 for value in (c.value if isinstance(c.value, list) else [c.value])
             )
         )
-    ]
 
     def written(d: date) -> Any:
         if col.type == "date":
             return d
         return d.isoformat() if iso else d.strftime("%Y%m%d")
 
+    def on(c: Written, d: date) -> bool | None:
+        if isinstance(c, Condition):
+            if not on_axis(c) or not readable(c):
+                return None
+            literal = None if c.op in ("is null", "is not null") else c.value
+            return holds(c.op, col, written(d), literal, data.readings)
+        if not c.items:
+            return None
+        held = [on(x, d) for x in c.items]
+        if c.all_of:
+            return False if False in held else None if None in held else True
+        either = True if True in held else None if None in held else False
+        return either if c.any_of or either is None else not either
+
     d = b
     while d <= bucket_end(b, grain):
-        literals = [None if c.op in ("is null", "is not null") else c.value for c in conditions]
-        if all(
-            holds(c.op, col, written(d), v, data.readings)
-            for c, v in zip(conditions, literals, strict=True)
-        ):
+        if all(on(c, d) is not False for c in asked):
             return True
         d += timedelta(days=1)
     return False
@@ -4401,7 +4783,7 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
             lo = hi = None
     answer.tied_cut = loose
     answer.count_bounds = (lo, hi) if lo is not None else None
-    binned = next((i for i, dr in enumerate(dims) if dr.kind == "bins"), None)
+    binned = next((i for i, dr in enumerate(dims) if dr.kind in ("bins", "labels")), None)
     if spec.sort is not None:
         # Shown in the order asked: by its measure, whatever the cut ranked by.
         answer.order, answer.ranked = "rank", spec.sort.measure
@@ -4412,6 +4794,12 @@ def _cut(answer: Answer, spec: QuerySpec, dims: list[DimRead], t_i: int | None) 
         answer.order, answer.time_key = "time", t_i
     elif binned is not None and not (spec.top or spec.offset) and spec.top_per_group is None:
         answer.order, answer.time_key = "bins", binned  # D21: in the ranges' order
+        labels = dims[binned].dim.labels
+        if labels is not None:
+            # D38: in the labels' order, as written, otherwise last; none after them.
+            written = [b.label for b in labels.branches]
+            written += [labels.otherwise] if labels.otherwise is not None else []
+            answer.order, answer.among = "labels", tuple(dict.fromkeys(written))
     elif dims and spec.top_per_group is None:  # n per group: the order within is not fixed
         answer.order, answer.ranked = "rank", by - k
     answer.rows = rows
@@ -4429,6 +4817,28 @@ def _made_ranks(spec: QuerySpec) -> int:
         return i
     # D34: never by a figure over every row, the same in every group.
     return next((i for i, m in enumerate(spec.measures) if m.overall is None), 0)
+
+
+def _group_label(values: tuple, labels: contract.Labels, zero: bool) -> str | None:
+    """D39: the label of the first branch whose figures' condition holds, else otherwise."""
+    return next(
+        (b.label for b in labels.branches if _group_holds(values, b.when, zero)),
+        labels.otherwise,
+    )
+
+
+def _group_holds(values: tuple, c: Written, zero: bool) -> bool:
+    """D39: a group's figures compared as compare keeps groups (one of no value holds no
+    comparison), every one of a group's (all_of), any (any_of) or none (none_of)."""
+    assert isinstance(c, contract.ConditionTree)
+    if c.figure is not None:
+        return _compares(values, c.figure, zero)
+    held = [_group_holds(values, x, zero) for x in c.items]
+    if c.all_of:
+        return all(held)
+    if c.any_of:
+        return any(held)
+    return not any(held)
 
 
 def _compares(values: tuple, mc: contract.MeasureCompare, zero: bool = True) -> bool:
