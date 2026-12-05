@@ -1,0 +1,42 @@
+import { CircleAlert, Scale } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import type { Answer } from '../../lib/questions';
+import { sayNote } from '../../lib/notes';
+
+// What an answer rests on that the reader must see beside its figures, not only in its
+// notes: a proposal the person agreed to, computed with as this analysis's assumption
+// (told.assumed), and a figure left out for want of what no one gave
+// (answer.figure_left_out), so a partial answer never reads as complete.
+export const ASSUMED = 'told.assumed';
+export const LEFT_OUT = 'answer.figure_left_out';
+
+export function AnswerAssumptions({ answer }: { answer: Answer }) {
+  const { t } = useTranslation('notes');
+  const assumed = answer.notes.filter((note) => note.code === ASSUMED);
+  const leftOut = answer.notes.filter((note) => note.code === LEFT_OUT);
+  if (!assumed.length && !leftOut.length) return null;
+  return (
+    <>
+      {assumed.length > 0 && (
+        <div className="answer-assumption">
+          <Scale size={16} aria-hidden="true" />
+          <div>
+            {assumed.map((note, index) => (
+              <p key={index}>{sayNote(t, note)}</p>
+            ))}
+          </div>
+        </div>
+      )}
+      {leftOut.length > 0 && (
+        <div className="answer-assumption answer-left-out" role="note">
+          <CircleAlert size={16} aria-hidden="true" />
+          <div>
+            {leftOut.map((note, index) => (
+              <p key={index}>{sayNote(t, note)}</p>
+            ))}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}

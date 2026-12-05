@@ -26,7 +26,9 @@ database.table.column as the SQL or read_as writes it): condition_missing, a con
 or population the question states that the SQL does not hold; condition_extra, one the
 SQL holds that the question does not state; figure, another figure or grain; breakdown,
 one missing or extra; period; ranks; other. An answer whose notes say the reader must
-still compute the figure asked from it does not answer. The rules the project applies
+still compute the figure asked from it does not answer. A figure the notes say was
+left out for want of what no one gave (its formula, a number for each value) is told to
+the reader, never a difference: judge the rest. The rules the project applies
 (read_as.rules_applied: rows a rule excludes, a parent's rule a table inherits) are the
 project's own definition, never a condition the SQL adds, and rows they leave out are
 not a difference. The asker's default scope (read_as.default_scope: a column held to

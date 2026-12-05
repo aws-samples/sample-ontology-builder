@@ -362,11 +362,17 @@ export default {
     column_unread: "The definition of '{{term}}' names {{column}}, which the SQL does not read.",
     part_unheld:
       "'{{words}}' of the definition of '{{term}}' was said to be applied, but the SQL holds no {{missing}}.",
+    mapping_unsourced:
+      "Of the numbers {{column}}'s values were read as ({{mapping}}), {{numbers}} is given by neither the question, your answers, a document nor a definition.",
+    assumed:
+      "This analysis's assumption: {{assumption}} ('{{term}}'). Used in this conversation only, not saved to the knowledge.",
     declined: "'{{words}}' of the definition of '{{term}}' was not applied: {{why}}",
   },
   sent_back: {
     untold_value:
       "The first query kept rows by a value that neither the question, your answers nor any definition says ({{column}} = '{{value}}'), so it was written again.",
+    mapping_unsourced:
+      'The first query read the values of {{column}} as numbers no one gave ({{mapping}}), so it was written again.',
     restricting_dropped:
       "The first query did not narrow the rows by the question's '{{word}}', so it was written again.",
     restricting_guessed:
@@ -465,8 +471,11 @@ export default {
       'The first result looked like a different calculation from the question, so the question was read again.',
     retried_constant_figure:
       'One figure of the first result was the same in every group (another varied), so it was read again.',
+    retried_partial:
+      'The first reading left the whole question unanswered for one figure it could not compute, so it was read again to answer the rest.',
     retried_unshown:
       'The first result did not show what the question asked to be shown, so the question was read again.',
+    figure_left_out: "'{{figure}}' was not calculated. It needs: {{needs}}",
     constant_figure_kept: '{{measure}} is {{value}} in every group.',
     catalog_linked:
       'Only the tables this question is about were sent in full (the others by name only).',

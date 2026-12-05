@@ -92,10 +92,14 @@ PLAIN = snapshot(
 # Repinned 2026-12-05 for intent: a number computed on each row from a given formula is a
 # measure's `expression` (columns, numbers, a column's values read as numbers, + - * /),
 # written whole (plan/expression.py; definition_choice reads which formula it computes).
+# Repinned 2026-12-05 for intent, sparql and direct: a number a calculation reads each
+# value of a column as is never assumed (query/semantics/mappings.md): asked with
+# concrete proposals, an agreed one this analysis's assumption, one taken none of left
+# out and named with what it needs (query/value_mappings.py, query/proposals.py).
 BEFORE = {
-    intent: "db5f6a72f187af6f46ee84ef611488ff768703a0f794eed4371cd5ecc443e22f",
-    sparql: "425133b2894c9dde9fa1cabe9e91131d5f0e50dd988c03c1fc46cc16d48fdc5f",
-    direct: "093abbaec162e927e0b83e86316233d9b666deea6a32e8828511348d7ad0608f",
+    intent: "572be11db550b36f14ae9c3cf83dcd3ca482a95964a027f7dc4eb716527519ef",
+    sparql: "f60f3245219efb0389a4ce9a3b59eabcf07782078846b50145fe95ad2c8cdd16",
+    direct: "d8ee879a7cccf3099f8bac5c7eed480681bdbd5bc5bf67a52c16decc5668d241",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")

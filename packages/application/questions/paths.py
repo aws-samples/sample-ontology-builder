@@ -22,6 +22,7 @@ from core.knowledge.ontop_rows import ExpandError, expand
 from core.knowledge.sql import row_rules, without_hidden_rules
 from core.query.asked_outputs import labelled, unshown, unwritten_forms
 from core.query.asked_outputs import said as unshown_said
+from core.query.asked_words import asked
 from core.query.column_schema import unknown_schema
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.evaluate import NotReadOnly, read_only_tables
@@ -88,6 +89,8 @@ log = logging.getLogger(__name__)
 PROVED_EMPTY = "ontop.proved_empty"
 # An output asked as a list or an object in one cell, which SPARQL 1.1 cannot give.
 UNWRITTEN_FORM = "sparql.unwritten_form"
+# A column's values read as numbers no one gave, still after the SPARQL was told so.
+MAPPING_UNSOURCED = "told.mapping_unsourced"
 
 
 def _proved_empty(sparql: str, tokens: dict[str, int]) -> PathAnswer:
@@ -201,6 +204,16 @@ def sparql_path(
             k: first.tokens.get(k, 0) + again.tokens.get(k, 0)
             for k in {*first.tokens, *again.tokens}
         }
+        if invented := [u for u in lacking(kept.sql) if u.kind == "mapping"]:
+            # Told, and still reading a column's values as numbers no one gave: never
+            # answered so; the model's SQL, held to the same, tries (value_mappings).
+            return PathAnswer(
+                status="not_answerable",
+                source=kept.source,
+                message=asked("mapping_unsaid", options="", word=invented[0].term),
+                failure_code=MAPPING_UNSOURCED,
+                tokens=spent,
+            )
         return kept.model_copy(update={"tokens": spent})
 
     def written_and_run(

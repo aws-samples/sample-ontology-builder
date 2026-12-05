@@ -89,6 +89,7 @@ class TermLearning:
             source=source,
             added_by=holder.asked_by,
             added_at=holder.asked_at,
+            assumption=kept.assumption,
         )
 
     def _inherited_terms(
@@ -272,6 +273,9 @@ def _add_term(terms: dict[str, TermKnowledge], term: TermKnowledge) -> None:
             update={
                 "meaning": f"{before.meaning} · {term.meaning}",
                 "refers": [*before.refers, *(r for r in term.refers if r not in before.refers)],
+                # The newest answer to a proposal of it stands; one agreed to before, unless
+                # a later answer to a proposal replaces it.
+                "assumption": term.assumption or before.assumption,
             }
         )
     terms[term.term] = term
@@ -287,7 +291,10 @@ def proposed(
 ) -> KnowledgeAdded:
     """`term` taught in a conversation, as a pending change set for review. `change_id`:
     the one id its teaching keeps (the agent's, from its turn), so a teaching repeated
-    after a crash proposes it once; the change as it is then is left as it is."""
+    after a crash proposes it once; the change as it is then is left as it is. An answer
+    to Knoria's proposals (an assumption of its conversation) is never taught: refused."""
+    if term.assumption is not None:
+        raise ValueError("An answer to a proposal is this conversation's alone, never taught")
     change = changes.get(project_id, change_id) if change_id else None
     if change is None:
         change = new_change_set(

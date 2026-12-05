@@ -764,14 +764,17 @@ class Clarification(BaseModel):
     # computed, never which column it is (2026-12-04, BIRD-Interact lite: a score asked
     # "which column" was answered "none, it is calculated", then refused for want of a
     # formula the person was never asked for).
-    reads_as: Literal["stored", "computed", "condition"] = Field(
+    reads_as: Literal["stored", "computed", "condition", "mapping"] = Field(
         default="stored",
         description=(
             "kind term일 때 그 말이 무엇으로 읽히는지. stored: 카탈로그에 다른 이름으로 "
             "저장돼 있을 법한 값 하나(컬럼·코드·라벨), options는 그 컬럼·값 후보. computed: "
             "다른 값들로 계산하는 수치(점수·지수·비율·율·심각도)인데 지표·용어·문서 어디에도 "
             "계산법이 없음, 계산식을 묻고 options는 비운다. condition: 어떤 행·대상을 세는지 "
-            "가르는 기준(묶음·상태·기준값·등급·표준), options는 조건 후보"
+            "가르는 기준(묶음·상태·기준값·등급·표준), options는 조건 후보. mapping: 계산이 "
+            "컬럼의 값마다 읽을 수(등급마다의 점수 등)를 아무도 주지 않음, 그 수를 묻고 "
+            "options는 값마다 수를 빠짐없이 적은 구체적인 대응 2~3개(label에 그 대응, refers에 "
+            "그 컬럼). 사람이 고르거나 동의하기 전에는 어느 것도 쓰지 않는다"
         ),
     )
     unit: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda v: v is None)
