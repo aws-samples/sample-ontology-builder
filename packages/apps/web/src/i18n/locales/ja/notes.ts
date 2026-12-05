@@ -97,6 +97,14 @@ export default {
     gap_no_subject:
       '{{measure}}: {{per}}の値がない行はどの対象の行でもないため、間隔を数えませんでした。',
     between: '{{measure}}: {{between}}を行ごとに計算しました。',
+    expression: '{{measure}}: 行ごとに{{formula}}を計算して集計しました。',
+  },
+  expression: {
+    mapped:
+      '{{measure}}: {{column}}の値を数として読みました({{numbers}})。それ以外の値と値のない行は{{otherwise}}です。',
+    mapped_unlisted:
+      '{{measure}}: {{column}}の値を数として読みました({{numbers}})。それ以外の値と値のない行は数がなく、計算から外しました。',
+    divided: '{{measure}}: 0で割る行は値がないものとしました。',
   },
   condition: {
     age_reference: '{{column}}の年齢・期間の条件は、期間の最終日（{{day}}）を基準に数えました。',

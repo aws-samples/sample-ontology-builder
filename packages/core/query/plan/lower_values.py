@@ -1,17 +1,25 @@
 """Values and days as SQL (part of lower, COMPILER-DESIGN.md §2.6): a literal of a
 column's type, a date or time column as a DATE or a TIMESTAMP however its form writes days,
-the rows of a period, a time bucket, and a predicate as §2.3 reads it: the complements
-(`!=`, `not in`, `not like`) keep NULL rows.
+the rows of a period, a time bucket, a predicate as §2.3 reads it: the complements
+(`!=`, `not in`, `not like`) keep NULL rows, and a number computed on each row.
 """
 
 import re
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from sqlglot import exp
 
-from core.query.plan.bound import BoundColumn, BoundPredicate
+from core.query.plan.bound import (
+    BoundColumn,
+    BoundExpression,
+    BoundMapped,
+    BoundNumber,
+    BoundPredicate,
+)
 from core.query.plan.errors import PlanBug, Unsupported
+from core.query.plan.expression import numbers_kind
 from core.sqltree import (
     cast,
     compact_day,
@@ -299,3 +307,50 @@ def _moment(column: BoundColumn, ref: exp.Expr) -> exp.Expr:
 
 def _day_literal(day: date) -> exp.Expr:
     return cast(string(str(day)), "DATE")
+
+
+def _exact_literal(value: Decimal, scale: int) -> exp.Expr:
+    """A number as an exact literal: an integer as one, any other a DECIMAL of `scale` digits
+    after the point and as many before it as it needs (never a DOUBLE: Athena reads a
+    literal with a point as one)."""
+    if scale == 0:
+        whole = format(value.quantize(Decimal(1)), "f")
+        return exp.Neg(this=number(whole[1:])) if whole.startswith("-") else number(whole)
+    written = value.quantize(Decimal(1).scaleb(-scale))
+    digits = len(str(abs(int(written)))) if abs(written) >= 1 else 1
+    return cast(string(format(written, "f")), f"DECIMAL({digits + scale},{scale})")
+
+
+def expression_sql(ref: Callable[[BoundColumn], exp.Expr], e: BoundExpression) -> exp.Expr:
+    """Definition table measure.expression on a row: its columns as `ref` reads them (an
+    integer one a BIGINT, a REAL one a DOUBLE: never narrower than the figure), numbers
+    exact, a mapped column's values each its number (any other value, or none, `otherwise`,
+    else NULL), + - * as Trino computes exact numbers, and a quotient of DOUBLE operands,
+    NULL where the divisor is 0 (the plan divides in DOUBLE: an integer quotient is never
+    cut to its whole part, a decimal one never to its operands' scale)."""
+    if isinstance(e, BoundColumn):
+        value = ref(e)
+        kind = e.type.lower()
+        if kind.startswith(("tinyint", "smallint", "int")):
+            return cast(value, "BIGINT")
+        if kind.startswith(("float", "real")):
+            return cast(value, "DOUBLE")
+        return value
+    if isinstance(e, BoundNumber):
+        return _exact_literal(e.value, numbers_kind([e.value])[1])
+    if isinstance(e, BoundMapped):
+        numbers = [n for _, n in e.numbers] + ([e.otherwise] if e.otherwise is not None else [])
+        scale = numbers_kind(numbers)[1]
+        # CASE column WHEN value THEN number: a value read, never a condition on the rows
+        # (a figure's own CASE WHEN, contradiction.py), and a NULL meets no value.
+        ifs = [
+            exp.If(this=typed(e.column.type, value), true=_exact_literal(n, scale))
+            for value, n in e.numbers
+        ]
+        default = _exact_literal(e.otherwise, scale) if e.otherwise is not None else None
+        return exp.Case(this=ref(e.column), ifs=ifs, default=default)
+    left, right = expression_sql(ref, e.left), expression_sql(ref, e.right)
+    if e.op == "/":
+        return fragment("CAST(:a AS DOUBLE) / nullif(CAST(:b AS DOUBLE), 0)", a=left, b=right)
+    made = {"+": exp.Add, "-": exp.Sub, "*": exp.Mul}[e.op]
+    return exp.paren(made(this=left, expression=right), copy=False)

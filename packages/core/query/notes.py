@@ -119,6 +119,18 @@ KO = {
         "{measure}: {per} 값이 없는 행은 어느 대상의 행도 아니라 간격을 세지 않았습니다."
     ),
     "measure.between": "{measure}: {between}를 행마다 계산했습니다.",
+    # A number computed on each row (definition table measure.expression), what it read
+    # each mapped column's values as, and its quotients by 0.
+    "measure.expression": "{measure}: 행마다 {formula}을(를) 계산해 집계했습니다.",
+    "expression.mapped": (
+        "{measure}: {column}의 값을 수로 읽었습니다({numbers}). 그 밖의 값과 값이 없는 행은 "
+        "{otherwise}입니다."
+    ),
+    "expression.mapped_unlisted": (
+        "{measure}: {column}의 값을 수로 읽었습니다({numbers}). 그 밖의 값과 값이 없는 행은 "
+        "수가 없어 계산에서 빠졌습니다."
+    ),
+    "expression.divided": "{measure}: 0으로 나누는 행은 값이 없는 것으로 보았습니다.",
     # Which of a sticky value's two readings was counted (query/sticky.py).
     "condition.entries": (
         "{column}의 {value}은(는) 한 번 그 값이 되면 이어지는 상태라, 그날 새로 {value}이(가) "
