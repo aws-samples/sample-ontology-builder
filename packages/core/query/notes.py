@@ -137,6 +137,25 @@ KO = {
         "수가 없어 계산에서 빠졌습니다."
     ),
     "expression.divided": "{measure}: 0으로 나누는 행은 값이 없는 것으로 보았습니다.",
+    # A condition tree said in words (definition table cond.tree), a case's branches
+    # (expression.case) and labels' (dim.labels, measure.labels).
+    "condition.group": "({condition})",
+    "condition.and": "{left} 그리고 {right}",
+    "condition.or": "{left} 또는 {right}",
+    "condition.not": "{condition}이(가) 아님",
+    "condition.then": "{condition}이면 {value}",
+    "condition.next": "{first}, {rest}",
+    "condition.otherwise": "그 밖에는 {value}",
+    "condition.no_value": "그 밖에는 값 없음",
+    "condition.no_label": "그 밖에는 이름표 없음",
+    "filter.tree": "{condition}인 행만 셌습니다.",
+    "filter.tree_null": (
+        "값이 없는 행은 그 값의 조건을 만족하지 않는 것으로 보아, '아님' 조건에는 듭니다."
+    ),
+    "measure.filter_tree": "{measure}: {condition}인 행만 셌습니다.",
+    "expression.case": "{measure}: {case}은(는) 행마다 처음 맞는 조건의 값입니다: {branches}.",
+    "groups.labels": "{dimension}: 행마다 처음 맞는 조건의 이름표로 나눴습니다: {branches}.",
+    "measure.labels": "{measure}: 그룹마다 수치가 처음 맞는 조건의 이름표입니다: {branches}.",
     # Which of a sticky value's two readings was counted (query/sticky.py).
     "condition.entries": (
         "{column}의 {value}은(는) 한 번 그 값이 되면 이어지는 상태라, 그날 새로 {value}이(가) "

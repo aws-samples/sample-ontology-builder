@@ -10,17 +10,21 @@ by hand: a note comes from the node that made it so.
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 from core.knowledge.row_identity import row_identity_of
 from core.knowledge.sql import coverage
 from core.query.notes import Note, note
 from core.query.plan.bound import (
     BoundArithmetic,
+    BoundCase,
     BoundColumn,
+    BoundCompared,
+    BoundCondition,
     BoundExpression,
     BoundHaving,
     BoundInside,
+    BoundLabels,
     BoundMapped,
     BoundNumber,
     BoundPeriod,
@@ -28,20 +32,23 @@ from core.query.plan.bound import (
     BoundSpec,
     BoundTable,
     BoundTopShare,
+    BoundTree,
     OwnRule,
     ParentRule,
 )
 from core.query.plan.check import keeps_null
-from core.query.plan.expression import divides, mapped_of
+from core.query.plan.expression import divides, mapped_of, predicates_in
 from core.query.plan.nodes import (
     Aggregate,
     AnyInPeriod,
     Beside,
     Combine,
+    Compared,
     Derive,
     Each,
     Elapsed,
     EveryPartition,
+    FigureCondition,
     Filter,
     Funnel,
     Gaps,
@@ -53,6 +60,7 @@ from core.query.plan.nodes import (
     JoinN1,
     JoinPeriods,
     Keep,
+    Labelled,
     Limit,
     Meet,
     MembershipRows,
@@ -349,23 +357,161 @@ def _between_phrase(said: Said, e: Elapsed) -> Note:
     return note("between", start=start, end=end, unit=note(f"unit.{e.unit}"))
 
 
-def formula_text(e: BoundExpression, top: bool = True) -> str:
+def formula_text(e: BoundExpression, top: bool = True, cases: list[BoundCase] | None = None) -> str:
     """Definition table measure.expression as the answer says it: the columns by their
-    labels, the numbers as written, a mapped column by its label (its numbers said apart)."""
+    labels, the numbers as written, a mapped column by its label (its numbers said apart),
+    a case (expression.case) by its place among `cases` ([1], said apart in words), or, of
+    no such list (the explain tree), inline."""
     if isinstance(e, BoundColumn):
         return _column_label(e)
     if isinstance(e, BoundNumber):
         return format(e.value, "f")
     if isinstance(e, BoundMapped):
         return _column_label(e.column)
+    if isinstance(e, BoundCase):
+        if cases is not None:
+            cases.append(e)
+            return f"[{len(cases)}]"
+        branches = [f"{_condition_text(c)} -> {formula_text(x)}" for c, x in e.branches]
+        otherwise = formula_text(e.otherwise) if e.otherwise is not None else "null"
+        return f"case({'; '.join([*branches, f'else {otherwise}'])})"
     assert isinstance(e, BoundArithmetic)
-    text = f"{formula_text(e.left, False)} {e.op} {formula_text(e.right, False)}"
+    left, right = formula_text(e.left, False, cases), formula_text(e.right, False, cases)
+    text = f"{left} {e.op} {right}"
     return text if top else f"({text})"
+
+
+def _condition_text(c: BoundCondition) -> str:
+    """A condition on the row as the explain tree writes it."""
+    if isinstance(c, BoundPredicate):
+        return _predicate(c)
+    if isinstance(c, BoundCompared):
+        return f"{formula_text(c.left)} {c.op} {formula_text(c.right)}"
+    return _group_text(c.kind, [_condition_text(x) for x in c.items])
+
+
+def _group_text(kind: str, inner: list[str]) -> str:
+    if kind == "none_of":
+        return f"not ({' or '.join(inner)})"
+    joined = f" {kind.removesuffix('_of')} ".join(inner)
+    return f"({joined})"
+
+
+def condition_said(
+    c: BoundCondition, top: bool = True, cases: list[BoundCase] | None = None
+) -> Note | str:
+    """A condition on the row in the reader's words (definition table cond.tree): a
+    column's as written, numbers compared as their formulas, a group its conditions joined
+    by and, or, or none of them."""
+    if isinstance(c, BoundPredicate):
+        value = c.code_set.id if c.code_set is not None else _value(c.values)
+        return f"{_column_label(c.column)} {c.op} {value}".strip()
+    if isinstance(c, BoundCompared):
+        left, right = formula_text(c.left, cases=cases), formula_text(c.right, cases=cases)
+        return f"{left} {c.op} {right}"
+    return _group_said(c.kind, [condition_said(x, False, cases) for x in c.items], top)
+
+
+def _figure_said(c: FigureCondition, labels: dict[str, str]) -> Note | str:
+    """A condition of a group's figures in the reader's words (measure.labels)."""
+    if isinstance(c, Compared):
+        other = labels.get(c.other, c.other) if c.other else f"{c.value:g}"
+        return f"{labels.get(c.measure, c.measure)} {c.op} {other}"
+    return _group_said(c.kind, [_figure_said(x, labels) for x in c.items], True)
+
+
+def _group_said(
+    kind: Literal["all_of", "any_of", "none_of"], items: list[Note | str], top: bool
+) -> Note | str:
+    code = "condition.and" if kind == "all_of" else "condition.or"
+    joined = items[-1]
+    for first in reversed(items[:-1]):
+        joined = note(code, left=first, right=joined)
+    if kind == "none_of":
+        inner = note("condition.group", condition=joined) if len(items) > 1 else joined
+        return note("condition.not", condition=inner)
+    return joined if top or len(items) == 1 else note("condition.group", condition=joined)
+
+
+def _branches_said(branches: list[tuple[Note | str, Note | str]], otherwise: Note) -> Note:
+    """Ordered branches in the reader's words: each condition and its value, then what is
+    left (`otherwise`)."""
+    said = otherwise
+    for condition, value in reversed(branches):
+        branch = note("condition.then", condition=condition, value=value)
+        said = note("condition.next", first=branch, rest=said)
+    return said
+
+
+def _quoted(label: str) -> str:
+    return f"'{label}'"
+
+
+def _labels_said(branches: list[tuple[Note | str, str]], otherwise: str | None) -> Note:
+    rest = (
+        note("condition.otherwise", value=_quoted(otherwise))
+        if otherwise is not None
+        else note("condition.no_label")
+    )
+    return _branches_said([(c, _quoted(label)) for c, label in branches], rest)
+
+
+def _negates(c: BoundCondition) -> bool:
+    """Whether a condition holds a none_of anywhere (a NULL row in it: filter.tree_null)."""
+    if isinstance(c, BoundTree):
+        return c.kind == "none_of" or any(_negates(x) for x in c.items)
+    return False
+
+
+def _tree_notes(said: Said, node: Part, c: BoundCondition, measure: str | None) -> None:
+    """A tree, or numbers compared, of the question's rows or of a figure's own (cond.tree):
+    said in words, and where a row of no value falls; each column's condition keeping NULL
+    rows said as one alone is."""
+    condition = condition_said(c)
+    if measure is None:
+        said.add(node, note("filter.tree", condition=condition))
+    else:
+        said.add(node, note("measure.filter_tree", measure=measure, condition=condition))
+    if _negates(c):
+        said.add(node, note("filter.tree_null"))
+    for p in predicates_in(c):
+        _null_kept(said, node, p)
+
+
+def _row_labels_notes(said: Said, k: GrainKey) -> None:
+    """A breakdown by labels (dim.labels): each label's condition, in order."""
+    assert k.labels is not None
+    branches = [(condition_said(c), label) for c, label in k.labels.branches]
+    chosen = _labels_said(branches, k.labels.otherwise)
+    said.add(k, note("groups.labels", dimension=k.label, branches=chosen))
+    if any(_negates(c) for c, _ in k.labels.branches):
+        said.add(k, note("filter.tree_null"))
+    for c, _ in k.labels.branches:
+        for p in predicates_in(c):
+            _null_kept(said, k, p)
 
 
 def _expression_notes(said: Said, n: TimedAgg | TimelessAgg, e: BoundExpression) -> None:
     label = n.measure.label
-    said.add(n, note("measure.expression", measure=label, formula=formula_text(e)))
+    cases: list[BoundCase] = []
+    formula = formula_text(e, cases=cases)
+    said.add(n, note("measure.expression", measure=label, formula=formula))
+    k = 0
+    while k < len(cases):  # a branch's number said may hold a case of its own, said after
+        case = cases[k]
+        k += 1
+        rest = (
+            note("condition.otherwise", value=formula_text(case.otherwise, cases=cases))
+            if case.otherwise is not None
+            else note("condition.no_value")
+        )
+        branches: list[tuple[Note | str, Note | str]] = [
+            (condition_said(c, cases=cases), formula_text(x, cases=cases)) for c, x in case.branches
+        ]
+        chosen = _branches_said(branches, rest)
+        said.add(n, note("expression.case", measure=label, case=f"[{k}]", branches=chosen))
+        if any(_negates(c) for c, _ in case.branches):
+            said.add(n, note("filter.tree_null"))
     for m in dict.fromkeys(mapped_of(e)):
         numbers = ", ".join(f"{value} = {format(number, 'f')}" for value, number in m.numbers)
         column = _column_label(m.column)
@@ -641,6 +787,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
         if isinstance(n, GrainKey) and n.presence is not None:
             _elsewhere_notes(said, n, n.presence, period)
             continue
+        if isinstance(n, GrainKey) and n.labels is not None:
+            _row_labels_notes(said, n)
+            continue
         if isinstance(n, TimedAgg | TimelessAgg):
             for s in n.presence:
                 _elsewhere_notes(said, n, s, period)
@@ -710,6 +859,8 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     said.add(n, note("period.on", column=p.column.label))
             if isinstance(p, BoundPredicate):
                 _null_kept(said, n, p)
+            elif isinstance(p, BoundCompared | BoundTree):
+                _tree_notes(said, n, p, None)
         elif isinstance(n, TimedAgg | TimelessAgg):
             m = n.measure
             for text in m.caveats:
@@ -717,8 +868,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             if m.divided_by is not None and m.divided_by.defined_on:
                 named = ", ".join(c.label or c.name for c in m.divided_by.defined_on)
                 said.add(n, note("ratio.defined_rows", measure=m.label, columns=named))
-            for p in n.own:
-                _null_kept(said, n, p)
+            for own in n.own:
+                if isinstance(own, BoundPredicate):
+                    _null_kept(said, n, own)
+                else:
+                    _tree_notes(said, n, own, m.label)
             if n.empty.past_data is not None:
                 named = m.table.label or m.table.name
                 newest = str(n.empty.past_data)
@@ -804,6 +958,13 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             )
         elif isinstance(n, Beside):
             _beside_notes(said, n, spec)
+        elif isinstance(n, Labelled):
+            labels = _output_labels(plan)
+            for g in n.labels:
+                branches = [(_figure_said(c, labels), label) for c, label in g.branches]
+                chosen = _labels_said(branches, g.otherwise)
+                measure = labels.get(g.name, g.name)
+                said.add(n, note("measure.labels", measure=measure, branches=chosen))
         elif isinstance(n, Keep):
             # An inner query's (over) compares its own figures, by their own labels.
             labels = _inner_labels(plan) if id(n) in under else _output_labels(plan)
@@ -1017,6 +1178,8 @@ def _column(c: BoundColumn) -> str:
 def _predicate(p: Any) -> str:
     if isinstance(p, BoundPredicate):
         return f"{_column(p.column)} {p.op} {_value(p.values)}".strip()
+    if isinstance(p, BoundCompared | BoundTree):
+        return _condition_text(p)
     if isinstance(p, InPeriod):
         return f"{_column(p.column)} in {p.start}~{p.end}"
     if isinstance(p, AnyInPeriod):
@@ -1072,6 +1235,17 @@ def _predicate(p: Any) -> str:
             said.append(f"{h.agg}({target}) {h.op} {h.value:g} per subject")
         return "; ".join(said)
     return type(p).__name__
+
+
+def _labels_text(labels: BoundLabels) -> list[str]:
+    said = [f"{_condition_text(c)} -> {label}" for c, label in labels.branches]
+    return said + ([f"else {labels.otherwise}"] if labels.otherwise is not None else [])
+
+
+def _figure_text(c: FigureCondition) -> str:
+    if isinstance(c, Compared):
+        return f"{c.measure} {c.op} {c.other if c.other else f'{c.value:g}'}"
+    return _group_text(c.kind, [_figure_text(x) for x in c.items])
 
 
 def _point_text(p: PointAt) -> str:
@@ -1180,6 +1354,7 @@ def describe(node: Part) -> dict[str, Any]:
                     "name": k.name,
                     "column": _column(k.column),
                     **({"grain": k.grain} if k.grain else {}),
+                    **({"labels": _labels_text(k.labels)} if k.labels is not None else {}),
                     "source": sorted(k.source),
                 }
                 for k in node.grain
@@ -1256,6 +1431,14 @@ def describe(node: Part) -> dict[str, Any]:
                 + f", ties {', '.join(shares.order)}, the first ceil(n * {shares.tier} / 100)"
                 for r in shares.ranks
             ],
+        )
+    elif isinstance(node, Labelled):
+        out.update(
+            labels={
+                g.name: [f"{_figure_text(c)} -> {label}" for c, label in g.branches]
+                + ([f"else {g.otherwise}"] if g.otherwise is not None else [])
+                for g in node.labels
+            }
         )
     elif isinstance(node, Keep):
         out.update(

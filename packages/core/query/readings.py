@@ -16,7 +16,7 @@ The rows keep the value as it is (0.3949); a reading only says how it is shown (
 from typing import Literal
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
-from core.query.spec import Measure, QuerySpec
+from core.query.spec import Condition, Measure, QuerySpec
 
 Reading = Literal["percent", "number", ""]
 
@@ -53,7 +53,12 @@ def _metric(
 def _measure(
     snapshot: KnowledgeSnapshot, measure: Measure | None, dividing: bool = False
 ) -> _Counted | None:
-    if measure is None or measure.derive is not None or (measure.divide_by and not dividing):
+    if (
+        measure is None
+        or measure.derive is not None
+        or measure.labels is not None
+        or (measure.divide_by and not dividing)
+    ):
         return None
     if measure.metric:
         metric = next((m for m in snapshot.metrics if m.id == measure.metric), None)
@@ -64,7 +69,11 @@ def _measure(
         base = None
     if base is None:
         return None
-    own = {_condition(f.table, f) for f in measure.filters}
+    # A tree of conditions (cond.tree) is one condition of the rows counted, as written.
+    own = {
+        _condition(f.table, f) if isinstance(f, Condition) else f"tree {f.model_dump_json()}"
+        for f in measure.filters
+    }
     own |= {f"rows_in {r.model_dump_json()}" for r in measure.rows_in}
     return base[0], base[1], base[2] | frozenset(own)
 

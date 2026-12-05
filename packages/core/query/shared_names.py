@@ -12,7 +12,7 @@ from core.analysis.profile import ident
 from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.query.notes import Note, note
-from core.query.spec import Condition, QuerySpec
+from core.query.spec import Condition, QuerySpec, condition_columns, required
 
 # How many rows holding a name are read (more said as "N+").
 SHARED_READ = 6
@@ -34,7 +34,7 @@ def _is_name(table: TableKnowledge, column: str) -> bool:
 
 
 def _candidates(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Condition]:
-    conditions = list(spec.filters)
+    conditions = required(spec.filters)  # a name every kept row holds, never an alternative
     tables = {t.id: t for t in snapshot.tables}
     found = []
     for c in conditions:
@@ -116,9 +116,21 @@ def shared_name_notes(
         # Read with every condition the spec holds the table to (its rows the answer kept,
         # "playlist_id 1" beside the name), never the name alone; a measure's own condition on it,
         # or one not said, says nothing.
-        if any(f.table == c.table for m in spec.measures for f in m.filters):
+        if any(
+            t == c.table for m in spec.measures for f in m.filters for t, _ in condition_columns(f)
+        ):
             continue
-        held = [_rendered(table, f) for f in spec.filters if f.table == c.table]
+        # A tree on the table (an alternative, a complement, numbers compared) is not said.
+        if any(
+            not isinstance(f, Condition) and c.table in {t for t, _ in condition_columns(f)}
+            for f in spec.filters
+        ):
+            continue
+        held = [
+            _rendered(table, f)
+            for f in spec.filters
+            if isinstance(f, Condition) and f.table == c.table
+        ]
         if any(h is None for h in held):
             continue
         sql = (

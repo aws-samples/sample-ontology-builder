@@ -16,7 +16,16 @@ from collections.abc import Callable, Sequence
 
 from core.query.asked_words import asked
 from core.query.notes import Note, note
-from core.query.spec import Clarification, Condition, Dimension, Measure, Option, QuerySpec, TermRef
+from core.query.spec import (
+    Clarification,
+    Condition,
+    ConditionTree,
+    Dimension,
+    Measure,
+    Option,
+    QuerySpec,
+    TermRef,
+)
 from core.query.words import contained_term, is_word_of
 
 # A probe past this many distinct values is not read whole: the answer stands as compiled
@@ -55,19 +64,22 @@ def _picked(chosen: Sequence[str]) -> dict[tuple[str, str, str], list[str]]:
 
 def _likes(spec: QuerySpec) -> list[tuple[int | None, int, Condition]]:
     """Each like of one term contained: (its measure's index or None for the spec's, its
-    index among those filters, the condition)."""
-    found = [
-        (None, i, c)
-        for i, c in enumerate(spec.filters)
-        if c.op == "like" and isinstance(c.value, str) and contained_term(c.value)
+    index among those filters, the condition). A like inside a tree (cond.tree) is none
+    of them: its values are read over rows the rest of its tree chooses, not over the
+    answer's rows without it, and it is left as written."""
+    lists: list[tuple[int | None, list[Condition | ConditionTree]]] = [
+        (None, spec.filters),
+        *((m, measure.filters) for m, measure in enumerate(spec.measures)),
     ]
-    for m, measure in enumerate(spec.measures):
-        found += [
-            (m, i, c)
-            for i, c in enumerate(measure.filters)
-            if c.op == "like" and isinstance(c.value, str) and contained_term(c.value)
-        ]
-    return found
+    return [
+        (m, i, c)
+        for m, filters in lists
+        for i, c in enumerate(filters)
+        if isinstance(c, Condition)
+        and c.op == "like"
+        and isinstance(c.value, str)
+        and contained_term(c.value)
+    ]
 
 
 def _with(spec: QuerySpec, at: tuple[int | None, int], condition: Condition | None) -> QuerySpec:

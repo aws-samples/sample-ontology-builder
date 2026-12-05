@@ -20,7 +20,7 @@ from core.query.plan import PlanBug, PlanRefusal, compile_plan
 from core.query.relative_days import resolved
 from core.query.service_choice import person_words, service_choice
 from core.query.settle import by_sense, settle
-from core.query.spec import QuerySpec
+from core.query.spec import QuerySpec, column_leaves, condition_columns
 
 
 def _simple(spec: QuerySpec) -> bool:
@@ -47,7 +47,8 @@ def _simple(spec: QuerySpec) -> bool:
             )
         )
         and not any(
-            d.rows_in or d.bins is not None or d.time_grain or d.fill for d in spec.dimensions
+            d.rows_in or d.bins is not None or d.time_grain or d.fill or d.labels
+            for d in spec.dimensions
         )
         and not any(
             m.derive
@@ -61,11 +62,12 @@ def _simple(spec: QuerySpec) -> bool:
             or m.ranked_by
             or m.reading
             or m.aggregation in {"first", "last"}
+            or m.labels
             for m in spec.measures
         )
         and not any(
             c.code_set or c.reading
-            for c in [*spec.filters, *(c for m in spec.measures for c in m.filters)]
+            for c in column_leaves([*spec.filters, *(c for m in spec.measures for c in m.filters)])
         )
     )
 
@@ -156,15 +158,18 @@ def clock_tables(
         tables = execution_tables(known)
         # A date in a condition can become the query period (key_days). Keep that
         # resolution on the fully refreshed path too, including published defaults.
+        # Every column a condition reads, inside a tree (cond.tree) too: the full refresh
+        # is kept whenever a day may be read from one.
         for condition in [*prepared.filters, *(c for m in prepared.measures for c in m.filters)]:
-            table = tables[condition.table]
-            column = next(c for c in table.columns if c.name == condition.column)
-            if (
-                column.role == "time"
-                or column.type.lower().startswith(("date", "timestamp"))
-                or condition.column in table.temporal_partition_keys
-            ):
-                return None
+            for table_id, name in condition_columns(condition):
+                table = tables[table_id]
+                column = next(c for c in table.columns if c.name == name)
+                if (
+                    column.role == "time"
+                    or column.type.lower().startswith(("date", "timestamp"))
+                    or name in table.temporal_partition_keys
+                ):
+                    return None
         compiled = compile_plan(
             known, prepared, today_is=today, question=question, sense_read=reading.read
         )

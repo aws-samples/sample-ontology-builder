@@ -15,6 +15,7 @@ from decimal import Decimal
 
 from core.knowledge.model import ColumnKnowledge
 from core.query.plan.bound import BoundShareRank, BoundSpec, BoundTopShare
+from core.query.plan.conditions import on_columns
 from core.query.plan.errors import ResolveError
 from core.query.spec import Condition, Dimension, QuerySpec
 
@@ -129,7 +130,7 @@ def bound_share(spec: QuerySpec, outer: BoundSpec) -> BoundSpec:
             ranks[name] = replace(ranks[name], measures=(*ranks[name].measures, i))
             continue
         bound = next(b for b in outer.measures if b.index == i)
-        own = tuple(p for p in bound.filters if p.column.name != name)
+        own = tuple(p for p in on_columns(bound.filters, "top_share") if p.column.name != name)
         ranks[name] = BoundShareRank(name, (i,), by, own)
     return replace(
         outer,
