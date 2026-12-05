@@ -2,6 +2,7 @@
 
 import re
 from collections import defaultdict
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from core.analysis.geo import geo_columns
@@ -13,6 +14,7 @@ from core.analysis.link_columns import DATE_SHARE, dated_share, no_value
 from core.analysis.link_relationships import BESIDE_KEY, Relationship, confirmed, near_unique
 from core.analysis.profile import (
     ColumnProfile,
+    FieldProfile,
     TableProfile,
     names_nothing,
     no_value_marker,
@@ -51,18 +53,26 @@ MAX_LISTED_LENGTH = 40
 
 
 def _json_fields(profile: TableProfile | None, column: str) -> list[JsonField]:
-    """The fields of the JSON column, each known by its profile (json_values.measured):
-    its values listed as a column's are (_listed)."""
+    """The fields of the JSON column, each known by its profile (measured_fields)."""
     found = next((c for c in profile.columns if c.name == column), None) if profile else None
     if profile is None or found is None:
         return []
-    profiled = {tuple(f.path): f for f in profile.json_field_profiles if f.name == column}
-    fields = []
-    for field in found.json_fields:
+    return measured_fields(column, found.json_fields, profile.json_field_profiles)
+
+
+def measured_fields(
+    column: str, fields: Sequence[JsonField], profiles: Sequence[FieldProfile]
+) -> list[JsonField]:
+    """`fields` of the JSON column, each known by its profile among `profiles` (json_
+    values.measured): its values listed as a column's are (_listed). A field with no
+    profile there is as it was."""
+    profiled = {tuple(f.path): f for f in profiles if f.name == column}
+    known = []
+    for field in fields:
         measured_by = profiled.get(tuple(field.path))
         listed = _listed(measured_by) if measured_by is not None else None
-        fields.append(measured(field, measured_by, listed))
-    return fields
+        known.append(measured(field, measured_by, listed))
+    return known
 
 
 def _listed(found: ColumnProfile) -> list[str] | None:
