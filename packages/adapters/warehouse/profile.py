@@ -1,7 +1,7 @@
 """A table profiled in its warehouse: its partitions read from Glue, its queries run in
 Athena (core.analysis.profile's TableProfile and SQL)."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from functools import partial
 from typing import Any
 
@@ -9,8 +9,14 @@ import boto3
 
 from adapters.warehouse.athena import run_query
 from adapters.warehouse.size import column_bytes, partition_bytes
-from core.analysis.athena import AthenaTarget, QueryFailed, outside_the_data
-from core.analysis.json_text import JSON_COLUMNS_PER_QUERY, json_candidates, json_fields, sampled
+from core.analysis.athena import AthenaTarget, QueryFailed, QueryResult, outside_the_data
+from core.analysis.json_text import (
+    JSON_COLUMNS_PER_QUERY,
+    JsonField,
+    json_candidates,
+    json_fields,
+    sampled,
+)
 from core.analysis.json_values import (
     FIELDS_PER_QUERY,
     field_profiles,
@@ -110,21 +116,12 @@ def profile_table(
     )
     result.file_layout = file_layout(table.storage_format, groups)
     where = partition_filter(table, result.partition)
+    run = partial(query, session, target)
     # Each read lost, its cause outside the data ("" for the data's own): the count, and
     # each column left unreadable. A query asked again in halves that answered lost nothing.
     lost: list[str] = []
-    try:
-        counted = query(session, target, count_sql(table, where))
-        meter.consume(counted.scanned_bytes)
-        result.scanned_bytes += counted.scanned_bytes
-        result.queries += 1
-        result.partition_rows = int(counted.rows[0][0] or 0)
-    except QueryFailed as error:
-        meter.consume(error.scanned_bytes)  # billed though it answered nothing
-        result.scanned_bytes += error.scanned_bytes
-        result.partition_rows = None  # sample without a percentage; LIMIT still bounds it
-        lost.append(outside_the_data(error))
-    result.sample_percent = sample_percent(result.partition_rows, sample_rows)
+    if (counting := _count(table, where, result, meter, run, sample_rows)) is not None:
+        lost.append(counting)
     all_columns = [*table.columns, *table.partition_keys]
     types = {c.name: c.type for c in all_columns}
     profiled: dict[str, ColumnProfile] = {}
@@ -150,7 +147,7 @@ def profile_table(
             percent=result.sample_percent,
         )
         try:
-            answer = query(session, target, sql)
+            answer = run(sql)
         except QueryFailed as error:
             meter.consume(error.scanned_bytes)  # billed though it answered nothing
             result.scanned_bytes += error.scanned_bytes
@@ -181,11 +178,10 @@ def profile_table(
                 name=name, type=types[name], non_null=0, distinct=0, values_complete=True, values=[]
             )
     result.columns = [profiled[n] for n in names if n in profiled]
-    result = _read_rare(session, target, table, where, result, meter, query)
-    result = _read_json(session, target, table, where, result, meter, query)
-    result = _read_fields(
-        session, target, table, where, result, meter, query, sample_rows, per_column
-    )
+    result = _read_rare(table, where, result, meter, run)
+    result = _read_json(table, where, result, meter, run)
+    fields = [(c.name, c.json_fields) for c in result.columns]
+    result = _read_fields(table, where, result, meter, run, fields, sample_rows, per_column)
     result.unreadable_columns = unreadable
     if unreadable:
         result.status = "partial" if profiled else "failed"
@@ -194,31 +190,80 @@ def profile_table(
     return result
 
 
-def _read_rare(
-    session: boto3.Session,
-    target: AthenaTarget,
+def profile_json_fields(
+    table: Table,
+    pin: PartitionPin | None,
+    columns: Sequence[tuple[str, Sequence[JsonField]]],
+    run: Callable[[str], QueryResult],
+    meter: ScanMeter,
+    *,
+    sample_rows: int = SAMPLE_ROWS,
+    per_column: int = VALUES_PER_COLUMN,
+    per_query: int = FIELDS_PER_QUERY,
+) -> TableProfile:
+    """The fields of the table's JSON columns (`columns`: each one's name and fields)
+    profiled as profile_table profiles them (_read_fields), and nothing else read: the
+    pinned partition counted first, for the sample's share of it. Each query is run by
+    `run`, wherever it runs (knowledge from before field profiles, measured again by an
+    operator: knoria_ops json-fields), `per_query` fields a query where what one returns
+    is bounded more closely than an Athena result is."""
+    result = TableProfile(
+        database=table.database, table=table.name, status="profiled", partition=pin
+    )
+    where = partition_filter(table, pin)
+    _count(table, where, result, meter, run, sample_rows)
+    return _read_fields(
+        table, where, result, meter, run, columns, sample_rows, per_column, per_query
+    )
+
+
+def _count(
     table: Table,
     where: str,
     result: TableProfile,
     meter: ScanMeter,
-    query: Callable[..., Any],
+    run: Callable[[str], QueryResult],
+    sample_rows: int,
+) -> str | None:
+    """The profile knowing the pinned partition's rows, and the share of them its sample
+    reads (sample_percent); the cause of a count that failed (outside_the_data), else None."""
+    lost = None
+    try:
+        counted = run(count_sql(table, where))
+        meter.consume(counted.scanned_bytes)
+        result.scanned_bytes += counted.scanned_bytes
+        result.queries += 1
+        result.partition_rows = int(counted.rows[0][0] or 0)
+    except QueryFailed as error:
+        meter.consume(error.scanned_bytes)  # billed though it answered nothing
+        result.scanned_bytes += error.scanned_bytes
+        result.partition_rows = None  # sample without a percentage; LIMIT still bounds it
+        lost = outside_the_data(error)
+    result.sample_percent = sample_percent(result.partition_rows, sample_rows)
+    return lost
+
+
+def _read_rare(
+    table: Table,
+    where: str,
+    result: TableProfile,
+    meter: ScanMeter,
+    run: Callable[[str], QueryResult],
 ) -> TableProfile:
     """The profile with the values its few-valued columns hold beyond the sample, read
     over the whole pinned partition (core.analysis.profile.few_valued, _read_whole)."""
     columns = few_valued(result)
     asked = [(c, c, column_text(c)) for c in columns]
-    rows = _read_whole(session, target, table, where, result, meter, query, asked)
+    rows = _read_whole(table, where, result, meter, run, asked)
     return with_rare(result, rows) if rows else result
 
 
 def _read_whole(
-    session: boto3.Session,
-    target: AthenaTarget,
     table: Table,
     where: str,
     result: TableProfile,
     meter: ScanMeter,
-    query: Callable[..., Any],
+    run: Callable[[str], QueryResult],
     asked: list[tuple[str, str, str]],
 ) -> list[list[str | None]]:
     """rare_reads_sql's rows of each of `asked` (its key, the column it reads and the SQL
@@ -232,7 +277,7 @@ def _read_whole(
         selected = list(dict.fromkeys(name for _, name, _ in chunk))
         sql = rare_reads_sql(table, where, selected, [(k, read) for k, _, read in chunk])
         try:
-            answer = query(session, target, sql)
+            answer = run(sql)
         except QueryFailed as error:
             meter.consume(error.scanned_bytes)
             result.scanned_bytes += error.scanned_bytes
@@ -245,13 +290,11 @@ def _read_whole(
 
 
 def _read_json(
-    session: boto3.Session,
-    target: AthenaTarget,
     table: Table,
     where: str,
     result: TableProfile,
     meter: ScanMeter,
-    query: Callable[..., Any],
+    run: Callable[[str], QueryResult],
 ) -> TableProfile:
     """The profile with the fields of each text column holding JSON objects (core.analysis.
     json_text), read from a sample of its values whole, JSON_COLUMNS_PER_QUERY columns a
@@ -265,9 +308,7 @@ def _read_json(
         result.queries += 1
         asked = candidates[start : start + JSON_COLUMNS_PER_QUERY]
         try:
-            answer = query(
-                session, target, json_sample_sql(table, where, asked, result.sample_percent)
-            )
+            answer = run(json_sample_sql(table, where, asked, result.sample_percent))
         except QueryFailed as error:
             meter.consume(error.scanned_bytes)
             result.scanned_bytes += error.scanned_bytes
@@ -286,28 +327,29 @@ def _read_json(
 
 
 def _read_fields(
-    session: boto3.Session,
-    target: AthenaTarget,
     table: Table,
     where: str,
     result: TableProfile,
     meter: ScanMeter,
-    query: Callable[..., Any],
+    run: Callable[[str], QueryResult],
+    columns: Iterable[tuple[str, Sequence[JsonField]]],
     sample_rows: int,
     per_column: int,
+    per_query: int = FIELDS_PER_QUERY,
 ) -> TableProfile:
-    """The profile with each field of its JSON columns profiled as a column is (core.
-    analysis.json_values): over a sample as the columns were, FIELDS_PER_QUERY fields a
-    query, and a field of few values over the pinned partition too (_read_whole). A read
-    that fails leaves its fields unprofiled: what it scanned is still counted."""
-    asked = profiled_fields((c.name, c.json_fields) for c in result.columns)
+    """The profile with each field of `columns` (a JSON column's name and its fields)
+    profiled as a column is (core.analysis.json_values): over a sample as the columns
+    were, `per_query` fields a query, and a field of few values over the pinned
+    partition too (_read_whole). A read that fails leaves its fields unprofiled: what it
+    scanned is still counted."""
+    asked = profiled_fields(columns)
     keys = list(asked)
     profiled: dict[str, FieldProfile] = {}
-    for start in range(0, len(keys), FIELDS_PER_QUERY):
+    for start in range(0, len(keys), per_query):
         if result.queries >= MAX_QUERIES_PER_TABLE:
             break
         result.queries += 1
-        chunk = {k: asked[k] for k in keys[start : start + FIELDS_PER_QUERY]}
+        chunk = {k: asked[k] for k in keys[start : start + per_query]}
         selected = list(dict.fromkeys(name for name, _ in chunk.values()))
         sql = reads_profile_sql(
             table,
@@ -319,7 +361,7 @@ def _read_fields(
             percent=result.sample_percent,
         )
         try:
-            answer = query(session, target, sql)
+            answer = run(sql)
         except QueryFailed as error:
             meter.consume(error.scanned_bytes)
             result.scanned_bytes += error.scanned_bytes
@@ -329,20 +371,17 @@ def _read_fields(
             continue
         meter.consume(answer.scanned_bytes)
         result.scanned_bytes += answer.scanned_bytes
+        # The rows the sample read, as the columns' read counts them (sample_read_whole).
+        for row in answer.rows:
+            if row[0] == ROWS_KEY:
+                result.sample_rows = max(result.sample_rows, int(row[2] or 0))
         profiled |= dict(zip(chunk, field_profiles(answer.rows, chunk, per_column), strict=True))
     if not profiled:
         return result
     whole = [] if sample_read_whole(result) else [k for k, p in profiled.items() if few(p)]
     reads = dict(field_reads({k: asked[k] for k in whole}))
     rows = _read_whole(
-        session,
-        target,
-        table,
-        where,
-        result,
-        meter,
-        query,
-        [(k, asked[k][0], reads[k]) for k in whole],
+        table, where, result, meter, run, [(k, asked[k][0], reads[k]) for k in whole]
     )
     rare = rare_by_key(rows)
     fields = [with_rare_values(p, rare.get(k, [])) for k, p in profiled.items()]
