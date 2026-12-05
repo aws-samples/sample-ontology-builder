@@ -26,7 +26,10 @@ from core.query.told_parts import ToldPart
 # options, picked, and the real definition was never told). Or a value no column stores
 # that the catalog's columns give in more than one way the asker should pick (the price
 # some rows later in time order: BIRD-Interact s2b crypto_7): asked with those ways, each
-# kept only as it reads columns the catalog holds.
+# kept only as it reads columns the catalog holds. Or the number a formula reads each value
+# of a column as (a number for each grade) that no one gave: asked with concrete mappings
+# the writer proposes, none applied until the asker picks or agrees to one (an assumption of
+# the analysis, said in its answers, never kept in the knowledge: 2026-12-05 ruling).
 UNDEFINED_FIELD = (
     "answerable이 false일 때, 그 이유가 다음 조각일 때만 조각마다 하나씩 적습니다: (1) meaning: "
     "질문 속 말의 뜻(공식, 계산식, 기준값, 가중치, 어떤 행을 세는지, 크기 없이 물은 상위·하위 "
@@ -34,7 +37,10 @@ UNDEFINED_FIELD = (
     "보여도 그 말의 공식·기준은 사용자가 알려 줄 것이라 options는 비움; (2) derivable: 질문이 "
     "무슨 값인지는 말했지만(예: 네 시간 뒤의 가격) 그 값을 저장한 컬럼이 없고, 카탈로그의 "
     "컬럼으로 그 값을 얻는 방법이 둘 이상이라 사용자가 골라야 함(예: 시간 순으로 몇 행 뒤의 "
-    "값, 그 시각 이후 첫 행의 값). "
+    "값, 그 시각 이후 첫 행의 값); (3) mapping: 계산이 컬럼의 값마다 읽을 수(등급마다의 "
+    "점수 등)를 질문, 사용자의 답, 문서, 용어, 지표 어디에서도 받지 못함. 값의 순서만으로는 "
+    "수를 정하지 않는다. options에 값마다 수를 빠짐없이 적은 구체적인 대응 2~3개(way에 그 "
+    "대응, refers에 그 컬럼): 사용자가 고르거나 동의하기 전에는 어느 것도 쓰지 않는다. "
     "그런 뜻이나 방법을 스스로 지어내 답하지 말고 여기에 적어 되묻습니다. "
     "데이터 어디에도 없고 얻을 방법도 없거나, 조인이 없거나, 표현할 수 없는 계산이면 비웁니다"
 )
@@ -56,11 +62,12 @@ class DerivedWay(BaseModel):
 
 class Undefined(BaseModel):
     term: str = Field(description="질문 속의 그 말 그대로")
-    kind: Literal["meaning", "derivable"] = Field(
+    kind: Literal["meaning", "derivable", "mapping"] = Field(
         default="meaning",
         description=(
             "meaning: 그 말의 뜻·공식·기준을 사용자가 알려 줘야 함(1). derivable: 질문이 말한 "
-            "값을 카탈로그의 컬럼으로 얻는 방법 중 사용자가 골라야 함(2)"
+            "값을 카탈로그의 컬럼으로 얻는 방법 중 사용자가 골라야 함(2). mapping: 컬럼의 값마다 "
+            "읽을 수를 사용자가 정하거나 제안 중에서 골라야 함(3)"
         ),
     )
     question: str = Field(
@@ -73,8 +80,9 @@ class Undefined(BaseModel):
         default=[],
         max_length=4,
         description=(
-            "kind가 derivable일 때만: 카탈로그의 컬럼으로 그 값을 얻는 방법들(둘 이상), 각각 "
-            "읽는 컬럼과 함께. meaning이면 비움: 뜻이나 공식을 후보로 지어내지 않는다"
+            "kind가 derivable일 때: 카탈로그의 컬럼으로 그 값을 얻는 방법들(둘 이상), 각각 "
+            "읽는 컬럼과 함께. mapping일 때: 제안하는 대응들, 각각 값마다의 수와 그 컬럼. "
+            "meaning이면 비움: 뜻이나 공식을 후보로 지어내지 않는다"
         ),
     )
 

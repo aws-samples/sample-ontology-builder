@@ -36,6 +36,8 @@ it. A measure that names a published metric computes it as the project
 defined it: do not doubt the column or filters it uses. Do not judge the data's values,
 naming, rounding, ordering or style; a reasonable reading of an open question answers
 it.
+A figure the notes say was left out, for want of a formula or a number for each value no
+one gave, is no difference: judge the figures the answer gives.
 When rows are cut by rank, `read_as.shown` is the ranked rows the answer keeps, as the
 compiler cut them ("매출 높은 순 3~5위": by the first figure, highest first): take it as
 given and judge only whether those are the ranks the question asks; do not work the ranks

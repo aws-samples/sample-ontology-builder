@@ -88,6 +88,7 @@
   "labels.fields": "{{label}}: a label was combined with another way of calculating, so it was not calculated.",
   "labels.figure_on_row": "{{dimension}}: a label given to each row cannot be chosen by a group's figures, so it was not calculated.",
   "labels.row_on_group": "{{measure}}: a label given to each group cannot be chosen by one row's values, so it was not calculated.",
+  "json.list_rows": "{{column}} is a JSON list, so a row holds more than one value there: counting a list's values as rows is not done yet. One position of a list is read as that position's field (counted from [0]).",
   "measure.by": "{{measure}}: the value and the order that {{aggregation}} needs could not be decided, so it was not calculated.",
   "measure.duplicate": "The same calculation appeared twice under different names, so it was not calculated. To compare groups, please say in the question what to split them by.",
   "measure.incomplete": "{{measure}}: what to count and how could not be decided, so it was not calculated.{{hint}}",

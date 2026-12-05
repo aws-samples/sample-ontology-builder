@@ -139,4 +139,4 @@ def test_each_answered_word_says_whether_it_was_asked_for_its_formula():
 
 def test_the_intent_schema_offers_what_a_word_reads_as():
     clarification = QuerySpec.model_json_schema()["$defs"]["Clarification"]["properties"]
-    assert clarification["reads_as"]["enum"] == ["stored", "computed", "condition"]
+    assert clarification["reads_as"]["enum"] == ["stored", "computed", "condition", "mapping"]

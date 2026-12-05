@@ -92,7 +92,7 @@ def reference_of(question: Question) -> ReferenceInput:
         raise ValueError("SQL로 답한 질문만 기준 질문으로 남깁니다.")
     return ReferenceInput(
         title=" ".join(question.question.split())[:160],
-        question=question.question[:4000],
+        question=question.question,
         checks=expected_checks(answer),
         tables=sorted(read_only_tables(answer.sql))[:40],
         as_of=asked_on(question),

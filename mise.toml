@@ -111,6 +111,10 @@ run = "uv run python scripts/prompt_ab.py"
 description = "prompt-ab for a change to the whole catalog (names, labels, vocabulary, rules shown): every question, 600 calls at most"
 run = "uv run python scripts/prompt_ab.py --wide"
 
+[tasks.spec-exec]
+description = "Ask the intent model each made-up case's question, run the spec it writes on DuckDB and hold the rows to answers worked out by hand; stops at --max-usd and --max-calls"
+run = "uv run python scripts/spec_exec_bench.py"
+
 [tasks.rollback-check]
 description = "Read what this tree stores with the read paths of the deployed release (the commit stamped on the API function, the deployed-app tag agreeing; or the ref given); a merge needs it to pass"
 run = "uv run python scripts/rollback_check.py"

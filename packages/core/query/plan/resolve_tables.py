@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 
 from core.knowledge.days import day_of, earliest_day, newest_day
+from core.knowledge.json_columns import list_named
 from core.knowledge.labels import a_name
 from core.knowledge.model import (
     ColumnKnowledge,
@@ -46,7 +47,7 @@ from core.query.plan.bound import (
     OwnRule,
     ParentRule,
 )
-from core.query.plan.errors import ResolveError
+from core.query.plan.errors import ResolveError, Unsupported
 from core.query.spec import (
     Condition,
     QuerySpec,
@@ -155,6 +156,9 @@ def bound_column(
     via_selected: bool = False,
 ) -> BoundColumn:
     column = known or next((c for c in table.columns if c.name == name), None)
+    if column is None and list_named(table, name):
+        # A JSON field holding a list: its values as rows are another operation.
+        raise Unsupported("json.list_rows", column=f"{table.id}.{name}")
     if column is None:
         raise ResolveError("column.unknown", table=table.id, column=name)
     return BoundColumn(

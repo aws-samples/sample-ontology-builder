@@ -20,6 +20,7 @@ from mcp_contract.data import (
 from mcp_contract.server import build_server, instructions
 
 from application.questions.question_intake import ClarificationReply, QuestionInput
+from core.query.question_limit import QUESTION_CHARACTERS
 
 
 class DataApi:
@@ -385,15 +386,17 @@ def test_ask_and_reply_take_exactly_intakes_fields_and_pass_every_one():
                 "question_id",
                 *ClarificationReply.model_fields,
             }
-            # Intake's own limits, not a copy: the question's 1000 characters, the model's 200.
+            # Intake's own limits, not a copy: the question limit's characters, the model's 200.
             question = ask["properties"]["question"]
-            assert (question["minLength"], question["maxLength"]) == (1, 1000)
+            assert (question["minLength"], question["maxLength"]) == (1, QUESTION_CHARACTERS)
             assert set(ask["required"]) == {"project_id", "question"}
             client = ProjectClient(sdk, "p")
             await client.ask(asked)
             await client.reply("q", replied)
             await client.reply("q", scoped)
-            too_long = await sdk.call_tool("ask", {"project_id": "p", "question": "x" * 1001})
+            too_long = await sdk.call_tool(
+                "ask", {"project_id": "p", "question": "x" * (QUESTION_CHARACTERS + 1)}
+            )
             assert too_long.is_error
         assert api.posts == [
             ("/projects/p/questions", asked.model_dump(mode="json")),
