@@ -513,6 +513,7 @@ COMPUTED_NOTES = frozenset(
         "sense.current_rows",  # a day's state read as the table's current rows
         "filter.matched_values",  # the values of a column read, a like matched
         "filter.matched_picked",  # the values the person picked for a term
+        "filter.stored_values",  # the stored values of a column read, a value compared
         "fallthrough.other_path",  # names nothing
         "filter.shared_name",  # the rows a name it filtered by is held by, their keys
         "period.recent_default",  # how a bare "최근" was read

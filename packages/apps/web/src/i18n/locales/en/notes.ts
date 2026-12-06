@@ -445,6 +445,8 @@ export default {
     shared_name:
       "{{table}} has {{n}} rows whose {{column}} is '{{value}}' ({{keys}}); all were counted together.",
     matched_picked: "'{{pattern}}' was counted as the values picked: {{values}}.",
+    stored_values:
+      "{{column}}: '{{value}}' is stored as {{n}} values that differ only in their trailing spaces, so all of them were counted: {{values}}.",
     value_unnamed:
       '{{table}}.{{column}}: the knowledge does not tie the value {{values}} to a name. Filtering by the name could lose the rows its list of names lacks, so the code was counted as given.',
     null_kept:
