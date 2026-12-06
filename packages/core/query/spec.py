@@ -8,7 +8,7 @@ import json
 import math
 from collections.abc import Callable, Iterable, Iterator
 from datetime import date
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -357,6 +357,15 @@ class Funnel(BaseModel):
     steps: list[Step] = Field(min_length=2, max_length=10)
 
 
+RankOp = Literal["rank", "dense_rank", "percent_rank", "cume_dist", "ntile"]
+# Definition table derive.rank: each answer row's place among the rows (all of them, or
+# those alike in `within`) by one of its figures, in the direction `lowest` says; a row
+# of no value of the figure has no place and is not counted among them.
+RANK_OPS: frozenset[str] = frozenset(get_args(RankOp))
+# The places read as a fraction of the rows (0 to 1); the others are whole numbers.
+FRACTION_PLACES: frozenset[str] = frozenset({"percent_rank", "cume_dist"})
+
+
 class Derived(BaseModel):
     """A figure made from the other measures after they are aggregated."""
 
@@ -369,18 +378,42 @@ class Derived(BaseModel):
         "running_total",
         "moving_average",
         "previous",
+        "rank",
+        "dense_rank",
+        "percent_rank",
+        "cume_dist",
+        "ntile",
     ] = Field(
         description="difference: of - other · sum: of + other · ratio: of / other · "
         "change_rate: (of - other) / other, other가 없으면 시간 기준의 직전 행 대비 · "
         "share: 전체(또는 within 그룹) 합계 중 비중 · running_total: 시간 순 누적 합계 · "
-        "moving_average: 시간 순 이동 평균(periods개) · previous: 시간 순 직전 행의 값"
+        "moving_average: 시간 순 이동 평균(periods개) · previous: 시간 순 직전 행의 값 · "
+        "다음 다섯은 행마다 of 값이 모든 행(within이면 그 그룹의 행) 사이에 놓이는 자리, of "
+        "값이 없는 행은 자리도 없고 세지도 않는다: rank: 순위, 같은 값은 같은 순위이고 다음 "
+        "순위는 건너뜀(1, 1, 3) · dense_rank: 순위, 같은 값은 같은 순위이고 건너뛰지 않음(1, "
+        "1, 2) · percent_rank: (rank - 1) / (행 수 - 1), 0~1 · cume_dist: 그 값까지(같은 값 "
+        "포함) 오는 행의 비율, 0~1 · ntile: buckets개 칸 중 몇 번째 칸(1부터), 행 수가 "
+        "나누어떨어지지 않으면 앞 칸부터 한 행씩 더 들고, 같은 값도 칸이 갈릴 수 있다"
     )
-    of: int = Field(description="measures의 순서(0부터), 파생이 아닌 측정값")
+    of: int = Field(
+        description="measures의 순서(0부터), 파생이 아닌 측정값. rank·dense_rank·"
+        "percent_rank·cume_dist·ntile은 그 밖의 파생 측정값도 된다"
+    )
     other: int | None = Field(default=None, description="두 측정값 계산일 때 다른 하나의 순서")
     within: int | None = Field(
-        default=None, description="share를 이 dimensions 순서의 그룹 안에서 셀 때"
+        default=None,
+        description="share나 rank·dense_rank·percent_rank·cume_dist·ntile을 이 dimensions "
+        "순서의 그룹 안에서 셀 때",
     )
     periods: int | None = Field(default=None, description="moving_average의 행 수")
+    lowest: bool | None = Field(
+        default=None,
+        description="rank·dense_rank·percent_rank·cume_dist·ntile에만, 반드시: true면 낮은 "
+        "값부터(가장 낮은 값이 1위·첫 칸·percent_rank 0), false면 높은 값부터",
+    )
+    buckets: int | None = Field(
+        default=None, ge=2, le=100, description="ntile의 칸 수 (사분위 4, 십분위 10)"
+    )
 
 
 class MappedNumber(BaseModel):
@@ -1351,7 +1384,7 @@ class QuerySpec(BaseModel):
         exclude_if=lambda v: not v,
         description=OUTPUTS_FIELD
         + ". column은 그것을 보이는 dimensions·measures의 label 그대로. 이 스펙의 필드로 "
-        "보일 수 없는 것(순위, 모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움",
+        "보일 수 없는 것(모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움",
     )
     measures: list[Measure] = []
     dimensions: list[Dimension] = []

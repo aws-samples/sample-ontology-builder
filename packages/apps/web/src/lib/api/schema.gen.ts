@@ -6945,13 +6945,13 @@ export interface components {
         Derived: {
             /**
              * Op
-             * @description difference: of - other · sum: of + other · ratio: of / other · change_rate: (of - other) / other, other가 없으면 시간 기준의 직전 행 대비 · share: 전체(또는 within 그룹) 합계 중 비중 · running_total: 시간 순 누적 합계 · moving_average: 시간 순 이동 평균(periods개) · previous: 시간 순 직전 행의 값
+             * @description difference: of - other · sum: of + other · ratio: of / other · change_rate: (of - other) / other, other가 없으면 시간 기준의 직전 행 대비 · share: 전체(또는 within 그룹) 합계 중 비중 · running_total: 시간 순 누적 합계 · moving_average: 시간 순 이동 평균(periods개) · previous: 시간 순 직전 행의 값 · 다음 다섯은 행마다 of 값이 모든 행(within이면 그 그룹의 행) 사이에 놓이는 자리, of 값이 없는 행은 자리도 없고 세지도 않는다: rank: 순위, 같은 값은 같은 순위이고 다음 순위는 건너뜀(1, 1, 3) · dense_rank: 순위, 같은 값은 같은 순위이고 건너뛰지 않음(1, 1, 2) · percent_rank: (rank - 1) / (행 수 - 1), 0~1 · cume_dist: 그 값까지(같은 값 포함) 오는 행의 비율, 0~1 · ntile: buckets개 칸 중 몇 번째 칸(1부터), 행 수가 나누어떨어지지 않으면 앞 칸부터 한 행씩 더 들고, 같은 값도 칸이 갈릴 수 있다
              * @enum {string}
              */
-            op: "difference" | "sum" | "ratio" | "change_rate" | "share" | "running_total" | "moving_average" | "previous";
+            op: "difference" | "sum" | "ratio" | "change_rate" | "share" | "running_total" | "moving_average" | "previous" | "rank" | "dense_rank" | "percent_rank" | "cume_dist" | "ntile";
             /**
              * Of
-             * @description measures의 순서(0부터), 파생이 아닌 측정값
+             * @description measures의 순서(0부터), 파생이 아닌 측정값. rank·dense_rank·percent_rank·cume_dist·ntile은 그 밖의 파생 측정값도 된다
              */
             of: number;
             /**
@@ -6961,7 +6961,7 @@ export interface components {
             other?: number | null;
             /**
              * Within
-             * @description share를 이 dimensions 순서의 그룹 안에서 셀 때
+             * @description share나 rank·dense_rank·percent_rank·cume_dist·ntile을 이 dimensions 순서의 그룹 안에서 셀 때
              */
             within?: number | null;
             /**
@@ -6969,6 +6969,16 @@ export interface components {
              * @description moving_average의 행 수
              */
             periods?: number | null;
+            /**
+             * Lowest
+             * @description rank·dense_rank·percent_rank·cume_dist·ntile에만, 반드시: true면 낮은 값부터(가장 낮은 값이 1위·첫 칸·percent_rank 0), false면 높은 값부터
+             */
+            lowest?: boolean | null;
+            /**
+             * Buckets
+             * @description ntile의 칸 수 (사분위 4, 십분위 10)
+             */
+            buckets?: number | null;
         };
         /** Diagnosis */
         Diagnosis: {
@@ -12457,7 +12467,7 @@ export interface components {
             over?: components["schemas"]["InnerQuery"] | null;
             /**
              * Outputs
-             * @description 질문이 결과에 보여 달라고 한 것마다 하나씩, 물은 순서로, 쿼리를 쓰기 전에 적습니다. 질문의 말에 사용자가 준 뜻(terms)이 더 달라고 한 것도, 앞 결과를 이어 묻는 질문이면 앞 결과에서 남길 것도 넣습니다. 질문이 보일 것을 말하지 않았으면 비움. column은 그것을 보이는 dimensions·measures의 label 그대로. 이 스펙의 필드로 보일 수 없는 것(순위, 모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움
+             * @description 질문이 결과에 보여 달라고 한 것마다 하나씩, 물은 순서로, 쿼리를 쓰기 전에 적습니다. 질문의 말에 사용자가 준 뜻(terms)이 더 달라고 한 것도, 앞 결과를 이어 묻는 질문이면 앞 결과에서 남길 것도 넣습니다. 질문이 보일 것을 말하지 않았으면 비움. column은 그것을 보이는 dimensions·measures의 label 그대로. 이 스펙의 필드로 보일 수 없는 것(모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움
              * @default []
              */
             outputs: components["schemas"]["AskedOutput"][];

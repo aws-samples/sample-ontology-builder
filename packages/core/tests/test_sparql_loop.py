@@ -175,7 +175,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-06: rows picked by a table's key, ties broken by it (top.rows).
         # Repinned 2026-12-06: a definition given in this conversation is referenced by its
         # id and placed by the code (plan/held.py).
-        == "0f84060129074f3da08c3321b94a1df32809e6d05348ebf543ce0a4bcc625947"
+        # Repinned 2026-12-06: a group's place among the others by a figure is a place
+        # `derive` (rank, dense_rank, percent_rank, cume_dist, ntile), counted before compare.
+        == "1eb4a367fa5be4060de6a0ead9771768f96f0fe375e4f63650b721ed092a95db"
     )
 
 

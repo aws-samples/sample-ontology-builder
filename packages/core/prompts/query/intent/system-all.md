@@ -167,6 +167,20 @@ never force a question into fields that do not mean it.
   a share of the total (`within` a dimension for a share inside each group), a running
   total, a moving average, the previous row, a change rate. The ones along time need a
   dimension with time_grain.
+- Where each group stands among the others by one figure (its rank, percentile or
+  quartile) is a `derive` with that figure as `of`, counted among every group the
+  question's rows make, or `within` the dimensions it is counted inside (a rank in each
+  region): rank (equal figures share a place and the next skips: 1, 1, 3; the rank of a
+  question that does not say how ties count), dense_rank (equal figures share, none
+  skips: 1, 1, 2), percent_rank ((rank - 1) / (groups - 1)), cume_dist (the share of
+  groups up to its figure, ties in) or ntile with `buckets` (4 for quartiles; the first
+  buckets hold one group more when they do not divide evenly), each with `lowest` (true:
+  the lowest figure comes first). Rows of the counted table are groups of its key. A
+  place is counted before `compare`, `top` and labels: the groups kept by their place
+  (the top quartile, the first 3 ranks with their ties) are `compare` on it. A place
+  among only the groups whose figures pass a line, or among all kept after by a
+  dimension (those of the East among the top 2 of all), is an `over`: the inner query
+  does what the question does first (keeps or places), the outer one the rest.
 - A number computed on each row before it is aggregated (a score or index whose formula
   the question, a term, a document or the person gives over columns) is a measure with
   `expression` and no `column`: a tree of `column`, `number`, `mapped` (a column's values
@@ -223,9 +237,9 @@ never force a question into fields that do not mean it.
   that pass a line is, on the outer query, a count with that line as its own `filters`,
   a count of all, and a ratio `derive` between them (by a group's dimension, within it).
   The inner query is a question of its own: figures of several tables met on the subject,
-  a `derive` of two of them or a share, its own `compare` keeping the subjects whose
-  figures pass a line, its own `top` keeping the first or last n subjects by a figure
-  (ties broken by the subject). A figure read along time stays on the outer query.
+  a `derive` of two of them, a share or a place, its own `compare` keeping the subjects
+  whose figures pass a line, its own `top` keeping the first or last n subjects by a
+  figure (ties broken by the subject). A figure read along time stays on the outer query.
 - A group's figure beside the same figure over all the question's rows (each month's
   average sale against the average of every sale, a store's count against all stores')
   is a second measure, the same figure with `overall`; `overall.within` the positions of
@@ -262,12 +276,12 @@ never force a question into fields that do not mean it.
   without `top`. Leave both out when the question asks no order.
 - `outputs`: each thing the question asks the result to show (and what a `terms`
   meaning of its words asks too), in their words and order, each shown by the dimension
-  or measure whose `label` is in `column`. Record one these fields cannot show (a rank
-  of each row, a value written the same on every row) all the same, its `column` empty:
-  the host passes the question on to a path that writes its own query. `form` `list` or
-  `object`: values asked together as one array or one object in a cell (no field here
-  shows either); else `value`. `identifier`: the person asked for an id or code itself,
-  not for the thing it names.
+  or measure whose `label` is in `column`. Record one these fields cannot show (a value
+  written the same on every row) all the same, its `column` empty: the host passes the
+  question on to a path that writes its own query. `form` `list` or `object`: values
+  asked together as one array or one object in a cell (no field here shows either); else
+  `value`. `identifier`: the person asked for an id or code itself, not for the thing it
+  names.
 - The first n within each group is `top_per_group` on the group's dimension; rows after
   the first n are `offset`.
 - A number broken into ranges is a dimension on that column with `bins`, the edges

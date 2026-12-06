@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Literal
 
 from core.knowledge.model import TableKnowledge
-from core.query.spec import RelativeKind, RelativePeriod
+from core.query.spec import RANK_OPS, RelativeKind, RelativePeriod
 
 # A spec field's path: measures[1].filters[0], period, top.
 SpecPath = str
@@ -43,6 +43,11 @@ DerivedOp = Literal[
     "running_total",
     "moving_average",
     "previous",
+    "rank",
+    "dense_rank",
+    "percent_rank",
+    "cume_dist",
+    "ntile",
 ]
 CompareOp = Literal["=", "!=", ">", ">=", "<", "<="]
 
@@ -494,7 +499,9 @@ class BoundWindow:
 @dataclass(frozen=True)
 class BoundDerived:
     """A figure made from the aggregated ones: `of` and `other` are the places of base
-    measures among the spec's, `within` a dimension's."""
+    measures among the spec's (a place's figure, definition table derive.rank: of any
+    figure not itself a place), `within` a dimension's; a place's direction (`lowest`)
+    and an ntile's buckets."""
 
     index: int
     label: str
@@ -504,6 +511,13 @@ class BoundDerived:
     within: int | None
     periods: int | None
     source: SpecPath
+    lowest: bool | None = None
+    buckets: int | None = None
+
+    @property
+    def ranks(self) -> bool:
+        """It is a row's place among the rows (definition table derive.rank)."""
+        return self.op in RANK_OPS
 
     @property
     def reads_back(self) -> bool:

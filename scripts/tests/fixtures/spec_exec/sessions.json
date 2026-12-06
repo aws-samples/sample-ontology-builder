@@ -1,0 +1,246 @@
+{
+ "about": "Eight web sessions of two user types and two segments, no two alike in SBRA or CTR. Each session is labelled by its percent rank by SBRA (lowest first) and by CTR (highest first): among all eight, s1 is 'Low Bounce, High CTR' and s6 'High Bounce, Low CTR'; among its own user type, s2 and s6 are 'High Bounce, Low CTR'. The combinations of more than one session differ in who they hold.",
+ "tables": [
+  {
+   "id": "web.sessions",
+   "role": "event",
+   "label": "방문 세션",
+   "description": "웹사이트 방문 세션 한 번마다 한 행",
+   "grain": "세션 한 번",
+   "key_columns": [
+    "session_id"
+   ],
+   "key_verified": true,
+   "columns": [
+    {
+     "name": "session_id",
+     "type": "string",
+     "role": "identifier",
+     "label": "세션 ID"
+    },
+    {
+     "name": "user_type",
+     "type": "string",
+     "role": "code",
+     "label": "사용자 유형",
+     "values": [
+      "Free",
+      "Paid"
+     ]
+    },
+    {
+     "name": "segment",
+     "type": "string",
+     "role": "code",
+     "label": "세그먼트",
+     "values": [
+      "New",
+      "Regular"
+     ]
+    },
+    {
+     "name": "bounce_rate",
+     "type": "double",
+     "role": "measure",
+     "label": "이탈률"
+    },
+    {
+     "name": "ctr",
+     "type": "double",
+     "role": "measure",
+     "label": "클릭률",
+     "unit": "%"
+    }
+   ]
+  }
+ ],
+ "rows": {
+  "web.sessions": [
+   [
+    "s1",
+    "Free",
+    "New",
+    0.8,
+    10.0
+   ],
+   [
+    "s2",
+    "Free",
+    "New",
+    0.6,
+    50.0
+   ],
+   [
+    "s3",
+    "Free",
+    "New",
+    0.95,
+    20.0
+   ],
+   [
+    "s4",
+    "Free",
+    "Regular",
+    0.4,
+    5.0
+   ],
+   [
+    "s5",
+    "Paid",
+    "New",
+    0.2,
+    40.0
+   ],
+   [
+    "s6",
+    "Paid",
+    "New",
+    0.5,
+    80.0
+   ],
+   [
+    "s7",
+    "Paid",
+    "Regular",
+    0.3,
+    30.0
+   ],
+   [
+    "s8",
+    "Paid",
+    "Regular",
+    0.7,
+    60.0
+   ]
+  ]
+ },
+ "cases": [
+  {
+   "id": "sessions_categories_among_all",
+   "reading": "percent_rank_of_all_vs_of_group",
+   "twin": "sessions_categories_within_user_type",
+   "question": {
+    "ko": "조정 이탈률(SBRA)로 세션의 이탈률과 클릭률의 관계를 보려고 합니다. 사용자 유형, 세그먼트, 성과 구분의 조합마다 세션 수, 평균 이탈률, 평균 SBRA, 평균 클릭률을 보여 주세요. 세션이 1개보다 많은 조합만 보여 주세요.",
+    "en": "I want to see how sessions' bounce rates relate to their click-through rates through the Session Bounce Rate Adjustment (SBRA). For each combination of user type, segment and performance category, show the number of sessions, the average bounce rate, the average SBRA and the average CTR. Only show combinations with more than 1 session."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "조정 이탈률(SBRA)",
+      "en": "Session Bounce Rate Adjustment (SBRA)"
+     },
+     "meaning": {
+      "ko": "세션마다 이탈률 * (1 - 클릭률 / 100)",
+      "en": "for each session, bounce rate * (1 - CTR / 100)"
+     }
+    },
+    {
+     "term": {
+      "ko": "성과 구분",
+      "en": "performance category"
+     },
+     "meaning": {
+      "ko": "이탈 백분위는 모든 세션 중 SBRA가 낮은 순으로 센 백분위 순위, 클릭률 백분위는 모든 세션 중 클릭률이 높은 순으로 센 백분위 순위입니다. 이탈 백분위가 0.25 미만이고 클릭률 백분위가 0.25 미만이면 'High Bounce, Low CTR', 이탈 백분위가 0.25 미만이고 클릭률 백분위가 0.75 이상이면 'High Bounce, High CTR', 이탈 백분위가 0.75 이상이고 클릭률 백분위가 0.25 미만이면 'Low Bounce, Low CTR', 이탈 백분위가 0.75 이상이고 클릭률 백분위가 0.75 이상이면 'Low Bounce, High CTR', 그 밖에는 'Average Performance'입니다.",
+      "en": "The bounce percentile is the percent rank by SBRA, lowest first, among all sessions; the CTR percentile is the percent rank by CTR, highest first, among all sessions. Bounce percentile below 0.25 and CTR percentile below 0.25: 'High Bounce, Low CTR'; bounce below 0.25 and CTR at or above 0.75: 'High Bounce, High CTR'; bounce at or above 0.75 and CTR below 0.25: 'Low Bounce, Low CTR'; bounce at or above 0.75 and CTR at or above 0.75: 'Low Bounce, High CTR'; any other: 'Average Performance'."
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "Free",
+      "New",
+      "Average Performance",
+      2,
+      0.775,
+      0.53,
+      35.0
+     ],
+     [
+      "Paid",
+      "Regular",
+      "Average Performance",
+      2,
+      0.5,
+      0.245,
+      45.0
+     ]
+    ]
+   },
+   "derivation": "among all eight: s1 'Low Bounce, High CTR' (6/7, 6/7), s6 'High Bounce, Low CTR' (0, 0), the rest average; more than one session: Free New average (s2, s3), Paid Regular average (s7, s8)",
+   "uses": [
+    "over",
+    "expression",
+    "derive.percent_rank",
+    "labels",
+    "tree:inner",
+    "compare"
+   ],
+   "until": "inner-tree"
+  },
+  {
+   "id": "sessions_categories_within_user_type",
+   "reading": "percent_rank_of_all_vs_of_group",
+   "twin": "sessions_categories_among_all",
+   "question": {
+    "ko": "조정 이탈률(SBRA)로 세션의 이탈률과 클릭률의 관계를 보려고 합니다. 사용자 유형, 세그먼트, 성과 구분의 조합마다 세션 수, 평균 이탈률, 평균 SBRA, 평균 클릭률을 보여 주세요. 세션이 1개보다 많은 조합만 보여 주세요.",
+    "en": "I want to see how sessions' bounce rates relate to their click-through rates through the Session Bounce Rate Adjustment (SBRA). For each combination of user type, segment and performance category, show the number of sessions, the average bounce rate, the average SBRA and the average CTR. Only show combinations with more than 1 session."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "조정 이탈률(SBRA)",
+      "en": "Session Bounce Rate Adjustment (SBRA)"
+     },
+     "meaning": {
+      "ko": "세션마다 이탈률 * (1 - 클릭률 / 100)",
+      "en": "for each session, bounce rate * (1 - CTR / 100)"
+     }
+    },
+    {
+     "term": {
+      "ko": "성과 구분",
+      "en": "performance category"
+     },
+     "meaning": {
+      "ko": "이탈 백분위는 같은 사용자 유형의 세션 중 SBRA가 낮은 순으로 센 백분위 순위, 클릭률 백분위는 같은 사용자 유형의 세션 중 클릭률이 높은 순으로 센 백분위 순위입니다. 이탈 백분위가 0.25 미만이고 클릭률 백분위가 0.25 미만이면 'High Bounce, Low CTR', 이탈 백분위가 0.25 미만이고 클릭률 백분위가 0.75 이상이면 'High Bounce, High CTR', 이탈 백분위가 0.75 이상이고 클릭률 백분위가 0.25 미만이면 'Low Bounce, Low CTR', 이탈 백분위가 0.75 이상이고 클릭률 백분위가 0.75 이상이면 'Low Bounce, High CTR', 그 밖에는 'Average Performance'입니다.",
+      "en": "The bounce percentile is the percent rank by SBRA, lowest first, among the sessions of the same user type; the CTR percentile is the percent rank by CTR, highest first, among the sessions of the same user type. Bounce percentile below 0.25 and CTR percentile below 0.25: 'High Bounce, Low CTR'; bounce below 0.25 and CTR at or above 0.75: 'High Bounce, High CTR'; bounce at or above 0.75 and CTR below 0.25: 'Low Bounce, Low CTR'; bounce at or above 0.75 and CTR at or above 0.75: 'Low Bounce, High CTR'; any other: 'Average Performance'."
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "Free",
+      "New",
+      "Average Performance",
+      2,
+      0.875,
+      0.74,
+      15.0
+     ],
+     [
+      "Paid",
+      "Regular",
+      "Average Performance",
+      2,
+      0.5,
+      0.245,
+      45.0
+     ]
+    ]
+   },
+   "derivation": "within Free: s2 'High Bounce, Low CTR', s1 s3 s4 average; within Paid: s6 'High Bounce, Low CTR', s5 s7 s8 average; more than one: Free New average (s1, s3), Paid Regular average (s7, s8)",
+   "uses": [
+    "over",
+    "expression",
+    "derive.percent_rank",
+    "derive.within",
+    "labels",
+    "tree:inner",
+    "compare"
+   ],
+   "until": "inner-tree"
+  }
+ ]
+}

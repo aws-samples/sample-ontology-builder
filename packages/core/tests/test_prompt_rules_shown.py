@@ -110,8 +110,11 @@ PLAIN = snapshot(
 # question back (`also`), never one a turn; a choice is asked alone.
 # Repinned 2026-12-06 for intent: the latest, earliest, top or offset rows of a table are
 # picked by its key, ties broken by the key (`top.rows`, plan/row_pick.py).
+# Repinned 2026-12-06 for intent: where each group stands among the others by a figure
+# (rank, dense_rank, percent_rank, cume_dist, ntile) is a place `derive`, its direction
+# written, counted before compare and top; a rank of each row is no longer passed on.
 BEFORE = {
-    intent: "8920b1725ee7eec72209a925f6352a51811aa1afc39bd00e8b4c697649286730",
+    intent: "475f70b6f4410b0c875f327e48b04db911b66c5d8ef97b7785be0962a7bd9e49",
     sparql: "aab636b9d59873049a60dc4686aab9d95e5384a76587da5aeb5389a203a2615b",
     direct: "7678f24ff8215b2953a57f9b2742cb5a295ecbd3bff423811d09afd9dcff2e5c",
 }
