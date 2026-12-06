@@ -460,6 +460,7 @@ COMPUTED_NOTES = frozenset(
         # A condition tree, a case's branches and labels, said in words (their phrases
         # are parts of the notes that hold them).
         "expression.case",
+        "filter.case",
         "filter.tree",
         "filter.tree_null",
         "measure.filter_tree",

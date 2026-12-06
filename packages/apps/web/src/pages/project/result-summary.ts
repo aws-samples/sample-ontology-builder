@@ -1,7 +1,7 @@
 import { relatedRecordsPopulation } from '../../lib/answer-population';
 import { outcomeOfAnswer } from '../../lib/answer-quality';
 import { shown, tableTitle, type KnowledgeSnapshot } from '../../lib/knowledge';
-import type { Answer, Question } from '../../lib/questions';
+import { isCondition, type Answer, type Question } from '../../lib/questions';
 import { questionLabels } from './question-labels';
 
 export type EmptyResultItem = { question: Question; title: string };
@@ -55,6 +55,7 @@ function namedRowSubject(question: Question, snapshot?: KnowledgeSnapshot): stri
         (dimension) =>
           !spec.filters?.some(
             (filter) =>
+              isCondition(filter) &&
               filter.table === first &&
               filter.column === dimension.column &&
               ['=', 'in', 'like'].includes(filter.op),

@@ -166,15 +166,12 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-05: a number computed on each row from a given formula is a
         # measure's `expression`, written whole (plan/expression.py). Repinned 2026-12-05: an
         # inner query of its own (compare, top, figures of two) and a measure's `overall`.
+        # Repinned 2026-12-05: a number for each value of a column is never assumed
+        # (query/semantics/mappings.md). Repinned 2026-12-06: a figure is left out only after
+        # its formula or mapping was asked in this conversation and not given.
         # Repinned 2026-12-05: condition trees, an expression's `case`, and `labels` of rows
         # and of groups (plan/conditions.py), a label or a line the question's own.
-        # Repinned 2026-12-05: a number for each value of a column is never assumed
-        # (query/semantics/mappings.md). Repinned 2026-12-06: a definition the person gave
-        # in this conversation, held, is written by its id (query/intent/held-definitions,
-        # sent only while one is held: core.query.held). Repinned 2026-12-06: a figure is
-        # left out only after its formula or mapping was asked in this conversation and not
-        # given.
-        == "856b7867ad97155e2d392612cb7dca0ef553159361baf8411e113b925b350323"
+        == "c409d02dc19f44fb7a6c6ebefa392807773a82650d5b1ab0b227e3f6686e761b"
     )
 
 
