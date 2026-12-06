@@ -28,6 +28,7 @@ from core.knowledge.model import TermRef
 from core.query.answer import SPEC_ASIDE, SPEC_NARROW, SPEC_UNVERIFIED, answer, refused_by_doubt
 from core.query.asked_words import READER, asked
 from core.query.catalog_lacks import held, lacks_all
+from core.query.engines import ReplayEngine
 from core.query.path import DerivedWay, Fallthrough, Path, PathAnswer, Undefined
 from core.query.plan_only import plan_only
 from core.query.review import review
@@ -319,21 +320,24 @@ def test_a_relationship_among_several_or_unknown_is_held():
     assert plan_only(_by_member(["dw.gone"]), snapshot([ORDERS, MEMBERS], [ONE])) == "join.via"
 
 
-def _shape_refused(joins):
+SHAPE_REFUSED = {
+    "answerable": False,
+    "unsupported": "row-level arithmetic",
+    "reason": "The formula is per row.",
+    "dimensions": [
+        {"table": "dw.members", "column": "member_id", "via": [ONE.id], "label": "Member"}
+    ],
+}
+
+
+def _shape_refused(joins, engine=None):
     """A spec naming a relationship, refused for a shape no spec says: the plan never read
-    it. The later path, and the answer."""
-    refused = {
-        "answerable": False,
-        "unsupported": "row-level arithmetic",
-        "reason": "The formula is per row.",
-        "dimensions": [
-            {"table": "dw.members", "column": "member_id", "via": [ONE.id], "label": "Member"}
-        ],
-    }
+    it. The later path, and the answer. `engine`: who wrote the spec (the model's, unless
+    a person's pick resumed it)."""
     later = Later(ANSWERED)
     found = answer(
         "Orders per member, by the score formula", snapshot([ORDERS, MEMBERS], joins),
-        client=FakeModel(refused), model_id="m",
+        client=FakeModel(SHAPE_REFUSED), model_id="m", engine=engine,
         run_sql=lambda *a: QueryResult(["n"], [["1"]], 0), today=date(2026, 12, 4),
         later=[Path("direct", later)],
     )  # fmt: skip
@@ -347,11 +351,25 @@ def test_a_shape_refused_over_the_only_join_goes_on():
     assert found.fallthrough[0].kind == "shape"
 
 
-def test_a_shape_refused_over_a_chosen_relationship_is_held():
+def test_a_shape_refused_over_a_relationship_the_model_chose_goes_on():
+    # BIRD-Interact s2 (2026-12-06): a role the model chose among several, on a spec the
+    # plan refused for its shape, held 46 refusals over eight runs from the later paths;
+    # 13 of their 22 turns the model's SQL answered right in another run. The later path
+    # reads the words the model read the role from (2026-12-05 ruling, extended).
     later, found = _shape_refused([ONE, OTHER])
+    assert later.asked == 1
+    assert found.status == "answered", found.message
+    assert found.fallthrough[0].kind == "shape"
+
+
+def test_a_shape_refused_over_a_route_a_person_picked_is_held():
+    # The route picked from those offered resumes its spec as it was (join_selection): no
+    # later path is told the pick, so the plan's refusal is the answer.
+    spec = QuerySpec.model_validate(SHAPE_REFUSED)
+    later, found = _shape_refused([ONE, OTHER], engine=ReplayEngine(spec))
     assert later.asked == 0
     assert found.status == "not_answerable"
-    assert found.fallthrough[0].kind == "plan_refused"
+    assert (found.fallthrough[0].kind, found.fallthrough[0].held_by) == ("plan_refused", "join.via")
 
 
 def test_the_review_reads_the_told_answers_in_the_reader_s_language():
