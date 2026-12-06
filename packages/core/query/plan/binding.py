@@ -13,7 +13,10 @@ definition left out (the code wrote them):
 - a threshold `op` n on X: a condition on X's column, or a number computed as X compared,
   by `op` exactly and n (`>` is not `>=`; a none_of of `x <= n` is not `x > n`, the rows of
   no value differ);
-- a value v read as n: a mapping of X's column holding v -> n.
+- a value v read as n: a mapping of X's column holding v -> n, written as `mapped` or as
+  a CASE testing that column's values (held.case_mapping): the pair exactly, so told
+  A=1 .. D=4, a mapping writing A=4 .. D=1 (or any pair moved) holds each number on
+  another value, and is sent back.
 
 A number the spec writes nowhere is told_parts.spec_unheld's (its presence); one written,
 but not where it applies, is sent back once with the other repairs (`repair`), and said
@@ -30,7 +33,7 @@ from pydantic import BaseModel
 from core.query.held import HeldDefinition, HeldPart
 from core.query.notes import Note, note
 from core.query.plan.expression import exact
-from core.query.plan.held import canonical, decimal_of, literals
+from core.query.plan.held import canonical, case_mapping, decimal_of, literals
 from core.query.spec import Condition, ConditionTree, Expression, Mapped, NumbersCompared
 
 
@@ -73,6 +76,15 @@ def _value(c: Condition) -> Decimal | None:
     return None if isinstance(c.value, list) else decimal_of(c.value)
 
 
+def _mapping(node: BaseModel) -> Mapped | None:
+    """A column's values read as numbers that `node` is: a `mapped`, or a CASE that is one."""
+    if isinstance(node, Mapped):
+        return node
+    if isinstance(node, Expression) and node.case is not None:
+        return case_mapping(node.case)
+    return None
+
+
 def _bound(node: BaseModel, part: HeldPart, n: Decimal, operand: Hashable) -> bool:
     if isinstance(node, Expression) and node.op is not None and node.left and node.right:
         left, right = node.left, node.right
@@ -94,24 +106,27 @@ def _bound(node: BaseModel, part: HeldPart, n: Decimal, operand: Hashable) -> bo
                 and node.op == part.op
                 and exact(node.value) == n
             )
-    if part.role == "mapped" and isinstance(node, Mapped) and part.operand.mapped is not None:
+    mapping = _mapping(node) if part.role == "mapped" else None
+    if mapping is not None and part.operand.mapped is not None:
         told = part.operand.mapped
         pair = told.numbers[0]
-        return (node.table, node.column, node.via) == (told.table, told.column, told.via) and any(
-            m.value == pair.value and exact(m.number) == n for m in node.numbers
-        )
+        return (mapping.table, mapping.column, mapping.via) == (
+            told.table,
+            told.column,
+            told.via,
+        ) and any(m.value == pair.value and exact(m.number) == n for m in mapping.numbers)
     return False
 
 
 def _writes(node: BaseModel, n: Decimal) -> bool:
+    if (mapping := _mapping(node)) is not None:
+        return any(exact(m.number) == n for m in mapping.numbers)
     if isinstance(node, Expression):
         return _number(node) == n
     if isinstance(node, Condition):
         return n in literals(node)
     if isinstance(node, NumbersCompared):
         return node.value is not None and exact(node.value) == n
-    if isinstance(node, Mapped):
-        return any(exact(m.number) == n for m in node.numbers)
     return False
 
 
@@ -141,7 +156,7 @@ def _holder_of(nodes: list[BaseModel], n: Decimal) -> str | None:
         if isinstance(node, Expression) and node.op is not None and node.left and node.right:
             if _writes(node.left, n) or _writes(node.right, n):
                 return _said(node)
-        elif isinstance(node, Condition | Mapped) and _writes(node, n):
+        elif (isinstance(node, Condition) or _mapping(node) is not None) and _writes(node, n):
             return _said(node)
         elif (
             isinstance(node, ConditionTree)
@@ -165,7 +180,8 @@ def _said(node: Any) -> str:
         if node.held is not None:
             return node.held.partition("@")[0]
         if node.case is not None:
-            return "case"
+            mapping = case_mapping(node.case)
+            return "case" if mapping is None else f"case({mapping.column})"
         return f"({_said(node.left)} {node.op} {_said(node.right)})"
     if isinstance(node, Condition):
         return f"{node.column} {node.op} {node.value}"

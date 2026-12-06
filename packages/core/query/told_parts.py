@@ -561,7 +561,7 @@ def _unsourced_held(found: Sequence[value_mappings.Unsourced]) -> list[Unheld]:
             "mapping",
             u.mapping.named(),
             u.mapping.written(),
-            ", ".join(f"{n:g}" for n in u.missing),
+            u.said(),
         )
         for u in found
     ]

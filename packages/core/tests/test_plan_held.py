@@ -637,3 +637,62 @@ def test_a_reference_is_a_node_of_its_own_and_its_tag_is_the_code_s():
     for model in ("Expression", "ConditionTree"):
         properties = schema[model]["properties"]
         assert "definition" not in properties and "held" not in properties
+
+
+# A column's values read as numbers: the pairs, exactly.
+
+
+def _segment(a: float, b: float) -> dict:
+    numbers = [{"value": "A", "number": a}, {"value": "B", "number": b}]
+    return {"mapped": {"table": "bank.risk", "column": "segment", "numbers": numbers}}
+
+
+def _segment_case(*pairs: tuple[str, float], otherwise: float | None = None) -> dict:
+    branches = [
+        {
+            "when": {"table": "bank.risk", "column": "segment", "op": "=", "value": v},
+            "then": num(n),
+        }
+        for v, n in pairs
+    ]
+    other = {} if otherwise is None else {"otherwise": num(otherwise)}
+    return {"case": {"branches": branches, **other}}
+
+
+def _shape(x: dict):
+    return canonical(Expression.model_validate(x))
+
+
+def test_a_mapping_is_its_pairs_written_as_mapped_or_as_a_case_of_its_values():
+    told = _shape(_segment(1, 2))
+    assert _shape(_segment_case(("A", 1), ("B", 2))) == told
+    assert _shape(_segment_case(("B", 2), ("A", 1))) == told
+    # Any pair moved is another mapping, though it writes the same numbers.
+    assert _shape(_segment(2, 1)) != told
+    assert _shape(_segment_case(("A", 2), ("B", 1))) != told
+    assert _shape(_segment_case(("A", 1), ("B", 2), otherwise=0)) != told
+    # A CASE of another shape is no mapping: a band of a number, a value tested twice.
+    over = {"table": "bank.risk", "column": "behaviour", "op": ">", "value": "5"}
+    band = {"case": {"branches": [{"when": over, "then": num(1)}]}}
+    assert _shape(band)[0] == "case"
+    assert _shape(_segment_case(("A", 1), ("A", 2)))[0] == "case"
+
+
+def test_a_mapping_held_whole_written_with_a_pair_moved_is_sent_back():
+    found = minted(
+        SNAP,
+        term="segment score",
+        source=SOURCE,
+        words="segment score: A is 1, B is 2",
+        table="bank.risk",
+        figure=Expression.model_validate(_segment(1, 2)),
+        condition=None,
+        others={},
+    )
+    assert found is not None and found.whole
+    held = {found.id: found}
+    moved = hand_written(spec(measures=[avg_of(_segment(2, 1))]), held, "q")
+    assert [u.definition for u in moved.unequal] == [found.id]
+    # The same pairs as a CASE are the definition itself.
+    same = hand_written(spec(measures=[avg_of(_segment_case(("B", 2), ("A", 1)))]), held, "q")
+    assert not same.unequal and same.spec.measures[0].expression.definition == found.id
