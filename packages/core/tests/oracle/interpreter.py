@@ -310,6 +310,13 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # NULL last, then the other dimensions ascending, NULL last: the cut is the same every
 # time. Groups that are no rows keep D11's ties (any of the tied is right). Not defined over
 # an inner query, across tables or a funnel (the plan does not plan it).
+# D42 (definition table cond.stored_value) A value an exact comparison writes (=, !=, in, not
+# in; a mapped value, D33) of a text column whose knowledge lists the values it holds
+# (`values`), not a time column, names each listed value equal to it once both lose their
+# trailing spaces (the pad of fixed-length text: no other character, none in front); one,
+# several (a value stored with different padding: each), or none (the value as written).
+# A row holds the condition when its value is exactly one of those named. A column of no
+# listing, of another type or of time compares the value as written.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -893,6 +900,18 @@ def _day_holds(op: str, col: ColumnKnowledge, value: Any, literal: Any) -> bool 
     return ops[op]
 
 
+def _named(col: ColumnKnowledge, values: list) -> list:
+    """D42: the values of the column each written value names, in order."""
+    kind = col.type.lower()
+    if not col.values or col.role == "time" or not kind.startswith(("string", "varchar", "char")):
+        return values
+    named = []
+    for x in values:
+        letters = str(x).rstrip(" ")
+        named += [v for v in col.values if v.rstrip(" ") == letters] or [x]
+    return named
+
+
 def holds(
     op: str, col: ColumnKnowledge, value: Any, literal: Any, readings: frozenset = NO_READINGS
 ) -> bool:
@@ -914,7 +933,7 @@ def holds(
         if value is None:
             return False
         v = _comparable(col, value)
-        return any(v == _literal(col, x) for x in values)
+        return any(v == _literal(col, x) for x in _named(col, values))
     if value is None:
         return False
     v = _comparable(col, value)
@@ -1734,7 +1753,7 @@ def _mapped_checked(data: Data, table: str, e: contract.Expression) -> list[Deci
         raise Undefined("expression.values_unmeasured", mapped.column)
     kept = {_literal(col, v) for v in held}
     for n in mapped.numbers:
-        if _literal(col, n.value) not in kept:
+        if not any(_literal(col, v) in kept for v in _named(col, [n.value])):  # D42
             raise Undefined("expression.value_unheld", f"{mapped.column}={n.value!r}")
     numbers = [_written(n.number) for n in mapped.numbers]
     return numbers + ([_written(mapped.otherwise)] if mapped.otherwise is not None else [])
@@ -1771,7 +1790,7 @@ def _row_value(data: Data, table: str, row: dict, e: contract.Expression) -> Any
         value = data.value(table, row, m.table, m.column, m.via)
         held = _comparable(col, value)
         for n in m.numbers:
-            if held is not None and held == _literal(col, n.value):
+            if held is not None and any(held == _literal(col, v) for v in _named(col, [n.value])):
                 return _written(n.number)
         return _written(m.otherwise) if m.otherwise is not None else None
     if e.case is not None:
@@ -3934,7 +3953,9 @@ def spec_conditions(spec: QuerySpec) -> Iterable[Condition]:
 def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
     """(decided) A question that requires one column to equal two values, by
     two of its conditions or by one of its conditions and a figure's own: no row meets it,
-    and its figures would be 0 for no reason the question gave. Refused."""
+    and its figures would be 0 for no reason the question gave. Refused. A value is the
+    values of its column it names (D42): 'Overdue' and 'Overdue   ' may be one."""
+    known = {(t.id, c.name): c for t in snapshot.tables for c in t.columns}
 
     def equals(conditions: list[Condition]) -> dict[tuple[str, str, tuple[str, ...]], set[str]]:
         found: dict[tuple[str, str, tuple[str, ...]], set[str]] = {}
@@ -3943,8 +3964,10 @@ def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None
             if c.op == "=" or (c.op == "in" and one):
                 value = c.value[0] if isinstance(c.value, list) else c.value
                 said = day(value)
+                col = known.get((c.table, c.column))
+                named = _named(col, [value]) if col is not None else [value]
                 found.setdefault((c.table, c.column, tuple(c.via)), set()).add(
-                    said.isoformat() if said else str(value)
+                    said.isoformat() if said else "\n".join(map(str, named))
                 )
         return found
 

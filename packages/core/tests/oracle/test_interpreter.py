@@ -601,6 +601,38 @@ def test_the_predicate_table(op, value, literal, kept):
     assert holds(op, col, value, literal) is kept
 
 
+@pytest.mark.parametrize(
+    "op, value, literal, kept",
+    [
+        ("=", "Overdue   ", "Overdue", True),  # the one stored value it names
+        ("=", "Overdue   ", "Overdue ", True),
+        ("=", "Overdue", "Overdue", True),  # the same letters stored unpadded too: each
+        ("=", "Good", "Good", True),  # stored as written
+        ("=", "Overdue   ", "overdue", False),  # a code is its own case
+        ("=", "Overdue   ", " Overdue", False),  # no leading pad
+        ("=", "Late  ", "Late", False),  # a value of the rows the listing does not hold
+        ("!=", "Overdue   ", "Overdue", False),
+        ("!=", None, "Overdue", True),
+        ("in", "Good", ["Overdue", "Good"], True),
+        ("not in", "Overdue", ["Overdue"], False),
+        ("like", "Overdue   ", "Overdue", False),  # a pattern is as written
+    ],
+)
+def test_a_value_of_a_column_listing_its_values_names_those_stored_as_it(op, value, literal, kept):
+    """D42 (cond.stored_value): a value an exact comparison writes names the listed values
+    equal to it but for trailing spaces, each compared exactly; none, as written."""
+    from core.knowledge.model import ColumnKnowledge
+
+    col = ColumnKnowledge(
+        name="c", type="string", role="dimension", values=["Overdue   ", "Overdue", "Good"]
+    )
+    assert holds(op, col, value, literal) is kept
+    unlisted = ColumnKnowledge(name="c", type="string", role="dimension")
+    assert holds("=", unlisted, "Overdue   ", "Overdue") is False  # nothing measured
+    time = ColumnKnowledge(name="c", type="string", role="time", values=["2026Q1  "])
+    assert holds("=", time, "2026Q1  ", "2026Q1") is False  # a time column's: as written
+
+
 def test_a_rule_inherited_from_a_parent_leaves_the_child_row_out_and_keeps_an_orphan():
     from core.knowledge.model import ColumnKnowledge
 

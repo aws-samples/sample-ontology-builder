@@ -31,7 +31,7 @@ from core.query.plan.bound import (
     BoundTree,
 )
 from core.query.plan.errors import ResolveError
-from core.query.plan.resolve_tables import _condition, _reached, _typed_check
+from core.query.plan.resolve_tables import _condition, _reached, _typed_check, known_column
 from core.query.spec import (
     CONDITION_DEPTH,
     CONDITION_NODES,
@@ -41,6 +41,7 @@ from core.query.spec import (
     Mapped,
     tree_shape,
 )
+from core.query.stored_values import stored_forms
 
 # What a number on each row is aggregated by: an adding or ordering figure of numbers.
 EXPRESSION_AGGREGATIONS = frozenset({"sum", "avg", "min", "max"})
@@ -218,9 +219,13 @@ def _mapped(
             column=column.name,
             column_label=column.label,
         )
+    known = known_column(column)
+    numbers: dict[str, Decimal] = {}
     for n in m.numbers:
         _typed_check(column, n.value)  # a value of the column's type (filter.value_type)
-        if not _holds(column, held, n.value):
+        # Each value as the column stores it (definition table cond.stored_value).
+        forms = stored_forms(known, n.value)
+        if not any(_holds(column, held, v) for v in forms):
             raise ResolveError(
                 "expression.value_unheld",
                 measure=measure,
@@ -229,9 +234,11 @@ def _mapped(
                 value=n.value,
                 held=", ".join(held[:_HELD_SAID]),
             )
+        for v in forms:
+            numbers.setdefault(v, exact(n.number))  # the first value naming it, as CASE reads
     return BoundMapped(
         column,
-        tuple((n.value, exact(n.number)) for n in m.numbers),
+        tuple(numbers.items()),
         exact(m.otherwise) if m.otherwise is not None else None,
     )
 
