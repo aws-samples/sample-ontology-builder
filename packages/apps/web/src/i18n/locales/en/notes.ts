@@ -388,6 +388,14 @@ export default {
     assumed:
       "This analysis's assumption: {{assumption}} ('{{term}}'). Used in this conversation only, not saved to the knowledge.",
     declined: "'{{words}}' of the definition of '{{term}}' was not applied: {{why}}",
+    misbound:
+      "The definition of '{{term}}' uses {{number}} for {{told}}, but this answer used it for {{written}}.",
+  },
+  held: {
+    applied: "'{{term}}' was calculated by the definition given in this conversation: {{words}}",
+    changed: "The definition of '{{term}}' changed, so it was calculated again by the new one.",
+    applied_over:
+      "The first reading used '{{term}}' unlike its definition, so it was calculated by the definition given.",
   },
   sent_back: {
     untold_value:

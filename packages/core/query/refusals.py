@@ -517,25 +517,25 @@ SPEC = {
         "질문이 '{term}' 안에서 세는지, '{term}'을(를) 빼고 세는지 읽지 못했습니다. 둘 중 "
         "어느 쪽인지 질문에 적어 주세요."
     ),
+    "definition.unplaced": (
+        "스펙의 정의 참조({at})가 정의로 바뀌지 않은 채 남아 계산하지 못했습니다."
+    ),
     # A definition the person gave in this conversation, held (core.query.held): placed by
     # the code (plan/held.py), never left to the model's writing.
+    "held.cycle": "'{term}'의 정의가 자기 자신을 가리켜 계산할 수 없습니다.",
     "held.gone": (
         "이 대화에서 앞서 정한 정의가 더는 없어, 그 정의로 계산한 답을 다시 셀 수 없습니다. "
         "정의를 다시 알려 주세요."
     ),
-    "held.cycle": "'{term}'의 정의가 자기 자신을 가리켜 계산할 수 없습니다.",
     "held.size": (
         "대화에서 정한 정의를 넣은 식이나 조건이 한 질의가 담을 수 있는 크기를 넘어 계산하지 "
         "못했습니다."
     ),
-    "held.unknown": "해석이 이 대화에 없는 정의({definition})를 가리켜 계산하지 못했습니다.",
     "held.unapplied": (
         "'{term}'은(는) 이 대화에서 정한 정의가 있는데, 해석이 그 정의와 다르게 계산하려 해 "
         "답하지 않았습니다. 정의대로 다시 묻거나 정의를 다시 알려 주세요."
     ),
-    "definition.unplaced": (
-        "스펙의 정의 참조({at})가 정의로 바뀌지 않은 채 남아 계산하지 못했습니다."
-    ),
+    "held.unknown": "해석이 이 대화에 없는 정의({definition})를 가리켜 계산하지 못했습니다.",
     "ratio.counted_apart": (
         "{measure}: 분자는 {numerator}(으)로, 분모는 {denominator}(으)로 세어 서로 다른 것을 "
         "셉니다. 분자와 분모를 같은 컬럼(또는 같은 행을 세는 키)으로 세세요."

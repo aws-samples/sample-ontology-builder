@@ -134,6 +134,8 @@ export default {
   '{{value0}}: 없는 상위 개념 {{value1}}': '{{value0}}: no such broader concept {{value1}}',
   '{{value0}}: 상위 개념이 자기 자신으로 돌아옵니다':
     '{{value0}}: its broader concepts lead back to itself',
+  '{{value0}}: 대화에서 정한 정의는 지식에 넣지 않습니다':
+    '{{value0}}: a definition given in a conversation is not added to the knowledge',
   '{{value0}}: 미리보기를 먼저 확인해 주세요.': '{{value0}}: Check the preview first.',
   '{{value0}}: 분석이 확인한 제안이 아니라, 원천에서 확인하지 않고는 적용하지 않습니다.':
     '{{value0}}: This proposal was not verified by analysis and must be checked against the source before it can be applied.',

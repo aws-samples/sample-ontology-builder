@@ -382,6 +382,14 @@ export default {
     assumed:
       "이번 분석의 가정: {{assumption}} ('{{term}}'). 이 대화에서만 쓰고 지식에는 저장하지 않았습니다.",
     declined: "'{{term}}'의 정의 중 '{{words}}'은(는) 적용하지 않았습니다: {{why}}",
+    misbound:
+      "'{{term}}'의 정의는 {{number}}을(를) {{told}}에 쓰는데, 이 답은 {{written}}에 썼습니다.",
+  },
+  held: {
+    applied: "'{{term}}'은(는) 이 대화에서 정한 정의대로 계산했습니다: {{words}}",
+    changed: "'{{term}}'의 정의가 바뀌어, 바뀐 정의로 다시 계산했습니다.",
+    applied_over:
+      "처음 해석이 '{{term}}'을(를) 정한 정의와 다르게 써서, 정한 정의로 바꿔 계산했습니다.",
   },
   sent_back: {
     untold_value:
