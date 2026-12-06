@@ -357,9 +357,10 @@ def adopted(snapshot: KnowledgeSnapshot | None) -> list[DocumentDefinition]:
     return found
 
 
-# A column name a formula is read as naming: as a word of its own, of letters and digits
-# and underscores, three long at least (an "ID" or "x" names nothing).
-_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+# A column name (or a JSON field's key: definition_choice._fields_named) a formula is read as
+# naming: as a word of its own, of letters and digits and underscores, three long at least
+# (an "ID" or "x" names nothing).
+FORMULA_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 
 
 def formulas(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefinition:
@@ -387,7 +388,7 @@ def formulas(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefi
         for c in t.columns:
             by_name.setdefault(c.name.casefold(), []).append((t.id, c.name))
     named: list[tuple[str, str]] = []
-    for said in dict.fromkeys(m.casefold() for m in _NAME.findall(d.meaning)):
+    for said in dict.fromkeys(m.casefold() for m in FORMULA_NAME.findall(d.meaning)):
         places = by_name.get(said, [])
         if 0 < len(places) <= 3:
             named += [p for p in places if p not in named]

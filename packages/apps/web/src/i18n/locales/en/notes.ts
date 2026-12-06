@@ -424,6 +424,8 @@ export default {
       "The first reading did not hold the question's '{{words}}' as a condition, so it was read again.",
     missing_found:
       'The first reading said {{names}} were missing, which the catalog or this conversation holds, so it was read again.',
+    formula_uncomputed:
+      'The first reading did not compute {{words}} as the document defines it, so it was read again.',
   },
   figure: {
     document_definition_used:

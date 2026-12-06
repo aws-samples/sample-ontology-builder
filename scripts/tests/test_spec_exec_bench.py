@@ -419,6 +419,54 @@ def test_told_definitions_are_added_as_terms_and_sent_as_answered():
     assert world.snapshot.terms == []
 
 
+class Read:
+    """A scripted engine that keeps the knowledge each request was written with."""
+
+    name = "scripted"
+
+    def __init__(self, spec):
+        self.spec, self.read = spec, []
+
+    def author(self, request):
+        self.read.append(request.snapshot)
+        return bench.Scripted(self.spec).author(request)
+
+
+def test_a_world_s_documents_are_given_to_the_question_saying_their_words_and_gate_it():
+    world, case = BY_ID["flows_high_risk_count"]
+    # Held as a project's documents are: a formula's columns bound, a class of none.
+    assert {d.word: d.named for d in world.snapshot._document_definitions} == {
+        "Risk Exposure Score (RES)": [("net.flows", "RiskAssess"), ("net.flows", "CtrlEff")],
+        "High-Risk Data Flow": [],
+    }
+    # Given to the question saying the class, and the formula it is built on, as terms.
+    engine = Read(case.spec)
+    assert ask(case.id, engine=engine, language="en")["stage"] == "pass"
+    terms = {t.term: t.meaning for t in engine.read[0].terms}
+    assert set(terms) == {"High-Risk Data Flow", "Risk Exposure Score (RES)"}
+    assert "RES is greater than 0.7" in terms["High-Risk Data Flow"]
+    # Its twin's spec, the risk assessment alone read for the class, is never answered:
+    # sent back once, then left to a later path by the formula gate, coded by it.
+    raw = BY_ID["flows_raw_risk_count"][1].spec
+    got = ask(case.id, raw, language="en")
+    assert (got["stage"], got["code"]) == ("refused", "gate.definition.formula")
+    assert got["attempts"] == 2 and "sent_back.formula_uncomputed" in got["notes"]
+    # The twin's own question says no document's word: read with none, answered.
+    twin = Read(raw)
+    assert ask("flows_raw_risk_count", engine=twin, language="en")["stage"] == "pass"
+    assert twin.read[0].terms == []
+
+
+def test_the_rules_find_a_document_s_definition_without_words_or_written_twice(tmp_path):
+    data = json.loads((bench.CASES / "flows.json").read_text(encoding="utf-8"))
+    data["documents"].append(dict(data["documents"][0]))
+    data["documents"].append({"word": "Quiet Flow", "meaning": " ", "kind": "definition"})
+    (tmp_path / "flows.json").write_text(json.dumps(data), encoding="utf-8")
+    said = bench.problems(bench.worlds(tmp_path))
+    assert "flows: two documents' definitions of Risk Exposure Score (RES)" in said
+    assert "flows: a document's definition without its words" in said
+
+
 class Heard:
     """A scripted engine that keeps what each request was asked in: the answer it builds
     on (previous_answer) and the turns before it."""

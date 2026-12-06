@@ -587,6 +587,9 @@ KO = {
     "sent_back.missing_found": (
         "처음 해석이 없다고 한 {names}이(가) 카탈로그나 이 대화에 있어 다시 해석하게 했습니다."
     ),
+    "sent_back.formula_uncomputed": (
+        "처음 해석이 문서가 정의한 {words}을(를) 그 정의대로 계산하지 않아 다시 해석하게 했습니다."
+    ),
     "figure.project_definition": (
         "이 프로젝트의 정의는 {project}({project_table})입니다. 이 답은 다른 정의인 "
         "{metric}({table})으로 셌습니다."

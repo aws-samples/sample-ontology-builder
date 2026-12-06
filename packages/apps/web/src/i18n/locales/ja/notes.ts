@@ -407,6 +407,8 @@ export default {
       "最初の解釈が質問の '{{words}}' を条件として持たなかったため、解釈し直させました。",
     missing_found:
       '最初の解釈がないとした {{names}} がカタログまたはこの会話にあるため、解釈し直させました。',
+    formula_uncomputed:
+      '最初の解釈が文書の定義する {{words}} をその定義どおりに計算しなかったため、解釈し直させました。',
   },
   figure: {
     document_definition_used:

@@ -15,7 +15,6 @@ from core.knowledge.document_definitions import (
 )
 from core.query.definition_choice import (
     document_terms,
-    needs_another_path,
     used_definition_notes,
     word_forms,
 )
@@ -82,13 +81,15 @@ def test_a_question_saying_its_word_by_any_form_is_given_it_and_what_it_builds_o
         ("lab.signals", "DecodeConf"),
     }
     assert "CCS" in ccs.synonyms
-    assert needs_another_path(shot, "average Confirmation Confidence Score per station")
+    assert [t.term for t in document_terms(shot, "average Confirmation Confidence Score")] == [
+        CCS.word,
+        SNQI.word,
+    ]
     assert [n.code for n in used_definition_notes(shot, "CCS by station")] == [
         "figure.document_definition_used",
         "figure.document_definition_used",
     ]
     assert document_terms(shot, "How many signals are there?") == []
-    assert not needs_another_path(shot, "How many signals are there?")
 
 
 def test_a_word_two_documents_write_otherwise_is_read_with_neither():
@@ -138,23 +139,32 @@ def _through_the_answer(spec):
     )  # fmt: skip
 
 
-def test_the_spec_path_neither_asks_nor_refuses_a_formula_a_later_path_writes():
+def test_the_spec_path_neither_asks_nor_approximates_a_formula_a_later_path_writes():
     asked = {
         "answerable": False,
         "clarify": {"kind": "term", "term": "CCS", "question": "What is CCS?", "options": []},
     }
-    refused = {"answerable": False, "reason": "A spec aggregates one column."}
     counted = {
         "answerable": True,
         "measures": [
             {"table": "lab.signals", "column": "DecodeConf", "aggregation": "avg", "label": "c"}
         ],
     }
-    for spec in (asked, refused, counted):
+    for spec in (asked, counted):
         found = _through_the_answer(spec)
         assert found.status != "needs_clarification"
         assert found.sql == ""  # never the spec's approximation
-        assert any(f.shape == "definition.formula" for f in found.fallthrough)
+        [fell] = found.fallthrough
+        assert (fell.shape, fell.code) == ("definition.formula", "gate.definition.formula")
+        # Sent back once, told so, before the later path.
+        assert "sent_back.formula_uncomputed" in [n.code for n in found.notes]
+    # The writer's own refusal is its own, honoured as written: a later path answers, the
+    # fall-through no gate's (2026-12-06; was refused for the formula, before it was read).
+    refused = {"answerable": False, "reason": "A spec aggregates one column."}
+    found = _through_the_answer(refused)
+    assert found.sql == ""
+    [fell] = found.fallthrough
+    assert (fell.kind, fell.code) == ("not_answerable", "spec.absence_unverified")
 
 
 def test_a_definition_naming_no_column_is_given_as_its_words_and_never_to_a_scoped_reader():
