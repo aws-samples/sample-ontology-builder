@@ -500,6 +500,8 @@ export default {
       'The first reading left the whole question unanswered for one figure it could not compute, so it was read again to answer the rest.',
     retried_unshown:
       'The first result did not show what the question asked to be shown, so the question was read again.',
+    retried_sent_back:
+      'The first reading left out part of the question or of your answers, so the question was read again.',
     figure_left_out: "'{{figure}}' was not calculated. It needs: {{needs}}",
     constant_figure_kept: '{{measure}} is {{value}} in every group.',
     catalog_linked:

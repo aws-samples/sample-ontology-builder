@@ -24419,6 +24419,11 @@
         "type": "null"
        }
       ]
+     },
+     "held_by": {
+      "type": "string",
+      "title": "Held By",
+      "default": ""
      }
     },
     "type": "object",

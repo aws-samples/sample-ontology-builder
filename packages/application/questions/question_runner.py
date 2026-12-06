@@ -818,6 +818,9 @@ class QuestionRunner(TermLearning, NewestData):
                     term=found.term, meaning=found.meaning, assumption=found.assumption
                 )
         own_words = {t.term for t in answered}
+        # Told in a turn before it: read with, never held to its reading as its own replies
+        # are (told_parts.spec_unheld).
+        told_earlier = [t.term for t in told if t.term not in own_words]
         answered = [*(t for t in told if t.term not in own_words), *answered]
         earlier = history_of(turns, question)
         # The answer shown before it: what a follow-up edits (core.query.previous_answer).
@@ -895,6 +898,7 @@ class QuestionRunner(TermLearning, NewestData):
                     earlier,
                     scope,
                     answered=answered_words(answered, chain),
+                    told_earlier=told_earlier,
                     later=[p for p in later if p.engine == "direct"] if aside else later,
                     on_path=on_path,
                     on_step=on_step,
@@ -1298,6 +1302,7 @@ class QuestionRunner(TermLearning, NewestData):
         response_language: ResponseLanguage | None = None,
         relationship_replay: bool = False,
         spec_aside: bool = False,
+        told_earlier: Sequence[str] = (),
     ) -> Answer:
         """`today`: the day relative dates count from; None: today where the users are.
         `engine`: who writes the spec; None: the deployment's (a replay gives one).
@@ -1306,7 +1311,8 @@ class QuestionRunner(TermLearning, NewestData):
         queries are billed, the later paths' too when they are given it; the answer says
         the sum (billed_bytes). `stop`: the question it answers; stopped by its asker,
         Cancelled is raised at the next path or query, a running query stopped.
-        `spec_aside`: the QuerySpec is not asked, only `later` (answer.SPEC_ASIDE)."""
+        `spec_aside`: the QuerySpec is not asked, only `later` (answer.SPEC_ASIDE).
+        `told_earlier`: the terms of `answered` told in the turns before it (answer's)."""
         billed = billed if billed is not None else Billed()
         stopped = stop.requested if stop is not None else None
         fresh: Callable[[KnowledgeSnapshot], KnowledgeSnapshot] | None = None
@@ -1381,6 +1387,7 @@ class QuestionRunner(TermLearning, NewestData):
                     today=today or datetime.now(LOCAL_ZONE).date(),
                     history=history,
                     answered=answered,
+                    told_earlier=told_earlier,
                     later=later,
                     on_path=on_path,
                     on_step=on_step,

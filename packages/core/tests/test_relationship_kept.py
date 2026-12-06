@@ -1,0 +1,476 @@
+"""A reading whose roles are locked (a relationship chosen among two between the same
+tables: answer._spec_path) is read again to mend another part of it, its relationships
+kept (spec_attempt.AttemptState.mend, plan_only.relationship): a number told that the spec
+has no place for, a label, an output. A reading again that changes the relationship it
+chose (a path's role, its start or end, a membership, what its figures count) is refused
+with why it was read again, never run nor passed on. A follow-up is never sent back for
+the numbers of a definition told in a turn before it (told_parts.spec_unheld).
+
+The questions and the person's replies are BIRD-Interact s2u polar_2's own (four turns
+refused with no reason: a told "Round the result to 2 decimals" sent back under a chosen
+join, its repair never read); the data is made up, two cabins related to each unit."""
+
+import importlib
+from datetime import UTC, date, datetime
+
+import pytest
+from test_join_choices import world
+from test_query_semantics import column, join, on_duck, snapshot, table
+
+from core.knowledge.model import TermKnowledge
+from core.query.answer import RELATIONSHIP_UNKEPT, Answer, _held, answer
+from core.query.path import Path
+from core.query.plan_only import relationship
+from core.query.refusals import SAID
+from core.query.spec import Condition, Dimension, Measure, QuerySpec
+from core.query.spec_attempt import SENT_BACK, AttemptState
+
+answer_module = importlib.import_module("core.query.answer")
+TODAY = date(2026, 12, 6)
+
+EQUIPMENT = table(
+    "polar.equipment",
+    [
+        column("equip_id", "string", "identifier", label="Equipment"),
+        column("home_cabin", "string", "identifier", label="home cabin"),
+        column("backup_cabin", "string", "identifier", label="backup cabin"),
+        column("load_pct", "double", "measure", label="structural load percent"),
+        column("snow_kg", "double", "measure", label="snow load"),
+        column("wind_ms", "double", "measure", label="wind speed"),
+    ],
+    key_columns=["equip_id"],
+    key_verified=True,
+)
+CABINS = table(
+    "polar.cabins",
+    [
+        column("cabin_id", "string", "identifier"),
+        column("heater", "string", "code", values=["Low", "Off", "On"]),
+        column("insulation", "string", "code", values=["Good", "Poor"]),
+        column("emergency_light", "string", "code", values=["Off", "On", "Testing"]),
+    ],
+    role="dimension",
+    key_columns=["cabin_id"],
+    key_verified=True,
+)
+# Two relationships between the same tables: a unit's home cabin and its backup cabin.
+HOME = join(EQUIPMENT.id, CABINS.id, ("home_cabin", "cabin_id")).model_copy(
+    update={"id": "home", "coverage": 1.0}
+)
+BACKUP = join(EQUIPMENT.id, CABINS.id, ("backup_cabin", "cabin_id")).model_copy(
+    update={"id": "backup", "coverage": 1.0}
+)
+# E1 and E5 are ready by their home cabin and their backup cabin respectively, never both.
+ROWS = {
+    EQUIPMENT.id: [
+        ("E1", "C1", "C2", 25.0, 40.0, 5.0),
+        ("E2", "C2", "C3", 40.0, 60.0, 5.0),
+        ("E3", "C3", "C1", 10.0, 120.0, 5.0),
+        ("E4", "C1", "C3", None, None, None),
+        ("E5", "C2", "C1", 5.0, 10.0, 12.0),
+    ],
+    CABINS.id: [
+        ("C1", "On", "Good", "On"),
+        ("C2", "Off", "Good", "Testing"),
+        ("C3", "Low", "Poor", "On"),
+    ],
+}
+
+FIRST = (
+    "Could you identify all equipment that are fit for harsh weather in our polar database? "
+    "Show me the equipment, heater status, insulation status, emergency light status, the "
+    "structure margin, and their readiness label."
+)
+PARAPHRASE = (
+    "Which equipment is ready for extreme weather? List each piece with its heater, "
+    "insulation and emergency light status, its structure margin and its readiness label."
+)
+FOLLOW_UP = (
+    "Among all units that have an SSF value, show each heater status together with the "
+    "count of equipment in that status."
+)
+FOLLOW_UP_PARAPHRASE = (
+    "Count the equipment with a structural safety factor by heater status: how many in each?"
+)
+READY = "fit for harsh weather"
+MARGIN = "structural safety factor (structure margin)"
+REPLIES = [
+    {
+        "term": READY,
+        "asked": "meaning",
+        "meaning": (
+            'None of those options is quite what I mean. By "fit for harsh weather" I mean '
+            "Extreme Weather Readiness. Equipment counts as Extreme Weather Ready when all of "
+            "these are true:\n\n- The structural safety factor is above 0.7.\n- The heater "
+            "status is not 'Off'.\n- The insulation status is not 'Poor'.\n- The emergency "
+            "light status is 'On' or 'Testing'.\n\nSo the heater and insulation checks are "
+            "part of it, but they aren't enough alone. It also needs the structural safety "
+            "factor and the emergency lights. Equipment that doesn't meet all four is labeled "
+            "'Not Ready'."
+        ),
+    },
+    {
+        "term": MARGIN,
+        "asked": "formula",
+        "meaning": (
+            "It's the Structural Safety Factor. Take (100 minus structural load percent) "
+            "divided by 100, then multiply by a weather adjustment based on snow load and wind "
+            "speed:\n\n- 0.5 if snow load is over 100 kg/m² or wind speed is over 20 m/s\n- 0.8 "
+            "if snow load is over 50 kg/m² or wind speed is over 10 m/s\n- 1.0 otherwise\n\n"
+            "Round the result to 2 decimals. Structural load percent, snow load and wind speed "
+            "all come from the weather and structure data recorded for each piece of "
+            "equipment. I don't know which table that is, so please find it.\n\n\"Fit for harsh "
+            'weather" means Extreme Weather Ready. That requires a Structural Safety Factor '
+            "above 0.7, a heater status that is not 'Off', an insulation status that is not "
+            "'Poor', and an emergency light status of 'On' or 'Testing'. Everything else is "
+            "'Not Ready'.\n\nInclude all equipment that has structural safety data, even if "
+            "its cabin, lighting or insulation info is missing."
+        ),
+    },
+]
+# The knowledge the question is read with: the person's replies added as its terms, as
+# the question runner adds them.
+KNOWN = snapshot(
+    [EQUIPMENT, CABINS],
+    [HOME, BACKUP],
+    terms=[
+        TermKnowledge(
+            term=reply["term"],
+            meaning=reply["meaning"],
+            source="conversation:c1",
+            added_by="person",
+            added_at=datetime(2026, 12, 6, tzinfo=UTC),
+        )
+        for reply in REPLIES
+    ],
+)
+
+
+def _on(column_: str, via: str = "home") -> dict:
+    return {"table": CABINS.id, "column": column_, "via": [via]}
+
+
+def _equipment(column_: str) -> dict:
+    return {"column": {"table": EQUIPMENT.id, "column": column_}}
+
+
+# The margin as the person told it, every number of it written: all but the rounding.
+_FACTOR = {
+    "op": "*",
+    "left": {
+        "op": "/",
+        "left": {"op": "-", "left": {"number": 100}, "right": _equipment("load_pct")},
+        "right": {"number": 100},
+    },
+    "right": {
+        "case": {
+            "branches": [
+                {
+                    "when": {
+                        "any_of": [
+                            {"table": EQUIPMENT.id, "column": "snow_kg", "op": ">", "value": "100"},
+                            {"table": EQUIPMENT.id, "column": "wind_ms", "op": ">", "value": "20"},
+                        ]
+                    },
+                    "then": {"number": 0.5},
+                },
+                {
+                    "when": {
+                        "any_of": [
+                            {"table": EQUIPMENT.id, "column": "snow_kg", "op": ">", "value": "50"},
+                            {"table": EQUIPMENT.id, "column": "wind_ms", "op": ">", "value": "10"},
+                        ]
+                    },
+                    "then": {"number": 0.8},
+                },
+            ],
+            "otherwise": {"number": 1.0},
+        }
+    },
+}
+
+
+def readiness(via: str = "home", margin_label: str = "Structure margin") -> QuerySpec:
+    """The first turn's reading as its model wrote it (s2u's spec, on these tables): the
+    cabin's statuses by the relationship `via`, the margin and the readiness label."""
+    ready = {
+        "all_of": [
+            {"compared": {"expression": _FACTOR, "op": ">", "value": 0.7}},
+            {"none_of": [_on("heater", via) | {"op": "=", "value": "Off"}]},
+            {"none_of": [_on("insulation", via) | {"op": "=", "value": "Poor"}]},
+            _on("emergency_light", via) | {"op": "in", "value": ["On", "Testing"]},
+        ]
+    }
+    return QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "restricting": [{"words": READY, "by": [READY]}],
+            "used_terms": [READY, MARGIN],
+            "measures": [
+                {
+                    "aggregation": "max",
+                    "table": EQUIPMENT.id,
+                    "expression": _FACTOR,
+                    "label": margin_label,
+                }
+            ],
+            "dimensions": [
+                {"table": EQUIPMENT.id, "column": "equip_id", "label": "Equipment"},
+                _on("heater", via) | {"label": "Heater status"},
+                _on("insulation", via) | {"label": "Insulation status"},
+                _on("emergency_light", via) | {"label": "Emergency light status"},
+                {
+                    "table": EQUIPMENT.id,
+                    "label": "Readiness label",
+                    "labels": {
+                        "branches": [{"when": ready, "label": "Extreme Weather Ready"}],
+                        "otherwise": "Not Ready",
+                    },
+                },
+            ],
+        }
+    )
+
+
+def counts(via: str = "home", counted: tuple[str, str] = (EQUIPMENT.id, "equip_id")) -> QuerySpec:
+    """The follow-up's reading (s2u's): the equipment with a structural load counted by
+    the heater status of the cabin `via` relates it to."""
+    return QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table=counted[0],
+                column=counted[1],
+                aggregation="count_distinct",
+                label="Equipment count",
+            )
+        ],
+        dimensions=[Dimension(table=CABINS.id, column="heater", via=[via], label="Heater status")],
+        filters=[Condition(table=EQUIPMENT.id, column="load_pct", op="is not null", value="")],
+        used_terms=[MARGIN],
+    )
+
+
+class Model:
+    """The spec writer: each reading in turn, the request it was sent kept."""
+
+    def __init__(self, *readings: QuerySpec):
+        self.readings = list(readings)
+        self.calls: list[dict] = []
+
+    def converse(self, **request):
+        self.calls.append(request)
+        reading = self.readings[min(len(self.calls), len(self.readings)) - 1]
+        return {
+            "output": {
+                "message": {"content": [{"toolUse": {"input": reading.model_dump(mode="json")}}]}
+            },
+            "usage": {"inputTokens": 10, "outputTokens": 5},
+        }
+
+
+def forbidden(*_args, **_kwargs):
+    pytest.fail("A chosen relationship is never read by a later path")
+
+
+def ask(question: str, model: Model, *, ran: list[str] | None = None, **options) -> Answer:
+    run = on_duck(KNOWN, ROWS)
+
+    def run_sql(table_: str, sql: str, *checked: str):
+        if ran is not None:
+            ran.append(sql)
+        return run(table_, sql, *checked)
+
+    return answer(
+        question,
+        KNOWN,
+        client=model,
+        model_id="scripted",
+        today=TODAY,
+        run_sql=run_sql,
+        check=False,
+        answered=REPLIES,
+        later=[Path("ontop", forbidden), Path("direct", forbidden)],
+        **options,
+    )
+
+
+def sent(request: dict) -> str:
+    return str(request["messages"])
+
+
+def by_label(found: Answer, label: str) -> list[str | None]:
+    at = found.columns.index(label)
+    return [row[at] for row in found.rows]
+
+
+@pytest.mark.parametrize("question", [FIRST, PARAPHRASE])
+def test_a_told_number_the_spec_has_no_place_for_is_read_again_its_chosen_relationship_kept(
+    question,
+):
+    # The rounding of the margin is no condition a spec writes: told it holds 2 nowhere,
+    # the writer leaves it and keeps the rest, the relationship it chose among them.
+    model = Model(readiness(), readiness())
+    found = ask(question, model)
+    assert found.status == "answered", found.message
+    assert len(model.calls) == 2
+    told_back = sent(model.calls[1])
+    assert "의 정의가 말한 2: 'Round the result to 2 decimals.'" in told_back
+    assert "의 정의가 말한 0.7" not in told_back
+    assert [d.via for d in found.spec.dimensions[1:4]] == [["home"]] * 3
+    ready = dict(zip(by_label(found, "Equipment"), by_label(found, "Readiness label"), strict=True))
+    assert ready == {
+        "E1": "Extreme Weather Ready",
+        "E2": "Not Ready",
+        "E3": "Not Ready",
+        "E4": "Not Ready",
+        "E5": "Not Ready",
+    }
+    assert "answer.retried_sent_back" in [n.code for n in found.notes]
+    # What it did not apply is said, never answered in silence: the SQL's own numbers (its
+    # GROUP BY 2, a DECIMAL(2, 1)) hold no number told.
+    [unheld] = [n for n in found.notes if n.code == "told.number_unheld"]
+    assert (unheld.params["term"], unheld.params["number"]) == (MARGIN, "2")
+
+
+@pytest.mark.parametrize("question", [FIRST, PARAPHRASE])
+def test_a_reading_again_that_mends_a_label_and_a_condition_keeps_the_relationship_and_runs(
+    question,
+):
+    mended = readiness(margin_label="Structural safety factor").model_copy(
+        update={
+            "filters": [
+                Condition(table=EQUIPMENT.id, column="load_pct", op="is not null", value="")
+            ]
+        }
+    )
+    assert relationship(mended, KNOWN) == relationship(readiness(), KNOWN)
+    model = Model(readiness(), mended)
+    found = ask(question, model)
+    assert found.status == "answered" and len(model.calls) == 2
+    assert "Structural safety factor" in found.columns
+    assert by_label(found, "Equipment") == ["E1", "E2", "E3", "E5"]
+
+
+@pytest.mark.parametrize(
+    "again",
+    [
+        pytest.param(readiness(via="backup"), id="the other role"),
+        pytest.param(
+            readiness().model_copy(
+                update={
+                    "measures": [readiness().measures[0].model_copy(update={"table": CABINS.id})]
+                }
+            ),
+            id="another table counted",
+        ),
+        pytest.param(
+            QuerySpec(answerable=False, reason="The rounding cannot be written."),
+            id="a refusal",
+        ),
+    ],
+)
+@pytest.mark.parametrize("question", [FIRST, PARAPHRASE])
+def test_a_reading_again_that_changes_the_chosen_relationship_is_refused_with_why(again, question):
+    model = Model(readiness(), again)
+    ran: list[str] = []
+    found = ask(question, model, ran=ran)
+    assert len(model.calls) == 2 and ran == []
+    assert found.status == "not_answerable"
+    assert found.refusal is not None and found.refusal.code == RELATIONSHIP_UNKEPT
+    assert found.message == SAID["en"][RELATIONSHIP_UNKEPT]
+    # The reading it mended stays the answer's: the relationship it chose, held.
+    assert found.spec is not None and found.spec.dimensions[1].via == ["home"]
+    [fell] = found.fallthrough
+    assert (fell.kind, fell.code, fell.held_by) == (
+        "plan_refused",
+        "told.number_unheld",
+        "join.via",
+    )
+    assert "Round the result to 2 decimals." in fell.reason
+
+
+@pytest.mark.parametrize("question", [FOLLOW_UP, FOLLOW_UP_PARAPHRASE])
+def test_a_follow_up_is_not_sent_back_for_the_numbers_of_a_definition_told_before_it(question):
+    # Told in the turn before it, the readiness and the margin are in hand to read with;
+    # the follow-up counts the equipment that has a margin, none of their thresholds.
+    model = Model(counts(), counts().model_copy(update={"filters": []}))
+    found = ask(question, model, told_earlier=[READY, MARGIN])
+    assert found.status == "answered", found.message
+    assert len(model.calls) == 1
+    assert dict(found.rows) == {"Low": "1", "Off": "2", "On": "1"}
+    assert "answer.retried_sent_back" not in [n.code for n in found.notes]
+    # Told in reply to it, the same definitions are its own: their numbers are held to it.
+    own = Model(counts(), counts())
+    held = ask(question, own)
+    assert held.status == "answered" and len(own.calls) == 2
+    assert "0.7" in sent(own.calls[1])
+
+
+@pytest.mark.parametrize("question", [FOLLOW_UP, FOLLOW_UP_PARAPHRASE])
+def test_a_follow_up_read_again_into_another_population_is_refused(question):
+    model = Model(counts(), counts(counted=(CABINS.id, "cabin_id")))
+    found = ask(question, model)
+    assert found.status == "not_answerable" and found.refusal.code == RELATIONSHIP_UNKEPT
+    [fell] = found.fallthrough
+    assert (fell.kind, fell.held_by) == ("plan_refused", "join.via") and fell.reason
+
+
+def test_a_reading_sent_back_and_not_read_again_ends_with_its_cause_never_none():
+    spec = readiness()
+    told = "사람이 되물음에 답한 정의의 다음 숫자가 스펙 어디에도 없습니다: 2"
+    result = Answer(question=FIRST, status="failed", knowledge_version=1, spec=spec)
+    state = AttemptState(
+        KNOWN, failed=(spec, told), why=SENT_BACK, sent="told.number_unheld", written=spec
+    )
+    ended, fell = answer_module._not_answered(result, state)
+    assert (fell.kind, fell.code, fell.reason) == (SENT_BACK, "told.number_unheld", told)
+    # What the writer was told is not the reader's words.
+    assert ended.message == ""
+    first, held = _held(ended, fell, KNOWN, FIRST)
+    assert held is not None
+    assert (held.kind, held.code, held.reason, held.held_by) == (
+        "plan_refused",
+        "told.number_unheld",
+        told,
+        "join.via",
+    )
+    assert first.status == "not_answerable" and first.message
+    # A compile failure the compiler said nothing of keeps what the writer was told too.
+    compiled = AttemptState(KNOWN, failed=(spec, "told"), why="compile")
+    _, failed = answer_module._not_answered(result, compiled)
+    assert (failed.kind, failed.reason) == ("compile", "told")
+
+
+def test_a_relationship_is_the_paths_chosen_the_memberships_and_what_is_counted():
+    known, spec, _ = world()
+    origin = spec.model_copy(
+        update={"dimensions": [spec.dimensions[0].model_copy(update={"via": ["origin"]})]}
+    )
+    destination = origin.model_copy(
+        update={"dimensions": [origin.dimensions[0].model_copy(update={"via": ["destination"]})]}
+    )
+    assert relationship(origin, known) != relationship(destination, known)
+    # A label, a condition, an output: no relationship.
+    relabelled = origin.model_copy(
+        update={
+            "dimensions": [origin.dimensions[0].model_copy(update={"label": "State"})],
+            "filters": [Condition(table="d.flights", column="id", op="!=", value="9")],
+        }
+    )
+    assert relationship(relabelled, known) == relationship(origin, known)
+    # What is counted: the rows, or each distinct value of a column.
+    distinct = origin.model_copy(
+        update={
+            "measures": [
+                origin.measures[0].model_copy(
+                    update={"aggregation": "count_distinct", "column": "origin"}
+                )
+            ]
+        }
+    )
+    assert relationship(distinct, known) != relationship(origin, known)
+    # A path that is the one shortest between its ends is the join taken unasked: named or
+    # not, the same relationship.
+    one = known.model_copy(update={"joins": [j for j in known.joins if j.id == "origin"]})
+    assert relationship(origin, one) == relationship(spec, one)

@@ -133,6 +133,7 @@
   "ratio.counted_apart": "{{measure}}: 分子は{{numerator}}、分母は{{denominator}}で数えると異なるものを数えることになるため、計算しませんでした。",
   "records.population_unverified": "要求されたレコード範囲を維持するクエリを確定できませんでした。",
   "records.source_required": "要求されたレコードの基準となるソースを確定できませんでした。",
+  "spec.relationship_unkept": "最初の解釈の一部を直すために解釈し直しましたが、新しい解釈がこの質問で選んだ関係を変えたため、回答しませんでした。",
   "review.condition_extra": "回答を質問と照合したところ、質問にない条件が適用され、異なる数値が計算されていました：{{problem}}",
   "review.condition_missing": "回答を質問と照合したところ、質問に含まれる条件が抜けており、異なる数値を計算していました: {{problem}}",
   "review.figure": "回答を質問と照合したところ、質問で求められたものとは異なる数値が計算されていました：{{problem}}",

@@ -523,6 +523,12 @@ SPEC = {
     ),
     "records.population_unverified": "요청한 기록 범위를 유지하는 조회를 확정하지 못했습니다.",
     "records.source_required": "요청한 기록의 기준을 확정하지 못했습니다.",
+    # A reading of locked roles read again to mend another part of it, into other
+    # relationships than it selected (answer._relationship_unkept).
+    "spec.relationship_unkept": (
+        "처음 해석의 한 부분을 고치려고 다시 해석했지만, 다시 한 해석이 이 질문에 고른 관계를 "
+        "바꾸어 답하지 않았습니다."
+    ),
 }
 
 UNRESOLVED_EMPTY = "review.unresolved_empty"

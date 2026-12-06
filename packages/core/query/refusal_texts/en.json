@@ -133,6 +133,7 @@
   "ratio.counted_apart": "{{measure}}: the numerator counts {{numerator}} and the denominator {{denominator}}, different things, so it was not calculated.",
   "records.population_unverified": "A query that preserves the requested record scope could not be confirmed.",
   "records.source_required": "Could not determine the source of the requested records.",
+  "spec.relationship_unkept": "The first reading was read again to correct one part of it, but the new reading changed the relationship chosen for this question, so it was not answered.",
   "review.condition_extra": "Comparing the answer with the question revealed a condition that was not requested, causing a different figure to be calculated: {{problem}}",
   "review.condition_missing": "Checking the answer against the question found a missing condition, so a different figure was calculated: {{problem}}",
   "review.figure": "Comparing the answer with the question revealed that a different figure was calculated from the one requested: {{problem}}",
