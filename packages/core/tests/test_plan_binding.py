@@ -130,3 +130,47 @@ def test_the_code_s_own_nodes_and_whole_definitions_are_not_read():
         }
     )
     assert misbound(kept.spec, [other, whole]) == []
+
+
+def _segment(a: float, b: float) -> dict:
+    return {
+        "mapped": {
+            "table": "bank.risk",
+            "column": "segment",
+            "numbers": [{"value": "A", "number": a}, {"value": "B", "number": b}],
+        }
+    }
+
+
+def _segment_case(a: float, b: float, first: str = "A") -> dict:
+    def when(value: str) -> dict:
+        return {"table": "bank.risk", "column": "segment", "op": "=", "value": value}
+
+    branches = [
+        {"when": when("A"), "then": num(a)},
+        {"when": when("B"), "then": num(b)},
+    ]
+    return {"case": {"branches": branches if first == "A" else branches[::-1]}}
+
+
+def test_a_mapping_is_bound_by_each_value_s_number_never_by_its_numbers_alone():
+    # Told A=1, B=2: a mapping writing A=2, B=1 writes both numbers, none where told.
+    told = parts(figure=_segment(1, 2), words="segment A is 1, B is 2")
+    assert misbound(spec(measures=[avg_of(_segment(1, 2))]), [told]) == []
+    moved = misbound(spec(measures=[avg_of(_segment(2, 1))]), [told])
+    assert sorted(m.part.number for m in moved) == ["1", "2"]
+    assert {m.written for m in moved} == {"mapped(segment)"}
+    assert "segment의 A → 1" in repair(moved)
+
+
+def test_a_mapping_written_as_a_case_of_its_values_is_bound_by_the_same_pairs():
+    told = parts(figure=_segment(1, 2), words="segment A is 1, B is 2")
+    assert misbound(spec(measures=[avg_of(_segment_case(1, 2, first="B"))]), [told]) == []
+    moved = misbound(spec(measures=[avg_of(_segment_case(2, 1))]), [told])
+    assert sorted(m.part.number for m in moved) == ["1", "2"]
+    assert {m.written for m in moved} == {"case(segment)"}
+    # Told as a CASE, held as its pairs: a mapped writing them is bound, moved is not.
+    as_case = parts(figure=_segment_case(1, 2), words="segment A is 1, B is 2")
+    assert [p.role for p in as_case.parts] == ["mapped", "mapped"]
+    assert misbound(spec(measures=[avg_of(_segment(1, 2))]), [as_case]) == []
+    assert len(misbound(spec(measures=[avg_of(_segment(2, 1))]), [as_case])) == 2

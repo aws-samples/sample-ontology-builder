@@ -21,8 +21,10 @@ wrote by hand in their place.
   and one node, else refused (`held.unapplied`). Never silent.
 
 `canonical` is structure only: + and * chains flattened and sorted, numbers exact, columns
-as (table, column, via), all_of and any_of as sets, an in list as a set, - and / in order.
-No algebra beyond that.
+as (table, column, via), all_of and any_of as sets, an in list as a set, - and / in order,
+a column's values read as numbers as the set of its value -> number pairs, whether written
+as `mapped` or as a CASE testing each value of one column (`case_mapping`): A=1 .. D=4 is
+not A=4 .. D=1, nor any pair moved. No algebra beyond that.
 """
 
 import re
@@ -40,6 +42,7 @@ from core.query.notes import Note, note
 from core.query.plan.errors import PlanRefusal
 from core.query.plan.expression import bound_condition, bound_expression, exact
 from core.query.spec import (
+    Case,
     CaseBranch,
     ColumnRef,
     CompareOp,
@@ -382,6 +385,8 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
             None if m.otherwise is None else exact(m.otherwise),
         )
     if x.case is not None:
+        if (as_mapped := case_mapping(x.case)) is not None:
+            return canonical(Expression(mapped=as_mapped))
         return (
             "case",
             tuple((canonical(b.when), canonical(b.then)) for b in x.case.branches),
@@ -391,6 +396,52 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
     if x.op in ("+", "*"):
         return (x.op, _sorted(canonical(e) for e in _chain(x, x.op)))
     return (x.op, canonical(x.left), canonical(x.right))
+
+
+def case_mapping(case: Case) -> Mapped | None:
+    """A CASE that reads one column's values as numbers, as the `mapped` it is: each branch
+    a column's `=` one value (or `in` several) of one same column, its `then` a number, its
+    `otherwise` a number or none, no value tested twice (a later branch of a value tested
+    before never holds). None for any other CASE (a band of a number, a mix of columns)."""
+    pairs: list[MappedNumber] = []
+    column: tuple[str, str, tuple[str, ...]] | None = None
+    for branch in case.branches:
+        when = branch.when
+        if isinstance(when, ConditionTree) and len(when.items) == 1 and not when.none_of:
+            when = when.items[0]
+        if (
+            not isinstance(when, Condition)
+            or when.code_set is not None
+            or when.reading is not None
+            or branch.then.number is None
+        ):
+            return None
+        if when.op == "=" and isinstance(when.value, str):
+            values = [when.value]
+        elif when.op == "in" and isinstance(when.value, list):
+            values = list(when.value)
+        else:
+            return None
+        at = (when.table, when.column, tuple(when.via))
+        if column is not None and at != column:
+            return None
+        column = at
+        pairs += [MappedNumber(value=v, number=branch.then.number) for v in values]
+    otherwise = case.otherwise
+    if otherwise is not None and otherwise.number is None:
+        return None
+    if column is None or len({p.value for p in pairs}) != len(pairs):
+        return None
+    try:
+        return Mapped(
+            table=column[0],
+            column=column[1],
+            via=list(column[2]),
+            numbers=pairs,
+            otherwise=None if otherwise is None else otherwise.number,
+        )
+    except ValidationError:
+        return None
 
 
 def _some[T](x: T | None) -> T:
@@ -541,6 +592,15 @@ def _binds(
     return True
 
 
+def _mapping_of(m: BaseModel) -> Mapped | None:
+    """A column's values read as numbers: a `mapped`, or a CASE that is one (case_mapping)."""
+    if isinstance(m, Mapped):
+        return m
+    if isinstance(m, Expression) and m.case is not None:
+        return case_mapping(m.case)
+    return None
+
+
 def parts_of(structure: BaseModel) -> list[HeldPart]:
     """Each number of a structure with where it applies (HeldPart's roles), read from its
     shape alone: a number beside a column under * (a weight), under / on the right (a
@@ -586,9 +646,9 @@ def parts_of(structure: BaseModel) -> list[HeldPart]:
                     op=m.op,
                 )
             )
-        elif isinstance(m, Mapped):
-            for pair in m.numbers:
-                one = m.model_copy(update={"numbers": [pair], "otherwise": None})
+        elif (mapping := _mapping_of(m)) is not None:
+            for pair in mapping.numbers:
+                one = mapping.model_copy(update={"numbers": [pair], "otherwise": None})
                 found.append(
                     HeldPart(
                         number=str(exact(pair.number)),

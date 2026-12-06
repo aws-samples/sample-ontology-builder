@@ -14,6 +14,15 @@ it maps: one of the mapped values, or the column's name or label (a piece of it:
 sentence, a line). A mapping of 0 and 1 alone marks the rows kept (a count of them), no
 scale of anyone's, and an ordering (ORDER BY CASE ...) is no figure: neither is read.
 
+Where a text given pairs the mapped values with numbers ("A=1, B=2, C=3, D=4", "1 for A,
+2 for B", "A, B, C, D as 1, 2, 3, 4"), each value is held to the number that text pairs it
+with, not only to a number it writes (`paired`): a mapping writing A=4 .. D=1, or any pair
+moved, writes every number given and none where it was given (`Unsourced.moved`). The
+pairs are read from where the values and the numbers stand in one piece of the text, never
+from its words: each value once, a number after each (or before each, or the values listed
+and then as many numbers), of two values or more. Two pieces pairing a value otherwise say
+nothing of it.
+
 told_parts holds what this finds to every path, as it holds a definition's numbers: the
 writer is sent back once, told which mapping no one gave and what to do instead (ask with
 concrete proposals, or answer the rest and name the figure left out).
@@ -29,6 +38,10 @@ from sqlglot import exp
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.spec import Expression, QuerySpec
 
+# A number as a pairing reads it: a letter of another script after it ends it ("1점", "2는").
+_PAIRED = re.compile(
+    r"(?<![A-Za-z0-9_.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?![A-Za-z0-9_])"
+)
 # Where one part of a text ends: a sentence's end followed by space, a line.
 _PIECE = re.compile(r"(?<=[.;!?。])\s+|\n+")
 # A number as a person writes it: its digits, a unit's letters of any script after them
@@ -77,10 +90,22 @@ class Mapping:
 
 @dataclass(frozen=True)
 class Unsourced:
-    """A mapping some of whose numbers nothing given says: those numbers."""
+    """A mapping some of whose numbers nothing given says (`missing`), or whose values a
+    text given pairs with other numbers than it does (`moved`: the value, the number the
+    mapping reads it as, the number given for it)."""
 
     mapping: Mapping
     missing: tuple[float, ...]
+    moved: tuple[tuple[str, float, float], ...] = ()
+
+    def said(self) -> str:
+        """What of it no one gave: the numbers, then each pair moved and the one given."""
+        return ", ".join(
+            [
+                *(f"{n:g}" for n in self.missing),
+                *(f"'{v}' → {n:g} (받은 대응: '{v}' → {g:g})" for v, n, g in self.moved),
+            ]
+        )
 
 
 def _itself(node: exp.Expr | None) -> exp.Expr | None:
@@ -228,14 +253,15 @@ def _numbers(text: str) -> set[float]:
 
 
 def _writes(word: str, piece: str) -> bool:
-    """Whether `piece` writes `word` whole: a short one with its case, as written."""
+    """Whether `piece` writes `word` whole: a short one with its case, as written, a
+    particle of a script written without spaces after it no part of it ("A는")."""
     from core.query.untold_values import _said
 
     word = word.strip()
     if not word:
         return False
     if len(word) <= _CASED:
-        return re.search(rf"(?<![^\W_]){re.escape(word)}(?![^\W_])", piece) is not None
+        return bool(_spans(word, piece))
     return _said(word, [piece])
 
 
@@ -266,6 +292,70 @@ def _column_words(
     return names, [w for w in words if w]
 
 
+def _spans(value: str, piece: str) -> list[int]:
+    """Where `piece` writes `value` whole (_writes' reading): a short one with its case."""
+    from core.query.untold_values import _UNSPACED
+
+    word = value.strip()
+    if not word:
+        return []
+    spaced = r"[^\W" + _UNSPACED.pattern[1:-1] + "]"
+    before = "" if _UNSPACED.match(word[0]) else rf"(?<!{spaced})"
+    after = "" if _UNSPACED.match(word[-1]) else rf"(?!{spaced})"
+    flags = 0 if len(word) <= _CASED else re.IGNORECASE
+    return [m.start() for m in re.finditer(before + re.escape(word) + after, piece, flags)]
+
+
+def paired(piece: str, values: Sequence[str]) -> dict[str, float]:
+    """The number `piece` pairs each of `values` with, read from where they stand (module
+    doc): each value written once (one written twice: none), numbers after each value
+    (before the next), or before
+    each, or the values listed and then as many numbers (or the numbers, then the values).
+    Of two values or more, and of one way alone: none otherwise."""
+    at: list[tuple[int, str]] = []
+    for value in dict.fromkeys(values):
+        found = _spans(value, piece)
+        if len(found) > 1:
+            return {}  # a value written twice: which number is its, its place does not say
+        at += [(found[0], value)] if found else []
+    if len(at) < 2:
+        return {}
+    at.sort()
+    numbers: list[tuple[int, float]] = []
+    for m in _PAIRED.finditer(piece):
+        if any(start <= m.start() < start + len(v) for start, v in at):
+            continue  # a digit of a value itself
+        whole, part = m.group(1).replace(",", ""), m.group(2)
+        numbers.append((m.start(), float(f"{whole}.{part}" if part else whole)))
+    # The numbers between a value and the next, before the first, after the last.
+    edges = [p for p, _ in at]
+    gaps: list[list[float]] = [[] for _ in range(len(at) + 1)]
+    for p, n in numbers:
+        gaps[sum(1 for e in edges if e < p)].append(n)
+    k = len(at)
+    ways: list[dict[str, float]] = []
+    if all(gaps[i + 1] for i in range(k)):
+        ways.append({v: gaps[i + 1][0] for i, (_, v) in enumerate(at)})
+    if all(gaps[i] for i in range(k)):
+        ways.append({v: gaps[i][-1] for i, (_, v) in enumerate(at)})
+    if not any(gaps[1:k]) and len(gaps[k]) == k:
+        ways.append({v: gaps[k][i] for i, (_, v) in enumerate(at)})
+    if not any(gaps[1 : k + 1]) and len(gaps[0]) == k:
+        ways.append({v: gaps[0][i] for i, (_, v) in enumerate(at)})
+    return ways[0] if len(ways) == 1 else {}
+
+
+def _pairs_given(pieces_: Iterable[str], values: Sequence[str]) -> dict[str, float]:
+    """The number the pieces pair each value with; a value two pieces pair otherwise, none."""
+    found: dict[str, float] = {}
+    torn: set[str] = set()
+    for piece in pieces_:
+        for value, number in paired(piece, values).items():
+            if found.setdefault(value, number) != number:
+                torn.add(value)
+    return {v: n for v, n in found.items() if v not in torn}
+
+
 def pieces(texts: Iterable[str]) -> list[str]:
     """The texts in parts: sentences and lines."""
     return [p for t in texts for p in _PIECE.split(t) if p.strip()]
@@ -275,8 +365,9 @@ def unsourced(
     mappings: Sequence[Mapping], given: Sequence[str], snapshot: KnowledgeSnapshot | None = None
 ) -> list[Unsourced]:
     """Each mapping some of whose numbers no piece of `given` (nor of the catalog's words of
-    its column) writes beside one of its values or the column's name or label; a mapping of
-    0 and 1 alone is none."""
+    its column) writes beside one of its values or the column's name or label, or one of
+    whose values such a piece pairs with another number (`paired`); a mapping of 0 and 1
+    alone is none."""
     parts = pieces(given)
     found: list[Unsourced] = []
     for mapping in mappings:
@@ -294,6 +385,13 @@ def unsourced(
         # Every other row counted as 0 (nothing) is no number of a scale; a value's 0 is.
         listed = {n for _, n in mapping.pairs}
         missing = tuple(n for n in numbers if n not in said and (n != 0 or n in listed))
-        if missing:
-            found.append(Unsourced(mapping, missing))
+        # A value given with its number is read as that number, the pair exactly.
+        given_pairs = _pairs_given(sayers, values)
+        moved = tuple(
+            (v, n, given_pairs[v])
+            for v, n in mapping.pairs
+            if v in given_pairs and given_pairs[v] != n
+        )
+        if missing or moved:
+            found.append(Unsourced(mapping, missing, moved))
     return found

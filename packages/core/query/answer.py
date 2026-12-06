@@ -27,7 +27,7 @@ from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
-from core.query import asked_outputs, told_parts
+from core.query import asked_outputs, spec_edit, told_parts
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
@@ -1032,6 +1032,22 @@ def _row_scope_before_fresh(
     return _asked_back(scratch, snapshot, scope)
 
 
+def _edit_unkept(snapshot: KnowledgeSnapshot, authored: Authored, spec: QuerySpec) -> list[str]:
+    """What of the spec shown before the question `spec`, written as its edit, no longer
+    holds and its record does not list as changed (spec_edit.unkept); none for a question
+    with no spec before it, one not said to edit it, or a spec given again."""
+    from core.query.held import held_in
+    from core.query.previous_answer import previous_answer
+
+    previous = previous_answer()
+    edit = authored.edit
+    if previous is None or previous.spec is None or edit is None or authored.replayed:
+        return []
+    if not edit.edits_previous:
+        return []
+    return spec_edit.unkept(previous.spec, spec, edit.changed, held_in(snapshot))
+
+
 def _spec_path(
     result: Answer,
     question: str,
@@ -1291,8 +1307,12 @@ def _spec_path(
             # A held definition written by hand otherwise, or by an id held nowhere, and a
             # number of one held in parts written elsewhere than it applies (read_held).
             held_repair, misbound = held.correction, list(held.misbound)
+            # A follow-up's edit of the spec shown before it that no longer holds a part of
+            # it and does not list it as changed (spec_edit).
+            edit_lost = _edit_unkept(state.snapshot, authored, spec)
             if (
-                lost
+                edit_lost
+                or lost
                 or told_lost
                 or unsourced
                 or unasked
@@ -1303,7 +1323,7 @@ def _spec_path(
             ):
                 log.info(
                     "spec.condition_dropped %s told=%d mapping=%d unasked=%d untold=%d "
-                    "restricting=%d held=%d misbound=%d",
+                    "restricting=%d held=%d misbound=%d unkept=%d",
                     json.dumps(lost, ensure_ascii=False),
                     len(told_lost),
                     len(unsourced),
@@ -1312,12 +1332,14 @@ def _spec_path(
                     len(unread),
                     int(held_repair is not None),
                     len(misbound),
+                    len(edit_lost),
                 )
                 repairs = [
                     *([condition_coverage.repair(lost)] if lost else []),
                     *([told_parts.spec_repair(told_lost)] if told_lost else []),
                     *([held_repair] if held_repair else []),
                     *([binding.repair(misbound)] if misbound else []),
+                    *([spec_edit.unkept_message(edit_lost)] if edit_lost else []),
                     *([told_parts.spec_mapping_repair(unsourced)] if unsourced else []),
                     *([unasked_repair(unasked, SPEC_ASK_UNASKED)] if unasked else []),
                     *([untold_values.repair(untold, ASK_CLARIFY)] if untold else []),
@@ -1328,6 +1350,7 @@ def _spec_path(
                 # the next reading refuses without asking (_sent_word_asked).
                 sent_back += [
                     *(note("sent_back.condition_dropped", words=w) for w in lost),
+                    *(note("sent_back.unkept", part=p) for p in edit_lost),
                     *(told_parts.mapping_sent(u) for u in unsourced),
                     *untold_values.sent_notes(untold),
                     *restricting_words.sent_notes(unread),
@@ -1341,6 +1364,7 @@ def _spec_path(
                     and not unasked
                     and not held_repair
                     and not misbound
+                    and not edit_lost
                 ):
                     unsaid_spent = 1
                     state = replace(state, readings=state.readings + 1)

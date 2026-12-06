@@ -28,6 +28,7 @@ from core.query.held import reference as held_reference
 from core.query.held import shown as shown_held
 from core.query.prompt_knowledge import description_shown
 from core.query.spec import QuerySpec
+from core.query.spec_edit import SpecEdit, edit_of
 from core.query.trim import Fitted, fit
 from core.sources.catalog import labels_shown
 from core.untrusted import BLOCK
@@ -643,9 +644,42 @@ def to_spec(
     *,
     membership: bool = False,
 ) -> tuple[QuerySpec, dict[str, int]]:
+    """The spec and its tokens of `written` (its follow-up's record of an edit aside)."""
+    spec, tokens, _ = written(
+        question,
+        snapshot,
+        client,
+        model_id,
+        today,
+        history,
+        failed,
+        answered,
+        fitted,
+        chosen,
+        membership=membership,
+    )
+    return spec, tokens
+
+
+def written(
+    question: str,
+    snapshot: KnowledgeSnapshot,
+    client: Any,
+    model_id: str,
+    today: date,
+    history: list[dict[str, str]] | None = None,
+    failed: SpecFailure | None = None,
+    answered: list[dict[str, str]] | None = None,
+    fitted: Fitted | None = None,
+    chosen: tuple[str, ...] = (),
+    *,
+    membership: bool = False,
+) -> tuple[QuerySpec, dict[str, int], SpecEdit | None]:
     """`failed`: a previous spec for this question and why it could not run.
     `answered`: the user's answers to what was asked back about it. `fitted`: the
-    catalog, fitted already (fitted_catalog), else fitted here."""
+    catalog, fitted already (fitted_catalog), else fitted here. With the spec and its
+    tokens, a follow-up's record of how it edits the spec shown before it (spec_edit), none
+    when there was no spec before."""
     # The catalog is the same for every question on this version: cache it.
     from core.query.membership_authoring import rules
 
@@ -657,8 +691,12 @@ def to_spec(
             (fitted or fitted_catalog(snapshot, membership=membership)).blocks()
         ),
     ]
-    from core.query.previous_answer import edits_elsewhere, with_edit_fields
+    from core.query.previous_answer import edits_elsewhere, previous_answer, with_edit_fields
     from core.query.previous_answer import payload as previous_payload
+
+    previous = previous_answer()
+    # A spec shown before is edited as typed (spec_edit): what of it is removed or replaced.
+    edit_fields = SpecEdit if previous is not None and previous.spec is not None else None
 
     payload = question_payload(question, snapshot, today, answered, chosen)
     # The answer shown before it, when there is one: what an edit of it starts from.
@@ -683,7 +721,7 @@ def to_spec(
         system=names.minted(system),
         messages=names.minted(messages),
         toolConfig={
-            "tools": [with_edit_fields(tool_spec(snapshot, membership=membership))],
+            "tools": [with_edit_fields(tool_spec(snapshot, membership=membership), edit_fields)],
             "toolChoice": {"tool": {"name": "record_query"}},
         },
         # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
@@ -699,8 +737,18 @@ def to_spec(
     answer = _unwrapped(tool["input"])
     # Whether it edits the previous answer: a record of the follow-up, never the spec's.
     edits = answer.pop("edits_previous", None) if isinstance(answer, dict) else None
+    changed = (
+        answer.pop("changed", None)
+        if isinstance(answer, dict) and edit_fields is not None
+        else None
+    )
     if isinstance(tool["input"], dict):
         edits = tool["input"].pop("edits_previous", edits)
+        if edit_fields is not None:
+            changed = tool["input"].pop("changed", changed)
+    edit = (
+        edit_of({"edits_previous": edits, "changed": changed}) if edit_fields is not None else None
+    )
     if (elsewhere := edits_elsewhere(edits)) is not None:
         from core.query.previous_answer import FOLLOWS_ELSEWHERE, FOLLOWS_ELSEWHERE_REASON
 
@@ -735,7 +783,7 @@ def to_spec(
                 raw=json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000],
                 code=membership_failure if membership_declared else "intent",
             )
-        return spec, tokens
+        return spec, tokens, edit
     except ValidationError as error:
         raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
         diagnostic = _validation_diagnostic(error)

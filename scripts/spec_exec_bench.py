@@ -12,8 +12,11 @@ are data, a world to a file (scripts/tests/fixtures/spec_exec/*.json): its table
 by the helpers the core tests use (test_query_semantics: table, column, join, snapshot),
 its rows, and its cases, each with a question in Korean and English, the definitions the
 person already gave in a reply (as `answered`, the words added as terms), the expected
-rows and the one-line sum that gave them. A case marked `until` needs a unit not on main
-yet: it shows when that unit starts passing.
+rows and the one-line sum that gave them. A follow-up case holds the answer shown before
+it (`previous`: its question, its spec, the definitions told by then), asked as the
+product asks a later turn (previous_answer.following), its edit held to that spec
+(spec_edit). A case marked `until` needs a unit not on main yet: it shows when that unit
+starts passing.
 
 Each case is asked through core.query.answer.answer, the entry the product writes a
 QuerySpec by (the model engine, the review, the retries), with the QuerySpec path alone
@@ -79,7 +82,9 @@ if TYPE_CHECKING:
     from core.query.answer import Answer
     from core.query.engines import Authored, SpecEngine, SpecRequest
     from core.query.held import HeldDefinition
+    from core.query.previous_answer import PreviousAnswer
     from core.query.spec import QuerySpec
+    from core.query.spec_edit import SpecEdit
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "scripts" / "tests" / "fixtures" / "spec_exec"
@@ -193,6 +198,10 @@ class Case:
     # and the scripted engine's answer (--check). One by language when it quotes the
     # question (a period's quote).
     spec: dict[str, Any] | None = None
+    # The answer shown before a follow-up: {"question": by language, "spec": its spec (one
+    # by language when it quotes), "told": the definitions told by then (the case's own if
+    # none), "changed": what the follow-up's reference spec says it changes of it}.
+    previous: dict[str, Any] | None = None
 
     def spec_in(self, language: str) -> dict[str, Any] | None:
         if self.spec is None or "answerable" in self.spec:
@@ -279,6 +288,7 @@ def read_world(path: Path) -> World:
             uses=c.get("uses", []),
             until=c.get("until", ""),
             spec=c.get("spec"),
+            previous=c.get("previous"),
         )
         for c in data["cases"]
     ]
@@ -337,6 +347,12 @@ def problems(found: list[World]) -> list[str]:
                 for told in case.told_in(language):
                     if not told.get("term", "").strip() or not told.get("meaning", "").strip():
                         said.append(f"{case.id}: a told definition without its {language} words")
+            if case.previous is not None:
+                for language in LANGUAGES:
+                    if not str(case.previous.get("question", {}).get(language, "")).strip():
+                        said.append(f"{case.id}: its previous answer has no {language} question")
+                if not case.previous.get("spec"):
+                    said.append(f"{case.id}: its previous answer has no spec")
             widths = {len(r) for language in LANGUAGES for r in case.rows_in(language)}
             if len(widths) > 1:
                 said.append(f"{case.id}: expected rows of different widths")
@@ -641,6 +657,43 @@ def told(
     return taught, [answered_word(t, set()) for t in terms]
 
 
+def before(world: World, case: Case, language: str) -> PreviousAnswer | None:
+    """The answer a follow-up case is asked after (`previous`): its question, and its spec
+    with its definitions placed as they were told by then, as an answer stores it."""
+    from dataclasses import replace
+
+    from core.query.held import held_in
+    from core.query.plan.held import placed
+    from core.query.previous_answer import PreviousAnswer
+    from core.query.spec import QuerySpec
+
+    if case.previous is None:
+        return None
+    then = replace(case, told=case.previous.get("told", case.told))
+    snapshot, _ = told(world.snapshot, then, language)
+    written = case.previous["spec"]
+    if "answerable" not in written:
+        written = written[language]
+    spec = QuerySpec.model_validate(with_ids(written, held_ids(then, language)))
+    return PreviousAnswer(
+        question=case.previous["question"][language],
+        engine="queryspec",
+        sql="",
+        spec=placed(spec, held_in(snapshot)).spec,
+    )
+
+
+def reference_edit(case: Case) -> SpecEdit | None:
+    """The record a follow-up case's reference spec is written with: it edits the answer
+    before, changing what `previous.changed` lists. None for a case asked first."""
+    from core.query.spec_edit import SpecChange, SpecEdit
+
+    if case.previous is None:
+        return None
+    changed = [SpecChange.model_validate(c) for c in case.previous.get("changed", [])]
+    return SpecEdit(edits_previous=True, changed=changed)
+
+
 def minted_live(
     snapshot: KnowledgeSnapshot, case: Case, language: str, client: Any, model: str
 ) -> tuple[list[HeldDefinition | None], list[str]]:
@@ -719,6 +772,7 @@ def run_case(
     rows held to the expected."""
     from core.query.answer import answer
     from core.query.engines import ModelSpecEngine
+    from core.query.previous_answer import following
 
     semantics, _ = helpers()
     question = case.questions[language]
@@ -765,18 +819,20 @@ def run_case(
     }
     started = time.monotonic()
     try:
-        found = answer(
-            question,
-            snapshot,
-            client=client,
-            model_id=model,
-            engine=recording,
-            run_sql=run_sql,
-            today=semantics.TODAY,
-            answered=answered or None,
-            later=(),
-            check=review,
-        )
+        # A follow-up is asked after the answer it edits, as a later turn is.
+        with following(before(world, case, language)):
+            found = answer(
+                question,
+                snapshot,
+                client=client,
+                model_id=model,
+                engine=recording,
+                run_sql=run_sql,
+                today=semantics.TODAY,
+                answered=answered or None,
+                later=(),
+                check=review,
+            )
     except BudgetSpent:
         return head | {"stage": "unasked", "code": "budget", "written": recording.written}
     except Exception as error:
@@ -879,12 +935,14 @@ class Scripted:
 
     spec: dict[str, Any]
     name: str = "scripted"
+    # A follow-up's record of its edit (reference_edit).
+    edit: SpecEdit | None = None
 
     def author(self, request: SpecRequest) -> Authored:
         from core.query.engines import Authored
         from core.query.spec import QuerySpec
 
-        return Authored(QuerySpec.model_validate(self.spec), {})
+        return Authored(QuerySpec.model_validate(self.spec), {}, edit=self.edit)
 
 
 class NoModel:
@@ -918,7 +976,8 @@ def reference_problems(found: list[World]) -> list[str]:
                     client=NoModel(),
                     model="scripted",
                     engine=Scripted(
-                        with_ids(case.spec_in(language) or {}, held_ids(case, language))
+                        with_ids(case.spec_in(language) or {}, held_ids(case, language)),
+                        edit=reference_edit(case),
                     ),
                 )
                 if own["stage"] != "pass":
