@@ -1143,6 +1143,9 @@ def _spec_path(
     # The reading spent on a refusal for want of what the catalog or this conversation
     # holds (_missing_found): once, taking no other check's turn.
     missing_spent = 0
+    # Whether a reading was sent back for a value the person's answers quote that its labels
+    # do not write (told_parts.spec_quotes_unheld): once, whichever reading it was.
+    quotes_sent = False
     # The restricting words sent back to be kept by what is given or asked (_sent_word_asked).
     sent_words: list[str] = []
     for attempt in itertools.count():
@@ -1313,31 +1316,52 @@ def _spec_path(
         from core.query.restricting_words import ASK_CLARIFY
 
         checked = attempt == partial_spent + missing_spent and not authored.replayed
-        if checked and state.via_repair is None:
+        # A value the person's answers in hand quote that the spec, writing labels, does not
+        # write as told (told_parts.spec_quotes_unheld) is held to whichever reading answers,
+        # not to the first written alone: one before it unreadable, or not compiled, never
+        # was (BIRD-Interact s2v: a reply's labels written as the question's, on the reading
+        # after an unreadable one). Sent back once; never a reading no other can follow (a
+        # relationship chosen: only it runs), whose answer says it (told_parts.said).
+        quotes_lost = (
+            told_parts.spec_quotes_unheld(state.snapshot, spec)
+            if not quotes_sent
+            and not authored.replayed
+            and state.via_repair is None
+            and not state.roles_locked
+            else []
+        )
+        if (checked or quotes_lost) and state.via_repair is None:
             # A condition the question states by a number that the spec holds nowhere, or
             # a number of the person's answer to what it asked back (told_parts): read once
             # more, told which. Read so again, it goes on as read: a number the spec says
             # another way (a share, a unit) is not refused for its form.
-            lost = condition_coverage.dropped(question, spec)
-            told_lost = told_parts.spec_unheld(state.snapshot, spec)
+            lost = condition_coverage.dropped(question, spec) if checked else []
+            told_lost = [
+                *(told_parts.spec_unheld(state.snapshot, spec) if checked else []),
+                *quotes_lost,
+            ]
             # A column's values read as numbers no one gave (value_mappings): read once
             # more, told to ask with proposals or to leave that figure out.
-            unsourced = told_parts.spec_unsourced(state.snapshot, spec)
+            unsourced = told_parts.spec_unsourced(state.snapshot, spec) if checked else []
             # A figure left out that this conversation never asked for what it needs
             # (proposals.left_unasked): read once more, told to ask it back.
-            unasked = _left_unasked(state.snapshot, spec)
+            unasked = _left_unasked(state.snapshot, spec) if checked else []
             # A value its conditions keep rows by that nothing given says, or a word of
             # the question narrowing its rows kept by nothing given (untold_values,
             # restricting_words): in the same turn, once.
-            untold, unread = _spec_unsaid(
-                state.snapshot, question, spec, today, history, answered, chosen
+            untold, unread = (
+                _spec_unsaid(state.snapshot, question, spec, today, history, answered, chosen)
+                if checked
+                else ([], [])
             )
             # A held definition written by hand otherwise, or by an id held nowhere, and a
             # number of one held in parts written elsewhere than it applies (read_held).
-            held_repair, misbound = held.correction, list(held.misbound)
+            held_repair, misbound = (
+                (held.correction, list(held.misbound)) if checked else (None, [])
+            )
             # A follow-up's edit of the spec shown before it that no longer holds a part of
             # it and does not list it as changed (spec_edit).
-            edit_lost = _edit_unkept(state.snapshot, authored, spec)
+            edit_lost = _edit_unkept(state.snapshot, authored, spec) if checked else []
             if (
                 edit_lost
                 or lost
@@ -1364,7 +1388,7 @@ def _spec_path(
                 )
                 repairs = [
                     *([condition_coverage.repair(lost)] if lost else []),
-                    *([told_parts.spec_repair(told_lost)] if told_lost else []),
+                    *([told_parts.spec_repair(told_lost, spec)] if told_lost else []),
                     *([held_repair] if held_repair else []),
                     *([binding.repair(misbound)] if misbound else []),
                     *([spec_edit.unkept_message(edit_lost)] if edit_lost else []),
@@ -1385,6 +1409,10 @@ def _spec_path(
                 ]
                 sent_words += [u.record.words for u in unread]
                 state = replace(state, failed=(spec, "\n".join(repairs)), why="compile")
+                if quotes_lost:
+                    quotes_sent = True
+                    # Sent back on a reading after the first: one reading more for it.
+                    state = replace(state, readings=max(state.readings, attempt + 2))
                 if (
                     not lost
                     and not told_lost
@@ -4282,10 +4310,10 @@ def _cascade(
             )
     first, fell = _held(first, fell, snapshot, question)
     if first.status == "answered" and first.engine == "queryspec" and first.sql:
-        # What its SQL left out of a definition in hand, said (told_parts).
-        first = first.model_copy(
-            update={"notes": [*first.notes, *told_parts.said(snapshot, first.sql, mappings=False)]}
-        )
+        # What its SQL left out of a definition in hand, said (told_parts): its columns
+        # outputs by the labels they are shown by (its SQL names them d0, m0).
+        told_said = told_parts.said(snapshot, first.sql, mappings=False, shown=first.columns)
+        first = first.model_copy(update={"notes": [*first.notes, *told_said]})
     if fell is None or not goes_on(fell) or not later:
         return _gated(first.model_copy(update={"fallthrough": [fell] if fell else []}), fell)
     population = None
