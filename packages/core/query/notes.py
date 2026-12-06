@@ -154,6 +154,7 @@ KO = {
     ),
     "measure.filter_tree": "{measure}: {condition}인 행만 셌습니다.",
     "expression.case": "{measure}: {case}은(는) 행마다 처음 맞는 조건의 값입니다: {branches}.",
+    "filter.case": "{case}은(는) 행마다 처음 맞는 조건의 값입니다: {branches}.",
     "groups.labels": "{dimension}: 행마다 처음 맞는 조건의 이름표로 나눴습니다: {branches}.",
     "measure.labels": "{measure}: 그룹마다 수치가 처음 맞는 조건의 이름표입니다: {branches}.",
     # Which of a sticky value's two readings was counted (query/sticky.py).

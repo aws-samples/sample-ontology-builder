@@ -1,6 +1,6 @@
 import type { Reading } from './format';
 import type { KnowledgeSnapshot, MetricKnowledge } from './knowledge';
-import type { Answer, Measure } from './questions';
+import { isCondition, type Answer, type Measure } from './questions';
 
 /** The measure an answer's column shows: by its label, else by its place after the dimensions. */
 function measureAt(answer: Answer, index: number): Measure | undefined {
@@ -64,7 +64,9 @@ function countedMeasure(
         }
       : null;
   if (!base) return null;
-  (measure.filters ?? []).forEach((f) => base.conditions.add(condition(f.table, f)));
+  (measure.filters ?? []).forEach((f) =>
+    base.conditions.add(isCondition(f) ? condition(f.table, f) : `tree ${JSON.stringify(f)}`),
+  );
   (measure.rows_in ?? []).forEach((r) => base.conditions.add(`rows_in ${JSON.stringify(r)}`));
   return base;
 }
