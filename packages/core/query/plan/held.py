@@ -220,15 +220,11 @@ def _expansion(
     inside = _expanded(d.figure if d.figure is not None else d.condition, held, (*seen, d.id))
     tag = d.tag()
     if isinstance(inside, Expression):
-        return Expression.model_validate(
-            inside.model_dump(mode="json", exclude={"held"}) | {"held": tag}
-        )
+        return Expression.model_validate(inside.model_dump(mode="json") | {"held": tag})
     if isinstance(inside, Condition):
         return ConditionTree(all_of=[inside], held=tag)
     assert isinstance(inside, ConditionTree)
-    return ConditionTree.model_validate(
-        inside.model_dump(mode="json", exclude={"held"}) | {"held": tag}
-    )
+    return ConditionTree.model_validate(inside.model_dump(mode="json") | {"held": tag})
 
 
 @dataclass

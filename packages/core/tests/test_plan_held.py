@@ -22,6 +22,7 @@ from core.query.plan import ResolveError
 from core.query.plan.expression import exact
 from core.query.plan.held import (
     HeldRefused,
+    Unequal,
     applied_over,
     canonical,
     collapsed,
@@ -37,7 +38,14 @@ from core.query.plan.held import (
     unplaced,
     written_numbers,
 )
-from core.query.spec import Condition, ConditionTree, Expression, QuerySpec, spec_hash
+from core.query.spec import (
+    Condition,
+    ConditionTree,
+    Expression,
+    MappedNumber,
+    QuerySpec,
+    spec_hash,
+)
 
 RISK = table(
     "bank.risk",
@@ -339,6 +347,119 @@ def test_a_definition_may_refer_to_another_and_binds_through_it():
     assert literals(flag.condition) == [exact(5)]
 
 
+def high_score(ratio: HeldDefinition) -> HeldDefinition:
+    """A condition held whole on another definition: the rows its figure puts over 5."""
+    found = minted(
+        SNAP,
+        term="high score",
+        source=SOURCE,
+        words="high score: risk score over 5",
+        table="bank.risk",
+        figure=None,
+        condition=ConditionTree.model_validate(
+            {"compared": {"expression": {"definition": ratio.id}, "op": ">", "value": 5}}
+        ),
+        others={ratio.id: ratio},
+    )
+    assert found is not None and found.whole
+    return found
+
+
+def test_a_weight_on_another_definition_is_a_part_that_binds_through_it():
+    ratio = score()
+    twice = minted(
+        SNAP,
+        term="double score",
+        source=SOURCE,
+        words="double score: 2 x risk score",
+        table="bank.risk",
+        # 7 is no number of the words: held in parts, the weight on the other one bound.
+        figure=Expression.model_validate(plus(times(num(2), {"definition": ratio.id}), num(7))),
+        condition=None,
+        others={ratio.id: ratio},
+    )
+    assert twice is not None and not twice.whole
+    assert [(p.number, p.role, p.operand) for p in twice.parts] == [
+        ("2", "weight", Expression(definition=ratio.id))
+    ]
+
+
+def test_a_draft_naming_a_table_by_a_former_id_is_held_on_the_table_as_it_is_now():
+    aliased = SNAP.model_copy(update={"table_aliases": {"bank.old_risk": "bank.risk"}})
+    old = json.loads(json.dumps(SCORE).replace("bank.risk", "bank.old_risk"))
+    d = minted(
+        aliased,
+        term="risk score",
+        source=SOURCE,
+        words=SCORE_WORDS,
+        table="bank.old_risk",
+        figure=Expression.model_validate(old),
+        condition=None,
+        others={},
+    )
+    assert d is not None and d.whole and d.table == "bank.risk"
+    assert d.figure == Expression.model_validate(SCORE)
+
+
+GRADED = {
+    "mapped": {
+        "table": "bank.risk",
+        "column": "segment",
+        "numbers": [{"value": "A", "number": 1}, {"value": "B", "number": 2}],
+        "otherwise": 0,
+    }
+}
+
+
+def test_a_mapping_s_otherwise_is_a_number_of_it_and_each_part_one_value_alone():
+    graded = Expression.model_validate(GRADED)
+    assert sorted(literals(graded)) == [0, 1, 2]
+    d = minted(
+        SNAP,
+        term="segment score",
+        source=SOURCE,
+        words="segment score: A is 1, B is 2, any other 0",
+        table="bank.risk",
+        figure=graded,
+        condition=None,
+        others={},
+    )
+    assert d is not None and d.whole
+    # A part is a value read as its number: the other values and the otherwise are not of it.
+    read = [
+        (p.number, p.operand.mapped.numbers, p.operand.mapped.otherwise) for p in parts_of(graded)
+    ]
+    assert read == [
+        ("1", [MappedNumber(value="A", number=1)], None),
+        ("2", [MappedNumber(value="B", number=2)], None),
+    ]
+    between = Condition(
+        table="bank.risk", column="overdue_ratio", op="between", value=["0.1", "0.3"]
+    )
+    assert literals(between) == [exact(0.1), exact(0.3)]
+
+
+def test_a_number_before_a_minus_or_a_division_is_no_part_and_either_side_of_a_plus_is_one():
+    def found(figure: dict) -> list[tuple]:
+        return [(p.number, p.role, p.op) for p in parts_of(Expression.model_validate(figure))]
+
+    assert found({"op": "-", "left": num(10), "right": col("behaviour")}) == []
+    assert found({"op": "/", "left": num(1), "right": col("behaviour")}) == []
+    assert found(plus(num(3), col("behaviour"))) == [("3", "addend", "+")]
+
+
+def test_a_threshold_s_number_is_said_as_written_on_its_column_as_its_role_reaches_it():
+    [part] = parts_of(
+        Condition(table="bank.risk", column="overdue_ratio", via=["j1"], op=">=", value="30.0")
+    )
+    assert (part.number, part.role, part.op) == ("30", "threshold", ">=")
+    assert part.operand == Expression.model_validate(
+        {"column": {"table": "bank.risk", "column": "overdue_ratio", "via": ["j1"]}}
+    )
+    [whole] = parts_of(Condition(table="bank.risk", column="behaviour", op=">", value="30"))
+    assert whole.number == "30"
+
+
 # Placing.
 
 
@@ -442,6 +563,85 @@ def test_a_spec_with_no_definition_is_the_same_object():
     assert collapsed(asked) is asked
 
 
+def test_each_note_says_the_definition_s_word_and_the_words_it_was_told_in():
+    d = score()
+    first = placed(spec(measures=[avg_of({"definition": d.id})]), {d.id: d})
+    assert [n.params for n in first.notes] == [{"term": "risk score", "words": SCORE_WORDS}]
+    corrected = score("risk score = 0.4 x behaviour + 0.6 x relation", SWAPPED)
+    again = placed(first.spec, {d.id: corrected})
+    assert [n.params for n in again.notes] == [
+        {"term": "risk score"},
+        {"term": "risk score", "words": corrected.words},
+    ]
+
+
+def test_a_refusal_names_the_definition_gone_and_the_word_of_one_referring_to_itself():
+    d, h = score(), high()
+    kept = placed(spec(measures=[avg_of({"definition": d.id})]), {d.id: d}).spec
+    with pytest.raises(HeldRefused) as refused:
+        placed(kept, {h.id: h})
+    assert (refused.value.code, refused.value.params) == ("held.gone", {"definition": d.id})
+    looped = d.model_copy(
+        update={"figure": Expression.model_validate(times({"definition": d.id}, num(2)))}
+    )
+    with pytest.raises(HeldRefused) as refused:
+        placed(spec(measures=[avg_of({"definition": d.id})]), {d.id: looped})
+    assert (refused.value.code, refused.value.params) == ("held.cycle", {"term": "risk score"})
+
+
+def test_a_definition_referring_to_one_not_held_or_of_the_other_kind_is_refused_naming_it():
+    d, h = score(), high()
+    flag = high_score(d)
+    asked = spec(measures=COUNT, filters=[{"definition": flag.id}])
+    with pytest.raises(HeldRefused) as refused:
+        placed(asked, {flag.id: flag})
+    assert (refused.value.code, refused.value.params) == ("held.unknown", {"definition": d.id})
+    # A condition's id where the figure it compares stands.
+    on_condition = ConditionTree.model_validate(
+        {"compared": {"expression": {"definition": h.id}, "op": ">", "value": 5}}
+    )
+    wrong = flag.model_copy(update={"condition": on_condition})
+    with pytest.raises(HeldRefused) as refused:
+        placed(asked, {flag.id: wrong, h.id: h})
+    assert (refused.value.code, refused.value.params) == ("held.unknown", {"definition": h.id})
+
+
+def test_a_spec_past_its_size_is_refused_with_the_size_it_passed():
+    d = score()
+    big = Expression.model_validate(SCORE)
+    for _ in range(3):  # 63 nodes: one fits, two do not
+        big = Expression(op="+", left=big, right=big)
+    wide = d.model_copy(update={"figure": big})
+    with pytest.raises(HeldRefused) as refused:
+        placed(
+            spec(measures=[avg_of(plus({"definition": d.id}, {"definition": d.id}))]), {d.id: wide}
+        )
+    assert refused.value.params == {"detail": "an expression holds at most 64 nodes"}
+
+
+def test_a_kept_condition_is_taken_out_as_written_and_placed_again_the_same():
+    h = high()
+    asked = spec(measures=COUNT, filters=[{"definition": h.id}])
+    kept = placed(asked, {h.id: h}).spec
+    assert collapsed(kept) == asked and referenced(kept) == [h.id]
+    assert placed(kept, {h.id: h}).spec == kept
+
+
+def test_the_writer_is_told_each_id_it_wrote_amiss_and_every_id_held():
+    d, h = score(), high()
+    held = {d.id: d, h.id: h}
+    asked = spec(measures=[avg_of({"definition": "d00000000"})], filters=[{"definition": d.id}])
+    out = placed(asked, held)
+    assert (out.unknown, out.misplaced) == (("d00000000",), (d.id,))
+    assert out.repair(held) == (
+        "[held.unknown] 스펙이 쓴 정의 id가 대화의 정의와 맞지 않습니다:\n"
+        '- {"definition": "d00000000"}: 이 id의 정의가 없습니다\n'
+        f'- {{"definition": "{d.id}"}}: 다른 종류(figure·condition)의 자리에 썼습니다\n'
+        f"이 대화의 정의: {d.id} ('risk score', figure), {h.id} ('high risk', condition). "
+        "figure는 식(expression)의 자리에, condition은 조건의 자리에 그 id를 그대로 쓰세요."
+    )
+
+
 # Canonical structure.
 
 
@@ -470,6 +670,64 @@ def test_condition_groups_are_sets_an_in_list_too_and_a_group_of_one_its_conditi
     assert canonical(ConditionTree.model_validate({"any_of": [a, b]})) != canonical(tree)
     ge = Condition(**{**b, "op": ">="})
     assert canonical(ge) != canonical(Condition(**b))
+
+
+SEGMENT_A = {"table": "bank.risk", "column": "segment", "op": "=", "value": "A"}
+OVERDUE = {"table": "bank.risk", "column": "overdue_ratio", "op": ">", "value": "0.3"}
+LOW_RELATION = {"table": "bank.risk", "column": "relation", "op": "<", "value": "2"}
+
+
+def _tree(x: dict):
+    return canonical(ConditionTree.model_validate(x))
+
+
+def test_an_any_of_is_flat_as_an_all_of_is_and_a_none_of_is_a_set_of_its_own():
+    a, b, c = SEGMENT_A, OVERDUE, LOW_RELATION
+    assert _tree({"any_of": [a]}) == canonical(Condition(**a))
+    assert _tree({"any_of": [a, {"any_of": [b, c]}]}) == _tree({"any_of": [c, b, a]})
+    assert _tree({"all_of": [a, {"all_of": [b, c]}]}) == _tree({"all_of": [c, b, a]})
+    # Never across kinds: an any_of inside an all_of is one condition of it.
+    assert _tree({"all_of": [a, {"any_of": [b, c]}]}) != _tree({"all_of": [a, b, c]})
+    assert _tree({"none_of": [a, b]}) == _tree({"none_of": [b, a]})
+    assert _tree({"none_of": [a]}) != canonical(Condition(**a))
+    assert len({_tree({kind: [a, b]}) for kind in ("all_of", "any_of", "none_of")}) == 3
+
+
+def test_a_condition_s_values_not_in_a_set_between_in_order_and_one_value_exactly():
+    def of(op: str, value: str | list[str], column: str = "overdue_ratio"):
+        return canonical(Condition(table="bank.risk", column=column, op=op, value=value))
+
+    assert of("not in", ["A", "B"], "segment") == of("not in", ["B", "A"], "segment")
+    assert of("between", ["0.1", "0.3"]) == of("between", ["0.10", "0.3"])
+    assert of("between", ["0.1", "0.3"]) != of("between", ["0.3", "0.1"])
+    assert of(">", "0.3") != of(">", "0.03")
+
+
+def test_conditions_differing_in_what_one_leaves_unset_are_one_group_in_any_order():
+    holders = {**SEGMENT_A, "reading": "holders"}
+    either = _tree({"any_of": [SEGMENT_A, holders]})
+    assert either == _tree({"any_of": [holders, SEGMENT_A]})
+    assert either != canonical(Condition(**SEGMENT_A))
+
+
+def _compared(expression: dict, op: str, value: float | None = None, other: dict | None = None):
+    side = {"value": value} if other is None else {"other": other}
+    return _tree({"compared": {"expression": expression, "op": op, **side}})
+
+
+def test_a_number_compared_is_its_figure_its_comparison_and_what_it_is_compared_with():
+    over = _compared(col("behaviour"), ">", 5)
+    assert over == _compared(col("behaviour"), ">", 5.0)
+    for other in (
+        _compared(col("behaviour"), ">", 6),
+        _compared(col("behaviour"), ">=", 5),
+        _compared(col("relation"), ">", 5),
+    ):
+        assert other != over
+    beside = _compared(col("behaviour"), ">", other=col("relation"))
+    assert beside == _compared(col("behaviour"), ">", other=col("relation"))
+    assert beside != _compared(col("relation"), ">", other=col("behaviour"))
+    assert beside != over
 
 
 # The hand-written check.
@@ -593,6 +851,150 @@ def test_a_definition_held_in_parts_is_never_compared_by_hand():
     assert hand_written(spec(measures=[avg_of(SWAPPED)]), {d.id: d}, "q").unequal == ()
 
 
+def test_a_figure_sharing_a_column_and_a_number_or_reading_every_column_is_an_attempt():
+    d = score()
+    for figure in (times(num(0.6), col("behaviour")), plus(col("behaviour"), col("relation"))):
+        out = hand_written(spec(measures=[avg_of(figure)]), {d.id: d}, "q")
+        assert out.unequal == (Unequal(d.id, "risk score", "measures[0].expression"),)
+
+
+def test_a_condition_attempts_one_by_its_numbers_and_is_said_by_the_definition_and_place():
+    h = high()
+    held = {h.id: h}
+    # On the definition's column, by another comparison: its number is the question's too.
+    compared = {"compared": {"expression": col("overdue_ratio"), "op": ">=", "value": 0.3}}
+    out = hand_written(spec(measures=COUNT, filters=[compared]), held, "overdue over 0.3?")
+    assert out.unequal == (Unequal(h.id, "high risk", "filters[0]"),)
+    # A number of the definition the question does not write, inside a group of the spec's.
+    utilization = {**OVERDUE, "column": "utilization_ratio"}
+    either = {"any_of": [utilization, {**SEGMENT_A, "value": "B"}]}
+    out = hand_written(spec(measures=COUNT, filters=[either]), held, "how many are high risk")
+    assert out.unequal == (Unequal(h.id, "high risk", "filters[0].any_of[0]"),)
+    # The question's own number on the definition's column, none of the definition's.
+    own = spec(measures=COUNT, filters=[{**OVERDUE, "value": "0.5"}])
+    assert hand_written(own, held, "overdue over 0.5?").unequal == ()
+
+
+def test_a_condition_held_whole_written_inside_a_figure_compared_is_that_definition_there():
+    h = high()
+    # The rows whose behaviour, counted while high risk (else 0), is over 5.
+    of_high = {"branches": [{"when": OVERDUE, "then": col("behaviour")}], "otherwise": num(0)}
+    over = {"compared": {"expression": {"case": of_high}, "op": ">", "value": 5}}
+    out = hand_written(spec(measures=COUNT, filters=[over]), {h.id: h}, "q")
+    assert out.unequal == ()
+    when = out.spec.filters[0].compared.expression.case.branches[0].when
+    assert when == ConditionTree(definition=h.id)
+
+
+def test_a_formula_written_by_hand_beside_the_code_s_own_node_of_it_is_that_definition():
+    d = score()
+    kept = placed(spec(measures=[avg_of(plus({"definition": d.id}, SCORE))]), {d.id: d}).spec
+    out = hand_written(kept, {d.id: d}, "q")
+    assert out.unequal == ()
+    assert out.spec.measures[0].expression.right == Expression(definition=d.id)
+
+
+def test_every_definition_held_whole_is_compared_whatever_is_held_before_it():
+    d = score()
+    turned = plus(times(col("relation"), num(0.4)), times(col("behaviour"), num(0.6)))
+    written = spec(measures=[avg_of(turned)])
+    in_parts = d.model_copy(update={"whole": False, "id": "d00000001", "term": "score in parts"})
+    # One referring to a definition no longer held cannot be expanded: passed over.
+    orphan = high_score(d.model_copy(update={"id": "d00000002"}))
+    for before in (in_parts, orphan):
+        out = hand_written(written, {before.id: before, d.id: d}, "q")
+        assert out.spec.measures[0].expression == Expression(definition=d.id)
+    # One referring to another held is held to as expanded: its condition written out is it.
+    flag = high_score(d)
+    over = {"compared": {"expression": SCORE, "op": ">", "value": 5}}
+    out = hand_written(spec(measures=COUNT, filters=[over]), {flag.id: flag, d.id: d}, "q")
+    assert out.unequal == () and out.spec.filters == [ConditionTree(definition=flag.id)]
+
+
+def watch_list() -> HeldDefinition:
+    found = minted(
+        SNAP,
+        term="watch list",
+        source=SOURCE,
+        words="watch list: segment A and overdue ratio over 0.3",
+        table="bank.risk",
+        figure=None,
+        condition=ConditionTree.model_validate({"all_of": [SEGMENT_A, OVERDUE]}),
+        others={},
+    )
+    assert found is not None and found.whole
+    return found
+
+
+MONTH = {"table": "bank.risk", "column": "month", "op": ">=", "value": "2026-07-01"}
+
+
+def test_the_conditions_of_an_all_of_are_it_alone_or_in_a_group_but_never_a_column_s_alone():
+    both = watch_list()
+    held = {both.id: both}
+    alone = hand_written(spec(measures=COUNT, filters=[OVERDUE, SEGMENT_A]), held, "q")
+    assert alone.unequal == () and alone.spec.filters == [ConditionTree(definition=both.id)]
+    other = {**SEGMENT_A, "value": "B"}
+    grouped = {"any_of": [{"all_of": [MONTH, OVERDUE, SEGMENT_A]}, other]}
+    out = hand_written(spec(measures=COUNT, filters=[grouped]), held, "q")
+    assert out.unequal == ()
+    assert out.spec.filters[0].any_of[0].all_of == [
+        Condition(**MONTH),
+        ConditionTree(definition=both.id),
+    ]
+    # rows_in's conditions are a column's each (no tree stands there): left as written.
+    rows = [{"table": "bank.risk", "filters": [SEGMENT_A, OVERDUE]}]
+    rows_in = spec(measures=COUNT, rows_in=rows)
+    assert hand_written(rows_in, held, "q").spec == rows_in
+
+
+def test_an_any_of_held_whole_is_not_its_conditions_written_together():
+    note = {"table": "bank.risk", "column": "note", "op": "=", "value": "x"}
+    either = minted(
+        SNAP,
+        term="flagged",
+        source=SOURCE,
+        words="flagged: segment A or note x",
+        table="bank.risk",
+        figure=None,
+        condition=ConditionTree.model_validate({"any_of": [SEGMENT_A, note]}),
+        others={},
+    )
+    assert either is not None and either.whole
+    written = spec(measures=COUNT, filters=[SEGMENT_A, note])
+    out = hand_written(written, {either.id: either}, "q")
+    assert out.unequal == () and out.spec == written
+
+
+def test_a_spec_with_nothing_written_as_a_definition_is_the_same_object():
+    both = watch_list()
+    asked = spec(measures=COUNT, filters=[MONTH], dimensions=BY_CUSTOMER)
+    assert hand_written(asked, {both.id: both}, "q").spec is asked
+
+
+def test_a_condition_written_otherwise_is_applied_over_by_its_reference():
+    h = high()
+    written = spec(measures=COUNT, filters=[{**OVERDUE, "op": ">="}])
+    found = hand_written(written, {h.id: h}, "how many are high risk")
+    assert one_pairing(found.unequal)
+    assert applied_over(found.spec, found.unequal).filters == [ConditionTree(definition=h.id)]
+
+
+def test_the_writer_is_told_each_node_written_by_hand_and_the_reference_to_write_there():
+    d = score()
+    held = {d.id: d}
+    two = hand_written(spec(measures=[avg_of(SWAPPED), avg_of(SWAPPED, "again")]), held, "q")
+    reference = f'{{"definition": "{d.id}"}}'
+    assert two.repair(held) == (
+        "[held.hand_written] 대화에서 정한 정의는 코드가 적용합니다. 그 식·조건의 컬럼과 "
+        "숫자를 직접 쓰지 말고 id로 가리키세요:\n"
+        f"- measures[0].expression: 'risk score'의 정의와 다르게 직접 썼습니다. 그 자리에 "
+        f"{reference}를 쓰세요\n"
+        f"- measures[1].expression: 'risk score'의 정의와 다르게 직접 썼습니다. 그 자리에 "
+        f"{reference}를 쓰세요"
+    )
+
+
 # Old specs.
 
 
@@ -696,3 +1098,52 @@ def test_a_mapping_held_whole_written_with_a_pair_moved_is_sent_back():
     # The same pairs as a CASE are the definition itself.
     same = hand_written(spec(measures=[avg_of(_segment_case(("B", 2), ("A", 1)))]), held, "q")
     assert not same.unequal and same.spec.measures[0].expression.definition == found.id
+
+
+def test_a_case_is_a_mapping_where_each_branch_tests_values_of_one_column_alone():
+    def segment(op: str, value: str | list[str], **more) -> dict:
+        return {"table": "bank.risk", "column": "segment", "op": op, "value": value, **more}
+
+    def case(*branches: tuple[dict, dict], otherwise: dict | None = None):
+        other = {} if otherwise is None else {"otherwise": otherwise}
+        written = [{"when": when, "then": then} for when, then in branches]
+        return _shape({"case": {"branches": written, **other}})
+
+    def mapped(*pairs: tuple[str, float], otherwise: float | None = None, via: tuple = ()):
+        numbers = [{"value": v, "number": n} for v, n in pairs]
+        read = {"table": "bank.risk", "column": "segment", "via": list(via), "numbers": numbers}
+        return _shape({"mapped": {**read, "otherwise": otherwise}})
+
+    # A group of one condition is that condition, the values an `in` lists a pair each, a
+    # number otherwise the mapping's, and the column the one its join role reaches.
+    one_a, one_b = {"all_of": [segment("=", "A")]}, {"any_of": [segment("=", "B")]}
+    assert case((one_a, num(1)), (one_b, num(2))) == mapped(("A", 1), ("B", 2))
+    assert case((segment("in", ["A", "B"]), num(1))) == mapped(("A", 1), ("B", 1))
+    assert case((segment("=", "A"), num(1)), otherwise=num(0)) == mapped(("A", 1), otherwise=0)
+    by_role = case((segment("=", "A", via=["j1"]), num(1)))
+    assert by_role == mapped(("A", 1), via=("j1",)) and by_role != mapped(("A", 1))
+    # Any other CASE is none: two conditions, a complement, a reading, a code set, a figure
+    # for a number, a range, a figure otherwise.
+    others = [
+        case(({"all_of": [segment("=", "A"), OVERDUE]}, num(1))),
+        case(({"none_of": [segment("=", "A")]}, num(1))),
+        case((segment("=", "A", reading="holders"), num(1))),
+        case((segment("=", "A", code_set="s1"), num(1))),
+        case((segment("=", "A"), col("behaviour"))),
+        case(({**OVERDUE, "op": "between", "value": ["0.1", "0.3"]}, num(1))),
+        case((segment("=", "A"), num(1)), otherwise=col("relation")),
+    ]
+    assert [shape[0] for shape in others] == ["case"] * len(others)
+
+
+def test_a_case_of_no_mapping_is_its_branches_and_its_otherwise():
+    over = {"table": "bank.risk", "column": "behaviour", "op": ">", "value": "5"}
+
+    def band(otherwise: dict):
+        return _shape(
+            {"case": {"branches": [{"when": over, "then": num(1)}], "otherwise": otherwise}}
+        )
+
+    assert band(num(0)) == band(num(0.0))
+    assert band(num(0)) != band(num(1))
+    assert band(num(0)) != band(col("relation"))
