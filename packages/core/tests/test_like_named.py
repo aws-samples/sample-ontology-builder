@@ -106,6 +106,19 @@ def test_a_spec_reading_the_like_named_column_falls_to_a_later_path():
     ]
     assert spec_misread(_snapshot(), QUESTION, spec("wobble_a")) == []
     assert spec_misread(_snapshot(), "Show each unit with its average.", spec("steadidx")) == []
+    # Through the answer: the gate's own fall-through, coded by it, and no SQL.
+    from core.query.answer import answer
+
+    found = answer(
+        QUESTION, _snapshot(), client=FakeModel(spec("steadidx").model_dump(mode="json")),
+        model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["1"]], 0), today=date(2026, 9, 30),
+    )  # fmt: skip
+    assert found.sql == ""
+    [fell] = found.fallthrough
+    assert (fell.shape, fell.code) == (
+        "definition.like_named_column",
+        "gate.definition.like_named_column",
+    )
 
 
 def _writer(*sqls: str):

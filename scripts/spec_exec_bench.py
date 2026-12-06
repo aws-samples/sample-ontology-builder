@@ -26,7 +26,12 @@ answers, whatever rows it gives; its twin, the same question with what it lacked
 expects rows. A follow-up's reference spec is an edit of the answer before it (`changed`:
 what of that spec it removes or replaces, spec_edit), read with the definitions told by
 then. Two joins of the same tables (two roles) are told apart by their own ids
-([child, parent, pairs, {"id": ...}]).
+([child, parent, pairs, {"id": ...}]). A world may hold documents' definitions
+(`documents`: each a word, its meaning in the document's words, and its kind), held as a
+project holds those its documents' analysis read (each formula's columns bound to the
+catalog: document_definitions.formulas) and given to each question saying their words as
+the question runner gives them (conversation_state.with_documents): a formula the
+question says, the person never told.
 
 Each case is asked through core.query.answer.answer, the entry the product writes a
 QuerySpec by (the model engine, the review, the retries), with the QuerySpec path alone
@@ -260,6 +265,8 @@ class World:
     cases: list[Case]
     # The column types by table, the rows' values read by them.
     types: dict[str, dict[str, str]] = field(default_factory=dict)
+    # The documents' definitions it holds ({"word", "meaning", "kind"}), as written.
+    documents: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _typed(value: Any, type_: str) -> Any:
@@ -296,7 +303,8 @@ def read_world(path: Path) -> World:
         )
         for j in data.get("joins", [])
     ]
-    snapshot = semantics.snapshot(tables, joins)
+    documents = data.get("documents", [])
+    snapshot = with_documents_read(semantics.snapshot(tables, joins), documents)
     rows = {
         table: [
             tuple(_typed(v, kind) for v, kind in zip(r, types[table].values(), strict=True))
@@ -308,7 +316,31 @@ def read_world(path: Path) -> World:
     }
     name = path.stem
     cases = [_case(c, name) for c in data["cases"]]
-    return World(name, snapshot, rows, cases, types)
+    return World(name, snapshot, rows, cases, types, documents)
+
+
+# The document a world's definitions are said in.
+DOCUMENT = "spec-exec-documents"
+
+
+def with_documents_read(
+    snapshot: KnowledgeSnapshot, documents: list[dict[str, Any]]
+) -> KnowledgeSnapshot:
+    """The knowledge holding a world's documents' definitions as the question runner
+    holds a project's: each read for its formula's columns (formulas, as the documents'
+    analysis reads them), those for questions (for_questions). The knowledge itself for
+    none."""
+    from core.knowledge.document_definitions import DocumentDefinition, for_questions, formulas
+
+    if not documents:
+        return snapshot
+    read = [
+        formulas(snapshot, DocumentDefinition(document_id=DOCUMENT, document_name=DOCUMENT, **d))
+        for d in documents
+    ]
+    held = snapshot.model_copy()
+    held._document_definitions = for_questions(held, read)
+    return held
 
 
 def _case(c: dict[str, Any], world: str) -> Case:
@@ -365,12 +397,18 @@ def problems(found: list[World]) -> list[str]:
     (what the model is shown of it); every row as wide as its table; a reference spec for
     each case on main (`spec`), and for the question a follow-up on main builds on; that
     question's own words, rows and derivation; a case expecting a question back expects
-    no rows, its twin rows."""
+    no rows, its twin rows; a document's definition in words, of one word."""
     said: list[str] = []
     seen: Counter[str] = Counter(c.id for w in found for c in w.cases)
     said += [f"{id}: two cases of one id" for id, n in seen.items() if n > 1]
     for world in found:
         by_id = {c.id: c for c in world.cases}
+        words = Counter(str(d.get("word", "")).casefold() for d in world.documents)
+        for d in world.documents:
+            if not str(d.get("word", "")).strip() or not str(d.get("meaning", "")).strip():
+                said.append(f"{world.name}: a document's definition without its words")
+            elif words[str(d["word"]).casefold()] > 1:
+                said.append(f"{world.name}: two documents' definitions of {d['word']}")
         for case in world.cases:
             if not case.twins:
                 said.append(f"{case.id}: no twin")
@@ -921,6 +959,7 @@ def _asked(
     told definitions were told in the turn before it (a follow-up's, given in reply to
     the question it builds on), passed on as the question runner passes those
     (told_earlier)."""
+    from application.questions.conversation_state import with_documents
     from core.query.answer import answer
     from core.query.engines import ModelSpecEngine
     from core.query.previous_answer import following
@@ -939,6 +978,9 @@ def _asked(
                 "minted": [h.model_dump(mode="json") if h else None for h in held],
             }, None
     snapshot, answered = told(world.snapshot, case, language, held)
+    # The documents' definitions of the words it says, as the question runner reads a
+    # question with them.
+    snapshot = with_documents(snapshot, question)
     duck = semantics.on_duck(snapshot, world.rows)
     ran: list[dict[str, Any]] = []
 

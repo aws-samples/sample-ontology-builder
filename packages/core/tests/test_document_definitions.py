@@ -368,8 +368,8 @@ def quality_held() -> DocumentDefinition:
 
 def test_a_rule_of_no_metric_is_read_as_the_documents_term_and_said():
     from core.query.definition_choice import (
+        compares_columns,
         document_terms,
-        needs_another_path,
         used_definition_notes,
     )
 
@@ -383,13 +383,13 @@ def test_a_rule_of_no_metric_is_read_as_the_documents_term_and_said():
     }
     assert term.source == "document:doc"
     # No condition of a spec compares two columns: a later path, writing SQL, answers.
-    assert needs_another_path(data, "품질 이슈가 있는 구매 상세 건은?")
-    assert not needs_another_path(data, "구매 상세 건은?")
+    assert compares_columns(data, "품질 이슈가 있는 구매 상세 건은?")
+    assert not compares_columns(data, "구매 상세 건은?")
     [said] = used_definition_notes(data, "품질 이슈 건 몇 개?")
     assert said.code == "figure.document_definition_used" and "미승인" in said.text
     # Read in as a term of the question, it still stands for the document's definition.
     read_in = data.model_copy(update={"terms": [term]})
-    assert needs_another_path(read_in, "품질 이슈 건 몇 개?")
+    assert compares_columns(read_in, "품질 이슈 건 몇 개?")
 
 
 def test_through_the_answer_the_spec_path_hands_the_rule_to_a_later_path():
@@ -408,7 +408,12 @@ def test_through_the_answer_the_spec_path_hands_the_rule_to_a_later_path():
         model_id="m", run_sql=lambda *a: QueryResult(["m0"], [["1"]], 0), today=date(2026, 10, 21),
     )  # fmt: skip
     assert found.sql == ""  # never the spec's approximation (every line)
-    assert any(f.shape == "definition.column_comparison" for f in found.fallthrough)
+    [fell] = found.fallthrough
+    # Coded by the gate that stepped aside, told from a writer's own refusal of a shape.
+    assert (fell.shape, fell.code) == (
+        "definition.column_comparison",
+        "gate.definition.column_comparison",
+    )
 
 
 def test_a_comparison_names_only_columns_the_catalog_has():

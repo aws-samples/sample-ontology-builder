@@ -104,7 +104,8 @@ def test_a_question_back_through_a_self_join_falls_to_a_path_writing_sql():
     got = asked(*staff())
     assert got.status == "answered" and got.engine == "direct"
     assert got.rows == [["Jane"], ["Margaret"]]
-    assert any(f.shape == "join.self_role" for f in got.fallthrough)
+    [fell] = got.fallthrough
+    assert (fell.shape, fell.code) == ("join.self_role", "gate.join.self_role")
 
 
 def test_without_the_self_join_the_question_back_is_asked_as_before():
