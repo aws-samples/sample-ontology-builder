@@ -92,7 +92,15 @@ from core.query.previous_answer import (
 from core.query.previous_answer import payload as previous_payload
 from core.query.previous_answer import sent_notes as previous_notes
 from core.query.prompt_knowledge import description_shown
-from core.query.proposals import asked_before, rest_asked
+from core.query.proposals import (
+    ASK_UNASKED,
+    UNASKED_SAID,
+    asked_before,
+    left_unasked,
+    rest_asked,
+    unasked_repair,
+    unasked_undefined,
+)
 from core.query.read import answer_read
 from core.query.restricting_words import RESTRICTING_FIELD, RESTRICTING_SAID, Restricting
 from core.query.restricting_words import sent_back as restricting_back
@@ -121,6 +129,7 @@ from core.query.told_parts import (
     TOLD_UNHELD,
     Told,
     ToldPart,
+    formulas_asked,
     in_hand,
     mapping_sent,
     repair,
@@ -538,7 +547,14 @@ def write_sql(
                         # asked to be shown: said as such.
                         "text": error.removeprefix(TOLD_UNHELD)
                         if error.startswith(
-                            (TOLD_UNHELD, UNSHOWN_SAID, UNTOLD_SAID, RESTRICTING_SAID, GRAIN_SAID)
+                            (
+                                TOLD_UNHELD,
+                                UNSHOWN_SAID,
+                                UNASKED_SAID,
+                                UNTOLD_SAID,
+                                RESTRICTING_SAID,
+                                GRAIN_SAID,
+                            )
                         )
                         else f"이 SQL은 실행하지 못했습니다: {error}\n고쳐서 다시 답하세요."
                     }
@@ -876,6 +892,19 @@ def _answer_once(
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
             )
+        unasked = left_unasked(snapshot, written.outputs, formulas_asked())
+        if not (may_send and not told_sent) and unasked:
+            # Told already, and still leaving out a figure no one was asked for: asked
+            # back how it is computed, never answered as a part (proposals.left_unasked).
+            asking = unasked_undefined(unasked[0])
+            return PathAnswer(
+                status="not_answerable",
+                message=asking.question,
+                undefined=[asking],
+                said=written.said,
+                tokens=tokens,
+                scanned_bytes=scanned_bytes,
+            )
         if may_send and not told_sent:
             # What it left out of a definition in hand, and each column's values it reads
             # as numbers no one gave (told_parts: with no definition in hand too).
@@ -898,9 +927,11 @@ def _answer_once(
             unread = restricting_unkept(snapshot, was_given, written.restricting, conditions)
             # An entity's figure at another grain, by the measured keys and listed joins.
             grains = grain_unheld(snapshot, sql, written.outputs, told, written.told_parts)
-            if missing or absent or lost or late or untold or unread or grains:
+            if missing or absent or unasked or lost or late or untold or unread or grains:
                 if missing:
                     log.info("direct.told_unheld %d", len(missing))
+                if unasked:
+                    log.info("direct.left_unasked %d", len(unasked))
                 if lost:
                     log.info("direct.previous_unkept %d", len(lost))
                 if late:
@@ -912,6 +943,7 @@ def _answer_once(
                 said_back = [
                     *([repair(missing)] if missing else []),
                     *([sent_back(absent)] if absent else []),
+                    *([unasked_repair(unasked, ASK_UNASKED)] if unasked else []),
                     *([unkept_message(lost)] if lost else []),
                     *([unplaced_message([x.said() for x in late])] if late else []),
                     *([untold_repair(untold)] if untold else []),

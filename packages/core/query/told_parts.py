@@ -181,6 +181,8 @@ class _Answered:
     meaning: str
     assumption: str = ""
     offered: tuple[str, ...] = ()
+    # What they were asked of it (computed_terms.ASKED_FORMULA: how it is computed).
+    asked: str = ""
 
 
 _answered: ContextVar[tuple[_Answered, ...]] = ContextVar("told_answered", default=())
@@ -211,6 +213,7 @@ def told_with(
                 str(a.get("meaning", "")),
                 str(a.get("assumption", "") or ""),
                 _offered(a),
+                str(a.get("asked", "") or ""),
             )
             for a in answered or ()
         )
@@ -221,6 +224,14 @@ def told_with(
     finally:
         _asked.reset(said)
         _answered.reset(token)
+
+
+def formulas_asked() -> list[str]:
+    """The words the person was asked how to compute in this conversation's replies (an
+    answer whose `asked` is computed_terms.ASKED_FORMULA), as they were asked."""
+    from core.query.computed_terms import ASKED_FORMULA
+
+    return [a.term for a in _answered.get() if a.asked == ASKED_FORMULA and a.term.strip()]
 
 
 def beside(meaning: str, said: str) -> str:

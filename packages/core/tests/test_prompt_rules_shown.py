@@ -99,10 +99,13 @@ PLAIN = snapshot(
 # value of a column as is never assumed (query/semantics/mappings.md): asked with
 # concrete proposals, an agreed one this analysis's assumption, one taken none of left
 # out and named with what it needs (query/value_mappings.py, query/proposals.py).
+# Repinned 2026-12-06 for intent, sparql and direct: a figure is left out only after its
+# formula or mapping was asked in this conversation and not given; before that, asked
+# (query/semantics/mappings.md; proposals.left_unasked).
 BEFORE = {
-    intent: "a80b6ed689dadb990789e3d33b09db22c0e4c9c4c175e55eda31651485bb47f6",
-    sparql: "f60f3245219efb0389a4ce9a3b59eabcf07782078846b50145fe95ad2c8cdd16",
-    direct: "d8ee879a7cccf3099f8bac5c7eed480681bdbd5bc5bf67a52c16decc5668d241",
+    intent: "9ec6c976e7d366221cc8707a4473a4b8eb6645c097177b8fb18011799225ac05",
+    sparql: "aab636b9d59873049a60dc4686aab9d95e5384a76587da5aeb5389a203a2615b",
+    direct: "7678f24ff8215b2953a57f9b2742cb5a295ecbd3bff423811d09afd9dcff2e5c",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")

@@ -167,8 +167,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # measure's `expression`, written whole (plan/expression.py). Repinned 2026-12-05: an
         # inner query of its own (compare, top, figures of two) and a measure's `overall`.
         # Repinned 2026-12-05: a number for each value of a column is never assumed
-        # (query/semantics/mappings.md).
-        == "746578ad4046ce8255d4d6c9de701dd50de3bec93b48540fde6b556d78930cf3"
+        # (query/semantics/mappings.md). Repinned 2026-12-06: a figure is left out only after
+        # its formula or mapping was asked in this conversation and not given.
+        == "17db6a13bd233d54adbfe61fb1f0a6f5a17c580216993491171dbfd9b7c683ad"
     )
 
 
