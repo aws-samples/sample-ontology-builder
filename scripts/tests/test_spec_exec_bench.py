@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from core.query.answer import Answer
 from core.query.intent import IntentError
+from core.query.path import Fallthrough
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "scripts"))
 try:
@@ -162,6 +164,24 @@ def test_each_way_an_answer_ends_without_rows_is_its_stage(spec, stage):
     assert found.get("rows", []) == []
     if stage == "compile_error":
         assert found["code"] == "filter.value_type"
+
+
+def test_a_question_the_plan_held_from_every_later_path_is_refused():
+    held = Fallthrough(
+        engine="queryspec",
+        kind="plan_refused",
+        reason="read again into other relationships",
+        code="spec.relationship_unkept",
+        held_by="join.via",
+    )
+    found = Answer(question="q", status="not_answerable", knowledge_version=1, fallthrough=[held])
+    assert bench.stage_of(found, []) == ("refused", "spec.relationship_unkept")
+    # Held with no code of its own: its kind.
+    bare = held.model_copy(update={"code": ""})
+    assert bench.stage_of(found.model_copy(update={"fallthrough": [bare]}), []) == (
+        "refused",
+        "plan_refused",
+    )
 
 
 ASKED_BACK = {
