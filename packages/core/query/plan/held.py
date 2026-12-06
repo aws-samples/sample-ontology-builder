@@ -1,0 +1,881 @@
+"""Held definitions in a spec (query/held.py): minted from a person's words and checked by
+code, placed where the spec refers to them, taken out again, and held to what the model
+wrote by hand in their place.
+
+- `minted`: a draft the mint wrote (a figure or a condition on one table) checked in code:
+  bound by the compiler's own binder (a missing column, one of no number, a mapped value
+  its column does not hold), every number one the person wrote (or n/100 of an "n%"), and
+  every number they wrote used but those of the word itself. All of it: held whole. Else
+  the parts that bind on their own (a weight on a column, a threshold on one), which only
+  the binding check reads (plan/binding.py).
+- `placed`: each `{"definition": id}` expanded into the definition as it is now, tagged
+  `id@digest`; a node tagged before taken out and placed again first (`collapsed`), so a
+  kept spec is held to the definition as it is now (a corrected one: `held.changed`). An id
+  no definition holds is sent back; a tag whose definition is gone is refused
+  (`held.gone`), unless the snapshot holds no definition at all: a replayed spec, compiled
+  as it was stored. Expansion follows references from one definition to another, refusing
+  a cycle, and is bounded by the spec's own sizes (EXPRESSION_NODES, CONDITION_NODES).
+- `hand_written`: a figure or a condition the model wrote where a definition is held,
+  compared by structure (`canonical`): equal, it is that definition (placed, said);
+  different, it is sent back once, then applied over when the pairing is one definition
+  and one node, else refused (`held.unapplied`). Never silent.
+
+`canonical` is structure only: + and * chains flattened and sorted, numbers exact, columns
+as (table, column, via), all_of and any_of as sets, an in list as a set, - and / in order,
+a column's values read as numbers as the set of its value -> number pairs, whether written
+as `mapped` or as a CASE testing each value of one column (`case_mapping`): A=1 .. D=4 is
+not A=4 .. D=1, nor any pair moved. No algebra beyond that.
+"""
+
+import re
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal, cast, get_args
+
+from pydantic import BaseModel, ValidationError
+
+from core.knowledge.identifiers import canonical_tables
+from core.knowledge.model import KnowledgeSnapshot
+from core.query.held import HeldDefinition, HeldPart, held_id, split_tag
+from core.query.notes import Note, note
+from core.query.plan.errors import PlanRefusal
+from core.query.plan.expression import bound_condition, bound_expression, exact
+from core.query.spec import (
+    Case,
+    CaseBranch,
+    ColumnRef,
+    CompareOp,
+    Condition,
+    ConditionTree,
+    Expression,
+    InnerQuery,
+    LabelBranch,
+    Mapped,
+    MappedNumber,
+    Measure,
+    NumbersCompared,
+    PlanSpec,
+    QuerySpec,
+)
+
+type Node = Expression | ConditionTree | Condition
+# What a rewrite reads of each node it is given: its place, the node, and whether a
+# condition tree may stand there (a list of Conditions alone, rows_in's, takes none).
+type Rewrite = Callable[[str, Node, bool], Node | None]
+
+# The fields a condition tree stands in (a question's, a figure's, a case's, a label's, a
+# tree's own): a condition elsewhere (rows_in, a window's anchor) is a column's alone.
+_TREE_FIELDS = frozenset(
+    (cls, name)
+    for cls in (QuerySpec, PlanSpec, Measure, InnerQuery, CaseBranch, LabelBranch, ConditionTree)
+    for name, info in cls.model_fields.items()
+    if "ConditionTree" in str(info.annotation)
+)
+# A number as a person writes it (told_parts' reading, but a letter of another script after
+# it ends it: Korean and Japanese write a particle or a counter right after a number).
+_WRITTEN = re.compile(
+    r"(?<![A-Za-z0-9_.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?![A-Za-z0-9_])"
+)
+# A number written as a percent: its n/100 is the person's too.
+_PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+_COMPARE_OPS = frozenset(get_args(CompareOp))
+
+
+class HeldRefused(PlanRefusal):
+    """A spec whose held definitions cannot be placed: one gone, one referring to itself,
+    one past the sizes a spec holds."""
+
+
+@dataclass(frozen=True)
+class Placed:
+    """A spec with its held definitions placed, the notes saying each, and what is sent
+    back: ids no definition holds, and ids written where the other kind stands (a figure's
+    as a condition)."""
+
+    spec: QuerySpec
+    notes: tuple[Note, ...] = ()
+    unknown: tuple[str, ...] = ()
+    misplaced: tuple[str, ...] = ()
+
+    def repair(self, held: Mapping[str, HeldDefinition]) -> str:
+        """What the writer is told of the ids it wrote that no definition of that kind
+        holds: the ids held, each with its word and kind."""
+        listed = ", ".join(f"{d.id} ('{d.term}', {d.kind})" for d in held.values())
+        said = [
+            *(f'- {{"definition": "{i}"}}: 이 id의 정의가 없습니다' for i in self.unknown),
+            *(
+                f'- {{"definition": "{i}"}}: 다른 종류(figure·condition)의 자리에 썼습니다'
+                for i in self.misplaced
+            ),
+        ]
+        return (
+            "[held.unknown] 스펙이 쓴 정의 id가 대화의 정의와 맞지 않습니다:\n"
+            + "\n".join(said)
+            + f"\n이 대화의 정의: {listed}. figure는 식(expression)의 자리에, condition은 "
+            "조건의 자리에 그 id를 그대로 쓰세요."
+        )
+
+
+# Walking and rewriting a spec.
+
+
+def _walk(value: Any, at: str = "") -> Iterator[tuple[str, BaseModel]]:
+    """Every model in `value` with its place, a holder before what it holds."""
+    if isinstance(value, BaseModel):
+        yield at, value
+        for name in type(value).model_fields:
+            yield from _walk(getattr(value, name), f"{at}.{name}" if at else name)
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            yield from _walk(item, f"{at}[{i}]")
+
+
+def _rewritten(value: Any, f: Rewrite, at: str = "", tree: bool = False) -> Any:
+    """`value` with each node `f` rewrites (a holder first: what it returns is not walked
+    into), the rest as it is; the same object where nothing changed."""
+    if isinstance(value, Expression | ConditionTree | Condition):
+        found = f(at, value, tree)
+        if found is not None:
+            return found
+    if isinstance(value, BaseModel):
+        update = {}
+        for name in type(value).model_fields:
+            old = getattr(value, name)
+            new = _rewritten(
+                old, f, f"{at}.{name}" if at else name, (type(value), name) in _TREE_FIELDS
+            )
+            if new is not old:
+                update[name] = new
+        return value.model_copy(update=update) if update else value
+    if isinstance(value, list):
+        items = [_rewritten(x, f, f"{at}[{i}]", tree) for i, x in enumerate(value)]
+        return items if any(a is not b for a, b in zip(items, value, strict=True)) else value
+    return value
+
+
+def _validated[T: BaseModel](model: T) -> T:
+    """`model` read again whole, so a node grown by a definition is held to the sizes."""
+    try:
+        return type(model).model_validate(model.model_dump(mode="json"))
+    except ValidationError as error:
+        raise HeldRefused("held.size", detail=str(error.errors()[0]["msg"])) from error
+
+
+def _reference(node: Node, definition: str) -> Expression | ConditionTree:
+    if isinstance(node, Expression):
+        return Expression(definition=definition)
+    return ConditionTree(definition=definition)
+
+
+def tagged(spec: BaseModel) -> list[str]:
+    """The tags of the nodes the code expanded from held definitions, in order."""
+    return [
+        m.held
+        for _, m in _walk(spec)
+        if isinstance(m, Expression | ConditionTree) and m.held is not None
+    ]
+
+
+def referenced(spec: BaseModel) -> list[str]:
+    """The held definitions a spec refers to, expanded or not, each once, in order."""
+    found: list[str] = []
+    for _, m in _walk(collapsed(spec)):
+        if isinstance(m, Expression | ConditionTree) and m.definition is not None:
+            found.append(m.definition)
+    return list(dict.fromkeys(found))
+
+
+def collapsed[T: BaseModel](spec: T) -> T:
+    """`spec` with each node the code expanded from a held definition its reference again
+    (`{"definition": id}`): what the writer wrote, and what a kept spec is placed from."""
+
+    def f(at: str, node: Node, tree: bool) -> Node | None:
+        if isinstance(node, Condition) or node.held is None:
+            return None
+        return _reference(node, split_tag(node.held)[0])
+
+    return cast(T, _rewritten(spec, f))
+
+
+def unplaced(spec: BaseModel) -> list[str]:
+    """Where a spec refers to a held definition it was not placed with (the compiler's
+    guard: definition.unplaced)."""
+    return [
+        at
+        for at, m in _walk(spec)
+        if isinstance(m, Expression | ConditionTree) and m.definition is not None
+    ]
+
+
+# Expansion.
+
+
+def _expansion(
+    d: HeldDefinition, held: Mapping[str, HeldDefinition], seen: tuple[str, ...]
+) -> Expression | ConditionTree:
+    """`d` expanded (the definitions it refers to too), tagged with its own."""
+    if d.id in seen:
+        raise HeldRefused("held.cycle", term=d.term)
+    inside = _expanded(d.figure if d.figure is not None else d.condition, held, (*seen, d.id))
+    tag = d.tag()
+    if isinstance(inside, Expression):
+        return Expression.model_validate(
+            inside.model_dump(mode="json", exclude={"held"}) | {"held": tag}
+        )
+    if isinstance(inside, Condition):
+        return ConditionTree(all_of=[inside], held=tag)
+    assert isinstance(inside, ConditionTree)
+    return ConditionTree.model_validate(
+        inside.model_dump(mode="json", exclude={"held"}) | {"held": tag}
+    )
+
+
+@dataclass
+class _Expanding:
+    unknown: list[str]
+    misplaced: list[str]
+    used: list[str]
+
+
+def _expanded(
+    value: Any,
+    held: Mapping[str, HeldDefinition],
+    seen: tuple[str, ...],
+    found: _Expanding | None = None,
+) -> Any:
+    def f(at: str, node: Node, tree: bool) -> Node | None:
+        if isinstance(node, Condition) or node.definition is None:
+            return None
+        d = held.get(node.definition)
+        if d is None:
+            if found is None:
+                raise HeldRefused("held.unknown", definition=node.definition)
+            found.unknown.append(node.definition)
+            return node
+        if (d.kind == "figure") != isinstance(node, Expression):
+            if found is None:
+                raise HeldRefused("held.unknown", definition=node.definition)
+            found.misplaced.append(node.definition)
+            return node
+        if found is not None:
+            found.used.append(d.id)
+        return _expansion(d, held, seen)
+
+    return _rewritten(value, f)
+
+
+def expanded(d: HeldDefinition, held: Mapping[str, HeldDefinition]) -> Expression | ConditionTree:
+    """`d` as a spec holds it once placed: the definitions it refers to expanded, tagged."""
+    return _expansion(d, held, ())
+
+
+def placed(spec: QuerySpec, held: Mapping[str, HeldDefinition]) -> Placed:
+    """`spec` with its held definitions placed (module doc). Raises HeldRefused for a tag
+    whose definition is gone while the conversation holds others, a cycle, or a spec past
+    its sizes."""
+    changed: list[str] = []
+    gone: list[str] = []
+
+    def taken_out(at: str, node: Node, tree: bool) -> Node | None:
+        if isinstance(node, Condition) or node.held is None:
+            return None
+        found, digest = split_tag(node.held)
+        d = held.get(found)
+        if d is None:
+            if held:
+                gone.append(found)
+            return node  # a replayed spec's (no session holds it): as it was stored
+        if digest != d.digest():
+            changed.append(found)
+        return _reference(node, found)
+
+    spec = cast(QuerySpec, _rewritten(spec, taken_out))
+    if gone:
+        raise HeldRefused("held.gone", definition=gone[0])
+    found = _Expanding([], [], [])
+    out = cast(QuerySpec, _expanded(spec, held, (), found))
+    if found.unknown or found.misplaced:
+        return Placed(
+            spec,
+            unknown=tuple(dict.fromkeys(found.unknown)),
+            misplaced=tuple(dict.fromkeys(found.misplaced)),
+        )
+    if out is spec:
+        return Placed(spec)
+    said = [
+        *(note("held.changed", term=held[i].term) for i in dict.fromkeys(changed)),
+        *(
+            note("held.applied", term=held[i].term, words=held[i].words)
+            for i in dict.fromkeys(found.used)
+        ),
+    ]
+    return Placed(_validated(out), tuple(said))
+
+
+# Canonical structure.
+
+
+def decimal_of(text: str) -> Decimal | None:
+    try:
+        value = Decimal(text.strip())
+    except InvalidOperation, ValueError:
+        return None
+    if not value.is_finite():
+        return None
+    return Decimal(int(value)) if value == value.to_integral_value() else value.normalize()
+
+
+def _value(text: str) -> Hashable:
+    number = decimal_of(text)
+    return ("number", number) if number is not None else ("text", text)
+
+
+def _chain(e: Expression, op: str) -> Iterator[Expression]:
+    if e.op == op and e.left is not None and e.right is not None:
+        yield from _chain(e.left, op)
+        yield from _chain(e.right, op)
+    else:
+        yield e
+
+
+def _sorted(items: Iterable[Hashable]) -> tuple[Hashable, ...]:
+    return tuple(sorted(items, key=repr))
+
+
+def canonical(x: Node | Sequence[Node]) -> Hashable:
+    """`x`'s structure, two writings of one thing one value (module doc); a list of
+    conditions as the all_of of them, a group of one its condition."""
+    if isinstance(x, Sequence):
+        return _group("all_of", [canonical(c) for c in x])
+    if isinstance(x, Condition):
+        value: Hashable = (
+            frozenset(_value(v) for v in x.value)
+            if isinstance(x.value, list) and x.op in ("in", "not in")
+            else tuple(_value(v) for v in x.value)
+            if isinstance(x.value, list)
+            else _value(x.value)
+        )
+        return ("condition", x.table, x.column, tuple(x.via), x.op, value, x.code_set, x.reading)
+    if isinstance(x, ConditionTree):
+        if x.definition is not None:
+            return ("definition", x.definition)
+        if x.compared is not None:
+            c = x.compared
+            other = exact(c.value) if c.value is not None else canonical(_some(c.other))
+            return ("compared", canonical(c.expression), c.op, other)
+        if x.figure is not None:
+            return ("figure", x.figure.model_dump_json())
+        kind = "all_of" if x.all_of else "any_of" if x.any_of else "none_of"
+        return _group(kind, [canonical(c) for c in x.items])
+    if x.definition is not None:
+        return ("definition", x.definition)
+    if x.column is not None:
+        return ("column", x.column.table, x.column.column, tuple(x.column.via))
+    if x.number is not None:
+        return ("number", exact(x.number))
+    if x.mapped is not None:
+        m = x.mapped
+        return (
+            "mapped",
+            m.table,
+            m.column,
+            tuple(m.via),
+            frozenset((n.value, exact(n.number)) for n in m.numbers),
+            None if m.otherwise is None else exact(m.otherwise),
+        )
+    if x.case is not None:
+        if (as_mapped := case_mapping(x.case)) is not None:
+            return canonical(Expression(mapped=as_mapped))
+        return (
+            "case",
+            tuple((canonical(b.when), canonical(b.then)) for b in x.case.branches),
+            None if x.case.otherwise is None else canonical(x.case.otherwise),
+        )
+    assert x.op is not None and x.left is not None and x.right is not None
+    if x.op in ("+", "*"):
+        return (x.op, _sorted(canonical(e) for e in _chain(x, x.op)))
+    return (x.op, canonical(x.left), canonical(x.right))
+
+
+def case_mapping(case: Case) -> Mapped | None:
+    """A CASE that reads one column's values as numbers, as the `mapped` it is: each branch
+    a column's `=` one value (or `in` several) of one same column, its `then` a number, its
+    `otherwise` a number or none, no value tested twice (a later branch of a value tested
+    before never holds). None for any other CASE (a band of a number, a mix of columns)."""
+    pairs: list[MappedNumber] = []
+    column: tuple[str, str, tuple[str, ...]] | None = None
+    for branch in case.branches:
+        when = branch.when
+        if isinstance(when, ConditionTree) and len(when.items) == 1 and not when.none_of:
+            when = when.items[0]
+        if (
+            not isinstance(when, Condition)
+            or when.code_set is not None
+            or when.reading is not None
+            or branch.then.number is None
+        ):
+            return None
+        if when.op == "=" and isinstance(when.value, str):
+            values = [when.value]
+        elif when.op == "in" and isinstance(when.value, list):
+            values = list(when.value)
+        else:
+            return None
+        at = (when.table, when.column, tuple(when.via))
+        if column is not None and at != column:
+            return None
+        column = at
+        pairs += [MappedNumber(value=v, number=branch.then.number) for v in values]
+    otherwise = case.otherwise
+    if otherwise is not None and otherwise.number is None:
+        return None
+    if column is None or len({p.value for p in pairs}) != len(pairs):
+        return None
+    try:
+        return Mapped(
+            table=column[0],
+            column=column[1],
+            via=list(column[2]),
+            numbers=pairs,
+            otherwise=None if otherwise is None else otherwise.number,
+        )
+    except ValidationError:
+        return None
+
+
+def _some[T](x: T | None) -> T:
+    assert x is not None
+    return x
+
+
+def _group(kind: str, items: list[Hashable]) -> Hashable:
+    """A group of conditions: one of all_of or any_of alone is that one; an all_of in an
+    all_of (an any_of in an any_of) its items."""
+    if kind in ("all_of", "any_of"):
+        flat: list[Hashable] = []
+        for item in items:
+            if isinstance(item, tuple) and item and item[0] == kind:
+                flat += list(cast(tuple[Hashable, ...], item[1]))
+            else:
+                flat.append(item)
+        if len(flat) == 1:
+            return flat[0]
+        return (kind, _sorted(set(flat)))
+    return (kind, _sorted(set(items)))
+
+
+# The numbers of a structure.
+
+
+def literals(x: Any) -> list[Decimal]:
+    """The numbers a structure writes, in order: an expression's, a mapping's, a compared
+    value's, a condition's numeric values (a held definition referred to: none of its)."""
+    found: list[Decimal] = []
+    for _, m in _walk(x):
+        written = m.number if isinstance(m, Expression | MappedNumber) else None
+        if written is not None:
+            found.append(exact(written))
+        elif isinstance(m, Mapped) and m.otherwise is not None:
+            found.append(exact(m.otherwise))
+        elif isinstance(m, NumbersCompared) and m.value is not None:
+            found.append(exact(m.value))
+        elif isinstance(m, Condition):
+            for v in m.value if isinstance(m.value, list) else [m.value]:
+                if (number := decimal_of(v)) is not None:
+                    found.append(number)
+    return found
+
+
+def written_numbers(words: str) -> set[Decimal]:
+    """The numbers words write: digits, a decimal part, thousands grouped by commas, never
+    part of a Latin name (t0, x2, q3_sales); a letter of another script after it is a word
+    beside it ("0.3을", "5点"), not of it."""
+    found = set()
+    for m in _WRITTEN.finditer(words):
+        whole, part = m.group(1).replace(",", ""), m.group(2)
+        found.add(exact(float(f"{whole}.{part}" if part else whole)))
+    return found
+
+
+def said_numbers(words: str) -> set[Decimal]:
+    """The numbers a person's words write, and n/100 of each written "n%"."""
+    found = written_numbers(words)
+    for m in _PERCENT.finditer(words):
+        share = Decimal(m.group(1)) / 100
+        found.add(exact(float(share)))
+    return found
+
+
+def _percent_of(words: str) -> dict[Decimal, Decimal]:
+    return {
+        exact(float(m.group(1))): exact(float(Decimal(m.group(1)) / 100))
+        for m in _PERCENT.finditer(words)
+    }
+
+
+# Minting.
+
+
+def minted(
+    snapshot: KnowledgeSnapshot,
+    *,
+    term: str,
+    source: str,
+    words: str,
+    table: str | None,
+    figure: Expression | None,
+    condition: Condition | ConditionTree | None,
+    others: Mapping[str, HeldDefinition],
+) -> HeldDefinition | None:
+    """The mint's draft held by code (module doc): whole, in parts, or none (no structure,
+    no table the knowledge has, no part that binds)."""
+    if (figure is None) == (condition is None) or not table:
+        return None
+    try:
+        table = snapshot.table(table).id
+    except StopIteration:
+        return None
+    structure = canonical_tables(
+        cast(BaseModel, figure if figure is not None else condition), snapshot.table_aliases
+    )
+    allowed = said_numbers(words)
+    own = literals(structure)
+    term_numbers = written_numbers(term)
+    percents = _percent_of(words)
+    used = set(own)
+    whole = (
+        _binds(snapshot, table, structure, term, others)
+        and all(n in allowed for n in own)
+        and all(
+            n in used or percents.get(n) in used
+            for n in written_numbers(words)
+            if n not in term_numbers
+        )
+    )
+    kind: Literal["figure", "condition"] = "figure" if figure is not None else "condition"
+    held = HeldDefinition(
+        id=held_id(source, term),
+        term=term,
+        kind=kind,
+        table=table,
+        figure=cast(Expression, structure) if kind == "figure" else None,
+        condition=cast(Condition | ConditionTree, structure) if kind == "condition" else None,
+        words=words,
+        whole=whole,
+    )
+    if whole:
+        return held
+    parts = [
+        p
+        for p in parts_of(structure)
+        if exact(float(p.number)) in allowed and _binds(snapshot, table, p.operand, term, others)
+    ]
+    return held.model_copy(update={"parts": parts}) if parts else None
+
+
+def _binds(
+    snapshot: KnowledgeSnapshot,
+    table: str,
+    structure: BaseModel,
+    term: str,
+    others: Mapping[str, HeldDefinition],
+) -> bool:
+    try:
+        inside = _expanded(structure, others, ())
+        if isinstance(inside, Expression):
+            bound_expression(snapshot, table, inside, term, "held")
+        else:
+            bound_condition(snapshot, table, cast(Condition | ConditionTree, inside), term, "held")
+    except PlanRefusal, StopIteration, KeyError:
+        return False
+    return True
+
+
+def _mapping_of(m: BaseModel) -> Mapped | None:
+    """A column's values read as numbers: a `mapped`, or a CASE that is one (case_mapping)."""
+    if isinstance(m, Mapped):
+        return m
+    if isinstance(m, Expression) and m.case is not None:
+        return case_mapping(m.case)
+    return None
+
+
+def parts_of(structure: BaseModel) -> list[HeldPart]:
+    """Each number of a structure with where it applies (HeldPart's roles), read from its
+    shape alone: a number beside a column under * (a weight), under / on the right (a
+    divisor), under + or - (an addend), a column's or a computed number's threshold, a
+    value read as a number."""
+    found: list[HeldPart] = []
+    for _, m in _walk(structure):
+        if isinstance(m, Expression) and m.op is not None and m.left and m.right:
+            sides = (
+                [(m.left, m.right), (m.right, m.left)]
+                if m.op in ("*", "+")
+                else [(m.right, m.left)]
+            )
+            for number, operand in sides:
+                if number.number is not None and operand.number is None:
+                    role = {"*": "weight", "/": "divisor", "+": "addend", "-": "addend"}[m.op]
+                    found.append(
+                        HeldPart(
+                            number=str(exact(number.number)),
+                            role=cast(Any, role),
+                            operand=operand,
+                            op=m.op,
+                        )
+                    )
+        elif isinstance(m, Condition) and m.op in _COMPARE_OPS and isinstance(m.value, str):
+            if (n := decimal_of(m.value)) is not None:
+                found.append(
+                    HeldPart(
+                        number=str(n),
+                        role="threshold",
+                        operand=Expression(
+                            column=ColumnRef(table=m.table, column=m.column, via=m.via)
+                        ),
+                        op=cast(Any, m.op),
+                    )
+                )
+        elif isinstance(m, NumbersCompared) and m.value is not None:
+            found.append(
+                HeldPart(
+                    number=str(exact(m.value)),
+                    role="threshold",
+                    operand=m.expression,
+                    op=m.op,
+                )
+            )
+        elif (mapping := _mapping_of(m)) is not None:
+            for pair in mapping.numbers:
+                one = mapping.model_copy(update={"numbers": [pair], "otherwise": None})
+                found.append(
+                    HeldPart(
+                        number=str(exact(pair.number)),
+                        role="mapped",
+                        operand=Expression(mapped=one),
+                    )
+                )
+    return found
+
+
+# The hand-written check.
+
+
+@dataclass(frozen=True)
+class Unequal:
+    """A node the model wrote where a held definition is, other than it."""
+
+    definition: str
+    term: str
+    at: str
+
+
+@dataclass(frozen=True)
+class HandWritten:
+    """A spec with each hand-written node equal to a held definition referring to it, and
+    the nodes that attempt one but are other than it."""
+
+    spec: QuerySpec
+    unequal: tuple[Unequal, ...] = ()
+
+    def repair(self, held: Mapping[str, HeldDefinition]) -> str:
+        """What the writer is told: each node, and the definition to refer to instead."""
+        said = [
+            f"- {u.at}: '{u.term}'의 정의와 다르게 직접 썼습니다. 그 자리에 "
+            f'{{"definition": "{u.definition}"}}를 쓰세요'
+            for u in self.unequal
+        ]
+        return (
+            "[held.hand_written] 대화에서 정한 정의는 코드가 적용합니다. 그 식·조건의 컬럼과 "
+            "숫자를 직접 쓰지 말고 id로 가리키세요:\n" + "\n".join(said)
+        )
+
+
+def _numbers_in(x: Any) -> set[Decimal]:
+    return set(literals(x))
+
+
+def _columns_in(x: Any) -> set[tuple[str, str, tuple[str, ...]]]:
+    found = set()
+    for _, m in _walk(x):
+        if isinstance(m, ColumnRef | Mapped | Condition):
+            found.add((m.table, m.column, tuple(m.via)))
+    return found
+
+
+def _operand(leaf: Condition | ConditionTree) -> Hashable:
+    if isinstance(leaf, Condition):
+        return ("column", leaf.table, leaf.column, tuple(leaf.via))
+    assert leaf.compared is not None
+    return canonical(leaf.compared.expression)
+
+
+def _leaves(c: Any) -> list[Condition | ConditionTree]:
+    """The leaves a condition's numbers are compared in: columns' conditions and numbers
+    computed on the row compared."""
+    return [
+        m
+        for _, m in _walk(c)
+        if isinstance(m, Condition) or (isinstance(m, ConditionTree) and m.compared is not None)
+    ]
+
+
+@dataclass(frozen=True)
+class _Held:
+    d: HeldDefinition
+    shape: Hashable
+    columns: frozenset[tuple[str, str, tuple[str, ...]]]
+    numbers: frozenset[Decimal]
+    operands: frozenset[Hashable]
+    # An all_of of several conditions: its items, matched among a list's.
+    items: frozenset[Hashable]
+
+
+def _held_shapes(held: Mapping[str, HeldDefinition]) -> list[_Held]:
+    found = []
+    for d in held.values():
+        if not d.whole:
+            continue
+        try:
+            whole = expanded(d, held)
+        except HeldRefused:
+            continue
+        shape = canonical(whole)
+        items = (
+            frozenset(cast(tuple[Hashable, ...], shape[1]))
+            if isinstance(shape, tuple) and shape[0] == "all_of"
+            else frozenset()
+        )
+        found.append(
+            _Held(
+                d,
+                shape,
+                frozenset(_columns_in(whole)),
+                frozenset(_numbers_in(whole)),
+                frozenset(_operand(leaf) for leaf in _leaves(whole))
+                if d.kind == "condition"
+                else frozenset(),
+                items,
+            )
+        )
+    return found
+
+
+def hand_written(spec: QuerySpec, held: Mapping[str, HeldDefinition], question: str) -> HandWritten:
+    """`spec`'s hand-written figures and conditions held to the definitions held whole
+    (module doc). A figure attempts a definition when it reads every column the definition
+    reads, or shares a column and a number with it; a condition's leaf when it writes a
+    number of the definition that the question does not itself write, or shares the
+    definition's operand and one of its numbers. The code's own nodes (tagged) and the
+    references are not read."""
+    shapes = _held_shapes(held)
+    if not shapes:
+        return HandWritten(spec)
+    figures = [h for h in shapes if h.d.kind == "figure"]
+    conditions = [h for h in shapes if h.d.kind == "condition"]
+    asked = written_numbers(question)
+    unequal: list[Unequal] = []
+
+    def holds_equal(x: Any, among: list[_Held]) -> bool:
+        for _, m in _walk(x):
+            if isinstance(m, Expression | ConditionTree) and m.held is not None:
+                continue
+            if isinstance(m, Expression | ConditionTree | Condition) and any(
+                canonical(m) == h.shape for h in among
+            ):
+                return True
+        return False
+
+    def f(at: str, node: Node, tree: bool) -> Node | None:
+        if not isinstance(node, Condition) and (node.held is not None or node.definition):
+            return node  # the code's, or a reference: not walked into
+        if isinstance(node, Expression):
+            shape = canonical(node)
+            for h in figures:
+                if shape == h.shape:
+                    return Expression(definition=h.d.id)
+            if holds_equal(node, figures):
+                return None
+            for h in figures:
+                columns, written = _columns_in(node), _numbers_in(node)
+                if h.columns <= columns or (columns & h.columns and written & h.numbers):
+                    unequal.append(Unequal(h.d.id, h.d.term, at))
+                    return node
+            return None
+        if not tree:
+            return None
+        shape = canonical(node)
+        for h in conditions:
+            if shape == h.shape:
+                return ConditionTree(definition=h.d.id)
+        if holds_equal(node, conditions):
+            return None
+        if isinstance(node, Condition) or node.compared is not None:
+            written = _numbers_in(node)
+            operand = _operand(node)
+            for h in conditions:
+                if (written & h.numbers) - asked or (operand in h.operands and written & h.numbers):
+                    unequal.append(Unequal(h.d.id, h.d.term, at))
+                    return node
+        return None
+
+    out = cast(QuerySpec, _rewritten(_lists_matched(spec, conditions), f))
+    return HandWritten(out, tuple(unequal))
+
+
+def _lists_matched(spec: QuerySpec, conditions: list[_Held]) -> QuerySpec:
+    """`spec` with the conditions of a list that together are a held all_of of several
+    taken out, its reference written once in their place."""
+    several = [h for h in conditions if len(h.items) > 1]
+    if not several:
+        return spec
+
+    def matched(value: Any, tree: bool) -> Any:
+        if isinstance(value, BaseModel):
+            update = {}
+            for name in type(value).model_fields:
+                old = getattr(value, name)
+                new = matched(old, (type(value), name) in _TREE_FIELDS)
+                if new is not old:
+                    update[name] = new
+            return value.model_copy(update=update) if update else value
+        if not isinstance(value, list):
+            return value
+        items = [matched(x, tree) for x in value]
+        if tree and items and all(isinstance(x, Condition | ConditionTree) for x in items):
+            shapes = [canonical(x) for x in items]
+            for h in several:
+                if h.items <= set(shapes):
+                    first = next(i for i, s in enumerate(shapes) if s in h.items)
+                    kept = [x for x, s in zip(items, shapes, strict=True) if s not in h.items]
+                    kept.insert(first, ConditionTree(definition=h.d.id))
+                    items, shapes = kept, [canonical(x) for x in kept]
+        return (
+            items
+            if any(a is not b for a, b in zip(items, value, strict=False))
+            or len(items) != len(value)
+            else value
+        )
+
+    return cast(QuerySpec, matched(spec, False))
+
+
+def applied_over(spec: QuerySpec, unequal: Sequence[Unequal]) -> QuerySpec:
+    """`spec` with each node of `unequal` its definition's reference in its place."""
+    at = {u.at: u.definition for u in unequal}
+
+    def f(place: str, node: Node, tree: bool) -> Node | None:
+        if place not in at:
+            return None
+        if isinstance(node, Expression):
+            return Expression(definition=at[place])
+        return ConditionTree(definition=at[place])
+
+    return cast(QuerySpec, _rewritten(spec, f))
+
+
+def one_pairing(unequal: Sequence[Unequal]) -> bool:
+    """Whether what was written apart is one definition in one place: then it is applied
+    over the writing, said so; any other is refused."""
+    return len({u.definition for u in unequal}) == 1 and len({u.at for u in unequal}) == 1

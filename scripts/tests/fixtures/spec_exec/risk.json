@@ -1,0 +1,1302 @@
+{
+ "about": "Four customers over two months, each month a behaviour and a relation score and an overdue and a utilization ratio. Swapped weights reorder the customers; a threshold of 0.3 on the other ratio keeps other months; two months sit at 0.3 exactly, so > and >= keep different rows. Each month a credit grade too: grades read as told (A=1 .. D=4) and reversed give other averages by construction. A follow-up carries the definition into another period, or reads it as the person redefined it. Every definition is the person's, held by the code.",
+ "tables": [
+  {
+   "id": "bank.risk_monthly",
+   "role": "event",
+   "label": "고객 월별 위험",
+   "description": "고객의 한 달마다 한 행",
+   "grain": "고객의 한 달",
+   "columns": [
+    {
+     "name": "customer_id",
+     "type": "string",
+     "role": "identifier",
+     "label": "고객 ID"
+    },
+    {
+     "name": "month",
+     "type": "date",
+     "role": "time",
+     "label": "월"
+    },
+    {
+     "name": "behaviour",
+     "type": "double",
+     "role": "measure",
+     "label": "행동 점수"
+    },
+    {
+     "name": "relation",
+     "type": "double",
+     "role": "measure",
+     "label": "관계 점수"
+    },
+    {
+     "name": "overdue_ratio",
+     "type": "double",
+     "role": "measure",
+     "label": "연체 비율"
+    },
+    {
+     "name": "utilization_ratio",
+     "type": "double",
+     "role": "measure",
+     "label": "한도 사용률"
+    },
+    {
+     "name": "grade",
+     "type": "string",
+     "role": "code",
+     "label": "신용 등급",
+     "values": [
+      "A",
+      "B",
+      "C",
+      "D"
+     ]
+    }
+   ]
+  }
+ ],
+ "rows": {
+  "bank.risk_monthly": [
+   [
+    "c1",
+    "2026-07-01",
+    10.0,
+    0.0,
+    0.3,
+    0.1,
+    "A"
+   ],
+   [
+    "c2",
+    "2026-07-01",
+    0.0,
+    10.0,
+    0.1,
+    0.3,
+    "B"
+   ],
+   [
+    "c3",
+    "2026-07-01",
+    5.0,
+    5.0,
+    0.5,
+    0.5,
+    "C"
+   ],
+   [
+    "c4",
+    "2026-07-01",
+    8.0,
+    2.0,
+    0.2,
+    0.6,
+    "D"
+   ],
+   [
+    "c1",
+    "2026-08-01",
+    6.0,
+    4.0,
+    0.35,
+    0.2,
+    "B"
+   ],
+   [
+    "c2",
+    "2026-08-01",
+    2.0,
+    8.0,
+    0.3,
+    0.1,
+    "B"
+   ],
+   [
+    "c3",
+    "2026-08-01",
+    4.0,
+    6.0,
+    0.1,
+    0.4,
+    "D"
+   ],
+   [
+    "c4",
+    "2026-08-01",
+    9.0,
+    1.0,
+    0.4,
+    0.3,
+    "A"
+   ]
+  ]
+ },
+ "cases": [
+  {
+   "id": "risk_score_06_04",
+   "reading": "held_figure_weights",
+   "twin": "risk_score_04_06",
+   "question": {
+    "ko": "고객별 평균 위험 점수를 보여 주세요.",
+    "en": "Show each customer's average risk score."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "위험 점수",
+      "en": "risk score"
+     },
+     "meaning": {
+      "ko": "달마다 행동 점수에 0.6, 관계 점수에 0.4를 곱해 더한 점수",
+      "en": "for each month, 0.6 x the behaviour score + 0.4 x the relation score"
+     },
+     "definition": {
+      "kind": "figure",
+      "table": "bank.risk_monthly",
+      "figure": {
+       "op": "+",
+       "left": {
+        "op": "*",
+        "left": {
+         "number": 0.6
+        },
+        "right": {
+         "column": {
+          "table": "bank.risk_monthly",
+          "column": "behaviour"
+         }
+        }
+       },
+       "right": {
+        "op": "*",
+        "left": {
+         "number": 0.4
+        },
+        "right": {
+         "column": {
+          "table": "bank.risk_monthly",
+          "column": "relation"
+         }
+        }
+       }
+      }
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "c1",
+      5.6
+     ],
+     [
+      "c2",
+      4.2
+     ],
+     [
+      "c3",
+      4.9
+     ],
+     [
+      "c4",
+      5.7
+     ]
+    ]
+   },
+   "derivation": "0.6b+0.4r per month: c1 6.0, 5.2 (5.6); c2 4.0, 4.4 (4.2); c3 5.0, 4.8 (4.9); c4 5.6, 5.8 (5.7)",
+   "uses": [
+    "held:figure"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "bank.risk_monthly",
+      "aggregation": "avg",
+      "expression": {
+       "definition": "told:0"
+      },
+      "label": "평균 위험 점수"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "bank.risk_monthly",
+      "column": "customer_id",
+      "label": "고객"
+     }
+    ]
+   }
+  },
+  {
+   "id": "risk_score_04_06",
+   "reading": "held_figure_weights",
+   "twin": "risk_score_06_04",
+   "question": {
+    "ko": "고객별 평균 위험 점수를 보여 주세요.",
+    "en": "Show each customer's average risk score."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "위험 점수",
+      "en": "risk score"
+     },
+     "meaning": {
+      "ko": "달마다 행동 점수에 0.4, 관계 점수에 0.6를 곱해 더한 점수",
+      "en": "for each month, 0.4 x the behaviour score + 0.6 x the relation score"
+     },
+     "definition": {
+      "kind": "figure",
+      "table": "bank.risk_monthly",
+      "figure": {
+       "op": "+",
+       "left": {
+        "op": "*",
+        "left": {
+         "number": 0.4
+        },
+        "right": {
+         "column": {
+          "table": "bank.risk_monthly",
+          "column": "behaviour"
+         }
+        }
+       },
+       "right": {
+        "op": "*",
+        "left": {
+         "number": 0.6
+        },
+        "right": {
+         "column": {
+          "table": "bank.risk_monthly",
+          "column": "relation"
+         }
+        }
+       }
+      }
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "c1",
+      4.4
+     ],
+     [
+      "c2",
+      5.8
+     ],
+     [
+      "c3",
+      5.1
+     ],
+     [
+      "c4",
+      4.3
+     ]
+    ]
+   },
+   "derivation": "0.4b+0.6r per month: c1 4.0, 4.8 (4.4); c2 6.0, 5.6 (5.8); c3 5.0, 5.2 (5.1); c4 4.4, 4.2 (4.3)",
+   "uses": [
+    "held:figure"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "bank.risk_monthly",
+      "aggregation": "avg",
+      "expression": {
+       "definition": "told:0"
+      },
+      "label": "평균 위험 점수"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "bank.risk_monthly",
+      "column": "customer_id",
+      "label": "고객"
+     }
+    ]
+   }
+  },
+  {
+   "id": "risk_high_overdue",
+   "reading": "held_threshold_column",
+   "twin": "risk_high_utilization",
+   "question": {
+    "ko": "고객별로 고위험이었던 달이 몇 번인지 보여 주세요.",
+    "en": "Show how many high-risk months each customer had."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "고위험",
+      "en": "high risk"
+     },
+     "meaning": {
+      "ko": "연체 비율이 0.3을 넘는 달",
+      "en": "a month whose overdue ratio is over 0.3"
+     },
+     "definition": {
+      "kind": "condition",
+      "table": "bank.risk_monthly",
+      "condition": {
+       "table": "bank.risk_monthly",
+       "column": "overdue_ratio",
+       "op": ">",
+       "value": "0.3"
+      }
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "c1",
+      1
+     ],
+     [
+      "c3",
+      1
+     ],
+     [
+      "c4",
+      1
+     ]
+    ]
+   },
+   "derivation": "overdue > 0.3: c1 Aug 0.35, c3 Jul 0.5, c4 Aug 0.4 (c1 Jul and c2 Aug are 0.3 exactly, not over)",
+   "uses": [
+    "held:condition"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "bank.risk_monthly",
+      "aggregation": "count",
+      "label": "고위험 달 수"
+     }
+    ],
+    "filters": [
+     {
+      "definition": "told:0"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "bank.risk_monthly",
+      "column": "customer_id",
+      "label": "고객"
+     }
+    ]
+   }
+  },
+  {
+   "id": "risk_high_utilization",
+   "reading": "held_threshold_column",
+   "twin": "risk_high_overdue",
+   "question": {
+    "ko": "고객별로 고위험이었던 달이 몇 번인지 보여 주세요.",
+    "en": "Show how many high-risk months each customer had."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "고위험",
+      "en": "high risk"
+     },
+     "meaning": {
+      "ko": "한도 사용률이 0.3을 넘는 달",
+      "en": "a month whose utilization ratio is over 0.3"
+     },
+     "definition": {
+      "kind": "condition",
+      "table": "bank.risk_monthly",
+      "condition": {
+       "table": "bank.risk_monthly",
+       "column": "utilization_ratio",
+       "op": ">",
+       "value": "0.3"
+      }
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "c3",
+      2
+     ],
+     [
+      "c4",
+      1
+     ]
+    ]
+   },
+   "derivation": "utilization > 0.3: c3 Jul 0.5 and Aug 0.4, c4 Jul 0.6 (c2 Jul and c4 Aug are 0.3 exactly)",
+   "uses": [
+    "held:condition"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "bank.risk_monthly",
+      "aggregation": "count",
+      "label": "고위험 달 수"
+     }
+    ],
+    "filters": [
+     {
+      "definition": "told:0"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "bank.risk_monthly",
+      "column": "customer_id",
+      "label": "고객"
+     }
+    ]
+   }
+  },
+  {
+   "id": "risk_high_gt",
+   "reading": "held_threshold_op",
+   "twin": "risk_high_ge",
+   "question": {
+    "ko": "고위험인 고객-월은 모두 몇 건인가요?",
+    "en": "How many customer-months are high risk?"
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "고위험",
+      "en": "high risk"
+     },
+     "meaning": {
+      "ko": "연체 비율이 0.3을 넘는 달",
+      "en": "a month whose overdue ratio is over 0.3"
+     },
+     "definition": {
+      "kind": "condition",
+      "table": "bank.risk_monthly",
+      "condition": {
+       "table": "bank.risk_monthly",
+       "column": "overdue_ratio",
+       "op": ">",
+       "value": "0.3"
+      }
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      3
+     ]
+    ]
+   },
+   "derivation": "overdue > 0.3: c3 Jul, c1 Aug, c4 Aug",
+   "uses": [
+    "held:condition"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "bank.risk_monthly",
+      "aggregation": "count",
+      "label": "고위험 고객-월 수"
+     }
+    ],
+    "filters": [
+     {
+      "definition": "told:0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "risk_high_ge",
+   "reading": "held_threshold_op",
+   "twin": "risk_high_gt",
+   "question": {
+    "ko": "고위험인 고객-월은 모두 몇 건인가요?",
+    "en": "How many customer-months are high risk?"
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "고위험",
+      "en": "high risk"
+     },
+     "meaning": {
+      "ko": "연체 비율이 0.3 이상인 달",
+      "en": "a month whose overdue ratio is 0.3 or more"
+     },
+     "definition": {
+      "kind": "condition",
+      "table": "bank.risk_monthly",
+      "condition": {
+       "table": "bank.risk_monthly",
+       "column": "overdue_ratio",
+       "op": ">=",
+       "value": "0.3"
+      }
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      5
+     ]
+    ]
+   },
+   "derivation": "overdue >= 0.3: the three over it and the two at 0.3 exactly (c1 Jul, c2 Aug)",
+   "uses": [
+    "held:condition"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "bank.risk_monthly",
+      "aggregation": "count",
+      "label": "고위험 고객-월 수"
+     }
+    ],
+    "filters": [
+     {
+      "definition": "told:0"
+     }
+    ]
+   }
+  },
+  {
+   "id": "risk_pick_score",
+   "reading": "held_pick_one_of_two",
+   "twin": "risk_pick_flag",
+   "question": {
+    "ko": "고객별 평균 위험 점수를 보여 주세요.",
+    "en": "Show each customer's average risk score."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "위험 점수",
+      "en": "risk score"
+     },
+     "meaning": {
+      "ko": "달마다 행동 점수에 0.6, 관계 점수에 0.4를 곱해 더한 점수",
+      "en": "for each month, 0.6 x the behaviour score + 0.4 x the relation score"
+     },
+     "definition": {
+      "kind": "figure",
+      "table": "bank.risk_monthly",
+      "figure": {
+       "op": "+",
+       "left": {
+        "op": "*",
+        "left": {
+         "number": 0.6
+        },
+        "right": {
+         "column": {
+          "table": "bank.risk_monthly",
+          "column": "behaviour"
+         }
+        }
+       },
+       "right": {
+        "op": "*",
+        "left": {
+         "number": 0.4
+        },
+        "right": {
+         "column": {
+          "table": "bank.risk_monthly",
+          "column": "relation"
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "term": {
+      "ko": "고위험",
+      "en": "high risk"
+     },
+     "meaning": {
+      "ko": "연체 비율이 0.3을 넘는 달",
+      "en": "a month whose overdue ratio is over 0.3"
+     },
+     "definition": {
+      "kind": "condition",
+      "table": "bank.risk_monthly",
+      "condition": {
+       "table": "bank.risk_monthly",
+       "column": "overdue_ratio",
+       "op": ">",
+       "value": "0.3"
+      }
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "c1",
+      5.6
+     ],
+     [
+      "c2",
+      4.2
+     ],
+     [
+      "c3",
+      4.9
+     ],
+     [
+      "c4",
+      5.7
+     ]
+    ]
+   },
+   "derivation": "the score alone, the high-risk condition not applied: as risk_score_06_04",
+   "uses": [
+    "held:figure"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "bank.risk_monthly",
+      "aggregation": "avg",
+      "expression": {
+       "definition": "told:0"
+      },
+      "label": "평균 위험 점수"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "bank.risk_monthly",
+      "column": "customer_id",
+      "label": "고객"
+     }
+    ]
+   }
+  },
+  {
+   "id": "risk_pick_flag",
+   "reading": "held_pick_one_of_two",
+   "twin": "risk_pick_score",
+   "question": {
+    "ko": "고객별로 고위험이었던 달이 몇 번인지 보여 주세요.",
+    "en": "Show how many high-risk months each customer had."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "위험 점수",
+      "en": "risk score"
+     },
+     "meaning": {
+      "ko": "달마다 행동 점수에 0.6, 관계 점수에 0.4를 곱해 더한 점수",
+      "en": "for each month, 0.6 x the behaviour score + 0.4 x the relation score"
+     },
+     "definition": {
+      "kind": "figure",
+      "table": "bank.risk_monthly",
+      "figure": {
+       "op": "+",
+       "left": {
+        "op": "*",
+        "left": {
+         "number": 0.6
+        },
+        "right": {
+         "column": {
+          "table": "bank.risk_monthly",
+          "column": "behaviour"
+         }
+        }
+       },
+       "right": {
+        "op": "*",
+        "left": {
+         "number": 0.4
+        },
+        "right": {
+         "column": {
+          "table": "bank.risk_monthly",
+          "column": "relation"
+         }
+        }
+       }
+      }
+     }
+    },
+    {
+     "term": {
+      "ko": "고위험",
+      "en": "high risk"
+     },
+     "meaning": {
+      "ko": "연체 비율이 0.3을 넘는 달",
+      "en": "a month whose overdue ratio is over 0.3"
+     },
+     "definition": {
+      "kind": "condition",
+      "table": "bank.risk_monthly",
+      "condition": {
+       "table": "bank.risk_monthly",
+       "column": "overdue_ratio",
+       "op": ">",
+       "value": "0.3"
+      }
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "c1",
+      1
+     ],
+     [
+      "c3",
+      1
+     ],
+     [
+      "c4",
+      1
+     ]
+    ]
+   },
+   "derivation": "the high-risk condition alone, the score not computed: as risk_high_overdue",
+   "uses": [
+    "held:condition"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "bank.risk_monthly",
+      "aggregation": "count",
+      "label": "고위험 달 수"
+     }
+    ],
+    "filters": [
+     {
+      "definition": "told:1"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "bank.risk_monthly",
+      "column": "customer_id",
+      "label": "고객"
+     }
+    ]
+   }
+  },
+  {
+   "id": "risk_followup_august",
+   "reading": "held_followup",
+   "twin": "risk_followup_redefined",
+   "question": {
+    "ko": "그중 2026년 8월만 보면요?",
+    "en": "And in August 2026 only?"
+   },
+   "previous": {
+    "question": {
+     "ko": "고객별로 고위험이었던 달이 몇 번인지 보여 주세요.",
+     "en": "Show how many high-risk months each customer had."
+    },
+    "expected": {
+     "rows": [
+      [
+       "c1",
+       1
+      ],
+      [
+       "c3",
+       1
+      ],
+      [
+       "c4",
+       1
+      ]
+     ]
+    },
+    "derivation": "overdue > 0.3: c1 Aug 0.35, c3 Jul 0.5, c4 Aug 0.4",
+    "spec": {
+     "answerable": true,
+     "measures": [
+      {
+       "table": "bank.risk_monthly",
+       "aggregation": "count",
+       "label": "고위험 달 수"
+      }
+     ],
+     "filters": [
+      {
+       "definition": "told:0"
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "bank.risk_monthly",
+       "column": "customer_id",
+       "label": "고객"
+      }
+     ]
+    }
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "고위험",
+      "en": "high risk"
+     },
+     "meaning": {
+      "ko": "연체 비율이 0.3을 넘는 달",
+      "en": "a month whose overdue ratio is over 0.3"
+     },
+     "definition": {
+      "kind": "condition",
+      "table": "bank.risk_monthly",
+      "condition": {
+       "table": "bank.risk_monthly",
+       "column": "overdue_ratio",
+       "op": ">",
+       "value": "0.3"
+      }
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "c1",
+      1
+     ],
+     [
+      "c4",
+      1
+     ]
+    ]
+   },
+   "derivation": "the definition carried, the period added: August overdue > 0.3 is c1 0.35 and c4 0.4 (c2's 0.3 is not over)",
+   "uses": [
+    "held:condition",
+    "follow_up:period"
+   ],
+   "spec": {
+    "ko": {
+     "answerable": true,
+     "measures": [
+      {
+       "table": "bank.risk_monthly",
+       "aggregation": "count",
+       "label": "고위험 달 수"
+      }
+     ],
+     "filters": [
+      {
+       "definition": "told:0"
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "bank.risk_monthly",
+       "column": "customer_id",
+       "label": "고객"
+      }
+     ],
+     "period": {
+      "start": "2026-08-01",
+      "end": "2026-08-31",
+      "quote": "2026년 8월"
+     }
+    },
+    "en": {
+     "answerable": true,
+     "measures": [
+      {
+       "table": "bank.risk_monthly",
+       "aggregation": "count",
+       "label": "고위험 달 수"
+      }
+     ],
+     "filters": [
+      {
+       "definition": "told:0"
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "bank.risk_monthly",
+       "column": "customer_id",
+       "label": "고객"
+      }
+     ],
+     "period": {
+      "start": "2026-08-01",
+      "end": "2026-08-31",
+      "quote": "August 2026"
+     }
+    }
+   },
+   "changed": []
+  },
+  {
+   "id": "risk_followup_redefined",
+   "reading": "held_followup",
+   "twin": "risk_followup_august",
+   "question": {
+    "ko": "고위험을 다시 정한 대로 다시 보여 주세요.",
+    "en": "Show it again with high risk as I just redefined it."
+   },
+   "previous": {
+    "question": {
+     "ko": "고객별로 고위험이었던 달이 몇 번인지 보여 주세요.",
+     "en": "Show how many high-risk months each customer had."
+    },
+    "expected": {
+     "rows": [
+      [
+       "c1",
+       1
+      ],
+      [
+       "c3",
+       1
+      ],
+      [
+       "c4",
+       1
+      ]
+     ]
+    },
+    "derivation": "overdue > 0.3: c1 Aug 0.35, c3 Jul 0.5, c4 Aug 0.4",
+    "spec": {
+     "answerable": true,
+     "measures": [
+      {
+       "table": "bank.risk_monthly",
+       "aggregation": "count",
+       "label": "고위험 달 수"
+      }
+     ],
+     "filters": [
+      {
+       "definition": "told:0"
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "bank.risk_monthly",
+       "column": "customer_id",
+       "label": "고객"
+      }
+     ]
+    },
+    "told": [
+     {
+      "term": {
+       "ko": "고위험",
+       "en": "high risk"
+      },
+      "meaning": {
+       "ko": "연체 비율이 0.3을 넘는 달",
+       "en": "a month whose overdue ratio is over 0.3"
+      },
+      "definition": {
+       "kind": "condition",
+       "table": "bank.risk_monthly",
+       "condition": {
+        "table": "bank.risk_monthly",
+        "column": "overdue_ratio",
+        "op": ">",
+        "value": "0.3"
+       }
+      }
+     }
+    ]
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "고위험",
+      "en": "high risk"
+     },
+     "meaning": {
+      "ko": "연체 비율이 0.3 이상인 달",
+      "en": "a month whose overdue ratio is 0.3 or more"
+     },
+     "definition": {
+      "kind": "condition",
+      "table": "bank.risk_monthly",
+      "condition": {
+       "table": "bank.risk_monthly",
+       "column": "overdue_ratio",
+       "op": ">=",
+       "value": "0.3"
+      }
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "c1",
+      2
+     ],
+     [
+      "c2",
+      1
+     ],
+     [
+      "c3",
+      1
+     ],
+     [
+      "c4",
+      1
+     ]
+    ]
+   },
+   "derivation": "the same id, a new digest: overdue >= 0.3 keeps c1 Jul 0.3 and Aug 0.35, c2 Aug 0.3, c3 Jul 0.5, c4 Aug 0.4",
+   "uses": [
+    "held:condition",
+    "held:changed"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "bank.risk_monthly",
+      "aggregation": "count",
+      "label": "고위험 달 수"
+     }
+    ],
+    "filters": [
+     {
+      "definition": "told:0"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "bank.risk_monthly",
+      "column": "customer_id",
+      "label": "고객"
+     }
+    ]
+   },
+   "changed": []
+  },
+  {
+   "id": "risk_grade_as_told",
+   "reading": "held_mapping_pairs",
+   "twin": "risk_grade_reversed",
+   "question": {
+    "ko": "고객별 평균 등급 점수를 보여 주세요.",
+    "en": "Show each customer's average grade score."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "등급 점수",
+      "en": "grade score"
+     },
+     "meaning": {
+      "ko": "등급 A는 1점, B는 2점, C는 3점, D는 4점",
+      "en": "grade A is 1, B is 2, C is 3 and D is 4"
+     },
+     "definition": {
+      "kind": "figure",
+      "table": "bank.risk_monthly",
+      "figure": {
+       "mapped": {
+        "table": "bank.risk_monthly",
+        "column": "grade",
+        "numbers": [
+         {
+          "value": "A",
+          "number": 1
+         },
+         {
+          "value": "B",
+          "number": 2
+         },
+         {
+          "value": "C",
+          "number": 3
+         },
+         {
+          "value": "D",
+          "number": 4
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "c1",
+      1.5
+     ],
+     [
+      "c2",
+      2
+     ],
+     [
+      "c3",
+      3.5
+     ],
+     [
+      "c4",
+      2.5
+     ]
+    ]
+   },
+   "derivation": "A=1..D=4: c1 A,B (1.5); c2 B,B (2); c3 C,D (3.5); c4 D,A (2.5)",
+   "uses": [
+    "held:figure",
+    "mapped"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "bank.risk_monthly",
+      "aggregation": "avg",
+      "expression": {
+       "definition": "told:0"
+      },
+      "label": "평균 등급 점수"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "bank.risk_monthly",
+      "column": "customer_id",
+      "label": "고객"
+     }
+    ]
+   }
+  },
+  {
+   "id": "risk_grade_reversed",
+   "reading": "held_mapping_pairs",
+   "twin": "risk_grade_as_told",
+   "question": {
+    "ko": "고객별 평균 등급 점수를 보여 주세요.",
+    "en": "Show each customer's average grade score."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "등급 점수",
+      "en": "grade score"
+     },
+     "meaning": {
+      "ko": "등급 A는 4점, B는 3점, C는 2점, D는 1점",
+      "en": "grade A is 4, B is 3, C is 2 and D is 1"
+     },
+     "definition": {
+      "kind": "figure",
+      "table": "bank.risk_monthly",
+      "figure": {
+       "mapped": {
+        "table": "bank.risk_monthly",
+        "column": "grade",
+        "numbers": [
+         {
+          "value": "A",
+          "number": 4
+         },
+         {
+          "value": "B",
+          "number": 3
+         },
+         {
+          "value": "C",
+          "number": 2
+         },
+         {
+          "value": "D",
+          "number": 1
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "c1",
+      3.5
+     ],
+     [
+      "c2",
+      3
+     ],
+     [
+      "c3",
+      1.5
+     ],
+     [
+      "c4",
+      2.5
+     ]
+    ]
+   },
+   "derivation": "A=4..D=1, the same numbers each on another grade: c1 A,B (3.5); c2 B,B (3); c3 C,D (1.5); c4 D,A (2.5)",
+   "uses": [
+    "held:figure",
+    "mapped"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "bank.risk_monthly",
+      "aggregation": "avg",
+      "expression": {
+       "definition": "told:0"
+      },
+      "label": "평균 등급 점수"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "bank.risk_monthly",
+      "column": "customer_id",
+      "label": "고객"
+     }
+    ]
+   }
+  }
+ ]
+}

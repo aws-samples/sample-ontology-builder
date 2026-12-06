@@ -1,0 +1,111 @@
+"""What the intent writer is sent of a held definition (core.query.held): its word by id in
+the catalog and the answers, the reference in its tool's schema and the rule for it, each
+only while the conversation holds one whole; a request holding none is as before."""
+
+import json
+from datetime import date
+
+from test_plan_held import RISK, SCORE, SOURCE, score
+from test_query_semantics import snapshot
+
+from core.knowledge.model import TermKnowledge
+from core.prompts import text
+from core.query import intent
+from core.query.plan.held import placed
+from core.query.spec import QuerySpec
+
+RULE = text("query/intent/held-definitions")
+SPEC_OF_SCORE = {
+    "answerable": True,
+    "measures": [{"table": "bank.risk", "aggregation": "avg", "expression": SCORE, "label": "s"}],
+}
+PLAIN = snapshot([RISK])
+
+
+def taught(held=None, source: str = SOURCE) -> TermKnowledge:
+    return TermKnowledge(
+        term="risk score",
+        meaning="0.6 x behaviour + 0.4 x relation",
+        source=source,
+        added_by="u",
+        added_at=PLAIN.created_at,
+        held=held.model_dump(mode="json") if held else None,
+    )
+
+
+def with_term(term: TermKnowledge):
+    return PLAIN.model_copy(update={"terms": [term]})
+
+
+def _properties(tool: dict, name: str) -> dict:
+    return tool["toolSpec"]["inputSchema"]["json"]["$defs"][name]["properties"]
+
+
+def test_a_conversation_holding_none_is_sent_as_before():
+    for snap in (
+        PLAIN,
+        with_term(taught()),
+        with_term(taught(score().model_copy(update={"whole": False}))),
+    ):
+        assert RULE not in intent.system_for(snap)
+        assert intent.system_for(snap) == intent.system_for(PLAIN)
+        tool = intent.tool_spec(snap)
+        assert tool == intent.tool_spec(PLAIN)
+        assert "definition" not in _properties(tool, "Expression")
+    assert RULE not in intent.system() and RULE in intent.system_all()
+
+
+def test_one_held_whole_is_named_by_id_its_reference_in_the_schema_and_its_rule_sent():
+    d = score()
+    snap = with_term(taught(d))
+    assert RULE in intent.system_for(snap)
+    tool = intent.tool_spec(snap)
+    assert _properties(tool, "Expression")["definition"]["type"] == "string"
+    assert _properties(tool, "ConditionTree")["definition"]["type"] == "string"
+    # The membership writer's schema is its own.
+    assert intent.tool_spec(snap, membership=True) == intent.tool_spec(PLAIN, membership=True)
+    [term] = intent.catalog(snap)["terms"]
+    assert term == {
+        "term": "risk score",
+        "definition": d.id,
+        "reads": "figure",
+        "table": "bank.risk",
+    }
+    answered = [{"term": "Risk Score", "meaning": "0.6 x ...", "asked": "formula"}]
+    payload = intent.question_payload("q", snap, date(2026, 9, 27), answered)
+    assert payload["answered"] == [
+        {
+            "term": "Risk Score",
+            "asked": "formula",
+            "definition": d.id,
+            "reads": "figure",
+            "table": "bank.risk",
+        }
+    ]
+    # The answers as given are not changed: the told checks read their words.
+    assert answered[0]["meaning"] == "0.6 x ..."
+
+
+def test_a_spec_sent_back_carries_the_reference_it_was_written_with():
+    d = score()
+    written = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": [
+                {
+                    "table": "bank.risk",
+                    "aggregation": "avg",
+                    "expression": {"definition": d.id},
+                    "label": "s",
+                }
+            ],
+        }
+    )
+    kept = placed(written, {d.id: d}).spec
+    [call, _] = intent._sent_back(kept, "again")
+    given = call["content"][0]["toolUse"]["input"]
+    assert given["measures"][0]["expression"]["definition"] == d.id
+    assert '"held"' not in json.dumps(given) and "0.6" not in json.dumps(given)
+    # A spec of no reference is sent back as before: no key of either.
+    plain = json.dumps(intent._sent_back(QuerySpec.model_validate(SPEC_OF_SCORE), "again"))
+    assert '"definition"' not in plain and '"held"' not in plain

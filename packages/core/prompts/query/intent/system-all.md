@@ -306,7 +306,7 @@ never force a question into fields that do not mean it.
   question's words to them: a name to the value written for it.
 - `terms` are this project's own words, defined by its users: use them before anything
   else, as their `refers` say, and list the ones you used in `used_terms`.
-{{> query/intent/defined-terms}}- `stated` lists, each in the question's own words, what bounds the count: every period
+{{> query/intent/defined-terms}}{{> query/intent/held-definitions}}- `stated` lists, each in the question's own words, what bounds the count: every period
   of the calendar the counted rows fall in (kind period; not the period a figure is
   compared with, nor a window of each row's own), every condition said by a number and a
   comparison (number, with the number it compares in `value`, its units multiplied out;

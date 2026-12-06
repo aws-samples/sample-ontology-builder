@@ -16,9 +16,10 @@ from datetime import date
 from typing import Any, Protocol
 
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.intent import SpecFailure, fitted_catalog, to_spec
+from core.query.intent import SpecFailure, fitted_catalog, written
 from core.query.requested_service import candidate_catalog
 from core.query.spec import QuerySpec
+from core.query.spec_edit import SpecEdit
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,9 @@ class Authored:
     # A spec written before, given again (ReplayEngine): its days were read when it was
     # written, and are not asked of it again.
     replayed: bool = False
+    # A follow-up's record of how it edits the spec shown before it (spec_edit.SpecEdit):
+    # none when there was none, or the engine writes no record.
+    edit: SpecEdit | None = None
 
 
 class SpecEngine(Protocol):
@@ -77,7 +81,7 @@ class ModelSpecEngine:
             if self.membership
             else fitted_catalog(candidates)
         )
-        spec, tokens = to_spec(
+        spec, tokens, edit = written(
             request.question,
             candidates,
             self.client,
@@ -90,7 +94,7 @@ class ModelSpecEngine:
             chosen=request.chosen,
             **({"membership": True} if self.membership else {}),
         )
-        return Authored(spec, tokens, fitted.dropped, fitted.linked)
+        return Authored(spec, tokens, fitted.dropped, fitted.linked, edit=edit)
 
 
 @dataclass(frozen=True)
