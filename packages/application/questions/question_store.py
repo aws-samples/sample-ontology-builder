@@ -20,6 +20,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from core.knowledge.model import Assumption
 from core.query.answer import Answer
@@ -114,6 +115,10 @@ class KnowledgeAdded(BaseModel):
     # An answer to Knoria's proposals (core.knowledge.model.Assumption): the one agreed to
     # is this conversation's assumption, carried to its later questions; never taught.
     assumption: Assumption | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The structure the reply was minted into (core.query.held.HeldDefinition, as stored):
+    # the conversation's later questions apply it as it was minted, with no model call.
+    # Never served (it is the code's, not the reader's): stored as stored_json writes it.
+    held: SkipJsonSchema[dict[str, Any] | None] = Field(default=None, exclude=True)
 
 
 class AnsweredScope(BaseModel):
@@ -670,6 +675,14 @@ def stored_json(question: Question) -> str:
     body = question.model_dump_json(exclude={"revision", "calculation_preview"})
     crash = question.answer.plan_crash if question.answer is not None else None
     compared = question.ontop.compared_within if question.ontop is not None else None
+    taught = {
+        name: added.held
+        for name, added in (
+            ("knowledge_added", question.knowledge_added),
+            ("applied_answer", question.applied_answer),
+        )
+        if added is not None and added.held is not None
+    }
     if (
         crash is None
         and question.lease is None
@@ -677,9 +690,12 @@ def stored_json(question: Question) -> str:
         and compared is None
         and not question.progress
         and question.pending_calculation is None
+        and not taught
     ):
         return body
     data = json.loads(body)
+    for name, held in taught.items():
+        data[name]["held"] = held
     if crash is not None:
         data["answer"]["plan_crash"] = json.loads(crash.model_dump_json())
     if compared is not None:

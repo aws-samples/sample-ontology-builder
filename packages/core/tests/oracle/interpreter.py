@@ -14,6 +14,10 @@ rows, rules before gaps) this module follows the doc even where the compiler dif
 Where neither the doc nor spec.py says, the choice is made once, in DEFINITIONS below.
 
 M0 reads QuerySpec + KnowledgeSnapshot; M1 moves it onto BoundSpec (the rules stay).
+
+A definition the person gave in the conversation, held (core.query.held), is read by this
+module's own substitution (`substituted`), not by plan/held: each `{"definition": id}` is
+the figure or the condition it names, written in its place, before anything is counted.
 """
 
 import itertools
@@ -22,7 +26,7 @@ import math
 import re
 import struct
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
@@ -2939,16 +2943,48 @@ def order_dim(dims: list[DimRead]) -> int | None:
 # ======================================================================================
 
 
+def substituted(spec: QuerySpec, held: Mapping[str, Any]) -> QuerySpec:
+    """`spec` with each held definition it refers to (`{"definition": id}`) written in its
+    place: a figure's expression where a number stands, a condition where a condition
+    stands, one referring to another read through. `held`: id -> a held definition (its
+    `kind`, `figure`, `condition`). An id held nowhere, a cycle, or a kind written where the
+    other stands: Undefined (the spec asks what no definition says)."""
+
+    def written(value: Any, seen: frozenset[str]) -> Any:
+        if isinstance(value, dict):
+            if set(value) == {"definition"}:
+                found = held.get(value["definition"])
+                if found is None or found.id in seen:
+                    raise Undefined("held.unknown", str(value["definition"]))
+                inner = found.figure if found.kind == "figure" else found.condition
+                dumped = inner.model_dump(mode="json", exclude_defaults=True)
+                return written(dumped, seen | {found.id})
+            return {k: written(v, seen) for k, v in value.items()}
+        if isinstance(value, list):
+            return [written(v, seen) for v in value]
+        return value
+
+    dumped = spec.model_dump(mode="json", exclude_defaults=True)
+    try:
+        return QuerySpec.model_validate(written(dumped, frozenset()))
+    except ValueError as error:
+        raise Undefined("held.unknown", str(error)[:200]) from error
+
+
 def interpret(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
     rows: dict[str, list[tuple]],
     readings: frozenset[str] = NO_READINGS,
     shown: bool = True,
+    held: Mapping[str, Any] | None = None,
 ) -> Answer:
     """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above).
     A gap over rows of one subject at one moment is read in both orders: either answer.
-    `shown`: as the answer shows it (D22's keys in two columns), not as rows read on."""
+    `shown`: as the answer shows it (D22's keys in two columns), not as rows read on.
+    `held`: the definitions its references name, substituted first (`substituted`)."""
+    if held:
+        spec = substituted(spec, held)
     snapshot, rows = _with_json_fields(snapshot, rows)
     if any(
         dimension.membership is not None

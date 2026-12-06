@@ -18,7 +18,13 @@ from core.query.direct import answer_directly
 from core.query.path import Path
 from core.query.proposals import asked_before, left_unasked, options_of, proposed_before
 from core.query.spec import QuerySpec
-from core.query.value_mappings import Mapping, spec_mappings, sql_mappings, unsourced
+from core.query.value_mappings import (
+    Mapping,
+    paired,
+    spec_mappings,
+    sql_mappings,
+    unsourced,
+)
 
 sys.path.insert(0, str(FilePath(__file__).parent))
 from test_query import FakeModel, told
@@ -607,3 +613,55 @@ def test_direct_a_figure_whose_mapping_was_declined_is_left_out_as_a_part():
     found = _directly(ASKED, writer, answered=_took_none(), known=known)
     assert found.status == "answered" and len(writer.calls) == 1
     assert "answer.figure_left_out" in _codes(found)
+
+
+# A value given with its number is read as that number: the pair, not the number alone.
+
+REVERSED = {"A": 1, "B": 2, "C": 3, "D": 4}
+
+
+def test_a_text_pairs_each_value_with_the_number_where_it_stands():
+    values = ["A", "B", "C", "D"]
+    want = {"A": 1.0, "B": 2.0, "C": 3.0, "D": 4.0}
+    assert paired("A=1, B=2, C=3, D=4", values) == want
+    assert paired("등급 A는 1점, B는 2점, C는 3점, D는 4점", values) == want
+    assert paired("1 for A, 2 for B, 3 for C, 4 for D", values) == want
+    assert paired("A, B, C and D as 1, 2, 3 and 4", values) == want
+    assert paired("1, 2, 3, 4 for A, B, C and D", values) == want
+    # One value, a value written twice, or numbers that pair no one way: no pairing.
+    assert paired("grade A customers over 30 days", values) == {}
+    assert paired("A=1, B=2, C=3, A again", values) == {}
+    assert paired("A 1 2 B", values) == {}
+
+
+def test_a_mapping_moving_a_pair_given_writes_every_number_given_and_is_unsourced():
+    given = ["Count A=1, B=2, C=3, D=4."]
+    told = Mapping("grade", "", tuple((v, float(n)) for v, n in REVERSED.items()))
+    assert unsourced([told], given) == []
+    turned = Mapping("grade", "", tuple((v, float(n)) for v, n in GRADED.items()))
+    [moved] = unsourced([turned], given)
+    assert moved.missing == () and [v for v, _, _ in moved.moved] == ["A", "B", "C", "D"]
+    assert "'A' → 4 (받은 대응: 'A' → 1)" in moved.said()
+    one = Mapping("grade", "", (("A", 1.0), ("B", 3.0), ("C", 2.0), ("D", 4.0)))
+    [swapped] = unsourced([one], given)
+    assert [(v, n, g) for v, n, g in swapped.moved] == [("B", 3.0, 2.0), ("C", 2.0, 3.0)]
+    # Two texts pairing a value otherwise say nothing of it: its number is only present.
+    torn = ["Count A=1, B=2, C=3, D=4.", "Or A=4, B=3, C=2, D=1."]
+    assert unsourced([turned], torn) == []
+
+
+def test_spec_a_mapping_given_in_the_question_with_its_pairs_moved_is_sent_back():
+    asked = f"{ASKED}, counting A as 1, B as 2, C as 3 and D as 4"
+    found, model = _by_spec(asked, _mapped_spec(GRADED), _mapped_spec(REVERSED))
+    assert len(model.calls) == 2 and "받은 대응: 'A' → 1" in told(model.calls[1])
+    assert found.status == "answered"
+    assert {k: float(v) for k, v in _figures(found).items()} == {"s1": 2.0, "s2": 3.0}
+
+
+def test_direct_a_case_with_its_pairs_moved_is_sent_back_once_and_never_run():
+    asked = f"{ASKED}, counting A as 1, B as 2, C as 3 and D as 4"
+    executed: list[str] = []
+    writer = _writer(_sql(SCORED))
+    found = _directly(asked, writer, executed=executed)
+    assert len(writer.calls) == 2 and "받은 대응: 'D' → 4" in told(writer.calls[1])
+    assert found.status != "answered" and not [s for s in executed if "CASE" in s]

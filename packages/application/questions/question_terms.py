@@ -91,6 +91,7 @@ class TermLearning:
             added_by=holder.asked_by,
             added_at=holder.asked_at,
             assumption=kept.assumption,
+            held=kept.held,
         )
 
     def _terms(
@@ -311,6 +312,9 @@ def _add_term(terms: dict[str, TermKnowledge], term: TermKnowledge) -> None:
                 # The newest answer to a proposal of it stands; one agreed to before, unless
                 # a later answer to a proposal replaces it.
                 "assumption": term.assumption or before.assumption,
+                # The newest reply's held definition stands, none if it was minted none: an
+                # older structure is never applied over words that said otherwise since.
+                "held": term.held,
             }
         )
     terms[term.term] = term
@@ -327,14 +331,16 @@ def proposed(
     """`term` taught in a conversation, as a pending change set for review. `change_id`:
     the one id its teaching keeps (the agent's, from its turn), so a teaching repeated
     after a crash proposes it once; the change as it is then is left as it is. An answer
-    to Knoria's proposals (an assumption of its conversation) is never taught: refused."""
+    to Knoria's proposals (an assumption of its conversation) is never taught: refused. A
+    definition held of it (TermKnowledge.held) is the conversation's: kept on what was
+    taught, never in the change set."""
     if term.assumption is not None:
         raise ValueError("An answer to a proposal is this conversation's alone, never taught")
     change = changes.get(project_id, change_id) if change_id else None
     if change is None:
         change = new_change_set(
             project_id,
-            [TermAdd(term=term)],
+            [TermAdd(term=term.model_copy(update={"held": None}))],
             title=f"대화에서 배운 용어: {term.term}",
             author=term.added_by,
             base_version=base_version,
@@ -343,4 +349,4 @@ def proposed(
         if change_id:
             change = change.model_copy(update={"id": change_id})
         changes.put(change)
-    return KnowledgeAdded(term=term.term, meaning=term.meaning, change_id=change.id)
+    return KnowledgeAdded(term=term.term, meaning=term.meaning, change_id=change.id, held=term.held)

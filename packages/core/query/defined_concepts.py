@@ -773,6 +773,7 @@ def with_definitions(
             x.defined
             # A tree is the question's own: a definition places conditions alone (_unplaced).
             for x in [
+                # A held definition is placed by core.query.plan.held, never here.
                 *(y for h in _every_holder(spec) for y in [*_placeable(h.filters), *h.rows_in]),
                 *spec.near,
             ]

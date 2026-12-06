@@ -419,13 +419,16 @@ class AgentService:
         if term is None:
             return
         if not turn.reply or not turn.reply.remember or self.changes is None:
-            turn.applied_answer = KnowledgeAdded(term=term.term, meaning=term.meaning)
+            turn.applied_answer = KnowledgeAdded(
+                term=term.term, meaning=term.meaning, held=term.held
+            )
             return
         suffix = hashlib.sha256(f"{turn.project_id}:{turn.id}".encode()).hexdigest()[:6]
         turn.knowledge_added = KnowledgeAdded(
             term=term.term,
             meaning=term.meaning,
             change_id=f"change-{turn.created_at:%Y%m%d%H%M%S%f}-{suffix}",
+            held=term.held,
         )
 
     def keep(self, turn: AgentTurn) -> None:

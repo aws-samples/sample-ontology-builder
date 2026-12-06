@@ -8,17 +8,18 @@ is that answer with the change, not a question read from its own words alone (BI
 by another path as a plain list).
 
 Each path is sent the previous answer as it was written, beside the question
-(`payload`): the QuerySpec's spec, Ontop's SPARQL, or the SQL that ran without the host's
-display cap and window (`authored`), with the path's rule for editing it
-(query/follow-up/<path>). The model records whether the question edits it, and the SQL
-writer what of it it removes or replaces (`SqlEdit`); code checks that its SQL keeps the
-rest (`unkept`): every condition of the previous SQL on a catalog column, its top N, its
-first sort key, what it groups by, its columns by name. A condition the edit adds holds at
-every step that reads those rows (`unplaced`): a CTE or subquery ranking or limiting a
-table's rows without it picks its top N from rows the condition does not keep (a restated
-threshold applied after the CTE that ranked the series: other series ranked first). What
-it drops unlisted, and what it adds too late, is sent back once and together, as SQL that
-fails to run is.
+(`payload`): the QuerySpec's spec (its held definitions collapsed to their references),
+Ontop's SPARQL, or the SQL that ran without the host's display cap and window
+(`authored`), with the path's rule for editing it (query/follow-up/<path>). The model
+records whether the question edits it, and the SQL and QuerySpec writers what of it they
+remove or replace (`SqlEdit`; spec_edit.SpecEdit, whose spec is held to the rest by
+structure there); code checks that the SQL keeps the rest (`unkept`): every condition of
+the previous SQL on a catalog column, its top N, its first sort key, what it groups by, its
+columns by name. A condition the edit adds holds at every step that reads those rows
+(`unplaced`): a CTE or subquery ranking or limiting a table's rows without it picks its top
+N from rows the condition does not keep (a restated threshold applied after the CTE that
+ranked the series: other series ranked first). What it drops unlisted, and what it adds
+too late, is sent back once and together, as SQL that fails to run is.
 
 The path that wrote the previous answer is asked first to edit it (`preferred`); the
 QuerySpec path, shown SQL another path wrote, steps aside (FOLLOWS_ELSEWHERE) when its
@@ -105,7 +106,11 @@ def payload(reader: Reader) -> dict[str, Any]:
         return {}
     said: dict[str, Any] = {"question": previous.question}
     if reader == "spec" and previous.spec is not None:
-        said["spec"] = previous.spec.model_dump(
+        from core.query.plan.held import collapsed
+
+        # A held definition the code placed is shown as the reference written for it
+        # (`{"definition": id}`): the writer keeps the id, never the numbers to edit.
+        said["spec"] = collapsed(previous.spec).model_dump(
             mode="json", exclude_none=True, exclude_defaults=True
         )
     elif reader == "sparql" and previous.sparql.strip():

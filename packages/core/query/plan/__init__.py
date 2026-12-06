@@ -199,6 +199,12 @@ def compile_plan(
     from core.knowledge.identifiers import canonical_tables
 
     spec = canonical_tables(spec, snapshot.table_aliases)
+    from core.query.plan.held import unplaced
+
+    if left := unplaced(spec):
+        # A held definition is placed before the spec is read (plan/held.placed), never
+        # compiled as a reference.
+        raise ResolveError("definition.unplaced", at=left[0])
     from core.query.plan.membership import bind as bind_membership
     from core.query.plan.membership import check_read_scope
     from core.query.plan.membership import plan as plan_membership

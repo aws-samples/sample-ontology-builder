@@ -191,5 +191,11 @@
   "overall.shift": "{{measure}}: a figure moved to another period is not also counted over all of the question's rows.",
   "overall.within": "{{measure}}: a figure over all of the question's rows was asked within a breakdown ({{within}}) the question does not have.",
   "overall.within_all": "{{measure}}: a figure over all of the question's rows was asked within every breakdown, which is each group's own figure again.",
-  "bug.beside": "A figure over all the rows set beside the groups differs from them in {{detail}}."
+  "bug.beside": "A figure over all the rows set beside the groups differs from them in {{detail}}.",
+  "held.gone": "A definition given earlier in this conversation is no longer held, so the answer computed with it cannot be counted again. Please give the definition again.",
+  "held.cycle": "The definition of '{{term}}' refers to itself, so it cannot be calculated.",
+  "held.size": "A formula or condition holding a definition from this conversation grew past what one query holds, so it was not calculated.",
+  "held.unknown": "The reading referred to a definition ({{definition}}) this conversation does not hold, so it was not calculated.",
+  "held.unapplied": "'{{term}}' has a definition given in this conversation, but the reading computed it another way, so it was not answered. Please ask as defined, or give the definition again.",
+  "definition.unplaced": "A reference to a definition ({{at}}) was left in the spec unexpanded, so it was not calculated."
 }

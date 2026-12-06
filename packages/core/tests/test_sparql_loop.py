@@ -173,7 +173,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # and of groups (plan/conditions.py), a label or a line the question's own.
         # Repinned 2026-12-06: every word the answer still needs asked in one question back.
         # Repinned 2026-12-06: rows picked by a table's key, ties broken by it (top.rows).
-        == "4e118983066c45da48d098dc7746cbed7bcada505c5d3dd1c61bac1543e125f8"
+        # Repinned 2026-12-06: a definition given in this conversation is referenced by its
+        # id and placed by the code (plan/held.py).
+        == "0f84060129074f3da08c3321b94a1df32809e6d05348ebf543ce0a4bcc625947"
     )
 
 

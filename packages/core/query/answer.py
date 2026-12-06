@@ -27,7 +27,7 @@ from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
-from core.query import asked_outputs, told_parts
+from core.query import asked_outputs, spec_edit, told_parts
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
@@ -93,6 +93,7 @@ from core.query.path import (
 )
 from core.query.per_subject import not_a_choice
 from core.query.period_calendar import calendar_asked, calendar_guessed
+from core.query.plan import binding
 from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
@@ -1033,6 +1034,41 @@ def _row_scope_before_fresh(
     return _asked_back(scratch, snapshot, scope)
 
 
+def _edit_unkept(snapshot: KnowledgeSnapshot, authored: Authored, spec: QuerySpec) -> list[str]:
+    """What of the spec shown before the question `spec`, written as its edit, no longer
+    holds and its record does not list as changed (spec_edit.unkept); none for a question
+    with no spec before it, one not said to edit it, or a spec given again."""
+    from core.query.held import held_in
+    from core.query.previous_answer import previous_answer
+
+    previous = previous_answer()
+    edit = authored.edit
+    if previous is None or previous.spec is None or edit is None or authored.replayed:
+        return []
+    if not edit.edits_previous:
+        return []
+    return spec_edit.unkept(previous.spec, spec, edit.changed, held_in(snapshot))
+
+
+def _redefined_notes(
+    snapshot: KnowledgeSnapshot, said: Sequence[Note], spec: QuerySpec
+) -> list[Note]:
+    """A definition the answer shown before applied as it was then, applied by this one as
+    the person redefined it since (spec_edit.redefined): said, once."""
+    from core.query.held import held_in
+    from core.query.previous_answer import previous_answer
+
+    previous = previous_answer()
+    if previous is None or previous.spec is None:
+        return []
+    already = {n.params.get("term") for n in said if n.code == "held.changed"}
+    return [
+        note("held.changed", term=term)
+        for term in spec_edit.redefined(previous.spec, spec, held_in(snapshot))
+        if term not in already
+    ]
+
+
 def _spec_path(
     result: Answer,
     question: str,
@@ -1067,6 +1103,7 @@ def _spec_path(
         author_reading,
         execute_query,
         own_rows,
+        read_held,
         read_matches,
         read_meaning,
         read_period,
@@ -1204,6 +1241,36 @@ def _spec_path(
                     }
                 )
         state = replace(state, written=spec)
+        # A definition the person gave in this conversation, held (core.query.held): placed
+        # by the code right after the spec is written, before anything reads it; written by
+        # hand otherwise, or by an id held nowhere, sent back with the reading's other
+        # repairs once (below), then applied over or refused, never silent.
+        held_checked = (
+            attempt == partial_spent and not authored.replayed and state.via_repair is None
+        )
+        held = read_held(
+            state.snapshot,
+            spec,
+            question,
+            may_send_back=held_checked,
+            replayed=authored.replayed,
+        )
+        if held.refused is not None:
+            code, params = held.refused
+            return result.model_copy(
+                update={
+                    "spec": spec,
+                    "status": "not_answerable",
+                    "message": KO[code].format(**params),
+                    "refusal": _refusal(code, params),
+                }
+            ), None
+        spec = held.spec
+        held_said = [
+            *held.notes,
+            *_redefined_notes(state.snapshot, held.notes, spec),
+            *([] if held_checked else binding.said(held.misbound)),
+        ]
         result.spec = spec
         # Re-authoring could silently change a selected relationship, including a
         # selection supplied by the model itself. Only this exact reading may run. A path
@@ -1265,20 +1332,42 @@ def _spec_path(
             untold, unread = _spec_unsaid(
                 state.snapshot, question, spec, today, history, answered, chosen
             )
-            if lost or told_lost or unsourced or unasked or untold or unread:
+            # A held definition written by hand otherwise, or by an id held nowhere, and a
+            # number of one held in parts written elsewhere than it applies (read_held).
+            held_repair, misbound = held.correction, list(held.misbound)
+            # A follow-up's edit of the spec shown before it that no longer holds a part of
+            # it and does not list it as changed (spec_edit).
+            edit_lost = _edit_unkept(state.snapshot, authored, spec)
+            if (
+                edit_lost
+                or lost
+                or told_lost
+                or unsourced
+                or unasked
+                or untold
+                or unread
+                or held_repair
+                or misbound
+            ):
                 log.info(
                     "spec.condition_dropped %s told=%d mapping=%d unasked=%d untold=%d "
-                    "restricting=%d",
+                    "restricting=%d held=%d misbound=%d unkept=%d",
                     json.dumps(lost, ensure_ascii=False),
                     len(told_lost),
                     len(unsourced),
                     len(unasked),
                     len(untold),
                     len(unread),
+                    int(held_repair is not None),
+                    len(misbound),
+                    len(edit_lost),
                 )
                 repairs = [
                     *([condition_coverage.repair(lost)] if lost else []),
                     *([told_parts.spec_repair(told_lost)] if told_lost else []),
+                    *([held_repair] if held_repair else []),
+                    *([binding.repair(misbound)] if misbound else []),
+                    *([spec_edit.unkept_message(edit_lost)] if edit_lost else []),
                     *([told_parts.spec_mapping_repair(unsourced)] if unsourced else []),
                     *([unasked_repair(unasked, SPEC_ASK_UNASKED)] if unasked else []),
                     *([untold_values.repair(untold, ASK_CLARIFY)] if untold else []),
@@ -1289,13 +1378,22 @@ def _spec_path(
                 # the next reading refuses without asking (_sent_word_asked).
                 sent_back += [
                     *(note("sent_back.condition_dropped", words=w) for w in lost),
+                    *(note("sent_back.unkept", part=p) for p in edit_lost),
                     *(told_parts.mapping_sent(u) for u in unsourced),
                     *untold_values.sent_notes(untold),
                     *restricting_words.sent_notes(unread),
                 ]
                 sent_words += [u.record.words for u in unread]
                 state = replace(state, failed=(spec, "\n".join(repairs)), why="compile")
-                if not lost and not told_lost and not unsourced and not unasked:
+                if (
+                    not lost
+                    and not told_lost
+                    and not unsourced
+                    and not unasked
+                    and not held_repair
+                    and not misbound
+                    and not edit_lost
+                ):
                     unsaid_spent = 1
                     state = replace(state, readings=state.readings + 1)
                 continue
@@ -1426,7 +1524,7 @@ def _spec_path(
                     "notes": list(meaning.notes),
                 }
             ), None
-        period_said = list(meaning.notes)
+        period_said = [*held_said, *meaning.notes]
         reading = meaning.reading
         # A sense refused is said after the family and service gates: a question back
         # they allow is asked, never lost to it.

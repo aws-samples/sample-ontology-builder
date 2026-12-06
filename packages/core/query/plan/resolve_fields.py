@@ -112,6 +112,7 @@ from core.query.spec import (
     Condition,
     ConditionTree,
     Dimension,
+    Expression,
     Measure,
     Overall,
     Period,
@@ -149,6 +150,10 @@ def set_fields(spec: QuerySpec) -> frozenset[SpecPath]:
                 continue
             if isinstance(model, Condition | RowsIn) and name == "defined":
                 # Which definition the code placed it for: words, the condition is the plan's.
+                continue
+            if isinstance(model, Expression | ConditionTree) and name == "held":
+                # Which held definition the code expanded it from (plan/held.py): a tag, the
+                # figure or the condition under it is the plan's.
                 continue
             value = getattr(model, name)
             if value == info.get_default(call_default_factory=True):
