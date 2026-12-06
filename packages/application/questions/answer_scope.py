@@ -601,6 +601,7 @@ COMPUTED_NOTES = frozenset(
         "answer.retried_constant_figure",
         "answer.retried_unshown",
         "answer.retried_partial",
+        "answer.retried_missing_found",
         "answer.constant_figure_kept",
         "answer.catalog_linked",
         "answer.catalog_trimmed",
@@ -646,6 +647,7 @@ SAID_NOTES = frozenset(
         "sent_back.unkept",
         "sent_back.unplaced",
         "sent_back.condition_dropped",
+        "sent_back.missing_found",  # the names a refusal said were missing
         "figure.other_definition",
         "figure.project_definition",
         "table.alike",

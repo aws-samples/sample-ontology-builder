@@ -404,6 +404,8 @@ export default {
       'The first query editing the previous answer applied the condition {{condition}} only after the rows of {{table}} were ranked or limited, so it was written again.',
     condition_dropped:
       "The first reading did not hold the question's '{{words}}' as a condition, so it was read again.",
+    missing_found:
+      'The first reading said {{names}} were missing, which the catalog or this conversation holds, so it was read again.',
   },
   figure: {
     document_definition_used:
@@ -498,6 +500,8 @@ export default {
       'One figure of the first result was the same in every group (another varied), so it was read again.',
     retried_partial:
       'The first reading left the whole question unanswered for one figure it could not compute, so it was read again to answer the rest.',
+    retried_missing_found:
+      'The first reading refused for want of what the catalog or this conversation holds, so the question was read again.',
     retried_unshown:
       'The first result did not show what the question asked to be shown, so the question was read again.',
     figure_left_out: "'{{figure}}' was not calculated. It needs: {{needs}}",
