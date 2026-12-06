@@ -5252,7 +5252,14 @@ def _later_doubt(
             **({"default_scope": default_scope} if default_scope else {}),
         },
         got.sql,
-        [*got.notes, *texts(cut), *texts(left_out_said(got.outputs))],
+        # A path's notes are its own words or notes the code made (PathAnswer.notes): the
+        # reader reads them all as words (2026-12-06: a coded note left the payload
+        # unwritable and the review of 13 to 20 answers a run was skipped).
+        [
+            *texts([Note.model_validate(n) for n in got.notes]),
+            *texts(cut),
+            *texts(left_out_said(got.outputs)),
+        ],
         got.columns,
         got.rows,
         client=client,
