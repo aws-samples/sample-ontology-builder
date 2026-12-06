@@ -93,7 +93,6 @@ B	lower_calendar	_rows_on_calendar	own = cast(col(r, axis), "DATE")	own = cast(c
 B	lower_figures	_rows_up_to	return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="CURRENT ROW")	return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="current row")	SQL join or frame keyword case: read in any case
 B	lower_figures	_rows_up_to	return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="CURRENT ROW")	return exp.WindowSpec(kind="ROWS", start=start, start_side="preceding", end="CURRENT ROW")	SQL join or frame keyword case: read in any case
 B	lower_figures	_rows_up_to	return exp.WindowSpec(kind="ROWS", start=start, start_side="PRECEDING", end="CURRENT ROW")	return exp.WindowSpec(kind="rows", start=start, start_side="PRECEDING", end="CURRENT ROW")	SQL join or frame keyword case: read in any case
-B	lower_nodes	_shown	_, source = _over(ctx, below, "w")	_, source = _over(ctx, below, "W")	SQL keyword case: Trino and DuckDB read keywords in any case
 B	lower_nodes	_spine	join_type="LEFT",	join_type="left",	SQL join or frame keyword case: read in any case
 B	lower_nodes	_spine	on=exp.EQ(this=col(alias, "d"), expression=col(a, axis)),	on=exp.EQ(this=col(alias, "D"), expression=col(a, axis)),	SQL identifier case: Trino and DuckDB fold unquoted and quoted identifiers alike
 B	lower_calendar	_taken	bucketed = cast(bucket(grain, as_day(day, ref)), "DATE")	bucketed = cast(bucket(grain, as_day(day, ref)), "date")	SQL type name case: Trino and DuckDB read type names in any case
