@@ -1,7 +1,7 @@
 """Where a spec writes each number of a definition held in parts (plan/binding.py)."""
 
 import pytest
-from test_plan_held import COUNT, SNAP, SOURCE, avg_of, col, num, plus, spec, times
+from test_plan_held import COUNT, SNAP, SOURCE, avg_of, col, num, plus, score, spec, times
 
 from core.query.held import HeldDefinition
 from core.query.plan.binding import misbound, repair, said
@@ -174,3 +174,122 @@ def test_a_mapping_written_as_a_case_of_its_values_is_bound_by_the_same_pairs():
     assert [p.role for p in as_case.parts] == ["mapped", "mapped"]
     assert misbound(spec(measures=[avg_of(_segment(1, 2))]), [as_case]) == []
     assert len(misbound(spec(measures=[avg_of(_segment(2, 1))]), [as_case])) == 2
+
+
+WEIGHT = parts(figure=times(num(0.6), col("behaviour")), words="0.6 of behaviour")
+
+
+def test_an_addend_binds_on_either_side_of_a_plus_and_after_its_figure_for_a_minus():
+    added = parts(figure=plus(col("behaviour"), num(3)), words="behaviour plus 3")
+    assert misbound(spec(measures=[avg_of(plus(num(3), col("behaviour")))]), [added]) == []
+    less = parts(figure={"op": "-", "left": col("behaviour"), "right": num(3)}, words="less 3")
+    turned = {"op": "-", "left": num(3), "right": col("behaviour")}
+    [m] = misbound(spec(measures=[avg_of(turned)]), [less])
+    assert (m.part.role, m.told(), m.written) == ("addend", "behaviour - 3", "(3 - behaviour)")
+
+
+@pytest.mark.parametrize(
+    ("written", "where"),
+    [
+        ({"op": "/", "left": col("behaviour"), "right": num(0.6)}, "(behaviour / 0.6)"),
+        ({"op": "-", "left": col("behaviour"), "right": num(0.6)}, "(behaviour - 0.6)"),
+        (plus(num(0.6), col("behaviour")), "(0.6 + behaviour)"),
+    ],
+    ids=["divides", "subtracted", "added"],
+)
+def test_a_weight_written_by_another_operation_on_its_figure_is_misbound(written, where):
+    [m] = misbound(spec(measures=[avg_of(written)]), [WEIGHT])
+    assert (m.part.role, m.told(), m.written) == ("weight", "behaviour * 0.6", where)
+
+
+def test_weights_written_as_told_are_bound_and_swapped_ones_said_where_each_is():
+    told = plus(times(num(0.6), col("behaviour")), times(num(0.4), col("relation")))
+    assert misbound(spec(measures=[avg_of(told)]), [WEIGHTS]) == []
+    # Swapped, each number after its figure.
+    swapped = plus(times(col("behaviour"), num(0.4)), times(col("relation"), num(0.6)))
+    found = misbound(spec(measures=[avg_of(swapped)]), [WEIGHTS])
+    assert [(m.part.number, m.written) for m in found] == [
+        ("0.6", "(relation * 0.6)"),
+        ("0.4", "(behaviour * 0.4)"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("figure", "op", "where"),
+    [
+        ("utilization_ratio", ">", "utilization_ratio > 0.3"),
+        ("overdue_ratio", ">=", "overdue_ratio >= 0.3"),
+    ],
+    ids=["other figure", "other op"],
+)
+def test_a_threshold_compared_elsewhere_is_misbound_and_said_as_compared(figure, op, where):
+    compared = {"compared": {"expression": col(figure), "op": op, "value": 0.3}}
+    [m] = misbound(spec(measures=COUNT, filters=[compared]), [HIGH])
+    assert (m.part.role, m.written) == ("threshold", where)
+
+
+def test_a_threshold_compared_with_a_list_binds_none():
+    listed = {"table": "bank.risk", "column": "overdue_ratio", "op": ">", "value": ["0.3"]}
+    found = misbound(spec(measures=COUNT, filters=[listed]), [HIGH])
+    assert [m.part.number for m in found] == ["0.3"]
+
+
+def test_a_number_written_nowhere_is_the_presence_check_s_whatever_else_the_spec_writes():
+    figure = plus(times(num(0.6), col("behaviour")), _segment(2, 1))
+    filters = [
+        {"compared": {"expression": col("relation"), "op": ">", "value": 2}},
+        {"table": "bank.risk", "column": "utilization_ratio", "op": ">", "value": "0.5"},
+    ]
+    assert misbound(spec(measures=[avg_of(figure)], filters=filters), [HIGH]) == []
+
+
+def test_every_part_of_every_definition_held_in_parts_is_checked_whatever_comes_before_it():
+    whole = HIGH.model_copy(update={"whole": True, "id": "d00000001", "term": "w"})
+    # 0.6 bound on behaviour, 0.4 on another figure than relation.
+    other = plus(times(num(0.6), col("behaviour")), times(num(0.4), col("utilization_ratio")))
+    found = misbound(spec(measures=[avg_of(other)]), [whole, WEIGHTS])
+    assert [(m.definition, m.term, m.part.number, m.written) for m in found] == [
+        (WEIGHTS.id, "t", "0.4", "(0.4 * utilization_ratio)")
+    ]
+
+
+def test_the_writer_is_told_and_the_answer_says_each_number_where_it_applies_and_is_written():
+    swapped = plus(times(col("behaviour"), num(0.4)), times(col("relation"), num(0.6)))
+    found = misbound(spec(measures=[avg_of(swapped)]), [WEIGHTS])
+    assert repair(found) == (
+        "[told.misbound] 사람이 준 정의의 숫자를 정의와 다른 자리에 썼습니다:\n"
+        "- 't'의 0.6: 정의는 `behaviour * 0.6`, 스펙은 `(relation * 0.6)`\n"
+        "- 't'의 0.4: 정의는 `relation * 0.4`, 스펙은 `(behaviour * 0.4)`\n"
+        "각 숫자를 정의가 쓰는 컬럼과 연산(비교) 그대로 쓰세요."
+    )
+    assert [n.params for n in said(found)] == [
+        {"term": "t", "number": "0.6", "told": "behaviour * 0.6", "written": "(relation * 0.6)"},
+        {"term": "t", "number": "0.4", "told": "relation * 0.4", "written": "(behaviour * 0.4)"},
+    ]
+
+
+def test_a_weight_on_a_mapping_is_bound_by_the_product_never_by_the_mapping_writing_its_number():
+    doubled = parts(figure=times(num(2), _segment(2, 1)), words="segment A is 2, B is 1, times 2")
+    assert misbound(spec(measures=[avg_of(times(num(2), _segment(2, 1)))]), [doubled]) == []
+    [m] = misbound(spec(measures=[avg_of(_segment(2, 1))]), [doubled])
+    assert (m.part.role, m.told(), m.written) == (
+        "weight",
+        "mapped(segment) * 2",
+        "mapped(segment)",
+    )
+
+
+def test_a_number_beside_the_code_s_own_node_or_a_case_is_said_by_its_id_or_as_a_case():
+    d = score()
+    kept = placed(spec(measures=[avg_of(times({"definition": d.id}, num(0.6)))]), {d.id: d}).spec
+    [m] = misbound(kept, [WEIGHT, d])
+    assert m.written == f"({d.id} * 0.6)"
+    over = {"table": "bank.risk", "column": "overdue_ratio", "op": ">", "value": "0.5"}
+    band = {
+        "case": {
+            "branches": [{"when": over, "then": col("behaviour")}],
+            "otherwise": col("relation"),
+        }
+    }
+    [m] = misbound(spec(measures=[avg_of(times(band, num(0.6)))]), [WEIGHT])
+    assert m.written == "(case * 0.6)"
