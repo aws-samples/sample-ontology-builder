@@ -559,6 +559,17 @@ COMPUTED_NOTES = frozenset(
         "top.ties_key_low",
         "top.ties_columns",
         "top.ties_columns_low",
+        # Each group's place among the groups (derive.rank): its figure, the groups it is
+        # among and the order, as this SQL placed them; the phrases said inside them.
+        "rank.rank",
+        "rank.dense_rank",
+        "rank.percent_rank",
+        "rank.cume_dist",
+        "rank.ntile",
+        "rank.all",
+        "rank.each",
+        "rank.highest",
+        "rank.lowest",
         "compare.kept",
         "compare.unknown",
         "compare.none_kept",
