@@ -32,11 +32,13 @@ The numbers a structure writes are read off its models' fields (`own_numbers`), 
 list of them: a field of a number a model gains later is read too. A number of words (the
 person's, the question's) is read as the double a spec holds it as (`_double`): one past
 every double is none, and a part of one (a condition's value past every double) is never
-held.
+held. A condition's value of an exponent past the doubles' is no number at all
+(`decimal_of`, `_EXPONENTS`): never expanded into its digits, nor rounded to 0.
 """
 
 import math
 import re
+import sys
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -90,6 +92,12 @@ _WRITTEN = re.compile(
 # A number written as a percent: its n/100 is the person's too.
 _PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 _COMPARE_OPS = frozenset(get_args(CompareOp))
+# The decimal exponents of the doubles, from the least above zero's (5e-324) to the
+# largest's (1.8e308): every number a spec computes or compares with is a double
+# (spec.FiniteFloat), a told one is read as one (_double), and no column stores a number
+# past them (a DOUBLE is the widest; a DECIMAL's 38 digits are well inside). A value
+# written past them is no number (decimal_of), never expanded into its digits.
+_EXPONENTS = range(Decimal(math.ulp(0.0)).adjusted(), Decimal(sys.float_info.max).adjusted() + 1)
 
 
 class HeldRefused(PlanRefusal):
@@ -323,11 +331,14 @@ def placed(spec: QuerySpec, held: Mapping[str, HeldDefinition]) -> Placed:
 
 
 def decimal_of(text: str) -> Decimal | None:
+    """A value written, as the number it is exactly (30.0 is 30, 0.50 is 0.5, an integer
+    its digits): none for one that is no number, not finite, or of an exponent past the
+    doubles' (_EXPONENTS: never expanded into its digits, nor rounded to 0)."""
     try:
         value = Decimal(text.strip())
     except InvalidOperation, ValueError:
         return None
-    if not value.is_finite():
+    if not value.is_finite() or value.adjusted() not in _EXPONENTS:
         return None
     return Decimal(int(value)) if value == value.to_integral_value() else value.normalize()
 

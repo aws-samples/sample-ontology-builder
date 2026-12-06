@@ -2,7 +2,9 @@
 where a spec refers to them, taken out again, and held to what the model wrote by hand."""
 
 import json
+import time
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, get_args, get_origin
 
@@ -28,10 +30,12 @@ from core.query.plan.held import (
     applied_over,
     canonical,
     collapsed,
+    decimal_of,
     hand_written,
     literals,
     minted,
     one_pairing,
+    own_numbers,
     parts_of,
     placed,
     referenced,
@@ -1319,6 +1323,30 @@ def test_a_number_written_past_every_double_is_none_a_spec_holds_and_holds_no_pa
             others={},
         )
         assert found is None, value
+
+
+@pytest.mark.parametrize("value", ["1e1000000000", "-1e-1000000000"])
+def test_a_value_past_every_double_s_exponent_is_no_number_and_is_read_at_once(value):
+    # A condition's value so written is never expanded into its digits (a worker held for
+    # hours), nor read as 0 (the context's least exponent): no number, as one not finite.
+    written = Condition(table="bank.risk", column="overdue_ratio", op=">", value=value)
+    start = time.perf_counter()
+    shape, numbers, parts = canonical(written), list(own_numbers(written)), parts_of(written)
+    assert time.perf_counter() - start < 0.5
+    assert shape != canonical(written.model_copy(update={"value": "0"}))
+    assert (numbers, parts) == ([], [])
+
+
+def test_a_value_within_a_double_s_exponents_is_its_number_and_an_integer_prints_its_digits():
+    # The ends: the largest double's exponent (1.8e308) and the least one's above zero
+    # (5e-324) are a number's; one past either is none.
+    assert str(decimal_of("1e308")) == "1" + "0" * 308 and decimal_of("1e309") is None
+    assert decimal_of("1e-324") == Decimal("1e-324") and decimal_of("1e-325") is None
+    # An integer is its digits however written, a part's number too.
+    large = "12345678901234567890123456789012345678"  # a DECIMAL(38)'s whole digits
+    assert str(decimal_of(large)) == large and str(decimal_of("1.0e30")) == "1" + "0" * 30
+    [part] = parts_of(Condition(table="bank.risk", column="overdue_ratio", op=">", value="1e30"))
+    assert part.number == "1" + "0" * 30
 
 
 def test_every_field_of_a_number_is_a_number_the_structure_writes():
