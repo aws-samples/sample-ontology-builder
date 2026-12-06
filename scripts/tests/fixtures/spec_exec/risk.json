@@ -333,8 +333,8 @@
    "reading": "held_threshold_column",
    "twin": "risk_high_utilization",
    "question": {
-    "ko": "고객별로 고위험이었던 달이 몇 번인지 보여 주세요.",
-    "en": "Show how many high-risk months each customer had."
+    "ko": "고객마다 고위험이었던 달이 몇 번인지 보여 주세요. 그런 달이 없는 고객은 0으로 보여 주세요.",
+    "en": "Show how many high-risk months each customer had, a customer with none shown as 0."
    },
    "told": [
     {
@@ -365,6 +365,10 @@
       1
      ],
      [
+      "c2",
+      0
+     ],
+     [
       "c3",
       1
      ],
@@ -374,7 +378,7 @@
      ]
     ]
    },
-   "derivation": "overdue > 0.3: c1 Aug 0.35, c3 Jul 0.5, c4 Aug 0.4 (c1 Jul and c2 Aug are 0.3 exactly, not over)",
+   "derivation": "overdue > 0.3: c1 Aug 0.35, c3 Jul 0.5, c4 Aug 0.4 (c1 Jul and c2 Aug are 0.3 exactly, not over). Each customer is shown, one with no such month as 0 (the question asks a customer with none shown as 0).",
    "uses": [
     "held:condition"
    ],
@@ -384,12 +388,12 @@
      {
       "table": "bank.risk_monthly",
       "aggregation": "count",
-      "label": "고위험 달 수"
-     }
-    ],
-    "filters": [
-     {
-      "definition": "told:0"
+      "label": "고위험 달 수",
+      "filters": [
+       {
+        "definition": "told:0"
+       }
+      ]
      }
     ],
     "dimensions": [
@@ -406,8 +410,8 @@
    "reading": "held_threshold_column",
    "twin": "risk_high_overdue",
    "question": {
-    "ko": "고객별로 고위험이었던 달이 몇 번인지 보여 주세요.",
-    "en": "Show how many high-risk months each customer had."
+    "ko": "고객마다 고위험이었던 달이 몇 번인지 보여 주세요. 그런 달이 없는 고객은 0으로 보여 주세요.",
+    "en": "Show how many high-risk months each customer had, a customer with none shown as 0."
    },
    "told": [
     {
@@ -434,6 +438,14 @@
    "expected": {
     "rows": [
      [
+      "c1",
+      0
+     ],
+     [
+      "c2",
+      0
+     ],
+     [
       "c3",
       2
      ],
@@ -443,7 +455,7 @@
      ]
     ]
    },
-   "derivation": "utilization > 0.3: c3 Jul 0.5 and Aug 0.4, c4 Jul 0.6 (c2 Jul and c4 Aug are 0.3 exactly)",
+   "derivation": "utilization > 0.3: c3 Jul 0.5 and Aug 0.4, c4 Jul 0.6 (c2 Jul and c4 Aug are 0.3 exactly). Each customer is shown, one with no such month as 0 (the question asks a customer with none shown as 0).",
    "uses": [
     "held:condition"
    ],
@@ -453,12 +465,12 @@
      {
       "table": "bank.risk_monthly",
       "aggregation": "count",
-      "label": "고위험 달 수"
-     }
-    ],
-    "filters": [
-     {
-      "definition": "told:0"
+      "label": "고위험 달 수",
+      "filters": [
+       {
+        "definition": "told:0"
+       }
+      ]
      }
     ],
     "dimensions": [
@@ -705,8 +717,8 @@
    "reading": "held_pick_one_of_two",
    "twin": "risk_pick_score",
    "question": {
-    "ko": "고객별로 고위험이었던 달이 몇 번인지 보여 주세요.",
-    "en": "Show how many high-risk months each customer had."
+    "ko": "고객마다 고위험이었던 달이 몇 번인지 보여 주세요. 그런 달이 없는 고객은 0으로 보여 주세요.",
+    "en": "Show how many high-risk months each customer had, a customer with none shown as 0."
    },
    "told": [
     {
@@ -778,6 +790,10 @@
       1
      ],
      [
+      "c2",
+      0
+     ],
+     [
       "c3",
       1
      ],
@@ -787,7 +803,7 @@
      ]
     ]
    },
-   "derivation": "the high-risk condition alone, the score not computed: as risk_high_overdue",
+   "derivation": "the high-risk condition alone, the score not computed: as risk_high_overdue. Each customer is shown, one with no such month as 0 (the question asks a customer with none shown as 0).",
    "uses": [
     "held:condition"
    ],
@@ -797,12 +813,12 @@
      {
       "table": "bank.risk_monthly",
       "aggregation": "count",
-      "label": "고위험 달 수"
-     }
-    ],
-    "filters": [
-     {
-      "definition": "told:1"
+      "label": "고위험 달 수",
+      "filters": [
+       {
+        "definition": "told:1"
+       }
+      ]
      }
     ],
     "dimensions": [
@@ -824,14 +840,18 @@
    },
    "previous": {
     "question": {
-     "ko": "고객별로 고위험이었던 달이 몇 번인지 보여 주세요.",
-     "en": "Show how many high-risk months each customer had."
+     "ko": "고객마다 고위험이었던 달이 몇 번인지 보여 주세요. 그런 달이 없는 고객은 0으로 보여 주세요.",
+     "en": "Show how many high-risk months each customer had, a customer with none shown as 0."
     },
     "expected": {
      "rows": [
       [
        "c1",
        1
+      ],
+      [
+       "c2",
+       0
       ],
       [
        "c3",
@@ -843,19 +863,19 @@
       ]
      ]
     },
-    "derivation": "overdue > 0.3: c1 Aug 0.35, c3 Jul 0.5, c4 Aug 0.4",
+    "derivation": "overdue > 0.3: c1 Aug 0.35, c3 Jul 0.5, c4 Aug 0.4. Each customer is shown, one with no such month as 0 (the question asks a customer with none shown as 0).",
     "spec": {
      "answerable": true,
      "measures": [
       {
        "table": "bank.risk_monthly",
        "aggregation": "count",
-       "label": "고위험 달 수"
-      }
-     ],
-     "filters": [
-      {
-       "definition": "told:0"
+       "label": "고위험 달 수",
+       "filters": [
+        {
+         "definition": "told:0"
+        }
+       ]
       }
      ],
      "dimensions": [
@@ -896,12 +916,20 @@
       1
      ],
      [
+      "c2",
+      0
+     ],
+     [
+      "c3",
+      0
+     ],
+     [
       "c4",
       1
      ]
     ]
    },
-   "derivation": "the definition carried, the period added: August overdue > 0.3 is c1 0.35 and c4 0.4 (c2's 0.3 is not over)",
+   "derivation": "the definition carried, the period added: August overdue > 0.3 is c1 0.35 and c4 0.4 (c2's 0.3 is not over). Each customer is shown, one with no such month as 0 (the question asks a customer with none shown as 0).",
    "uses": [
     "held:condition",
     "follow_up:period"
@@ -913,12 +941,12 @@
       {
        "table": "bank.risk_monthly",
        "aggregation": "count",
-       "label": "고위험 달 수"
-      }
-     ],
-     "filters": [
-      {
-       "definition": "told:0"
+       "label": "고위험 달 수",
+       "filters": [
+        {
+         "definition": "told:0"
+        }
+       ]
       }
      ],
      "dimensions": [
@@ -940,12 +968,12 @@
       {
        "table": "bank.risk_monthly",
        "aggregation": "count",
-       "label": "고위험 달 수"
-      }
-     ],
-     "filters": [
-      {
-       "definition": "told:0"
+       "label": "고위험 달 수",
+       "filters": [
+        {
+         "definition": "told:0"
+        }
+       ]
       }
      ],
      "dimensions": [
@@ -974,14 +1002,18 @@
    },
    "previous": {
     "question": {
-     "ko": "고객별로 고위험이었던 달이 몇 번인지 보여 주세요.",
-     "en": "Show how many high-risk months each customer had."
+     "ko": "고객마다 고위험이었던 달이 몇 번인지 보여 주세요. 그런 달이 없는 고객은 0으로 보여 주세요.",
+     "en": "Show how many high-risk months each customer had, a customer with none shown as 0."
     },
     "expected": {
      "rows": [
       [
        "c1",
        1
+      ],
+      [
+       "c2",
+       0
       ],
       [
        "c3",
@@ -993,19 +1025,19 @@
       ]
      ]
     },
-    "derivation": "overdue > 0.3: c1 Aug 0.35, c3 Jul 0.5, c4 Aug 0.4",
+    "derivation": "overdue > 0.3: c1 Aug 0.35, c3 Jul 0.5, c4 Aug 0.4. Each customer is shown, one with no such month as 0 (the question asks a customer with none shown as 0).",
     "spec": {
      "answerable": true,
      "measures": [
       {
        "table": "bank.risk_monthly",
        "aggregation": "count",
-       "label": "고위험 달 수"
-      }
-     ],
-     "filters": [
-      {
-       "definition": "told:0"
+       "label": "고위험 달 수",
+       "filters": [
+        {
+         "definition": "told:0"
+        }
+       ]
       }
      ],
      "dimensions": [
@@ -1092,12 +1124,12 @@
      {
       "table": "bank.risk_monthly",
       "aggregation": "count",
-      "label": "고위험 달 수"
-     }
-    ],
-    "filters": [
-     {
-      "definition": "told:0"
+      "label": "고위험 달 수",
+      "filters": [
+       {
+        "definition": "told:0"
+       }
+      ]
      }
     ],
     "dimensions": [
