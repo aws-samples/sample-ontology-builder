@@ -46,6 +46,7 @@ from core.query.plan.held import (
     tagged,
     unplaced,
 )
+from core.query.plan_only import relationship
 from core.query.relative_days import as_written, resolved
 from core.query.scope_choice import every_reading, picked, picked_all_notes, scope_choice
 from core.query.service_choice import person_words
@@ -59,6 +60,12 @@ if TYPE_CHECKING:
     from core.query.defined_concepts import Refused
 
 type Outcome = tuple[Answer, Fallthrough | None]
+
+# Why a reading sent back before it compiled was: for what it holds of the question or of
+# what the person told (a condition dropped, a number told held nowhere, a value no one
+# gave, another service's table, a question back the scope or a value settles), never for
+# a compiler's refusal it never had (answer._spec_path; its cause, AttemptState.sent).
+SENT_BACK = "sent_back"
 
 
 @dataclass(frozen=True)
@@ -79,12 +86,42 @@ class AttemptState:
     roles_locked: bool = False
     via_repair: ViaRepair | None = None
     via_refused: Outcome | None = None
+    # What a reading sent back before it compiled (SENT_BACK) was sent back for: the code
+    # of its first cause, its fall-through's should no reading after it answer.
+    sent: str = ""
+    # The reading read again to mend one part of it (mend), and the relationships it
+    # selects (plan_only.relationship) when its roles are locked: the reading after it
+    # runs only if it keeps them (answer._spec_path).
+    mended: int | None = None
+    kept: str | None = None
 
     def can_read(self, attempt: int) -> bool:
         return not (
             attempt >= self.readings
             or (self.via_repair is not None and attempt > 1)
-            or (self.roles_locked and not (self.via_repair is not None and attempt == 1))
+            or (self.roles_locked and not self._mends(attempt))
+        )
+
+    def _mends(self, attempt: int) -> bool:
+        """Whether a reading whose roles are locked is read again only to mend one part
+        of the one before it: the one reference a via repair rewrites, or the part it was
+        sent back for (mend), its relationships kept. One that failed to compile or run,
+        or was doubted, is not read again: only it may run."""
+        return (self.via_repair is not None and attempt == 1) or (
+            self.kept is not None and self.mended == attempt - 1
+        )
+
+    def mend(
+        self, attempt: int, spec: QuerySpec, diagnostic: str, why: str, code: str = ""
+    ) -> AttemptState:
+        """This reading read once more to mend one part of it (`why`, told `diagnostic`):
+        a number told, a condition, a value, the days, an output's label, never its
+        relationships. Of one whose roles are locked, those it selects are kept."""
+        kept = self.kept
+        if kept is None and self.roles_locked and self.written is not None:
+            kept = relationship(self.written, self.snapshot)
+        return replace(
+            self, failed=(spec, diagnostic), why=why, sent=code, mended=attempt, kept=kept
         )
 
     def correction(self) -> SpecFailure | None:

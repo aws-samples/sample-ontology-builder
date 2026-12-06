@@ -201,6 +201,10 @@ class Fallthrough(BaseModel):
     # that answer's SQL takes (claims.attempt_shown): a neutral word on the attempt; the
     # reason itself stays for the fall-through report.
     shown: Note | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Of a question held from every later path (kind plan_refused, answer._held): the
+    # plan-only construct that held it (plan_only.CONSTRUCTS: join.via, membership, ...);
+    # its code and reason stay those of the failure it was held after.
+    held_by: str = Field(default="", exclude_if=lambda v: not v)
 
 
 @dataclass(frozen=True)

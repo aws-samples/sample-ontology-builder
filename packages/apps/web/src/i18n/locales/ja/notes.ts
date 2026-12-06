@@ -500,6 +500,8 @@ export default {
     retried_missing_found:
       '最初の解釈がカタログまたはこの会話にあるものをないとして答えなかったため、解釈し直しました。',
     retried_unshown: '最初の結果が質問の求めた表示を示していなかったため、解釈し直しました。',
+    retried_sent_back:
+      '最初の解釈が質問やいただいた回答の一部を反映していなかったため、解釈し直しました。',
     figure_left_out: "'{{figure}}' は計算していません。計算に必要なもの: {{needs}}",
     constant_figure_kept: '{{measure}}はすべてのグループで{{value}}です。',
     catalog_linked: '質問に関係するテーブルだけを詳しく送りました（他のテーブルは名前のみ）。',

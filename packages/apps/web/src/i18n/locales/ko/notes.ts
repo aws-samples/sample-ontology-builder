@@ -508,6 +508,7 @@ export default {
     retried_missing_found:
       '첫 해석이 카탈로그나 이 대화에 있는 것을 없다며 답하지 않아 다시 해석했습니다.',
     retried_unshown: '첫 결과가 질문이 보여 달라고 한 것을 보이지 않아 다시 해석했습니다.',
+    retried_sent_back: '첫 해석이 질문이나 답해 주신 말의 일부를 담지 않아 다시 해석했습니다.',
     figure_left_out: "'{{figure}}'은(는) 계산하지 않았습니다. 계산에 필요한 것: {{needs}}",
     constant_figure_kept: '{{measure}}은(는) 모든 그룹에서 {{value}}(으)로 같습니다.',
     catalog_linked: '질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).',
