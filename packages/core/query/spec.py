@@ -6,6 +6,7 @@ The model writes only this; the compiler decides tables, joins and SQL.
 import hashlib
 import json
 import math
+from collections.abc import Callable, Iterable, Iterator
 from datetime import date
 from typing import Any, Literal, Self
 
@@ -445,13 +446,18 @@ class Expression(BaseModel):
     )
     left: Expression | None = None
     right: Expression | None = None
+    case: Case | None = Field(
+        default=None,
+        description="조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 "
+        "맞는 조건의 then, 맞는 것이 없으면 otherwise(없으면 그 행은 값이 없다)",
+    )
 
     @model_validator(mode="after")
     def _one_node(self) -> Self:
-        kinds = [x is not None for x in (self.column, self.number, self.mapped, self.op)]
+        kinds = [x is not None for x in (self.column, self.number, self.mapped, self.op, self.case)]
         if sum(kinds) != 1:
             raise PydanticCustomError(
-                "expression_node", "an expression node is one of column, number, mapped, op"
+                "expression_node", "an expression node is one of column, number, mapped, op, case"
             )
         if (self.op is not None) != (self.left is not None and self.right is not None) or (
             self.op is None and (self.left is not None or self.right is not None)
@@ -466,15 +472,213 @@ class Expression(BaseModel):
         return self
 
     def size(self) -> int:
-        return 1 + sum(e.size() for e in (self.left, self.right) if e is not None)
+        """Its nodes, a case's branches' and the numbers its conditions compare too."""
+        inside = [e for e in (self.left, self.right) if e is not None]
+        if self.case is not None:
+            inside += [b.then for b in self.case.branches]
+            inside += [self.case.otherwise] if self.case.otherwise is not None else []
+            inside += [e for b in self.case.branches for e in expressions_of(b.when)]
+        return 1 + sum(e.size() for e in inside)
 
     def columns(self) -> list[tuple[str, str]]:
-        """(table, column) of each column it reads, a mapped one's too, in order."""
+        """(table, column) of each column it reads, a mapped one's and a case's conditions'
+        too, in order."""
         if self.column is not None:
             return [(self.column.table, self.column.column)]
         if self.mapped is not None:
             return [(self.mapped.table, self.mapped.column)]
+        if self.case is not None:
+            found = []
+            for b in self.case.branches:
+                found += condition_columns(b.when)
+                found += b.then.columns()
+            return found + (self.case.otherwise.columns() if self.case.otherwise else [])
         return [c for e in (self.left, self.right) if e is not None for c in e.columns()]
+
+
+# The most branches a case or a set of labels holds.
+CASE_BRANCHES = 16
+# The most nodes a condition tree holds (its groups and its leaves), and the most groups
+# nested in one another along it: a definition a person or a document writes out (definition
+# table cond.tree). Past them a tree is refused with a code (plan/conditions.py), not by the
+# schema, so that the writer is told which.
+CONDITION_NODES = 32
+CONDITION_DEPTH = 4
+CompareOp = Literal["=", "!=", ">", ">=", "<", "<="]
+
+
+class CaseBranch(BaseModel):
+    """One branch of a case: the number of the rows its condition holds on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    when: Condition | ConditionTree = Field(description="이 행의 조건 (filters와 같은 꼴)")
+    then: Expression = Field(description="그 조건일 때의 수 (number 하나, 또는 식)")
+
+
+class Case(BaseModel):
+    """A number chosen by ordered conditions on the row (definition table expression.case):
+    the first branch whose condition holds gives its number, none `otherwise` (None: no
+    number, NULL)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    branches: list[CaseBranch] = Field(min_length=1, max_length=CASE_BRANCHES)
+    otherwise: Expression | None = Field(
+        default=None, description="어느 조건도 아닐 때의 수. 말이 정하지 않았으면 null"
+    )
+
+
+class NumbersCompared(BaseModel):
+    """A number computed on each row compared with a number, or with another number computed
+    on it (definition table cond.tree): a row of no number on either side holds no
+    comparison, `!=` none either."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expression: Expression = Field(
+        description="행마다 계산하는 수 (measures의 expression과 같은 꼴)"
+    )
+    op: CompareOp
+    value: float | None = Field(default=None, description="숫자와 견줄 때 그 숫자")
+    other: Expression | None = Field(
+        default=None, description="행마다 계산하는 다른 수와 견줄 때 그 식"
+    )
+
+    @model_validator(mode="after")
+    def _one_side(self) -> Self:
+        if (self.value is None) == (self.other is None):
+            raise PydanticCustomError("compared_side", "compared takes a value or another")
+        if self.value is not None and not math.isfinite(self.value):
+            raise PydanticCustomError("compared_number", "a compared number is finite")
+        return self
+
+
+class ConditionTree(BaseModel):
+    """A node of a condition tree (definition table cond.tree): the rows where every one of
+    its conditions holds (all_of), at least one (any_of) or none (none_of); or a leaf that
+    is no column's condition: a number computed on each row compared (compared), or a
+    group's figure compared (figure: the branches of a measure's labels only). Its other
+    leaves are Conditions on a column, each read as a filter is. Exactly one of them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    all_of: list[Condition | ConditionTree] = Field(
+        default=[], description="모두 맞는 행 (그리고, AND)"
+    )
+    any_of: list[Condition | ConditionTree] = Field(
+        default=[], description="하나라도 맞는 행 (또는, OR): 서로 다른 컬럼의 조건도 된다"
+    )
+    none_of: list[Condition | ConditionTree] = Field(
+        default=[], description="어느 것도 맞지 않는 행 (아닌, NOT): 그 컬럼 값이 없는 행도 든다"
+    )
+    compared: NumbersCompared | None = Field(
+        default=None, description="행마다 계산한 수를 숫자나 다른 식과 견주는 조건"
+    )
+    figure: MeasureCompare | None = Field(
+        default=None,
+        description="그룹의 수치(measures의 순서)를 숫자나 다른 수치와 견주는 조건: 측정값의 "
+        "labels에서만",
+    )
+
+    @model_validator(mode="after")
+    def _one_node(self) -> Self:
+        kinds = [
+            bool(self.all_of),
+            bool(self.any_of),
+            bool(self.none_of),
+            self.compared is not None,
+            self.figure is not None,
+        ]
+        if sum(kinds) != 1:
+            raise PydanticCustomError(
+                "condition_node",
+                "a condition tree node is one of all_of, any_of, none_of, compared, figure",
+            )
+        return self
+
+    @property
+    def items(self) -> list[Condition | ConditionTree]:
+        """The conditions a group holds (none for a leaf)."""
+        return self.all_of or self.any_of or self.none_of
+
+
+def condition_leaves(
+    c: Condition | ConditionTree,
+) -> Iterator[Condition | NumbersCompared | MeasureCompare]:
+    """Every leaf of a condition (itself, when it is one), in order."""
+    if isinstance(c, Condition):
+        yield c
+    elif c.compared is not None:
+        yield c.compared
+    elif c.figure is not None:
+        yield c.figure
+    else:
+        for inner in c.items:
+            yield from condition_leaves(inner)
+
+
+def column_leaves(items: Iterable[Condition | ConditionTree]) -> list[Condition]:
+    """The conditions on a column anywhere in these conditions' trees, in order."""
+    return [x for c in items for x in condition_leaves(c) if isinstance(x, Condition)]
+
+
+def required(items: Iterable[Condition | ConditionTree]) -> list[Condition]:
+    """The conditions on a column every row these keep holds: each one of them, and those
+    under an all_of of them (never one under any_of or none_of: an alternative, or a
+    complement)."""
+    found = []
+    for c in items:
+        if isinstance(c, Condition):
+            found.append(c)
+        elif c.all_of:
+            found += required(c.all_of)
+    return found
+
+
+def expressions_of(c: Condition | ConditionTree) -> list[Expression]:
+    """The numbers computed on each row a condition compares."""
+    return [
+        e
+        for x in condition_leaves(c)
+        if isinstance(x, NumbersCompared)
+        for e in (x.expression, x.other)
+        if e is not None
+    ]
+
+
+def with_leaves(
+    c: Condition | ConditionTree, f: Callable[[Condition], Condition]
+) -> Condition | ConditionTree:
+    """A condition with each condition on a column in it as `f` writes it (a rename, a
+    table read in its place), the rest of the tree as it is."""
+    if isinstance(c, Condition):
+        return f(c)
+    if not c.items:
+        return c
+    kind = "all_of" if c.all_of else "any_of" if c.any_of else "none_of"
+    return c.model_copy(update={kind: [with_leaves(x, f) for x in c.items]})
+
+
+def tree_shape(c: Condition | ConditionTree) -> tuple[int, int]:
+    """A condition's nodes (its groups and its leaves) and the groups nested along its
+    deepest path (a leaf alone: one node, depth 0). A number a compared leaf computes counts
+    as its leaf, the expression's own size held by EXPRESSION_NODES."""
+    if isinstance(c, Condition) or not c.items:
+        return 1, 0
+    shapes = [tree_shape(x) for x in c.items]
+    return 1 + sum(n for n, _ in shapes), 1 + max(d for _, d in shapes)
+
+
+def condition_columns(c: Condition | ConditionTree) -> list[tuple[str, str]]:
+    """(table, column) of each column a condition reads, its numbers' too, in order."""
+    found = []
+    for x in condition_leaves(c):
+        if isinstance(x, Condition):
+            found.append((x.table, x.column))
+        elif isinstance(x, NumbersCompared):
+            found += x.expression.columns() + (x.other.columns() if x.other else [])
+    return found
 
 
 class Overall(BaseModel):
@@ -498,9 +702,41 @@ class Overall(BaseModel):
         return self
 
 
+class LabelBranch(BaseModel):
+    """One branch of labels: the label of what its condition holds on."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    when: Condition | ConditionTree = Field(
+        description="이 이름표의 조건: 차원이면 행의 조건(filters와 같은 꼴), 측정값이면 그룹 "
+        "수치의 조건(figure)"
+    )
+    label: str = Field(
+        min_length=1,
+        max_length=200,
+        description="그 조건일 때 보일 이름표: 질문·답변·문서가 쓴 말 그대로",
+    )
+
+
+class Labels(BaseModel):
+    """A label chosen by ordered branches (definition table dim.labels, measure.labels): the
+    first branch whose condition holds gives its label, none `otherwise` (None: no label).
+    The labels are the question's words, carried as they are."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    branches: list[LabelBranch] = Field(min_length=1, max_length=CASE_BRANCHES)
+    otherwise: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description="어느 조건도 아닐 때의 이름표. 말하지 않았으면 null(이름표 없음)",
+    )
+
+
 class Measure(BaseModel):
-    """A published metric, an ad-hoc aggregate over one mapped column, or a figure
-    derived from the other measures."""
+    """A published metric, an ad-hoc aggregate over one mapped column, a figure derived
+    from the other measures, or a label chosen by its group's figures."""
 
     metric: str | None = Field(
         default=None, description="지표 id. 등록된 지표가 맞으면 이것을 쓴다"
@@ -525,7 +761,7 @@ class Measure(BaseModel):
         description="이 측정값에만 걸리는 rows_in: 같은 대상이 어떤 테이블에 (다음 기간에) "
         "행이 있는 경우만 (예: 리텐션의 분자)",
     )
-    filters: list[Condition] = Field(
+    filters: list[Condition | ConditionTree] = Field(
         default=[],
         description="이 측정값에만 걸리는 조건: 조건을 만족하는 행만 세거나 더할 때 "
         "(예: 비율의 분자). 질문 전체에 걸 조건은 QuerySpec.filters",
@@ -604,6 +840,12 @@ class Measure(BaseModel):
         "(예: 전체 평균, 그 지역 전체 합계). 비교(compare)나 파생(derive)에 쓴다. 집계나 "
         "지표일 때만, 순위의 기준은 아니다",
     )
+    labels: Labels | None = Field(
+        default=None,
+        description="그룹마다 그 그룹의 수치로 고르는 이름표(상태·등급): branches의 when은 "
+        "figure(measures의 순서로 그 그룹의 수치를 견줌). 이때 metric·aggregation·table·"
+        "column은 비운다. 순위·비교·파생의 기준은 아니다",
+    )
     ranked_by: str | None = Field(
         default=None,
         description="top_share가 있을 때만: 이 측정값은 바깥 그룹마다 안쪽 행 중 이 안쪽 "
@@ -638,6 +880,11 @@ class Dimension(BaseModel):
         default=False,
         description="time_grain 기준에서 행이 없는 구간도 0으로 채워 보일 때 "
         "(시간 기준 하나일 때만)",
+    )
+    labels: Labels | None = Field(
+        default=None,
+        description="행마다 조건으로 고르는 이름표로 나누거나 보일 때(구간·등급의 이름): "
+        "branches의 when은 행의 조건. 이때 column은 비우고 table은 세는 테이블",
     )
 
 
@@ -1059,7 +1306,11 @@ class QuerySpec(BaseModel):
         "테이블의 해당 기록을 목록에 남깁니다. 집계·인사·확인 질문에는 null. 출력 컬럼 순서로 "
         "정하지 말고 질문이 어떤 기록을 묻는지로 정합니다.",
     )
-    filters: list[Condition] = []
+    filters: list[Condition | ConditionTree] = Field(
+        default=[],
+        description="질문의 행 조건: 모두 맞는 행만(AND). 서로 다른 컬럼의 또는(OR)·아닌(NOT)과 "
+        "행마다 계산한 수의 비교는 조건 나무(any_of·all_of·none_of·compared)로",
+    )
     # Which figure in time the question asks for, in its own words: a count over the
     # period ("7월 활성 유저 수"), the state of each day ("그날 기준", "보유"), a total
     # to date ("누적", "지금까지"), or said by none of them. Read by the code against each
@@ -1245,3 +1496,7 @@ def spec_hash(spec: QuerySpec) -> str:
         separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+
+for _model in (Expression, CaseBranch, Case, NumbersCompared, ConditionTree, LabelBranch, Labels):
+    _model.model_rebuild()

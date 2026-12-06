@@ -23,7 +23,19 @@ from core.knowledge.semantics import _norm, namesakes
 from core.knowledge.sql import table_cover
 from core.knowledge.time_sense import last_activity
 from core.query.notes import Note, note
-from core.query.spec import Measure, QuerySpec
+from core.query.spec import (
+    Condition,
+    ConditionTree,
+    Measure,
+    QuerySpec,
+    condition_columns,
+    required,
+)
+
+
+def _tables_of(conditions: list[Condition | ConditionTree]) -> set[str]:
+    """The tables these conditions read: each column of a tree's too."""
+    return {t for c in conditions for t, _ in condition_columns(c) if t}
 
 
 def _plain(measure: Measure) -> bool:
@@ -58,7 +70,7 @@ def _context_tables(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measu
         if t
     }
     found |= {d.table for d in spec.dimensions if d.table}
-    found |= {c.table for c in [*spec.filters, *measure.filters] if c.table}
+    found |= _tables_of([*spec.filters, *measure.filters])
     return found
 
 
@@ -257,7 +269,7 @@ def _apart_from_its_day(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: M
     the subject) by a join that does not meet each row on its own day (not measured
     aligned: it is read as it is on its newest day), or "": the state of the day asked
     would be another day's (the definition table's sense.event_day)."""
-    asked = {c.table for c in [*spec.filters, *measure.filters]}
+    asked = _tables_of([*spec.filters, *measure.filters])
     asked |= {d.table for d in spec.dimensions if d.table and not d.time_grain}
     for target in sorted(asked - {measure.table}):
         for chain in _shortest_paths(snapshot, measure.table or "", target):
@@ -296,7 +308,7 @@ def _reads_entries(spec: QuerySpec, measure: Measure) -> bool:
     """Whether the measure counts a sticky value's entries: its own conditions or the
     question's say so, or its reading of its metric."""
     return measure.reading == "entries" or any(
-        c.reading == "entries" for c in [*measure.filters, *spec.filters]
+        c.reading == "entries" for c in required([*measure.filters, *spec.filters])
     )
 
 
@@ -322,7 +334,7 @@ def _over_a_period(
     # apart there, "유저 ARPPU" beside "ARPPU").
     # Read only where the spec's other columns are reached from it too (a breakdown by
     # the snapshot's own column stays the snapshot's figure: no event row reaches it).
-    asked = {d.table for d in spec.dimensions if d.table} | {c.table for c in spec.filters}
+    asked = {d.table for d in spec.dimensions if d.table} | _tables_of(spec.filters)
     events = sorted(
         (
             m
@@ -380,7 +392,7 @@ def _covering(
         (first is not None and first > period.start) or (last is not None and last < period.start)
     ):
         return None
-    asked = {d.table for d in spec.dimensions if d.table} | {c.table for c in spec.filters}
+    asked = {d.table for d in spec.dimensions if d.table} | _tables_of(spec.filters)
 
     def entity_count(m: MetricKnowledge) -> bool:
         other = tables.get(m.table)
@@ -469,7 +481,7 @@ def _history(
     period = spec.period
     assert period is not None
     tables = {t.id: t for t in snapshot.tables}
-    asked = {d.table for d in spec.dimensions if d.table} | {c.table for c in spec.filters}
+    asked = {d.table for d in spec.dimensions if d.table} | _tables_of(spec.filters)
 
     def counted_then(m: MetricKnowledge) -> bool:
         other = tables.get(m.table)
@@ -519,7 +531,7 @@ def _over_inner(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         answerable=True,
         measures=over.measures,
         dimensions=over.dimensions,
-        filters=over.filters,
+        filters=list[Condition | ConditionTree](over.filters),
         period=over.period or spec.period,
         windows=over.windows,
         rows_in=over.rows_in,

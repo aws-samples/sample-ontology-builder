@@ -99,11 +99,15 @@ PLAIN = snapshot(
 # value of a column as is never assumed (query/semantics/mappings.md): asked with
 # concrete proposals, an agreed one this analysis's assumption, one taken none of left
 # out and named with what it needs (query/value_mappings.py, query/proposals.py).
+# Repinned 2026-12-05 for intent: conditions joined by or or not, and numbers computed on
+# each row compared, are a condition tree; a number chosen by conditions is a `case`; a
+# label of each row is a dimension's `labels`, of each group by its figures a measure's
+# (plan/conditions.py); a label or a line is the question's own.
 # Repinned 2026-12-06 for intent, sparql and direct: a figure is left out only after its
 # formula or mapping was asked in this conversation and not given; before that, asked
 # (query/semantics/mappings.md; proposals.left_unasked).
 BEFORE = {
-    intent: "9ec6c976e7d366221cc8707a4473a4b8eb6645c097177b8fb18011799225ac05",
+    intent: "16b3ec2552b6f65197143e28b05b38920a9fa4ca45819e25d014a1349e965370",
     sparql: "aab636b9d59873049a60dc4686aab9d95e5384a76587da5aeb5389a203a2615b",
     direct: "7678f24ff8215b2953a57f9b2742cb5a295ecbd3bff423811d09afd9dcff2e5c",
 }

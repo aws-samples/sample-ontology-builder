@@ -172,7 +172,17 @@ from core.query.shown_values import (
     no_value_notes,
 )
 from core.query.sparql import CONSTRUCT_MISSING, construct_refusal
-from core.query.spec import ROWS_SHOWN, Clarification, Condition, Measure, Option, QuerySpec
+from core.query.spec import (
+    ROWS_SHOWN,
+    Clarification,
+    Condition,
+    ConditionTree,
+    Measure,
+    Option,
+    QuerySpec,
+    column_leaves,
+    condition_columns,
+)
 from core.query.spec_result import all_empty as _all_empty
 from core.query.spec_result import says_nothing as _says_nothing
 from core.query.spec_result import zero as _zero
@@ -935,7 +945,8 @@ def _row_scope_before_fresh(
         )
         or any(d.rows_in or d.bins is not None or d.time_grain or d.fill for d in spec.dimensions)
         or any(
-            c.code_set
+            not isinstance(c, Condition)  # a tree (any_of, none_of, compared): no shortcut
+            or c.code_set
             or c.reading
             or c.op not in {"=", "in", "like"}
             or (c.op == "like" and (not isinstance(c.value, str) or contained_term(c.value)))
@@ -946,7 +957,7 @@ def _row_scope_before_fresh(
     candidate = canonical_tables(spec.model_copy(deep=True), snapshot.table_aliases)
     tables = {table.id: table for table in snapshot.tables}
     references = [(d.table, d.column) for d in candidate.dimensions]
-    references.extend((c.table, c.column) for c in candidate.filters)
+    references.extend((c.table, c.column) for c in column_leaves(candidate.filters))
     for table_id, column_name in references:
         table = tables.get(table_id)
         column = next((c for c in table.columns if c.name == column_name), None) if table else None
@@ -2218,7 +2229,7 @@ def _held_by(
         return None
     tables = [r.table for o in asking.options for r in o.refers if r.table]
 
-    for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
+    for c in column_leaves([*spec.filters, *(f for m in spec.measures for f in m.filters)]):
         values = c.value if isinstance(c.value, list) else [c.value]
         if c.op not in ("=", "in") or not (set(values) & said):
             continue
@@ -2247,7 +2258,7 @@ def _quoted_absent(
     if not said or probe is None:
         return None
     shown = note_names(snapshot)
-    for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
+    for c in column_leaves([*spec.filters, *(f for m in spec.measures for f in m.filters)]):
         values = c.value if isinstance(c.value, list) else [c.value]
         if c.op not in ("=", "in"):
             continue
@@ -3912,9 +3923,21 @@ def _lost_conditions(snapshot: KnowledgeSnapshot, before: QuerySpec, after: Quer
     if len(before.measures) != len(after.measures):
         return True
     read = set(_read(snapshot, after, scope_refs=True))
-    shared = [f for f in before.filters if f.table in read]
+
+    def on_read(c: Condition | ConditionTree) -> bool:
+        return any(t in read for t, _ in condition_columns(c))
+
+    def lost(items: list[Condition | ConditionTree], a: Measure) -> bool:
+        # A tree is kept only as written (among the measure's or the spec's own); a
+        # condition as unkept reads one.
+        held = [*a.filters, *after.filters]
+        conditions = [c for c in items if isinstance(c, Condition)]
+        trees = [c for c in items if not isinstance(c, Condition)]
+        return bool(unkept(snapshot, conditions, after, a)) or any(t not in held for t in trees)
+
+    shared = [f for f in before.filters if on_read(f)]
     return any(
-        unkept(snapshot, [*(f for f in b.filters if f.table in read), *shared], after, a)
+        lost([*(f for f in b.filters if on_read(f)), *shared], a)
         for b, a in zip(before.measures, after.measures, strict=True)
     )
 

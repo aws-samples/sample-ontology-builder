@@ -90,8 +90,9 @@ from test_family_partitions import combined_refused
 from test_join_days import BY_COUNTRY as DAYS_ASKED
 from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
 from test_json_fields import list_rows_refused
+from test_plan_conditions import conditions_refused
 from test_plan_entered import KNOWN as STICKY
-from test_plan_entered import USERS, _with_metrics, churned, metric_spec
+from test_plan_entered import USERS, _with_metrics, churned, entries_beside, metric_spec
 from test_plan_entered import spec as sticky_spec
 from test_plan_expression import expression_refused
 from test_plan_join_snapshot_day import DAY_BY_DAY as JOINED_STATE_ASKED
@@ -1420,6 +1421,7 @@ def plan_refusals() -> set[str]:
         _refusal(sticky_spec(churned("holders", value="RETURN")), STICKY),
         _refusal(sticky_spec(churned("entries", value=["CHURN", "ACTIVE"], op="in")), STICKY),
         _refusal(sticky_spec(churned("entries")), UNFOLLOWED),
+        _refusal(sticky_spec(entries_beside("any_of")), STICKY),
         _refusal(metric_spec("dw.users.churned"), STICKY_METRICS),
         _refusal(metric_spec("dw.users.users", "holders"), STICKY_METRICS),
         # A population picked first, and a period said from a stated day
@@ -1442,6 +1444,8 @@ def plan_refusals() -> set[str]:
         # test_plan_overall.py).
         *(_refusal(s, k) for s, k in inner_refused()),
         *(_refusal(s, k) for s, k in overall_refused()),
+        # Conditions as a tree, and labels (test_plan_conditions.py).
+        *(_refusal(s, k) for s, k in conditions_refused()),
     }
 
 
