@@ -154,6 +154,33 @@ def test_ntile_gives_the_first_buckets_one_more_and_splits_ties_by_the_groups_ke
     ]
 
 
+# Three reps tied at 70, one of no key (its deal names none), inserted against their keys'
+# order: R1 100, R5 70, R9 70, (none) 70, R7 50.
+TIED = [
+    ("e1", None, "B", "won", 70.0, date(2026, 7, 1)),
+    ("e2", "R9", "B", "won", 70.0, date(2026, 7, 2)),
+    ("e3", "R5", "A", "won", 70.0, date(2026, 7, 3)),
+    ("e4", "R1", "A", "won", 100.0, date(2026, 7, 4)),
+    ("e5", "R7", "B", "won", 50.0, date(2026, 7, 5)),
+]
+
+
+@pytest.mark.parametrize("inserted", ["against the keys", "along them"])
+def test_ntile_splits_a_tie_by_the_groups_keys_ascending_a_group_of_no_key_last(inserted):
+    rows = TIED if inserted == "against the keys" else TIED[::-1]
+    _, got = answered(spec(total(), place("ntile", buckets=5)), rows={"crm.deals": rows})
+    # Five groups in five buckets: the tie at 70 fills buckets 2 to 4 by the rep's key,
+    # whatever order the rows came in, and the rep of no key after the others.
+    expected = [
+        ("R1", 100.0, 1),
+        ("R5", 70.0, 2),
+        ("R9", 70.0, 3),
+        (None, 70.0, 4),
+        ("R7", 50.0, 5),
+    ]
+    assert got == sorted(expected, key=repr)
+
+
 def test_a_place_counts_every_group_of_the_question_s_rows_then_keeps_by_it():
     top_quartile = [{"measure": 1, "op": "=", "value": 1}]
     planned, every = answered(spec(total(), place("ntile", buckets=4), compare=top_quartile))
