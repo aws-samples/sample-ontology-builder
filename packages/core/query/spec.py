@@ -1,16 +1,17 @@
 """QuerySpec: what a question asks for, in terms of the knowledge snapshot.
 
-The model writes only this; the compiler decides tables, joins and SQL.
+The model writes only this; the compiler decides tables, joins and SQL. Every number it
+holds is finite (FiniteFloat): one past every finite one (a model's 1e999, a NaN) is
+refused where it is written, never compiled nor read as exact.
 """
 
 import hashlib
 import json
-import math
 from collections.abc import Callable, Iterable, Iterator
 from datetime import date
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationInfo, model_validator
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
 
@@ -204,7 +205,7 @@ class RowsHaving(BaseModel):
     aggregation: Literal["sum", "count", "count_distinct", "avg", "min", "max"]
     column: str | None = Field(default=None, description="그 테이블의 컬럼. 행 수(count)면 null")
     op: Literal["=", "!=", ">", ">=", "<", "<="]
-    value: float
+    value: FiniteFloat
 
 
 class Period(BaseModel):
@@ -320,7 +321,7 @@ class Near(BaseModel):
     table: str
     target: str
     filters: list[Condition] = []
-    within_m: float
+    within_m: FiniteFloat
     inclusive: bool = True
     present: bool = True
     # The concept it was placed for (Condition.defined), and whether its distance is the one
@@ -389,7 +390,7 @@ class MappedNumber(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     value: str = Field(description="컬럼에 저장된 값 그대로(코드 컬럼이면 코드 값)")
-    number: float = Field(description="그 값을 읽을 수")
+    number: FiniteFloat = Field(description="그 값을 읽을 수")
 
 
 class Mapped(BaseModel):
@@ -409,7 +410,7 @@ class Mapped(BaseModel):
         max_length=64,
         description="질문·답변·문서가 말한 값마다 그 수 (Yes → 1, Suspected → 0.5)",
     )
-    otherwise: float | None = Field(
+    otherwise: FiniteFloat | None = Field(
         default=None,
         description="목록에 없는 값(값이 없는 행도)의 수: 말이 정했을 때만(그 밖은 0 → 0). "
         "말하지 않았으면 null, 그 행은 값이 없다",
@@ -444,7 +445,7 @@ class Expression(BaseModel):
     column: ColumnRef | None = Field(
         default=None, description="수 컬럼 하나 (측정값 테이블, 또는 N:1 조인으로 닿는 테이블)"
     )
-    number: float | None = Field(default=None, description="수 하나 (가중치, 나누는 수)")
+    number: FiniteFloat | None = Field(default=None, description="수 하나 (가중치, 나누는 수)")
     mapped: Mapped | None = Field(default=None, description="값을 수로 읽는 컬럼")
     op: ExpressionOp | None = Field(
         default=None,
@@ -481,8 +482,6 @@ class Expression(BaseModel):
             self.op is None and (self.left is not None or self.right is not None)
         ):
             raise PydanticCustomError("expression_operands", "op takes left and right, only op")
-        if self.number is not None and not math.isfinite(self.number):
-            raise PydanticCustomError("expression_number", "a number of an expression is finite")
         if self.size() > EXPRESSION_NODES:
             raise PydanticCustomError(
                 "expression_size", f"an expression holds at most {EXPRESSION_NODES} nodes"
@@ -558,7 +557,7 @@ class NumbersCompared(BaseModel):
         description="행마다 계산하는 수 (measures의 expression과 같은 꼴)"
     )
     op: CompareOp
-    value: float | None = Field(default=None, description="숫자와 견줄 때 그 숫자")
+    value: FiniteFloat | None = Field(default=None, description="숫자와 견줄 때 그 숫자")
     other: Expression | None = Field(
         default=None, description="행마다 계산하는 다른 수와 견줄 때 그 식"
     )
@@ -567,8 +566,6 @@ class NumbersCompared(BaseModel):
     def _one_side(self) -> Self:
         if (self.value is None) == (self.other is None):
             raise PydanticCustomError("compared_side", "compared takes a value or another")
-        if self.value is not None and not math.isfinite(self.value):
-            raise PydanticCustomError("compared_number", "a compared number is finite")
         return self
 
 
@@ -895,7 +892,7 @@ class Dimension(BaseModel):
         description="다른 테이블에 행이 있는 대상과 없는 대상으로 나눌 때 (있음/없음 두 그룹). "
         "table은 그 테이블. 한 쪽만 셀 때는 QuerySpec.rows_in",
     )
-    bins: list[float] | None = Field(
+    bins: list[FiniteFloat] | None = Field(
         default=None,
         description="숫자 컬럼을 구간으로 나눌 때 경계값들(오름차순). 예: [10, 50, 100] -> "
         "10 미만, 10~50, 50~100, 100 이상",
@@ -1129,7 +1126,7 @@ class MeasureCompare(BaseModel):
     measure: int = Field(description="measures의 순서(0부터)")
     op: Literal["=", "!=", ">", ">=", "<", "<="]
     other: int | None = Field(default=None, description="비교할 다른 measure의 순서(0부터)")
-    value: float | None = Field(default=None, description="숫자와 비교할 때 그 숫자")
+    value: FiniteFloat | None = Field(default=None, description="숫자와 비교할 때 그 숫자")
 
 
 class TopShare(BaseModel):
@@ -1137,7 +1134,7 @@ class TopShare(BaseModel):
     outer group, each percent a row of the answer (COMPILER-DESIGN.md §2.3 정의 표
     `over.top_share`): the measures ranked_by that figure count only them."""
 
-    percents: list[float] = Field(
+    percents: list[FiniteFloat] = Field(
         min_length=1,
         max_length=10,
         description="상위 몇 %인지 (상위 1%, 3% → [1, 3]). 퍼센트마다 답의 한 행이 된다. "
@@ -1270,7 +1267,7 @@ class Stated(BaseModel):
         )
     )
     quote: str = Field(min_length=1, description="질문의 말 그대로")
-    value: float | None = Field(
+    value: FiniteFloat | None = Field(
         default=None, description="number일 때 비교하는 그 수, 단위를 푼 값(5만 → 50000)"
     )
     op: Literal[">=", ">", "<=", "<"] | None = Field(
