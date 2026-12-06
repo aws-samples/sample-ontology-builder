@@ -2,10 +2,14 @@
 where a spec refers to them, taken out again, and held to what the model wrote by hand."""
 
 import json
+import time
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
+from typing import Any, get_args, get_origin
 
 import pytest
+from pydantic import BaseModel, TypeAdapter, ValidationError
 from test_query_semantics import column, compiled, run, snapshot, table
 
 from core.knowledge.model import TermKnowledge
@@ -26,10 +30,12 @@ from core.query.plan.held import (
     applied_over,
     canonical,
     collapsed,
+    decimal_of,
     hand_written,
     literals,
     minted,
     one_pairing,
+    own_numbers,
     parts_of,
     placed,
     referenced,
@@ -43,6 +49,7 @@ from core.query.spec import (
     ConditionTree,
     Expression,
     MappedNumber,
+    PlanSpec,
     QuerySpec,
     spec_hash,
 )
@@ -326,6 +333,20 @@ def test_the_parts_of_a_mapping_a_divisor_an_addend_and_a_compared_number():
         {"compared": {"expression": col("relation"), "op": "<=", "value": 2.5}}
     )
     assert [(p.number, p.role, p.op) for p in parts_of(tree)] == [("2.5", "threshold", "<=")]
+
+
+def test_a_number_compared_with_written_as_a_number_alone_is_the_threshold_its_value_is():
+    alone = ConditionTree.model_validate(
+        {"compared": {"expression": col("relation"), "op": "<=", "other": num(2.5)}}
+    )
+    [part] = parts_of(alone)
+    assert (part.number, part.role, part.op) == ("2.5", "threshold", "<=")
+    assert part.operand == Expression.model_validate(col("relation"))
+    # Compared with another figure: no threshold, whatever number that figure holds.
+    other = ConditionTree.model_validate(
+        {"compared": {"expression": col("relation"), "op": "<=", "other": col("behaviour")}}
+    )
+    assert parts_of(other) == []
 
 
 def test_a_definition_may_refer_to_another_and_binds_through_it():
@@ -681,6 +702,19 @@ def _tree(x: dict):
     return canonical(ConditionTree.model_validate(x))
 
 
+def test_a_group_of_one_condition_written_more_than_once_is_that_condition():
+    a = canonical(Condition(**SEGMENT_A))
+    for kind in ("all_of", "any_of"):
+        assert _tree({kind: [SEGMENT_A, SEGMENT_A]}) == a
+        assert _tree({kind: [SEGMENT_A, {kind: [SEGMENT_A]}, SEGMENT_A]}) == a
+        # Two conditions, one of them twice: the group of the two.
+        assert _tree({kind: [SEGMENT_A, OVERDUE, SEGMENT_A]}) == _tree({kind: [OVERDUE, SEGMENT_A]})
+    assert canonical([Condition(**SEGMENT_A), Condition(**SEGMENT_A)]) == a
+    # A none_of is a set of its own, never the condition it leaves out.
+    twice = _tree({"none_of": [SEGMENT_A, SEGMENT_A]})
+    assert twice == _tree({"none_of": [SEGMENT_A]}) and twice != a
+
+
 def test_an_any_of_is_flat_as_an_all_of_is_and_a_none_of_is_a_set_of_its_own():
     a, b, c = SEGMENT_A, OVERDUE, LOW_RELATION
     assert _tree({"any_of": [a]}) == canonical(Condition(**a))
@@ -728,6 +762,14 @@ def test_a_number_compared_is_its_figure_its_comparison_and_what_it_is_compared_
     assert beside == _compared(col("behaviour"), ">", other=col("relation"))
     assert beside != _compared(col("relation"), ">", other=col("behaviour"))
     assert beside != over
+
+
+def test_a_number_compared_with_is_one_written_as_a_value_or_as_a_number_alone():
+    over = _compared(col("behaviour"), ">", 5)
+    assert _compared(col("behaviour"), ">", other=num(5)) == over
+    assert _compared(col("behaviour"), ">", other=num(5.0)) == over
+    assert _compared(col("behaviour"), ">", other=num(6)) != over
+    assert _compared(col("behaviour"), ">=", other=num(5)) != over
 
 
 # The hand-written check.
@@ -972,6 +1014,42 @@ def test_a_spec_with_nothing_written_as_a_definition_is_the_same_object():
     assert hand_written(asked, {both.id: both}, "q").spec is asked
 
 
+def _held_condition(words: str, condition: dict) -> HeldDefinition:
+    found = minted(
+        SNAP,
+        term="flagged",
+        source=SOURCE,
+        words=words,
+        table="bank.risk",
+        figure=None,
+        condition=ConditionTree.model_validate(condition),
+        others={},
+    )
+    assert found is not None and found.whole
+    return found
+
+
+def test_a_condition_and_a_group_of_it_alone_written_twice_are_one_definition():
+    twice = _held_condition("flagged: overdue ratio over 0.3", {"all_of": [OVERDUE, OVERDUE]})
+    out = hand_written(spec(measures=COUNT, filters=[OVERDUE]), {twice.id: twice}, "q")
+    assert out.unequal == () and out.spec.filters == [ConditionTree(definition=twice.id)]
+    # Held once, written twice in a group: the group is it, one reference in its place.
+    h = high()
+    grouped = spec(measures=COUNT, filters=[{"any_of": [OVERDUE, OVERDUE]}])
+    out = hand_written(grouped, {h.id: h}, "q")
+    assert out.unequal == () and out.spec.filters == [ConditionTree(definition=h.id)]
+
+
+def test_a_number_compared_held_as_a_value_is_the_definition_written_as_a_number_alone():
+    over = _held_condition(
+        "flagged: relation over 5",
+        {"compared": {"expression": col("relation"), "op": ">", "value": 5}},
+    )
+    alone = {"compared": {"expression": col("relation"), "op": ">", "other": num(5)}}
+    out = hand_written(spec(measures=COUNT, filters=[alone]), {over.id: over}, "q")
+    assert out.unequal == () and out.spec.filters == [ConditionTree(definition=over.id)]
+
+
 def test_a_condition_written_otherwise_is_applied_over_by_its_reference():
     h = high()
     written = spec(measures=COUNT, filters=[{**OVERDUE, "op": ">="}])
@@ -1136,6 +1214,23 @@ def test_a_case_is_a_mapping_where_each_branch_tests_values_of_one_column_alone(
     assert [shape[0] for shape in others] == ["case"] * len(others)
 
 
+def test_a_case_testing_a_value_written_twice_in_one_branch_is_the_mapping_of_it_once():
+    a = {"table": "bank.risk", "column": "segment", "op": "=", "value": "A"}
+    b = {**a, "value": "B"}
+
+    def case(*branches: tuple[dict, float]):
+        return _shape({"case": {"branches": [{"when": w, "then": num(n)} for w, n in branches]}})
+
+    told = _shape(_segment(1, 2))
+    assert case(({"all_of": [a, a]}, 1), ({"any_of": [b, {"all_of": [b]}]}, 2)) == told
+    assert case(({**a, "op": "in", "value": ["A", "A"]}, 1), (b, 2)) == told
+    # A value tested in two branches is still no mapping: the later one never holds.
+    assert case((a, 1), ({**a, "op": "in", "value": ["A", "B"]}, 2))[0] == "case"
+    # Nor is a group leaving a value out, nor two conditions.
+    assert case(({"none_of": [a, a]}, 1))[0] == "case"
+    assert case(({"all_of": [a, OVERDUE]}, 1))[0] == "case"
+
+
 def test_a_case_of_no_mapping_is_its_branches_and_its_otherwise():
     over = {"table": "bank.risk", "column": "behaviour", "op": ">", "value": "5"}
 
@@ -1147,3 +1242,117 @@ def test_a_case_of_no_mapping_is_its_branches_and_its_otherwise():
     assert band(num(0)) == band(num(0.0))
     assert band(num(0)) != band(num(1))
     assert band(num(0)) != band(col("relation"))
+
+
+# The numbers a spec holds.
+
+
+def _types(annotation: Any) -> list[Any]:
+    """An annotation and every type it is made of."""
+    return [annotation, *(t for inner in get_args(annotation) for t in _types(inner))]
+
+
+def number_fields() -> list[tuple[type[BaseModel], str]]:
+    """Each field of a number (alone, or a list of them) of every model a spec holds, found
+    through its fields' types."""
+    seen: list[type[BaseModel]] = []
+    found = []
+    todo: list[type[BaseModel]] = [PlanSpec]
+    while todo:
+        model = todo.pop()
+        if model in seen:
+            continue
+        seen.append(model)
+        for name, info in model.model_fields.items():
+            types = _types(info.annotation)
+            todo += [t for t in types if isinstance(t, type) and issubclass(t, BaseModel)]
+            if float in types:
+                found.append((model, name))
+    return found
+
+
+def _listed(model: type[BaseModel], name: str) -> bool:
+    return list in [get_origin(t) for t in _types(model.model_fields[name].annotation)]
+
+
+def test_every_number_a_spec_holds_is_finite():
+    fields = number_fields()
+    # An expression's, a mapping's two, a compared value, a group's, a subject's rows', a
+    # breakdown's bins, the top percents, a distance, a stated number.
+    assert len(fields) == 10
+    for model, name in fields:
+        field = TypeAdapter(model.model_fields[name].rebuild_annotation())
+        for bad in (float("inf"), float("-inf"), float("nan")):
+            with pytest.raises(ValidationError) as refused:
+                field.validate_python([bad] if _listed(model, name) else bad)
+            assert {e["type"] for e in refused.value.errors()} == {"finite_number"}, (model, name)
+
+
+def test_a_number_past_every_finite_one_is_refused_where_it_is_written():
+    graded = {**GRADED, "mapped": {**GRADED["mapped"], "otherwise": float("inf")}}
+    with pytest.raises(ValidationError) as refused:
+        spec(measures=[avg_of(graded)])
+    [error] = refused.value.errors()
+    assert error["loc"] == ("measures", 0, "expression", "mapped", "otherwise")
+    assert (error["type"], error["msg"]) == ("finite_number", "Input should be a finite number")
+    # As a model's JSON writes it: a number too large for a double, or none.
+    for written in ("1e999", "NaN", "-Infinity"):
+        raw = json.dumps({"answerable": True, "measures": [avg_of(_segment(1, 2))]})
+        with pytest.raises(ValidationError, match="finite_number"):
+            QuerySpec.model_validate_json(raw.replace('"number": 2', f'"number": {written}'))
+
+
+BEYOND = "9" * 400  # a number past every double, in digits
+
+
+def test_a_number_written_past_every_double_is_none_a_spec_holds_and_holds_no_part():
+    # In the words of a definition or a question: no number of them, the others kept.
+    assert written_numbers(f"over {BEYOND} or 0.3") == {exact(0.3)}
+    assert said_numbers(f"{BEYOND}% or 20%") == {exact(20), exact(0.2)}
+    # A threshold written as one (in digits or as a power of ten): no part a spec can
+    # hold, so nothing held of the words but their meaning.
+    for value in (BEYOND, "1e400"):
+        found = minted(
+            SNAP,
+            term="t",
+            source=SOURCE,
+            words=f"over {value}% of 0.3",
+            table="bank.risk",
+            figure=None,
+            condition=Condition(table="bank.risk", column="overdue_ratio", op=">", value=value),
+            others={},
+        )
+        assert found is None, value
+
+
+@pytest.mark.parametrize("value", ["1e1000000000", "-1e-1000000000"])
+def test_a_value_past_every_double_s_exponent_is_no_number_and_is_read_at_once(value):
+    # A condition's value so written is never expanded into its digits (a worker held for
+    # hours), nor read as 0 (the context's least exponent): no number, as one not finite.
+    written = Condition(table="bank.risk", column="overdue_ratio", op=">", value=value)
+    start = time.perf_counter()
+    shape, numbers, parts = canonical(written), list(own_numbers(written)), parts_of(written)
+    assert time.perf_counter() - start < 0.5
+    assert shape != canonical(written.model_copy(update={"value": "0"}))
+    assert (numbers, parts) == ([], [])
+
+
+def test_a_value_within_a_double_s_exponents_is_its_number_and_an_integer_prints_its_digits():
+    # The ends: the largest double's exponent (1.8e308) and the least one's above zero
+    # (5e-324) are a number's; one past either is none.
+    assert str(decimal_of("1e308")) == "1" + "0" * 308 and decimal_of("1e309") is None
+    assert decimal_of("1e-324") == Decimal("1e-324") and decimal_of("1e-325") is None
+    # An integer is its digits however written, a part's number too.
+    large = "12345678901234567890123456789012345678"  # a DECIMAL(38)'s whole digits
+    assert str(decimal_of(large)) == large and str(decimal_of("1.0e30")) == "1" + "0" * 30
+    [part] = parts_of(Condition(table="bank.risk", column="overdue_ratio", op=">", value="1e30"))
+    assert part.number == "1" + "0" * 30
+
+
+def test_every_field_of_a_number_is_a_number_the_structure_writes():
+    # Read off each model's own fields, never a list of them: a field of a number a model
+    # gains later is one of them too.
+    for model, name in number_fields():
+        value = [0.25] if _listed(model, name) else 0.25
+        built = model.model_construct(**dict.fromkeys(model.model_fields) | {name: value})
+        assert literals(built) == [exact(0.25)], (model, name)
