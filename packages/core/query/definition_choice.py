@@ -17,18 +17,41 @@ comparison is pending: then the answer says a document defines the word too
 
 import json
 from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from pydantic import BaseModel
+
 from core.knowledge.definition_structure import StructuredDefinition, described
-from core.knowledge.document_definitions import DocumentDefinition, canonical, said_at
+from core.knowledge.document_definitions import (
+    FORMULA_NAME,
+    DocumentDefinition,
+    canonical,
+    named,
+    said_at,
+)
+from core.knowledge.json_columns import field_columns, field_of
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TermRef
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked
 from core.query.metric_choice import metric_option
 from core.query.notes import Note, note
-from core.query.spec import Clarification, Option, QuerySpec
+from core.query.over_columns import INNER_NAME
+from core.query.spec import (
+    Clarification,
+    Condition,
+    Dimension,
+    Expression,
+    InnerQuery,
+    Measure,
+    MeasureCompare,
+    Option,
+    QuerySpec,
+    RowsIn,
+)
 
 # The options a question back offers at most (grounded_options keeps four).
 _DOCUMENTS_SHOWN = 2
@@ -333,10 +356,19 @@ def _formulas(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefini
     one per word (a word two documents write otherwise is read with neither), and those
     their own words name in turn, _FORMULA_DEPTH deep: a figure the document builds of
     another ("CCS = ... x SNQI weight") is read with that one's formula too."""
+    said, built_on = _formula_reading(snapshot, question)
+    return [*said, *built_on]
+
+
+def _formula_reading(
+    snapshot: KnowledgeSnapshot, question: str
+) -> tuple[list[DocumentDefinition], list[DocumentDefinition]]:
+    """_formulas apart: those of the words the question says, and those found in their
+    words after."""
     held: list[DocumentDefinition] = snapshot._document_definitions
     every = [d for d in held if (d.named or d.read_as_words) and not d.usable and not d.structure]
     if not every:
-        return []
+        return [], []
     found: list[DocumentDefinition] = []
     words: set[str] = set()
     for word, defined in _held_by_word(snapshot, question):
@@ -344,14 +376,15 @@ def _formulas(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefini
         if mine and all(prose_of(d) == prose_of(mine[0]) for d in mine):
             found.append(mine[0])
             words.add(word)
+    said = len(found)
     canon = canonical(snapshot)
     for _ in range(_FORMULA_DEPTH):
-        said = " ".join(d.meaning for d in found)
+        meanings = " ".join(d.meaning for d in found)
         more = [
             d
             for d in every
             if canon(d.word) not in words
-            and any(said_at(snapshot, f, said) is not None for f in word_forms(d.word))
+            and any(said_at(snapshot, f, meanings) is not None for f in word_forms(d.word))
         ]
         if not more:
             break
@@ -359,7 +392,7 @@ def _formulas(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefini
             if canon(d.word) not in words:
                 words.add(canon(d.word))
                 found.append(d)
-    return found
+    return found[:said], found[said:]
 
 
 def prose_of(d: DocumentDefinition) -> str:
@@ -440,40 +473,318 @@ def document_term(
     )
 
 
-def _expressions_read(spec: QuerySpec) -> set[tuple[str, str]]:
-    """(table, column) of every column the spec's numbers computed on each row read (its
-    measures' expressions, its own and an inner query's)."""
-    queries = [spec, *([spec.over] if spec.over else [])]
-    return {c for q in queries for m in q.measures if m.expression for c in m.expression.columns()}
+# The formula gate (answer._what_it_asks): a word the question says that a document
+# defines as a formula is answered on the spec path only by a spec computing it; a reading
+# that does not is sent back once, told which and what of it (formula_repair), then a later
+# path, writing SQL with the formula, answers.
 
 
-def _computed(formulas: list[DocumentDefinition], spec: QuerySpec) -> bool:
-    """Whether an answerable spec computes each formula on each row: an expression of its
-    reads every column the formula names. Its compile then holds it (each column bound and
-    a number, each mapped value one its column holds, exact arithmetic); a formula naming no
-    column, or one these operators cannot say, is written by no expression of it."""
-    read = _expressions_read(spec) if spec.answerable else set()
-    return all(d.named and set(d.named) <= read for d in formulas)
+@dataclass(frozen=True)
+class Uncomputed:
+    """A formula the question says (_formulas) that the spec does not compute, and what of
+    it: the columns it is built on that no part of the spec computing a number or a class
+    reads (`unread`, one place of each name); none when it binds no column of the catalog
+    and the spec does not say it read it (used_terms); or `asked`, a question back about
+    its word, which the document defines."""
+
+    definition: DocumentDefinition
+    unread: tuple[str, ...] = ()
+    asked: bool = False
 
 
-def says_a_formula(
-    snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None = None
-) -> bool:
-    """Whether the question says a word a document defines as a formula over the
-    catalog's columns (_formulas) that the spec does not compute (_computed): a figure of a
-    row's columns at once a later path writes."""
-    found = _formulas(snapshot, question)
-    return bool(found) and not (spec is not None and _computed(found, spec))
+def uncomputed_formulas(
+    snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec
+) -> list[Uncomputed]:
+    """The formulas the question says that `spec` does not compute: of an answerable spec,
+    or of one asking back the word a document defines (by any form; that one, never
+    asked). None of any other spec of no answer (a refusal, its parts, a question back
+    about a word no document defines): its writer's, honoured as written (2026-12-06:
+    a question back about a ratio no document defined, and refusals for want of data,
+    were refused as formulas a later path writes).
+
+    A formula is computed when each column it is built on is read by a part of the spec
+    computing a number or a class (_computing_reads): the columns its own words name
+    (_names), and those of the formulas its words name in turn (_built_on), so one naming
+    no column itself ("High-Risk Data Flow: RES above 0.7") is computed of RES's. A
+    name of two or three tables' columns is read in any one of them, a JSON column by any
+    of its fields. One built on no column of the catalog (a formula in words: "the fault
+    prediction score of the record with the fewest upkeep due days") binds nothing the code
+    can hold the spec to: computed when the spec says it read it, its word among the
+    used_terms a reading given the document's words as a term (document_terms) lists, or
+    when it reads each JSON field its words name by its key ("engauth < 0.3 and
+    tempinteractpat = 'Automated'": _fields_named), never refused for one it does not (a
+    key is a word prose says too). One whose word is the catalog's own name of a column,
+    a JSON field or a group of fields (_describes) is the document's words on that column:
+    held to nothing."""
+    said, built_on = _formula_reading(snapshot, question)
+    if not said:
+        return []
+    every = [*said, *built_on]
+    canon = canonical(snapshot)
+    if not spec.answerable:
+        term = spec.clarify.term if spec.clarify is not None else ""
+        return [
+            Uncomputed(d, asked=True)
+            for d in every
+            if term.strip() and any(named(term, f, canon) for f in word_forms(d.word))
+        ][:1]
+    names = _catalog_names(snapshot)
+    read = _computing_reads(snapshot, spec)
+    used = _used_terms(spec)
+    found = []
+    for d in said:
+        if _describes(d, names):
+            continue
+        on = _built_on(snapshot, d, every, names)
+        built = list(dict.fromkeys(n for e in on for n in _names(e)))
+        if built:
+            unread = tuple(".".join(min(n)) for n in built if not n & read)
+            if unread:
+                found.append(Uncomputed(d, unread))
+            continue
+        fields = list(dict.fromkeys(n for e in on for n in _fields_named(snapshot, e)))
+        if fields and all(n & read for n in fields):
+            continue
+        if not any(named(u, f, canon) for u in used for f in word_forms(d.word)):
+            found.append(Uncomputed(d))
+    return found
 
 
-def needs_another_path(
-    snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None = None
-) -> bool:
+# What a reading sent back for a formula it does not compute is told (formula_repair): each
+# formula, its document's words, and what of it the reading left out.
+_FORMULA_REPAIR = (
+    "질문이 말한 다음 값은 문서가 정의합니다. 이 해석은 그 정의대로 계산하지 않았습니다:\n"
+    "{said}\n"
+    "각 값을 그 정의대로 계산해 다시 답하세요: 정의가 읽는 컬럼을 행마다의 식(measures의 "
+    "expression, filters의 compared, case)이나 조건(filters, labels)으로 읽고, 그렇게 계산한 "
+    "값의 용어를 used_terms에 적습니다. 정의가 정하지 않은 것만 되묻고, 이 필드로 그 계산을 "
+    "말할 수 없으면 answerable=false, refused_for=shape로 답하세요."
+)
+_FORMULA_SAID = "- '{word}' (문서 '{document}'): {meaning}\n  {why}"
+_FORMULA_UNREAD = "계산에 읽지 않은 컬럼: {columns}"
+_FORMULA_UNSAID = (
+    "카탈로그의 컬럼 이름을 쓰지 않은 정의이고, 이 해석은 그 정의로 셌다고 하지 않았습니다"
+    "(used_terms)."
+)
+_FORMULA_ASKED = "문서가 정의한 말이니 그 뜻을 되묻지 않습니다."
+
+
+def formula_repair(found: Sequence[Uncomputed]) -> str:
+    """What a reading sent back for the formulas it does not compute (uncomputed_formulas)
+    is told (answer._spec_path): each one with its document's words and what of it the
+    reading left out (the columns, its use unsaid, a question back about it); to compute
+    it as written, or say the shape it cannot."""
+    said = "\n".join(
+        _FORMULA_SAID.format(
+            word=u.definition.word,
+            document=u.definition.document_name or u.definition.document_id,
+            meaning=u.definition.meaning[:400],
+            why=(
+                _FORMULA_ASKED
+                if u.asked
+                else _FORMULA_UNREAD.format(columns=", ".join(u.unread))
+                if u.unread
+                else _FORMULA_UNSAID
+            ),
+        )
+        for u in found
+    )
+    return _FORMULA_REPAIR.format(said=said)
+
+
+def _names(d: DocumentDefinition) -> list[frozenset[tuple[str, str]]]:
+    """The catalog's columns `d`'s words name (DocumentDefinition.named), one set of places
+    per name: a name of two or three tables' columns is read in any one of them. A word of
+    its words matching a JSON field's key binds none here: prose says such keys too
+    (status, value, percentage, 2026-12-06); _fields_named reads those apart."""
+    by_name: dict[str, set[tuple[str, str]]] = {}
+    for table, column in d.named:
+        by_name.setdefault(column.casefold(), set()).add((table, column))
+    return [frozenset(p) for p in by_name.values()]
+
+
+def _fields_named(
+    snapshot: KnowledgeSnapshot, d: DocumentDefinition
+) -> list[frozenset[tuple[str, str]]]:
+    """The JSON fields of the catalog `d`'s words name by their own key (engauth of
+    network_engagement_metrics.engagement_metrics.engauth), one set of places per key, a
+    key of more than three fields naming none, as formulas binds a column's name: what a
+    definition naming no column is computed of when the spec reads each (never what it is
+    refused for: prose says such keys too, status, value, percentage, 2026-12-06)."""
+    by_key: dict[str, set[tuple[str, str]]] = {}
+    for table in snapshot.tables:
+        for name, (_, field) in field_columns(table).items():
+            keys = [step for step in field.path if isinstance(step, str)]
+            by_key.setdefault(keys[-1].casefold(), set()).add((table.id, name))
+    said = dict.fromkeys(m.casefold() for m in FORMULA_NAME.findall(d.meaning))
+    return [frozenset(by_key[k]) for k in said if 0 < len(by_key.get(k, ())) <= 3]
+
+
+def _catalog_names(snapshot: KnowledgeSnapshot) -> set[str]:
+    """The names the catalog gives its own data, casefolded: each column's, and each key on
+    a JSON field's path, its own and its groups' (posmagn and position of
+    position.posmagn)."""
+    names: set[str] = set()
+    for table in snapshot.tables:
+        names.update(c.name.casefold() for c in table.columns)
+        for _, field in field_columns(table).values():
+            names.update(s.casefold() for s in field.path if isinstance(s, str))
+    return names
+
+
+def _describes(d: DocumentDefinition, names: set[str]) -> bool:
+    """Whether `d`'s word, by any form, is the catalog's own name of a column, a JSON field
+    or a group of fields (_catalog_names: posmagn, position): the document's words on what
+    that column holds (its values, its unit), no figure computed of it."""
+    return any(f.casefold() in names for f in word_forms(d.word))
+
+
+def _built_on(
+    snapshot: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    every: Sequence[DocumentDefinition],
+    names: set[str],
+) -> list[DocumentDefinition]:
+    """`d` and the formulas of `every` its words name, and theirs in turn ("a High-Risk
+    Data Flow is one whose RES is above 0.7": RES): what it is computed of. One that is
+    the document's words on a column of the catalog (_describes) is that column, computed
+    of nothing."""
+    found = [d]
+    at = 0
+    while at < len(found):
+        meaning = found[at].meaning
+        found += [
+            e
+            for e in every
+            if e not in found
+            and not _describes(e, names)
+            and any(said_at(snapshot, f, meaning) is not None for f in word_forms(e.word))
+        ]
+        at += 1
+    return found
+
+
+def _used_terms(spec: QuerySpec) -> list[str]:
+    """The terms the spec says it read (used_terms): the question's, and each figure's,
+    its own and its inner query's."""
+    measures = [*spec.measures, *(spec.over.measures if spec.over is not None else [])]
+    return [*spec.used_terms, *(t for m in measures for t in m.used_terms)]
+
+
+def _computing_reads(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[tuple[str, str]]:
+    """(table, column) of each column a part of the spec computing a number or a class of
+    its rows or groups reads, its own and its inner query's (_query_reads): an inner
+    query's column an outer part reads (over d0, m1) the columns it holds, a JSON column
+    read by any of its fields."""
+    found = _query_reads(snapshot, spec)
+    if spec.over is not None:
+        inner = spec.over
+        found = {c for x in found for c in _inner_read(snapshot, inner, x)}
+        found |= _query_reads(snapshot, inner)
+    tables = {t.id: t for t in snapshot.tables}
+    return found | {
+        (t, held[0].name)
+        for t, c in found
+        if t in tables and (held := field_of(tables[t], c)) is not None
+    }
+
+
+def _query_reads(
+    snapshot: KnowledgeSnapshot, query: QuerySpec | InnerQuery
+) -> set[tuple[str, str]]:
+    """(table, column) of each column a part of `query` computing a number or a class
+    reads, by a walk of its models (its inner query's left to it): an expression's (a
+    measure's, a compared one's, a case's, a mapped column), a condition's (a filter's, a
+    measure's, a label's or a case's, rows_in's), what rows_in's having aggregates, a row
+    picked by an order (first or last: its value and its order), a breakdown by bins, and
+    the value of each figure compared (compare, a label's figure: _figure_reads). A figure
+    aggregating a column, a breakdown by it, an order of the rows by a figure compute no
+    formula of it: an average of DecodeConf is no CCS."""
+    found: set[tuple[str, str]] = set()
+    compared: set[int] = set()
+
+    def walk(node: object) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+            return
+        if not isinstance(node, BaseModel) or (isinstance(node, InnerQuery) and node is not query):
+            return
+        if isinstance(node, Expression):
+            if node.column is not None:
+                found.add((node.column.table, node.column.column))
+            if node.mapped is not None:
+                found.add((node.mapped.table, node.mapped.column))
+        elif isinstance(node, Condition):
+            found.add((node.table, node.column))
+        elif isinstance(node, RowsIn) and node.having is not None and node.having.column:
+            found.add((node.table, node.having.column))
+        elif isinstance(node, MeasureCompare):
+            compared.update(i for i in (node.measure, node.other) if i is not None)
+        elif isinstance(node, Measure) and node.by and node.table:
+            found.add((node.table, node.by))
+            if node.column:
+                found.add((node.table, node.column))
+        elif isinstance(node, Dimension) and node.bins and node.column:
+            found.add((node.table, node.column))
+        for name in type(node).model_fields:
+            walk(getattr(node, name))
+
+    walk(query)
+    for at in compared:
+        found |= _figure_reads(snapshot, query.measures, at)
+    return found
+
+
+def _figure_reads(
+    snapshot: KnowledgeSnapshot,
+    measures: Sequence[Measure],
+    at: int,
+    seen: frozenset[int] = frozenset(),
+) -> set[tuple[str, str]]:
+    """The columns the value of the figure `at` of `measures` is of: its expression's, its
+    column and its order, its metric's target, and those of the figures it is derived
+    from."""
+    if not 0 <= at < len(measures) or at in seen:
+        return set()
+    m = measures[at]
+    found = set(m.expression.columns()) if m.expression is not None else set()
+    if m.table and m.column:
+        found.add((m.table, m.column))
+    if m.table and m.by:
+        found.add((m.table, m.by))
+    metric = next((x for x in snapshot.metrics if x.id == m.metric), None) if m.metric else None
+    if metric is not None and metric.target_column:
+        found.add((metric.table, metric.target_column))
+    if m.derive is not None:
+        for other in (m.derive.of, m.derive.other):
+            if other is not None:
+                found |= _figure_reads(snapshot, measures, other, seen | {at})
+    return found
+
+
+def _inner_read(
+    snapshot: KnowledgeSnapshot, inner: InnerQuery, read: tuple[str, str]
+) -> set[tuple[str, str]]:
+    """A column an outer part of an over query reads, as the columns it holds: an inner
+    position (d0, m1: over_columns.INNER_NAME, the only names the outer query reads) its
+    dimension's column or its figure's (_figure_reads); any other, itself."""
+    position = INNER_NAME.match(read[1])
+    if position is None:
+        return {read}
+    at = int(position[2])
+    if position[1] == "m":
+        return _figure_reads(snapshot, inner.measures, at)
+    if at < len(inner.dimensions) and inner.dimensions[at].column:
+        return {(inner.dimensions[at].table, inner.dimensions[at].column)}
+    return set()
+
+
+def compares_columns(snapshot: KnowledgeSnapshot, question: str) -> bool:
     """Whether a document definition the question is read with compares a column with
-    another of its row (a share of it), or is a formula the spec does not compute: no
-    QuerySpec condition says the first, so the spec path does not answer with one of its
-    own; a later path writing SQL does."""
-    return says_a_formula(snapshot, question, spec) or any(
+    another of its row (a share of it): no QuerySpec condition says it, so the spec path
+    does not answer with one of its own; a later path writing SQL does."""
+    return any(
         StructuredDefinition.model_validate(d.structure).comparisons
         for d in _usable(snapshot, question)
     )

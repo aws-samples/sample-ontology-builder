@@ -399,7 +399,7 @@ def test_a_measuring_query_past_its_cap_or_of_no_known_bound_is_not_run():
 
 def test_a_rule_no_metric_holds_is_the_documents_definition_a_question_is_read_with():
     from application.questions.conversation_state import with_document_terms
-    from core.query.definition_choice import needs_another_path
+    from core.query.definition_choice import compares_columns
 
     registry = registered()
     held = {d.word: d for d in pending(registry.records, "p")}
@@ -413,7 +413,7 @@ def test_a_rule_no_metric_holds_is_the_documents_definition_a_question_is_read_w
     read = with_document_terms(data, "품질 이슈 공급사")
     [term] = [t for t in read.terms if t.term == "품질 이슈 건"]
     assert "rejected_qty > 0.05 * order_qty" in term.meaning and "자료 기준" in term.meaning
-    assert needs_another_path(read, "품질 이슈 공급사")
+    assert compares_columns(read, "품질 이슈 공급사")
     assert with_document_terms(data, "활성 공급사는 몇 곳?").terms == []
 
 

@@ -430,6 +430,8 @@ export default {
       "처음 해석이 질문의 '{{words}}'을(를) 조건으로 담지 않아 다시 해석하게 했습니다.",
     missing_found:
       '처음 해석이 없다고 한 {{names}}이(가) 카탈로그나 이 대화에 있어 다시 해석하게 했습니다.',
+    formula_uncomputed:
+      '처음 해석이 문서가 정의한 {{words}}을(를) 그 정의대로 계산하지 않아 다시 해석하게 했습니다.',
   },
   figure: {
     document_definition_used:
