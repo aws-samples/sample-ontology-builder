@@ -14,17 +14,21 @@ never shown). What can be checked of it is checked by code, never by reading its
   column's own, no value to compare with;
 - every value it writes between quote marks (a label to put on rows, a value to keep rows
   by) is written by the SQL as it is told: a text literal of it, or an output or a column
-  of that name (BIRD-Interact s2g: a told label written shorter, its last words alone);
+  of that name (BIRD-Interact s2g: a told label written shorter, its last words alone),
+  a sentence's stop closing it inside its quote marks ("cost efficiency.") aside;
 - every column a document's definition names (its formula's or its structure's columns)
   is read by the SQL;
 - every part the writer says it applied (ToldPart, quoted from the definition) holds its
   values, its output column and its columns in the SQL.
 
 The SQL writer is sent back once, told exactly what is missing (direct.answer_directly;
-the QuerySpec path, for a person's numbers the spec holds nowhere: answer._by_spec; the
-SPARQL writer, for what the SQL Ontop made of it lacks: application/questions/paths.py). What
-is still missing, and every part the writer said it did not apply and why, is said in the
-answer's notes (said), never left out in silence.
+the SPARQL writer, for what the SQL Ontop made of it lacks: application/questions/paths.py;
+the QuerySpec writer, answer._by_spec, for a person's number its spec holds nowhere
+(spec_unheld) and, its spec writing labels on rows or groups, a value they quoted that none
+of its own texts writes as told (spec_quotes_unheld; BIRD-Interact s2v: a reply's 'Public
+Health Emergency' written as the question's 'Health Crisis')). What is still missing, and
+every part the writer said it did not apply and why, is said in the answer's notes (said),
+never left out in silence.
 """
 
 import json
@@ -32,7 +36,7 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 import sqlglot
@@ -53,11 +57,12 @@ _NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?![A
 # Where one part of a definition ends: a sentence's end followed by space, a line.
 _PIECE = re.compile(r"(?<=[.;!?。])\s+|\n+")
 # A value a definition writes between quote marks, on one line: straight quotes opening
-# and closing apart from a word (an apostrophe inside one, "customer's", opens none),
-# typographic (U+201C/D, U+2018/9) and CJK quote pairs.
+# and closing apart from a word (an apostrophe inside one, "customer's", opens none; a
+# particle of another script right after one closes it, '바쁨'으로, as it ends a number:
+# _NUMBER), typographic (U+201C/D, U+2018/9) and CJK quote pairs.
 _QUOTED = re.compile(
-    r"(?<!\w)'([^'\n]+?)'(?!\w)"
-    r'|(?<!\w)"([^"\n]+?)"(?!\w)'
+    r"(?<!\w)'([^'\n]+?)'(?![A-Za-z0-9_])"
+    r'|(?<!\w)"([^"\n]+?)"(?![A-Za-z0-9_])'
     "|\u201c([^\u201d\n]+)\u201d|\u2018([^\u2019\n]+)\u2019"
     r"|「([^」\n]+)」|『([^』\n]+)』"
 )
@@ -65,6 +70,9 @@ _QUOTED = re.compile(
 _SQL_TEXT = re.compile(r"'((?:[^']|'')*)'")
 # A LIKE pattern's wildcard around the value it matches.
 _WILDCARDS = "%"
+# A sentence's own stop closing a quoted value inside its quote marks ("cost efficiency.",
+# "Candidates,"): no part of the value, which is held with it or without it.
+_TRAILING = ".,;:!?\u3002\u3001\uff0c"
 # A person's own reply kept beside the reading of it (terms.with_words).
 _OPEN, _CLOSE = "«", "»"
 _SHOWN = 160
@@ -289,6 +297,12 @@ def _flat(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
+def _forms(value: str) -> set[str]:
+    """A quoted value as it is held (_flat): with a sentence's stop closing it inside its
+    quote marks, and without it (_TRAILING)."""
+    return {_flat(value), _flat(value.rstrip(_TRAILING))} - {""}
+
+
 def _value(match: re.Match[str]) -> float:
     whole, part = match.group(1).replace(",", ""), match.group(2)
     return float(f"{whole}.{part}" if part else whole)
@@ -382,14 +396,14 @@ def quoted(text: str) -> list[str]:
 
 
 def _writes(read: _Read, value: str) -> bool:
-    """Whether the SQL writes `value` as it is told (its case and spacing aside): a text
-    literal of it (a LIKE pattern of it too), an output named so, or a column (a JSON
-    field) of that name it reads."""
-    told = _flat(value)
+    """Whether the SQL writes `value` as it is told (its case and spacing aside, a stop
+    closing it inside its quote marks too: _forms): a text literal of it (a LIKE pattern
+    of it too), an output named so, or a column (a JSON field) of that name it reads."""
+    told = _forms(value)
     return (
-        any(_flat(t.strip(_WILDCARDS)) == told for t in read.texts)
-        or told in read.outputs
-        or told in read.columns
+        any(_flat(t.strip(_WILDCARDS)) in told for t in read.texts)
+        or bool(told & read.outputs)
+        or bool(told & read.columns)
     )
 
 
@@ -414,15 +428,21 @@ def unheld(
     parts: Sequence[ToldPart],
     sql: str,
     snapshot: KnowledgeSnapshot | None = None,
+    shown: Sequence[str] = (),
 ) -> list[Unheld]:
     """What each definition in hand says that `sql` does not hold (module docstring), the
     writer's `parts` read against it: a part whose quote is no definition's words is none
     of theirs, and is not read; and each value mapping it holds that nothing given says
     (unsourced, with no definition in hand too). `snapshot`: the catalog whose columns'
-    names and descriptions hold their own numbers (_named_numbers)."""
+    names and descriptions hold their own numbers (_named_numbers). `shown`: the columns
+    the answer shows by names its SQL does not write (a QuerySpec's labels, its SQL's
+    outputs d0, m0), outputs of its own."""
     if not sql.strip():
         return []
-    return [*_unheld(definitions, parts, sql, snapshot), *unsourced(definitions, sql, snapshot)]
+    return [
+        *_unheld(definitions, parts, sql, snapshot, shown),
+        *unsourced(definitions, sql, snapshot),
+    ]
 
 
 def _unheld(
@@ -430,10 +450,13 @@ def _unheld(
     parts: Sequence[ToldPart],
     sql: str,
     snapshot: KnowledgeSnapshot | None,
+    shown_columns: Sequence[str] = (),
 ) -> list[Unheld]:
     if not definitions:
         return []
     read = _read(sql)
+    if shown_columns:
+        read = replace(read, outputs=read.outputs | {_flat(c) for c in shown_columns})
     of_columns = _named_numbers(snapshot, read)
     found: list[Unheld] = []
     taken: set[int] = set()
@@ -452,7 +475,7 @@ def _unheld(
         declined: set[str] = set()
         for _, part in own:
             covered.update(numbers(part.quote))
-            said.update(_flat(v) for v in quoted(part.quote))
+            said.update(f for v in quoted(part.quote) for f in _forms(v))
             if not part.applied:
                 declined |= {c.rsplit(".", 1)[-1].casefold() for c in part.columns}
                 found.append(Unheld("declined", told.term, part.quote, why=part.why_not.strip()))
@@ -474,7 +497,7 @@ def _unheld(
         # A value it writes between quote marks (a label to put on rows, a value to keep
         # rows by) is written by the SQL as it is told, never another of its own.
         for value in quoted(told.words):
-            if _flat(value) in said or _flat(value) in words or _writes(read, value):
+            if _forms(value) & (said | words) or _writes(read, value):
                 continue
             found.append(Unheld("value", told.term, _piece(told.words, value), value))
         for column in dict.fromkeys(told.columns):
@@ -609,15 +632,40 @@ def sql_unheld(snapshot: KnowledgeSnapshot, sql: str) -> list[Unheld]:
     return [u for u in unheld(in_hand(snapshot), (), sql, snapshot) if u.kind != "declined"]
 
 
-def spec_repair(missing: Sequence[Unheld]) -> str:
+# What the spec writer is told of the values a person quoted that its spec does not write
+# as told (spec_repair): their words, the later of theirs where two name one thing apart,
+# and a way out for a quote that names something (a word they meant), no label or value.
+_QUOTED_SAID = (
+    "이름표와 조건의 값은 사람이 따옴표로 준 말 그대로 씁니다: 번역하거나 줄이거나 다른 "
+    "말로 바꾸지 않습니다. 되물음에 답한 말은 질문 다음에 한 말이니, 질문과 답이 같은 것을 "
+    "다른 말로 불렀으면 답의 말을 씁니다. 그 값이 이름표나 조건의 값이 아니라 무엇을 "
+    "부르는 이름일 뿐이면 스펙을 그대로 두세요."
+)
+
+
+def spec_repair(missing: Sequence[Unheld], spec: QuerySpec | None = None) -> str:
     """What the spec writer is told when its spec holds a number of the person's answer
-    nowhere (spec_unheld)."""
-    return (
-        "사람이 되물음에 답한 정의의 다음 숫자가 스펙 어디에도 없습니다:\n"
-        + _missing(missing)
-        + "\n각 조건을 그 값 그대로 filters, rows_in, 측정의 filters·window 등 알맞은 곳에 "
-        "적으세요. 이 스펙으로 정말 적을 수 없는 조건이면 answerable=false로 그 이유를 적으세요."
-    )
+    nowhere (spec_unheld), or a value they gave in quote marks that `spec`, writing labels,
+    does not write as told (spec_quotes_unheld): its labels named beside them."""
+    said: list[str] = []
+    if figures := [u for u in missing if u.kind != "value"]:
+        said.append(
+            "사람이 되물음에 답한 정의의 다음 숫자가 스펙 어디에도 없습니다:\n"
+            + _missing(figures)
+            + "\n각 조건을 그 값 그대로 filters, rows_in, 측정의 filters·window 등 알맞은 곳에 "
+            "적으세요. 이 스펙으로 정말 적을 수 없는 조건이면 answerable=false로 그 이유를 "
+            "적으세요."
+        )
+    if values := [u for u in missing if u.kind == "value"]:
+        labels = ", ".join(f"'{label}'" for label in _labels(spec)) if spec is not None else ""
+        said.append(
+            "사람이 되물음에 답하며 따옴표로 준 다음 값을 스펙이 그 말 그대로 쓰지 않았습니다:\n"
+            + "\n".join(f"- '{u.term}'의 답이 준 '{u.missing}': '{u.words}'" for u in values)
+            + (f"\n이 스펙이 쓴 이름표(labels): {labels}" if labels else "")
+            + "\n"
+            + _QUOTED_SAID
+        )
+    return "\n".join(said)
 
 
 def said(
@@ -626,16 +674,18 @@ def said(
     parts: Sequence[ToldPart] = (),
     *,
     mappings: bool = True,
+    shown: Sequence[str] = (),
 ) -> list[Note]:
     """What an answer says of the definitions in hand its SQL does not hold (unheld), and
     each assumption of this analysis it computed with (assumed). `mappings` false: a SQL
     the code compiled from a spec, whose own mappings were held as the spec's
-    (spec_unsourced), its other CASEs the code's own (an order, a bucket), no one's."""
+    (spec_unsourced), its other CASEs the code's own (an order, a bucket), no one's.
+    `shown`: the answer's columns, by the names it shows them (unheld)."""
     definitions = in_hand(snapshot)
     return [
         *(
             u.note()
-            for u in unheld(definitions, parts, sql, snapshot)
+            for u in unheld(definitions, parts, sql, snapshot, shown)
             if mappings or u.kind != "mapping"
         ),
         *assumed(definitions, sql),
@@ -656,18 +706,25 @@ def assumed(definitions: Sequence[Told], sql: str) -> list[Note]:
 
 # Its words, and what it records the question asks to show (in the question's words).
 _FREE_TEXT = {"reason", "said", "chat", "unsupported", "assumed_terms", "stated", "outputs"}
+# Beside them, the question's words it lists: what narrows its rows, what it says of whole
+# kinds, who asks, what it asks back, its parts, what the catalog lacks. A value one of them
+# repeats is no text the spec writes; nor is a period's quote of the question.
+_WORDS = _FREE_TEXT | {"restricting", "scopes", "asked_as", "clarify", "parts", "lacks"}
+_QUOTES = {"quote", "year_said"}
 
 
-def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
-    """The numbers of the person's answers in hand (in_hand, no document's: the code
-    applies those a spec names, by their structure) that an answerable spec holds nowhere:
-    in none of its fields but its free words, nor in a metric it names (which holds its own
-    conditions)."""
+def _held_to(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec
+) -> tuple[list[Told], dict[str, Any], list[dict[str, Any]]] | None:
+    """The person's answers in hand an answerable spec is held to (in_hand, no document's:
+    the code applies those a spec names, by their structure), its fields as dumped (its free
+    words aside, and a measure's places in the stated numbers) and the metrics it names
+    (each holding its own conditions). None for a refusal, or no answer in hand."""
     if not spec.answerable:
-        return []
+        return None
     definitions = in_hand(snapshot, documents=False)
     if not definitions:
-        return []
+        return None
     written: dict[str, Any] = spec.model_dump(mode="json", exclude=_FREE_TEXT)
     # A measure's places in the list of stated numbers are no numbers of its own.
     for measure in [*written["measures"], *((written["over"] or {}).get("measures") or [])]:
@@ -676,6 +733,16 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
         m.metric for m in (*spec.measures, *(spec.over.measures if spec.over else ())) if m.metric
     }
     metrics = [m.model_dump(mode="json") for m in snapshot.metrics if m.id in named]
+    return definitions, written, metrics
+
+
+def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
+    """The numbers of the person's answers in hand that an answerable spec holds nowhere
+    (_held_to): in none of its fields but its free words, nor in a metric it names."""
+    held_to = _held_to(snapshot, spec)
+    if held_to is None:
+        return []
+    definitions, written, metrics = held_to
     held = set(numbers(json.dumps([written, metrics], ensure_ascii=False)))
     return [
         Unheld("number", told.term, _piece(told.words, n), f"{n:g}")
@@ -683,3 +750,70 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
         for n in numbers(told.words)
         if n not in held and n not in numbers(told.term)
     ]
+
+
+def spec_quotes_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
+    """Of an answerable spec writing labels on its rows or groups (dim.labels,
+    measure.labels: the person's words shown as values), each value the person's answers in
+    hand write between quote marks that none of its own texts writes as told (_held_to; its
+    words aside, _WORDS): no label, no condition's value, no column, no output's name, nor
+    a metric's it names (BIRD-Interact s2v: a reply's 'Public Health Emergency' and
+    'Standard Health Status' written as the question's 'Health Crisis' and 'Normal Health
+    Status'). A quote naming a word, no value, is none: a definition's word in hand, or
+    words the person's questions write ("by 'risky' I mean ..."; told_with `asked`). A spec
+    writing no labels shows none of their words as values: what its SQL leaves out of them
+    is said (said), never sent back (a quote naming a kind the conditions compute, "the
+    'Investment Focused' type", is no value the spec writes)."""
+    if not _labels(spec) or (held_to := _held_to(snapshot, spec)) is None:
+        return []
+    definitions, written, metrics = held_to
+    own = {k: v for k, v in written.items() if k not in _WORDS}
+    texts = {f for t in _texts([own, metrics]) for f in _forms(t.strip(_WILDCARDS))}
+    names = {f for d in definitions for f in _forms(d.term)}
+    asked = _flat("\n".join(_asked.get()))
+    found: list[Unheld] = []
+    for told in definitions:
+        for value in quoted(told.words):
+            forms = _forms(value)
+            if forms & (texts | names) or any(_written_in(asked, f) for f in forms):
+                continue
+            # One value quoted by two answers is one.
+            names |= forms
+            found.append(Unheld("value", told.term, _piece(told.words, value), value))
+    return found
+
+
+def _labels(spec: QuerySpec) -> list[str]:
+    """The labels a spec writes on its rows or groups (dim.labels, measure.labels, an inner
+    query's too), in order, each once."""
+    inner = spec.over
+    found: list[str] = []
+    for kept in (
+        *spec.dimensions,
+        *spec.measures,
+        *(inner.dimensions if inner else ()),
+        *(inner.measures if inner else ()),
+    ):
+        if kept.labels is not None:
+            found += [b.label for b in kept.labels.branches]
+            found += [kept.labels.otherwise] if kept.labels.otherwise else []
+    return list(dict.fromkeys(found))
+
+
+def _texts(value: Any) -> Iterator[str]:
+    """Each text of a spec's (a metric's) fields as dumped, at any depth: a period's quote
+    of the question aside (_QUOTES)."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from _texts(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if key not in _QUOTES:
+                yield from _texts(item)
+
+
+def _written_in(text: str, words: str) -> bool:
+    """Whether `text` writes `words` (both _flat) whole: never as a part of a longer word."""
+    return re.search(rf"(?<!\w){re.escape(words)}(?!\w)", text) is not None

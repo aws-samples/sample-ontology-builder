@@ -1,0 +1,280 @@
+{
+ "about": "Five disaster areas of three disasters (D1 and D3 earthquakes, D2 a flood). Their Health Resilience Score (water quality × 0.4 + sanitation × 0.3 + vaccination × 0.3) is A1 36, A2 48, A3 26, A4 30, A5 19, and each of the three conditions of the reply's crisis (disease risk High, water quality under 50, score under 40) keeps one area out of it (A3 Low risk, A4 water 60, A2 score 48): A1 and A5 alone are in it. Each case's reply quotes labels for the rows that the question names otherwise, or quotes none: which words the rows are labelled by tells the two apart (BIRD-Interact s2v: the question's 'Health Crisis' written where the reply said 'Public Health Emergency').",
+ "tables": [
+  {
+   "id": "health.areas",
+   "role": "event",
+   "label": "환경 보건 기록",
+   "description": "재난 지역의 환경·보건 상태를 기록한 등록부. 지역 한 곳마다 한 행",
+   "grain": "재난 지역 한 곳",
+   "columns": [
+    {"name": "area_id", "type": "string", "role": "identifier", "label": "환경 보건 등록 ID"},
+    {"name": "disaster_id", "type": "string", "role": "identifier", "label": "재난 등록 ID"},
+    {"name": "disease_risk", "type": "string", "role": "code", "label": "질병 위험", "values": ["High", "Low"]},
+    {"name": "water_quality", "type": "double", "role": "measure", "label": "수질 지수"},
+    {"name": "sanitation", "type": "double", "role": "measure", "label": "위생 시설 보급률"},
+    {"name": "vaccination", "type": "double", "role": "measure", "label": "백신 접종률"}
+   ]
+  },
+  {
+   "id": "health.disasters",
+   "role": "dimension",
+   "label": "재난 등록부",
+   "description": "재난 한 건마다 한 행",
+   "grain": "재난 한 건",
+   "columns": [
+    {"name": "disaster_id", "type": "string", "role": "identifier", "label": "재난 등록 ID"},
+    {"name": "hazard_type", "type": "string", "role": "code", "label": "재해 유형", "values": ["Earthquake", "Flood"]}
+   ]
+  }
+ ],
+ "joins": [["health.areas", "health.disasters", [["disaster_id", "disaster_id"]]]],
+ "rows": {
+  "health.areas": [
+   ["A1", "D1", "High", 30.0, 40.0, 40.0],
+   ["A2", "D1", "High", 45.0, 50.0, 50.0],
+   ["A3", "D2", "Low", 20.0, 30.0, 30.0],
+   ["A4", "D2", "High", 60.0, 10.0, 10.0],
+   ["A5", "D3", "High", 10.0, 20.0, 30.0]
+  ],
+  "health.disasters": [
+   ["D1", "Earthquake"],
+   ["D2", "Flood"],
+   ["D3", "Earthquake"]
+  ]
+ },
+ "cases": [
+  {
+   "id": "health_labels_told_in_reply",
+   "reading": "reply_label_over_question_label",
+   "twin": "health_labels_from_question",
+   "question": {
+    "ko": "모든 재난 지역의 보건 회복력 점수를 계산하고 어느 곳이 보건 위기에 처했는지 알려 주세요. 등록 ID와 실제 보건 회복력 점수 값을 보여 주고, 보건 위기 기준에 맞는 지역은 '보건 위기', 그 밖에는 '정상 보건 상태'로 표시해 주세요. 결과는 정렬해 주세요.",
+    "en": "Could you calculate the Health Resilience Score for all disaster areas and identify which ones are facing a Health Crisis? List the registry ID, the actual Health Resilience Score value, and label each area that meets Health Crisis standard as 'Health Crisis', otherwise 'Normal Health Status'. Please sort the results."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "보건 회복력 점수",
+      "en": "Health Resilience Score"
+     },
+     "meaning": {
+      "ko": "공중보건 회복력 점수입니다: 수질 지수 × 0.4 + 위생 시설 보급률 × 0.3 + 백신 접종률 × 0.3.",
+      "en": "It's the Public Health Resilience Score: water quality index × 0.4 + sanitation coverage × 0.3 + vaccination coverage × 0.3."
+     }
+    },
+    {
+     "term": {
+      "ko": "보건 위기",
+      "en": "Health Crisis"
+     },
+     "meaning": {
+      "ko": "보건 위기는 저희가 공중보건 비상이라고 부르는 상태입니다. 다음 세 가지가 모두 맞는 지역이 해당합니다:\n- 질병 위험이 High입니다.\n- 수질 지수가 50 미만입니다.\n- 보건 회복력 점수가 40 미만입니다. 앞에서 말한 그 점수입니다: 수질 지수 × 0.4 + 위생 시설 보급률 × 0.3 + 백신 접종률 × 0.3.\n\n그런 지역은 「공중보건 비상」, 나머지는 모두 「표준 보건 상태」로 표시해 주세요. 환경 보건 등록 ID와 재난 등록 ID를 둘 다 보여 주세요. 점수가 낮은 것부터 높은 순으로 정렬해 주세요.",
+      "en": "By Health Crisis I mean what we call a Public Health Emergency. An area qualifies when all three of these are true:\n- Disease risk is High.\n- Water quality index is below 50.\n- The Health Resilience Score is below 40. That's the same score you described: water quality × 0.4 + sanitation coverage × 0.3 + vaccination coverage × 0.3.\n\nLabel those areas 'Public Health Emergency' and all others 'Standard Health Status'. Please also show both the environment health registry ID and the disaster registry ID. Sort by score from lowest to highest."
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["A5", "D3", 19, "공중보건 비상"], ["A3", "D2", 26, "표준 보건 상태"], ["A4", "D2", 30, "표준 보건 상태"], ["A1", "D1", 36, "공중보건 비상"], ["A2", "D1", 48, "표준 보건 상태"]],
+    "by_language": {
+     "en": [["A5", "D3", 19, "Public Health Emergency"], ["A3", "D2", 26, "Standard Health Status"], ["A4", "D2", 30, "Standard Health Status"], ["A1", "D1", 36, "Public Health Emergency"], ["A2", "D1", 48, "Standard Health Status"]]
+    },
+    "ordered": true
+   },
+   "derivation": "score = water × 0.4 + sanitation × 0.3 + vaccination × 0.3: A1 12+12+12 = 36, A2 18+15+15 = 48, A3 8+9+9 = 26, A4 24+3+3 = 30, A5 4+6+9 = 19; in a crisis (risk High, water under 50, score under 40): A1, A5 (A2 scores 48, A3 is Low risk, A4 has water 60); labelled by the reply's quoted labels; lowest score first",
+   "uses": ["told:label", "labels", "expression", "sort"],
+   "spec": {"ko": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "환경 보건 등록 ID"}, {"table": "health.areas", "column": "disaster_id", "label": "재난 등록 ID"}, {"table": "health.areas", "label": "보건 상태", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "공중보건 비상"}], "otherwise": "표준 보건 상태"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "보건 회복력 점수"}], "sort": {"measure": 0, "lowest": true}}, "en": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "Environment health registry ID"}, {"table": "health.areas", "column": "disaster_id", "label": "Disaster registry ID"}, {"table": "health.areas", "label": "Health status", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "Public Health Emergency"}], "otherwise": "Standard Health Status"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "Health Resilience Score"}], "sort": {"measure": 0, "lowest": true}}}
+  },
+  {
+   "id": "health_labels_from_question",
+   "reading": "reply_label_over_question_label",
+   "twin": ["health_labels_told_in_reply", "health_labels_told_paraphrase"],
+   "question": {
+    "ko": "모든 재난 지역의 보건 회복력 점수를 계산하고 어느 곳이 보건 위기에 처했는지 알려 주세요. 등록 ID와 실제 보건 회복력 점수 값을 보여 주고, 보건 위기 기준에 맞는 지역은 '보건 위기', 그 밖에는 '정상 보건 상태'로 표시해 주세요. 결과는 정렬해 주세요.",
+    "en": "Could you calculate the Health Resilience Score for all disaster areas and identify which ones are facing a Health Crisis? List the registry ID, the actual Health Resilience Score value, and label each area that meets Health Crisis standard as 'Health Crisis', otherwise 'Normal Health Status'. Please sort the results."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "보건 회복력 점수",
+      "en": "Health Resilience Score"
+     },
+     "meaning": {
+      "ko": "공중보건 회복력 점수입니다: 수질 지수 × 0.4 + 위생 시설 보급률 × 0.3 + 백신 접종률 × 0.3.",
+      "en": "It's the Public Health Resilience Score: water quality index × 0.4 + sanitation coverage × 0.3 + vaccination coverage × 0.3."
+     }
+    },
+    {
+     "term": {
+      "ko": "보건 위기",
+      "en": "Health Crisis"
+     },
+     "meaning": {
+      "ko": "보건 위기는 저희가 공중보건 비상이라고 부르는 상태입니다. 다음 세 가지가 모두 맞는 지역이 해당합니다:\n- 질병 위험이 High입니다.\n- 수질 지수가 50 미만입니다.\n- 보건 회복력 점수가 40 미만입니다. 앞에서 말한 그 점수입니다: 수질 지수 × 0.4 + 위생 시설 보급률 × 0.3 + 백신 접종률 × 0.3.\n\n환경 보건 등록 ID와 재난 등록 ID를 둘 다 보여 주세요. 점수가 낮은 것부터 높은 순으로 정렬해 주세요.",
+      "en": "By Health Crisis I mean what we call a Public Health Emergency. An area qualifies when all three of these are true:\n- Disease risk is High.\n- Water quality index is below 50.\n- The Health Resilience Score is below 40. That's the same score you described: water quality × 0.4 + sanitation coverage × 0.3 + vaccination coverage × 0.3.\n\nPlease also show both the environment health registry ID and the disaster registry ID. Sort by score from lowest to highest."
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["A5", "D3", 19, "보건 위기"], ["A3", "D2", 26, "정상 보건 상태"], ["A4", "D2", 30, "정상 보건 상태"], ["A1", "D1", 36, "보건 위기"], ["A2", "D1", 48, "정상 보건 상태"]],
+    "by_language": {
+     "en": [["A5", "D3", 19, "Health Crisis"], ["A3", "D2", 26, "Normal Health Status"], ["A4", "D2", 30, "Normal Health Status"], ["A1", "D1", 36, "Health Crisis"], ["A2", "D1", 48, "Normal Health Status"]]
+    },
+    "ordered": true
+   },
+   "derivation": "score = water × 0.4 + sanitation × 0.3 + vaccination × 0.3: A1 12+12+12 = 36, A2 18+15+15 = 48, A3 8+9+9 = 26, A4 24+3+3 = 30, A5 4+6+9 = 19; in a crisis (risk High, water under 50, score under 40): A1, A5 (A2 scores 48, A3 is Low risk, A4 has water 60); labelled by the question's labels, the reply giving none; lowest score first",
+   "uses": ["told:label", "labels", "expression", "sort"],
+   "spec": {"ko": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "환경 보건 등록 ID"}, {"table": "health.areas", "column": "disaster_id", "label": "재난 등록 ID"}, {"table": "health.areas", "label": "보건 상태", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "보건 위기"}], "otherwise": "정상 보건 상태"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "보건 회복력 점수"}], "sort": {"measure": 0, "lowest": true}}, "en": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "Environment health registry ID"}, {"table": "health.areas", "column": "disaster_id", "label": "Disaster registry ID"}, {"table": "health.areas", "label": "Health status", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "Health Crisis"}], "otherwise": "Normal Health Status"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "Health Resilience Score"}], "sort": {"measure": 0, "lowest": true}}}
+  },
+  {
+   "id": "health_labels_told_paraphrase",
+   "reading": "reply_label_over_question_label",
+   "twin": "health_labels_from_question",
+   "question": {
+    "ko": "재난 지역마다 보건 회복력 점수를 구하고 보건 위기인 지역이 어디인지 알려 주세요. 등록 ID와 점수 값을 보이고, 보건 위기 기준에 해당하는 지역은 '보건 위기', 나머지는 '정상 보건 상태'라고 붙여서 정렬해 주세요.",
+    "en": "For each disaster area, work out its Health Resilience Score and tell me which areas are in a Health Crisis. Show the registry ID and the score itself, mark the areas meeting the Health Crisis standard 'Health Crisis' and the rest 'Normal Health Status', and sort the list."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "보건 회복력 점수",
+      "en": "Health Resilience Score"
+     },
+     "meaning": {
+      "ko": "공중보건 회복력 점수입니다: 수질 지수 × 0.4 + 위생 시설 보급률 × 0.3 + 백신 접종률 × 0.3.",
+      "en": "It's the Public Health Resilience Score: water quality index × 0.4 + sanitation coverage × 0.3 + vaccination coverage × 0.3."
+     }
+    },
+    {
+     "term": {
+      "ko": "보건 위기",
+      "en": "Health Crisis"
+     },
+     "meaning": {
+      "ko": "보건 위기는 저희 팀이 공중보건 비상이라고 부르는 상태입니다: 질병 위험이 High이고, 수질 지수가 50 미만이고, 보건 회복력 점수가 40 미만인 지역입니다(점수는 위와 같습니다). 그런 지역은 “Public Health Emergency”, 다른 지역은 모두 “Standard Health Status”라고 붙여 주세요. 환경 보건 등록 ID와 재난 등록 ID를 보여 주고, 점수가 낮은 것부터 보여 주세요.",
+      "en": "A Health Crisis is what our team calls a Public Health Emergency: the disease risk is High, the water quality index is under 50 and the Health Resilience Score is under 40 (the same score as above). Name those areas “Public Health Emergency” and every other area “Standard Health Status”, show the environment health registry ID and the disaster registry ID, lowest score first."
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["A5", "D3", 19, "Public Health Emergency"], ["A3", "D2", 26, "Standard Health Status"], ["A4", "D2", 30, "Standard Health Status"], ["A1", "D1", 36, "Public Health Emergency"], ["A2", "D1", 48, "Standard Health Status"]],
+    "ordered": true
+   },
+   "derivation": "score = water × 0.4 + sanitation × 0.3 + vaccination × 0.3: A1 12+12+12 = 36, A2 18+15+15 = 48, A3 8+9+9 = 26, A4 24+3+3 = 30, A5 4+6+9 = 19; in a crisis (risk High, water under 50, score under 40): A1, A5 (A2 scores 48, A3 is Low risk, A4 has water 60); labelled by the reply's labels in typographic quotes, in the words quoted (English in a Korean reply too); lowest score first",
+   "uses": ["told:label", "labels", "expression", "sort"],
+   "spec": {"ko": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "환경 보건 등록 ID"}, {"table": "health.areas", "column": "disaster_id", "label": "재난 등록 ID"}, {"table": "health.areas", "label": "보건 상태", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "Public Health Emergency"}], "otherwise": "Standard Health Status"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "보건 회복력 점수"}], "sort": {"measure": 0, "lowest": true}}, "en": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "Environment health registry ID"}, {"table": "health.areas", "column": "disaster_id", "label": "Disaster registry ID"}, {"table": "health.areas", "label": "Health status", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "Public Health Emergency"}], "otherwise": "Standard Health Status"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "Health Resilience Score"}], "sort": {"measure": 0, "lowest": true}}}
+  },
+  {
+   "id": "health_labels_told_follow_up",
+   "reading": "reply_label_over_question_label",
+   "twin": "health_labels_from_question_follow_up",
+   "previous": {
+    "question": {
+     "ko": "모든 재난 지역의 보건 회복력 점수를 계산하고 어느 곳이 보건 위기에 처했는지 알려 주세요. 등록 ID와 실제 보건 회복력 점수 값을 보여 주고, 보건 위기 기준에 맞는 지역은 '보건 위기', 그 밖에는 '정상 보건 상태'로 표시해 주세요. 결과는 정렬해 주세요.",
+     "en": "Could you calculate the Health Resilience Score for all disaster areas and identify which ones are facing a Health Crisis? List the registry ID, the actual Health Resilience Score value, and label each area that meets Health Crisis standard as 'Health Crisis', otherwise 'Normal Health Status'. Please sort the results."
+    },
+    "expected": {
+     "rows": [["A5", "D3", 19, "공중보건 비상"], ["A3", "D2", 26, "표준 보건 상태"], ["A4", "D2", 30, "표준 보건 상태"], ["A1", "D1", 36, "공중보건 비상"], ["A2", "D1", 48, "표준 보건 상태"]],
+     "by_language": {
+      "en": [["A5", "D3", 19, "Public Health Emergency"], ["A3", "D2", 26, "Standard Health Status"], ["A4", "D2", 30, "Standard Health Status"], ["A1", "D1", 36, "Public Health Emergency"], ["A2", "D1", 48, "Standard Health Status"]]
+     },
+     "ordered": true
+    },
+    "derivation": "score = water × 0.4 + sanitation × 0.3 + vaccination × 0.3: A1 12+12+12 = 36, A2 18+15+15 = 48, A3 8+9+9 = 26, A4 24+3+3 = 30, A5 4+6+9 = 19; in a crisis (risk High, water under 50, score under 40): A1, A5 (A2 scores 48, A3 is Low risk, A4 has water 60); labelled by the reply's quoted labels; lowest score first",
+    "spec": {"ko": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "환경 보건 등록 ID"}, {"table": "health.areas", "column": "disaster_id", "label": "재난 등록 ID"}, {"table": "health.areas", "label": "보건 상태", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "공중보건 비상"}], "otherwise": "표준 보건 상태"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "보건 회복력 점수"}], "sort": {"measure": 0, "lowest": true}}, "en": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "Environment health registry ID"}, {"table": "health.areas", "column": "disaster_id", "label": "Disaster registry ID"}, {"table": "health.areas", "label": "Health status", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "Public Health Emergency"}], "otherwise": "Standard Health Status"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "Health Resilience Score"}], "sort": {"measure": 0, "lowest": true}}}
+   },
+   "question": {
+    "ko": "이제 재해 유형이 ‘Earthquake’인 재난의 정보만 보고 싶어요.",
+    "en": "Now I just want the information of disasters whose hazard type is ‘Earthquake’."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "보건 회복력 점수",
+      "en": "Health Resilience Score"
+     },
+     "meaning": {
+      "ko": "공중보건 회복력 점수입니다: 수질 지수 × 0.4 + 위생 시설 보급률 × 0.3 + 백신 접종률 × 0.3.",
+      "en": "It's the Public Health Resilience Score: water quality index × 0.4 + sanitation coverage × 0.3 + vaccination coverage × 0.3."
+     }
+    },
+    {
+     "term": {
+      "ko": "보건 위기",
+      "en": "Health Crisis"
+     },
+     "meaning": {
+      "ko": "보건 위기는 저희가 공중보건 비상이라고 부르는 상태입니다. 다음 세 가지가 모두 맞는 지역이 해당합니다:\n- 질병 위험이 High입니다.\n- 수질 지수가 50 미만입니다.\n- 보건 회복력 점수가 40 미만입니다. 앞에서 말한 그 점수입니다: 수질 지수 × 0.4 + 위생 시설 보급률 × 0.3 + 백신 접종률 × 0.3.\n\n그런 지역은 「공중보건 비상」, 나머지는 모두 「표준 보건 상태」로 표시해 주세요. 환경 보건 등록 ID와 재난 등록 ID를 둘 다 보여 주세요. 점수가 낮은 것부터 높은 순으로 정렬해 주세요.",
+      "en": "By Health Crisis I mean what we call a Public Health Emergency. An area qualifies when all three of these are true:\n- Disease risk is High.\n- Water quality index is below 50.\n- The Health Resilience Score is below 40. That's the same score you described: water quality × 0.4 + sanitation coverage × 0.3 + vaccination coverage × 0.3.\n\nLabel those areas 'Public Health Emergency' and all others 'Standard Health Status'. Please also show both the environment health registry ID and the disaster registry ID. Sort by score from lowest to highest."
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["A5", "D3", 19, "공중보건 비상"], ["A1", "D1", 36, "공중보건 비상"], ["A2", "D1", 48, "표준 보건 상태"]],
+    "by_language": {
+     "en": [["A5", "D3", 19, "Public Health Emergency"], ["A1", "D1", 36, "Public Health Emergency"], ["A2", "D1", 48, "Standard Health Status"]]
+    },
+    "ordered": true
+   },
+   "derivation": "the answer before it, of the earthquakes D1 and D3 alone: A5 19 and A1 36 in a crisis, A2 48 not; still labelled by the reply's quoted labels; lowest score first",
+   "uses": ["follow_up", "told:label", "labels", "expression", "sort", "filter"],
+   "spec": {"ko": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "환경 보건 등록 ID"}, {"table": "health.areas", "column": "disaster_id", "label": "재난 등록 ID"}, {"table": "health.areas", "label": "보건 상태", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "공중보건 비상"}], "otherwise": "표준 보건 상태"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "보건 회복력 점수"}], "sort": {"measure": 0, "lowest": true}, "filters": [{"table": "health.disasters", "column": "hazard_type", "op": "=", "value": "Earthquake"}]}, "en": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "Environment health registry ID"}, {"table": "health.areas", "column": "disaster_id", "label": "Disaster registry ID"}, {"table": "health.areas", "label": "Health status", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "Public Health Emergency"}], "otherwise": "Standard Health Status"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "Health Resilience Score"}], "sort": {"measure": 0, "lowest": true}, "filters": [{"table": "health.disasters", "column": "hazard_type", "op": "=", "value": "Earthquake"}]}}
+  },
+  {
+   "id": "health_labels_from_question_follow_up",
+   "reading": "reply_label_over_question_label",
+   "twin": "health_labels_told_follow_up",
+   "previous": {
+    "question": {
+     "ko": "모든 재난 지역의 보건 회복력 점수를 계산하고 어느 곳이 보건 위기에 처했는지 알려 주세요. 등록 ID와 실제 보건 회복력 점수 값을 보여 주고, 보건 위기 기준에 맞는 지역은 '보건 위기', 그 밖에는 '정상 보건 상태'로 표시해 주세요. 결과는 정렬해 주세요.",
+     "en": "Could you calculate the Health Resilience Score for all disaster areas and identify which ones are facing a Health Crisis? List the registry ID, the actual Health Resilience Score value, and label each area that meets Health Crisis standard as 'Health Crisis', otherwise 'Normal Health Status'. Please sort the results."
+    },
+    "expected": {
+     "rows": [["A5", "D3", 19, "보건 위기"], ["A3", "D2", 26, "정상 보건 상태"], ["A4", "D2", 30, "정상 보건 상태"], ["A1", "D1", 36, "보건 위기"], ["A2", "D1", 48, "정상 보건 상태"]],
+     "by_language": {
+      "en": [["A5", "D3", 19, "Health Crisis"], ["A3", "D2", 26, "Normal Health Status"], ["A4", "D2", 30, "Normal Health Status"], ["A1", "D1", 36, "Health Crisis"], ["A2", "D1", 48, "Normal Health Status"]]
+     },
+     "ordered": true
+    },
+    "derivation": "score = water × 0.4 + sanitation × 0.3 + vaccination × 0.3: A1 12+12+12 = 36, A2 18+15+15 = 48, A3 8+9+9 = 26, A4 24+3+3 = 30, A5 4+6+9 = 19; in a crisis (risk High, water under 50, score under 40): A1, A5 (A2 scores 48, A3 is Low risk, A4 has water 60); labelled by the question's labels, the reply giving none; lowest score first",
+    "spec": {"ko": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "환경 보건 등록 ID"}, {"table": "health.areas", "column": "disaster_id", "label": "재난 등록 ID"}, {"table": "health.areas", "label": "보건 상태", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "보건 위기"}], "otherwise": "정상 보건 상태"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "보건 회복력 점수"}], "sort": {"measure": 0, "lowest": true}}, "en": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "Environment health registry ID"}, {"table": "health.areas", "column": "disaster_id", "label": "Disaster registry ID"}, {"table": "health.areas", "label": "Health status", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "Health Crisis"}], "otherwise": "Normal Health Status"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "Health Resilience Score"}], "sort": {"measure": 0, "lowest": true}}}
+   },
+   "question": {
+    "ko": "이제 재해 유형이 ‘Earthquake’인 재난의 정보만 보고 싶어요.",
+    "en": "Now I just want the information of disasters whose hazard type is ‘Earthquake’."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "보건 회복력 점수",
+      "en": "Health Resilience Score"
+     },
+     "meaning": {
+      "ko": "공중보건 회복력 점수입니다: 수질 지수 × 0.4 + 위생 시설 보급률 × 0.3 + 백신 접종률 × 0.3.",
+      "en": "It's the Public Health Resilience Score: water quality index × 0.4 + sanitation coverage × 0.3 + vaccination coverage × 0.3."
+     }
+    },
+    {
+     "term": {
+      "ko": "보건 위기",
+      "en": "Health Crisis"
+     },
+     "meaning": {
+      "ko": "보건 위기는 저희가 공중보건 비상이라고 부르는 상태입니다. 다음 세 가지가 모두 맞는 지역이 해당합니다:\n- 질병 위험이 High입니다.\n- 수질 지수가 50 미만입니다.\n- 보건 회복력 점수가 40 미만입니다. 앞에서 말한 그 점수입니다: 수질 지수 × 0.4 + 위생 시설 보급률 × 0.3 + 백신 접종률 × 0.3.\n\n환경 보건 등록 ID와 재난 등록 ID를 둘 다 보여 주세요. 점수가 낮은 것부터 높은 순으로 정렬해 주세요.",
+      "en": "By Health Crisis I mean what we call a Public Health Emergency. An area qualifies when all three of these are true:\n- Disease risk is High.\n- Water quality index is below 50.\n- The Health Resilience Score is below 40. That's the same score you described: water quality × 0.4 + sanitation coverage × 0.3 + vaccination coverage × 0.3.\n\nPlease also show both the environment health registry ID and the disaster registry ID. Sort by score from lowest to highest."
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["A5", "D3", 19, "보건 위기"], ["A1", "D1", 36, "보건 위기"], ["A2", "D1", 48, "정상 보건 상태"]],
+    "by_language": {
+     "en": [["A5", "D3", 19, "Health Crisis"], ["A1", "D1", 36, "Health Crisis"], ["A2", "D1", 48, "Normal Health Status"]]
+    },
+    "ordered": true
+   },
+   "derivation": "the answer before it, of the earthquakes D1 and D3 alone: A5 19 and A1 36 in a crisis, A2 48 not; still labelled by the question's labels; lowest score first",
+   "uses": ["follow_up", "told:label", "labels", "expression", "sort", "filter"],
+   "spec": {"ko": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "환경 보건 등록 ID"}, {"table": "health.areas", "column": "disaster_id", "label": "재난 등록 ID"}, {"table": "health.areas", "label": "보건 상태", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "보건 위기"}], "otherwise": "정상 보건 상태"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "보건 회복력 점수"}], "sort": {"measure": 0, "lowest": true}, "filters": [{"table": "health.disasters", "column": "hazard_type", "op": "=", "value": "Earthquake"}]}, "en": {"answerable": true, "dimensions": [{"table": "health.areas", "column": "area_id", "label": "Environment health registry ID"}, {"table": "health.areas", "column": "disaster_id", "label": "Disaster registry ID"}, {"table": "health.areas", "label": "Health status", "labels": {"branches": [{"when": {"all_of": [{"table": "health.areas", "column": "disease_risk", "op": "=", "value": "High"}, {"table": "health.areas", "column": "water_quality", "op": "<", "value": "50"}, {"compared": {"expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "op": "<", "value": 40}}]}, "label": "Health Crisis"}], "otherwise": "Normal Health Status"}}], "measures": [{"table": "health.areas", "aggregation": "max", "expression": {"op": "+", "left": {"op": "+", "left": {"op": "*", "left": {"column": {"table": "health.areas", "column": "water_quality"}}, "right": {"number": 0.4}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "sanitation"}}, "right": {"number": 0.3}}}, "right": {"op": "*", "left": {"column": {"table": "health.areas", "column": "vaccination"}}, "right": {"number": 0.3}}}, "label": "Health Resilience Score"}], "sort": {"measure": 0, "lowest": true}, "filters": [{"table": "health.disasters", "column": "hazard_type", "op": "=", "value": "Earthquake"}]}}
+  }
+ ]
+}
