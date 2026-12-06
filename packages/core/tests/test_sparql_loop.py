@@ -171,8 +171,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-05: a number for each value of a column is never assumed
         # (query/semantics/mappings.md). Repinned 2026-12-06: a definition the person gave
         # in this conversation, held, is written by its id (query/intent/held-definitions,
-        # sent only while one is held: core.query.held).
-        == "b50cfaa082212f882a290afd5bc910146237f0ebc0da0e377e4cfc16c3226175"
+        # sent only while one is held: core.query.held). Repinned 2026-12-06: a figure is
+        # left out only after its formula or mapping was asked in this conversation and not
+        # given.
+        == "856b7867ad97155e2d392612cb7dca0ef553159361baf8411e113b925b350323"
     )
 
 

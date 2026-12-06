@@ -97,7 +97,16 @@ from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
 from core.query.plan_only import chooses_a_role, plan_only
 from core.query.previous_answer import FOLLOWS_ELSEWHERE
-from core.query.proposals import asked_again, asked_before, options_of, rest_asked
+from core.query.proposals import (
+    SPEC_ASK_UNASKED,
+    asked_again,
+    asked_before,
+    left_unasked,
+    options_of,
+    rest_asked,
+    unasked_clarification,
+    unasked_repair,
+)
 from core.query.read import Read, ReadJoin, ReadMembership, answer_read
 from core.query.refusals import KO, UNRESOLVED_EMPTY
 from core.query.relative_days import (
@@ -1270,6 +1279,9 @@ def _spec_path(
             # A column's values read as numbers no one gave (value_mappings): read once
             # more, told to ask with proposals or to leave that figure out.
             unsourced = told_parts.spec_unsourced(state.snapshot, spec)
+            # A figure left out that this conversation never asked for what it needs
+            # (proposals.left_unasked): read once more, told to ask it back.
+            unasked = _left_unasked(state.snapshot, spec)
             # A value its conditions keep rows by that nothing given says, or a word of
             # the question narrowing its rows kept by nothing given (untold_values,
             # restricting_words): in the same turn, once.
@@ -1279,13 +1291,23 @@ def _spec_path(
             # A held definition written by hand otherwise, or by an id held nowhere, and a
             # number of one held in parts written elsewhere than it applies (read_held).
             held_repair, misbound = held.correction, list(held.misbound)
-            if lost or told_lost or unsourced or untold or unread or held_repair or misbound:
+            if (
+                lost
+                or told_lost
+                or unsourced
+                or unasked
+                or untold
+                or unread
+                or held_repair
+                or misbound
+            ):
                 log.info(
-                    "spec.condition_dropped %s told=%d mapping=%d untold=%d restricting=%d "
-                    "held=%d misbound=%d",
+                    "spec.condition_dropped %s told=%d mapping=%d unasked=%d untold=%d "
+                    "restricting=%d held=%d misbound=%d",
                     json.dumps(lost, ensure_ascii=False),
                     len(told_lost),
                     len(unsourced),
+                    len(unasked),
                     len(untold),
                     len(unread),
                     int(held_repair is not None),
@@ -1297,6 +1319,7 @@ def _spec_path(
                     *([held_repair] if held_repair else []),
                     *([binding.repair(misbound)] if misbound else []),
                     *([told_parts.spec_mapping_repair(unsourced)] if unsourced else []),
+                    *([unasked_repair(unasked, SPEC_ASK_UNASKED)] if unasked else []),
                     *([untold_values.repair(untold, ASK_CLARIFY)] if untold else []),
                     *([restricting_words.sent_back(unread, ASK_CLARIFY)] if unread else []),
                 ]
@@ -1315,6 +1338,7 @@ def _spec_path(
                     not lost
                     and not told_lost
                     and not unsourced
+                    and not unasked
                     and not held_repair
                     and not misbound
                 ):
@@ -1329,6 +1353,14 @@ def _spec_path(
                 update={"status": "not_answerable", "message": said, "spec": spec}
             )
             return refused, _fell(MAPPING_UNSOURCED, said)
+        if (
+            not authored.replayed
+            and state.via_repair is None
+            and (unasked := _left_unasked(state.snapshot, spec))
+        ):
+            # Read again and still leaving out a figure no one was asked for: asked back
+            # how it is computed, never answered as a part (proposals.left_unasked).
+            return _asked_back(result, state.snapshot, unasked_clarification(unasked[0]))
         if (
             fresh is not None
             and (
@@ -1874,6 +1906,14 @@ def _asks_through_self_join(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> boo
 # A reading still reading a column's values as numbers no one gave, after it was told
 # (value_mappings): not computed; a later path, held to the same, tries.
 MAPPING_UNSOURCED = "told.mapping_unsourced"
+
+
+def _left_unasked(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[AskedOutput]:
+    """The figures an answerable spec leaves out that this conversation never asked for
+    what they need (proposals.left_unasked)."""
+    if not spec.answerable:
+        return []
+    return left_unasked(snapshot, spec.outputs, told_parts.formulas_asked())
 
 
 def _what_it_asks(
@@ -4635,10 +4675,14 @@ def _asked_undefined(
     a column no one gave (kind mapping) is asked with the writer's concrete proposals,
     none applied until the person picks or agrees to one, even of a word they answered
     before without giving it ("use whatever you use"); proposed once, never again: the
-    answer names the figure as left out (proposals)."""
+    answer names the figure as left out (proposals). A figure the code found left out that
+    no one was asked for (reads_as computed: proposals.left_unasked) is asked how it is
+    computed, even of a word answered before in other terms."""
     for word in undefined:
         term, question = word.term.strip(), word.question.strip()
-        if not term or not question or asked_before(snapshot, term, word.kind, word.options):
+        if not term or not question:
+            continue
+        if word.reads_as is None and asked_before(snapshot, term, word.kind, word.options):
             continue
         if word.kind == "mapping":
             options = options_of(snapshot, term, word.options)
@@ -4646,7 +4690,13 @@ def _asked_undefined(
                 kind="term", term=term, question=question, options=options, reads_as="mapping"
             )
         ways = _derived_ways(snapshot, word) if word.kind == "derivable" else []
-        return Clarification(kind="term", term=term, question=question, options=ways)
+        return Clarification(
+            kind="term",
+            term=term,
+            question=question,
+            options=ways,
+            reads_as=word.reads_as or "stored",
+        )
     return None
 
 
