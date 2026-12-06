@@ -18,7 +18,14 @@ from core.query.intent import to_spec, written
 from core.query.plan.held import placed
 from core.query.previous_answer import PreviousAnswer, following, payload
 from core.query.spec import QuerySpec
-from core.query.spec_edit import SpecChange, SpecEdit, edit_of, unkept, unkept_message
+from core.query.spec_edit import (
+    SpecChange,
+    SpecEdit,
+    edit_of,
+    redefined,
+    unkept,
+    unkept_message,
+)
 
 AUG = {"start": "2026-08-01", "end": "2026-08-31", "quote": "2026년 8월"}
 JUL = {"start": "2026-07-01", "end": "2026-07-31", "quote": "2026년 7월"}
@@ -248,3 +255,46 @@ def test_an_edit_keeping_the_definition_is_answered_on_the_first_reading():
     found = _followed(engine, d, held_spec(d), "and how many rows each?")
     assert found.status == "answered" and len(engine.asked) == 1
     assert "sent_back.unkept" not in [n.code for n in found.notes]
+
+
+# A definition redefined since the answer before.
+
+REDEFINED = "risk score = 0.4 x behaviour + 0.6 x relation"
+
+
+def test_a_definition_redefined_since_the_answer_before_is_named():
+    old, new = score(), score(REDEFINED, SWAPPED)
+    assert old.id == new.id and old.digest() != new.digest()
+    before, now = held_spec(old), held_spec(new)
+    assert redefined(before, now, {new.id: new}) == ["risk score"]
+    assert redefined(before, held_spec(old), {old.id: old}) == []
+    # Not referred to any more: nothing it applies is redefined.
+    assert redefined(before, spec(measures=[COUNT]), {new.id: new}) == []
+    assert unkept(before, now, []) == []
+
+
+def test_a_follow_up_applying_a_redefined_definition_says_so():
+    old, new = score(), score(REDEFINED, SWAPPED)
+    kept = {
+        "answerable": True,
+        "measures": [avg_of({"definition": new.id})],
+        "dimensions": BY_CUSTOMER,
+    }
+    snap = _held_snapshot(new)
+    previous = PreviousAnswer(question="q", engine="queryspec", sql="SELECT 1", spec=held_spec(old))
+    with following(previous):
+        found = answer(
+            "and again, as I just defined it",
+            snap,
+            client=NoModel(),
+            model_id="m",
+            engine=Edits([(kept, [])]),
+            run_sql=on_duck(snap, ROWS),
+            today=TODAY,
+            answered=[{"term": "risk score", "meaning": REDEFINED, "asked": "formula"}],
+            later=(),
+            check=False,
+        )
+    assert found.status == "answered"
+    assert [n.params for n in found.notes if n.code == "held.changed"] == [{"term": "risk score"}]
+    assert found.spec.measures[0].expression.held == new.tag()
