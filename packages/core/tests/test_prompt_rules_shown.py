@@ -103,10 +103,13 @@ PLAIN = snapshot(
 # each row compared, are a condition tree; a number chosen by conditions is a `case`; a
 # label of each row is a dimension's `labels`, of each group by its figures a measure's
 # (plan/conditions.py); a label or a line is the question's own.
+# Repinned 2026-12-06 for intent, sparql and direct: a figure is left out only after its
+# formula or mapping was asked in this conversation and not given; before that, asked
+# (query/semantics/mappings.md; proposals.left_unasked).
 BEFORE = {
-    intent: "5c72425a99d82979252f602328c681d41ec09c7159ee77eb1132ea77a7b0feb7",
-    sparql: "f60f3245219efb0389a4ce9a3b59eabcf07782078846b50145fe95ad2c8cdd16",
-    direct: "d8ee879a7cccf3099f8bac5c7eed480681bdbd5bc5bf67a52c16decc5668d241",
+    intent: "16b3ec2552b6f65197143e28b05b38920a9fa4ca45819e25d014a1349e965370",
+    sparql: "aab636b9d59873049a60dc4686aab9d95e5384a76587da5aeb5389a203a2615b",
+    direct: "7678f24ff8215b2953a57f9b2742cb5a295ecbd3bff423811d09afd9dcff2e5c",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")

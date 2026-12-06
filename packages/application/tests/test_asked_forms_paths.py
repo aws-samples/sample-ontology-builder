@@ -60,3 +60,18 @@ def test_a_list_or_an_object_asked_is_passed_on_before_ontop_is_asked():
         [],
     )
     assert "amounts of each day" in got.message
+
+
+def test_a_figure_left_out_that_no_one_was_asked_for_is_passed_on_to_be_asked():
+    # Left out only after its formula or mapping was asked and not given (proposals.
+    # left_unasked): left out on first sight, never an answer of the rest.
+    ran: list[str] = []
+    translated: list[str] = []
+    asked = [
+        {"asked": "day", "column": "d"},
+        {"asked": "amount score", "column": "", "needs": "the formula for the amount score"},
+    ]
+    got = _path(asked, ran, translated)("days with their amount score", SNAPSHOT)
+    assert (got.status, translated, ran) == ("not_answerable", [], [])
+    [asking] = got.undefined
+    assert (asking.term, asking.reads_as) == ("amount score", "computed")
