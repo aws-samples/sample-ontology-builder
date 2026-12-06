@@ -952,8 +952,11 @@ class QuestionRunner(TermLearning, NewestData):
 
             repeated = decision_key(result.clarification)
             for reply, original in self._replies(question):
-                previous = original.answer.clarification if original.answer else None
-                if previous is None or not repeated or repeated != decision_key(previous):
+                # Named apart from `previous`, the answer shown before it, which asking()
+                # reads when it runs (2026-12-06 s2u/s2v: rebound to the question asked back,
+                # the follow-up read it as that answer and crashed on its tables).
+                asked_before = original.answer.clarification if original.answer else None
+                if asked_before is None or not repeated or repeated != decision_key(asked_before):
                     continue
                 told = reply.term_answer
                 if self.direct and told and told.option is None and (told.text or "").strip():
