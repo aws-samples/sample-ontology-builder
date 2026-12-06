@@ -7,6 +7,7 @@ import itertools
 import math
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -17,8 +18,10 @@ from trino_duckdb import to_duckdb
 
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.held import HeldDefinition
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan import answer_rows as plan_rows
+from core.query.plan.held import placed
 from core.query.settle import by_sense
 from core.query.spec import QuerySpec
 from oracle.interpreter import Answer, Loose, Undefined, bin_rank, interpret
@@ -147,20 +150,26 @@ def differ(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
     rows: dict[str, list[tuple]],
+    held: Mapping[str, HeldDefinition] | None = None,
 ) -> Outcome:
-    """§5.2 item 2: a coded refusal, or interpreter == DuckDB."""
+    """§5.2 item 2: a coded refusal, or interpreter == DuckDB. `held`: the definitions the
+    spec refers to by id, the interpreter's own substitution of them against the compiled
+    spec they are placed in (plan/held.placed)."""
     try:
-        expected: Answer | None = interpret(snapshot, spec, rows)
+        expected: Answer | None = interpret(snapshot, spec, rows, held=held)
         undefined = None
     except Undefined as error:
         expected, undefined = None, error
     try:
-        actual, sql, notes = execute(snapshot, spec, rows)
+        compiled = placed(spec, held).spec if held else spec
+        actual, sql, notes = execute(snapshot, compiled, rows)
         refusal = None
     except Unplanned as error:
         return Outcome("unplanned", str(error), undefined=undefined.code if undefined else "")
     except Refused as error:
         actual, sql, notes, refusal = None, "", [], str(error)
+    except PlanRefusal as error:  # a held definition placed refused (held.cycle, held.size)
+        actual, sql, notes, refusal = None, "", [], f"{error.code}: {error.text}"
     except Exception as error:  # a crash is never a refusal
         return Outcome(
             "crash",
