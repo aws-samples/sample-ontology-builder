@@ -349,6 +349,21 @@ KO = {
     "shift.previous": "직전 기간은 {start}~{end}로 계산했습니다.",
     "shift.year_ago": "1년 전은 {start}~{end}로 계산했습니다.",
     "top.per_group": "{dimension}마다 {measure} 상위 {n}개만 남겼습니다.",
+    # The rows a top picks of the counted table and how ties are told apart (top.rows, D41).
+    "top.ties_key": (
+        "{table}의 행마다 골랐습니다. {measure}이(가) 같으면 {key}이(가) 큰 행이 먼저입니다."
+    ),
+    "top.ties_key_low": (
+        "{table}의 행마다 골랐습니다. {measure}이(가) 같으면 {key}이(가) 작은 행이 먼저입니다."
+    ),
+    "top.ties_columns": (
+        "{table}에는 행을 구별하는 키가 없어, {columns}이(가) 모두 같은 행을 한 행으로 보고 "
+        "골랐습니다. {measure}이(가) 같으면 {columns}이(가) 큰 행이 먼저입니다."
+    ),
+    "top.ties_columns_low": (
+        "{table}에는 행을 구별하는 키가 없어, {columns}이(가) 모두 같은 행을 한 행으로 보고 "
+        "골랐습니다. {measure}이(가) 같으면 {columns}이(가) 작은 행이 먼저입니다."
+    ),
     "compare.kept": "{measure} {op} {other}인 경우만 남겼습니다.",
     "compare.unknown": "{n}개 그룹은 {measures} 값이 없어 비교하지 않았습니다.",
     "compare.none_kept": "조건을 만족하는 그룹이 없습니다. 값이 없는 그룹은 비교하지 않았습니다.",

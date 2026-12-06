@@ -172,7 +172,8 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-05: condition trees, an expression's `case`, and `labels` of rows
         # and of groups (plan/conditions.py), a label or a line the question's own.
         # Repinned 2026-12-06: every word the answer still needs asked in one question back.
-        == "4924f1016f3bb8ec34659fddd452f56d28f55cfb2c9be097334ee12527d9ca7e"
+        # Repinned 2026-12-06: rows picked by a table's key, ties broken by it (top.rows).
+        == "4e118983066c45da48d098dc7746cbed7bcada505c5d3dd1c61bac1543e125f8"
     )
 
 

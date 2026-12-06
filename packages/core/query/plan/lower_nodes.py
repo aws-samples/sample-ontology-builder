@@ -1026,7 +1026,8 @@ def ordered_query(ctx: _Lowering, plan: Plan) -> tuple[exp.Query, exp.Select, Pr
     select = _part(ctx, node).query if is_part(node) else _shown(ctx, node)
     assert isinstance(select, exp.Select)
     query: exp.Query = select
-    positions = {o.name: i + 1 for i, o in enumerate(node.outputs)}
+    # The columns carried after the outputs order the rows too (the keys a row pick added).
+    positions = {n: i + 1 for i, n in enumerate((*(o.name for o in node.outputs), *node.carried))}
     if layers and isinstance(layers[0], Sort) and layers[0].beyond_first:
         shown, limit, cut = layers
         assert isinstance(shown, Sort) and isinstance(limit, Limit) and isinstance(cut, Sort)

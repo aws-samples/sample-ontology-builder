@@ -215,6 +215,8 @@ def bind(
     ):
         if getattr(spec, name):
             _unsupported(name)
+    if spec.top is not None and spec.top.rows:
+        _unsupported("top.rows")
     dim = spec.dimensions[0]
     member = dim.membership
     assert member is not None

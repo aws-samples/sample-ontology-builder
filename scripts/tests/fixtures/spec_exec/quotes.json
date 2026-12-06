@@ -1,0 +1,508 @@
+{
+ "about": "Five quote snapshots of two venues; three share the latest time (10:00), their spreads 3, 5 and 6 per cent. The most recent snapshot is one of the three (a row, never V1's two blended into 4.0); the average at that time is all three's, 4.6667.",
+ "tables": [
+  {
+   "id": "feed.snapshots",
+   "role": "event",
+   "label": "호가 스냅샷",
+   "description": "호가를 찍은 스냅샷 한 번마다 한 행",
+   "grain": "스냅샷 한 번",
+   "key_columns": [
+    "snapshot_no"
+   ],
+   "key_verified": true,
+   "columns": [
+    {
+     "name": "snapshot_no",
+     "type": "bigint",
+     "role": "identifier",
+     "label": "스냅샷 번호"
+    },
+    {
+     "name": "venue",
+     "type": "string",
+     "role": "code",
+     "label": "거래소 코드",
+     "values": [
+      "V1",
+      "V2"
+     ]
+    },
+    {
+     "name": "taken_at",
+     "type": "timestamp",
+     "role": "time",
+     "label": "스냅샷 시각"
+    },
+    {
+     "name": "ask",
+     "type": "double",
+     "role": "measure",
+     "label": "매도 호가"
+    },
+    {
+     "name": "bid",
+     "type": "double",
+     "role": "measure",
+     "label": "매수 호가"
+    },
+    {
+     "name": "mid",
+     "type": "double",
+     "role": "measure",
+     "label": "중간 가격"
+    }
+   ]
+  }
+ ],
+ "rows": {
+  "feed.snapshots": [
+   [
+    1,
+    "V1",
+    "2026-07-01T09:00:00",
+    100.5,
+    99.5,
+    100.0
+   ],
+   [
+    2,
+    "V2",
+    "2026-07-01T09:30:00",
+    101.0,
+    99.0,
+    100.0
+   ],
+   [
+    3,
+    "V1",
+    "2026-07-01T10:00:00",
+    101.5,
+    98.5,
+    100.0
+   ],
+   [
+    4,
+    "V1",
+    "2026-07-01T10:00:00",
+    102.5,
+    97.5,
+    100.0
+   ],
+   [
+    5,
+    "V2",
+    "2026-07-01T10:00:00",
+    103.0,
+    97.0,
+    100.0
+   ]
+  ]
+ },
+ "cases": [
+  {
+   "id": "quotes_latest_snapshot_spread",
+   "reading": "latest_row_vs_latest_time_group",
+   "twin": "quotes_spread_at_latest_time",
+   "question": {
+    "ko": "가장 최근 스냅샷의 거래소, 시각, 스프레드 비율을 보여 주세요.",
+    "en": "Show the venue, time and spread percentage of the most recent snapshot."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "스프레드 비율",
+      "en": "spread percentage"
+     },
+     "meaning": {
+      "ko": "스냅샷마다 (매도 호가 - 매수 호가) / 중간 가격 * 100",
+      "en": "for each snapshot, (ask - bid) / mid * 100"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "V2",
+      6.0
+     ]
+    ],
+    "either": [
+     [
+      [
+       "V1",
+       3.0
+      ]
+     ],
+     [
+      [
+       "V1",
+       5.0
+      ]
+     ]
+    ]
+   },
+   "derivation": "three snapshots share the latest time 10:00 (3 V1 3.0, 4 V1 5.0, 5 V2 6.0): the most recent snapshot is one row, the highest snapshot number 5 (V2, 6.0); any one tied row is a snapshot, the blend of a venue's two (V1 4.0) is none",
+   "uses": [
+    "top",
+    "top.rows",
+    "expression"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "feed.snapshots",
+      "aggregation": "avg",
+      "expression": {
+       "op": "*",
+       "left": {
+        "op": "/",
+        "left": {
+         "op": "-",
+         "left": {
+          "column": {
+           "table": "feed.snapshots",
+           "column": "ask"
+          }
+         },
+         "right": {
+          "column": {
+           "table": "feed.snapshots",
+           "column": "bid"
+          }
+         }
+        },
+        "right": {
+         "column": {
+          "table": "feed.snapshots",
+          "column": "mid"
+         }
+        }
+       },
+       "right": {
+        "number": 100
+       }
+      },
+      "label": "스프레드 비율"
+     },
+     {
+      "table": "feed.snapshots",
+      "aggregation": "max",
+      "column": "taken_at",
+      "label": "최근 시각"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "feed.snapshots",
+      "column": "venue",
+      "label": "거래소"
+     },
+     {
+      "table": "feed.snapshots",
+      "column": "taken_at",
+      "label": "시각"
+     }
+    ],
+    "top": {
+     "n": 1,
+     "measure": 1,
+     "rows": true
+    }
+   }
+  },
+  {
+   "id": "quotes_spread_at_latest_time",
+   "reading": "latest_row_vs_latest_time_group",
+   "twin": "quotes_latest_snapshot_spread",
+   "question": {
+    "ko": "가장 최근 스냅샷 시각에 찍힌 스냅샷들의 평균 스프레드 비율은 얼마인가요?",
+    "en": "At the most recent snapshot time, what is the average spread percentage of the snapshots taken then?"
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "스프레드 비율",
+      "en": "spread percentage"
+     },
+     "meaning": {
+      "ko": "스냅샷마다 (매도 호가 - 매수 호가) / 중간 가격 * 100",
+      "en": "for each snapshot, (ask - bid) / mid * 100"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      4.666666666666667
+     ]
+    ]
+   },
+   "derivation": "the snapshots at the latest time 10:00: (3.0 + 5.0 + 6.0) / 3 = 4.6667",
+   "uses": [
+    "top",
+    "expression"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "feed.snapshots",
+      "aggregation": "avg",
+      "expression": {
+       "op": "*",
+       "left": {
+        "op": "/",
+        "left": {
+         "op": "-",
+         "left": {
+          "column": {
+           "table": "feed.snapshots",
+           "column": "ask"
+          }
+         },
+         "right": {
+          "column": {
+           "table": "feed.snapshots",
+           "column": "bid"
+          }
+         }
+        },
+        "right": {
+         "column": {
+          "table": "feed.snapshots",
+          "column": "mid"
+         }
+        }
+       },
+       "right": {
+        "number": 100
+       }
+      },
+      "label": "스프레드 비율"
+     },
+     {
+      "table": "feed.snapshots",
+      "aggregation": "max",
+      "column": "taken_at",
+      "label": "최근 시각"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "feed.snapshots",
+      "column": "taken_at",
+      "label": "시각"
+     }
+    ],
+    "top": {
+     "n": 1,
+     "measure": 1
+    }
+   }
+  },
+  {
+   "id": "quotes_last_snapshot_spread",
+   "reading": "latest_row_vs_latest_time_group",
+   "twin": "quotes_spread_at_last_time",
+   "question": {
+    "ko": "제일 마지막에 찍힌 스냅샷은 어느 거래소의 것이고, 그 스프레드 비율은 얼마인가요?",
+    "en": "Which venue is the last snapshot taken from, and what is its spread percentage?"
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "스프레드 비율",
+      "en": "spread percentage"
+     },
+     "meaning": {
+      "ko": "스냅샷마다 (매도 호가 - 매수 호가) / 중간 가격 * 100",
+      "en": "for each snapshot, (ask - bid) / mid * 100"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "V2",
+      6.0
+     ]
+    ],
+    "either": [
+     [
+      [
+       "V1",
+       3.0
+      ]
+     ],
+     [
+      [
+       "V1",
+       5.0
+      ]
+     ]
+    ]
+   },
+   "derivation": "three snapshots share the latest time 10:00 (3 V1 3.0, 4 V1 5.0, 5 V2 6.0): the most recent snapshot is one row, the highest snapshot number 5 (V2, 6.0); any one tied row is a snapshot, the blend of a venue's two (V1 4.0) is none",
+   "uses": [
+    "top",
+    "top.rows",
+    "expression"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "feed.snapshots",
+      "aggregation": "avg",
+      "expression": {
+       "op": "*",
+       "left": {
+        "op": "/",
+        "left": {
+         "op": "-",
+         "left": {
+          "column": {
+           "table": "feed.snapshots",
+           "column": "ask"
+          }
+         },
+         "right": {
+          "column": {
+           "table": "feed.snapshots",
+           "column": "bid"
+          }
+         }
+        },
+        "right": {
+         "column": {
+          "table": "feed.snapshots",
+          "column": "mid"
+         }
+        }
+       },
+       "right": {
+        "number": 100
+       }
+      },
+      "label": "스프레드 비율"
+     },
+     {
+      "table": "feed.snapshots",
+      "aggregation": "max",
+      "column": "taken_at",
+      "label": "최근 시각"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "feed.snapshots",
+      "column": "venue",
+      "label": "거래소"
+     },
+     {
+      "table": "feed.snapshots",
+      "column": "taken_at",
+      "label": "시각"
+     }
+    ],
+    "top": {
+     "n": 1,
+     "measure": 1,
+     "rows": true
+    }
+   }
+  },
+  {
+   "id": "quotes_spread_at_last_time",
+   "reading": "latest_row_vs_latest_time_group",
+   "twin": "quotes_last_snapshot_spread",
+   "question": {
+    "ko": "제일 마지막 스냅샷 시각 기준으로, 그때 찍힌 스냅샷 전체의 평균 스프레드 비율을 알려 주세요.",
+    "en": "Taking the time of the last snapshot, what is the average spread percentage over every snapshot taken at that time?"
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "스프레드 비율",
+      "en": "spread percentage"
+     },
+     "meaning": {
+      "ko": "스냅샷마다 (매도 호가 - 매수 호가) / 중간 가격 * 100",
+      "en": "for each snapshot, (ask - bid) / mid * 100"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      4.666666666666667
+     ]
+    ]
+   },
+   "derivation": "the snapshots at the latest time 10:00: (3.0 + 5.0 + 6.0) / 3 = 4.6667",
+   "uses": [
+    "top",
+    "expression"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "feed.snapshots",
+      "aggregation": "avg",
+      "expression": {
+       "op": "*",
+       "left": {
+        "op": "/",
+        "left": {
+         "op": "-",
+         "left": {
+          "column": {
+           "table": "feed.snapshots",
+           "column": "ask"
+          }
+         },
+         "right": {
+          "column": {
+           "table": "feed.snapshots",
+           "column": "bid"
+          }
+         }
+        },
+        "right": {
+         "column": {
+          "table": "feed.snapshots",
+          "column": "mid"
+         }
+        }
+       },
+       "right": {
+        "number": 100
+       }
+      },
+      "label": "스프레드 비율"
+     },
+     {
+      "table": "feed.snapshots",
+      "aggregation": "max",
+      "column": "taken_at",
+      "label": "최근 시각"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "feed.snapshots",
+      "column": "taken_at",
+      "label": "시각"
+     }
+    ],
+    "top": {
+     "n": 1,
+     "measure": 1
+    }
+   }
+  }
+ ]
+}

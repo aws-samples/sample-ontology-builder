@@ -274,7 +274,15 @@ export default {
     previous: '直前の期間は{{start}}〜{{end}}で計算しました。',
     year_ago: '1年前は{{start}}〜{{end}}で計算しました。',
   },
-  top: { per_group: '{{dimension}}ごとに{{measure}}の上位{{n}}件だけを残しました。' },
+  top: {
+    per_group: '{{dimension}}ごとに{{measure}}の上位{{n}}件だけを残しました。',
+    ties_key: '{{table}}の行ごとに選びました。{{measure}}が同じなら{{key}}が大きい行が先です。',
+    ties_key_low: '{{table}}の行ごとに選びました。{{measure}}が同じなら{{key}}が小さい行が先です。',
+    ties_columns:
+      '{{table}}には行を区別するキーがないため、{{columns}}がすべて同じ行を1行として選びました。{{measure}}が同じなら{{columns}}が大きい行が先です。',
+    ties_columns_low:
+      '{{table}}には行を区別するキーがないため、{{columns}}がすべて同じ行を1行として選びました。{{measure}}が同じなら{{columns}}が小さい行が先です。',
+  },
   compare: {
     kept: '{{measure}} {{op}} {{other}}の場合だけを残しました。',
     unknown: '{{n}}個のグループは{{measures}}の値がないため比較していません。',

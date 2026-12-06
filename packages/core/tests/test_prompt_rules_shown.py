@@ -108,8 +108,10 @@ PLAIN = snapshot(
 # (query/semantics/mappings.md; proposals.left_unasked).
 # Repinned 2026-12-06 for intent: every word the answer still needs is asked in one
 # question back (`also`), never one a turn; a choice is asked alone.
+# Repinned 2026-12-06 for intent: the latest, earliest, top or offset rows of a table are
+# picked by its key, ties broken by the key (`top.rows`, plan/row_pick.py).
 BEFORE = {
-    intent: "e9cc16010cb4ec32be2abb9c7a527cf616250ed2a6cb5b891646b8bd17d8be04",
+    intent: "8920b1725ee7eec72209a925f6352a51811aa1afc39bd00e8b4c697649286730",
     sparql: "aab636b9d59873049a60dc4686aab9d95e5384a76587da5aeb5389a203a2615b",
     direct: "7678f24ff8215b2953a57f9b2742cb5a295ecbd3bff423811d09afd9dcff2e5c",
 }
