@@ -376,6 +376,26 @@ def test_the_review_reads_the_told_answers_in_the_reader_s_language():
     )
 
 
+def test_a_later_path_s_coded_note_reaches_its_review_as_words():
+    # BIRD-Interact s2 icb01/icb02 (2026-12-06): a later path's notes held a note the code
+    # made (PathAnswer.notes: its words, or coded notes); the review's payload could not be
+    # written, and the review of 13 to 20 answers a run passed them unread.
+    from core.query import answer as answer_module
+    from core.query.notes import note
+
+    model = FakeModel({"answers": True})
+    coded = note("period.on", column="orders.day")
+    got = PathAnswer(
+        status="answered", sql="SELECT 1 AS n", columns=["n"], rows=[["1"]],
+        notes=["its own words", coded],
+    )  # fmt: skip
+    doubt, _ = answer_module._later_doubt("q", Path("direct", Later(got)), got, [], [], model, "m")
+    assert doubt is None
+    assert len(model.calls) == 1
+    sent = json.loads(model.calls[0]["messages"][0]["content"][0]["text"])
+    assert sent["notes"] == ["its own words", coded.text]
+
+
 FAILED = PathAnswer(status="failed", message="boom")
 
 
