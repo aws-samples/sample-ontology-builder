@@ -196,12 +196,13 @@ def test_a_place_counts_every_group_of_the_question_s_rows_then_keeps_by_it():
     assert among_a == [("R1", 100.0, 1)]
 
 
-def test_a_place_among_all_kept_after_by_a_dimension_is_placed_inside_and_kept_outside():
+def placed_inside() -> QuerySpec:
+    """Each rep's quartile among all seven, taken inside; team A's top quartile kept outside."""
     inner = {
         "measures": [total(), place("ntile", buckets=4)],
         "dimensions": [REP, TEAM],
     }
-    asked = QuerySpec.model_validate(
+    return QuerySpec.model_validate(
         {
             "answerable": True,
             "over": inner,
@@ -216,18 +217,16 @@ def test_a_place_among_all_kept_after_by_a_dimension_is_placed_inside_and_kept_o
             ],
         }
     )
-    _, got = answered(asked)
-    # The top quartile of all seven (R1, R2), then team A's of them: both are.
-    assert got == [("R1", 100.0, 1), ("R2", 95.0, 1)]
 
 
-def test_a_place_among_the_groups_whose_figures_pass_a_line_is_placed_outside():
+def placed_outside() -> QuerySpec:
+    """The reps whose totals pass 85, kept inside, each placed outside among those alone."""
     inner = {
         "measures": [total()],
         "dimensions": [REP],
         "compare": [{"measure": 0, "op": ">=", "value": 85}],
     }
-    asked = QuerySpec.model_validate(
+    return QuerySpec.model_validate(
         {
             "answerable": True,
             "over": inner,
@@ -238,7 +237,16 @@ def test_a_place_among_the_groups_whose_figures_pass_a_line_is_placed_outside():
             "dimensions": [{"table": "over", "column": "d0", "label": "rep"}],
         }
     )
-    _, got = answered(asked)
+
+
+def test_a_place_among_all_kept_after_by_a_dimension_is_placed_inside_and_kept_outside():
+    _, got = answered(placed_inside())
+    # The top quartile of all seven (R1, R2), then team A's of them: both are.
+    assert got == [("R1", 100.0, 1), ("R2", 95.0, 1)]
+
+
+def test_a_place_among_the_groups_whose_figures_pass_a_line_is_placed_outside():
+    _, got = answered(placed_outside())
     # Four reps pass 85 and are placed among themselves alone.
     assert got == [("R1", 100.0, 1.0), ("R2", 95.0, 2 / 3), ("R3", 90.0, 1 / 3), ("R4", 85.0, 0.0)]
 
@@ -326,7 +334,42 @@ def test_each_place_is_said_with_what_it_is_among_its_direction_and_its_ties():
     assert ntile["buckets"] == 4 and ntile["ties"] == "rep, team"
     assert "1, 1, 3" in said["rank.rank"].text
     derive = next(describe(n) for n in walk(planned.plan) if isinstance(n, Derive))
-    assert "rank" in str(derive) and "desc" in str(derive) and "4 buckets" in str(derive)
+    assert derive["figures"] == [
+        "m1=rank(m0 desc)",
+        "m2=ntile(m0 asc within d1, 4 buckets, ties d0, d1)",
+    ]
+
+
+def test_a_place_is_said_by_the_figures_and_dimensions_of_the_query_it_is_taken_in():
+    def said(asked: QuerySpec) -> list[tuple[str, dict]]:
+        planned = compile_plan(KNOWN, asked, today_is=T)
+        return [
+            (n.code, {k: getattr(v, "code", v) for k, v in n.params.items()})
+            for n in planned.notes
+            if n.code.startswith("rank.")
+        ]
+
+    # Inside an inner query its own figure and both its dimensions name the place and its
+    # ties; outside, beside an inner query, the outer query's own figure does.
+    assert said(placed_inside()) == [
+        (
+            "rank.ntile",
+            {
+                "measure": "ntile",
+                "of": "total",
+                "among": "rank.all",
+                "order": "rank.highest",
+                "buckets": 4,
+                "ties": "rep, team",
+            },
+        )
+    ]
+    assert said(placed_outside()) == [
+        (
+            "rank.percent_rank",
+            {"measure": "percent_rank", "of": "total", "among": "rank.all", "order": "rank.lowest"},
+        )
+    ]
 
 
 def test_a_place_is_a_whole_number_or_a_fraction():
@@ -360,6 +403,8 @@ def test_buckets_are_two_or_more():
 def ranks_refused() -> list[tuple[QuerySpec, object]]:
     """(spec, knowledge) each refused as the plan's (test_plan_check's every code)."""
     latest_team = {"table": "crm.deals", "column": "team", "aggregation": "max", "label": "t"}
+    before = {"label": "before", "derive": {"op": "previous", "of": 0}}
+    day = {"table": "crm.deals", "column": "closed_on", "label": "day", "grain": "day"}
     return [
         (spec(total(), place("rank"), place("rank", of=1, label="again")), KNOWN),
         (spec(latest_team, place("rank")), KNOWN),
@@ -369,22 +414,27 @@ def ranks_refused() -> list[tuple[QuerySpec, object]]:
         (spec(total(), place("rank", within=2), dimensions=[REP, TEAM]), KNOWN),
         (spec(total(), place("rank", within=0)), KNOWN),
         (spec(total(), total("all", overall={}), place("rank", of=1)), KNOWN),
+        (spec(total(), place("rank", of=2)), KNOWN),
+        # The bucket before a text's is a text too: no place among others.
+        (spec(latest_team, before, place("rank", of=1), dimensions=[day]), KNOWN),
     ]
 
 
-def test_each_rank_refusal_is_said_by_its_code():
-    codes = []
+def test_each_rank_refusal_is_said_by_its_code_and_what_it_names():
+    said = []
     for s, known in ranks_refused():
         with pytest.raises(PlanRefusal) as refused:
             compile_plan(known, s, today_is=T)
-        codes.append(refused.value.code)
-    assert codes == [
-        "derive.rank_of_rank",
-        "derive.rank_kind",
-        "derive.rank_order",
-        "derive.rank_buckets",
-        "derive.rank_buckets",
-        "derive.within",
-        "derive.rank_within_whole",
-        "overall.along",
+        said.append((refused.value.code, refused.value.params))
+    assert said == [
+        ("derive.rank_of_rank", {"measure": "again", "of": "rank"}),
+        ("derive.rank_kind", {"measure": "rank", "of": "t", "kind": "string"}),
+        ("derive.rank_order", {"measure": "rank"}),
+        ("derive.rank_buckets", {"measure": "ntile", "op": "ntile"}),
+        ("derive.rank_buckets", {"measure": "rank", "op": "rank"}),
+        ("derive.within", {"measure": "rank", "within": 2}),
+        ("derive.rank_within_whole", {"measure": "rank"}),
+        ("overall.along", {"measure": "rank"}),
+        ("derive.of", {"measure": "rank", "ref": 2}),
+        ("derive.rank_kind", {"measure": "rank", "of": "before", "kind": "string"}),
     ]
