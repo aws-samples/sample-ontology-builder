@@ -660,6 +660,7 @@ SAID_NOTES = frozenset(
         "sent_back.unplaced",
         "sent_back.condition_dropped",
         "sent_back.missing_found",  # the names a refusal said were missing
+        "sent_back.formula_uncomputed",  # the documents' words a reading did not compute
         "figure.other_definition",
         "figure.project_definition",
         "table.alike",

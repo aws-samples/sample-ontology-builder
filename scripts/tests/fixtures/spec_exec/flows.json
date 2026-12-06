@@ -1,0 +1,503 @@
+{
+ "about": "Six data flows, each a risk assessment, a control effectiveness and a data sensitivity level, and two definitions of a document the person never told: the Risk Exposure Score (RES: the risk assessment divided by the control effectiveness) and the High-Risk Data Flow (a flow whose RES is above 0.7), a class naming no column, built on that formula. F1, F3 and F5 are high-risk (RES 1.5, 1.0, 0.8), while the risk assessment alone is above 0.7 for F1 and F2; the average RES of each level (High 0.95, Medium 0.65, Low 0.65) is not the average risk assessment (0.85, 0.4, 0.625). Made from answerable specs the formula gate refused (2026-12-06, BIRD-Interact s2: a class built on a formula, the formula read only by a filter's compared numbers).",
+ "tables": [
+  {
+   "id": "net.flows",
+   "role": "event",
+   "label": "데이터 흐름",
+   "description": "데이터 흐름 한 건마다 한 행",
+   "grain": "데이터 흐름 한 건",
+   "columns": [
+    {
+     "name": "FlowSign",
+     "type": "string",
+     "role": "identifier",
+     "label": "흐름 ID"
+    },
+    {
+     "name": "RiskAssess",
+     "type": "double",
+     "role": "measure",
+     "label": "위험 평가"
+    },
+    {
+     "name": "CtrlEff",
+     "type": "double",
+     "role": "measure",
+     "label": "통제 효과"
+    },
+    {
+     "name": "DataSense",
+     "type": "string",
+     "role": "code",
+     "label": "데이터 민감도",
+     "values": [
+      "High",
+      "Medium",
+      "Low"
+     ]
+    }
+   ]
+  }
+ ],
+ "documents": [
+  {
+   "word": "Risk Exposure Score (RES)",
+   "meaning": "RES is the risk exposure of a data flow: its RiskAssess divided by its CtrlEff.",
+   "kind": "metric"
+  },
+  {
+   "word": "High-Risk Data Flow",
+   "meaning": "A High-Risk Data Flow is a data flow whose RES is greater than 0.7.",
+   "kind": "definition"
+  }
+ ],
+ "rows": {
+  "net.flows": [
+   [
+    "F1",
+    0.9,
+    0.6,
+    "High"
+   ],
+   [
+    "F2",
+    0.8,
+    2.0,
+    "High"
+   ],
+   [
+    "F3",
+    0.5,
+    0.5,
+    "Medium"
+   ],
+   [
+    "F4",
+    0.3,
+    1.0,
+    "Medium"
+   ],
+   [
+    "F5",
+    0.6,
+    0.75,
+    "Low"
+   ],
+   [
+    "F6",
+    0.65,
+    1.3,
+    "Low"
+   ]
+  ]
+ },
+ "cases": [
+  {
+   "id": "flows_high_risk_count",
+   "reading": "document_class_on_formula",
+   "twin": "flows_raw_risk_count",
+   "question": {
+    "ko": "High-Risk Data Flow는 모두 몇 개인가요?",
+    "en": "How many High-Risk Data Flows are there?"
+   },
+   "expected": {
+    "rows": [
+     [
+      3
+     ]
+    ]
+   },
+   "derivation": "RES = RiskAssess / CtrlEff: F1 0.9/0.6 = 1.5, F2 0.8/2.0 = 0.4, F3 0.5/0.5 = 1.0, F4 0.3/1.0 = 0.3, F5 0.6/0.75 = 0.8, F6 0.65/1.3 = 0.5; above 0.7: F1, F3, F5 (3)",
+   "uses": [
+    "document:formula",
+    "filter",
+    "expression"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "net.flows",
+      "aggregation": "count",
+      "label": "데이터 흐름 수"
+     }
+    ],
+    "filters": [
+     {
+      "compared": {
+       "expression": {
+        "op": "/",
+        "left": {
+         "column": {
+          "table": "net.flows",
+          "column": "RiskAssess"
+         }
+        },
+        "right": {
+         "column": {
+          "table": "net.flows",
+          "column": "CtrlEff"
+         }
+        }
+       },
+       "op": ">",
+       "value": 0.7
+      }
+     }
+    ],
+    "used_terms": [
+     "High-Risk Data Flow",
+     "Risk Exposure Score (RES)"
+    ]
+   }
+  },
+  {
+   "id": "flows_high_risk_count_paraphrase",
+   "reading": "document_class_on_formula",
+   "twin": "flows_raw_risk_count",
+   "question": {
+    "ko": "데이터 흐름 가운데 High-Risk Data Flow에 해당하는 것은 몇 개인가요?",
+    "en": "Of all the data flows, how many count as a High-Risk Data Flow?"
+   },
+   "expected": {
+    "rows": [
+     [
+      3
+     ]
+    ]
+   },
+   "derivation": "RES = RiskAssess / CtrlEff: F1 0.9/0.6 = 1.5, F2 0.8/2.0 = 0.4, F3 0.5/0.5 = 1.0, F4 0.3/1.0 = 0.3, F5 0.6/0.75 = 0.8, F6 0.65/1.3 = 0.5; above 0.7: F1, F3, F5 (3)",
+   "uses": [
+    "document:formula",
+    "filter",
+    "expression"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "net.flows",
+      "aggregation": "count",
+      "label": "데이터 흐름 수"
+     }
+    ],
+    "filters": [
+     {
+      "compared": {
+       "expression": {
+        "op": "/",
+        "left": {
+         "column": {
+          "table": "net.flows",
+          "column": "RiskAssess"
+         }
+        },
+        "right": {
+         "column": {
+          "table": "net.flows",
+          "column": "CtrlEff"
+         }
+        }
+       },
+       "op": ">",
+       "value": 0.7
+      }
+     }
+    ],
+    "used_terms": [
+     "High-Risk Data Flow",
+     "Risk Exposure Score (RES)"
+    ]
+   }
+  },
+  {
+   "id": "flows_raw_risk_count",
+   "reading": "document_class_on_formula",
+   "twin": [
+    "flows_high_risk_count",
+    "flows_high_risk_count_paraphrase"
+   ],
+   "question": {
+    "ko": "위험 평가가 0.7을 넘는 데이터 흐름은 모두 몇 개인가요?",
+    "en": "How many data flows have a risk assessment above 0.7?"
+   },
+   "expected": {
+    "rows": [
+     [
+      2
+     ]
+    ]
+   },
+   "derivation": "RiskAssess above 0.7: F1 0.9, F2 0.8 (2)",
+   "uses": [
+    "filter"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "net.flows",
+      "aggregation": "count",
+      "label": "데이터 흐름 수"
+     }
+    ],
+    "filters": [
+     {
+      "table": "net.flows",
+      "column": "RiskAssess",
+      "op": ">",
+      "value": "0.7"
+     }
+    ]
+   }
+  },
+  {
+   "id": "flows_res_by_level",
+   "reading": "document_formula_figure",
+   "twin": "flows_risk_by_level",
+   "question": {
+    "ko": "데이터 민감도별로 데이터 흐름의 평균 RES를 보여 주세요.",
+    "en": "Show the average RES of the data flows of each data sensitivity level."
+   },
+   "expected": {
+    "rows": [
+     [
+      "High",
+      0.95
+     ],
+     [
+      "Medium",
+      0.65
+     ],
+     [
+      "Low",
+      0.65
+     ]
+    ]
+   },
+   "derivation": "RES = RiskAssess / CtrlEff: F1 0.9/0.6 = 1.5, F2 0.8/2.0 = 0.4, F3 0.5/0.5 = 1.0, F4 0.3/1.0 = 0.3, F5 0.6/0.75 = 0.8, F6 0.65/1.3 = 0.5; High (1.5 + 0.4) / 2 = 0.95, Medium (1.0 + 0.3) / 2 = 0.65, Low (0.8 + 0.5) / 2 = 0.65",
+   "uses": [
+    "document:formula",
+    "expression",
+    "aggregation"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "net.flows",
+      "aggregation": "avg",
+      "expression": {
+       "op": "/",
+       "left": {
+        "column": {
+         "table": "net.flows",
+         "column": "RiskAssess"
+        }
+       },
+       "right": {
+        "column": {
+         "table": "net.flows",
+         "column": "CtrlEff"
+        }
+       }
+      },
+      "label": "평균 RES"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "net.flows",
+      "column": "DataSense",
+      "label": "데이터 민감도"
+     }
+    ],
+    "used_terms": [
+     "Risk Exposure Score (RES)"
+    ]
+   }
+  },
+  {
+   "id": "flows_risk_by_level",
+   "reading": "document_formula_figure",
+   "twin": "flows_res_by_level",
+   "question": {
+    "ko": "데이터 민감도별로 데이터 흐름의 평균 위험 평가를 보여 주세요.",
+    "en": "Show the average risk assessment of the data flows of each data sensitivity level."
+   },
+   "expected": {
+    "rows": [
+     [
+      "High",
+      0.85
+     ],
+     [
+      "Medium",
+      0.4
+     ],
+     [
+      "Low",
+      0.625
+     ]
+    ]
+   },
+   "derivation": "RiskAssess: High (0.9 + 0.8) / 2 = 0.85, Medium (0.5 + 0.3) / 2 = 0.4, Low (0.6 + 0.65) / 2 = 0.625",
+   "uses": [
+    "aggregation"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "net.flows",
+      "aggregation": "avg",
+      "expression": {
+       "column": {
+        "table": "net.flows",
+        "column": "RiskAssess"
+       }
+      },
+      "label": "평균 위험 평가"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "net.flows",
+      "column": "DataSense",
+      "label": "데이터 민감도"
+     }
+    ]
+   }
+  },
+  {
+   "id": "flows_high_risk_list",
+   "reading": "document_class_rows",
+   "twin": "flows_raw_risk_list",
+   "question": {
+    "ko": "High-Risk Data Flow마다 흐름 ID와 데이터 민감도를 보여 주세요.",
+    "en": "List the flow ID and data sensitivity of each High-Risk Data Flow."
+   },
+   "expected": {
+    "rows": [
+     [
+      "F1",
+      "High"
+     ],
+     [
+      "F3",
+      "Medium"
+     ],
+     [
+      "F5",
+      "Low"
+     ]
+    ]
+   },
+   "derivation": "RES = RiskAssess / CtrlEff: F1 0.9/0.6 = 1.5, F2 0.8/2.0 = 0.4, F3 0.5/0.5 = 1.0, F4 0.3/1.0 = 0.3, F5 0.6/0.75 = 0.8, F6 0.65/1.3 = 0.5; above 0.7: F1 High, F3 Medium, F5 Low",
+   "uses": [
+    "document:formula",
+    "filter",
+    "expression",
+    "records"
+   ],
+   "spec": {
+    "answerable": true,
+    "dimensions": [
+     {
+      "table": "net.flows",
+      "column": "FlowSign",
+      "label": "흐름 ID"
+     },
+     {
+      "table": "net.flows",
+      "column": "DataSense",
+      "label": "데이터 민감도"
+     }
+    ],
+    "records_from": {
+     "table": "net.flows"
+    },
+    "filters": [
+     {
+      "compared": {
+       "expression": {
+        "op": "/",
+        "left": {
+         "column": {
+          "table": "net.flows",
+          "column": "RiskAssess"
+         }
+        },
+        "right": {
+         "column": {
+          "table": "net.flows",
+          "column": "CtrlEff"
+         }
+        }
+       },
+       "op": ">",
+       "value": 0.7
+      }
+     }
+    ],
+    "used_terms": [
+     "High-Risk Data Flow",
+     "Risk Exposure Score (RES)"
+    ]
+   }
+  },
+  {
+   "id": "flows_raw_risk_list",
+   "reading": "document_class_rows",
+   "twin": "flows_high_risk_list",
+   "question": {
+    "ko": "위험 평가가 0.7을 넘는 데이터 흐름마다 흐름 ID와 데이터 민감도를 보여 주세요.",
+    "en": "List the flow ID and data sensitivity of each data flow whose risk assessment is above 0.7."
+   },
+   "expected": {
+    "rows": [
+     [
+      "F1",
+      "High"
+     ],
+     [
+      "F2",
+      "High"
+     ]
+    ]
+   },
+   "derivation": "RiskAssess above 0.7: F1 0.9 High, F2 0.8 High",
+   "uses": [
+    "filter",
+    "records"
+   ],
+   "spec": {
+    "answerable": true,
+    "dimensions": [
+     {
+      "table": "net.flows",
+      "column": "FlowSign",
+      "label": "흐름 ID"
+     },
+     {
+      "table": "net.flows",
+      "column": "DataSense",
+      "label": "데이터 민감도"
+     }
+    ],
+    "records_from": {
+     "table": "net.flows"
+    },
+    "filters": [
+     {
+      "table": "net.flows",
+      "column": "RiskAssess",
+      "op": ">",
+      "value": "0.7"
+     }
+    ]
+   }
+  }
+ ]
+}

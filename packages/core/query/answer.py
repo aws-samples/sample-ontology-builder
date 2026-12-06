@@ -55,10 +55,11 @@ from core.query.default_filter import (
 )
 from core.query.defined_rows_said import defined_rows_unsaid
 from core.query.definition_choice import (
+    compares_columns,
     definition_choice,
     document_definition_notes,
-    needs_another_path,
-    says_a_formula,
+    formula_repair,
+    uncomputed_formulas,
     used_definition_notes,
 )
 from core.query.definition_notes import definition_notes
@@ -1146,6 +1147,9 @@ def _spec_path(
     # Whether a reading was sent back for a value the person's answers quote that its labels
     # do not write (told_parts.spec_quotes_unheld): once, whichever reading it was.
     quotes_sent = False
+    # Whether a reading was sent back for a formula the question says that it does not
+    # compute (the formula gate, _what_it_asks): once, in the readings' own turns.
+    formula_sent = False
     # The restricting words sent back to be kept by what is given or asked (_sent_word_asked).
     sent_words: list[str] = []
     for attempt in itertools.count():
@@ -1648,6 +1652,29 @@ def _spec_path(
         )
         if (
             ended is not None
+            and ended[1] is not None
+            and ended[1].code == _gate_code(FORMULA_SHAPE)
+            and not formula_sent
+            and not authored.replayed
+            and state.via_repair is None
+            and (uncomputed := uncomputed_formulas(state.snapshot, question, spec))
+        ):
+            again = state.mend(
+                attempt, spec, formula_repair(uncomputed), SENT_BACK, FORMULA_SENT_BACK
+            )
+            if again.can_read(attempt + 1):
+                # A formula a document defines that the question says, not computed by the
+                # reading (the columns it is built on read by no part computing a number or
+                # a class, or its use unsaid), or asked back though defined: read once
+                # more, told which and what of it, never refused for the shape when a
+                # reading of the turns allowed is left (2026-12-06); read so again, a later
+                # path, writing SQL with the formula, answers.
+                words = ", ".join(u.definition.word for u in uncomputed)
+                sent_back.append(note(FORMULA_SENT_BACK, words=words))
+                formula_sent, state = True, again
+                continue
+        if (
+            ended is not None
             and not missing_spent
             and not authored.replayed
             and state.via_repair is None
@@ -2060,6 +2087,29 @@ def _left_unasked(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[AskedOut
     return left_unasked(snapshot, spec.outputs, told_parts.formulas_asked())
 
 
+# The shape of the formula gate's fall-through (_what_it_asks), and the code a reading it
+# stops is sent back by once, naming what it does not compute (_spec_path), before a later
+# path writes the SQL.
+FORMULA_SHAPE = "definition.formula"
+FORMULA_SENT_BACK = "sent_back.formula_uncomputed"
+
+
+def _gate_code(shape: str) -> str:
+    """The code of a fall-through of one of the code's own gates before any SQL
+    (_what_it_asks), by the shape it names (gate.definition.formula): which gate stepped
+    aside for a later path, told from a writer's own refusal of a shape (no code, its
+    shape the writer's words)."""
+    return f"gate.{shape}"
+
+
+def _gate_refused(result: Answer, shape: str) -> tuple[Answer, Fallthrough]:
+    """A question one of the code's own gates leaves to a later path writing SQL: refused
+    in the words of a shape the spec cannot say, its fall-through coded by the gate."""
+    said = asked_sentence("refused_shape", options="")
+    refused = result.model_copy(update={"status": "not_answerable", "message": said})
+    return refused, _fell("shape", said, shape=shape, code=_gate_code(shape))
+
+
 def _what_it_asks(
     result: Answer,
     spec: QuerySpec,
@@ -2086,16 +2136,6 @@ def _what_it_asks(
             result.model_copy(update={"status": "chat", "message": plain(spec.chat)}),
             None,
         )
-    if says_a_formula(snapshot, question, spec):
-        # A word a document defines as a formula over a row's columns (CCS = (1 -
-        # FalsePosProb) x DecodeConf ...) this spec computes by no expression reading each
-        # of its columns: the spec neither asks what it is nor refuses it, nor answers by an
-        # approximation; a later path, writing SQL with the formula, answers (2026-12-03:
-        # BIRD-Interact lite turns refused "a spec aggregates one column"). One it computes
-        # on each row is compiled, its compile's checks holding it (2026-12-05).
-        said = asked_sentence("refused_shape", options="")
-        refused = result.model_copy(update={"status": "not_answerable", "message": said})
-        return spec, (refused, _fell("shape", said, shape="definition.formula"))
     if not spec.answerable and len(spec.parts) >= 2:
         from core.query.service_choice import service_split
 
@@ -2114,13 +2154,22 @@ def _what_it_asks(
                 None,
             )
         return spec, (_split(result, spec.parts, split, part), None)
+    # The formulas a document defines that the question says and the spec does not compute
+    # (definition_choice.uncomputed_formulas): of an answerable spec, or of one asking back
+    # the word a document defines; never of a refusal, its parts or a question back about
+    # another word, the writer's, honoured as written (2026-12-06).
+    uncomputed = uncomputed_formulas(snapshot, question, spec)
+    if not spec.answerable and uncomputed:
+        # A question back about a word a document defines as a formula (CCS = (1 -
+        # FalsePosProb) x DecodeConf ...): never asked; sent back once (_spec_path), then a
+        # later path, writing SQL with the formula, answers (2026-12-03: BIRD-Interact lite
+        # asked back every formula of its knowledge base).
+        return spec, _gate_refused(result, FORMULA_SHAPE)
     if not spec.answerable and spec.clarify and _asks_through_self_join(snapshot, spec):
         # A question back about a row of a table a column of the same table names (a
         # manager in the employee table): the plan reads no such role, so the person is
         # never asked about it; a later path, writing SQL, answers.
-        said = asked_sentence("refused_shape", options="")
-        refused = result.model_copy(update={"status": "not_answerable", "message": said})
-        return spec, (refused, _fell("shape", said, shape="join.self_role"))
+        return spec, _gate_refused(result, "join.self_role")
     if not spec.answerable and spec.clarify:
         from core.query.service_choice import service_before_definition
 
@@ -2169,19 +2218,24 @@ def _what_it_asks(
             # fields a JSON column holds, ended answers SQL had given before).
             fell = fell.model_copy(update={"code": SPEC_UNVERIFIED})
         return spec, (refused, fell)
-    if needs_another_path(snapshot, question, spec):
+    if uncomputed:
+        # A formula the question says (a document's: CCS = (1 - FalsePosProb) x DecodeConf
+        # ...) this answerable spec does not compute: no part of it computing a number or a
+        # class reads each column the formula is built on, or, of one naming no column, it
+        # does not say it read it. Never answered by an approximation: sent back once
+        # naming it (_spec_path), then a later path, writing SQL with the formula, answers
+        # (2026-12-03: BIRD-Interact lite turns refused "a spec aggregates one column").
+        # One it computes is compiled, its compile's checks holding it (2026-12-05).
+        return spec, _gate_refused(result, FORMULA_SHAPE)
+    if compares_columns(snapshot, question):
         # A document's definition the question is read with compares two columns of a row:
         # no condition of a spec says it, so a later path, writing SQL, answers.
-        said = asked_sentence("refused_shape", options="")
-        refused = result.model_copy(update={"status": "not_answerable", "message": said})
-        return spec, (refused, _fell("shape", said, shape="definition.column_comparison"))
+        return spec, _gate_refused(result, "definition.column_comparison")
     if spec_misread(snapshot, question, spec):
         # A figure a document defines by a formula the question names, read by the spec as
         # a stored column of a like name: not the document's figure, so a later path,
         # writing SQL with the formula (sent back if it reads the column too), answers.
-        said = asked_sentence("refused_shape", options="")
-        refused = result.model_copy(update={"status": "not_answerable", "message": said})
-        return spec, (refused, _fell("shape", said, shape="definition.like_named_column"))
+        return spec, _gate_refused(result, "definition.like_named_column")
     # A table one of a family (one per game) the question did not pick: the member it
     # names, else the family's default, else asked back; never one picked silently.
     spec, asking = family_choice(snapshot, spec, question, chosen, probe=probe, said=said)
@@ -3592,8 +3646,10 @@ REFUSED_BY_SPEC = {
 }
 
 
-def _fell(kind: str, reason: str, *, shape: str = "", sql: str = "") -> Fallthrough:
-    return Fallthrough(engine="queryspec", kind=kind, reason=reason, shape=shape, sql=sql)
+def _fell(kind: str, reason: str, *, shape: str = "", sql: str = "", code: str = "") -> Fallthrough:
+    return Fallthrough(
+        engine="queryspec", kind=kind, reason=reason, shape=shape, sql=sql, code=code
+    )
 
 
 def _doubted(engine: str, verdict: Review, sql: str) -> Fallthrough:
