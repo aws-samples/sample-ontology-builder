@@ -1048,6 +1048,25 @@ def _edit_unkept(snapshot: KnowledgeSnapshot, authored: Authored, spec: QuerySpe
     return spec_edit.unkept(previous.spec, spec, edit.changed, held_in(snapshot))
 
 
+def _redefined_notes(
+    snapshot: KnowledgeSnapshot, said: Sequence[Note], spec: QuerySpec
+) -> list[Note]:
+    """A definition the answer shown before applied as it was then, applied by this one as
+    the person redefined it since (spec_edit.redefined): said, once."""
+    from core.query.held import held_in
+    from core.query.previous_answer import previous_answer
+
+    previous = previous_answer()
+    if previous is None or previous.spec is None:
+        return []
+    already = {n.params.get("term") for n in said if n.code == "held.changed"}
+    return [
+        note("held.changed", term=term)
+        for term in spec_edit.redefined(previous.spec, spec, held_in(snapshot))
+        if term not in already
+    ]
+
+
 def _spec_path(
     result: Answer,
     question: str,
@@ -1242,7 +1261,11 @@ def _spec_path(
                 }
             ), None
         spec = held.spec
-        held_said = [*held.notes, *([] if held_checked else binding.said(held.misbound))]
+        held_said = [
+            *held.notes,
+            *_redefined_notes(state.snapshot, held.notes, spec),
+            *([] if held_checked else binding.said(held.misbound)),
+        ]
         result.spec = spec
         # Re-authoring could silently change a selected relationship, including a
         # selection supplied by the model itself. Only this exact reading may run. A path

@@ -827,6 +827,23 @@
      "ko": "고객별로 고위험이었던 달이 몇 번인지 보여 주세요.",
      "en": "Show how many high-risk months each customer had."
     },
+    "expected": {
+     "rows": [
+      [
+       "c1",
+       1
+      ],
+      [
+       "c3",
+       1
+      ],
+      [
+       "c4",
+       1
+      ]
+     ]
+    },
+    "derivation": "overdue > 0.3: c1 Aug 0.35, c3 Jul 0.5, c4 Aug 0.4",
     "spec": {
      "answerable": true,
      "measures": [
@@ -848,30 +865,7 @@
        "label": "고객"
       }
      ]
-    },
-    "told": [
-     {
-      "term": {
-       "ko": "고위험",
-       "en": "high risk"
-      },
-      "meaning": {
-       "ko": "연체 비율이 0.3을 넘는 달",
-       "en": "a month whose overdue ratio is over 0.3"
-      },
-      "definition": {
-       "kind": "condition",
-       "table": "bank.risk_monthly",
-       "condition": {
-        "table": "bank.risk_monthly",
-        "column": "overdue_ratio",
-        "op": ">",
-        "value": "0.3"
-       }
-      }
-     }
-    ],
-    "changed": []
+    }
    },
    "told": [
     {
@@ -967,7 +961,8 @@
       "quote": "August 2026"
      }
     }
-   }
+   },
+   "changed": []
   },
   {
    "id": "risk_followup_redefined",
@@ -982,6 +977,23 @@
      "ko": "고객별로 고위험이었던 달이 몇 번인지 보여 주세요.",
      "en": "Show how many high-risk months each customer had."
     },
+    "expected": {
+     "rows": [
+      [
+       "c1",
+       1
+      ],
+      [
+       "c3",
+       1
+      ],
+      [
+       "c4",
+       1
+      ]
+     ]
+    },
+    "derivation": "overdue > 0.3: c1 Aug 0.35, c3 Jul 0.5, c4 Aug 0.4",
     "spec": {
      "answerable": true,
      "measures": [
@@ -1025,8 +1037,7 @@
        }
       }
      }
-    ],
-    "changed": []
+    ]
    },
    "told": [
     {
@@ -1096,7 +1107,8 @@
       "label": "고객"
      }
     ]
-   }
+   },
+   "changed": []
   },
   {
    "id": "risk_grade_as_told",

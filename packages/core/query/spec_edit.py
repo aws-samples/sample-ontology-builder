@@ -29,8 +29,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from core.query.held import HeldDefinition
-from core.query.plan.held import canonical, collapsed, referenced
+from core.query.held import HeldDefinition, split_tag
+from core.query.plan.held import canonical, collapsed, referenced, tagged
 from core.query.spec import Condition, Measure, QuerySpec, required
 
 PARTS = ("period", "subject", "grain", "measures", "definition", "order", "limit")
@@ -185,6 +185,22 @@ def unkept(
     if "limit" not in listed and before.top is not None and _top(after) != before.top.n:
         lost.append(f"top {before.top.n}")
     return lost
+
+
+def redefined(
+    previous: QuerySpec, spec: QuerySpec, held: Mapping[str, HeldDefinition]
+) -> list[str]:
+    """The words of the definitions `spec` refers to that the spec shown before it applied
+    as another structure (its tag's digest is not the definition's now): the person
+    redefined them since, and this answer applies the new one (`held.changed`)."""
+    now = set(referenced(spec))
+    found = []
+    for tag in tagged(previous):
+        id_, digest = split_tag(tag)
+        d = held.get(id_)
+        if d is not None and id_ in now and d.digest() != digest and d.term not in found:
+            found.append(d.term)
+    return found
 
 
 def unkept_message(lost: Sequence[str]) -> str:
