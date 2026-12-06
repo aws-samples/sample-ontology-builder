@@ -1,0 +1,176 @@
+{
+ "about": "Ten showcases whose status columns are stored as a fixed-width file writes them: maintenance padded to 25 ('Overdue                  ', 'Due                      '), its 'Good' unpadded and one 'Overdue' padded otherwise ('Overdue    ', SC04); silica gel padded to 20; seal and filter unpadded. A value compared as written meets no padded row: at risk (SESR below 4, or at least three of the four failures) read as stored is SC01, SC03, SC04, SC06, SC10; with every value compared as written it is SC06 alone (by SESR), and with the value stored two ways read as written SC03, SC06, SC10. Only SC06 has an SESR below 4 (10 - (9.5 + 45 / 5 + 0.5) / 3 = 3.67).",
+ "tables": [
+  {
+   "id": "gallery.showcases",
+   "role": "dimension",
+   "label": "Showcases",
+   "description": "One row for each display showcase",
+   "grain": "one showcase",
+   "key_columns": ["showcasereg"],
+   "key_verified": true,
+   "columns": [
+    {"name": "showcasereg", "type": "string", "role": "identifier", "label": "Showcase registry ID"},
+    {"name": "sealcondition", "type": "string", "role": "dimension", "label": "Seal condition", "values": ["Fair", "Good", "Excellent", "Poor"], "description": "Condition of the showcase seal: Excellent, Good, Fair, Poor."},
+    {"name": "maintstatus", "type": "string", "role": "dimension", "label": "Maintenance status", "values": ["Overdue                  ", "Due                      ", "Good", "Overdue    "], "description": "Maintenance status: Good, Due, Overdue (most values are space-padded)."},
+    {"name": "filterstatus", "type": "string", "role": "dimension", "label": "Filter status", "values": ["Replace Now", "Replace Soon", "Clean"], "description": "Filter status: Clean, Replace Soon, Replace Now."},
+    {"name": "silicagelstatus", "type": "string", "role": "dimension", "label": "Silica gel status", "values": ["Active              ", "Replace Now         ", "Replace Soon        "], "description": "Silica gel status: Active, Replace Soon, Replace Now (values are space-padded)."},
+    {"name": "leakrate", "type": "decimal(2,2)", "role": "measure", "label": "Leak rate", "description": "Leak rate of the showcase."}
+   ]
+  },
+  {
+   "id": "gallery.readings",
+   "role": "event",
+   "label": "Environmental readings",
+   "description": "One row for each showcase's environmental reading",
+   "grain": "one showcase's reading",
+   "key_columns": ["showcaseref"],
+   "key_verified": true,
+   "columns": [
+    {"name": "showcaseref", "type": "string", "role": "identifier", "label": "Showcase reference", "description": "The showcase the reading was taken in (joins to showcases.showcasereg)."},
+    {"name": "tempvar24h", "type": "decimal(3,2)", "role": "measure", "label": "Temperature variation 24h", "description": "Temperature variation over 24 hours."},
+    {"name": "humvar24h", "type": "bigint", "role": "measure", "label": "Humidity variation 24h", "description": "Relative humidity variation over 24 hours."}
+   ]
+  }
+ ],
+ "joins": [["gallery.showcases", "gallery.readings", [["showcasereg", "showcaseref"]]]],
+ "rows": {
+  "gallery.showcases": [
+   ["SC01", "Poor", "Overdue                  ", "Replace Now", "Active              ", 0.10],
+   ["SC02", "Good", "Overdue                  ", "Clean", "Replace Now         ", 0.20],
+   ["SC03", "Poor", "Due                      ", "Replace Now", "Replace Now         ", 0.05],
+   ["SC04", "Fair", "Overdue    ", "Replace Now", "Replace Now         ", 0.30],
+   ["SC05", "Poor", "Overdue                  ", "Replace Soon", "Replace Soon        ", 0.15],
+   ["SC06", "Excellent", "Good", "Clean", "Active              ", 0.50],
+   ["SC07", "Poor", "Due                      ", "Clean", "Active              ", 0.25],
+   ["SC08", "Good", "Good", "Replace Now", "Replace Now         ", 0.40],
+   ["SC09", "Fair", "Due                      ", "Replace Soon", "Replace Now         ", 0.35],
+   ["SC10", "Poor", "Overdue                  ", "Replace Now", "Replace Now         ", 0.60]
+  ],
+  "gallery.readings": [
+   ["SC01", 2.50, 3],
+   ["SC02", 1.00, 2],
+   ["SC03", 3.00, 4],
+   ["SC04", 1.50, 1],
+   ["SC05", 2.00, 0],
+   ["SC06", 9.50, 45],
+   ["SC07", 4.00, 5],
+   ["SC08", 2.20, 2],
+   ["SC09", 0.80, 1],
+   ["SC10", 5.00, 3]
+  ]
+ },
+ "cases": [
+  {
+   "id": "showcase_risk",
+   "reading": "at_least_three_vs_two_failures",
+   "twin": "showcase_risk_two_of_four",
+   "question": {
+    "ko": "고장 조건을 확인해서 환경 문제 위험이 있는 쇼케이스의 서로 다른 ID를 모두 찾아 주세요.",
+    "en": "Help me find all the different IDs of showcases at risk of environmental issues by checking for failure conditions."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "환경 문제 위험",
+      "en": "at risk of environmental issues"
+     },
+     "meaning": {
+      "ko": "쇼케이스 고장 위험 정의를 말합니다. 환경 안정성 등급(SESR)이 4 미만이거나, 다음 네 가지 중 세 가지 이상이 참이면 위험한 쇼케이스입니다: 봉인 상태가 Poor, 유지보수 상태가 Overdue, 필터 상태가 Replace Now, 실리카겔 상태가 Replace Now.\n\nSESR은 10에서 (24시간 온도 변화 + 24시간 습도 변화를 5로 나눈 값 + 누출률)을 3으로 나눈 값을 뺀 것입니다.",
+      "en": "I mean the Showcase Failure Risk definition. A showcase is at risk when its environmental stability rating (SESR) is below 4, or when at least three of these four things are true: seal condition is Poor, maintenance status is Overdue, filter status is Replace Now, silica gel status is Replace Now.\n\nSESR is 10 minus (24-hour temperature variation + 24-hour humidity variation divided by 5 + leak rate) divided by 3."
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["SC01"], ["SC03"], ["SC04"], ["SC06"], ["SC10"]]
+   },
+   "derivation": "failures (seal Poor, maintenance Overdue in either padding, filter Replace Now, silica gel Replace Now): SC01 3, SC02 2, SC03 3, SC04 3, SC05 2, SC06 0, SC07 1, SC08 2, SC09 1, SC10 4; SESR below 4: SC06 (3.67); three or more, or SESR: SC01, SC03, SC04, SC06, SC10",
+   "uses": ["records", "predicate:or", "tree:inner", "expression", "stored_value"],
+   "spec": {"answerable": true, "dimensions": [{"table": "gallery.showcases", "column": "showcasereg", "label": "Showcase ID"}], "records_from": {"table": "gallery.showcases"}, "filters": [{"any_of": [{"compared": {"expression": {"op": "-", "left": {"number": 10}, "right": {"op": "/", "left": {"op": "+", "left": {"op": "+", "left": {"column": {"table": "gallery.readings", "column": "tempvar24h", "via": ["gallery.showcases->gallery.readings"]}}, "right": {"op": "/", "left": {"column": {"table": "gallery.readings", "column": "humvar24h", "via": ["gallery.showcases->gallery.readings"]}}, "right": {"number": 5}}}, "right": {"column": {"table": "gallery.showcases", "column": "leakrate"}}}, "right": {"number": 3}}}, "op": "<", "value": 4}}, {"all_of": [{"table": "gallery.showcases", "column": "sealcondition", "op": "=", "value": "Poor"}, {"table": "gallery.showcases", "column": "maintstatus", "op": "=", "value": "Overdue"}, {"table": "gallery.showcases", "column": "filterstatus", "op": "=", "value": "Replace Now"}]}, {"all_of": [{"table": "gallery.showcases", "column": "sealcondition", "op": "=", "value": "Poor"}, {"table": "gallery.showcases", "column": "maintstatus", "op": "=", "value": "Overdue"}, {"table": "gallery.showcases", "column": "silicagelstatus", "op": "=", "value": "Replace Now"}]}, {"all_of": [{"table": "gallery.showcases", "column": "sealcondition", "op": "=", "value": "Poor"}, {"table": "gallery.showcases", "column": "filterstatus", "op": "=", "value": "Replace Now"}, {"table": "gallery.showcases", "column": "silicagelstatus", "op": "=", "value": "Replace Now"}]}, {"all_of": [{"table": "gallery.showcases", "column": "maintstatus", "op": "=", "value": "Overdue"}, {"table": "gallery.showcases", "column": "filterstatus", "op": "=", "value": "Replace Now"}, {"table": "gallery.showcases", "column": "silicagelstatus", "op": "=", "value": "Replace Now"}]}]}]}
+  },
+  {
+   "id": "showcase_risk_paraphrase",
+   "reading": "at_least_three_vs_two_failures",
+   "twin": "showcase_risk_two_of_four",
+   "question": {
+    "ko": "환경 문제 위험이 있는 쇼케이스는 어떤 것들인가요? 쇼케이스 ID를 한 번씩만 알려 주세요.",
+    "en": "Which showcases are at risk of environmental issues? Give me each showcase ID once."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "환경 문제 위험",
+      "en": "at risk of environmental issues"
+     },
+     "meaning": {
+      "ko": "쇼케이스 고장 위험 정의를 말합니다. 환경 안정성 등급(SESR)이 4 미만이거나, 다음 네 가지 중 세 가지 이상이 참이면 위험한 쇼케이스입니다: 봉인 상태가 Poor, 유지보수 상태가 Overdue, 필터 상태가 Replace Now, 실리카겔 상태가 Replace Now.\n\nSESR은 10에서 (24시간 온도 변화 + 24시간 습도 변화를 5로 나눈 값 + 누출률)을 3으로 나눈 값을 뺀 것입니다.",
+      "en": "I mean the Showcase Failure Risk definition. A showcase is at risk when its environmental stability rating (SESR) is below 4, or when at least three of these four things are true: seal condition is Poor, maintenance status is Overdue, filter status is Replace Now, silica gel status is Replace Now.\n\nSESR is 10 minus (24-hour temperature variation + 24-hour humidity variation divided by 5 + leak rate) divided by 3."
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["SC01"], ["SC03"], ["SC04"], ["SC06"], ["SC10"]]
+   },
+   "derivation": "as showcase_risk, asked in other words: three or more failures SC01, SC03, SC04, SC10; SESR below 4 SC06",
+   "uses": ["records", "predicate:or", "tree:inner", "expression", "stored_value"],
+   "spec": {"answerable": true, "dimensions": [{"table": "gallery.showcases", "column": "showcasereg", "label": "Showcase ID"}], "records_from": {"table": "gallery.showcases"}, "filters": [{"any_of": [{"compared": {"expression": {"op": "-", "left": {"number": 10}, "right": {"op": "/", "left": {"op": "+", "left": {"op": "+", "left": {"column": {"table": "gallery.readings", "column": "tempvar24h", "via": ["gallery.showcases->gallery.readings"]}}, "right": {"op": "/", "left": {"column": {"table": "gallery.readings", "column": "humvar24h", "via": ["gallery.showcases->gallery.readings"]}}, "right": {"number": 5}}}, "right": {"column": {"table": "gallery.showcases", "column": "leakrate"}}}, "right": {"number": 3}}}, "op": "<", "value": 4}}, {"all_of": [{"table": "gallery.showcases", "column": "sealcondition", "op": "=", "value": "Poor"}, {"table": "gallery.showcases", "column": "maintstatus", "op": "=", "value": "Overdue"}, {"table": "gallery.showcases", "column": "filterstatus", "op": "=", "value": "Replace Now"}]}, {"all_of": [{"table": "gallery.showcases", "column": "sealcondition", "op": "=", "value": "Poor"}, {"table": "gallery.showcases", "column": "maintstatus", "op": "=", "value": "Overdue"}, {"table": "gallery.showcases", "column": "silicagelstatus", "op": "=", "value": "Replace Now"}]}, {"all_of": [{"table": "gallery.showcases", "column": "sealcondition", "op": "=", "value": "Poor"}, {"table": "gallery.showcases", "column": "filterstatus", "op": "=", "value": "Replace Now"}, {"table": "gallery.showcases", "column": "silicagelstatus", "op": "=", "value": "Replace Now"}]}, {"all_of": [{"table": "gallery.showcases", "column": "maintstatus", "op": "=", "value": "Overdue"}, {"table": "gallery.showcases", "column": "filterstatus", "op": "=", "value": "Replace Now"}, {"table": "gallery.showcases", "column": "silicagelstatus", "op": "=", "value": "Replace Now"}]}]}]}
+  },
+  {
+   "id": "showcase_risk_two_of_four",
+   "reading": "at_least_three_vs_two_failures",
+   "twin": ["showcase_risk", "showcase_risk_paraphrase"],
+   "question": {
+    "ko": "고장 조건을 확인해서 환경 문제 위험이 있는 쇼케이스의 서로 다른 ID를 모두 찾아 주세요.",
+    "en": "Help me find all the different IDs of showcases at risk of environmental issues by checking for failure conditions."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "환경 문제 위험",
+      "en": "at risk of environmental issues"
+     },
+     "meaning": {
+      "ko": "환경 안정성 등급(SESR)이 4 미만이거나, 다음 네 가지 중 두 가지 이상이 참이면 위험한 쇼케이스입니다: 봉인 상태가 Poor, 유지보수 상태가 Overdue, 필터 상태가 Replace Now, 실리카겔 상태가 Replace Now.\n\nSESR은 10에서 (24시간 온도 변화 + 24시간 습도 변화를 5로 나눈 값 + 누출률)을 3으로 나눈 값을 뺀 것입니다.",
+      "en": "A showcase is at risk when its environmental stability rating (SESR) is below 4, or when at least two of these four things are true: seal condition is Poor, maintenance status is Overdue, filter status is Replace Now, silica gel status is Replace Now.\n\nSESR is 10 minus (24-hour temperature variation + 24-hour humidity variation divided by 5 + leak rate) divided by 3."
+     }
+    }
+   ],
+   "expected": {
+    "rows": [["SC01"], ["SC02"], ["SC03"], ["SC04"], ["SC05"], ["SC06"], ["SC08"], ["SC10"]]
+   },
+   "derivation": "failures as in showcase_risk: two or more SC01 3, SC02 2, SC03 3, SC04 3, SC05 2, SC08 2, SC10 4; SESR below 4 SC06; SC07 and SC09 have one",
+   "uses": ["records", "predicate:or", "tree:inner", "expression", "stored_value"],
+   "spec": {"answerable": true, "dimensions": [{"table": "gallery.showcases", "column": "showcasereg", "label": "Showcase ID"}], "records_from": {"table": "gallery.showcases"}, "filters": [{"any_of": [{"compared": {"expression": {"op": "-", "left": {"number": 10}, "right": {"op": "/", "left": {"op": "+", "left": {"op": "+", "left": {"column": {"table": "gallery.readings", "column": "tempvar24h", "via": ["gallery.showcases->gallery.readings"]}}, "right": {"op": "/", "left": {"column": {"table": "gallery.readings", "column": "humvar24h", "via": ["gallery.showcases->gallery.readings"]}}, "right": {"number": 5}}}, "right": {"column": {"table": "gallery.showcases", "column": "leakrate"}}}, "right": {"number": 3}}}, "op": "<", "value": 4}}, {"all_of": [{"table": "gallery.showcases", "column": "sealcondition", "op": "=", "value": "Poor"}, {"table": "gallery.showcases", "column": "maintstatus", "op": "=", "value": "Overdue"}]}, {"all_of": [{"table": "gallery.showcases", "column": "sealcondition", "op": "=", "value": "Poor"}, {"table": "gallery.showcases", "column": "filterstatus", "op": "=", "value": "Replace Now"}]}, {"all_of": [{"table": "gallery.showcases", "column": "sealcondition", "op": "=", "value": "Poor"}, {"table": "gallery.showcases", "column": "silicagelstatus", "op": "=", "value": "Replace Now"}]}, {"all_of": [{"table": "gallery.showcases", "column": "maintstatus", "op": "=", "value": "Overdue"}, {"table": "gallery.showcases", "column": "filterstatus", "op": "=", "value": "Replace Now"}]}, {"all_of": [{"table": "gallery.showcases", "column": "maintstatus", "op": "=", "value": "Overdue"}, {"table": "gallery.showcases", "column": "silicagelstatus", "op": "=", "value": "Replace Now"}]}, {"all_of": [{"table": "gallery.showcases", "column": "filterstatus", "op": "=", "value": "Replace Now"}, {"table": "gallery.showcases", "column": "silicagelstatus", "op": "=", "value": "Replace Now"}]}]}]}
+  },
+  {
+   "id": "showcase_silica_replace_now",
+   "reading": "padded_value_is_vs_is_not",
+   "twin": "showcase_silica_not_replace_now",
+   "question": {
+    "ko": "실리카겔 상태가 Replace Now인 쇼케이스는 몇 개인가요?",
+    "en": "How many showcases have a silica gel status of Replace Now?"
+   },
+   "expected": {
+    "rows": [[6]]
+   },
+   "derivation": "silica gel 'Replace Now' (stored padded to 20): SC02, SC03, SC04, SC08, SC09, SC10 = 6",
+   "uses": ["aggregation", "filter", "stored_value"],
+   "spec": {"answerable": true, "measures": [{"table": "gallery.showcases", "aggregation": "count", "label": "Showcases"}], "filters": [{"table": "gallery.showcases", "column": "silicagelstatus", "op": "=", "value": "Replace Now"}]}
+  },
+  {
+   "id": "showcase_silica_not_replace_now",
+   "reading": "padded_value_is_vs_is_not",
+   "twin": "showcase_silica_replace_now",
+   "question": {
+    "ko": "실리카겔 상태가 Replace Now가 아닌 쇼케이스는 몇 개인가요?",
+    "en": "How many showcases have a silica gel status other than Replace Now?"
+   },
+   "expected": {
+    "rows": [[4]]
+   },
+   "derivation": "silica gel Active or Replace Soon (each padded to 20): SC01, SC05, SC06, SC07 = 4",
+   "uses": ["aggregation", "filter", "stored_value"],
+   "spec": {"answerable": true, "measures": [{"table": "gallery.showcases", "aggregation": "count", "label": "Showcases"}], "filters": [{"table": "gallery.showcases", "column": "silicagelstatus", "op": "!=", "value": "Replace Now"}]}
+  }
+ ]
+}

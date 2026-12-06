@@ -458,7 +458,7 @@ def test_only_a_claude_model_is_asked():
 
 def test_the_check_runs_from_main_with_no_model(capsys):
     assert bench.main(["--check"]) == 0
-    assert "cases in 6 worlds hold" in capsys.readouterr().out
+    assert "cases in 7 worlds hold" in capsys.readouterr().out
 
 
 def test_the_filter_picks_cases_by_id_reading_or_world():

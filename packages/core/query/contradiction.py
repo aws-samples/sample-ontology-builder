@@ -7,8 +7,10 @@ of why: a silent wrong number. The plan compiler asks it of what it wrote (a Pla
 I17), and in_spec of the spec before it compiles.
 
 A literal is compared as the day it names when it names one (2026-07-05 and 20260705
-are one day), else as written. Only the conjuncts of an AND are read: an OR's branches
-are alternatives, not requirements.
+are one day), else as written; a spec's value as the values of its column it names
+(definition table cond.stored_value: 'Overdue' and 'Overdue   ' of a column storing the
+second are one value). Only the conjuncts of an AND are read: an OR's branches are
+alternatives, not requirements.
 """
 
 from collections.abc import Iterator
@@ -18,7 +20,9 @@ from sqlglot import exp
 
 from core.knowledge.concept_inference import canonical, numeric_columns
 from core.knowledge.days import day_of
+from core.knowledge.model import ColumnKnowledge
 from core.query.spec import Condition, required
+from core.query.stored_values import stored_forms
 from core.sqltree import DIALECT
 
 
@@ -94,10 +98,13 @@ SPEC_CODE = "spec.contradiction"
 
 
 def _asked_equal(
-    conditions, numeric: frozenset[tuple[str, str]] = frozenset()
+    conditions,
+    numeric: frozenset[tuple[str, str]] = frozenset(),
+    known: dict[tuple[str, str], ColumnKnowledge] | None = None,
 ) -> dict[tuple[str, str, tuple[str, ...]], set[str]]:
     """(table, column, role) -> values required by equality in that logical reading: a day
-    by its day, a number of a column of numbers by its value ("4.990" is "4.99")."""
+    by its day, a number of a column of numbers by its value ("4.990" is "4.99"), a text
+    by the values its column stores it as (stored_forms)."""
     found: dict[tuple[str, str, tuple[str, ...]], set[str]] = {}
     for c in conditions:
         listed = isinstance(c.value, list)
@@ -109,6 +116,8 @@ def _asked_equal(
                 value = said.isoformat()
             elif (c.table, c.column) in numeric:
                 value = canonical(value)
+            elif known is not None:
+                value = "\n".join(stored_forms(known.get((c.table, c.column)), value))
             found.setdefault((c.table, c.column, tuple(c.via)), set()).add(value)
     return found
 
@@ -120,8 +129,9 @@ def in_spec(snapshot, spec) -> str | None:
     refused before the compiler writes SQL (the plan's I17 then holds of what it
     writes itself)."""
     numeric = numeric_columns(snapshot)
+    known = {(t.id, c.name): c for t in snapshot.tables for c in t.columns}
     # Only conditions every kept row holds: two values under an any_of are alternatives.
-    asked = _asked_equal(required(spec.filters), numeric)
+    asked = _asked_equal(required(spec.filters), numeric, known)
     for (table, column, _via), values in asked.items():
         if len(values) > 1:
             return f"{table}.{column}"
@@ -134,7 +144,7 @@ def in_spec(snapshot, spec) -> str | None:
                 Condition(table=metric.table, column=f.column, op=f.op, value=f.value)
                 for f in metric.filters
             ]
-        for key, values in _asked_equal(own, numeric).items():
+        for key, values in _asked_equal(own, numeric, known).items():
             if len(values) > 1 or (key in asked and not values <= asked[key]):
                 return f"{key[0]}.{key[1]}"
     # Inner rows obey their own conditions before the outer query counts them.

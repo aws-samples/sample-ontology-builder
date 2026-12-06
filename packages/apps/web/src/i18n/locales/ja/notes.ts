@@ -408,6 +408,8 @@ export default {
     shared_name:
       "{{table}}には{{column}}が'{{value}}'の行が{{n}}件（{{keys}}）あり、すべて合わせて数えました。",
     matched_picked: "'{{pattern}}'は選んだ値で数えました：{{values}}。",
+    stored_values:
+      "{{column}}：'{{value}}'は末尾の空白の数だけが異なる{{n}}個の値として保存されているため、すべて数えました：{{values}}。",
     value_unnamed:
       '{{table}}.{{column}}: 値 {{values}} は、知識が名前で確かめられなかったコードです。名前で絞ると名前の一覧にない行を失うおそれがあるため、コードのまま数えました。',
     null_kept:
