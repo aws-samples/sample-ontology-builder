@@ -112,6 +112,13 @@ def test_a_group_inside_another_is_bracketed_and_each_is_joined_by_its_own_word(
         # Its leaf of != keeps the rows of no kind, said as one alone is.
         null_kept("samples.kind", "!=", "A"),
     ]
+    # The explain tree's text: each group joined by its own word (and, or, not) and
+    # bracketed.
+    [kept] = [f["predicate"] for f in nodes(explained(s), "Filter") if f["scope"] == "row"]
+    assert kept == (
+        "((lab.samples.kind = B and lab.samples.hours < 10) or lab.samples.kind = C"
+        " or not (lab.samples.kind != A))"
+    )
 
 
 def test_none_of_several_is_bracketed_and_of_one_is_not():
@@ -242,6 +249,43 @@ def test_a_row_of_no_label_is_said_and_the_question_s_tree_after_the_labels_too(
     # Rows in the labels' order (its place among them), then by the label itself.
     [order] = nodes(explained(s), "Sort")
     assert order["keys"] == ["d0 among (a) asc nulls last", "d0 asc nulls last"]
+    two = {
+        **band,
+        "labels": {
+            "branches": [
+                *band["labels"]["branches"],
+                {"when": cond("kind", "=", "B"), "label": "b"},
+            ]
+        },
+    }
+    [order] = nodes(explained(spec(measures=[count()], dimensions=[two])), "Sort")
+    assert order["keys"] == ["d0 among (a, b) asc nulls last", "d0 asc nulls last"]
+
+
+def test_a_case_in_a_row_s_label_is_numbered_and_said_apart_by_the_breakdown():
+    graded = {
+        "table": "lab.samples",
+        "label": "grade",
+        "labels": {
+            "branches": [
+                {
+                    "when": {
+                        "compared": {
+                            "expression": case([(cond("kind", "=", "A"), num(2))], num(0)),
+                            "op": ">",
+                            "value": 1,
+                        }
+                    },
+                    "label": "top",
+                }
+            ],
+            "otherwise": "rest",
+        },
+    }
+    assert said(spec(measures=[count()], dimensions=[graded])) == [
+        "grade: 행마다 처음 맞는 조건의 이름표로 나눴습니다: [1] > 1이면 'top', 그 밖에는 'rest'.",
+        "grade: [1]은(는) 행마다 처음 맞는 조건의 값입니다: samples.kind = A이면 2, 그 밖에는 0.",
+    ]
 
 
 def test_a_breakdown_of_no_labels_says_none():
@@ -277,6 +321,16 @@ def test_each_group_s_label_is_said_by_its_figures_by_their_labels():
         "n >= 2 또는 h > n이면 'HIGH', n = 1 그리고 h <= 20이면 'LOW', "
         "h < 30.5이(가) 아님이면 'MID', 그 밖에는 'NORMAL'."
     ]
+    # The explain tree's text: each group of figures joined by its own word, bracketed.
+    [labelled] = nodes(explained(s), "Labelled")
+    assert labelled["labels"] == {
+        "m2": [
+            "(m0 >= 2 or m1 > m0) -> HIGH",
+            "(m0 = 1 and m1 <= 20) -> LOW",
+            "not (m1 < 30.5) -> MID",
+            "else NORMAL",
+        ]
+    }
 
 
 def test_a_group_of_no_label_is_said_and_the_explain_tree_lists_the_branches():
