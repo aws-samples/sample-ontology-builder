@@ -419,6 +419,7 @@ export default {
   filter: {
     tree_null: "값이 없는 행은 그 값의 조건을 만족하지 않는 것으로 보아, '아님' 조건에는 듭니다.",
     tree: '{{condition}}인 행만 셌습니다.',
+    case: '{{case}}은(는) 행마다 처음 맞는 조건의 값입니다: {{branches}}.',
     matched_values: "{{column}}: '{{pattern}}'를 낱말로 담은 값 {{n}}개를 셌습니다: {{values}}.",
     shared_name:
       "{{table}}에는 {{column}}이(가) '{{value}}'인 행이 {{n}}개({{keys}}) 있어 모두 함께 셌습니다.",

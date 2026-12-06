@@ -1,0 +1,508 @@
+{
+ "about": "Twenty-one matches of five players (team Red: P1, P2, P3; Blue: P4, P5) in July and August 2026, ranked or casual. Made so each step of one chain changes the answer: ranked or 8+ kills keeps casual m02, m07 and ranked m03, m04, m08, m09, m11, m12, m16, m17 that ranked with 8+ drops; m07 has exactly 10 kills (10+ against over 10); only m06 and m07 have 10+ kills (the two highest matches by points are certain); P2 is exactly 4 points above the players' average of points and P1 exactly 6 kills above their average of kills (at least against more than); P1 and P2 are both Red (a team's average against everyone's). Kills: P1 32, P2 38, P3 19, P4 26, P5 15.",
+ "tables": [
+  {
+   "id": "arena.matches",
+   "role": "event",
+   "label": "경기 기록",
+   "description": "선수가 뛴 경기 한 번마다 한 행",
+   "grain": "선수의 경기 한 번",
+   "columns": [
+    {"name": "match_id", "type": "string", "role": "identifier", "label": "경기 ID"},
+    {"name": "player_id", "type": "string", "role": "identifier", "label": "선수 ID"},
+    {"name": "played_on", "type": "date", "role": "time", "label": "경기일"},
+    {"name": "mode", "type": "string", "role": "code", "label": "경기 종류", "values": ["CASUAL", "RANKED"], "description": "RANKED: 랭크 경기, CASUAL: 일반 경기"},
+    {"name": "kills", "type": "bigint", "role": "measure", "label": "킬 수"}
+   ]
+  },
+  {
+   "id": "arena.players",
+   "role": "dimension",
+   "label": "선수",
+   "description": "선수 한 명마다 한 행",
+   "grain": "선수 한 명",
+   "columns": [
+    {"name": "player_id", "type": "string", "role": "identifier", "label": "선수 ID"},
+    {"name": "team", "type": "string", "role": "code", "label": "팀", "values": ["Blue", "Red"]}
+   ]
+  }
+ ],
+ "joins": [["arena.matches", "arena.players", [["player_id", "player_id"]]]],
+ "rows": {
+  "arena.matches": [
+   ["m01", "P1", "2026-07-02", "RANKED", 9],
+   ["m02", "P1", "2026-07-09", "CASUAL", 9],
+   ["m03", "P1", "2026-08-04", "RANKED", 7],
+   ["m04", "P1", "2026-08-11", "RANKED", 5],
+   ["m05", "P1", "2026-08-18", "CASUAL", 2],
+   ["m06", "P2", "2026-07-03", "RANKED", 12],
+   ["m07", "P2", "2026-07-15", "CASUAL", 10],
+   ["m08", "P2", "2026-08-06", "RANKED", 6],
+   ["m09", "P2", "2026-08-20", "RANKED", 5],
+   ["m10", "P3", "2026-07-05", "RANKED", 8],
+   ["m11", "P3", "2026-07-21", "RANKED", 3],
+   ["m12", "P3", "2026-08-08", "RANKED", 1],
+   ["m13", "P3", "2026-08-15", "CASUAL", 7],
+   ["m14", "P4", "2026-07-06", "RANKED", 8],
+   ["m15", "P4", "2026-07-12", "RANKED", 9],
+   ["m16", "P4", "2026-08-14", "RANKED", 3],
+   ["m17", "P4", "2026-08-22", "RANKED", 2],
+   ["m18", "P4", "2026-08-25", "CASUAL", 4],
+   ["m19", "P5", "2026-07-08", "RANKED", 8],
+   ["m20", "P5", "2026-08-16", "CASUAL", 7],
+   ["m21", "P2", "2026-08-27", "CASUAL", 5]
+  ],
+  "arena.players": [
+   ["P1", "Red"],
+   ["P2", "Red"],
+   ["P3", "Red"],
+   ["P4", "Blue"],
+   ["P5", "Blue"]
+  ]
+ },
+ "cases": [
+  {
+   "id": "comp_full",
+   "reading": "composition_chain",
+   "twin": ["comp_full_and", "comp_full_case_over_10", "comp_full_per_match", "comp_full_top_3", "comp_full_team_average", "comp_full_label_over_4"],
+   "question": {
+    "ko": "랭크 경기이거나 킬이 8 이상인 경기만 세어, 경기마다 킬이 10 이상이면 3점, 5 이상이면 2점, 그 밖에는 1점을 주세요. 점수 합계가 가장 높은 선수 2명을 그 합계와 전체 선수의 점수 합계 평균과 함께 보여 주고, 합계가 그 평균보다 4점 이상 높으면 '크게 앞섬', 아니면 '앞섬'으로 표시해 주세요.",
+    "en": "Counting only ranked matches or matches with at least 8 kills, give each match 3 points when it has at least 10 kills, 2 points when it has at least 5, and 1 point otherwise. Show the 2 players with the highest total points, with their total and the average total of all players, labelled 'far ahead' when their total is at least 4 points above that average and 'ahead' otherwise."
+   },
+   "expected": {
+    "rows": [["P2", 10, 6, "크게 앞섬"], ["P1", 8, 6, "앞섬"]],
+    "by_language": {
+     "en": [["P2", 10, 6, "far ahead"], ["P1", 8, 6, "ahead"]]
+    }
+   },
+   "derivation": "picked (ranked or 8+ kills), points by 10+ 3, 5+ 2, else 1: P1 m01 9, m02 9, m03 7, m04 5 = 2+2+2+2 = 8; P2 m06 12, m07 10, m08 6, m09 5 = 3+3+2+2 = 10; P3 m10 8, m11 3, m12 1 = 2+1+1 = 4; P4 m14 8, m15 9, m16 3, m17 2 = 2+2+1+1 = 6; P5 m19 8 = 2; average 30/5 = 6; top 2 P2 10 (4 above: far ahead), P1 8 (2 above)",
+   "uses": ["predicate:or", "tree:inner", "case", "over", "top", "overall", "labels"],
+   "until": "inner-tree"
+  },
+  {
+   "id": "comp_full_paraphrase",
+   "reading": "composition_chain",
+   "twin": ["comp_full_and", "comp_full_case_over_10", "comp_full_per_match", "comp_full_top_3", "comp_full_team_average", "comp_full_label_over_4"],
+   "question": {
+    "ko": "점수는 경기 단위로 매깁니다: 킬 10개 이상 3점, 5개 이상 2점, 나머지 1점. 대상 경기는 랭크 경기 또는 킬 8개 이상인 경기입니다. 선수별 점수 합계 상위 2명과 각자의 합계, 모든 선수 합계의 평균을 보여 주시고, 평균보다 4점 이상 많으면 '크게 앞섬', 그렇지 않으면 '앞섬'이라고 붙여 주세요.",
+    "en": "Score the matches one by one: 10 or more kills is 3 points, 5 or more is 2, anything else 1. Only ranked matches and matches with 8 or more kills count. Give me the top 2 players by total score, each with their total and the mean of every player's total, tagged 'far ahead' if they are 4 or more points above the mean and 'ahead' if not."
+   },
+   "expected": {
+    "rows": [["P2", 10, 6, "크게 앞섬"], ["P1", 8, 6, "앞섬"]],
+    "by_language": {
+     "en": [["P2", 10, 6, "far ahead"], ["P1", 8, 6, "ahead"]]
+    }
+   },
+   "derivation": "the full chain in other words: picked (ranked or 8+ kills), points by 10+ 3, 5+ 2, else 1: P1 m01 9, m02 9, m03 7, m04 5 = 2+2+2+2 = 8; P2 m06 12, m07 10, m08 6, m09 5 = 3+3+2+2 = 10; P3 m10 8, m11 3, m12 1 = 2+1+1 = 4; P4 m14 8, m15 9, m16 3, m17 2 = 2+2+1+1 = 6; P5 m19 8 = 2; average 6; P2 10 far ahead, P1 8 ahead",
+   "uses": ["predicate:or", "tree:inner", "case", "over", "top", "overall", "labels"],
+   "until": "inner-tree"
+  },
+  {
+   "id": "comp_full_and",
+   "reading": "composition_chain",
+   "twin": ["comp_full", "comp_full_paraphrase"],
+   "question": {
+    "ko": "랭크 경기이고 킬이 8 이상인 경기만 세어, 경기마다 킬이 10 이상이면 3점, 5 이상이면 2점, 그 밖에는 1점을 주세요. 점수 합계가 가장 높은 선수 2명을 그 합계와 전체 선수의 점수 합계 평균과 함께 보여 주고, 합계가 그 평균보다 4점 이상 높으면 '크게 앞섬', 아니면 '앞섬'으로 표시해 주세요.",
+    "en": "Counting only ranked matches with at least 8 kills, give each match 3 points when it has at least 10 kills, 2 points when it has at least 5, and 1 point otherwise. Show the 2 players with the highest total points, with their total and the average total of all players, labelled 'far ahead' when their total is at least 4 points above that average and 'ahead' otherwise."
+   },
+   "expected": {
+    "rows": [["P4", 4, 2.6, "앞섬"], ["P2", 3, 2.6, "앞섬"]],
+    "by_language": {
+     "en": [["P4", 4, 2.6, "ahead"], ["P2", 3, 2.6, "ahead"]]
+    }
+   },
+   "derivation": "ranked with 8+ kills: P1 m01 9 = 2; P2 m06 12 = 3; P3 m10 8 = 2; P4 m14 8, m15 9 = 2+2 = 4; P5 m19 8 = 2; average 13/5 = 2.6; top 2 P4 4 (1.4 above), P2 3",
+   "uses": ["case", "over", "top", "overall", "labels"],
+   "until": "case-labels"
+  },
+  {
+   "id": "comp_full_case_over_10",
+   "reading": "composition_chain",
+   "twin": ["comp_full", "comp_full_paraphrase"],
+   "question": {
+    "ko": "랭크 경기이거나 킬이 8 이상인 경기만 세어, 경기마다 킬이 10을 넘으면 3점, 5 이상이면 2점, 그 밖에는 1점을 주세요. 점수 합계가 가장 높은 선수 2명을 그 합계와 전체 선수의 점수 합계 평균과 함께 보여 주고, 합계가 그 평균보다 4점 이상 높으면 '크게 앞섬', 아니면 '앞섬'으로 표시해 주세요.",
+    "en": "Counting only ranked matches or matches with at least 8 kills, give each match 3 points when it has more than 10 kills, 2 points when it has at least 5, and 1 point otherwise. Show the 2 players with the highest total points, with their total and the average total of all players, labelled 'far ahead' when their total is at least 4 points above that average and 'ahead' otherwise."
+   },
+   "expected": {
+    "rows": [["P2", 9, 5.8, "앞섬"], ["P1", 8, 5.8, "앞섬"]],
+    "by_language": {
+     "en": [["P2", 9, 5.8, "ahead"], ["P1", 8, 5.8, "ahead"]]
+    }
+   },
+   "derivation": "as the full chain but m07's 10 kills is not over 10: P2 3+2+2+2 = 9; P1 8, P4 6, P3 4, P5 2; average 29/5 = 5.8; P2 3.2 above",
+   "uses": ["predicate:or", "tree:inner", "case", "over", "top", "overall", "labels"],
+   "until": "inner-tree"
+  },
+  {
+   "id": "comp_full_per_match",
+   "reading": "composition_chain",
+   "twin": ["comp_full", "comp_full_paraphrase"],
+   "question": {
+    "ko": "랭크 경기이거나 킬이 8 이상인 경기만 세어, 경기마다 킬이 10 이상이면 3점, 5 이상이면 2점, 그 밖에는 1점을 주세요. 점수가 가장 높은 경기 2개를 그 점수와 전체 경기의 평균 점수와 함께 보여 주고, 점수가 그 평균보다 4점 이상 높으면 '크게 앞섬', 아니면 '앞섬'으로 표시해 주세요.",
+    "en": "Counting only ranked matches or matches with at least 8 kills, give each match 3 points when it has at least 10 kills, 2 points when it has at least 5, and 1 point otherwise. Show the 2 matches with the highest points, with their points and the average points of all matches, labelled 'far ahead' when their points are at least 4 above that average and 'ahead' otherwise."
+   },
+   "expected": {
+    "rows": [["m06", 3, 1.875, "앞섬"], ["m07", 3, 1.875, "앞섬"]],
+    "by_language": {
+     "en": [["m06", 3, 1.875, "ahead"], ["m07", 3, 1.875, "ahead"]]
+    }
+   },
+   "derivation": "16 picked matches, 30 points, average 1.875; 3 points only m06 (12 kills) and m07 (10); 3 is 1.125 above",
+   "uses": ["predicate:or", "case", "top", "overall", "labels"],
+   "until": "case-labels"
+  },
+  {
+   "id": "comp_full_top_3",
+   "reading": "composition_chain",
+   "twin": ["comp_full", "comp_full_paraphrase"],
+   "question": {
+    "ko": "랭크 경기이거나 킬이 8 이상인 경기만 세어, 경기마다 킬이 10 이상이면 3점, 5 이상이면 2점, 그 밖에는 1점을 주세요. 점수 합계가 가장 높은 선수 3명을 그 합계와 전체 선수의 점수 합계 평균과 함께 보여 주고, 합계가 그 평균보다 4점 이상 높으면 '크게 앞섬', 아니면 '앞섬'으로 표시해 주세요.",
+    "en": "Counting only ranked matches or matches with at least 8 kills, give each match 3 points when it has at least 10 kills, 2 points when it has at least 5, and 1 point otherwise. Show the 3 players with the highest total points, with their total and the average total of all players, labelled 'far ahead' when their total is at least 4 points above that average and 'ahead' otherwise."
+   },
+   "expected": {
+    "rows": [["P2", 10, 6, "크게 앞섬"], ["P1", 8, 6, "앞섬"], ["P4", 6, 6, "앞섬"]],
+    "by_language": {
+     "en": [["P2", 10, 6, "far ahead"], ["P1", 8, 6, "ahead"], ["P4", 6, 6, "ahead"]]
+    }
+   },
+   "derivation": "picked (ranked or 8+ kills), points by 10+ 3, 5+ 2, else 1: P1 m01 9, m02 9, m03 7, m04 5 = 2+2+2+2 = 8; P2 m06 12, m07 10, m08 6, m09 5 = 3+3+2+2 = 10; P3 m10 8, m11 3, m12 1 = 2+1+1 = 4; P4 m14 8, m15 9, m16 3, m17 2 = 2+2+1+1 = 6; P5 m19 8 = 2; average 6; top 3 P2 10 (far ahead), P1 8, P4 6",
+   "uses": ["predicate:or", "tree:inner", "case", "over", "top", "overall", "labels"],
+   "until": "inner-tree"
+  },
+  {
+   "id": "comp_full_team_average",
+   "reading": "composition_chain",
+   "twin": ["comp_full", "comp_full_paraphrase"],
+   "question": {
+    "ko": "랭크 경기이거나 킬이 8 이상인 경기만 세어, 경기마다 킬이 10 이상이면 3점, 5 이상이면 2점, 그 밖에는 1점을 주세요. 점수 합계가 가장 높은 선수 2명을 그 합계와 그 선수가 속한 팀 선수들의 점수 합계 평균과 함께 보여 주고, 합계가 그 평균보다 4점 이상 높으면 '크게 앞섬', 아니면 '앞섬'으로 표시해 주세요.",
+    "en": "Counting only ranked matches or matches with at least 8 kills, give each match 3 points when it has at least 10 kills, 2 points when it has at least 5, and 1 point otherwise. Show the 2 players with the highest total points, with their total and the average total of the players of their own team, labelled 'far ahead' when their total is at least 4 points above that average and 'ahead' otherwise."
+   },
+   "expected": {
+    "rows": [["P2", 10, 7.333333, "앞섬"], ["P1", 8, 7.333333, "앞섬"]],
+    "by_language": {
+     "en": [["P2", 10, 7.333333, "ahead"], ["P1", 8, 7.333333, "ahead"]]
+    }
+   },
+   "derivation": "picked (ranked or 8+ kills), points by 10+ 3, 5+ 2, else 1: P1 m01 9, m02 9, m03 7, m04 5 = 2+2+2+2 = 8; P2 m06 12, m07 10, m08 6, m09 5 = 3+3+2+2 = 10; P3 m10 8, m11 3, m12 1 = 2+1+1 = 4; P4 m14 8, m15 9, m16 3, m17 2 = 2+2+1+1 = 6; P5 m19 8 = 2; team Red P1 8, P2 10, P3 4: 22/3 = 7.333333; P2 2.67 above, P1 0.67",
+   "uses": ["predicate:or", "tree:inner", "case", "over", "top", "overall", "labels"],
+   "until": "inner-tree"
+  },
+  {
+   "id": "comp_full_label_over_4",
+   "reading": "composition_chain",
+   "twin": ["comp_full", "comp_full_paraphrase"],
+   "question": {
+    "ko": "랭크 경기이거나 킬이 8 이상인 경기만 세어, 경기마다 킬이 10 이상이면 3점, 5 이상이면 2점, 그 밖에는 1점을 주세요. 점수 합계가 가장 높은 선수 2명을 그 합계와 전체 선수의 점수 합계 평균과 함께 보여 주고, 합계가 그 평균보다 4점을 넘게 높으면 '크게 앞섬', 아니면 '앞섬'으로 표시해 주세요.",
+    "en": "Counting only ranked matches or matches with at least 8 kills, give each match 3 points when it has at least 10 kills, 2 points when it has at least 5, and 1 point otherwise. Show the 2 players with the highest total points, with their total and the average total of all players, labelled 'far ahead' when their total is more than 4 points above that average and 'ahead' otherwise."
+   },
+   "expected": {
+    "rows": [["P2", 10, 6, "앞섬"], ["P1", 8, 6, "앞섬"]],
+    "by_language": {
+     "en": [["P2", 10, 6, "ahead"], ["P1", 8, 6, "ahead"]]
+    }
+   },
+   "derivation": "picked (ranked or 8+ kills), points by 10+ 3, 5+ 2, else 1: P1 m01 9, m02 9, m03 7, m04 5 = 2+2+2+2 = 8; P2 m06 12, m07 10, m08 6, m09 5 = 3+3+2+2 = 10; P3 m10 8, m11 3, m12 1 = 2+1+1 = 4; P4 m14 8, m15 9, m16 3, m17 2 = 2+2+1+1 = 6; P5 m19 8 = 2; average 6; P2 10 is 4 above, not more than 4: ahead; P1 8 ahead",
+   "uses": ["predicate:or", "tree:inner", "case", "over", "top", "overall", "labels"],
+   "until": "inner-tree"
+  },
+  {
+   "id": "comp_or_case_per_player",
+   "reading": "or_then_case_per_person",
+   "twin": "comp_and_case_per_player",
+   "question": {
+    "ko": "랭크 경기이거나 킬이 8 이상인 경기만 세어, 경기마다 킬이 10 이상이면 3점, 5 이상이면 2점, 그 밖에는 1점을 주고 선수별 점수 합계를 보여 주세요.",
+    "en": "Counting only ranked matches or matches with at least 8 kills, give each match 3 points when it has at least 10 kills, 2 points when it has at least 5, and 1 point otherwise, and show each player's total points."
+   },
+   "expected": {
+    "rows": [["P1", 8], ["P2", 10], ["P3", 4], ["P4", 6], ["P5", 2]]
+   },
+   "derivation": "picked (ranked or 8+ kills), points by 10+ 3, 5+ 2, else 1: P1 m01 9, m02 9, m03 7, m04 5 = 2+2+2+2 = 8; P2 m06 12, m07 10, m08 6, m09 5 = 3+3+2+2 = 10; P3 m10 8, m11 3, m12 1 = 2+1+1 = 4; P4 m14 8, m15 9, m16 3, m17 2 = 2+2+1+1 = 6; P5 m19 8 = 2",
+   "uses": ["predicate:or", "case"],
+   "until": "case-labels"
+  },
+  {
+   "id": "comp_and_case_per_player",
+   "reading": "or_then_case_per_person",
+   "twin": "comp_or_case_per_player",
+   "question": {
+    "ko": "랭크 경기이고 킬이 8 이상인 경기만 세어, 경기마다 킬이 10 이상이면 3점, 5 이상이면 2점, 그 밖에는 1점을 주고 선수별 점수 합계를 보여 주세요.",
+    "en": "Counting only ranked matches with at least 8 kills, give each match 3 points when it has at least 10 kills, 2 points when it has at least 5, and 1 point otherwise, and show each player's total points."
+   },
+   "expected": {
+    "rows": [["P1", 2], ["P2", 3], ["P3", 2], ["P4", 4], ["P5", 2]]
+   },
+   "derivation": "ranked with 8+ kills: P1 m01 9 = 2; P2 m06 12 = 3; P3 m10 8 = 2; P4 m14 8, m15 9 = 4; P5 m19 8 = 2",
+   "uses": ["case"],
+   "until": "case-labels"
+  },
+  {
+   "id": "comp_top_2_beside_average",
+   "reading": "per_person_top_overall",
+   "twin": ["comp_top_3_beside_average", "comp_top_2_beside_team_average", "comp_top_2_matches_beside_average"],
+   "question": {
+    "ko": "킬 합계가 가장 많은 선수 2명을 그 합계와 전체 선수의 킬 합계 평균과 함께 보여 주세요.",
+    "en": "Show the 2 players with the most kills in total, with their total and the average total kills of all players."
+   },
+   "expected": {
+    "rows": [["P2", 38, 26], ["P1", 32, 26]]
+   },
+   "derivation": "totals of every match: P1 9+9+7+5+2 = 32, P2 12+10+6+5+5 = 38, P3 8+3+1+7 = 19, P4 8+9+3+2+4 = 26, P5 8+7 = 15; average 130/5 = 26; top 2 P2 38, P1 32",
+   "uses": ["over", "top", "overall"],
+   "spec": {"answerable": true, "over": {"measures": [{"table": "arena.matches", "aggregation": "sum", "column": "kills", "label": "선수별 킬 합계"}], "dimensions": [{"table": "arena.matches", "column": "player_id", "label": "선수"}]}, "dimensions": [{"table": "over", "column": "d0", "label": "선수"}], "measures": [{"table": "over", "aggregation": "sum", "column": "m0", "label": "킬 합계"}, {"table": "over", "aggregation": "avg", "column": "m0", "label": "전체 선수 평균", "overall": {}}], "top": {"n": 2}}
+  },
+  {
+   "id": "comp_top_3_beside_average",
+   "reading": "per_person_top_overall",
+   "twin": "comp_top_2_beside_average",
+   "question": {
+    "ko": "킬 합계가 가장 많은 선수 3명을 그 합계와 전체 선수의 킬 합계 평균과 함께 보여 주세요.",
+    "en": "Show the 3 players with the most kills in total, with their total and the average total kills of all players."
+   },
+   "expected": {
+    "rows": [["P2", 38, 26], ["P1", 32, 26], ["P4", 26, 26]]
+   },
+   "derivation": "totals of every match: P1 9+9+7+5+2 = 32, P2 12+10+6+5+5 = 38, P3 8+3+1+7 = 19, P4 8+9+3+2+4 = 26, P5 8+7 = 15; average 26; top 3 P2 38, P1 32, P4 26",
+   "uses": ["over", "top", "overall"],
+   "spec": {"answerable": true, "over": {"measures": [{"table": "arena.matches", "aggregation": "sum", "column": "kills", "label": "선수별 킬 합계"}], "dimensions": [{"table": "arena.matches", "column": "player_id", "label": "선수"}]}, "dimensions": [{"table": "over", "column": "d0", "label": "선수"}], "measures": [{"table": "over", "aggregation": "sum", "column": "m0", "label": "킬 합계"}, {"table": "over", "aggregation": "avg", "column": "m0", "label": "전체 선수 평균", "overall": {}}], "top": {"n": 3}}
+  },
+  {
+   "id": "comp_top_2_beside_team_average",
+   "reading": "per_person_top_overall",
+   "twin": "comp_top_2_beside_average",
+   "question": {
+    "ko": "킬 합계가 가장 많은 선수 2명을 그 합계와 그 선수가 속한 팀 선수들의 킬 합계 평균과 함께 보여 주세요.",
+    "en": "Show the 2 players with the most kills in total, with their total and the average total kills of the players of their own team."
+   },
+   "expected": {
+    "rows": [["P2", 38, 29.666667], ["P1", 32, 29.666667]]
+   },
+   "derivation": "totals of every match: P1 9+9+7+5+2 = 32, P2 12+10+6+5+5 = 38, P3 8+3+1+7 = 19, P4 8+9+3+2+4 = 26, P5 8+7 = 15; both top 2 are Red: (32+38+19)/3 = 29.666667",
+   "uses": ["over", "top", "overall:within"],
+   "spec": {"answerable": true, "over": {"measures": [{"table": "arena.matches", "aggregation": "sum", "column": "kills", "label": "선수별 킬 합계"}], "dimensions": [{"table": "arena.matches", "column": "player_id", "label": "선수"}, {"table": "arena.players", "column": "team", "label": "팀"}]}, "dimensions": [{"table": "over", "column": "d0", "label": "선수"}, {"table": "over", "column": "d1", "label": "팀"}], "measures": [{"table": "over", "aggregation": "sum", "column": "m0", "label": "킬 합계"}, {"table": "over", "aggregation": "avg", "column": "m0", "label": "팀 선수 평균", "overall": {"within": [1]}}], "top": {"n": 2}}
+  },
+  {
+   "id": "comp_top_2_matches_beside_average",
+   "reading": "per_person_top_overall",
+   "twin": "comp_top_2_beside_average",
+   "question": {
+    "ko": "킬이 가장 많은 경기 2개를 그 킬 수와 전체 경기의 평균 킬 수와 함께 보여 주세요.",
+    "en": "Show the 2 matches with the most kills, with their kills and the average kills of all matches."
+   },
+   "expected": {
+    "rows": [["m06", 12, 6.190476], ["m07", 10, 6.190476]]
+   },
+   "derivation": "kills per match, highest m06 12, m07 10 (then 9s); 130 kills over 21 matches = 6.190476",
+   "uses": ["top", "overall"],
+   "spec": {"answerable": true, "measures": [{"table": "arena.matches", "aggregation": "sum", "column": "kills", "label": "킬 수"}, {"table": "arena.matches", "aggregation": "avg", "column": "kills", "label": "전체 경기 평균", "overall": {}}], "dimensions": [{"table": "arena.matches", "column": "match_id", "label": "경기"}], "top": {"n": 2}}
+  },
+  {
+   "id": "comp_or_inner_top_2",
+   "reading": "or_inside_inner_query",
+   "twin": "comp_and_inner_top_2",
+   "question": {
+    "ko": "랭크 경기이거나 킬이 8 이상인 경기만 세어, 킬 합계가 가장 많은 선수 2명을 그 합계와 전체 선수의 킬 합계 평균과 함께 보여 주세요.",
+    "en": "Counting only ranked matches or matches with at least 8 kills, show the 2 players with the most kills in total, with their total and the average total kills of all players."
+   },
+   "expected": {
+    "rows": [["P2", 33, 21], ["P1", 30, 21]]
+   },
+   "derivation": "ranked or 8+ kills: P1 9+9+7+5 = 30, P2 12+10+6+5 = 33, P3 8+3+1 = 12, P4 8+9+3+2 = 22, P5 8; average 105/5 = 21",
+   "uses": ["predicate:or", "tree:inner", "over", "top", "overall"],
+   "until": "inner-tree"
+  },
+  {
+   "id": "comp_and_inner_top_2",
+   "reading": "or_inside_inner_query",
+   "twin": "comp_or_inner_top_2",
+   "question": {
+    "ko": "랭크 경기이고 킬이 8 이상인 경기만 세어, 킬 합계가 가장 많은 선수 2명을 그 합계와 전체 선수의 킬 합계 평균과 함께 보여 주세요.",
+    "en": "Counting only ranked matches with at least 8 kills, show the 2 players with the most kills in total, with their total and the average total kills of all players."
+   },
+   "expected": {
+    "rows": [["P4", 17, 10.8], ["P2", 12, 10.8]]
+   },
+   "derivation": "ranked with 8+ kills: P1 m01 9, P2 m06 12, P3 m10 8, P4 m14 8 + m15 9 = 17, P5 m19 8; average 54/5 = 10.8",
+   "uses": ["over", "filter", "top", "overall"],
+   "spec": {"answerable": true, "over": {"measures": [{"table": "arena.matches", "aggregation": "sum", "column": "kills", "label": "선수별 킬 합계"}], "dimensions": [{"table": "arena.matches", "column": "player_id", "label": "선수"}], "filters": [{"table": "arena.matches", "column": "mode", "op": "=", "value": "RANKED"}, {"table": "arena.matches", "column": "kills", "op": ">=", "value": "8"}]}, "dimensions": [{"table": "over", "column": "d0", "label": "선수"}], "measures": [{"table": "over", "aggregation": "sum", "column": "m0", "label": "킬 합계"}, {"table": "over", "aggregation": "avg", "column": "m0", "label": "전체 선수 평균", "overall": {}}], "top": {"n": 2}}
+  },
+  {
+   "id": "comp_case_inner_top_2",
+   "reading": "case_inside_inner_query",
+   "twin": "comp_case_over_10_inner_top_2",
+   "question": {
+    "ko": "경기마다 킬이 10 이상이면 3점, 5 이상이면 2점, 그 밖에는 1점을 주고, 점수 합계가 가장 높은 선수 2명을 그 합계와 전체 선수의 점수 합계 평균과 함께 보여 주세요.",
+    "en": "Give each match 3 points when it has at least 10 kills, 2 points when it has at least 5, and 1 point otherwise, and show the 2 players with the highest total points, with their total and the average total of all players."
+   },
+   "expected": {
+    "rows": [["P2", 12, 7.6], ["P1", 9, 7.6]]
+   },
+   "derivation": "every match: P1 2+2+2+2+1 = 9, P2 3+3+2+2+2 = 12, P3 2+1+1+2 = 6, P4 2+2+1+1+1 = 7, P5 2+2 = 4; average 38/5 = 7.6",
+   "uses": ["case", "over", "top", "overall"],
+   "until": "case-labels"
+  },
+  {
+   "id": "comp_case_over_10_inner_top_2",
+   "reading": "case_inside_inner_query",
+   "twin": "comp_case_inner_top_2",
+   "question": {
+    "ko": "경기마다 킬이 10을 넘으면 3점, 5 이상이면 2점, 그 밖에는 1점을 주고, 점수 합계가 가장 높은 선수 2명을 그 합계와 전체 선수의 점수 합계 평균과 함께 보여 주세요.",
+    "en": "Give each match 3 points when it has more than 10 kills, 2 points when it has at least 5, and 1 point otherwise, and show the 2 players with the highest total points, with their total and the average total of all players."
+   },
+   "expected": {
+    "rows": [["P2", 11, 7.4], ["P1", 9, 7.4]]
+   },
+   "derivation": "m07's 10 kills is not over 10: P2 3+2+2+2+2 = 11; P1 9, P4 7, P3 6, P5 4; average 37/5 = 7.4",
+   "uses": ["case", "over", "top", "overall"],
+   "until": "case-labels"
+  },
+  {
+   "id": "comp_label_gap_at_least_6",
+   "reading": "label_on_gap_to_overall",
+   "twin": "comp_label_gap_over_6",
+   "question": {
+    "ko": "킬 합계가 가장 많은 선수 2명을 그 합계와 전체 선수의 킬 합계 평균과 함께 보여 주고, 합계가 평균보다 6 이상 많으면 '크게 앞섬', 아니면 '앞섬'으로 표시해 주세요.",
+    "en": "Show the 2 players with the most kills in total, with their total and the average total kills of all players, labelled 'far ahead' when their total is at least 6 above the average and 'ahead' otherwise."
+   },
+   "expected": {
+    "rows": [["P2", 38, 26, "크게 앞섬"], ["P1", 32, 26, "크게 앞섬"]],
+    "by_language": {
+     "en": [["P2", 38, 26, "far ahead"], ["P1", 32, 26, "far ahead"]]
+    }
+   },
+   "derivation": "totals of every match: P1 9+9+7+5+2 = 32, P2 12+10+6+5+5 = 38, P3 8+3+1+7 = 19, P4 8+9+3+2+4 = 26, P5 8+7 = 15; average 26; P2 12 above, P1 6 above: both at least 6",
+   "uses": ["over", "top", "overall", "labels"],
+   "until": "case-labels"
+  },
+  {
+   "id": "comp_label_gap_over_6",
+   "reading": "label_on_gap_to_overall",
+   "twin": "comp_label_gap_at_least_6",
+   "question": {
+    "ko": "킬 합계가 가장 많은 선수 2명을 그 합계와 전체 선수의 킬 합계 평균과 함께 보여 주고, 합계가 평균보다 6을 넘게 많으면 '크게 앞섬', 아니면 '앞섬'으로 표시해 주세요.",
+    "en": "Show the 2 players with the most kills in total, with their total and the average total kills of all players, labelled 'far ahead' when their total is more than 6 above the average and 'ahead' otherwise."
+   },
+   "expected": {
+    "rows": [["P2", 38, 26, "크게 앞섬"], ["P1", 32, 26, "앞섬"]],
+    "by_language": {
+     "en": [["P2", 38, 26, "far ahead"], ["P1", 32, 26, "ahead"]]
+    }
+   },
+   "derivation": "totals of every match: P1 9+9+7+5+2 = 32, P2 12+10+6+5+5 = 38, P3 8+3+1+7 = 19, P4 8+9+3+2+4 = 26, P5 8+7 = 15; average 26; P2 12 above: far ahead; P1 exactly 6 above, not more: ahead",
+   "uses": ["over", "top", "overall", "labels"],
+   "until": "case-labels"
+  },
+  {
+   "id": "comp_follow_keeps_matches",
+   "reading": "follow_up_keeps_columns",
+   "twin": "comp_follow_drops_matches",
+   "previous": {
+    "question": {
+     "ko": "7월 선수별 킬 합계와 경기 수를 보여 주세요.",
+     "en": "Show each player's total kills and number of matches in July."
+    },
+    "expected": {
+     "rows": [["P1", 18, 2], ["P2", 22, 2], ["P3", 11, 2], ["P4", 17, 2], ["P5", 8, 1]]
+    },
+    "derivation": "July: P1 m01 9 + m02 9; P2 m06 12 + m07 10; P3 m10 8 + m11 3; P4 m14 8 + m15 9; P5 m19 8",
+    "spec": {"answerable": true, "measures": [{"table": "arena.matches", "aggregation": "sum", "column": "kills", "label": "킬 합계"}, {"table": "arena.matches", "aggregation": "count", "label": "경기 수"}], "dimensions": [{"table": "arena.matches", "column": "player_id", "label": "선수"}], "period_relative": {"relative": "named", "month": 7}}
+   },
+   "question": {
+    "ko": "8월은요?",
+    "en": "What about August?"
+   },
+   "expected": {
+    "rows": [["P1", 14, 3], ["P2", 16, 3], ["P3", 8, 2], ["P4", 9, 3], ["P5", 7, 1]]
+   },
+   "derivation": "the July answer's columns for August: August: P1 m03 7 + m04 5 + m05 2 = 14 (3); P2 m08 6 + m09 5 + m21 5 = 16 (3); P3 m12 1 + m13 7 = 8 (2); P4 m16 3 + m17 2 + m18 4 = 9 (3); P5 m20 7 (1)",
+   "uses": ["follow_up", "period"],
+   "spec": {"answerable": true, "measures": [{"table": "arena.matches", "aggregation": "sum", "column": "kills", "label": "킬 합계"}, {"table": "arena.matches", "aggregation": "count", "label": "경기 수"}], "dimensions": [{"table": "arena.matches", "column": "player_id", "label": "선수"}], "period_relative": {"relative": "named", "month": 8}}
+  },
+  {
+   "id": "comp_follow_drops_matches",
+   "reading": "follow_up_keeps_columns",
+   "twin": "comp_follow_keeps_matches",
+   "previous": {
+    "question": {
+     "ko": "7월 선수별 킬 합계와 경기 수를 보여 주세요.",
+     "en": "Show each player's total kills and number of matches in July."
+    },
+    "expected": {
+     "rows": [["P1", 18, 2], ["P2", 22, 2], ["P3", 11, 2], ["P4", 17, 2], ["P5", 8, 1]]
+    },
+    "derivation": "July: P1 m01 9 + m02 9; P2 m06 12 + m07 10; P3 m10 8 + m11 3; P4 m14 8 + m15 9; P5 m19 8",
+    "spec": {"answerable": true, "measures": [{"table": "arena.matches", "aggregation": "sum", "column": "kills", "label": "킬 합계"}, {"table": "arena.matches", "aggregation": "count", "label": "경기 수"}], "dimensions": [{"table": "arena.matches", "column": "player_id", "label": "선수"}], "period_relative": {"relative": "named", "month": 7}}
+   },
+   "question": {
+    "ko": "8월은요? 경기 수는 빼고요.",
+    "en": "What about August, without the number of matches?"
+   },
+   "expected": {
+    "rows": [["P1", 14], ["P2", 16], ["P3", 8], ["P4", 9], ["P5", 7]],
+    "only": true
+   },
+   "derivation": "August's totals alone, the count asked out: August: P1 m03 7 + m04 5 + m05 2 = 14 (3); P2 m08 6 + m09 5 + m21 5 = 16 (3); P3 m12 1 + m13 7 = 8 (2); P4 m16 3 + m17 2 + m18 4 = 9 (3); P5 m20 7 (1)",
+   "uses": ["follow_up", "period"],
+   "spec": {"answerable": true, "measures": [{"table": "arena.matches", "aggregation": "sum", "column": "kills", "label": "킬 합계"}], "dimensions": [{"table": "arena.matches", "column": "player_id", "label": "선수"}], "period_relative": {"relative": "named", "month": 8}}
+  },
+  {
+   "id": "comp_follow_keeps_label",
+   "reading": "follow_up_keeps_label",
+   "twin": "comp_follow_drops_label",
+   "previous": {
+    "question": {
+     "ko": "7월 선수별 킬 합계를 보여 주고, 합계가 15 이상이면 '상위', 아니면 '하위'로 표시해 주세요.",
+     "en": "Show each player's total kills in July, labelled 'high' when the total is at least 15 and 'low' otherwise."
+    },
+    "expected": {
+     "rows": [["P1", 18, "상위"], ["P2", 22, "상위"], ["P3", 11, "하위"], ["P4", 17, "상위"], ["P5", 8, "하위"]],
+     "by_language": {
+      "en": [["P1", 18, "high"], ["P2", 22, "high"], ["P3", 11, "low"], ["P4", 17, "high"], ["P5", 8, "low"]]
+     }
+    },
+    "derivation": "July totals P1 18, P2 22, P3 11, P4 17, P5 8; 15 or more: P1, P2, P4"
+   },
+   "question": {
+    "ko": "8월은요?",
+    "en": "What about August?"
+   },
+   "expected": {
+    "rows": [["P1", 14, "하위"], ["P2", 16, "상위"], ["P3", 8, "하위"], ["P4", 9, "하위"], ["P5", 7, "하위"]],
+    "by_language": {
+     "en": [["P1", 14, "low"], ["P2", 16, "high"], ["P3", 8, "low"], ["P4", 9, "low"], ["P5", 7, "low"]]
+    }
+   },
+   "derivation": "the July answer's label for August: August: P1 m03 7 + m04 5 + m05 2 = 14 (3); P2 m08 6 + m09 5 + m21 5 = 16 (3); P3 m12 1 + m13 7 = 8 (2); P4 m16 3 + m17 2 + m18 4 = 9 (3); P5 m20 7 (1); 15 or more: P2 alone",
+   "uses": ["follow_up", "period", "labels"],
+   "until": "case-labels"
+  },
+  {
+   "id": "comp_follow_drops_label",
+   "reading": "follow_up_keeps_label",
+   "twin": "comp_follow_keeps_label",
+   "previous": {
+    "question": {
+     "ko": "7월 선수별 킬 합계를 보여 주고, 합계가 15 이상이면 '상위', 아니면 '하위'로 표시해 주세요.",
+     "en": "Show each player's total kills in July, labelled 'high' when the total is at least 15 and 'low' otherwise."
+    },
+    "expected": {
+     "rows": [["P1", 18, "상위"], ["P2", 22, "상위"], ["P3", 11, "하위"], ["P4", 17, "상위"], ["P5", 8, "하위"]],
+     "by_language": {
+      "en": [["P1", 18, "high"], ["P2", 22, "high"], ["P3", 11, "low"], ["P4", 17, "high"], ["P5", 8, "low"]]
+     }
+    },
+    "derivation": "July totals P1 18, P2 22, P3 11, P4 17, P5 8; 15 or more: P1, P2, P4"
+   },
+   "question": {
+    "ko": "8월은요? 표시는 빼고요.",
+    "en": "What about August, without the label?"
+   },
+   "expected": {
+    "rows": [["P1", 14], ["P2", 16], ["P3", 8], ["P4", 9], ["P5", 7]],
+    "only": true
+   },
+   "derivation": "August's totals alone, the label asked out: August: P1 m03 7 + m04 5 + m05 2 = 14 (3); P2 m08 6 + m09 5 + m21 5 = 16 (3); P3 m12 1 + m13 7 = 8 (2); P4 m16 3 + m17 2 + m18 4 = 9 (3); P5 m20 7 (1)",
+   "uses": ["follow_up", "period"],
+   "until": "case-labels"
+  }
+ ]
+}

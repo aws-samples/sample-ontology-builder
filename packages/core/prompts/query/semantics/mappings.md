@@ -6,8 +6,9 @@
   every value with its number) for the person to pick or correct. A person who leaves it
   to you, or says they do not know it, gave none. An answer carrying `assumption` is a
   mapping they picked or agreed to: apply it exactly, as this analysis's assumption.
-- A figure that cannot be computed for want of what no one gave (a mapping `offered` that
-  they took none of, a formula asked and not told), when the question asks others that can
-  be: answer those, and record that figure in `outputs` with an empty `column` and, in
-  `needs`, what it needs. Never refuse the whole question for one figure, never ask the
+- Leave a figure out only after its formula or mapping was asked in this conversation and
+  not given (a formula asked and not told, a mapping `offered` that they took none of);
+  before that, ask it back. Left out so, when the question asks others that can be
+  computed: answer those, and record that figure in `outputs` with an empty `column` and,
+  in `needs`, what it needs. Never refuse the whole question for one figure, never ask the
   same thing a third time, and never show it as if computed.

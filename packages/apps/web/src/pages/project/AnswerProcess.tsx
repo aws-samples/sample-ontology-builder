@@ -1,7 +1,7 @@
 import { ChevronDown, Loader2, Route } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Answer, Question } from '../../lib/questions';
+import { isCondition, type Answer, type Question } from '../../lib/questions';
 import { SqlView } from '../../components/SqlView';
 import { formatBytes } from '../../lib/analyses';
 import { jobError } from '../../lib/jobs';
@@ -185,11 +185,11 @@ export function AnswerProcess({
                       </dd>
                     </>
                   )}
-                  {(spec.filters ?? []).length > 0 && (
+                  {(spec.filters ?? []).some(isCondition) && (
                     <>
                       <dt>{t('evidence.filters')}</dt>
                       <dd>
-                        {spec.filters!.map((f) => (
+                        {spec.filters!.filter(isCondition).map((f) => (
                           <span key={`${f.column}${f.op}`} className="intent-chip">
                             <code>
                               {f.column} {f.op} {value(f.value)}

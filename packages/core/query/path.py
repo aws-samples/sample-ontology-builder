@@ -85,6 +85,12 @@ class Undefined(BaseModel):
             "meaning이면 비움: 뜻이나 공식을 후보로 지어내지 않는다"
         ),
     )
+    # What the word reads as when it is asked (Clarification.reads_as): the code's own,
+    # never the writer's (its schema leaves it out). A figure left out that no one was
+    # asked for is asked how it is computed (proposals.left_unasked).
+    reads_as: SkipJsonSchema[Literal["computed"] | None] = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class PathAnswer(BaseModel):

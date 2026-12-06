@@ -166,12 +166,13 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-05: a number computed on each row from a given formula is a
         # measure's `expression`, written whole (plan/expression.py). Repinned 2026-12-05: an
         # inner query of its own (compare, top, figures of two) and a measure's `overall`.
+        # Repinned 2026-12-05: a number for each value of a column is never assumed
+        # (query/semantics/mappings.md). Repinned 2026-12-06: a figure is left out only after
+        # its formula or mapping was asked in this conversation and not given.
         # Repinned 2026-12-05: condition trees, an expression's `case`, and `labels` of rows
         # and of groups (plan/conditions.py), a label or a line the question's own.
-        # Repinned 2026-12-05: a number for each value of a column is never assumed
-        # (query/semantics/mappings.md). Repinned 2026-12-06: the rows a top picks of the
-        # counted table, `top.rows`, ties broken by its key (plan/row_pick.py).
-        == "18ddbe300e38fbd72dad387e8559ebe561736725ad7a66a6cbe4400f73395fd4"
+        # Repinned 2026-12-06: rows picked by a table's key, ties broken by it (top.rows).
+        == "20542d486e992e03132186c9f306a24882d9f6ff46d70f69acde67ba9dfa9c19"
     )
 
 

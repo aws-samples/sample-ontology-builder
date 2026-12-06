@@ -302,14 +302,6 @@ def mapped_of(e: BoundExpression) -> Iterator[BoundMapped]:
         yield from mapped_of(inner)
 
 
-def cases_of(e: BoundExpression) -> Iterator[BoundCase]:
-    """The cases an expression holds, outermost first."""
-    if isinstance(e, BoundCase):
-        yield e
-    for inner in _inside(e):
-        yield from cases_of(inner)
-
-
 def divides(e: BoundExpression) -> bool:
     return (isinstance(e, BoundArithmetic) and e.op == "/") or any(
         divides(inner) for inner in _inside(e)
