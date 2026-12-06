@@ -1088,7 +1088,9 @@ def _place_notes(said: Said, n: Derive, spec: BoundSpec) -> None:
     dimensions = {d.index: d.label for d in spec.dimensions}
 
     def dimension(name: str) -> str:
-        found = re.fullmatch(r"d(\d+)", name)
+        # A dimension's key, or (definition table id.per_group) the kind of identifier its
+        # value is, read beside it: both said by the dimension's own label.
+        found = re.fullmatch(r"d(\d+)(?:_kind)?", name)
         return dimensions.get(int(found[1]), name) if found else name
 
     for f in n.figures:

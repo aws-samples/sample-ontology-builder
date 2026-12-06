@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from core.knowledge.model import RowIdentity
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.plan.errors import PlanBug
 from core.query.plan.nodes import Derive, DerivedFigure, Keep, walk
@@ -370,6 +371,17 @@ def test_a_place_is_said_by_the_figures_and_dimensions_of_the_query_it_is_taken_
             {"measure": "percent_rank", "of": "total", "among": "rank.all", "order": "rank.lowest"},
         )
     ]
+
+
+def test_ties_split_by_an_identifier_and_its_kind_are_said_by_the_identifier_s_label():
+    # Definition table id.per_group: a rep another identifier says who on some rows groups
+    # by the value and the kind of identifier it is; the note names the rep alone, once.
+    marked = DEALS.model_copy(
+        update={"row_identities": [RowIdentity(column="rep_id", marker="R8", instead="deal_id")]}
+    )
+    planned = compile_plan(snapshot([marked]), spec(total(), place("ntile", buckets=2)), today_is=T)
+    ties = [n.params["ties"] for n in planned.notes if n.code == "rank.ntile"]
+    assert ties == ["rep"]
 
 
 def test_a_place_is_a_whole_number_or_a_fraction():
