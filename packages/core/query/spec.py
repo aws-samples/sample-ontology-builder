@@ -1139,6 +1139,16 @@ class Top(BaseModel):
         description="순위를 매길 measures의 순서(0부터, 파생 측정값도 된다). 질문이 순위를 매기는 "
         "값이 첫 측정값이 아닐 때만",
     )
+    # Definition table top.rows (D41): the n picked are the counted table's rows, each its own
+    # group (its key added to the breakdown), never a group of rows alike in the dimensions;
+    # ties are broken by the key in the ranking's direction. A spec stored before it reads
+    # groups, as it was compiled.
+    rows: bool = Field(
+        default=False,
+        description="true: 고르는 것이 세는 테이블의 행 하나하나일 때(가장 최근 스냅샷, 가장 큰 "
+        "주문 3건): 차원이 같은 행을 한 그룹으로 묶지 않고 행마다 고른다. 같은 값이면 테이블의 "
+        "키로 고른다. 고르는 것이 그룹(시각마다, 사람마다)이면 false",
+    )
 
 
 class InnerQuery(BaseModel):

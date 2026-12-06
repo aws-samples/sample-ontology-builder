@@ -31,6 +31,7 @@ from oracle.generator import (
     RATIO_CASES,
     RATIO_UNSUPPORTED,
     ROLE_KINDS,
+    ROW_PICK_KINDS,
     SENSE_KINDS,
     SHAPES,
     TOP_SHARE_KINDS,
@@ -51,6 +52,7 @@ from oracle.generator import (
     ranged_example,
     ratio_draws,
     role_example,
+    row_pick_example,
     sense_example,
     shaped_example,
     top_share_example,
@@ -511,4 +513,24 @@ def test_a_figure_over_every_row_beside_each_group_answers_as_the_interpreter_co
         assert kinds["refused_both"] == n, dict(kinds)
     else:
         assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", ROW_PICK_KINDS)
+def test_the_rows_a_top_picks_answer_as_the_interpreter_counts(kind):
+    """Definition table top.rows (D41): the first or last n of a table's rows, each its own
+    group, ties on the ranked figure broken by the key in the ranking's direction (else by every
+    column read, rows alike in them one); a breakdown holding the key alike; the average at
+    the latest instant a group of the rows tied in it."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = row_pick_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
     assert not wrong, wrong[:5]

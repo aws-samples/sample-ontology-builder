@@ -1122,6 +1122,7 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
     its newest rows, anything else its first by the figure the others make (unranked), else
     by the first measure; ROWS_SHOWN at most, one row more read so that the answer knows it
     was cut (definition table order.asked)."""
+    shown = _keys_unshown(spec, shown, keys)
     grain = tuple(k.name for k in keys)
     ordered_by = next((k for k in keys if k.grain), None)
     rest = [k.name for k in keys if k is not ordered_by]
@@ -1149,7 +1150,7 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
     cut_source = frozenset({*(["top"] if spec.top else []), *(["offset"] if spec.offset else [])})
     if spec.top or spec.offset:
         assert rank is not None
-        by_rank = Sort(input=shown, keys=TotalOrder((rank, *(SortKey(n) for n in grain)), grain))
+        by_rank = Sort(input=shown, keys=TotalOrder((rank, *tie_breaks(spec, keys)), grain))
         cut = Limit(input=by_rank, n=spec.top or read, offset=spec.offset, source=cut_source)
         if asked is not None:
             return replace(asked, input=cut)
@@ -1206,6 +1207,42 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
     return Limit(
         input=Sort(input=shown, keys=TotalOrder((*first, *(SortKey(n) for n in grain)), grain)),
         n=read,
+    )
+
+
+def _keys_unshown(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Project:
+    """Definition table top.rows: the keys added to make each group one row order and cut the
+    rows, carried after the answer's own columns, never shown (answer_rows takes them off):
+    the answer's columns are the question's."""
+    added = set(spec.rows.added) if spec.rows is not None else set()
+    hidden = tuple(k.name for k in keys if k.dimension in added)
+    if not hidden:
+        return shown
+    visible = tuple(o for o in shown.outputs if o.name not in hidden)
+    if not isinstance(shown.input, Aggregate):
+        return replace(shown, outputs=visible, carried=(*shown.carried, *hidden))
+    # Over an aggregate, its outputs read as the columns of its relation.
+    return Project(
+        input=shown,
+        outputs=tuple(replace(o, value=o.name) for o in visible),
+        carried=hidden,
+        source=shown.source,
+    )
+
+
+def tie_breaks(spec: BoundSpec, keys: list[GrainKey]) -> tuple[SortKey, ...]:
+    """What orders the groups a top or an offset finds tied on the ranked figure (D11): the
+    whole grain ascending; when they are rows (definition table top.rows, D41), what makes each
+    one row first, in the ranking's direction (the latest of rows at one time is the one of
+    the highest key), no value last."""
+    grain = [k.name for k in keys]
+    if spec.rows is None:
+        return tuple(SortKey(n) for n in grain)
+    first = [f"d{i}" for i in spec.rows.keys]
+    down = not spec.lowest
+    return (
+        *(SortKey(n, desc=down, nulls_first=False) for n in first),
+        *(SortKey(n) for n in grain if n not in first),
     )
 
 

@@ -600,6 +600,8 @@ def test_only_one_membership_axis_and_one_measure_are_supported():
     "changes",
     [
         {"offset": 1},
+        # The rows a top picks (definition table top.rows) are a table's, not its members'.
+        {"top": Top(n=1, rows=True)},
         {"filters": [Condition(table=B, column="excluded", op="=", value="N")]},
         # A kept category read through another table, or by a code set, is not read.
         {"filters": [Condition(table=C, column="name", op="=", value="Alpha", via=[J_BC])]},

@@ -1004,9 +1004,27 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 if by_day and timed:
                     said.add(n, note("funnel.same_day", step=step.label))
                 timed = timed or not by_day
+    _row_pick_notes(said, plan, spec)
     _one_cover(said, plan)
     _one_newest_day(said)
     return said
+
+
+def _row_pick_notes(said: Said, plan: Plan, spec: BoundSpec) -> None:
+    """Definition table top.rows (D41): the cut picked rows of the counted table, its ties told
+    apart by the key (else by every column it shows, rows alike in them one), in the
+    ranking's direction."""
+    rows = spec.rows
+    cut = next((n for n in walk(plan) if isinstance(n, Limit) and n.source), None)
+    if rows is None or cut is None:
+        return
+    labels = {d.index: d.label for d in spec.dimensions}
+    by = ", ".join(labels[i] for i in rows.keys)
+    kind = "key" if rows.keyed else "columns"
+    code = f"top.ties_{kind}" + ("_low" if spec.lowest else "")
+    measure = _output_labels(plan).get(f"m{spec.ranked}", "")
+    table = rows.table.label or rows.table.name
+    said.add(cut, note(code, table=table, measure=measure, **{kind: by}))
 
 
 def _one_newest_day(said: Said) -> None:

@@ -3893,3 +3893,117 @@ def overall_example(c: Chooser, kind: str | None = None) -> Example:
     if kind != "refused" and c.chance(0.2):
         spec["top"] = Top(n=c.int(1, 3), lowest=c.chance(0.3))
     return Example(w, QuerySpec(answerable=True, measures=measures, **spec), feats)
+
+
+# Definition table top.rows (D41): the first or last n of a table's rows (the latest quote, the
+# largest), each its own group, ties on the ranked figure broken by the key in the ranking's
+# direction (else by every column read, rows alike in them one); beside them, the twin that
+# picks a group (the average at the latest instant), and a breakdown holding the key.
+ROW_PICK_KINDS = ("latest", "earliest", "largest", "offset", "keyed", "keyless", "twin")
+QUOTES, VENUES = "o.quotes", "o.venues"
+
+
+def row_pick_example(c: Chooser, kind: str | None = None) -> Example:
+    """Quotes taken at a few instants (many tied), of venues in regions: the latest,
+    earliest or largest n quotes as rows; their ties broken by the key, or by every column
+    read when the table has none; the average at the latest instant as its twin."""
+    kind = kind or c.pick(ROW_PICK_KINDS)
+    keyed = kind != "keyless" and c.chance(0.85)
+    text_key = c.chance(0.4)
+    feats = {f"top.rows.{kind}", "top.rows.keyed" if keyed else "top.rows.keyless"}
+    quotes = _table(
+        QUOTES,
+        [
+            _col("quote_no", "string" if text_key else "bigint", "identifier"),
+            _col("venue_id", "string", "identifier"),
+            _col("side", "string", "code"),
+            _col("taken_at", "timestamp", "time"),
+            _col("price", "double", "measure"),
+            _col("size", "bigint", "measure"),
+        ],
+        key_columns=["quote_no"] if keyed else [],
+        key_verified=keyed,
+    )
+    venues = _table(
+        VENUES,
+        [_col("venue_id", "string", "identifier"), _col("region", "string", "code")],
+        role="dimension",
+        key_columns=["venue_id"],
+        key_verified=True,
+    )
+    instants = [datetime(2026, 7, 1, h, m) for h, m in ((9, 0), (9, 30), (10, 0))]
+    rows = [
+        (
+            f"q{n}" if text_key else n,
+            c.pick(["v1", "v2", "v3", None]),
+            c.pick(["ask", "bid", None]),
+            c.pick([*instants, instants[-1], None]),
+            c.pick([1.0, 2.5, 4.0, None]),
+            c.pick([1, 2, 10]),
+        )
+        for n in c.subset(list(range(1, 40)), 0, 12)
+    ]
+    if not keyed and rows and c.chance(0.5):
+        rows.append(rows[0])  # a row alike in every column: one row of a table of no key
+        feats.add("top.rows.alike")
+    snapshot = KnowledgeSnapshot(
+        project_id="p",
+        version=1,
+        created_at=datetime(2026, 9, 27, tzinfo=UTC),
+        analysis_runs=[],
+        tables=[quotes, venues],
+        joins=[_join(QUOTES, VENUES, [("venue_id", "venue_id")], c.chance(0.5))],
+        code_domains=[],
+        concepts=[],
+        metrics=[],
+    )
+    venue_rows = [("v1", "east"), ("v2", "west"), ("v3", None)]
+    w = World(snapshot, {QUOTES: rows, VENUES: venue_rows}, feats)
+    figure = c.pick(
+        [
+            Measure(table=QUOTES, aggregation="avg", column="price", label="가격"),
+            Measure(table=QUOTES, aggregation="sum", column="price", label="가격 합"),
+            Measure(
+                table=QUOTES,
+                aggregation="avg",
+                expression=Expression(
+                    op="*",
+                    left=Expression(column=ColumnRef(table=QUOTES, column="price")),
+                    right=Expression(column=ColumnRef(table=QUOTES, column="size")),
+                ),
+                label="금액",
+            ),
+            Measure(table=QUOTES, aggregation="count", label="건수"),
+        ]
+    )
+    lowest = kind == "earliest" or (kind in ("largest", "keyed", "keyless") and c.chance(0.3))
+    when = Measure(
+        table=QUOTES,
+        aggregation="min" if kind == "earliest" else "max",
+        column="taken_at",
+        label="시각",
+    )
+    shown = [
+        Dimension(table=QUOTES, column="side", label="구분"),
+        Dimension(table=QUOTES, column="taken_at", label="시각"),
+        Dimension(table=VENUES, column="region", label="지역"),
+    ]
+    dims = c.subset(shown, 0, 3)
+    if kind == "twin":
+        dims = [shown[1]]  # the average at the latest instant: a group, every row tied in it
+    if kind == "keyed":
+        dims = [*dims, Dimension(table=QUOTES, column="quote_no", label="번호")]
+    ranked = 0 if kind == "largest" or (kind in ("keyed", "keyless") and c.chance(0.5)) else 1
+    top = Top(n=c.int(1, 3), lowest=lowest, measure=ranked, rows=kind not in ("twin", "keyed"))
+    spec: dict[str, Any] = {"measures": [figure, when], "dimensions": dims, "top": top}
+    if kind == "offset":
+        spec["offset"] = c.int(1, 2)
+    if c.chance(0.3):
+        spec["filters"] = [Condition(table=QUOTES, column="side", op="!=", value="bid")]
+    if c.chance(0.2):
+        spec["sort"] = Sort(measure=0, lowest=c.chance(0.5))
+    if c.chance(0.25):
+        # Groups kept after aggregating (plan/derived.py): the rows cut among them alike.
+        spec["compare"] = [MeasureCompare(measure=0, op=">", value=c.pick([0.0, 2.0]))]
+        feats.add("top.rows.compare")
+    return Example(w, QuerySpec(answerable=True, **spec), feats)
