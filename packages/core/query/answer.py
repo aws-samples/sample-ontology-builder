@@ -62,7 +62,7 @@ from core.query.definition_choice import (
     used_definition_notes,
 )
 from core.query.definition_notes import definition_notes
-from core.query.engines import Authored, ModelSpecEngine, SpecEngine
+from core.query.engines import Authored, ModelSpecEngine, ReplayEngine, SpecEngine
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.execution_trace import span
 from core.query.grounding import MissingEvidence
@@ -3440,9 +3440,14 @@ def _held(
     # code and reason the failure's (a cause kept, never none).
     over = snapshot if fell.kind in ("shape", "compile", SENT_BACK) else None
     read = first.spec
-    if read is not None and fell.kind == ROUTE_UNWRITTEN:
+    if read is not None and (
+        fell.kind == ROUTE_UNWRITTEN or (over is not None and _routes_its_own(first))
+    ):
         # Its relationships are the model's, one of them none it could write: no choice of
         # a person's or of the plan's a later path would read otherwise (2026-12-05 ruling).
+        # So are the roles a spec the plan never read wrote unasked: the later paths read
+        # the words it read them from (BIRD-Interact s2, 2026-12-06: 46 refusals over eight
+        # runs ended so, 13 of their 22 turns answered right by the model's SQL in another).
         read = _routes_unchosen(read)
     if read is not None and (construct := plan_only(read, over)):
         held = fell.model_copy(update={"kind": "plan_refused", "held_by": construct})
@@ -3468,6 +3473,13 @@ def _held(
             "refusal": _refusal("defined.paths", params),
         }
     ), held
+
+
+def _routes_its_own(first: Answer) -> bool:
+    """Whether the relationships of the spec that gave `first` are the model's own, written
+    unasked: not the route a person picked from those offered, whose spec is resumed as it
+    was (join_selection.selected_spec, ReplayEngine), a choice no later path is told."""
+    return first.spec_engine != ReplayEngine.name
 
 
 def _routes_unchosen(spec: QuerySpec) -> QuerySpec:
@@ -4237,8 +4249,6 @@ def _options_agree(
             len(asked.options), len(edits) - edits.count(None),
         )  # fmt: skip
         return None
-    from core.query.engines import ReplayEngine
-
     started = time.monotonic()
     found: list[Answer] = []
     outcome = "agree"

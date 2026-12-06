@@ -427,7 +427,13 @@ def test_a_reading_sent_back_and_not_read_again_ends_with_its_cause_never_none()
     assert (fell.kind, fell.code, fell.reason) == (SENT_BACK, "told.number_unheld", told)
     # What the writer was told is not the reader's words.
     assert ended.message == ""
-    first, held = _held(ended, fell, KNOWN, FIRST)
+    # Its roles the model's own, written unasked: it goes on with its cause, the later
+    # paths reading the words the roles were read from (2026-12-05 ruling, extended).
+    first, passed = _held(ended, fell, KNOWN, FIRST)
+    assert passed == fell and first == ended
+    # The same reading resumed from the route a person picked is held, its cause kept.
+    picked = ended.model_copy(update={"spec_engine": "replay"})
+    first, held = _held(picked, fell, KNOWN, FIRST)
     assert held is not None
     assert (held.kind, held.code, held.reason, held.held_by) == (
         "plan_refused",

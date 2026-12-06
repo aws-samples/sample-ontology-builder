@@ -10,7 +10,7 @@ from test_query_semantics import on_duck
 from core.analysis.athena import QueryFailed, ScanStopped
 from core.query.answer import answer
 from core.query.engines import ModelSpecEngine, ReplayEngine
-from core.query.path import Path
+from core.query.path import Path, PathAnswer
 from core.query.plan import Unsupported
 from core.query.review import Review
 
@@ -74,8 +74,17 @@ def test_a_successful_selected_relationship_is_still_answered(mode):
     assert "도착 공항" not in said.params["relationship"]
 
 
-@pytest.mark.parametrize("mode", ["replay", "model"])
-@pytest.mark.parametrize("stage", ["query", "review", "unsupported", "cap"])
+# Each failure of a selected relationship but the one the next test reads: a role the
+# model wrote unasked, on a spec the plan never read.
+FAILURES = [
+    (mode, stage)
+    for mode in ("replay", "model")
+    for stage in ("query", "review", "unsupported", "cap")
+    if (mode, stage) != ("model", "unsupported")
+]
+
+
+@pytest.mark.parametrize(("mode", "stage"), FAILURES)
 def test_failed_selected_relationships_neither_rewrite_nor_fall_back(mode, stage, monkeypatch):
     known, spec, rows = selected()
     run_sql = on_duck(known, rows)
@@ -117,6 +126,34 @@ def test_failed_selected_relationships_neither_rewrite_nor_fall_back(mode, stage
         assert not found.columns and found.read is None and found.total_rows is None
     if stage == "cap":
         assert found.fallthrough[0].kind == "cost.cap"
+
+
+def test_a_role_the_model_wrote_unasked_on_a_spec_the_plan_never_read_goes_on(monkeypatch):
+    """The role is the model's, read from the question's words, and the plan refused the
+    spec before it ran: the later paths read the same words and take their own joins
+    (2026-12-05 ruling, extended; BIRD-Interact s2, 2026-12-06). The model is not asked
+    again, so no reading of it changes the role."""
+    known, spec, rows = selected()
+
+    def unsupported(*_args, **_kwargs):
+        raise Unsupported("plan.unplanned", field="via")
+
+    monkeypatch.setattr(answer_module.plan_compiler, "compile_plan", unsupported)
+    model = ChangingModel(spec)
+    asked: list[str] = []
+
+    def later(*_args):
+        asked.append("direct")
+        return PathAnswer(status="answered", sql="SELECT 1 AS n", columns=["n"], rows=[["1"]])
+
+    found = answer(
+        "출발 주별 항공편 수", known, client=model, model_id="scripted",
+        engine=ModelSpecEngine(model, "scripted"), run_sql=on_duck(known, rows),
+        today=date(2026, 11, 5), later=[Path("direct", later)],
+    )  # fmt: skip
+    assert model.calls == 1 and asked == ["direct"]
+    assert (found.status, found.engine) == ("answered", "direct")
+    assert found.fallthrough[0].kind == "compile"
 
 
 def test_a_named_relationship_that_is_the_only_one_is_no_selection_and_its_doubt_passes_on(
