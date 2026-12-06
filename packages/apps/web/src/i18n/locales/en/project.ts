@@ -505,6 +505,7 @@ export default {
       empty: 'Every figure came back empty',
       intent: 'Could not interpret',
       sent_back: 'Left out part of the question or of your answers',
+      plan_refused: 'Not passed to another path, so the relationship chosen stays',
       failed: 'Failed',
       linking: { miss: 'Required data not found' },
       sparql: { construct_missing: 'The SPARQL lacks the row-to-row calculation asked' },
