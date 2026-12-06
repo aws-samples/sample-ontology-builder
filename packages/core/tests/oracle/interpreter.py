@@ -31,6 +31,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
 from fractions import Fraction
+from functools import cmp_to_key
 from typing import Any, NamedTuple
 
 import core.query.spec as contract
@@ -175,6 +176,8 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # can be of it; a day left out by `!=` was a 0 no row was counted for); a condition on a
 # time, or on a text date compared in another form, keeps every bucket.
 READ_BACK_OPS = frozenset({"previous", "moving_average"})
+# D43: the places (Derived.op), read by name here.
+RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"})
 # D10 Lookback (§2.3.2): previous, moving_average and change_rate (no other) read calendar
 # buckets before the period in full; a bucket inside the period reads bucket ∩ period.
 # A moving average (decided) has a value only when all its n buckets are covered (D6),
@@ -317,6 +320,19 @@ READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # several (a value stored with different padding: each), or none (the value as written).
 # A row holds the condition when its value is exactly one of those named. A column of no
 # listing, of another type or of time compares the value as written.
+# D43 (definition table derive.rank) A row's place among the answer's rows by one of its
+# figures (a base one, or one made of others but not a place), in the direction written
+# (lowest: the lowest first, else the highest), among every group the question's rows
+# make (D11: before compare, the first n per group, top and the rows shown) or those alike
+# in the `within` dimension (NULL alike). A row whose figure has no value has no place,
+# and is none of the others' n (the rows of a value). rank: 1 + the rows before it; dense
+# rank: 1 + the distinct values before it; percent rank: (rank - 1) / (n - 1), 0 when n is
+# 1; cumulative share: the rows before it or tied with it, over n; ntile of b buckets: the
+# rows in order, those tied by the dimensions in order (ascending, NULL last), cut in b
+# runs, the first n mod b one row longer than n // b (b > n: one row each). Values
+# compare exactly (a decimal as its fraction). Refused: no direction, a place of a place,
+# of a text or a truth, an ntile of no buckets or buckets of another place, a place within
+# the only dimension. An inner query's places are among its own rows (D20).
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -3404,6 +3420,9 @@ def _inner_type(data: Data, over: contract.InnerQuery, column: str) -> str:
         # Of two whole numbers' difference or sum, whole; of one type both, that type;
         # else, and any other figure of two or a share, a fraction (as the plan types it).
         d = m.derive
+        if d.op in RANK_OPS:
+            # D43: a place is a whole number, a percent rank or a cumulative share a fraction.
+            return "double" if d.op in ("percent_rank", "cume_dist") else "bigint"
         if d.op in ("difference", "sum") and d.other is not None:
             of, other = (_inner_type(data, over, f"m{i}") for i in (d.of, d.other))
             if of in _WHOLE_TYPES and other in _WHOLE_TYPES:
@@ -3543,7 +3562,10 @@ def shifted_answer(ctx: Context) -> Answer:
                 )
                 values[key][f.index] = 0 if f.agg in ADDING and covered else None
     required = [k for k, req in keys.items() if req]
-    for d in derived:
+    for d in _places_last(derived):
+        if d.derive.op in RANK_OPS:
+            _place(d, values, keys)  # D43: after every other figure of the groups
+            continue
         for key in keys:
             readings = [
                 _derived_value(d, values, key, required, None, None, None, None, ctx, zero)
@@ -3567,7 +3589,9 @@ def over_answer(ctx: Context) -> Answer:
     for m in over.measures:
         # D20 by over.inner_cut: the inner query is a question of its own, one row of each
         # subject read along no time: a figure of two of the subject's, or a share.
-        if m.derive is not None and not (of_two(m.derive) or m.derive.op == "share"):
+        if m.derive is not None and not (
+            of_two(m.derive) or m.derive.op == "share" or m.derive.op in RANK_OPS
+        ):
             raise Undefined("over.inner_along", m.label)
         if m.overall is not None:
             raise uncovered("over.inner_overall", m.label)
@@ -3584,12 +3608,14 @@ def over_answer(ctx: Context) -> Answer:
     if any(m.rows_in or m.gap or m.between or m.window for m in spec.measures):
         raise uncovered("over.outer_figure")
     if any(
-        m.derive and not of_two(m.derive) and m.derive.op not in ("running_total", "share")
+        m.derive
+        and not of_two(m.derive)
+        and m.derive.op not in ("running_total", "share", *RANK_OPS)
         for m in spec.measures
     ):
         # A figure made after aggregating over an inner result: a share of the group's
-        # total and a running total along an inner date are defined (D20), the
-        # others read along time not yet.
+        # total, a running total along an inner date and a place (D43) are defined (D20),
+        # the others read along time not yet.
         raise uncovered("over.outer_figure")
     if any(d.bins for d in spec.dimensions):
         raise uncovered("dimension.bins")
@@ -4444,7 +4470,10 @@ def aggregated_answer(ctx: Context) -> Answer:
         return covers(f, (*key[:t_i], b, *key[t_i + 1 :]))
 
     required = [k for k, req in keys.items() if req]
-    for d in derived:
+    for d in _places_last(derived):
+        if d.derive.op in RANK_OPS:
+            _place(d, values, keys)  # D43: after every other figure of the groups
+            continue
         for key in keys:
             readings = [
                 _derived_value(
@@ -4464,6 +4493,11 @@ def aggregated_answer(ctx: Context) -> Answer:
     labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
     answer = Answer(labels, len(dims), rows, shape=shape, cover=calendar_cover)
     return _cut(answer, spec, dims, order_dim(dims), ctx.ties)
+
+
+def _places_last(derived: list[DerivedFigure]) -> list[DerivedFigure]:
+    """D43: the figures made of others first, then the places (of them or of the base)."""
+    return sorted(derived, key=lambda d: d.derive.op in RANK_OPS)
 
 
 def keys_kept(keeps: dict[int, tuple[int, ...]]) -> list[tuple[int, ...]]:
@@ -4604,6 +4638,9 @@ def _check_derived(
 ) -> None:
     """§2.4 I5 with §3: what may be added up again."""
     op, of, other = d.derive.op, d.derive.of, d.derive.other
+    if op in RANK_OPS:
+        _check_placed(data, spec, resolved, d)
+        return
     for ref in (of, other):
         if ref is not None and not (0 <= ref < len(resolved)):
             raise Undefined("derive.index", str(ref))
@@ -4649,6 +4686,123 @@ def _check_derived(
             raise uncovered("derive.no_time", op)
         if op == "moving_average" and not d.derive.periods:
             raise uncovered("moving_average.periods")
+
+
+def _check_placed(data: Data, spec: QuerySpec, resolved: list, d: DerivedFigure) -> None:
+    """D43: a place is taken by a figure of a number or a time (a base one, or one made of
+    others), in a direction written, among the rows of a dimension that is not the only."""
+    derive = d.derive
+    if not 0 <= derive.of < len(resolved):
+        raise Undefined("derive.index", str(derive.of))
+    by = resolved[derive.of]
+    if isinstance(by, DerivedFigure) and by.derive.op in RANK_OPS:
+        raise Undefined("derive.rank_of_rank", d.label)
+    if isinstance(by, LabelFigure):
+        raise Undefined("labels.as_figure", "a label is no figure")
+    # The bucket before is of its own figure's kind; any other made figure, a number.
+    own = by.figure_of if isinstance(by, DerivedFigure) and by.derive.op == "previous" else by
+    kind = _figure_kind(data, own) if own is not None else "number"
+    if kind != "number" and not kind.startswith(("date", "timestamp")):
+        raise Undefined("derive.rank_kind", kind)
+    if derive.lowest is None:
+        raise Undefined("derive.rank_order", d.label)
+    if (derive.op == "ntile") != (derive.buckets is not None):
+        raise Undefined("derive.rank_buckets", d.label)
+    if derive.within is not None:
+        if not 0 <= derive.within < len(spec.dimensions):
+            raise Undefined("derive.within", str(derive.within))
+        if len(spec.dimensions) < 2:
+            raise Undefined("derive.rank_within_whole", d.label)
+
+
+def _exact(v: Any, zero: bool) -> Any:
+    """D43: a cell as the value its place is taken by, an empty one (D6) read as 0 or as
+    NULL; a decimal as its fraction (two of one unit apart are never one)."""
+    if isinstance(v, Loose):
+        v = v.options[0] if zero else v.options[1]
+    if isinstance(v, Decimal):
+        return Fraction(v)
+    if isinstance(v, bool):
+        return int(v)
+    return v
+
+
+def _ascending(a: Any, b: Any) -> int:
+    """Two values of a breakdown in order, NULL last."""
+    if a is None or b is None:
+        return (a is None) - (b is None)
+    a, b = _exact(a, True), _exact(b, True)
+    return (a > b) - (a < b)
+
+
+def _ranked_places(derive: contract.Derived, members: list[tuple], vals: dict[tuple, Any]) -> dict:
+    """D43: each member's place among those of a value."""
+    valued = [k for k in members if vals[k] is not None]
+    n = len(valued)
+    sign = -1 if derive.lowest else 1
+
+    def before(a: Any, b: Any) -> bool:
+        return (a > b) if sign == 1 else (a < b)
+
+    out: dict[tuple, Any] = {k: None for k in members}
+    if derive.op == "ntile":
+        assert derive.buckets is not None
+
+        def order(x: tuple, y: tuple) -> int:
+            if before(vals[x], vals[y]):
+                return -1
+            if before(vals[y], vals[x]):
+                return 1
+            for a, b in zip(x, y, strict=True):
+                if c := _ascending(a, b):
+                    return c
+            return 0
+
+        size, longer = divmod(n, derive.buckets)
+        ordered = sorted(valued, key=cmp_to_key(order))
+        at = 0
+        for bucket in range(1, derive.buckets + 1):
+            take = size + (1 if bucket <= longer else 0)
+            for k in ordered[at : at + take]:
+                out[k] = bucket
+            at += take
+        return out
+    for k in valued:
+        v = vals[k]
+        ahead = sum(1 for j in valued if before(vals[j], v))
+        if derive.op == "rank":
+            out[k] = ahead + 1
+        elif derive.op == "dense_rank":
+            out[k] = len({vals[j] for j in valued if before(vals[j], v)}) + 1
+        elif derive.op == "percent_rank":
+            out[k] = 0.0 if n == 1 else ahead / (n - 1)
+        else:  # cume_dist: the rows before it or tied with it
+            out[k] = sum(1 for j in valued if not before(v, vals[j])) / n
+    return out
+
+
+def _place(d: DerivedFigure, values: dict[tuple, list[Any]], keys: dict[tuple, bool]) -> None:
+    """D43: each group's place among the groups (those alike in `within`, NULL alike) by
+    one of its figures, an empty cell (D6) read as 0 and as NULL: either place. A group
+    that may be a row or not (D6, D9) moves the others' places: not defined here."""
+    derive = d.derive
+    peers: dict[Any, list[tuple]] = {}
+    for key in keys:
+        peers.setdefault(key[derive.within] if derive.within is not None else None, []).append(key)
+    if any(not keys[k] for k in keys):
+        raise uncovered("derive.rank_optional", d.label)
+    readings = []
+    for zero in (True, False):
+        found: dict[tuple, Any] = {}
+        for members in peers.values():
+            found.update(
+                _ranked_places(
+                    derive, members, {k: _exact(values[k][derive.of], zero) for k in members}
+                )
+            )
+        readings.append(found)
+    for key in keys:
+        values[key][d.index] = _either(readings[0][key], readings[1][key])
 
 
 def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, zero: bool):

@@ -103,6 +103,7 @@ from test_plan_overall import overall_refused
 from test_plan_population import KNOWN as POPULATION
 from test_plan_population import QUESTION as POPULATION_ASKED
 from test_plan_population import REFUSED as POPULATION_REFUSED
+from test_plan_ranks import ranks_refused
 from test_plan_resolve import SHOP, T, _two_ways
 from test_plan_top_share import KNOWN as TOP_SHARE
 from test_plan_top_share import QUESTION as TOP_SHARE_ASKED
@@ -1446,6 +1447,8 @@ def plan_refusals() -> set[str]:
         *(_refusal(s, k) for s, k in overall_refused()),
         # Conditions as a tree, and labels (test_plan_conditions.py).
         *(_refusal(s, k) for s, k in conditions_refused()),
+        # Each group's place among the groups by a figure (test_plan_ranks.py).
+        *(_refusal(s, k) for s, k in ranks_refused()),
     }
 
 

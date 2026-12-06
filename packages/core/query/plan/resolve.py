@@ -51,6 +51,7 @@ from core.query.plan.resolve_fields import (
     _period,
     _time_columns,
     _top_per_group,
+    figure_kind,
     incomplete,
     overall_checked,
     ranking,
@@ -77,6 +78,8 @@ from core.query.plan.resolve_tables import (
 from core.query.plan.single import sql_type
 from core.query.plan.top_share import bound_share, check_asked, ranked_spec
 from core.query.spec import (
+    FRACTION_PLACES,
+    RANK_OPS,
     Condition,
     ConditionTree,
     Derived,
@@ -446,7 +449,11 @@ def _inner_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> s
 
 def _derived_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, d: Derived) -> str:
     """An inner figure made of the others, typed as the plan makes it (derived._type): a
-    difference or a sum of two whole numbers whole, any other a fraction."""
+    difference or a sum of two whole numbers whole, a place among the rows whole (a rank,
+    a bucket) or a fraction of them (a percent rank, a cumulative share), any other a
+    fraction."""
+    if d.op in RANK_OPS:
+        return "double" if d.op in FRACTION_PLACES else "bigint"
     if d.op in ("difference", "sum") and d.other is not None:
         of, other = (_inner_type(snapshot, inner, f"m{i}") for i in (d.of, d.other))
         if sql_type(of) in _WHOLE and sql_type(other) in _WHOLE:
@@ -492,8 +499,11 @@ def _inner_column(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) ->
 
 
 # Of the outer figures made after aggregating that are not of two (D20): a share of the
-# group's total (within a breakdown or of all), and a running total along an inner date.
-_OVER_ALONG = frozenset({"running_total", "share"})
+# group's total (within a breakdown or of all), a running total along an inner date, and
+# a group's place among the outer groups (derive.rank).
+_OVER_ALONG = frozenset({"running_total", "share", *RANK_OPS})
+# An inner figure of each subject's row among the others: its share, its place (derive.rank).
+_OVER_INNER = frozenset({"share", *RANK_OPS})
 
 
 def _of_two(d: Derived) -> bool:
@@ -514,7 +524,7 @@ def _over(
     for i, m in enumerate(over.measures):
         # Definition table over.inner_cut: the inner query is a question of its own, but
         # one result row of each subject, read along no time (no calendar of its rows).
-        if m.derive is not None and not (_of_two(m.derive) or m.derive.op == "share"):
+        if m.derive is not None and not (_of_two(m.derive) or m.derive.op in _OVER_INNER):
             raise Unsupported("over.inner_along", measure=m.label)
         if m.overall is not None:
             raise Unsupported("plan.unplanned", field=f"over.measures[{i}].overall")
@@ -1030,7 +1040,7 @@ def _met(
         set_fields=set_fields(spec),
         ranked=ranked,
         sort=shown_in,
-        derived=_derived(spec),
+        derived=_derived(spec, {i: figure_kind(m) for i, m in measures.items()}),
         top_per_group=_top_per_group(spec),
         compare=_compare(spec, measures.values()),
         parts=tuple(parts),

@@ -237,7 +237,41 @@ def _dated(axis: exp.Expr, value: exp.Expr) -> exp.Expr:
     )
 
 
+# Definition table derive.rank: the window function of each place but an ntile's.
+_PLACES: dict[str, type[exp.Func]] = {
+    "rank": exp.Rank,
+    "dense_rank": exp.DenseRank,
+    "percent_rank": exp.PercentRank,
+    "cume_dist": exp.CumeDist,
+}
+
+
+def _placed(f: DerivedFigure) -> exp.Expr:
+    """Definition table derive.rank: the row's place among the rows alike in `within` that
+    hold a value of `of`, by it in the direction asked; a row of none is placed nowhere,
+    a partition of its own, so that no row placed counts it. An ntile's rows tied on `of`
+    fill its buckets in the order of their keys (`ties`, ascending, none last)."""
+    of = col(None, f.of)
+    unvalued = exp.Is(this=of.copy(), expression=exp.Null())
+    if f.buckets is not None:
+        place: exp.Expr = exp.Ntile(this=number(f.buckets))
+    else:
+        place = _PLACES[f.op]()
+    order = [
+        exp.Ordered(this=of.copy(), desc=not f.lowest, nulls_first=False),
+        *(exp.Ordered(this=col(None, t), nulls_first=False) for t in f.ties),
+    ]
+    window = exp.Window(
+        this=place,
+        partition_by=[*_named(f.within), exp.Paren(this=unvalued.copy())],
+        order=exp.Order(expressions=order),
+    )
+    return exp.Case(ifs=[exp.If(this=unvalued, true=exp.Null())], default=window)
+
+
 def _derived(f: DerivedFigure) -> exp.Expr:
+    if f.places:
+        return _placed(f)
     of = col(None, f.of)
     if f.op == "share":
         total = exp.Window(this=fragment("sum(:a)", a=of), partition_by=_named(f.within))

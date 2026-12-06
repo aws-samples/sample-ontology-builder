@@ -1,0 +1,1006 @@
+{
+ "about": "Ten deals of seven sales reps in two teams. Rep totals: R1 100, R2 95, R3 90, R4 85, R5 70, R6 70, R7 50 (team A: R1, R2, R4, R6; team B: R3, R5, R7). The tie at 70 tells a rank (1, 1, 3) from a dense rank (1, 1, 2) and a rank cut with its ties from a top n; seven reps split in 4 buckets hold 2, 2, 2, 1, team A's four one each; a percent rank among all differs from one among the team; the top quartile of all then team A (R1, R2) differs from the top quartile of team A alone (R1).",
+ "tables": [
+  {
+   "id": "crm.deals",
+   "role": "event",
+   "label": "성사된 거래",
+   "description": "영업 담당자가 성사시킨 거래 한 건마다 한 행",
+   "grain": "거래 한 건",
+   "key_columns": [
+    "deal_id"
+   ],
+   "key_verified": true,
+   "columns": [
+    {
+     "name": "deal_id",
+     "type": "string",
+     "role": "identifier",
+     "label": "거래 번호"
+    },
+    {
+     "name": "rep_id",
+     "type": "string",
+     "role": "identifier",
+     "label": "담당자 ID"
+    },
+    {
+     "name": "team",
+     "type": "string",
+     "role": "code",
+     "label": "팀",
+     "values": [
+      "A",
+      "B"
+     ]
+    },
+    {
+     "name": "closed_on",
+     "type": "date",
+     "role": "time",
+     "label": "성사일"
+    },
+    {
+     "name": "amount",
+     "type": "double",
+     "role": "measure",
+     "label": "거래 금액",
+     "unit": "원"
+    }
+   ]
+  }
+ ],
+ "rows": {
+  "crm.deals": [
+   [
+    "d01",
+    "R1",
+    "A",
+    "2026-07-01",
+    60.0
+   ],
+   [
+    "d02",
+    "R1",
+    "A",
+    "2026-07-09",
+    40.0
+   ],
+   [
+    "d03",
+    "R2",
+    "A",
+    "2026-07-03",
+    95.0
+   ],
+   [
+    "d04",
+    "R3",
+    "B",
+    "2026-07-04",
+    50.0
+   ],
+   [
+    "d05",
+    "R3",
+    "B",
+    "2026-07-10",
+    40.0
+   ],
+   [
+    "d06",
+    "R4",
+    "A",
+    "2026-07-05",
+    85.0
+   ],
+   [
+    "d07",
+    "R5",
+    "B",
+    "2026-07-06",
+    70.0
+   ],
+   [
+    "d08",
+    "R6",
+    "A",
+    "2026-07-02",
+    30.0
+   ],
+   [
+    "d09",
+    "R6",
+    "A",
+    "2026-07-08",
+    40.0
+   ],
+   [
+    "d10",
+    "R7",
+    "B",
+    "2026-07-07",
+    50.0
+   ]
+  ]
+ },
+ "cases": [
+  {
+   "id": "ranks_rank_ties",
+   "reading": "rank_vs_dense_rank_on_ties",
+   "twin": [
+    "ranks_dense_rank_ties",
+    "ranks_dense_rank_ties_paraphrase"
+   ],
+   "question": {
+    "ko": "담당자마다 거래 금액 합계와, 합계가 높은 순으로 매긴 순위를 보여 주세요. 합계가 같으면 같은 순위이고, 그다음 순위는 같은 순위를 나눈 수만큼 건너뜁니다.",
+    "en": "Show each rep's total deal amount and their rank by it, highest first. Equal totals share a rank, and the next rank skips as many places as shared it."
+   },
+   "expected": {
+    "rows": [
+     [
+      "R1",
+      100.0,
+      1
+     ],
+     [
+      "R2",
+      95.0,
+      2
+     ],
+     [
+      "R3",
+      90.0,
+      3
+     ],
+     [
+      "R4",
+      85.0,
+      4
+     ],
+     [
+      "R5",
+      70.0,
+      5
+     ],
+     [
+      "R6",
+      70.0,
+      5
+     ],
+     [
+      "R7",
+      50.0,
+      7
+     ]
+    ]
+   },
+   "derivation": "totals R1 100, R2 95, R3 90, R4 85, R5 70, R6 70, R7 50: R5 and R6 share 5th, R7 is 7th",
+   "uses": [
+    "derive.rank"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "crm.deals",
+      "aggregation": "sum",
+      "column": "amount",
+      "label": "성사 금액 합계"
+     },
+     {
+      "label": "순위",
+      "derive": {
+       "op": "rank",
+       "of": 0,
+       "lowest": false
+      }
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "crm.deals",
+      "column": "rep_id",
+      "label": "담당자"
+     }
+    ]
+   }
+  },
+  {
+   "id": "ranks_dense_rank_ties",
+   "reading": "rank_vs_dense_rank_on_ties",
+   "twin": "ranks_rank_ties",
+   "question": {
+    "ko": "담당자마다 거래 금액 합계와, 합계가 높은 순으로 매긴 순위를 보여 주세요. 합계가 같으면 같은 순위이고, 그다음 순위는 건너뛰지 않고 바로 이어집니다.",
+    "en": "Show each rep's total deal amount and their rank by it, highest first. Equal totals share a rank, and the next rank follows on with no gap."
+   },
+   "expected": {
+    "rows": [
+     [
+      "R1",
+      100.0,
+      1
+     ],
+     [
+      "R2",
+      95.0,
+      2
+     ],
+     [
+      "R3",
+      90.0,
+      3
+     ],
+     [
+      "R4",
+      85.0,
+      4
+     ],
+     [
+      "R5",
+      70.0,
+      5
+     ],
+     [
+      "R6",
+      70.0,
+      5
+     ],
+     [
+      "R7",
+      50.0,
+      6
+     ]
+    ]
+   },
+   "derivation": "R5 and R6 share 5th at 70, R7 is 6th",
+   "uses": [
+    "derive.dense_rank"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "crm.deals",
+      "aggregation": "sum",
+      "column": "amount",
+      "label": "성사 금액 합계"
+     },
+     {
+      "label": "순위",
+      "derive": {
+       "op": "dense_rank",
+       "of": 0,
+       "lowest": false
+      }
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "crm.deals",
+      "column": "rep_id",
+      "label": "담당자"
+     }
+    ]
+   }
+  },
+  {
+   "id": "ranks_dense_rank_ties_paraphrase",
+   "reading": "rank_vs_dense_rank_on_ties",
+   "twin": "ranks_rank_ties",
+   "question": {
+    "ko": "거래 금액 합계로 담당자들의 등수를 매겨 주세요. 가장 많이 성사시킨 사람이 1등이고, 동점이면 같은 등수, 그다음 사람은 바로 다음 등수입니다. 담당자, 합계, 등수를 보여 주세요.",
+    "en": "Place the reps by their total deal amount: whoever closed the most is first, a tie shares its place, and whoever comes next takes the very next place. Show the rep, the total and the place."
+   },
+   "expected": {
+    "rows": [
+     [
+      "R1",
+      100.0,
+      1
+     ],
+     [
+      "R2",
+      95.0,
+      2
+     ],
+     [
+      "R3",
+      90.0,
+      3
+     ],
+     [
+      "R4",
+      85.0,
+      4
+     ],
+     [
+      "R5",
+      70.0,
+      5
+     ],
+     [
+      "R6",
+      70.0,
+      5
+     ],
+     [
+      "R7",
+      50.0,
+      6
+     ]
+    ]
+   },
+   "derivation": "as ranks_dense_rank_ties, in other words",
+   "uses": [
+    "derive.dense_rank"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "crm.deals",
+      "aggregation": "sum",
+      "column": "amount",
+      "label": "성사 금액 합계"
+     },
+     {
+      "label": "등수",
+      "derive": {
+       "op": "dense_rank",
+       "of": 0,
+       "lowest": false
+      }
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "crm.deals",
+      "column": "rep_id",
+      "label": "담당자"
+     }
+    ]
+   }
+  },
+  {
+   "id": "ranks_percent_rank_of_all",
+   "reading": "percent_rank_of_all_vs_of_team",
+   "twin": "ranks_percent_rank_within_team",
+   "question": {
+    "ko": "담당자마다 거래 금액 합계와, 모든 담당자 사이에서 합계의 백분위 순위를 보여 주세요. 백분위 순위는 (합계가 낮은 순으로 센 순위 - 1) / (담당자 수 - 1)입니다.",
+    "en": "Show each rep's total deal amount and its percent rank among all reps: (its rank counted from the lowest total - 1) / (the number of reps - 1)."
+   },
+   "expected": {
+    "rows": [
+     [
+      "R1",
+      100.0,
+      1.0
+     ],
+     [
+      "R2",
+      95.0,
+      0.833333333
+     ],
+     [
+      "R3",
+      90.0,
+      0.666666667
+     ],
+     [
+      "R4",
+      85.0,
+      0.5
+     ],
+     [
+      "R5",
+      70.0,
+      0.166666667
+     ],
+     [
+      "R6",
+      70.0,
+      0.166666667
+     ],
+     [
+      "R7",
+      50.0,
+      0.0
+     ]
+    ]
+   },
+   "derivation": "seven reps, from the lowest: R7 0, R5 and R6 1/6, R4 3/6, R3 4/6, R2 5/6, R1 1",
+   "uses": [
+    "derive.percent_rank"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "crm.deals",
+      "aggregation": "sum",
+      "column": "amount",
+      "label": "성사 금액 합계"
+     },
+     {
+      "label": "백분위 순위",
+      "derive": {
+       "op": "percent_rank",
+       "of": 0,
+       "lowest": true
+      }
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "crm.deals",
+      "column": "rep_id",
+      "label": "담당자"
+     }
+    ]
+   }
+  },
+  {
+   "id": "ranks_percent_rank_within_team",
+   "reading": "percent_rank_of_all_vs_of_team",
+   "twin": "ranks_percent_rank_of_all",
+   "question": {
+    "ko": "담당자마다 거래 금액 합계와, 같은 팀 담당자들 사이에서 합계의 백분위 순위를 보여 주세요. 백분위 순위는 (팀 안에서 합계가 낮은 순으로 센 순위 - 1) / (그 팀 담당자 수 - 1)입니다.",
+    "en": "Show each rep's total deal amount and its percent rank among the reps of the same team: (its rank in the team counted from the lowest total - 1) / (the team's number of reps - 1)."
+   },
+   "expected": {
+    "rows": [
+     [
+      "R1",
+      100.0,
+      1.0
+     ],
+     [
+      "R2",
+      95.0,
+      0.666666667
+     ],
+     [
+      "R3",
+      90.0,
+      1.0
+     ],
+     [
+      "R4",
+      85.0,
+      0.333333333
+     ],
+     [
+      "R5",
+      70.0,
+      0.5
+     ],
+     [
+      "R6",
+      70.0,
+      0.0
+     ],
+     [
+      "R7",
+      50.0,
+      0.0
+     ]
+    ]
+   },
+   "derivation": "team A from the lowest: R6 0, R4 1/3, R2 2/3, R1 1; team B: R7 0, R5 1/2, R3 1",
+   "uses": [
+    "derive.percent_rank",
+    "derive.within"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "crm.deals",
+      "aggregation": "sum",
+      "column": "amount",
+      "label": "성사 금액 합계"
+     },
+     {
+      "label": "백분위 순위",
+      "derive": {
+       "op": "percent_rank",
+       "of": 0,
+       "lowest": true,
+       "within": 1
+      }
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "crm.deals",
+      "column": "rep_id",
+      "label": "담당자"
+     },
+     {
+      "table": "crm.deals",
+      "column": "team",
+      "label": "팀"
+     }
+    ]
+   }
+  },
+  {
+   "id": "ranks_quartile_of_all",
+   "reading": "quartile_of_all_vs_of_team",
+   "twin": "ranks_quartile_within_team",
+   "question": {
+    "ko": "담당자들을 거래 금액 합계가 높은 순으로 4개 구간으로 나눠, 담당자마다 합계와 몇 번째 구간인지 보여 주세요. 나누어떨어지지 않으면 앞 구간부터 한 명씩 더 넣습니다.",
+    "en": "Split the reps into 4 buckets by their total deal amount, highest first, and show each rep's total and bucket number. When they do not divide evenly, the first buckets take one more each."
+   },
+   "expected": {
+    "rows": [
+     [
+      "R1",
+      100.0,
+      1
+     ],
+     [
+      "R2",
+      95.0,
+      1
+     ],
+     [
+      "R3",
+      90.0,
+      2
+     ],
+     [
+      "R4",
+      85.0,
+      2
+     ],
+     [
+      "R5",
+      70.0,
+      3
+     ],
+     [
+      "R6",
+      70.0,
+      3
+     ],
+     [
+      "R7",
+      50.0,
+      4
+     ]
+    ]
+   },
+   "derivation": "seven reps from the highest in buckets of 2, 2, 2, 1: R1 R2 | R3 R4 | R5 R6 | R7",
+   "uses": [
+    "derive.ntile"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "crm.deals",
+      "aggregation": "sum",
+      "column": "amount",
+      "label": "성사 금액 합계"
+     },
+     {
+      "label": "구간",
+      "derive": {
+       "op": "ntile",
+       "of": 0,
+       "lowest": false,
+       "buckets": 4
+      }
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "crm.deals",
+      "column": "rep_id",
+      "label": "담당자"
+     }
+    ]
+   }
+  },
+  {
+   "id": "ranks_quartile_within_team",
+   "reading": "quartile_of_all_vs_of_team",
+   "twin": "ranks_quartile_of_all",
+   "question": {
+    "ko": "팀마다 담당자들을 거래 금액 합계가 높은 순으로 4개 구간으로 나눠, 담당자마다 합계와 팀 안에서 몇 번째 구간인지 보여 주세요. 나누어떨어지지 않으면 앞 구간부터 한 명씩 더 넣습니다.",
+    "en": "Within each team, split the reps into 4 buckets by their total deal amount, highest first, and show each rep's total and bucket number in the team. When they do not divide evenly, the first buckets take one more each."
+   },
+   "expected": {
+    "rows": [
+     [
+      "R1",
+      100.0,
+      1
+     ],
+     [
+      "R2",
+      95.0,
+      2
+     ],
+     [
+      "R3",
+      90.0,
+      1
+     ],
+     [
+      "R4",
+      85.0,
+      3
+     ],
+     [
+      "R5",
+      70.0,
+      2
+     ],
+     [
+      "R6",
+      70.0,
+      4
+     ],
+     [
+      "R7",
+      50.0,
+      3
+     ]
+    ]
+   },
+   "derivation": "team A's four one a bucket: R1 1, R2 2, R4 3, R6 4; team B's three: R3 1, R5 2, R7 3",
+   "uses": [
+    "derive.ntile",
+    "derive.within"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "crm.deals",
+      "aggregation": "sum",
+      "column": "amount",
+      "label": "성사 금액 합계"
+     },
+     {
+      "label": "구간",
+      "derive": {
+       "op": "ntile",
+       "of": 0,
+       "lowest": false,
+       "buckets": 4,
+       "within": 1
+      }
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "crm.deals",
+      "column": "rep_id",
+      "label": "담당자"
+     },
+     {
+      "table": "crm.deals",
+      "column": "team",
+      "label": "팀"
+     }
+    ]
+   }
+  },
+  {
+   "id": "ranks_top_quartile_of_all_in_team_a",
+   "reading": "top_quartile_of_all_vs_of_team",
+   "twin": "ranks_top_quartile_within_team_a",
+   "question": {
+    "ko": "모든 담당자를 거래 금액 합계가 높은 순으로 4개 구간으로 나눴을 때 첫 구간에 드는 담당자 가운데, A팀 담당자와 합계를 보여 주세요.",
+    "en": "Split all reps into 4 buckets by total deal amount, highest first; of those in the first bucket, show the team A reps with their totals."
+   },
+   "expected": {
+    "rows": [
+     [
+      "R1",
+      100.0
+     ],
+     [
+      "R2",
+      95.0
+     ]
+    ]
+   },
+   "derivation": "the first bucket of all seven: R1 100, R2 95; both are in team A",
+   "uses": [
+    "over",
+    "derive.ntile",
+    "filter after place"
+   ],
+   "spec": {
+    "answerable": true,
+    "over": {
+     "measures": [
+      {
+       "table": "crm.deals",
+       "aggregation": "sum",
+       "column": "amount",
+       "label": "성사 금액 합계"
+      },
+      {
+       "label": "구간",
+       "derive": {
+        "op": "ntile",
+        "of": 0,
+        "lowest": false,
+        "buckets": 4
+       }
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "crm.deals",
+       "column": "rep_id",
+       "label": "담당자"
+      },
+      {
+       "table": "crm.deals",
+       "column": "team",
+       "label": "팀"
+      }
+     ]
+    },
+    "measures": [
+     {
+      "table": "over",
+      "column": "m0",
+      "aggregation": "max",
+      "label": "성사 금액 합계"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "over",
+      "column": "d0",
+      "label": "담당자"
+     }
+    ],
+    "filters": [
+     {
+      "table": "over",
+      "column": "d1",
+      "op": "=",
+      "value": "A"
+     },
+     {
+      "table": "over",
+      "column": "m1",
+      "op": "=",
+      "value": "1"
+     }
+    ]
+   }
+  },
+  {
+   "id": "ranks_top_quartile_within_team_a",
+   "reading": "top_quartile_of_all_vs_of_team",
+   "twin": "ranks_top_quartile_of_all_in_team_a",
+   "question": {
+    "ko": "A팀 담당자만 거래 금액 합계가 높은 순으로 4개 구간으로 나눴을 때 첫 구간에 드는 담당자와 합계를 보여 주세요.",
+    "en": "Split only team A's reps into 4 buckets by total deal amount, highest first, and show those in the first bucket with their totals."
+   },
+   "expected": {
+    "rows": [
+     [
+      "R1",
+      100.0
+     ]
+    ]
+   },
+   "derivation": "team A's four reps hold a bucket each: the first is R1 100 alone",
+   "uses": [
+    "filter",
+    "derive.ntile",
+    "compare"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "crm.deals",
+      "aggregation": "sum",
+      "column": "amount",
+      "label": "성사 금액 합계"
+     },
+     {
+      "label": "구간",
+      "derive": {
+       "op": "ntile",
+       "of": 0,
+       "lowest": false,
+       "buckets": 4
+      }
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "crm.deals",
+      "column": "rep_id",
+      "label": "담당자"
+     }
+    ],
+    "filters": [
+     {
+      "table": "crm.deals",
+      "column": "team",
+      "op": "=",
+      "value": "A"
+     }
+    ],
+    "compare": [
+     {
+      "measure": 1,
+      "op": "=",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "id": "ranks_first_five_ranks",
+   "reading": "rank_cut_with_ties_vs_top_n",
+   "twin": "ranks_top_five_reps",
+   "question": {
+    "ko": "거래 금액 합계가 높은 순으로 매긴 순위가 5위 이내인 담당자와 합계를 보여 주세요. 합계가 같으면 같은 순위입니다.",
+    "en": "Show the reps ranked 5th or better by total deal amount, highest first, with their totals. Equal totals share a rank."
+   },
+   "expected": {
+    "rows": [
+     [
+      "R1",
+      100.0
+     ],
+     [
+      "R2",
+      95.0
+     ],
+     [
+      "R3",
+      90.0
+     ],
+     [
+      "R4",
+      85.0
+     ],
+     [
+      "R5",
+      70.0
+     ],
+     [
+      "R6",
+      70.0
+     ]
+    ]
+   },
+   "derivation": "R5 and R6 share 5th at 70: six reps, R1 to R6",
+   "uses": [
+    "derive.rank",
+    "compare"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "crm.deals",
+      "aggregation": "sum",
+      "column": "amount",
+      "label": "성사 금액 합계"
+     },
+     {
+      "label": "순위",
+      "derive": {
+       "op": "rank",
+       "of": 0,
+       "lowest": false
+      }
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "crm.deals",
+      "column": "rep_id",
+      "label": "담당자"
+     }
+    ],
+    "compare": [
+     {
+      "measure": 1,
+      "op": "<=",
+      "value": 5
+     }
+    ]
+   }
+  },
+  {
+   "id": "ranks_top_five_reps",
+   "reading": "rank_cut_with_ties_vs_top_n",
+   "twin": "ranks_first_five_ranks",
+   "question": {
+    "ko": "거래 금액 합계가 가장 많은 담당자 5명과 합계를 보여 주세요.",
+    "en": "Show the 5 reps with the highest total deal amount, with their totals."
+   },
+   "expected": {
+    "rows": [
+     [
+      "R1",
+      100.0
+     ],
+     [
+      "R2",
+      95.0
+     ],
+     [
+      "R3",
+      90.0
+     ],
+     [
+      "R4",
+      85.0
+     ],
+     [
+      "R5",
+      70.0
+     ]
+    ],
+    "either": [
+     [
+      [
+       "R1",
+       100.0
+      ],
+      [
+       "R2",
+       95.0
+      ],
+      [
+       "R3",
+       90.0
+      ],
+      [
+       "R4",
+       85.0
+      ],
+      [
+       "R6",
+       70.0
+      ]
+     ]
+    ]
+   },
+   "derivation": "five reps: R1 to R4, then one of R5 and R6 (tied at 70)",
+   "uses": [
+    "top"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "crm.deals",
+      "aggregation": "sum",
+      "column": "amount",
+      "label": "성사 금액 합계"
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "crm.deals",
+      "column": "rep_id",
+      "label": "담당자"
+     }
+    ],
+    "top": {
+     "n": 5
+    }
+   }
+  }
+ ]
+}

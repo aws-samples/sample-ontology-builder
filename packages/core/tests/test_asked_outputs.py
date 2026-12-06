@@ -269,7 +269,7 @@ def _ranked():
 @pytest.mark.parametrize(
     "unshowable",
     [
-        # A rank of each row (credit-like): no field of the spec computes one.
+        # A ranking the writer left without a column (credit-like): none it wrote shows one.
         out("their ranking", ""),
         # A status the question tells to mark every row with (a constant label).
         out("mark them with a 'Flagged' status", ""),

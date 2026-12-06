@@ -6,7 +6,10 @@ import { request } from './api';
 import { observeCalculationPreview } from './calculation-preview-clock';
 
 export type Dimension = { table: string; column: string; label: string; time_grain: string | null };
-/** A figure made of the other measures (by their order): a difference, a share, a ratio … */
+/**
+ * A figure made of the other measures (by their order): a difference, a share, a ratio …, or
+ * each row's place among the rows by one of them (rank … ntile), the lowest first or not.
+ */
 export type Derived = {
   op:
     | 'difference'
@@ -16,9 +19,17 @@ export type Derived = {
     | 'share'
     | 'running_total'
     | 'moving_average'
-    | 'previous';
+    | 'previous'
+    | 'rank'
+    | 'dense_rank'
+    | 'percent_rank'
+    | 'cume_dist'
+    | 'ntile';
   of: number;
   other?: number | null;
+  within?: number | null;
+  lowest?: boolean | null;
+  buckets?: number | null;
 };
 export type Measure = {
   metric: string | null;

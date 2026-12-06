@@ -7,6 +7,7 @@ The notes say what each node that changed the count did. Nothing is said beside 
 by hand: a note comes from the node that made it so.
 """
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -972,6 +973,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             )
         elif isinstance(n, Beside):
             _beside_notes(said, n, spec)
+        elif isinstance(n, Derive) and any(f.places for f in n.figures):
+            # An inner query's (over) places its own rows, by its own figures.
+            _place_notes(said, n, spec.inner if id(n) in under and spec.inner else spec)
         elif isinstance(n, Labelled):
             labels = _output_labels(plan)
             for g in n.labels:
@@ -1071,6 +1075,43 @@ def _one_cover(said: Said, plan: Plan) -> None:
         said.head = [n for n in said.head if n not in covered]
     else:
         said.notes = [n for n in said.notes if n not in after]
+
+
+def _place_notes(said: Said, n: Derive, spec: BoundSpec) -> None:
+    """Definition table derive.rank: each place said with what it is among (every row, or
+    those of one dimension alike), by which figure, in which direction, how its ties are
+    placed (an ntile's split by the breakdown), and that a row of no value has none."""
+    figures = {
+        **{f"m{m.index}": m.label for m in spec.measures},
+        **{f"m{d.index}": d.label for d in spec.derived},
+    }
+    dimensions = {d.index: d.label for d in spec.dimensions}
+
+    def dimension(name: str) -> str:
+        found = re.fullmatch(r"d(\d+)", name)
+        return dimensions.get(int(found[1]), name) if found else name
+
+    for f in n.figures:
+        if not f.places:
+            continue
+        among = (
+            note("rank.each", dimension=dimension(f.within[0])) if f.within else note("rank.all")
+        )
+        split: dict[str, Note | str | int | float] = {}
+        if f.buckets is not None:
+            ties = ", ".join(dict.fromkeys(dimension(t) for t in f.ties))
+            split = {"buckets": f.buckets, "ties": ties}
+        said.add(
+            n,
+            note(
+                f"rank.{f.op}",
+                measure=figures.get(f.name, f.name),
+                of=figures.get(f.of, f.of),
+                among=among,
+                order=note("rank.lowest" if f.lowest else "rank.highest"),
+                **split,
+            ),
+        )
 
 
 def _inner_labels(plan: Plan) -> dict[str, str]:
@@ -1446,7 +1487,9 @@ def describe(node: Part) -> dict[str, Any]:
             figures=[
                 f"{f.name}={f.op}({f.of}"
                 + (f", {f.other}" if f.other else "")
+                + (f" {'asc' if f.lowest else 'desc'}" if f.places else "")
                 + (f" within {', '.join(f.within)}" if f.within else "")
+                + (f", {f.buckets} buckets, ties {', '.join(f.ties)}" if f.buckets else "")
                 + ")"
                 for f in node.figures
             ]

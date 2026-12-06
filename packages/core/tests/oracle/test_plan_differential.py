@@ -28,6 +28,7 @@ from oracle.generator import (
     OVERALL_KINDS,
     PAY,
     PAY_COPY,
+    RANK_KINDS,
     RATIO_CASES,
     RATIO_UNSUPPORTED,
     ROLE_KINDS,
@@ -50,6 +51,7 @@ from oracle.generator import (
     partitioned_example,
     population_example,
     ranged_example,
+    rank_example,
     ratio_draws,
     role_example,
     row_pick_example,
@@ -533,4 +535,30 @@ def test_the_rows_a_top_picks_answer_as_the_interpreter_counts(kind):
             wrong.append((i, out.kind, out.detail[:200]))
     print(kind, dict(kinds))
     assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", RANK_KINDS)
+def test_each_group_s_place_among_the_groups_answers_as_the_interpreter_counts(kind):
+    """Definition table derive.rank (D43): rank, dense rank, percent rank, cumulative share and
+    ntile, the lowest first or the highest, among every group or those alike in a breakdown,
+    a group of no figure placed nowhere; kept, cut, sorted and labelled by its place, of a
+    figure of two or of a day, over a calendar, inside an inner query or outside one; each of
+    its refusals refused by both, by the same code."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = rank_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned", "unsupported"):
+            wrong.append((i, out.kind, out.detail[:200]))
+        elif kind == "refused" and out.refusal.split(":")[0] != out.undefined:
+            wrong.append((i, "refused_apart", f"{out.refusal[:80]} != {out.undefined}"))
+    print(kind, dict(kinds))
+    if kind == "refused":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
     assert not wrong, wrong[:5]

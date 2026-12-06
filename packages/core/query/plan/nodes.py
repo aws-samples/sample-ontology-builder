@@ -53,6 +53,7 @@ from core.query.plan.bound import (
     TimelessMeasure,
 )
 from core.query.plan.errors import PlanBug
+from core.query.spec import RANK_OPS
 
 
 def _refuse(node: object, why: str) -> NoReturn:
@@ -1084,23 +1085,54 @@ class Beside(Part):
             _refuse(self, "the rows beside hold their keys and the figures set beside")
 
 
-DeriveOp = Literal["difference", "sum", "ratio", "change_rate", "share"]
+DeriveOp = Literal[
+    "difference",
+    "sum",
+    "ratio",
+    "change_rate",
+    "share",
+    "rank",
+    "dense_rank",
+    "percent_rank",
+    "cume_dist",
+    "ntile",
+]
+# A figure of one other (its share, its place among the rows); the rest read two.
+_OF_ONE = frozenset({"share", *RANK_OPS})
 
 
 @dataclass(frozen=True)
 class DerivedFigure:
     """A figure of each answer row from its others: of - other, of + other, of / other,
-    (of - other) / other, or of's share of the total of the rows alike in `within`."""
+    (of - other) / other, or of's share of the total of the rows alike in `within`; or
+    its place among them by `of` (definition table derive.rank), the lowest first or the
+    highest, a row of no `of` placed nowhere and counted by none: its rank, dense rank,
+    percent rank, cumulative share or ntile bucket of `buckets`, the rows tied on `of`
+    split among buckets by `ties` (the grain's keys, ascending)."""
 
     name: str
     op: DeriveOp
     of: str
     other: str | None = None
     within: tuple[str, ...] = ()
+    lowest: bool | None = None
+    buckets: int | None = None
+    ties: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        if (self.op == "share") == (self.other is not None):
-            _refuse(self, "a share reads one figure, the others two")
+        if (self.op in _OF_ONE) == (self.other is not None):
+            _refuse(self, "a share or a place reads one figure, the others two")
+        if (self.op in RANK_OPS) != (self.lowest is not None):
+            _refuse(self, "a place is taken in a direction written, and only a place")
+        if (self.op == "ntile") != (self.buckets is not None and self.buckets >= 2):
+            _refuse(self, "an ntile splits the rows in two buckets or more, only an ntile")
+        if self.ties and self.op != "ntile":
+            _refuse(self, "the rows tied are split among buckets by the grain, only an ntile's")
+
+    @property
+    def places(self) -> bool:
+        """It is a row's place among the rows (definition table derive.rank)."""
+        return self.op in RANK_OPS
 
 
 @dataclass(frozen=True, kw_only=True)
