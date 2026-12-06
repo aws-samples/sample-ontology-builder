@@ -21,6 +21,7 @@ from core.knowledge.model import TermKnowledge, TermRef
 from core.query.answer import Answer
 from core.query.asked_words import asked
 from core.query.firewall import EVERYTHING
+from core.query.previous_answer import previous_answer
 from core.query.spec import Clarification, Option
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
@@ -123,7 +124,7 @@ def _run(monkeypatch, reply: TermAnswer, after_aside: Answer, *, direct: bool = 
     calls = []
 
     def execute(_project, _text, _snapshot, *_args, **options):
-        calls.append(options)
+        calls.append({**options, "previous_answer": previous_answer()})
         if options.get("spec_aside"):
             return after_aside
         return _asking().model_copy(update={"tokens": {"input": 3}})
@@ -166,3 +167,12 @@ def test_a_choice_picked_from_the_options_and_asked_again_ends_as_not_applied(mo
         assert len(calls) == 1, reply
         assert result["status"] == "not_answerable"
         assert result["answer"].message == asked("choice_repeated", options="", language="en")
+
+
+def test_the_answer_before_stays_the_answer_when_a_choice_asked_again_is_read_again(monkeypatch):
+    # The reading set aside reads the answer shown before it as the first reading did: none
+    # here (the turn before only asked back), never the question asked back in its place
+    # (2026-12-06 s2u/s2v solar_2: it was, and the follow-up crashed on its tables).
+    result, calls = _run(monkeypatch, TermAnswer(question_id="first", text=WORDS), ANSWERED)
+    assert result["status"] == "answered"
+    assert [c["previous_answer"] for c in calls] == [None, None]
