@@ -1000,6 +1000,10 @@ def changes_meaning(n: Part) -> bool:
             or f.coverage.since is not None
             for f in n.figures
         )
+    if isinstance(n, Derive):
+        # A place among the rows (definition table derive.rank): which rows it is among, in
+        # which direction, and how ties are placed, said.
+        return any(f.places for f in n.figures)
     return isinstance(n, Rank | Keep | Labelled | Meet | Beside)
 
 

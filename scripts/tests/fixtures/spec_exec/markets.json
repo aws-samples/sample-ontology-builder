@@ -1,0 +1,578 @@
+{
+ "about": "Six market pairs, one quote each, and the mood and buy force of each. Spreads: BTC 2, ETH 1, SOL 6, ADA 4, XRP 0.5, DOT 3 per cent; moods Bullish (BTC, ETH, DOT, average 2), Bearish (SOL, ADA, average 5), Neutral (XRP). A spread's percent rank among all pairs differs from one among the pairs of its mood.",
+ "tables": [
+  {
+   "id": "feed.market_quotes",
+   "role": "event",
+   "label": "마켓 호가",
+   "description": "마켓 페어의 호가 한 번마다 한 행",
+   "grain": "호가 한 번",
+   "key_columns": [
+    "quote_id"
+   ],
+   "key_verified": true,
+   "columns": [
+    {
+     "name": "quote_id",
+     "type": "string",
+     "role": "identifier",
+     "label": "호가 번호"
+    },
+    {
+     "name": "market_pair",
+     "type": "string",
+     "role": "code",
+     "label": "마켓 페어",
+     "values": [
+      "BTC-USD",
+      "ETH-USD",
+      "SOL-USD",
+      "ADA-USD",
+      "XRP-USD",
+      "DOT-USD"
+     ]
+    },
+    {
+     "name": "ask",
+     "type": "double",
+     "role": "measure",
+     "label": "매도 호가"
+    },
+    {
+     "name": "bid",
+     "type": "double",
+     "role": "measure",
+     "label": "매수 호가"
+    },
+    {
+     "name": "mid",
+     "type": "double",
+     "role": "measure",
+     "label": "중간 가격"
+    },
+    {
+     "name": "indicator_ref",
+     "type": "string",
+     "role": "identifier",
+     "label": "지표 번호"
+    }
+   ]
+  },
+  {
+   "id": "feed.indicators",
+   "role": "dimension",
+   "label": "시장 지표",
+   "description": "호가 한 번의 시장 분위기와 매수세, 지표 한 번마다 한 행",
+   "grain": "지표 한 번",
+   "key_columns": [
+    "indicator_id"
+   ],
+   "key_verified": true,
+   "columns": [
+    {
+     "name": "indicator_id",
+     "type": "string",
+     "role": "identifier",
+     "label": "지표 번호"
+    },
+    {
+     "name": "mood",
+     "type": "string",
+     "role": "code",
+     "label": "시장 분위기",
+     "values": [
+      "Bearish",
+      "Bullish",
+      "Neutral"
+     ]
+    },
+    {
+     "name": "buy_force",
+     "type": "double",
+     "role": "measure",
+     "label": "매수세"
+    }
+   ]
+  }
+ ],
+ "joins": [
+  [
+   "feed.market_quotes",
+   "feed.indicators",
+   [
+    [
+     "indicator_ref",
+     "indicator_id"
+    ]
+   ]
+  ]
+ ],
+ "rows": {
+  "feed.market_quotes": [
+   [
+    "q1",
+    "BTC-USD",
+    101.0,
+    99.0,
+    100.0,
+    "i1"
+   ],
+   [
+    "q2",
+    "ETH-USD",
+    100.5,
+    99.5,
+    100.0,
+    "i2"
+   ],
+   [
+    "q3",
+    "SOL-USD",
+    103.0,
+    97.0,
+    100.0,
+    "i3"
+   ],
+   [
+    "q4",
+    "ADA-USD",
+    102.0,
+    98.0,
+    100.0,
+    "i4"
+   ],
+   [
+    "q5",
+    "XRP-USD",
+    100.25,
+    99.75,
+    100.0,
+    "i5"
+   ],
+   [
+    "q6",
+    "DOT-USD",
+    101.5,
+    98.5,
+    100.0,
+    "i6"
+   ]
+  ],
+  "feed.indicators": [
+   [
+    "i1",
+    "Bullish",
+    0.7
+   ],
+   [
+    "i2",
+    "Bullish",
+    0.4
+   ],
+   [
+    "i3",
+    "Bearish",
+    0.2
+   ],
+   [
+    "i4",
+    "Bearish",
+    0.9
+   ],
+   [
+    "i5",
+    "Neutral",
+    0.5
+   ],
+   [
+    "i6",
+    "Bullish",
+    0.6
+   ]
+  ]
+ },
+ "cases": [
+  {
+   "id": "markets_spread_percentile_of_all",
+   "reading": "percent_rank_of_all_vs_of_group",
+   "twin": "markets_spread_percentile_within_mood",
+   "question": {
+    "ko": "마켓 페어마다 마켓 페어, 스프레드 비율, 시장 분위기, 매수세, 그 분위기의 평균 스프레드 비율, 그리고 모든 마켓 페어 중 스프레드 비율의 백분위 순위(가장 낮은 페어가 0, 가장 높은 페어가 1)를 보여 주세요.",
+    "en": "For each market pair, show the market pair, its spread percentage, the market mood, the buy force, the average spread percentage for that mood, and the percentile rank of its spread percentage among all market pairs (the lowest pair 0, the highest 1)."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "스프레드 비율",
+      "en": "spread percentage"
+     },
+     "meaning": {
+      "ko": "호가마다 (매도 호가 - 매수 호가) / 중간 가격 * 100",
+      "en": "for each quote, (ask - bid) / mid * 100"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "BTC-USD",
+      2.0,
+      "Bullish",
+      0.7,
+      2.0,
+      0.4
+     ],
+     [
+      "ETH-USD",
+      1.0,
+      "Bullish",
+      0.4,
+      2.0,
+      0.2
+     ],
+     [
+      "SOL-USD",
+      6.0,
+      "Bearish",
+      0.2,
+      5.0,
+      1.0
+     ],
+     [
+      "ADA-USD",
+      4.0,
+      "Bearish",
+      0.9,
+      5.0,
+      0.8
+     ],
+     [
+      "XRP-USD",
+      0.5,
+      "Neutral",
+      0.5,
+      0.5,
+      0.0
+     ],
+     [
+      "DOT-USD",
+      3.0,
+      "Bullish",
+      0.6,
+      2.0,
+      0.6
+     ]
+    ]
+   },
+   "derivation": "spreads from the lowest: XRP 0.5 (0), ETH 1 (0.2), BTC 2 (0.4), DOT 3 (0.6), ADA 4 (0.8), SOL 6 (1); mood averages Bullish 2, Bearish 5, Neutral 0.5",
+   "uses": [
+    "expression",
+    "overall.within",
+    "derive.percent_rank"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "feed.market_quotes",
+      "aggregation": "avg",
+      "expression": {
+       "op": "*",
+       "left": {
+        "op": "/",
+        "left": {
+         "op": "-",
+         "left": {
+          "column": {
+           "table": "feed.market_quotes",
+           "column": "ask"
+          }
+         },
+         "right": {
+          "column": {
+           "table": "feed.market_quotes",
+           "column": "bid"
+          }
+         }
+        },
+        "right": {
+         "column": {
+          "table": "feed.market_quotes",
+          "column": "mid"
+         }
+        }
+       },
+       "right": {
+        "number": 100
+       }
+      },
+      "label": "스프레드 비율"
+     },
+     {
+      "table": "feed.market_quotes",
+      "aggregation": "max",
+      "expression": {
+       "column": {
+        "table": "feed.indicators",
+        "column": "buy_force"
+       }
+      },
+      "label": "매수세"
+     },
+     {
+      "table": "feed.market_quotes",
+      "aggregation": "avg",
+      "expression": {
+       "op": "*",
+       "left": {
+        "op": "/",
+        "left": {
+         "op": "-",
+         "left": {
+          "column": {
+           "table": "feed.market_quotes",
+           "column": "ask"
+          }
+         },
+         "right": {
+          "column": {
+           "table": "feed.market_quotes",
+           "column": "bid"
+          }
+         }
+        },
+        "right": {
+         "column": {
+          "table": "feed.market_quotes",
+          "column": "mid"
+         }
+        }
+       },
+       "right": {
+        "number": 100
+       }
+      },
+      "label": "분위기 평균 스프레드 비율",
+      "overall": {
+       "within": [
+        1
+       ]
+      }
+     },
+     {
+      "label": "스프레드 백분위 순위",
+      "derive": {
+       "op": "percent_rank",
+       "of": 0,
+       "lowest": true
+      }
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "feed.market_quotes",
+      "column": "market_pair",
+      "label": "마켓 페어"
+     },
+     {
+      "table": "feed.indicators",
+      "column": "mood",
+      "label": "시장 분위기"
+     }
+    ]
+   }
+  },
+  {
+   "id": "markets_spread_percentile_within_mood",
+   "reading": "percent_rank_of_all_vs_of_group",
+   "twin": "markets_spread_percentile_of_all",
+   "question": {
+    "ko": "마켓 페어마다 마켓 페어, 스프레드 비율, 시장 분위기, 매수세, 그 분위기의 평균 스프레드 비율, 그리고 같은 분위기의 마켓 페어 중 스프레드 비율의 백분위 순위(그 분위기에서 가장 낮은 페어가 0, 가장 높은 페어가 1)를 보여 주세요.",
+    "en": "For each market pair, show the market pair, its spread percentage, the market mood, the buy force, the average spread percentage for that mood, and the percentile rank of its spread percentage among the market pairs of the same mood (the mood's lowest pair 0, its highest 1)."
+   },
+   "told": [
+    {
+     "term": {
+      "ko": "스프레드 비율",
+      "en": "spread percentage"
+     },
+     "meaning": {
+      "ko": "호가마다 (매도 호가 - 매수 호가) / 중간 가격 * 100",
+      "en": "for each quote, (ask - bid) / mid * 100"
+     }
+    }
+   ],
+   "expected": {
+    "rows": [
+     [
+      "BTC-USD",
+      2.0,
+      "Bullish",
+      0.7,
+      2.0,
+      0.5
+     ],
+     [
+      "ETH-USD",
+      1.0,
+      "Bullish",
+      0.4,
+      2.0,
+      0.0
+     ],
+     [
+      "SOL-USD",
+      6.0,
+      "Bearish",
+      0.2,
+      5.0,
+      1.0
+     ],
+     [
+      "ADA-USD",
+      4.0,
+      "Bearish",
+      0.9,
+      5.0,
+      0.0
+     ],
+     [
+      "XRP-USD",
+      0.5,
+      "Neutral",
+      0.5,
+      0.5,
+      0.0
+     ],
+     [
+      "DOT-USD",
+      3.0,
+      "Bullish",
+      0.6,
+      2.0,
+      1.0
+     ]
+    ]
+   },
+   "derivation": "Bullish from the lowest: ETH 0, BTC 0.5, DOT 1; Bearish: ADA 0, SOL 1; Neutral XRP alone 0",
+   "uses": [
+    "expression",
+    "overall.within",
+    "derive.percent_rank",
+    "derive.within"
+   ],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "feed.market_quotes",
+      "aggregation": "avg",
+      "expression": {
+       "op": "*",
+       "left": {
+        "op": "/",
+        "left": {
+         "op": "-",
+         "left": {
+          "column": {
+           "table": "feed.market_quotes",
+           "column": "ask"
+          }
+         },
+         "right": {
+          "column": {
+           "table": "feed.market_quotes",
+           "column": "bid"
+          }
+         }
+        },
+        "right": {
+         "column": {
+          "table": "feed.market_quotes",
+          "column": "mid"
+         }
+        }
+       },
+       "right": {
+        "number": 100
+       }
+      },
+      "label": "스프레드 비율"
+     },
+     {
+      "table": "feed.market_quotes",
+      "aggregation": "max",
+      "expression": {
+       "column": {
+        "table": "feed.indicators",
+        "column": "buy_force"
+       }
+      },
+      "label": "매수세"
+     },
+     {
+      "table": "feed.market_quotes",
+      "aggregation": "avg",
+      "expression": {
+       "op": "*",
+       "left": {
+        "op": "/",
+        "left": {
+         "op": "-",
+         "left": {
+          "column": {
+           "table": "feed.market_quotes",
+           "column": "ask"
+          }
+         },
+         "right": {
+          "column": {
+           "table": "feed.market_quotes",
+           "column": "bid"
+          }
+         }
+        },
+        "right": {
+         "column": {
+          "table": "feed.market_quotes",
+          "column": "mid"
+         }
+        }
+       },
+       "right": {
+        "number": 100
+       }
+      },
+      "label": "분위기 평균 스프레드 비율",
+      "overall": {
+       "within": [
+        1
+       ]
+      }
+     },
+     {
+      "label": "스프레드 백분위 순위",
+      "derive": {
+       "op": "percent_rank",
+       "of": 0,
+       "lowest": true,
+       "within": 1
+      }
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "feed.market_quotes",
+      "column": "market_pair",
+      "label": "마켓 페어"
+     },
+     {
+      "table": "feed.indicators",
+      "column": "mood",
+      "label": "시장 분위기"
+     }
+    ]
+   }
+  }
+ ]
+}

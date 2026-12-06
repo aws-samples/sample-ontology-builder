@@ -103,6 +103,7 @@ from core.query.plan.periods import (
 from core.query.plan.single import axis_of, beside_parts, ordered, own_figures, part
 from core.query.readding import readds_snapshot_days
 from core.query.snapshot_taken import taken_columns
+from core.query.spec import FRACTION_PLACES
 
 _ADDING = frozenset({"sum", "count", "count_distinct"})
 _INTEGERS = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})
@@ -119,6 +120,11 @@ _ROW_OPS: dict[str, DeriveOp] = {
     "ratio": "ratio",
     "change_rate": "change_rate",
     "share": "share",
+    "rank": "rank",
+    "dense_rank": "dense_rank",
+    "percent_rank": "percent_rank",
+    "cume_dist": "cume_dist",
+    "ntile": "ntile",
 }
 
 
@@ -656,6 +662,8 @@ def _window_figure(d: BoundDerived) -> WindowFigure:
 
 
 def _type(d: BoundDerived, types: dict[str, str]) -> str:
+    if d.ranks:
+        return "DOUBLE" if d.op in FRACTION_PLACES else "BIGINT"
     of = types[f"m{d.of}"]
     if d.op == "previous":
         return of
@@ -668,6 +676,21 @@ def _type(d: BoundDerived, types: dict[str, str]) -> str:
             return "BIGINT"
         return of if of == other else "DOUBLE"
     return "DOUBLE"
+
+
+def _row_figure(spec: BoundSpec, d: BoundDerived, grain: tuple[str, ...]) -> DerivedFigure:
+    """A figure of each answer row: of two others, a share, or a place (an ntile's ties
+    split by the grain's keys)."""
+    return DerivedFigure(
+        name=f"m{d.index}",
+        op=_ROW_OPS[d.op],
+        of=f"m{d.of}",
+        other=None if d.op == "share" or d.ranks else f"m{d.other}",
+        within=_within(spec, d),
+        lowest=d.lowest if d.ranks else None,
+        buckets=d.buckets if d.op == "ntile" else None,
+        ties=grain if d.op == "ntile" else (),
+    )
 
 
 def _within(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
@@ -759,21 +782,19 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
     if calendar:
         rel, carried = _calendar(spec, base)
     rel, types = _beside(spec, rel, keys, axis if calendar else None, types)
-    each = [d for d in spec.derived if not d.along_time]
-    if each:
+    grain = tuple(k.name for k in keys)
+    # The figures of each row, then (definition table derive.rank) each row's place among
+    # the rows by one of them, made or not: over every group the question's rows make,
+    # before any is labelled, kept or cut by them (D11).
+    each = [d for d in spec.derived if not d.along_time and not d.ranks]
+    placed = [d for d in spec.derived if d.ranks]
+    for figures in (each, placed):
+        if not figures:
+            continue
         rel = Derive(
             input=rel,
-            figures=tuple(
-                DerivedFigure(
-                    name=f"m{d.index}",
-                    op=_ROW_OPS[d.op],
-                    of=f"m{d.of}",
-                    other=None if d.op == "share" else f"m{d.other}",
-                    within=_within(spec, d),
-                )
-                for d in each
-            ),
-            source=frozenset(d.source for d in each),
+            figures=tuple(_row_figure(spec, d, grain) for d in figures),
+            source=frozenset(d.source for d in figures),
         )
     if spec.labels:
         rel = Labelled(
@@ -790,7 +811,6 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
             source=frozenset(g.source for g in spec.labels),
         )
         types = {**types, **{f"m{g.index}": "VARCHAR" for g in spec.labels}}
-    grain = tuple(k.name for k in keys)
     # D11: compare keeps groups before the first n of each is taken (I16).
     if spec.compare:
         rel = Keep(
