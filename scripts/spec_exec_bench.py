@@ -140,6 +140,9 @@ FELL = {
     "shape": "refused",
     "not_answerable": "refused",
     ROUTE_UNWRITTEN: "refused",
+    # A question the plan held from every later path (answer._relationship_unkept): its
+    # refusal, by the code it was held for.
+    "plan_refused": "refused",
     # The model's spec did not validate, or did not hold to the question's words.
     "intent": "invalid",
     SENT_BACK: "invalid",

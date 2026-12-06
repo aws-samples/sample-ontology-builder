@@ -109,3 +109,15 @@ def test_a_definition_held_already_is_offered_by_id_to_refer_to():
 def test_a_weight_on_a_column_the_catalog_lacks_is_not_held():
     draft = {"meaning": "m", "table": "bank.risk", "figure": times(num(0.6), col("missing"))}
     assert mint("0.6 x missing", draft)[0].held is None
+
+
+def test_a_draft_writing_a_number_past_every_finite_one_holds_no_definition_but_its_meaning():
+    segment = {"table": "bank.risk", "column": "segment", "numbers": [{"value": "A", "number": 1}]}
+    # As a model's JSON reads (1e999 is no double): never minted, its meaning kept.
+    for mapped in (
+        {**segment, "otherwise": float("inf")},
+        {**segment, "numbers": [{"value": "A", "number": float("nan")}]},
+    ):
+        draft = {"meaning": "a graded score", "table": "bank.risk", "figure": {"mapped": mapped}}
+        term, _ = mint("segment score: A is 1, any other 1e999", draft, COMPUTED)
+        assert term.held is None and term.meaning.startswith("a graded score")

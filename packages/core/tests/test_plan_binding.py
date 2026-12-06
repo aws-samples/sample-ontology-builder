@@ -279,11 +279,11 @@ def test_a_weight_on_a_mapping_is_bound_by_the_product_never_by_the_mapping_writ
     )
 
 
-def test_a_number_beside_the_code_s_own_node_or_a_case_is_said_by_its_id_or_as_a_case():
+def test_a_number_beside_the_code_s_own_node_or_a_case_is_said_by_its_word_or_as_a_case():
     d = score()
     kept = placed(spec(measures=[avg_of(times({"definition": d.id}, num(0.6)))]), {d.id: d}).spec
     [m] = misbound(kept, [WEIGHT, d])
-    assert m.written == f"({d.id} * 0.6)"
+    assert m.written == "('risk score' * 0.6)"
     over = {"table": "bank.risk", "column": "overdue_ratio", "op": ">", "value": "0.5"}
     band = {
         "case": {
@@ -293,3 +293,178 @@ def test_a_number_beside_the_code_s_own_node_or_a_case_is_said_by_its_id_or_as_a
     }
     [m] = misbound(spec(measures=[avg_of(times(band, num(0.6)))]), [WEIGHT])
     assert m.written == "(case * 0.6)"
+
+
+def test_a_threshold_compared_with_a_number_alone_binds_as_its_value_does():
+    alone = {"compared": {"expression": col("overdue_ratio"), "op": ">", "other": num(0.3)}}
+    # Bound there, though the spec writes 0.3 elsewhere too.
+    elsewhere = avg_of(times(num(0.3), col("behaviour")))
+    assert misbound(spec(measures=[elsewhere], filters=[alone]), [HIGH]) == []
+    other = {"compared": {"expression": col("utilization_ratio"), "op": ">", "other": num(0.3)}}
+    [m] = misbound(spec(measures=COUNT, filters=[other]), [HIGH])
+    assert (m.part.number, m.written) == ("0.3", "utilization_ratio > 0.3")
+    # Compared with another figure, the number its own: no threshold of it.
+    beside = {"compared": {"expression": col("overdue_ratio"), "op": ">", "other": col("relation")}}
+    [m] = misbound(spec(measures=[elsewhere], filters=[beside]), [HIGH])
+    assert m.written == "(0.3 * behaviour)"
+
+
+OVER_HALF = {"table": "bank.risk", "column": "overdue_ratio", "op": ">", "value": "0.5"}
+
+
+@pytest.mark.parametrize(
+    "figure",
+    [
+        {"case": {"branches": [{"when": OVER_HALF, "then": num(0.6)}]}},
+        {"case": {"branches": [{"when": OVER_HALF, "then": num(1)}], "otherwise": num(0.6)}},
+    ],
+    ids=["result", "otherwise"],
+)
+def test_a_number_written_as_a_case_s_result_is_found_in_the_case(figure):
+    [m] = misbound(spec(measures=[avg_of(figure)]), [WEIGHT])
+    assert (m.part.number, m.written) == ("0.6", "case")
+
+
+def test_a_number_alone_as_a_figure_is_found_by_its_place():
+    [m] = misbound(spec(measures=[*COUNT, avg_of(num(0.6))]), [WEIGHT])
+    assert (m.part.number, m.written) == ("0.6", "measures[1]")
+
+
+def _segment_otherwise(otherwise: float) -> dict:
+    found = _segment(1, 2)
+    return {"mapped": {**found["mapped"], "otherwise": otherwise}}
+
+
+def test_a_mapping_s_number_for_every_other_value_is_one_it_writes():
+    [m] = misbound(spec(measures=[avg_of(_segment_otherwise(0.6))]), [WEIGHT])
+    assert m.written == "mapped(segment)"
+    case = _segment_case(1, 2)
+    case["case"]["otherwise"] = num(0.6)
+    [m] = misbound(spec(measures=[avg_of(case)]), [WEIGHT])
+    assert m.written == "case(segment)"
+
+
+LABELLED = {
+    "table": "bank.risk",
+    "label": "level",
+    "labels": {
+        "branches": [{"when": {"figure": {"measure": 0, "op": ">", "value": 0.3}}, "label": "high"}]
+    },
+}
+
+
+@pytest.mark.parametrize(
+    ("fields", "where"),
+    [
+        ({"compare": [{"measure": 0, "op": ">", "value": 0.3}]}, "compare[0]"),
+        (
+            {
+                "rows_in": [
+                    {
+                        "table": "bank.risk",
+                        "having": {
+                            "aggregation": "max",
+                            "column": "overdue_ratio",
+                            "op": ">",
+                            "value": 0.3,
+                        },
+                    }
+                ]
+            },
+            "rows_in[0].having",
+        ),
+        (
+            {
+                "dimensions": [
+                    {
+                        "table": "bank.risk",
+                        "column": "overdue_ratio",
+                        "label": "band",
+                        "bins": [0.3],
+                    }
+                ]
+            },
+            "dimensions[0]",
+        ),
+        ({"measures": [*COUNT, LABELLED]}, "measures[1].labels.branches[0].when.figure"),
+        ({"top_share": {"percents": [0.3]}}, "top_share"),
+        ({"near": [{"table": "bank.risk", "target": "bank.risk", "within_m": 0.3}]}, "near[0]"),
+    ],
+    ids=["groups compared", "a subject's rows", "bins", "a label's figure", "top share", "near"],
+)
+def test_a_number_written_in_any_field_of_a_number_is_found_by_its_place(fields, where):
+    [m] = misbound(spec(**{"measures": COUNT} | fields), [HIGH])
+    assert (m.part.number, m.written) == ("0.3", where)
+
+
+def test_the_question_s_numbers_the_writer_lists_are_no_place_a_number_is_used():
+    stated = [{"kind": "number", "quote": "over 0.3", "value": 0.3, "op": ">"}]
+    assert misbound(spec(measures=COUNT, stated=stated), [HIGH]) == []
+
+
+def double_score(ratio: HeldDefinition) -> HeldDefinition:
+    """A definition held in parts weighing another: its 2 on the risk score is a part."""
+    found = minted(
+        SNAP,
+        term="double score",
+        source=SOURCE,
+        words="double score: 2 x risk score",
+        table="bank.risk",
+        figure=Expression.model_validate(plus(times(num(2), {"definition": ratio.id}), num(7))),
+        condition=None,
+        others={ratio.id: ratio},
+    )
+    assert found is not None and not found.whole and len(found.parts) == 1
+    return found
+
+
+def test_a_number_on_another_definition_is_bound_by_its_reference_and_said_by_its_word():
+    ratio = score()
+    twice = double_score(ratio)
+    held = {ratio.id: ratio, twice.id: twice}
+    right = placed(spec(measures=[avg_of(times(num(2), {"definition": ratio.id}))]), held).spec
+    assert misbound(right, held.values()) == []
+    wrong = placed(spec(measures=[avg_of(plus({"definition": ratio.id}, num(2)))]), held).spec
+    [m] = misbound(wrong, held.values())
+    assert (m.definition, m.term, m.told(), m.written) == (
+        twice.id,
+        "double score",
+        "'risk score' * 2",
+        "('risk score' + 2)",
+    )
+    [n] = said([m])
+    assert ratio.id not in n.text and "'risk score' * 2" in n.text
+    assert ratio.id not in repair([m]) and "('risk score' + 2)" in repair([m])
+    # A reference to no definition held is said as written.
+    stray = spec(measures=[avg_of(plus({"definition": "d00000000"}, num(2)))])
+    [m] = misbound(stray, held.values())
+    assert m.written == "('d00000000' + 2)"
+
+
+RATIO = score()
+ON_RATIO = {"definition": RATIO.id}
+
+
+@pytest.mark.parametrize(
+    ("measures", "filters", "written"),
+    [
+        ([avg_of(plus(num(2), ON_RATIO))], [], "(2 + 'risk score')"),
+        (
+            COUNT,
+            [{"compared": {"expression": ON_RATIO, "op": ">", "value": 2}}],
+            "'risk score' > 2",
+        ),
+        (
+            COUNT,
+            [{"compared": {"expression": num(2), "op": "<", "other": ON_RATIO}}],
+            "2 < 'risk score'",
+        ),
+    ],
+    ids=["after an operation", "compared", "compared with"],
+)
+def test_a_definition_on_either_side_of_a_number_written_elsewhere_is_said_by_its_word(
+    measures, filters, written
+):
+    twice = double_score(RATIO)
+    [m] = misbound(spec(measures=measures, filters=filters), [RATIO, twice])
+    assert (m.term, m.told(), m.written) == ("double score", "'risk score' * 2", written)

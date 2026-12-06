@@ -21,12 +21,21 @@ wrote by hand in their place.
   and one node, else refused (`held.unapplied`). Never silent.
 
 `canonical` is structure only: + and * chains flattened and sorted, numbers exact, columns
-as (table, column, via), all_of and any_of as sets, an in list as a set, - and / in order,
-a column's values read as numbers as the set of its value -> number pairs, whether written
-as `mapped` or as a CASE testing each value of one column (`case_mapping`): A=1 .. D=4 is
-not A=4 .. D=1, nor any pair moved. No algebra beyond that.
+as (table, column, via), all_of and any_of as sets (one of a single condition, written once
+or more, that condition), an in list as a set, - and / in order, a number compared with
+written as a value or as a number alone alike (`compared_with`), a column's values read as
+numbers as the set of its value -> number pairs, whether written as `mapped` or as a CASE
+testing each value of one column (`case_mapping`): A=1 .. D=4 is not A=4 .. D=1, nor any
+pair moved. No algebra beyond that.
+
+The numbers a structure writes are read off its models' fields (`own_numbers`), never a
+list of them: a field of a number a model gains later is read too. A number of words (the
+person's, the question's) is read as the double a spec holds it as (`_double`): one past
+every double is none, and a part of one (a condition's value past every double) is never
+held.
 """
 
+import math
 import re
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -57,6 +66,7 @@ from core.query.spec import (
     NumbersCompared,
     PlanSpec,
     QuerySpec,
+    column_leaves,
 )
 
 type Node = Expression | ConditionTree | Condition
@@ -358,7 +368,7 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
             return ("definition", x.definition)
         if x.compared is not None:
             c = x.compared
-            other = exact(c.value) if c.value is not None else canonical(_some(c.other))
+            other = canonical(compared_with(c))
             return ("compared", canonical(c.expression), c.op, other)
         if x.figure is not None:
             return ("figure", x.figure.model_dump_json())
@@ -396,17 +406,16 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
 
 def case_mapping(case: Case) -> Mapped | None:
     """A CASE that reads one column's values as numbers, as the `mapped` it is: each branch
-    a column's `=` one value (or `in` several) of one same column, its `then` a number, its
-    `otherwise` a number or none, no value tested twice (a later branch of a value tested
-    before never holds). None for any other CASE (a band of a number, a mix of columns)."""
+    a column's `=` one value (or `in` several, a set) of one same column, alone or as a group
+    of it alone (_alone), its `then` a number, its `otherwise` a number or none, no value
+    tested in two branches (a later branch of a value tested before never holds). None for
+    any other CASE (a band of a number, a mix of columns)."""
     pairs: list[MappedNumber] = []
     column: tuple[str, str, tuple[str, ...]] | None = None
     for branch in case.branches:
-        when = branch.when
-        if isinstance(when, ConditionTree) and len(when.items) == 1 and not when.none_of:
-            when = when.items[0]
+        when = _alone(branch.when)
         if (
-            not isinstance(when, Condition)
+            when is None
             or when.code_set is not None
             or when.reading is not None
             or branch.then.number is None
@@ -415,7 +424,7 @@ def case_mapping(case: Case) -> Mapped | None:
         if when.op == "=" and isinstance(when.value, str):
             values = [when.value]
         elif when.op == "in" and isinstance(when.value, list):
-            values = list(when.value)
+            values = list(dict.fromkeys(when.value))
         else:
             return None
         at = (when.table, when.column, tuple(when.via))
@@ -440,14 +449,27 @@ def case_mapping(case: Case) -> Mapped | None:
         return None
 
 
+def _alone(c: Condition | ConditionTree) -> Condition | None:
+    """The condition on a column `c` is: itself, or the one an all_of or an any_of of it
+    alone holds (written once or more: canonical's group of one). None for any other."""
+    shape = canonical(c)
+    return next((x for x in column_leaves([c]) if canonical(x) == shape), None)
+
+
+def compared_with(c: NumbersCompared) -> Expression:
+    """What `c` compares its number with, as an expression: the other one, or its value as a
+    number alone (one comparison, written either way, as the compiler reads it)."""
+    return c.other if c.other is not None else Expression(number=_some(c.value))
+
+
 def _some[T](x: T | None) -> T:
     assert x is not None
     return x
 
 
 def _group(kind: str, items: list[Hashable]) -> Hashable:
-    """A group of conditions: one of all_of or any_of alone is that one; an all_of in an
-    all_of (an any_of in an any_of) its items."""
+    """A group of conditions, each once: an all_of or an any_of of one condition (written
+    once or more) is that one; an all_of in an all_of (an any_of in an any_of) its items."""
     if kind in ("all_of", "any_of"):
         flat: list[Hashable] = []
         for item in items:
@@ -455,42 +477,56 @@ def _group(kind: str, items: list[Hashable]) -> Hashable:
                 flat += list(cast(tuple[Hashable, ...], item[1]))
             else:
                 flat.append(item)
-        if len(flat) == 1:
-            return flat[0]
-        return (kind, _sorted(set(flat)))
+        each = _sorted(set(flat))
+        return each[0] if len(each) == 1 else (kind, each)
     return (kind, _sorted(set(items)))
 
 
 # The numbers of a structure.
 
 
+def field_values(m: BaseModel) -> Iterator[Any]:
+    """Each value `m`'s own fields hold, a list's items each."""
+    for name in type(m).model_fields:
+        value = getattr(m, name)
+        yield from value if isinstance(value, list) else [value]
+
+
+def own_numbers(m: BaseModel) -> Iterator[Decimal]:
+    """The numbers `m` writes in its own fields, in order: each field of a number (a spec
+    types every number it computes or compares with as one, a finite float; an int is a
+    place or a count of its own), and a condition's values read as numbers."""
+    for value in field_values(m):
+        if type(value) is float:
+            yield exact(value)
+    if isinstance(m, Condition):
+        for v in m.value if isinstance(m.value, list) else [m.value]:
+            if (number := decimal_of(v)) is not None:
+                yield number
+
+
 def literals(x: Any) -> list[Decimal]:
-    """The numbers a structure writes, in order: an expression's, a mapping's, a compared
-    value's, a condition's numeric values (a held definition referred to: none of its)."""
-    found: list[Decimal] = []
-    for _, m in _walk(x):
-        written = m.number if isinstance(m, Expression | MappedNumber) else None
-        if written is not None:
-            found.append(exact(written))
-        elif isinstance(m, Mapped) and m.otherwise is not None:
-            found.append(exact(m.otherwise))
-        elif isinstance(m, NumbersCompared) and m.value is not None:
-            found.append(exact(m.value))
-        elif isinstance(m, Condition):
-            for v in m.value if isinstance(m.value, list) else [m.value]:
-                if (number := decimal_of(v)) is not None:
-                    found.append(number)
-    return found
+    """The numbers a structure writes, in order: each of its models' own (own_numbers; a
+    held definition referred to: none of its)."""
+    return [n for _, m in _walk(x) for n in own_numbers(m)]
+
+
+def _double(written: str | Decimal) -> Decimal | None:
+    """A number written, as the double a spec holds it as (exact): none for one past every
+    double, no number a spec holds (spec.FiniteFloat)."""
+    number = float(written)
+    return exact(number) if math.isfinite(number) else None
 
 
 def written_numbers(words: str) -> set[Decimal]:
     """The numbers words write: digits, a decimal part, thousands grouped by commas, never
     part of a Latin name (t0, x2, q3_sales); a letter of another script after it is a word
-    beside it ("0.3을", "5点"), not of it."""
+    beside it ("0.3을", "5点"), not of it. One past every double is none (_double)."""
     found = set()
     for m in _WRITTEN.finditer(words):
         whole, part = m.group(1).replace(",", ""), m.group(2)
-        found.add(exact(float(f"{whole}.{part}" if part else whole)))
+        if (n := _double(f"{whole}.{part}" if part else whole)) is not None:
+            found.add(n)
     return found
 
 
@@ -498,15 +534,16 @@ def said_numbers(words: str) -> set[Decimal]:
     """The numbers a person's words write, and n/100 of each written "n%"."""
     found = written_numbers(words)
     for m in _PERCENT.finditer(words):
-        share = Decimal(m.group(1)) / 100
-        found.add(exact(float(share)))
+        if (share := _double(Decimal(m.group(1)) / 100)) is not None:
+            found.add(share)
     return found
 
 
 def _percent_of(words: str) -> dict[Decimal, Decimal]:
     return {
-        exact(float(m.group(1))): exact(float(Decimal(m.group(1)) / 100))
+        n: exact(float(Decimal(m.group(1)) / 100))
         for m in _PERCENT.finditer(words)
+        if (n := _double(m.group(1))) is not None
     }
 
 
@@ -565,7 +602,7 @@ def minted(
     parts = [
         p
         for p in parts_of(structure)
-        if exact(float(p.number)) in allowed and _binds(snapshot, table, p.operand, term, others)
+        if _double(p.number) in allowed and _binds(snapshot, table, p.operand, term, others)
     ]
     return held.model_copy(update={"parts": parts}) if parts else None
 
@@ -600,8 +637,8 @@ def _mapping_of(m: BaseModel) -> Mapped | None:
 def parts_of(structure: BaseModel) -> list[HeldPart]:
     """Each number of a structure with where it applies (HeldPart's roles), read from its
     shape alone: a number beside a column under * (a weight), under / on the right (a
-    divisor), under + or - (an addend), a column's or a computed number's threshold, a
-    value read as a number."""
+    divisor), under + or - (an addend), a column's or a computed number's threshold (one
+    compared with a value or a number alone: compared_with), a value read as a number."""
     found: list[HeldPart] = []
     for _, m in _walk(structure):
         if isinstance(m, Expression) and m.op is not None and m.left and m.right:
@@ -633,10 +670,10 @@ def parts_of(structure: BaseModel) -> list[HeldPart]:
                         op=cast(Any, m.op),
                     )
                 )
-        elif isinstance(m, NumbersCompared) and m.value is not None:
+        elif isinstance(m, NumbersCompared) and (value := compared_with(m).number) is not None:
             found.append(
                 HeldPart(
-                    number=str(exact(m.value)),
+                    number=str(exact(value)),
                     role="threshold",
                     operand=m.expression,
                     op=m.op,
