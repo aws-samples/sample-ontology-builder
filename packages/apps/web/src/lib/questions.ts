@@ -183,8 +183,20 @@ export type DocumentEvidence = {
 export type Fallthrough = {
   engine: Engine;
   code?: string;
-  kind: 'shape' | 'not_answerable' | 'compile' | 'run' | 'empty' | 'doubted' | 'intent' | 'failed';
+  kind:
+    | 'shape'
+    | 'not_answerable'
+    | 'compile'
+    | 'run'
+    | 'empty'
+    | 'doubted'
+    | 'intent'
+    | 'sent_back'
+    | 'plan_refused'
+    | 'failed';
   reason: string;
+  /** Of one held from every later path (plan_refused): the construct that held it (join.via). */
+  held_by?: string;
   shape?: string;
   sql?: string;
   /** What is shown of it beside a later path's answer whose SQL its words contradict. */

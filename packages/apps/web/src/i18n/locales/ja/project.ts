@@ -489,6 +489,7 @@ export default {
       empty: '数値がすべて空',
       intent: '解釈に失敗',
       sent_back: '質問や回答の一部を反映できなかった',
+      plan_refused: '選んだ関係を変えないよう、他の経路に回さなかった',
       failed: '失敗',
       linking: { miss: '必要なデータが見つかりません' },
       sparql: { construct_missing: '行どうしを比べる計算がSPARQLにない' },
