@@ -3986,8 +3986,11 @@ def _refuse_contradictions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None
     def equals(conditions: list[Condition]) -> dict[tuple[str, str, tuple[str, ...]], set[str]]:
         found: dict[tuple[str, str, tuple[str, ...]], set[str]] = {}
         for c in conditions:
-            one = not isinstance(c.value, list) or len(c.value) == 1  # `in` of one value
-            if c.op == "=" or (c.op == "in" and one):
+            if c.code_set is not None:
+                continue  # a member of a set on the row's day: no one value required
+            # `=` or `in` of one value (a list of one, or written alone); a list of more is
+            # an `in` of several, no value required.
+            if c.op in ("=", "in") and (not isinstance(c.value, list) or len(c.value) == 1):
                 value = c.value[0] if isinstance(c.value, list) else c.value
                 said = day(value)
                 col = known.get((c.table, c.column))

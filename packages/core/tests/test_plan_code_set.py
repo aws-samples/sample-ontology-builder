@@ -107,6 +107,21 @@ def test_not_in_the_set_keeps_the_rows_of_no_code_and_the_codes_not_members_that
     assert answered(_users("not in")) == [("2026-06-17", 5), ("2026-06-18", 5)]
 
 
+def test_a_figure_s_own_value_beside_a_code_set_is_counted_on_the_rows_both_keep():
+    # The question keeps the users whose code was a member that day; the figure counts the
+    # KR ones among them: no contradiction (a set requires no one value), KR on both days.
+    asked = _users("in")
+    own = [Condition(table="dw.users", column="country_cd", op="=", value="KR")]
+    [figure] = asked.measures
+    spec = asked.model_copy(update={"measures": [figure.model_copy(update={"filters": own})]})
+    assert answered(spec) == [("2026-06-17", 1), ("2026-06-18", 1)]
+    # A value no member holds is no contradiction either: the question's days are kept and
+    # the figure counts none of their rows.
+    none = [Condition(table="dw.users", column="country_cd", op="=", value="TH")]
+    spec = asked.model_copy(update={"measures": [figure.model_copy(update={"filters": none})]})
+    assert answered(spec) == [("2026-06-17", 0), ("2026-06-18", 0)]
+
+
 def test_a_code_set_is_a_plan_only_construct_and_says_what_it_cannot_read():
     assert plan_only(_users("in")) == "code_set"
     wrong = _users("=")

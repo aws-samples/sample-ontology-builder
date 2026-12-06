@@ -104,9 +104,14 @@ def _asked_equal(
 ) -> dict[tuple[str, str, tuple[str, ...]], set[str]]:
     """(table, column, role) -> values required by equality in that logical reading: a day
     by its day, a number of a column of numbers by its value ("4.990" is "4.99"), a text
-    by the values its column stores it as (stored_forms)."""
+    by the values its column stores it as (stored_forms). A condition on a code set asks
+    the row's code be a member of the set on the row's own day (cond.code_set), no value
+    it writes: it requires no one value, and a figure's own value of that column beside it
+    is no contradiction (the SQL keeps the rows both hold)."""
     found: dict[tuple[str, str, tuple[str, ...]], set[str]] = {}
     for c in conditions:
+        if c.code_set is not None:
+            continue
         listed = isinstance(c.value, list)
         # `in` of one value written alone is that value (the plan reads it as a list of one).
         if c.op in ("=", "in") and (not listed or len(c.value) == 1):
