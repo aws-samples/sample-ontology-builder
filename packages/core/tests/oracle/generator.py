@@ -3893,3 +3893,116 @@ def overall_example(c: Chooser, kind: str | None = None) -> Example:
     if kind != "refused" and c.chance(0.2):
         spec["top"] = Top(n=c.int(1, 3), lowest=c.chance(0.3))
     return Example(w, QuerySpec(answerable=True, measures=measures, **spec), feats)
+
+
+# ======================================================================================
+# Definitions the person gave, held (core.query.held): a spec refers to them by id
+# ======================================================================================
+
+# The kinds drawn: a weighted figure, a case, a column's values read as numbers, a threshold
+# on a column (every CompareOp), a threshold on a held figure (a condition referring to a
+# figure), and a held condition under a none_of of the question's own.
+HELD_KINDS = ("weights", "case", "mapped", "threshold", "on_figure", "complement")
+HELD_SOURCE = "conversation:oracle"
+
+
+def held_definition(term: str, *, figure=None, condition=None) -> Any:
+    """A definition held whole of `term`, built as the mint holds one (no words read)."""
+    from core.query.held import HeldDefinition, held_id
+
+    return HeldDefinition(
+        id=held_id(HELD_SOURCE, term),
+        term=term,
+        kind="figure" if figure is not None else "condition",
+        table=PAY,
+        figure=figure,
+        condition=condition,
+        words=term,
+        whole=True,
+    )
+
+
+def _weights(c: Chooser) -> Expression:
+    """Two of the purchase's numbers, each weighted by its own number (distinct weights)."""
+    first, second = c.pick([("amt", "qty"), ("amt", "price"), ("qty", "price")])
+    one, other = c.pick([(0.6, 0.4), (2, 0.5), (1.25, -3), (10, 0.1)])
+    own = lambda name: Expression(column=ColumnRef(table=PAY, column=name))  # noqa: E731
+    return Expression(
+        op="+",
+        left=Expression(op="*", left=Expression(number=one), right=own(first)),
+        right=Expression(op="*", left=Expression(number=other), right=own(second)),
+    )
+
+
+def held_example(c: Chooser, kind: str | None = None) -> tuple[Example, dict[str, Any]]:
+    """A question of purchases that refers to definitions held by id, and those definitions
+    by id: what the interpreter substitutes on its own and the compiler is given placed."""
+    w = expression_world(c)
+    kind = kind or c.pick(HELD_KINDS)
+    feats = set(w.features) | {f"held.{kind}"}
+    held: dict[str, Any] = {}
+
+    def hold(d: Any) -> Expression | ConditionTree:
+        held[d.id] = d
+        if d.kind == "figure":
+            return Expression(definition=d.id)
+        return ConditionTree(definition=d.id)
+
+    figure: Expression | None = None
+    filters: list[Condition | ConditionTree] = []
+    if kind == "weights":
+        figure = _weights(c)
+    elif kind == "case":
+        figure = _case(c, w)
+    elif kind == "mapped":
+        figure = _combined(c, _tier(c), _number(c), "*+")
+    elif kind == "threshold":
+        on = c.pick(["amt", "qty", "price"])
+        op = c.pick(["=", "!=", ">", ">=", "<", "<="])
+        value = c.pick(["0", "1", "1.25", "3", "-2.5"])
+        filters.append(
+            hold(
+                held_definition(
+                    "high", condition=Condition(table=PAY, column=on, op=op, value=value)
+                )
+            )
+        )
+    elif kind == "on_figure":
+        figure = _weights(c)
+    else:  # complement
+        filters.append(
+            ConditionTree(none_of=[hold(held_definition("kept", condition=_across(c, w)))])
+        )
+    measures: list[Measure] = []
+    if figure is not None:
+        reference = hold(held_definition("score", figure=figure))
+        assert isinstance(reference, Expression)
+        if c.chance(0.3):
+            reference = Expression(op="*", left=reference, right=_number(c))
+        measures.append(
+            Measure(
+                table=PAY,
+                aggregation=c.pick(["sum", "avg", "min", "max"]),
+                label="점수",
+                expression=reference,
+            )
+        )
+    if kind == "on_figure":
+        score = next(iter(held.values()))
+        compared = ConditionTree(
+            compared=NumbersCompared(
+                expression=Expression(definition=score.id),
+                op=c.pick(["=", "!=", ">", ">=", "<", "<="]),
+                value=c.pick([0, 1, 2.5, 10]),
+            )
+        )
+        filters.append(hold(held_definition("high score", condition=compared)))
+    if not measures or c.chance(0.3):
+        measures.append(Measure(table=PAY, aggregation="count", label="건수"))
+    spec: dict[str, Any] = {"measures": measures, "filters": filters}
+    if c.chance(0.5):
+        by = c.pick([(PAY, "platform"), (PLAYERS, "country"), (PAY, "player_id"), (PAY, "tier")])
+        spec["dimensions"] = [Dimension(table=by[0], column=by[1], label="기준")]
+    if c.chance(0.3):
+        spec["sort"] = Sort(measure=0, lowest=c.chance(0.5))
+    return Example(w, QuerySpec(answerable=True, **spec), feats), held
