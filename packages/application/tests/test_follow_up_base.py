@@ -1,14 +1,27 @@
 """What a later turn of a conversation is read on: the answer shown before it (its SQL, its
 columns, as its path wrote it) and the words defined in the turns before it, read as told,
-never asked again. Synthetic conversation only."""
+never asked again, nor held to its reading as its own replies are (told_earlier).
+Synthetic conversation only."""
 
 from datetime import UTC, datetime, timedelta
 
+from application.analysis.analysis import Stop
+from application.artifacts import InMemoryArtifactStore
+from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
+from application.projects.source_store import InMemorySourceRepository
 from application.questions.conversation_state import previous_of
-from application.questions.question_store import KnowledgeAdded, Question, TermAnswer
+from application.questions.question_runner import QuestionRunner
+from application.questions.question_store import (
+    InMemoryQuestionRepository,
+    KnowledgeAdded,
+    Question,
+    TermAnswer,
+)
 from application.questions.question_terms import TermLearning
-from core.knowledge.model import KnowledgeSnapshot
+from application.questions.scoped_sql import Billed
+from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.answer import Answer
+from core.query.firewall import EVERYTHING
 from core.query.spec import Clarification, Option
 
 AT = datetime(2026, 9, 30, tzinfo=UTC)
@@ -133,3 +146,70 @@ def test_a_pick_of_a_choice_is_that_question_s_value_not_a_definition():
     turns = [asking, picked, follow]
     _, words = Learning(turns)._told(follow, snapshot(), turns, set())
     assert words == []
+
+
+def test_the_words_told_in_a_turn_before_it_are_passed_on_as_told_earlier(monkeypatch):
+    # FSI told in reply to the first question; SSF in reply to what the follow-up itself
+    # asked back. Both are in hand; only FSI is told earlier: read with, while SSF, its
+    # own, is held to its reading (told_parts.spec_unheld).
+    ssf = Clarification(kind="term", term="SSF", question="What is SSF?")
+    turns = [
+        asked_back(1, "term"),
+        answered(
+            2,
+            "SELECT 1",
+            question="question 1",
+            term_answer=TermAnswer(question_id="q1", text="FSI is assets over debts"),
+            applied_answer=KnowledgeAdded(term="FSI", meaning="assets over debts"),
+        ),
+        turn(
+            3,
+            status="clarified",
+            answer=Answer(
+                question="question 3",
+                status="needs_clarification",
+                clarification=ssf,
+                knowledge_version=1,
+            ),
+        ),
+        turn(
+            4,
+            question="question 3",
+            status="running",
+            term_answer=TermAnswer(question_id="q3", text="SSF is load over 100"),
+        ),
+    ]
+    store = InMemoryQuestionRepository()
+    for question in turns:
+        store.put(question)
+    runner = QuestionRunner(
+        store,
+        InMemoryKnowledgeRepository(),
+        InMemoryArtifactStore(),
+        InMemorySourceRepository(),
+        "unused",
+        model_client=lambda: None,
+        query_factory=lambda *_: None,
+        translate=lambda *_: {"sql": "SELECT 1"},
+    )
+    own = TermKnowledge(
+        term="SSF",
+        meaning="load over 100",
+        source="conversation:c",
+        added_by="alice",
+        added_at=AT,
+    )
+    monkeypatch.setattr(runner, "snapshot", lambda *_: snapshot())
+    monkeypatch.setattr(runner, "relations", lambda *_: lambda name: name)
+    monkeypatch.setattr(runner, "_learn", lambda _q, shot, _a: (shot, own, [own]))
+    calls = []
+
+    def ask(*_args, **options):
+        calls.append(options)
+        return answered(4, "SELECT 1").answer
+
+    monkeypatch.setattr(runner, "ask", ask)
+    runner._answered(turns[3], EVERYTHING, None, Stop("p", "q4", lambda: False), Billed())
+    [options] = calls
+    assert {w["term"] for w in options["answered"]} == {"FSI", "SSF"}
+    assert options["told_earlier"] == ["FSI"]

@@ -685,6 +685,11 @@ KO = {
         "첫 해석이 계산할 수 없는 수치 하나 때문에 질문 전체에 답하지 않아, 나머지를 답하도록 "
         "다시 해석했습니다."
     ),
+    # Sent back before it compiled (spec_attempt.SENT_BACK): a condition, a number told, a
+    # value or a word it left out or read otherwise; what, said by its sent_back notes.
+    "answer.retried_sent_back": (
+        "첫 해석이 질문이나 답해 주신 말의 일부를 담지 않아 다시 해석했습니다."
+    ),
     "answer.constant_figure_kept": "{measure}은(는) 모든 그룹에서 {value}(으)로 같습니다.",
     "answer.catalog_linked": "질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).",
     # What the question asked to be shown that the result does not show as asked (in its

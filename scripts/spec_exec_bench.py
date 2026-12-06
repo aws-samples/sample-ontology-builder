@@ -18,8 +18,10 @@ for each step (`twin` a list, each naming it back), so a pass of each tells that
 read as asked. A follow-up names the question asked before it (`previous`, with its own
 expected rows): that is asked first, and the case is asked after it in one conversation,
 as the question runner asks one (conversation_state: the turns before it and the answer
-it builds on); a case whose rows are said to be only these columns (`only`) fails an
-answer with a column more (a follow-up asked to leave one out).
+it builds on; the definitions told, told in reply to the question before it: told_earlier);
+a case whose rows are said to be only these columns (`only`) fails an answer with a column
+more (a follow-up asked to leave one out). Two joins of the same tables (two roles) are
+told apart by their own ids ([child, parent, pairs, {"id": ...}]).
 
 Each case is asked through core.query.answer.answer, the entry the product writes a
 QuerySpec by (the model engine, the review, the retries), with the QuerySpec path alone
@@ -81,6 +83,7 @@ from model_budget import Budgeted, BudgetSpent, cost
 from core.query.answer import ROUTE_UNWRITTEN
 from core.query.context import ContextTooLarge, EmptyBlock, ModelBusy
 from core.query.record_source import REQUIRED
+from core.query.spec_attempt import SENT_BACK
 
 if TYPE_CHECKING:
     from core.knowledge.model import KnowledgeSnapshot
@@ -125,6 +128,7 @@ FELL = {
     ROUTE_UNWRITTEN: "refused",
     # The model's spec did not validate, or did not hold to the question's words.
     "intent": "invalid",
+    SENT_BACK: "invalid",
     "period.unstated": "invalid",
     REQUIRED: "invalid",
     ContextTooLarge.code: "model_error",
@@ -264,7 +268,14 @@ def read_world(path: Path) -> World:
             semantics.table(t["id"], columns, t.get("role", "event"), **_extra(t, _TABLE_KEYS))
         )
         types[t["id"]] = {c["name"]: c["type"] for c in t["columns"]}
-    joins = [semantics.join(j[0], j[1], *[tuple(p) for p in j[2]]) for j in data.get("joins", [])]
+    # A join is [child, parent, pairs], with what it is besides when two relate the same
+    # tables (its own id, its coverage): [child, parent, pairs, {"id": ...}].
+    joins = [
+        semantics.join(j[0], j[1], *[tuple(p) for p in j[2]]).model_copy(
+            update=j[3] if len(j) > 3 else {}
+        )
+        for j in data.get("joins", [])
+    ]
     snapshot = semantics.snapshot(tables, joins)
     rows = {
         table: [
@@ -666,6 +677,7 @@ def run_case(
         review=review,
         previous=previous,
         history=history,
+        told_before=True,
     )
     return own | said
 
@@ -727,9 +739,13 @@ def _asked(
     review: bool,
     previous: PreviousAnswer | None = None,
     history: list[dict[str, str]] | None = None,
+    told_before: bool = False,
 ) -> tuple[dict[str, Any], Answer | None]:
     """One question asked through the answer path (in a conversation: the answer it
-    builds on and the turns before it), its record and the answer."""
+    builds on and the turns before it), its record and the answer. `told_before`: its
+    told definitions were told in the turn before it (a follow-up's, given in reply to
+    the question it builds on), passed on as the question runner passes those
+    (told_earlier)."""
     from core.query.answer import answer
     from core.query.engines import ModelSpecEngine
     from core.query.previous_answer import following
@@ -763,6 +779,7 @@ def _asked(
                 run_sql=run_sql,
                 today=semantics.TODAY,
                 answered=answered or None,
+                told_earlier=[t["term"] for t in answered] if told_before else None,
                 later=(),
                 check=review,
                 history=history or None,

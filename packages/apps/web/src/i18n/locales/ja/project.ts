@@ -488,6 +488,7 @@ export default {
       doubted: '検証で質問と別の計算と判断',
       empty: '数値がすべて空',
       intent: '解釈に失敗',
+      sent_back: '質問や回答の一部を反映できなかった',
       failed: '失敗',
       linking: { miss: '必要なデータが見つかりません' },
       sparql: { construct_missing: '行どうしを比べる計算がSPARQLにない' },
