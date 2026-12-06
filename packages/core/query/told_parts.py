@@ -47,7 +47,9 @@ from core.query.spec import QuerySpec
 # A number as a definition or a SQL writes it: digits, a decimal part, thousands grouped by
 # commas ("1,000"), never part of a word or a name (t0, m2, x2). Its sign is not read: a
 # SQL's -5 is a negation of the literal 5.
-_NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?!\w)")
+# A unit or particle of any other script after the digits ("10점", "0.3을", "2倍") is no
+# part of the number; a Latin letter or digit after them makes a name (q3, x2), no number.
+_NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?![A-Za-z0-9_])")
 # Where one part of a definition ends: a sentence's end followed by space, a line.
 _PIECE = re.compile(r"(?<=[.;!?。])\s+|\n+")
 # A value a definition writes between quote marks, on one line: straight quotes opening
@@ -181,6 +183,8 @@ class _Answered:
     meaning: str
     assumption: str = ""
     offered: tuple[str, ...] = ()
+    # What they were asked of it (computed_terms.ASKED_FORMULA: how it is computed).
+    asked: str = ""
 
 
 _answered: ContextVar[tuple[_Answered, ...]] = ContextVar("told_answered", default=())
@@ -211,6 +215,7 @@ def told_with(
                 str(a.get("meaning", "")),
                 str(a.get("assumption", "") or ""),
                 _offered(a),
+                str(a.get("asked", "") or ""),
             )
             for a in answered or ()
         )
@@ -221,6 +226,14 @@ def told_with(
     finally:
         _asked.reset(said)
         _answered.reset(token)
+
+
+def formulas_asked() -> list[str]:
+    """The words the person was asked how to compute in this conversation's replies (an
+    answer whose `asked` is computed_terms.ASKED_FORMULA), as they were asked."""
+    from core.query.computed_terms import ASKED_FORMULA
+
+    return [a.term for a in _answered.get() if a.asked == ASKED_FORMULA and a.term.strip()]
 
 
 def beside(meaning: str, said: str) -> str:

@@ -1,7 +1,7 @@
 import { ArrowRight, ChevronRight, Database, Fingerprint, Sigma, Table2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import type { Answer } from '../../lib/questions';
+import { isCondition, type Answer } from '../../lib/questions';
 import type { BoardValue } from './answer-board';
 import type { AnswerMapNode } from './answer-map';
 import type { MapSelection } from './AnswerMap';
@@ -68,7 +68,7 @@ export function AnswerMeasureOrigins({
           : [];
         const filters = [
           ...(metric?.filters ?? []).map((filter) => ({ ...filter, table: metric!.table })),
-          ...(measure?.filters ?? []),
+          ...(measure?.filters ?? []).filter(isCondition),
         ].map((filter) => {
           const label =
             snapshot?.tables

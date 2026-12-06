@@ -393,7 +393,7 @@ def _condition_text(c: BoundCondition) -> str:
 def _group_text(kind: str, inner: list[str]) -> str:
     if kind == "none_of":
         return f"not ({' or '.join(inner)})"
-    joined = f" {kind.removesuffix('_of')} ".join(inner)
+    joined = f" {'and' if kind == 'all_of' else 'or'} ".join(inner)
     return f"({joined})"
 
 
@@ -467,13 +467,15 @@ def _tree_notes(said: Said, node: Part, c: BoundCondition, measure: str | None) 
     """A tree, or numbers compared, of the question's rows or of a figure's own (cond.tree):
     said in words, and where a row of no value falls; each column's condition keeping NULL
     rows said as one alone is."""
-    condition = condition_said(c)
+    cases: list[BoundCase] = []
+    condition = condition_said(c, cases=cases)
     if measure is None:
         said.add(node, note("filter.tree", condition=condition))
     else:
         said.add(node, note("measure.filter_tree", measure=measure, condition=condition))
     if _negates(c):
         said.add(node, note("filter.tree_null"))
+    _cases_notes(said, node, measure, cases)
     for p in predicates_in(c):
         _null_kept(said, node, p)
 
@@ -481,23 +483,24 @@ def _tree_notes(said: Said, node: Part, c: BoundCondition, measure: str | None) 
 def _row_labels_notes(said: Said, k: GrainKey) -> None:
     """A breakdown by labels (dim.labels): each label's condition, in order."""
     assert k.labels is not None
-    branches = [(condition_said(c), label) for c, label in k.labels.branches]
+    cases: list[BoundCase] = []
+    branches = [(condition_said(c, cases=cases), label) for c, label in k.labels.branches]
     chosen = _labels_said(branches, k.labels.otherwise)
     said.add(k, note("groups.labels", dimension=k.label, branches=chosen))
     if any(_negates(c) for c, _ in k.labels.branches):
         said.add(k, note("filter.tree_null"))
+    _cases_notes(said, k, k.label, cases)
     for c, _ in k.labels.branches:
         for p in predicates_in(c):
             _null_kept(said, k, p)
 
 
-def _expression_notes(said: Said, n: TimedAgg | TimelessAgg, e: BoundExpression) -> None:
-    label = n.measure.label
-    cases: list[BoundCase] = []
-    formula = formula_text(e, cases=cases)
-    said.add(n, note("measure.expression", measure=label, formula=formula))
+def _cases_notes(said: Said, node: Part, label: str | None, cases: list[BoundCase]) -> None:
+    """Each case a formula said by its place ([1], formula_text) holds, said apart in words:
+    its branches in order, then what is left (expression.case; filter.case of the question's
+    conditions, no figure's). A branch's number said may hold a case of its own, said after."""
     k = 0
-    while k < len(cases):  # a branch's number said may hold a case of its own, said after
+    while k < len(cases):
         case = cases[k]
         k += 1
         rest = (
@@ -509,9 +512,20 @@ def _expression_notes(said: Said, n: TimedAgg | TimelessAgg, e: BoundExpression)
             (condition_said(c, cases=cases), formula_text(x, cases=cases)) for c, x in case.branches
         ]
         chosen = _branches_said(branches, rest)
-        said.add(n, note("expression.case", measure=label, case=f"[{k}]", branches=chosen))
+        if label is None:
+            said.add(node, note("filter.case", case=f"[{k}]", branches=chosen))
+        else:
+            said.add(node, note("expression.case", measure=label, case=f"[{k}]", branches=chosen))
         if any(_negates(c) for c, _ in case.branches):
-            said.add(n, note("filter.tree_null"))
+            said.add(node, note("filter.tree_null"))
+
+
+def _expression_notes(said: Said, n: TimedAgg | TimelessAgg, e: BoundExpression) -> None:
+    label = n.measure.label
+    cases: list[BoundCase] = []
+    formula = formula_text(e, cases=cases)
+    said.add(n, note("measure.expression", measure=label, formula=formula))
+    _cases_notes(said, n, label, cases)
     for m in dict.fromkeys(mapped_of(e)):
         numbers = ", ".join(f"{value} = {format(number, 'f')}" for value, number in m.numbers)
         column = _column_label(m.column)
@@ -1195,7 +1209,9 @@ def _column(c: BoundColumn) -> str:
 
 def _predicate(p: Any) -> str:
     if isinstance(p, BoundPredicate):
-        return f"{_column(p.column)} {p.op} {_value(p.values)}".strip()
+        # A code set is named by its id (its codes are the dictionary's on the row's day).
+        value = p.code_set.id if p.code_set is not None else _value(p.values)
+        return f"{_column(p.column)} {p.op} {value}".strip()
     if isinstance(p, BoundCompared | BoundTree):
         return _condition_text(p)
     if isinstance(p, InPeriod):
@@ -1396,8 +1412,9 @@ def describe(node: Part) -> dict[str, Any]:
     elif isinstance(node, Sort):
         out.update(
             keys=[
-                f"{k.output} {'desc' if k.desc else 'asc'}"
-                f" nulls {'first' if k.nulls_first else 'last'}"
+                # A key by place among ranges or labels says them (dim.bins, dim.labels).
+                f"{k.output}{f' among ({", ".join(k.among)})' if k.among else ''}"
+                f" {'desc' if k.desc else 'asc'} nulls {'first' if k.nulls_first else 'last'}"
                 for k in node.keys.keys
             ],
             **({"first": "the row read beyond those shown"} if node.beyond_first else {}),
