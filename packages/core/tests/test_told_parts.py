@@ -420,3 +420,15 @@ def test_sql_writing_a_told_quoted_label_otherwise_is_written_again_once_told_wh
     retry = told(model.calls[1])
     assert "'High Risk Zone'" in retry and TOLD_UNHELD not in retry
     assert "'High Risk Zone'" in got.sql
+
+
+def test_a_number_with_a_unit_or_particle_of_another_script_is_read():
+    """'0.3을', '10점', '2倍': the digits are the number, the letters after them its unit or
+    particle; a Latin letter or digit after them makes a name, no number (q3, x2, v1.2)."""
+    from core.query.told_parts import numbers
+
+    assert numbers("비율이 0.3을 넘으면") == [0.3]
+    assert numbers("10점 이상, 3.5배") == [10.0, 3.5]
+    assert numbers("2倍") == [2.0]
+    assert numbers("1,000원") == [1000.0]
+    assert numbers("q3 값과 x2, v1.2") == []

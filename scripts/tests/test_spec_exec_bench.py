@@ -46,7 +46,35 @@ def test_the_case_files_hold_their_rules():
         "case-labels",
         "measure-overall",
         "rank-then-filter",
+        "inner-tree",
     }
+
+
+def test_a_chain_has_a_twin_for_each_step_and_a_case_of_a_unit_not_on_main_no_spec():
+    world = next(w for w in WORLDS if w.name == "composition")
+    by_id = {c.id: c for c in world.cases}
+    full = by_id["comp_full"]
+    assert len(full.twins) == 6
+    # Each step's twin names the full chain (and its paraphrase) back, and differs from it.
+    assert all({"comp_full", "comp_full_paraphrase"} <= set(by_id[t].twins) for t in full.twins)
+    # What main cannot say carries rows and a derivation, no spec; what it can, a spec.
+    assert all((c.spec is None) == bool(c.until) for c in world.cases)
+    assert {c.until for c in world.cases} == {"", "inner-tree", "case-labels"}
+
+
+def test_the_rules_find_a_twin_that_does_not_name_the_case_back_and_a_follow_up_unbuilt(
+    tmp_path,
+):
+    data = json.loads((bench.CASES / "composition.json").read_text(encoding="utf-8"))
+    cases = {c["id"]: c for c in data["cases"]}
+    cases["comp_full_top_3"]["twin"] = ["comp_full"]
+    del cases["comp_follow_keeps_matches"]["previous"]["spec"]
+    cases["comp_follow_drops_matches"]["previous"]["question"]["en"] = ""
+    (tmp_path / "composition.json").write_text(json.dumps(data), encoding="utf-8")
+    said = bench.problems(bench.worlds(tmp_path))
+    assert "comp_full_paraphrase: its twin comp_full_top_3 names comp_full as its own" in said
+    assert "comp_follow_keeps_matches/previous: no reference spec (a case on main has one)" in said
+    assert "comp_follow_drops_matches/previous: no en question" in said
 
 
 def test_each_reference_spec_gives_its_case_s_rows_and_not_its_twin_s():
@@ -292,16 +320,17 @@ def test_max_calls_stops_the_run_and_the_rest_is_unasked():
     assert (totals["asked"], totals["unasked"], totals["passed"]) == (2, 2, 2)
 
 
-def case(expected, *, ordered=False, either=(), by_language=None):
+def case(expected, *, ordered=False, either=(), by_language=None, only=False):
     return bench.Case(
         id="c",
         world="w",
         reading="r",
-        twin="t",
+        twins=("t",),
         questions={"ko": "q", "en": "q"},
         expected=expected,
         derivation="d",
         ordered=ordered,
+        only=only,
         either=list(either),
         by_language=by_language or {},
     )
@@ -390,6 +419,88 @@ def test_told_definitions_are_added_as_terms_and_sent_as_answered():
     assert world.snapshot.terms == []
 
 
+class Heard:
+    """A scripted engine that keeps what each request was asked in: the answer it builds
+    on (previous_answer) and the turns before it."""
+
+    name = "scripted"
+
+    def __init__(self, spec):
+        self.spec, self.heard = spec, []
+
+    def author(self, request):
+        from core.query.previous_answer import previous_answer
+
+        self.heard.append((previous_answer(), request.history))
+        return bench.Scripted(self.spec).author(request)
+
+
+def test_a_follow_up_is_asked_after_its_question_on_the_answer_shown_before_it():
+    world, keeps = BY_ID["comp_follow_keeps_matches"]
+    first, then = Heard(keeps.previous.spec), Heard(keeps.spec)
+    found = bench.run_case(
+        world, keeps, "ko", client=bench.NoModel(), model="scripted", engine=then, before=first
+    )
+    assert found["stage"] == "pass", found
+    assert found["previous"]["stage"] == "pass"
+    assert found["previous"]["question"] == "7월 선수별 킬 합계와 경기 수를 보여 주세요."
+    # The first question is asked on no answer; the follow-up on the July answer, its spec
+    # and columns, and in the light of that turn, as the question runner asks it.
+    assert first.heard == [(None, None)]
+    ((previous, history),) = then.heard
+    assert previous.question == keeps.previous.questions["ko"]
+    assert previous.engine == "queryspec"
+    # The July of the answer shown: its days, as the answer path found them.
+    assert (previous.spec.period.start.isoformat(), previous.spec.period.end.isoformat()) == (
+        "2026-07-01",
+        "2026-07-31",
+    )
+    assert len(previous.columns) == 3
+    assert [t["question"] for t in history] == [keeps.previous.questions["ko"]]
+
+
+def test_a_follow_up_whose_first_answer_is_wrong_is_not_asked():
+    world, keeps = BY_ID["comp_follow_keeps_matches"]
+    then = Heard(keeps.spec)
+    # The first answer for August, not July: not the answer the follow-up builds on.
+    found = bench.run_case(
+        world,
+        keeps,
+        "en",
+        client=bench.NoModel(),
+        model="scripted",
+        engine=then,
+        before=bench.Scripted(keeps.spec),
+    )
+    assert (found["stage"], found["code"]) == ("previous", "wrong_rows")
+    assert found["previous"]["rows"] and then.heard == []
+    assert bench.summary([found])["stages"] == {"previous": 1}
+
+
+def test_an_answer_keeping_a_column_asked_out_is_wrong_and_one_dropping_a_kept_one_too():
+    world, keeps = BY_ID["comp_follow_keeps_matches"]
+    _, drops = BY_ID["comp_follow_drops_matches"]
+
+    def asked(case, spec):
+        return bench.run_case(
+            world,
+            case,
+            "ko",
+            client=bench.NoModel(),
+            model="scripted",
+            engine=bench.Scripted(spec),
+            before=bench.Scripted(case.previous.spec),
+        )
+
+    kept = asked(drops, keeps.spec)
+    assert (kept["stage"], kept["problem"]) == ("wrong_rows", "width: 3 columns, expected 2")
+    dropped = asked(keeps, drops.spec)
+    assert (dropped["stage"], dropped["problem"]) == ("wrong_rows", "width: 2 columns, expected 3")
+    # A column more is said, not failed, where the case does not show only its columns.
+    assert bench.matched(case([["P1", 14]]), [["P1", "14", "3"]])[0]
+    assert not bench.matched(case([["P1", 14]], only=True), [["P1", "14", "3"]])[0]
+
+
 def test_only_a_claude_model_is_asked():
     assert bench.claude_only("global.anthropic.claude-sonnet-5-5")
     with pytest.raises(SystemExit):
@@ -399,7 +510,7 @@ def test_only_a_claude_model_is_asked():
 
 def test_the_check_runs_from_main_with_no_model(capsys):
     assert bench.main(["--check"]) == 0
-    assert "cases in 6 worlds hold" in capsys.readouterr().out
+    assert "cases in 7 worlds hold" in capsys.readouterr().out
 
 
 def test_the_filter_picks_cases_by_id_reading_or_world():

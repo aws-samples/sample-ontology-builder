@@ -419,6 +419,7 @@ export default {
     tree_null:
       "A row with no value meets no condition on that value, so it is in each 'not' condition.",
     tree: 'Counted only rows where {{condition}}.',
+    case: '{{case}} is, on each row, the value of the first condition the row meets: {{branches}}.',
     matched_values:
       "{{column}}: counted the {{n}} values holding '{{pattern}}' as a word: {{values}}.",
     shared_name:

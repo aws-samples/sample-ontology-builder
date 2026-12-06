@@ -13,10 +13,16 @@ by the helpers the core tests use (test_query_semantics: table, column, join, sn
 its rows, and its cases, each with a question in Korean and English, the definitions the
 person already gave in a reply (as `answered`, the words added as terms), the expected
 rows and the one-line sum that gave them. A case marked `until` needs a unit not on main
-yet: it shows when that unit starts passing. A case marked `"expect": "ask"` is right when
-the reading asks back (a word the answer needs that nothing given defines) and wrong when it
-answers, whatever rows it gives; its twin, the same question with what it lacked told,
-expects rows.
+yet: it shows when that unit starts passing. A case of a chain of steps may have a twin
+for each step (`twin` a list, each naming it back), so a pass of each tells that step was
+read as asked. A follow-up names the question asked before it (`previous`, with its own
+expected rows): that is asked first, and the case is asked after it in one conversation,
+as the question runner asks one (conversation_state: the turns before it and the answer
+it builds on); a case whose rows are said to be only these columns (`only`) fails an
+answer with a column more (a follow-up asked to leave one out). A case marked
+`"expect": "ask"` is right when the reading asks back (a word the answer needs that nothing
+given defines) and wrong when it answers, whatever rows it gives; its twin, the same
+question with what it lacked told, expects rows.
 
 Each case is asked through core.query.answer.answer, the entry the product writes a
 QuerySpec by (the model engine, the review, the retries), with the QuerySpec path alone
@@ -26,6 +32,8 @@ within 1e-6, a midnight its day; rows in any order unless the case says ordered)
 answer's columns that give them (a column more is said, not failed). What is recorded of
 each run: the specs written, the SQL, the rows, and pass, or where it failed:
 
+- previous: the question a follow-up builds on did not end with its own rows (the
+  follow-up is not asked);
 - asked_back: it asked a question back; refused: it said the question cannot be
   answered (a shape or data it does not have); split: it split the question;
 - invalid: the model's spec did not validate (or did not hold to the question's words);
@@ -67,7 +75,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
@@ -82,6 +90,7 @@ if TYPE_CHECKING:
     from core.knowledge.model import KnowledgeSnapshot
     from core.query.answer import Answer
     from core.query.engines import Authored, SpecEngine, SpecRequest
+    from core.query.previous_answer import PreviousAnswer
     from core.query.spec import QuerySpec
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,6 +105,7 @@ STAGES = (
     "pass",
     "wrong_rows",
     "answered",
+    "previous",
     "asked_back",
     "refused",
     "split",
@@ -172,13 +182,17 @@ def helpers() -> tuple[ModuleType, ModuleType]:
 class Case:
     id: str
     world: str
-    # The reading the case and its twin tell apart (a label shared by the pair).
+    # The reading the case and its twins tell apart (a label shared by the pair): one
+    # twin, or one for each step of a chain, each naming this case among its own.
     reading: str
-    twin: str
+    twins: tuple[str, ...]
     questions: dict[str, str]
     expected: list[list[Any]]
     derivation: str
     ordered: bool = False
+    # The answer shows only the expected columns: a column more is wrong (a follow-up
+    # asked to leave one out), not said.
+    only: bool = False
     # Other row sets that are also right (a reading the words leave open).
     either: list[list[list[Any]]] = field(default_factory=list)
     # The expected rows of a language whose answer names its own words (a label the
@@ -199,6 +213,9 @@ class Case:
     # and the scripted engine's answer (--check). One by language when it quotes the
     # question (a period's quote).
     spec: dict[str, Any] | None = None
+    # The question asked before it in the conversation, with its own expected rows and
+    # spec: the answer this case, a follow-up, builds on.
+    previous: Case | None = None
 
     def spec_in(self, language: str) -> dict[str, Any] | None:
         if self.spec is None or "answerable" in self.spec:
@@ -269,27 +286,42 @@ def read_world(path: Path) -> World:
         for table, found in data["rows"].items()
     }
     name = path.stem
-    cases = [
-        Case(
-            id=c["id"],
-            world=name,
-            reading=c["reading"],
-            twin=c["twin"],
-            questions=c["question"],
-            expected=c.get("expected", {}).get("rows", []),
-            derivation=c["derivation"],
-            ordered=c.get("expected", {}).get("ordered", False),
-            either=c.get("expected", {}).get("either", []),
-            by_language=c.get("expected", {}).get("by_language", {}),
-            told=c.get("told", []),
-            uses=c.get("uses", []),
-            until=c.get("until", ""),
-            spec=c.get("spec"),
-            expect=c.get("expect", "rows"),
-        )
-        for c in data["cases"]
-    ]
+    cases = [_case(c, name) for c in data["cases"]]
     return World(name, snapshot, rows, cases, types)
+
+
+def _case(c: dict[str, Any], world: str) -> Case:
+    twin = c.get("twin", [])
+    before = c.get("previous")
+    expected = c.get("expected", {})
+    return Case(
+        id=c["id"],
+        world=world,
+        reading=c["reading"],
+        twins=(twin,) if isinstance(twin, str) else tuple(twin),
+        questions=c["question"],
+        expected=expected.get("rows", []),
+        derivation=c.get("derivation", ""),
+        ordered=expected.get("ordered", False),
+        only=expected.get("only", False),
+        either=expected.get("either", []),
+        by_language=expected.get("by_language", {}),
+        told=c.get("told", []),
+        uses=c.get("uses", []),
+        until=c.get("until", ""),
+        spec=c.get("spec"),
+        expect=c.get("expect", "rows"),
+        # The question before it: a case of its own words, rows and spec, asked first.
+        previous=(
+            _case(
+                {"id": f"{c['id']}/previous", "reading": c["reading"], "told": c.get("told", [])}
+                | before,
+                world,
+            )
+            if before is not None
+            else None
+        ),
+    )
 
 
 _TABLE_KEYS = {"id", "role", "columns"}
@@ -304,47 +336,48 @@ def worlds(folder: Path = CASES) -> list[World]:
 
 
 def problems(found: list[World]) -> list[str]:
-    """What breaks the case files' rules: an id once across all files; a twin in its file,
-    each the other's, of the same reading, with other expected rows (or the pair tells
-    nothing apart); a derivation; a question in each language; a told definition in
-    words; every value a code column holds listed among its values (what the model is
-    shown of it); every row as wide as its table; a reference spec for each case on main
-    (`spec`); a case expecting a question back expects no rows, its twin rows."""
+    """What breaks the case files' rules: an id once across all files; a twin (or each
+    of its twins) in its file, naming it back, of the same reading, with other expected
+    rows (or the pair tells nothing apart); a derivation; a question in each language; a
+    told definition in words; every value a code column holds listed among its values
+    (what the model is shown of it); every row as wide as its table; a reference spec for
+    each case on main (`spec`), and for the question a follow-up on main builds on; that
+    question's own words, rows and derivation; a case expecting a question back expects
+    no rows, its twin rows."""
     said: list[str] = []
     seen: Counter[str] = Counter(c.id for w in found for c in w.cases)
     said += [f"{id}: two cases of one id" for id, n in seen.items() if n > 1]
     for world in found:
         by_id = {c.id: c for c in world.cases}
         for case in world.cases:
-            twin = by_id.get(case.twin)
-            if twin is None:
-                said.append(f"{case.id}: its twin {case.twin} is not in {world.name}")
-            elif twin.twin != case.id:
-                said.append(f"{case.id}: its twin {twin.id} names {twin.twin} as its own")
-            elif twin.reading != case.reading:
-                said.append(f"{case.id}: its twin {twin.id} is of another reading")
-            elif case.expect not in EXPECTS:
-                said.append(f"{case.id}: expects {case.expect!r}, not one of {EXPECTS}")
-            elif case.expect == "ask" and (case.expected or twin.expect == "ask"):
-                said.append(f"{case.id}: a question back expects no rows and a twin of rows")
-            elif case.expect == twin.expect and any(
-                _same_rows(case.rows_in(language), twin.rows_in(language)) for language in LANGUAGES
-            ):
-                said.append(f"{case.id}: its twin {twin.id} expects the same rows")
+            if not case.twins:
+                said.append(f"{case.id}: no twin")
+            for name in case.twins:
+                twin = by_id.get(name)
+                if twin is None:
+                    said.append(f"{case.id}: its twin {name} is not in {world.name}")
+                elif case.id not in twin.twins:
+                    said.append(
+                        f"{case.id}: its twin {twin.id} names {', '.join(twin.twins)} as its own"
+                    )
+                elif twin.reading != case.reading:
+                    said.append(f"{case.id}: its twin {twin.id} is of another reading")
+                elif case.expect not in EXPECTS:
+                    said.append(f"{case.id}: expects {case.expect!r}, not one of {EXPECTS}")
+                elif case.expect == "ask" and (case.expected or twin.expect == "ask"):
+                    said.append(f"{case.id}: a question back expects no rows and a twin of rows")
+                elif case.expect == twin.expect and any(
+                    _same_rows(case.rows_in(language), twin.rows_in(language))
+                    for language in LANGUAGES
+                ):
+                    said.append(f"{case.id}: its twin {twin.id} expects the same rows")
             if case.spec is None and not case.until:
                 said.append(f"{case.id}: no reference spec (a case on main has one)")
-            if not case.derivation.strip():
-                said.append(f"{case.id}: no derivation")
-            for language in LANGUAGES:
-                if not case.questions.get(language, "").strip():
-                    said.append(f"{case.id}: no {language} question")
-            for language in LANGUAGES:
-                for told in case.told_in(language):
-                    if not told.get("term", "").strip() or not told.get("meaning", "").strip():
-                        said.append(f"{case.id}: a told definition without its {language} words")
-            widths = {len(r) for language in LANGUAGES for r in case.rows_in(language)}
-            if len(widths) > 1:
-                said.append(f"{case.id}: expected rows of different widths")
+            said += _turn_problems(case)
+            if case.previous is not None:
+                said += _turn_problems(case.previous)
+                if case.previous.spec is None and not case.until:
+                    said.append(f"{case.previous.id}: no reference spec (a case on main has one)")
         for table in world.snapshot.tables:
             names = [c.name for c in table.columns]
             for row in world.rows.get(table.id, []):
@@ -356,6 +389,24 @@ def problems(found: list[World]) -> list[str]:
                 held = {r[i] for r in world.rows.get(table.id, []) if r[i] is not None}
                 if missing := held - set(c.values):
                     said.append(f"{world.name}: {table.id}.{c.name} values lack {sorted(missing)}")
+    return said
+
+
+def _turn_problems(case: Case) -> list[str]:
+    """A question's own words, derivation, told definitions and rows of one width."""
+    said: list[str] = []
+    if not case.derivation.strip():
+        said.append(f"{case.id}: no derivation")
+    for language in LANGUAGES:
+        if not case.questions.get(language, "").strip():
+            said.append(f"{case.id}: no {language} question")
+    for language in LANGUAGES:
+        for told in case.told_in(language):
+            if not told.get("term", "").strip() or not told.get("meaning", "").strip():
+                said.append(f"{case.id}: a told definition without its {language} words")
+    widths = {len(r) for language in LANGUAGES for r in case.rows_in(language)}
+    if len(widths) > 1:
+        said.append(f"{case.id}: expected rows of different widths")
     return said
 
 
@@ -407,9 +458,9 @@ def cells(column: list[Any], expected: list[Any]) -> list[Any]:
 def matched(case: Case, rows: list[list[Any]], language: str = "ko") -> tuple[bool, str, list[int]]:
     """Whether the answer's rows are the expected ones, on the answer columns that give
     them (each expected column one of the answer's, in any order; a column more is
-    allowed): the oracle's comparison (oracle.engine.compare), and in order when the case
-    is ordered. The columns used, and when none give them, why (the answer's own columns
-    in their order compared)."""
+    allowed, unless the case shows only its columns): the oracle's comparison
+    (oracle.engine.compare), and in order when the case is ordered. The columns used, and
+    when none give them, why (the answer's own columns in their order compared)."""
     _, engine = helpers()
     interpreter = importlib.import_module("oracle.interpreter")
     expected = case.rows_in(language)
@@ -417,7 +468,7 @@ def matched(case: Case, rows: list[list[Any]], language: str = "ko") -> tuple[bo
     wide = len(rows[0]) if rows else width
     if any(len(r) != wide for r in rows):
         return False, "answer rows of different widths", []
-    if wide < width:
+    if wide < width or (case.only and wide > width):
         return False, f"width: {wide} columns, expected {width}", []
     readings = [expected, *case.either]
 
@@ -595,11 +646,110 @@ def run_case(
     model: str,
     engine: SpecEngine | None = None,
     review: bool = True,
+    before: SpecEngine | None = None,
 ) -> dict[str, Any]:
     """One case asked once: the answer path's result, the stage it ended at, and its
-    rows held to the expected."""
+    rows held to the expected. A follow-up's question before it is asked first (by
+    `before`, else the model), held to its own rows, and the case asked after it in one
+    conversation (conversation); a first answer not right ends the case at `previous`."""
+    if case.previous is None:
+        own, _ = _asked(
+            world, case, language, client=client, model=model, engine=engine, review=review
+        )
+        return own
+    first, shown = _asked(
+        world, case.previous, language, client=client, model=model, engine=before, review=review
+    )
+    said = {
+        "previous": {
+            k: first[k]
+            for k in ("question", "stage", "code", "problem", "written", "sql", "rows")
+            if k in first
+        }
+    }
+    if first["stage"] != "pass" or shown is None:
+        stage = "unasked" if first["stage"] == "unasked" else "previous"
+        return _head(case, language) | said | {"stage": stage, "code": first["stage"]}
+    previous, history = conversation(
+        case.previous.questions[language], shown, case.questions[language]
+    )
+    own, _ = _asked(
+        world,
+        case,
+        language,
+        client=client,
+        model=model,
+        engine=engine,
+        review=review,
+        previous=previous,
+        history=history,
+    )
+    return own | said
+
+
+def conversation(
+    asked: str, shown: Answer, then: str
+) -> tuple[PreviousAnswer | None, list[dict[str, str]]]:
+    """A follow-up's conversation as the question runner reads one: the turn before it (a
+    question and the answer shown) and the follow-up, both the asker's; the answer it
+    builds on (conversation_state.previous_of) and the turns it is read in the light of
+    (history_of)."""
+    from application.questions.conversation_state import history_of, previous_of
+    from application.questions.question_store import Question
+
+    at = datetime(2026, 9, 27, 9, tzinfo=UTC)
+    first = Question(
+        id="q1",
+        project_id="spec-exec",
+        question=asked,
+        asked_by="spec-exec",
+        asked_at=at,
+        status="answered",
+        answer=shown,
+    )
+    follow = Question(
+        id="q2",
+        project_id="spec-exec",
+        question=then,
+        asked_by="spec-exec",
+        asked_at=at + timedelta(minutes=1),
+        status="running",
+    )
+    return previous_of([first, follow], follow), history_of([first, follow], follow)
+
+
+def _head(case: Case, language: str) -> dict[str, Any]:
+    return {
+        "case": case.id,
+        "world": case.world,
+        "reading": case.reading,
+        "twins": list(case.twins),
+        "until": case.until,
+        "uses": case.uses,
+        "language": language,
+        "question": case.questions[language],
+        "told": case.told_in(language),
+        "expected": case.rows_in(language),
+    }
+
+
+def _asked(
+    world: World,
+    case: Case,
+    language: str,
+    *,
+    client: Any,
+    model: str,
+    engine: SpecEngine | None,
+    review: bool,
+    previous: PreviousAnswer | None = None,
+    history: list[dict[str, str]] | None = None,
+) -> tuple[dict[str, Any], Answer | None]:
+    """One question asked through the answer path (in a conversation: the answer it
+    builds on and the turns before it), its record and the answer."""
     from core.query.answer import answer
     from core.query.engines import ModelSpecEngine
+    from core.query.previous_answer import following
 
     semantics, _ = helpers()
     question = case.questions[language]
@@ -617,41 +767,32 @@ def run_case(
         return result
 
     recording = Recording(engine or ModelSpecEngine(client, model))
-    head: dict[str, Any] = {
-        "case": case.id,
-        "world": case.world,
-        "reading": case.reading,
-        "twin": case.twin,
-        "until": case.until,
-        "uses": case.uses,
-        "language": language,
-        "question": question,
-        "told": case.told_in(language),
-        "expected": case.rows_in(language),
-    }
+    head = _head(case, language)
     started = time.monotonic()
     try:
-        found = answer(
-            question,
-            snapshot,
-            client=client,
-            model_id=model,
-            engine=recording,
-            run_sql=run_sql,
-            today=semantics.TODAY,
-            answered=answered or None,
-            later=(),
-            check=review,
-        )
+        with following(previous):
+            found = answer(
+                question,
+                snapshot,
+                client=client,
+                model_id=model,
+                engine=recording,
+                run_sql=run_sql,
+                today=semantics.TODAY,
+                answered=answered or None,
+                later=(),
+                check=review,
+                history=history or None,
+            )
     except BudgetSpent:
-        return head | {"stage": "unasked", "code": "budget", "written": recording.written}
+        return head | {"stage": "unasked", "code": "budget", "written": recording.written}, None
     except Exception as error:
         return head | {
             "stage": "other",
             "code": f"{type(error).__name__}: {str(error)[:300]}",
             "written": recording.written,
             "ran": ran,
-        }
+        }, None
     out = head | {
         "status": found.status,
         "message": found.message[:600],
@@ -693,7 +834,7 @@ def run_case(
 
         alone = alone_rows(world, case, language, QuerySpec.model_validate(first))
         out["first_spec"] = {k: v for k, v in alone.items() if k != "sql"}
-    return out
+    return out, found
 
 
 def spec_alone(
@@ -762,8 +903,10 @@ class NoModel:
 
 def reference_problems(found: list[World]) -> list[str]:
     """Each case's reference spec, asked through the answer path with no model (Scripted),
-    gives its expected rows, in each language; its twin's spec gives other rows (the pair
-    tells the readings apart on main's compiler too, not only in the sums)."""
+    gives its expected rows, in each language (a follow-up after the question before it,
+    asked by its own reference spec, gave that one's rows); each twin's spec gives other
+    rows (the pair tells the readings apart on main's compiler too, not only in the
+    sums)."""
     from core.query.spec import QuerySpec
 
     said: list[str] = []
@@ -773,6 +916,7 @@ def reference_problems(found: list[World]) -> list[str]:
             if case.spec is None:
                 continue
             for language in LANGUAGES:
+                before = case.previous.spec_in(language) if case.previous else None
                 own = run_case(
                     world,
                     case,
@@ -780,18 +924,21 @@ def reference_problems(found: list[World]) -> list[str]:
                     client=NoModel(),
                     model="scripted",
                     engine=Scripted(case.spec_in(language) or {}),
+                    before=Scripted(before) if before is not None else None,
                 )
                 if own["stage"] != "pass":
                     said.append(
                         f"{case.id}/{language}: its reference spec ends {own['stage']} "
                         f"{own.get('code') or ''} {own.get('problem') or ''}".rstrip()
                     )
-            twin = by_id[case.twin].spec_in("ko")
-            if twin is not None and case.expect == by_id[case.twin].expect == "rows":
+            for name in case.twins:
+                twin = by_id[name].spec_in("ko")
+                if twin is None or not case.expect == by_id[name].expect == "rows":
+                    continue
                 other = alone_rows(world, case, "ko", QuerySpec.model_validate(twin))
                 if other.get("matches", True):
                     said.append(
-                        f"{case.id}: its twin's reference spec "
+                        f"{case.id}: its twin {name}'s reference spec "
                         + ("gives its rows too" if "matches" in other else other["error"])
                     )
     return said
