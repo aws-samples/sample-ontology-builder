@@ -46,6 +46,7 @@ from core.query.ontop_order import (
     default_order,
 )
 from core.query.path import PathAnswer, StatedPeriod, types_for
+from core.query.proposals import left_unasked, unasked_undefined
 from core.query.read import answer_read
 from core.query.result_window import (
     ORDER_UNPROVED,
@@ -78,7 +79,7 @@ from core.query.sparql import (
     unmapped_namesakes,
 )
 from core.query.text_match import insensitive_like
-from core.query.told_parts import Unheld, in_hand, sparql_repair, sql_unheld
+from core.query.told_parts import Unheld, formulas_asked, in_hand, sparql_repair, sql_unheld
 from core.query.unrequired_properties import made_optional
 from core.stopping import Stopped
 from core.stopping import check as check_stopped
@@ -250,6 +251,19 @@ def sparql_path(
                 status="not_answerable",
                 message=plain(written.reason),
                 undefined=written.undefined,
+                said=written.said,
+                tokens=tokens,
+            )
+        if unasked := left_unasked(snapshot, written.outputs, formulas_asked()):
+            # A figure left out that no one was asked for: never answered as a part
+            # (proposals.left_unasked). Passed on to the SQL the model writes, which is
+            # sent back once to ask it, and asks it back if left out so again.
+            asking = unasked_undefined(unasked[0])
+            return PathAnswer(
+                status="not_answerable",
+                source=written.sparql,
+                message=asking.question,
+                undefined=[asking],
                 said=written.said,
                 tokens=tokens,
             )
