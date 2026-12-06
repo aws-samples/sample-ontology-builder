@@ -118,13 +118,31 @@ PLAN = {
     ),
     "derive.of": "{measure}: 파생 값은 집계한 측정값에서만 만듭니다(없는 순서 {ref}).",
     "derive.periods": "{measure}: 이동 평균에는 1 이상의 행 수(periods)가 필요합니다.",
+    "derive.rank_buckets": (
+        "{measure}: 칸 수(buckets)는 ntile에만, ntile에는 반드시 2 이상으로 적습니다({op})."
+    ),
+    "derive.rank_kind": (
+        "{measure}: 순위·백분위·칸은 수나 날짜 값으로 매깁니다. {of}은(는) {kind} 값입니다."
+    ),
+    "derive.rank_of_rank": (
+        "{measure}: 순위·백분위·칸({of})으로 다시 순위를 매기지 않습니다. 그 바탕이 된 값으로 "
+        "매기세요."
+    ),
+    "derive.rank_order": (
+        "{measure}: 순위·백분위·칸을 매길 방향을 적으세요(lowest: true면 낮은 값부터, false면 "
+        "높은 값부터)."
+    ),
+    "derive.rank_within_whole": (
+        "{measure}: 유일한 기준 안에서 순위를 매기면 모두 1위입니다. 모든 행 사이의 순위면 "
+        "within을 비우세요."
+    ),
     "derive.snapshot_days": (
         "{measure}: {table_label}은(는) 날마다 찍은 스냅샷이라 같은 대상이 날마다 다시 한 "
         "행입니다. 여러 날의 {of}을(를) 더하면 같은 대상을 날마다 다시 세니 {what}을(를) 구하지 "
         "않습니다.{hint}"
     ),
     "derive.two": "{measure}: {op}에는 두 측정값(of, other)이 필요합니다.",
-    "derive.within": "{measure}: 비중을 셀 그룹 {within}은(는) 없는 기준입니다.",
+    "derive.within": "{measure}: 비중이나 순위를 셀 그룹 {within}은(는) 없는 기준입니다.",
     "derive.within_whole": (
         "{measure}: 유일한 기준 안에서 비중을 세면 모두 100%입니다. 전체 대비 비중이면 "
         "within을 비우세요."
@@ -288,8 +306,9 @@ PLAN = {
     "order.index": "순위나 순서를 정할 측정값({measure})이 없습니다.",
     "over.aggregation": "{measure}: 안쪽 결과를 다시 집계할 방법(aggregation)이 필요합니다.",
     "over.inner_along": (
-        "{measure}: 안쪽 질의의 파생 값은 같은 대상의 두 값(차이·합·비율·증감률)이나 비중만 "
-        "계산합니다. 시간 순으로 읽는 값(누적·이동 평균·직전 값)은 계산하지 않습니다."
+        "{measure}: 안쪽 질의의 파생 값은 같은 대상의 두 값(차이·합·비율·증감률), 비중, "
+        "순위·백분위·칸만 계산합니다. 시간 순으로 읽는 값(누적·이동 평균·직전 값)은 계산하지 "
+        "않습니다."
     ),
     "over.measures": "안쪽 질의에는 대상마다 셀 측정값을 둡니다.",
     "over.period": (
@@ -297,7 +316,7 @@ PLAN = {
     ),
     "overall.along": (
         "{measure}: 질문 전체의 값(overall)으로는 두 값의 차이·합·비율·증감률만 만듭니다. "
-        "비중이나 시간 순으로 읽는 값은 그룹의 값으로 만듭니다."
+        "비중·순위나 시간 순으로 읽는 값은 그룹의 값으로 만듭니다."
     ),
     "overall.derived": (
         "{measure}: 질문 전체의 값(overall)은 집계나 지표의 값입니다. 파생 값에는 두지 않고, "
@@ -600,6 +619,7 @@ PERSON = frozenset(
         "derive.fields",
         "derive.not_additive",
         "derive.two",
+        "derive.rank_within_whole",
         "derive.within_whole",
         "dimension.bins",
         "expression.aggregation",

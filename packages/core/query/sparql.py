@@ -674,16 +674,28 @@ _COUNTS = {"count", "count_distinct"}
 
 # The figures of a QuerySpec that relate each row to others: none is an aggregate of a
 # row's own values, so SPARQL (no window functions) writes each as a subquery joined on
-# a comparison of two variables (a running total: the periods up to this one).
-_RELATING = ("running_total", "moving_average", "previous", "change_rate")
+# a comparison of two variables (a running total: the periods up to this one; a rank: the
+# rows above this one).
+_RELATING = (
+    "running_total",
+    "moving_average",
+    "previous",
+    "change_rate",
+    "rank",
+    "dense_rank",
+    "percent_rank",
+    "cume_dist",
+    "ntile",
+)
 
 
 def missing_constructs(spec: QuerySpec | None, sparql: str) -> list[str]:
     """What the question, as the QuerySpec read it, asks that relates rows to each other
-    (a running total, a moving average, the previous period's value or a change over it,
-    the top n in each group), when the SPARQL compares no two variables anywhere; and a
-    breakdown the SPARQL answers in one row (no GROUP BY, figures side by side): it
-    cannot compute such a figure, and computes another under its label. Empty when
+    (a running total, a moving average, the previous period's value or a change over it, a
+    row's place among the rows, the top n in each group), when the SPARQL compares no two
+    variables anywhere; and a breakdown the SPARQL answers in one row (no GROUP BY,
+    figures side by side): it cannot compute such a figure, and computes another under its
+    label. Empty when
     nothing of the kind is asked, or the question was not read. Unreadable when the
     algebra cannot be read: the check fails closed.
 
@@ -727,6 +739,11 @@ _SAID = {
     "moving_average": "이동 평균",
     "previous": "직전 기간의 값",
     "change_rate": "직전 대비 증감률",
+    "rank": "순위",
+    "dense_rank": "순위",
+    "percent_rank": "백분위 순위",
+    "cume_dist": "누적 비율",
+    "ntile": "구간 번호",
     "period_shift": "다른 기간의 같은 값",
     "top_per_group": "그룹마다 상위 n개",
     "breakdown": "나눠 본 그룹마다의 행",

@@ -107,6 +107,7 @@ from core.query.plan.resolve_tables import (
 )
 from core.query.plan.row_pick import picked_rows
 from core.query.spec import (
+    RANK_OPS,
     Between,
     ColumnRef,
     Condition,
@@ -903,7 +904,7 @@ def _one(
         )
         for f in figures
     )
-    derived = _derived(spec)
+    derived = _derived(spec, {m.index: figure_kind(m) for m in measures})
     counted = [_table(snapshot, t) for t in counted_ids]
     base = counted_ids[0]
     paths = filter_paths if filter_paths is not None else range(len(spec.filters))
@@ -1572,14 +1573,18 @@ def _window(
     return BoundWindow(source, own, anchor, w.start_days, w.end_days)
 
 
-def _derived(spec: QuerySpec) -> tuple[BoundDerived, ...]:
-    """Each derived figure, of base measures: its fields checked (a derived figure's own
-    conditions are refused in _unplanned)."""
+def _derived(spec: QuerySpec, kinds: dict[int, str] | None = None) -> tuple[BoundDerived, ...]:
+    """Each derived figure, of base measures (a place, definition table derive.rank: of any
+    figure but a place, `kinds` each base figure's, figure_kind): its fields checked (a
+    derived figure's own conditions are refused in _unplanned)."""
     base = {i for i, m in enumerate(spec.measures) if m.derive is None}
     found = []
     for i, m in enumerate(spec.measures):
         d = m.derive
         if d is None:
+            continue
+        if d.op in RANK_OPS:
+            found.append(_placed(spec, i, base, kinds or {}))
             continue
         for ref in (d.of, d.other):
             if ref is not None and ref not in base:
@@ -1608,6 +1613,52 @@ def _derived(spec: QuerySpec) -> tuple[BoundDerived, ...]:
     if found and not base:
         raise ResolveError("answer.nothing")
     return tuple(found)
+
+
+# The kinds of figure a place is taken by: a number's size or a time's order (a text or a
+# truth has no place among others the question could mean).
+_PLACED_KINDS = ("number", "date", "timestamp")
+
+
+def _placed(spec: QuerySpec, i: int, base: set[int], kinds: dict[int, str]) -> BoundDerived:
+    """Definition table derive.rank: a row's place among the rows (all of them, or those alike
+    in one dimension) by one of its figures, base or made of others (not a place again: a
+    place of places is the places' own order), in the direction written: never one assumed
+    (the highest first is a rank's habit, the lowest a percentile's)."""
+    m = spec.measures[i]
+    d = m.derive
+    assert d is not None
+    if not 0 <= d.of < len(spec.measures):
+        raise ResolveError("derive.of", measure=m.label, ref=d.of)
+    by = spec.measures[d.of]
+    if by.derive is not None and by.derive.op in RANK_OPS:
+        raise ResolveError("derive.rank_of_rank", measure=m.label, of=by.label)
+    # A figure made of others is a number, but the bucket before, which is its own's kind.
+    own = by.derive.of if by.derive is not None and by.derive.op == "previous" else d.of
+    kind = kinds.get(own, "number") if own in base else "number"
+    if not kind.startswith(_PLACED_KINDS):
+        raise ResolveError("derive.rank_kind", measure=m.label, of=by.label, kind=kind)
+    if d.lowest is None:
+        raise ResolveError("derive.rank_order", measure=m.label)
+    if (d.op == "ntile") != (d.buckets is not None):
+        raise ResolveError("derive.rank_buckets", measure=m.label, op=d.op)
+    within = d.within
+    if within is not None and not 0 <= within < len(spec.dimensions):
+        raise ResolveError("derive.within", measure=m.label, within=within)
+    if within is not None and len(spec.dimensions) < 2:
+        raise ResolveError("derive.rank_within_whole", measure=m.label)
+    return BoundDerived(
+        index=i,
+        label=m.label,
+        op=d.op,
+        of=d.of,
+        other=None,
+        within=within,
+        periods=None,
+        source=f"measures[{i}]",
+        lowest=d.lowest,
+        buckets=d.buckets,
+    )
 
 
 def overall_checked(spec: QuerySpec) -> None:

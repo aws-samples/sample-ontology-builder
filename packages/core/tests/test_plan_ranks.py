@@ -1,0 +1,363 @@
+"""Each group's place among the groups by one of its figures (definition table derive.rank,
+D43): its rank (ties share a place, the next skips), dense rank (none skips), percent rank
+((rank - 1) / (n - 1)), cumulative share (the groups up to its figure, ties in) or ntile
+bucket (the first buckets one more when they do not divide evenly, ties split by the
+groups' keys), the lowest first or the highest as written, among every group the
+question's rows make or those alike in one dimension; a group of no figure has no place
+and is counted by none. Counted before the groups are labelled, kept or cut by any figure;
+a place among fewer groups, or among all of them kept after by a dimension, is a query
+over another. Compiled and run on DuckDB as Trino runs it. Synthetic data."""
+
+import sys
+from datetime import date
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from core.query.plan import PlanRefusal, answer_rows, compile_plan
+from core.query.plan.errors import PlanBug
+from core.query.plan.nodes import Derive, DerivedFigure, Keep, walk
+from core.query.plan.render import describe
+from core.query.spec import QuerySpec
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query_semantics import _ran, column, loaded, snapshot, table
+
+T = date(2026, 7, 31)
+DEALS = table(
+    "crm.deals",
+    [
+        column("deal_id", "string", "identifier"),
+        column("rep_id", "string", "identifier"),
+        column("team", "string", "code", values=["A", "B"]),
+        column("stage", "string", "code", values=["won", "open"]),
+        column("amount", "double", "measure"),
+        column("closed_on", "date", "time"),
+    ],
+    key_columns=["deal_id"],
+    key_verified=True,
+)
+KNOWN = snapshot([DEALS])
+# Each rep's total: R1 100, R2 95, R3 90, R4 85, R5 70, R6 70, R7 50; R8 none (its one deal
+# has no amount). Team A: R1, R2, R4, R6; team B: R3, R5, R7, R8.
+ROWS = {
+    "crm.deals": [
+        ("d1", "R1", "A", "won", 60.0, date(2026, 7, 1)),
+        ("d2", "R1", "A", "won", 40.0, date(2026, 7, 9)),
+        ("d3", "R2", "A", "won", 95.0, date(2026, 7, 3)),
+        ("d4", "R3", "B", "open", 90.0, date(2026, 7, 4)),
+        ("d5", "R4", "A", "won", 85.0, date(2026, 7, 5)),
+        ("d6", "R5", "B", "won", 70.0, date(2026, 7, 6)),
+        ("d7", "R6", "A", "open", 70.0, date(2026, 7, 2)),
+        ("d8", "R7", "B", "won", 50.0, date(2026, 7, 8)),
+        ("d9", "R8", "B", "open", None, date(2026, 7, 7)),
+    ]
+}
+REP = {"table": "crm.deals", "column": "rep_id", "label": "rep"}
+TEAM = {"table": "crm.deals", "column": "team", "label": "team"}
+
+
+def total(label: str = "total", **extra) -> dict:
+    return {
+        "table": "crm.deals",
+        "column": "amount",
+        "aggregation": "sum",
+        "label": label,
+        **extra,
+    }
+
+
+def place(op: str, of: int = 0, *, lowest: bool = False, label: str = "", **extra) -> dict:
+    return {"label": label or op, "derive": {"op": op, "of": of, "lowest": lowest, **extra}}
+
+
+def spec(*measures: dict, **extra) -> QuerySpec:
+    return QuerySpec.model_validate(
+        {"answerable": True, "measures": list(measures), "dimensions": [REP], **extra}
+    )
+
+
+def answered(s: QuerySpec, known=KNOWN, rows=ROWS):
+    planned = compile_plan(known, s, today_is=T)
+    got, _ = answer_rows(planned, _ran(loaded(known, rows), planned.sql))
+    return planned, sorted((tuple(r) for r in got), key=repr)
+
+
+def test_rank_and_dense_rank_differ_exactly_on_ties():
+    _, got = answered(spec(total(), place("rank"), place("dense_rank")))
+    assert got == [
+        ("R1", 100.0, 1, 1),
+        ("R2", 95.0, 2, 2),
+        ("R3", 90.0, 3, 3),
+        ("R4", 85.0, 4, 4),
+        ("R5", 70.0, 5, 5),
+        ("R6", 70.0, 5, 5),
+        # After the tie: rank skips the place the tie took, dense rank does not.
+        ("R7", 50.0, 7, 6),
+        # No figure, no place: never last, never counted.
+        ("R8", None, None, None),
+    ]
+
+
+def test_percent_rank_and_cume_dist_count_only_the_groups_with_a_figure():
+    _, got = answered(
+        spec(total(), place("percent_rank", lowest=True), place("cume_dist", lowest=True))
+    )
+    # Seven groups placed (R8 has none), the lowest first: (rank - 1) / 6 and the share up
+    # to the figure, the tie at 70 counted whole by both.
+    assert got == [
+        ("R1", 100.0, 1.0, 1.0),
+        ("R2", 95.0, 5 / 6, 6 / 7),
+        ("R3", 90.0, 4 / 6, 5 / 7),
+        ("R4", 85.0, 3 / 6, 4 / 7),
+        ("R5", 70.0, 1 / 6, 3 / 7),
+        ("R6", 70.0, 1 / 6, 3 / 7),
+        ("R7", 50.0, 0.0, 1 / 7),
+        ("R8", None, None, None),
+    ]
+
+
+def test_a_place_within_a_dimension_is_among_the_groups_alike_in_it():
+    asked = spec(
+        total(),
+        place("percent_rank", lowest=True, label="in the team", within=1),
+        place("percent_rank", lowest=True, label="of all"),
+        dimensions=[REP, TEAM],
+    )
+    _, got = answered(asked)
+    assert got == [
+        ("R1", "A", 100.0, 1.0, 1.0),
+        ("R2", "A", 95.0, 2 / 3, 5 / 6),
+        ("R3", "B", 90.0, 1.0, 4 / 6),
+        ("R4", "A", 85.0, 1 / 3, 3 / 6),
+        ("R5", "B", 70.0, 0.5, 1 / 6),
+        ("R6", "A", 70.0, 0.0, 1 / 6),
+        ("R7", "B", 50.0, 0.0, 0.0),
+        ("R8", "B", None, None, None),
+    ]
+
+
+def test_ntile_gives_the_first_buckets_one_more_and_splits_ties_by_the_groups_keys():
+    _, got = answered(spec(total(), place("ntile", buckets=4), place("ntile", buckets=3)))
+    # Seven groups in 4 buckets hold 2, 2, 2, 1; in 3 they hold 3, 2, 2, and R5 and R6
+    # (tied at 70) fall in two buckets, R5 first by its key.
+    assert got == [
+        ("R1", 100.0, 1, 1),
+        ("R2", 95.0, 1, 1),
+        ("R3", 90.0, 2, 1),
+        ("R4", 85.0, 2, 2),
+        ("R5", 70.0, 3, 2),
+        ("R6", 70.0, 3, 3),
+        ("R7", 50.0, 4, 3),
+        ("R8", None, None, None),
+    ]
+
+
+def test_a_place_counts_every_group_of_the_question_s_rows_then_keeps_by_it():
+    top_quartile = [{"measure": 1, "op": "=", "value": 1}]
+    planned, every = answered(spec(total(), place("ntile", buckets=4), compare=top_quartile))
+    assert every == [("R1", 100.0, 1), ("R2", 95.0, 1)]
+    # The groups are placed first, then kept: Derive under Keep (D11).
+    keep = next(n for n in walk(planned.plan) if isinstance(n, Keep))
+    assert any(isinstance(n, Derive) for n in walk(keep.input))
+    # A row condition narrows the groups placed: team A's four reps hold a bucket each.
+    team_a = [{"table": "crm.deals", "column": "team", "op": "=", "value": "A"}]
+    _, among_a = answered(
+        spec(total(), place("ntile", buckets=4), compare=top_quartile, filters=team_a)
+    )
+    assert among_a == [("R1", 100.0, 1)]
+
+
+def test_a_place_among_all_kept_after_by_a_dimension_is_placed_inside_and_kept_outside():
+    inner = {
+        "measures": [total(), place("ntile", buckets=4)],
+        "dimensions": [REP, TEAM],
+    }
+    asked = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "over": inner,
+            "measures": [
+                {"table": "over", "column": "m0", "aggregation": "max", "label": "total"},
+                {"table": "over", "column": "m1", "aggregation": "max", "label": "quartile"},
+            ],
+            "dimensions": [{"table": "over", "column": "d0", "label": "rep"}],
+            "filters": [
+                {"table": "over", "column": "d1", "op": "=", "value": "A"},
+                {"table": "over", "column": "m1", "op": "=", "value": "1"},
+            ],
+        }
+    )
+    _, got = answered(asked)
+    # The top quartile of all seven (R1, R2), then team A's of them: both are.
+    assert got == [("R1", 100.0, 1), ("R2", 95.0, 1)]
+
+
+def test_a_place_among_the_groups_whose_figures_pass_a_line_is_placed_outside():
+    inner = {
+        "measures": [total()],
+        "dimensions": [REP],
+        "compare": [{"measure": 0, "op": ">=", "value": 85}],
+    }
+    asked = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "over": inner,
+            "measures": [
+                {"table": "over", "column": "m0", "aggregation": "max", "label": "total"},
+                place("percent_rank", lowest=True),
+            ],
+            "dimensions": [{"table": "over", "column": "d0", "label": "rep"}],
+        }
+    )
+    _, got = answered(asked)
+    # Four reps pass 85 and are placed among themselves alone.
+    assert got == [("R1", 100.0, 1.0), ("R2", 95.0, 2 / 3), ("R3", 90.0, 1 / 3), ("R4", 85.0, 0.0)]
+
+
+def test_the_first_n_and_the_order_shown_read_the_figures_beside_the_place():
+    asked = spec(total(), place("rank", lowest=True), top={"n": 3, "measure": 0})
+    planned = compile_plan(KNOWN, asked, today_is=T)
+    got, _ = answer_rows(planned, _ran(loaded(KNOWN, ROWS), planned.sql))
+    # The three highest totals, each with its place from the lowest among all seven.
+    assert [tuple(r) for r in got] == [("R1", 100.0, 7), ("R2", 95.0, 6), ("R3", 90.0, 5)]
+    by_place = spec(total(), place("dense_rank"), sort={"measure": 1, "lowest": True})
+    planned = compile_plan(KNOWN, by_place, today_is=T)
+    got, _ = answer_rows(planned, _ran(loaded(KNOWN, ROWS), planned.sql))
+    assert [r[2] for r in got] == [1, 2, 3, 4, 5, 5, 6, None]
+
+
+def test_each_group_labelled_by_its_place():
+    asked = spec(
+        total(),
+        place("percent_rank", lowest=True),
+        {
+            "label": "tier",
+            "labels": {
+                "branches": [
+                    {"when": {"figure": {"measure": 1, "op": ">=", "value": 0.75}}, "label": "top"}
+                ],
+                "otherwise": "rest",
+            },
+        },
+    )
+    _, got = answered(asked)
+    assert [(r[0], r[3]) for r in got] == [
+        ("R1", "top"),
+        ("R2", "top"),
+        ("R3", "rest"),
+        ("R4", "rest"),
+        ("R5", "rest"),
+        ("R6", "rest"),
+        ("R7", "rest"),
+        ("R8", "rest"),
+    ]
+
+
+def test_a_place_by_a_figure_made_of_others_and_by_a_date():
+    won = {"table": "crm.deals", "column": "stage", "op": "=", "value": "won"}
+    asked = spec(
+        total(),
+        total("won", filters=[won]),
+        {"label": "won share", "derive": {"op": "ratio", "of": 1, "other": 0}},
+        place("rank", of=2, label="by won share"),
+        {"table": "crm.deals", "column": "closed_on", "aggregation": "max", "label": "latest"},
+        place("rank", of=4, label="by latest"),
+    )
+    _, got = answered(asked)
+    # Won shares: R1, R2, R4, R5, R7 all 1.0, R3 and R6 0; R8 none. Latest deals: R1 07-09
+    # first, R7 07-08, R8 07-07 (a date with no amount still has its place), R5 07-06 …
+    assert [(r[0], r[4], r[6]) for r in got] == [
+        ("R1", 1, 1),
+        ("R2", 1, 7),
+        ("R3", 6, 6),
+        ("R4", 1, 5),
+        ("R5", 1, 4),
+        ("R6", 6, 8),
+        ("R7", 1, 2),
+        ("R8", None, 3),
+    ]
+
+
+def test_each_place_is_said_with_what_it_is_among_its_direction_and_its_ties():
+    asked = spec(
+        total(),
+        place("rank"),
+        place("ntile", lowest=True, buckets=4, within=1),
+        dimensions=[REP, TEAM],
+    )
+    planned = compile_plan(KNOWN, asked, today_is=T)
+    said = {n.code: n for n in planned.notes if n.code.startswith("rank.")}
+    assert set(said) == {"rank.rank", "rank.ntile"}
+    rank = said["rank.rank"].params
+    assert rank["measure"] == "rank" and rank["of"] == "total"
+    assert rank["among"].code == "rank.all" and rank["order"].code == "rank.highest"
+    ntile = said["rank.ntile"].params
+    assert ntile["among"].code == "rank.each" and ntile["among"].params["dimension"] == "team"
+    assert ntile["order"].code == "rank.lowest"
+    assert ntile["buckets"] == 4 and ntile["ties"] == "rep, team"
+    assert "1, 1, 3" in said["rank.rank"].text
+    derive = next(describe(n) for n in walk(planned.plan) if isinstance(n, Derive))
+    assert "rank" in str(derive) and "desc" in str(derive) and "4 buckets" in str(derive)
+
+
+def test_a_place_is_a_whole_number_or_a_fraction():
+    planned = compile_plan(
+        KNOWN, spec(total(), place("dense_rank"), place("cume_dist", lowest=True)), today_is=T
+    )
+    assert "DENSE_RANK() OVER" in planned.sql and "CUME_DIST() OVER" in planned.sql
+    # A row of no figure is a partition of its own and gets none (CASE WHEN … IS NULL).
+    assert planned.sql.count("IS NULL THEN NULL ELSE") == 2
+
+
+def test_a_figure_of_a_place_reads_one_figure_and_a_direction():
+    with pytest.raises(PlanBug):
+        DerivedFigure(name="m1", op="rank", of="m0")
+    with pytest.raises(PlanBug):
+        DerivedFigure(name="m1", op="rank", of="m0", other="m2", lowest=True)
+    with pytest.raises(PlanBug):
+        DerivedFigure(name="m1", op="ntile", of="m0", lowest=True)
+    with pytest.raises(PlanBug):
+        DerivedFigure(name="m1", op="rank", of="m0", lowest=True, ties=("d0",))
+    with pytest.raises(PlanBug):
+        DerivedFigure(name="m1", op="ratio", of="m0", other="m2", lowest=True)
+    assert DerivedFigure(name="m1", op="ntile", of="m0", lowest=False, buckets=2).places
+
+
+def test_buckets_are_two_or_more():
+    with pytest.raises(ValidationError):
+        spec(total(), place("ntile", buckets=1))
+
+
+def ranks_refused() -> list[tuple[QuerySpec, object]]:
+    """(spec, knowledge) each refused as the plan's (test_plan_check's every code)."""
+    latest_team = {"table": "crm.deals", "column": "team", "aggregation": "max", "label": "t"}
+    return [
+        (spec(total(), place("rank"), place("rank", of=1, label="again")), KNOWN),
+        (spec(latest_team, place("rank")), KNOWN),
+        (spec(total(), {"label": "rank", "derive": {"op": "rank", "of": 0}}), KNOWN),
+        (spec(total(), place("ntile")), KNOWN),
+        (spec(total(), place("rank", buckets=4)), KNOWN),
+        (spec(total(), place("rank", within=2), dimensions=[REP, TEAM]), KNOWN),
+        (spec(total(), place("rank", within=0)), KNOWN),
+        (spec(total(), total("all", overall={}), place("rank", of=1)), KNOWN),
+    ]
+
+
+def test_each_rank_refusal_is_said_by_its_code():
+    codes = []
+    for s, known in ranks_refused():
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(known, s, today_is=T)
+        codes.append(refused.value.code)
+    assert codes == [
+        "derive.rank_of_rank",
+        "derive.rank_kind",
+        "derive.rank_order",
+        "derive.rank_buckets",
+        "derive.rank_buckets",
+        "derive.within",
+        "derive.rank_within_whole",
+        "overall.along",
+    ]

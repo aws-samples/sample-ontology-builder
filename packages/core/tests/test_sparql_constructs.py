@@ -1,8 +1,9 @@
 """A figure that relates each row to others (a running total, the previous period's
-value or a change rate over it, the top n in each group) cannot be written in SPARQL
-without relating them: a subquery joined on a comparison of two variables (?d2 <= ?d).
-SPARQL that computes the question's other figures but not that relation answers another
-question with the right labels: refused with a code, and the question passed on."""
+value or a change rate over it, a row's place among the rows, the top n in each group)
+cannot be written in SPARQL without relating them: a subquery joined on a comparison of
+two variables (?d2 <= ?d). SPARQL that computes the question's other figures but not that
+relation answers another question with the right labels: refused with a code, and the
+question passed on."""
 
 import pytest
 
@@ -41,6 +42,9 @@ def spec(*, derive=None, shift=None, top=None):
         (spec(derive="running_total"), ["running_total"]),
         (spec(derive="change_rate"), ["change_rate"]),
         (spec(derive="moving_average"), ["moving_average"]),
+        (spec(derive="rank"), ["rank"]),
+        (spec(derive="percent_rank"), ["percent_rank"]),
+        (spec(derive="ntile"), ["ntile"]),
         (spec(shift="previous"), ["period_shift"]),
         (spec(top=TopPerGroup(dimension=0, n=3)), ["top_per_group"]),
     ],

@@ -4009,6 +4009,203 @@ def row_pick_example(c: Chooser, kind: str | None = None) -> Example:
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
+# Definition table derive.rank (D43): each group's place among the groups by one figure
+# (rank, dense rank, percent rank, cumulative share, ntile bucket), the lowest first or the
+# highest, among them all or those alike in one breakdown; kept, cut, sorted or labelled by
+# it; of a figure made of two or of a latest day; over a calendar; inside an inner query
+# kept outside by a breakdown, or outside one whose groups passed a line; and its refusals.
+RANK_KINDS = (
+    "all",
+    "within",
+    "compare",
+    "cut",
+    "labels",
+    "derived",
+    "dated",
+    "calendar",
+    "inner",
+    "outer",
+    "refused",
+)
+PLACE_OPS = ("rank", "dense_rank", "percent_rank", "cume_dist", "ntile")
+RANK_REFUSED = (
+    "of_place",
+    "kind",
+    "order",
+    "unbucketed",
+    "bucketed",
+    "within",
+    "within_whole",
+    "overall",
+)
+
+
+def _place(c: Chooser, of: int, within: int | None = None, op: str | None = None) -> Measure:
+    op = op or c.pick(PLACE_OPS)
+    return Measure(
+        label="자리",
+        derive=Derived(
+            op=op,
+            of=of,
+            lowest=c.chance(0.5),
+            buckets=c.int(2, 5) if op == "ntile" else None,
+            within=within,
+        ),
+    )
+
+
+def _place_line(c: Chooser, at: int, op: str) -> MeasureCompare:
+    """A line a place is kept by: a bucket, a rank or a share of the groups."""
+    if op in ("percent_rank", "cume_dist"):
+        return MeasureCompare(measure=at, op=c.pick([">=", "<=", ">"]), value=c.pick([0.25, 0.5]))
+    return MeasureCompare(measure=at, op=c.pick(["=", "<=", ">"]), value=c.pick([1, 2, 3]))
+
+
+def rank_example(c: Chooser, kind: str | None = None) -> Example:
+    """Purchases by one breakdown or two (many figures tied, some of none), each group placed
+    among the groups by one of its figures; or players by country by their latest signup."""
+    w = world(c)
+    kind = kind or c.pick(RANK_KINDS)
+    feats = set(w.features) | {f"rank.{kind}"}
+    figure = c.pick(
+        [
+            Measure(table=PAY, aggregation="sum", column="amt", label="합"),
+            Measure(table=PAY, aggregation="count", label="건수"),
+            Measure(table=PAY, aggregation="avg", column="amt", label="평균"),
+            Measure(table=PAY, aggregation="count_distinct", column="player_id", label="대상 수"),
+            Measure(table=PAY, aggregation="max", column="amt", label="최대"),
+        ]
+    )
+    subject = Dimension(table=PAY, column="player_id", label="대상")
+    platform = Dimension(table=PAY, column="platform", label="플랫폼")
+    choices = [platform, subject, Dimension(table=PLAYERS, column="country", label="국가")]
+    dims = c.subset(choices, 2 if kind in ("within", "inner") else 1, 2)
+    op = c.pick(PLACE_OPS)
+    within = (
+        c.int(0, len(dims) - 1) if kind == "within" or (len(dims) > 1 and c.chance(0.3)) else None
+    )
+    measures = [figure, _place(c, 0, within, op)]
+    spec: dict[str, Any] = {}
+    if kind == "compare":
+        spec["compare"] = [_place_line(c, 1, op)]
+    elif kind == "cut":
+        spec["top"] = Top(n=c.int(1, 3), lowest=c.chance(0.3), measure=c.int(0, 1))
+        if c.chance(0.5):
+            spec["sort"] = Sort(measure=1, lowest=c.chance(0.5))
+    elif kind == "labels":
+        line = _place_line(c, 1, op)
+        measures.append(
+            Measure(
+                label="구분",
+                labels=Labels(
+                    branches=[LabelBranch(when=ConditionTree(figure=line), label="안")],
+                    otherwise=c.pick([None, "밖"]),
+                ),
+            )
+        )
+    elif kind == "derived":
+        paid = Measure(table=PAY, aggregation="count", label="건수")
+        if figure.aggregation == "count":
+            paid = Measure(table=PAY, aggregation="sum", column="amt", label="합")
+        two = Derived(op=c.pick(["ratio", "difference", "change_rate"]), of=0, other=1)
+        measures = [figure, paid, Measure(label="둘로", derive=two), _place(c, 2, within, op)]
+    elif kind == "dated":
+        time = _time_column(w, PAY)
+        if w.pay_time in ("date", "timestamp"):
+            figure = Measure(table=PAY, aggregation=c.pick(["max", "min"]), column=time, label="날")
+        else:
+            figure = Measure(table=PLAYERS, aggregation="max", column="signup_on", label="가입일")
+            dims = [Dimension(table=PLAYERS, column="country", label="국가")]
+            within = None
+        measures = [figure, _place(c, 0, within, op)]
+    elif kind == "calendar":
+        time = _time_column(w, PAY)
+        grain = c.pick(["day", "week", "month"])
+        dims = [Dimension(table=PAY, column=time, label="때", time_grain=grain), *dims[:1]]
+        within = c.pick([None, *range(len(dims))]) if len(dims) > 1 else None
+        measures = [figure, _place(c, 0, within, op)]
+        spec["period"] = c.pick([Period(start=a, end=b) for a, b in PERIODS[:4]])
+    elif kind == "inner":
+        # Placed among every subject inside, kept outside by a breakdown and by the place.
+        dims = [
+            subject,
+            c.pick([platform, Dimension(table=PLAYERS, column="country", label="국가")]),
+        ]
+        inner = InnerQuery(measures=[figure, _place(c, 0, None, op)], dimensions=dims)
+        value = "aos" if dims[1].column == "platform" else "KR"
+        kept = [Condition(table="over", column="d1", op="=", value=value)]
+        if c.chance(0.5):
+            kept.append(Condition(table="over", column="m1", op="<=", value=c.pick(["1", "2"])))
+        outer = [
+            Measure(table="over", aggregation="max", column="m0", label="값"),
+            Measure(table="over", aggregation="max", column="m1", label="자리"),
+        ]
+        over_dims = [Dimension(table="over", column="d0", label="대상")]
+        return Example(
+            w,
+            QuerySpec(
+                answerable=True, over=inner, measures=outer, dimensions=over_dims, filters=kept
+            ),
+            feats,
+        )
+    elif kind == "outer":
+        # The subjects whose figures pass a line inside, placed among themselves outside.
+        dims = [subject, *([platform] if c.chance(0.4) else [])]
+        line = MeasureCompare(measure=0, op=c.pick([">", ">="]), value=c.pick([1, 2, 5]))
+        inner = InnerQuery(measures=[figure], dimensions=dims, compare=[line])
+        over_dims = [
+            Dimension(table="over", column=f"d{i}", label=f"기준{i}") for i in range(len(dims))
+        ]
+        placed_within = 1 if len(dims) > 1 and c.chance(0.5) else None
+        outer = [
+            Measure(table="over", aggregation="max", column="m0", label="값"),
+            _place(c, 0, placed_within, op),
+        ]
+        return Example(
+            w, QuerySpec(answerable=True, over=inner, measures=outer, dimensions=over_dims), feats
+        )
+    elif kind == "refused":
+        which = c.pick(RANK_REFUSED)
+        feats.add(f"rank.refused.{which}")
+        place = measures[1].derive
+        assert place is not None
+        if which == "of_place":
+            measures.append(Measure(label="다시", derive=place.model_copy(update={"of": 1})))
+        elif which == "kind":
+            text = Measure(
+                table=PAY, aggregation=c.pick(["max", "min"]), column="platform", label="글"
+            )
+            measures = [text, measures[1]]
+        elif which == "order":
+            measures[1] = Measure(label="자리", derive=place.model_copy(update={"lowest": None}))
+        elif which == "unbucketed":
+            changed = {"op": "ntile", "buckets": None}
+            measures[1] = Measure(label="자리", derive=place.model_copy(update=changed))
+        elif which == "bucketed":
+            changed = {"op": c.pick(PLACE_OPS[:4]), "buckets": 4}
+            measures[1] = Measure(label="자리", derive=place.model_copy(update=changed))
+        elif which == "within":
+            changed = {"within": len(dims)}
+            measures[1] = Measure(label="자리", derive=place.model_copy(update=changed))
+        elif which == "within_whole":
+            dims = dims[:1]
+            measures[1] = Measure(label="자리", derive=place.model_copy(update={"within": 0}))
+        else:
+            overall = figure.model_copy(update={"label": "전체", "overall": Overall()})
+            measures = [figure, overall, _place(c, 1, None, op)]
+            if len(dims) > 1:
+                dims = dims[:1]
+            measures[2] = Measure(
+                label="자리", derive=measures[2].derive.model_copy(update={"within": None})
+            )
+    if kind != "refused" and "period" not in spec and c.chance(0.4):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if kind != "refused" and measures[0].table == PAY and c.chance(0.25):
+        t, col, k = c.pick(_conditions_for(w, PAY))
+        spec["filters"] = [_cond(c, t, col, k)]
+    return Example(w, QuerySpec(answerable=True, measures=measures, dimensions=dims, **spec), feats)
+
+
 # ======================================================================================
 # Definitions the person gave, held (core.query.held): a spec refers to them by id
 # ======================================================================================

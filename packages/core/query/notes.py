@@ -364,6 +364,34 @@ KO = {
         "{table}에는 행을 구별하는 키가 없어, {columns}이(가) 모두 같은 행을 한 행으로 보고 "
         "골랐습니다. {measure}이(가) 같으면 {columns}이(가) 작은 행이 먼저입니다."
     ),
+    # Each row's place among the rows by one figure (definition table derive.rank): among
+    # which rows, in which direction, its ties, and that a row of no value has none.
+    "rank.all": "모든 행",
+    "rank.each": "같은 {dimension}의 행",
+    "rank.highest": "높은 순으로",
+    "rank.lowest": "낮은 순으로",
+    "rank.rank": (
+        "{measure}: {among} 중 {of}이(가) {order} 몇 번째인지입니다. 같은 값은 같은 순위이고 "
+        "다음 순위는 그 수만큼 건너뜁니다(1, 1, 3). {of} 값이 없는 행은 순위 없이 빼고 "
+        "셌습니다."
+    ),
+    "rank.dense_rank": (
+        "{measure}: {among} 중 {of}이(가) {order} 몇 번째인지입니다. 같은 값은 같은 순위이고 "
+        "다음 순위는 건너뛰지 않습니다(1, 1, 2). {of} 값이 없는 행은 순위 없이 빼고 셌습니다."
+    ),
+    "rank.percent_rank": (
+        "{measure}: {among} 중 {of}이(가) {order} 센 순위에서 1을 빼고, 값이 있는 행 수에서 "
+        "1을 뺀 수로 나눈 백분위 순위입니다(0~1, 행이 하나면 0). 같은 값은 같은 순위입니다."
+    ),
+    "rank.cume_dist": (
+        "{measure}: {among} 중 {of}이(가) {order} 그 값까지(같은 값 포함) 오는 행의 "
+        "비율입니다(0~1). {of} 값이 없는 행은 빼고 셌습니다."
+    ),
+    "rank.ntile": (
+        "{measure}: {among}을(를) {of}이(가) {order} {buckets}개 칸으로 나눈 몇 번째 "
+        "칸입니다(1부터). 행 수가 나누어떨어지지 않으면 앞 칸부터 한 행씩 더 들고, {of}이(가) "
+        "같은 행은 {ties} 순으로 칸이 나뉩니다. {of} 값이 없는 행은 빼고 셌습니다."
+    ),
     "compare.kept": "{measure} {op} {other}인 경우만 남겼습니다.",
     "compare.unknown": "{n}개 그룹은 {measures} 값이 없어 비교하지 않았습니다.",
     "compare.none_kept": "조건을 만족하는 그룹이 없습니다. 값이 없는 그룹은 비교하지 않았습니다.",
