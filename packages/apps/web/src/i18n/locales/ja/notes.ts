@@ -405,6 +405,7 @@ export default {
   filter: {
     tree_null: '値がない行はその値の条件を満たさないものとし、「ではない」条件には含めました。',
     tree: '{{condition}}の行だけを数えました。',
+    case: '{{case}}は行ごとに最初に当てはまる条件の値です: {{branches}}。',
     matched_values: "{{column}}：'{{pattern}}'を語として含む値{{n}}件を数えました：{{values}}。",
     shared_name:
       "{{table}}には{{column}}が'{{value}}'の行が{{n}}件（{{keys}}）あり、すべて合わせて数えました。",
