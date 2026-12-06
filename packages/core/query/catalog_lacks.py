@@ -19,19 +19,42 @@ profile never listed (BIRD-Interact s2g: the fourth element of a JSON array, ref
 A name is held when any dotted tail of it is a column of a table (any table: a later path
 picks its own tables), a path into one (a JSON column's field, counted held when the column
 exists, whatever its profile listed), a field a JSON column's profile lists (by its path or
-its last key), a column's label, or a metric's or a term's name. Letters' case aside.
+its last key), a column's label, a metric's id, name, label or synonym, a term's name or
+synonym, or a word whose definition the person gave in this conversation. Letters' case and
+width aside (NFKC).
+
+A name held is found at what holds it (found): the column as the catalog names it
+(`table.column`; a JSON field as its field column, json_columns.field_name), the metric,
+the term, the definition given. A refusal for want of data naming something found is read
+once more, told where each is (answer._spec_path); one finding none stands.
 """
 
-from collections.abc import Iterable, Iterator
+import unicodedata
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 
+from core.knowledge.json_columns import field_name
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 
 # Types whose values hold more than one value: a field may hide in one of them.
 _NESTED = ("array", "map", "struct", "row", "json")
 
 
+@dataclass(frozen=True)
+class Found:
+    """A name a refusal said is missing, and what holds it, as the catalog names each."""
+
+    name: str
+    where: tuple[str, ...]
+
+
+def _key(text: str) -> str:
+    """A name as names are compared: one Unicode form and width (NFKC), case aside."""
+    return unicodedata.normalize("NFKC", text).strip().casefold()
+
+
 def _folded(name: str) -> str:
-    return name.strip().strip("`\"'[]").casefold()
+    return _key(name).strip("`\"'[]")
 
 
 def _tails(name: str) -> Iterator[str]:
@@ -43,44 +66,84 @@ def _tails(name: str) -> Iterator[str]:
             yield tail
 
 
-def _names(snapshot: KnowledgeSnapshot) -> tuple[set[str], set[str]]:
-    """What a tail may equal (columns, labels, JSON fields by path and by last key, metrics,
-    terms), and what it may begin with (a column, followed by a path into it)."""
-    exact: set[str] = set()
-    columns: set[str] = set()
+@dataclass(frozen=True)
+class _Index:
+    # What a tail may equal (columns, by themselves and under their table, labels, JSON
+    # fields by name and by last key, metrics, terms, definitions given), and what it may
+    # begin with (a column, followed by a path into it): each to what holds it, by where
+    # it is (a column's table.column, a field's field column) and as it is said.
+    exact: dict[str, dict[str, str]]
+    columns: dict[str, dict[str, str]]
+
+
+def _index(snapshot: KnowledgeSnapshot, told: Sequence[Mapping[str, str]] = ()) -> _Index:
+    exact: dict[str, dict[str, str]] = {}
+    columns: dict[str, dict[str, str]] = {}
+
+    def add(into: dict[str, dict[str, str]], name: str, at: str, shown: str = "") -> None:
+        if key := _key(name):
+            into.setdefault(key, {}).setdefault(at, shown or at)
+
     for table in snapshot.tables:
         for column in table.columns:
-            name = column.name.casefold()
-            columns.add(name)
-            exact.add(name)
-            if column.label.strip():
-                exact.add(column.label.strip().casefold())
+            at = f"{table.id}.{column.name}"
+            label = column.label.strip()
+            shown = f"{at} ({label})" if label and _key(label) != _key(column.name) else at
+            add(columns, column.name, at)
+            for name in (column.name, f"{table.id}.{column.name}", f"{table.name}.{column.name}"):
+                add(exact, name, at, shown)
+            if label:
+                add(exact, label, at, shown)
             for field in column.json_fields:
-                exact.add(field.name.casefold())
-                exact.add(f"{name}.{field.name}".casefold())
-                if field.keys:
-                    exact.add(field.keys[-1].casefold())
+                inside = f"{table.id}.{field_name(column, field)}"
+                for name in (field.name, f"{column.name}.{field.name}", *field.keys[-1:]):
+                    add(exact, name, inside)
     for metric in snapshot.metrics:
-        exact |= {metric.id.casefold(), metric.name.casefold()}
+        for name in (metric.id, metric.name, metric.label, *metric.synonyms):
+            add(exact, name, f"지표 {metric.id}")
     for term in snapshot.terms:
-        exact |= {term.term.casefold(), *(s.casefold() for s in term.synonyms)}
-    return exact - {""}, columns - {""}
+        given = " (이 대화에서 정의함)" if term.source.startswith("conversation:") else ""
+        for name in (term.term, *term.synonyms):
+            add(exact, name, f"용어 '{term.term}'{given}")
+    for answer in told:
+        word = str(answer.get("term", "")).strip()
+        if word:
+            add(exact, word, f"'{word}' (이 대화에서 사람이 정의함)")
+    return _Index(exact, columns)
+
+
+def _where(name: str, index: _Index) -> tuple[str, ...]:
+    """What holds `name` (folded): what its longest tail equals, else a column its
+    longest tail opens a path into (a JSON column's field); none when nothing does."""
+    tails = list(_tails(name))
+    for tail in tails:
+        if tail in index.exact:
+            return tuple(index.exact[tail].values())
+    for tail in tails:
+        head, dot, rest = tail.partition(".")
+        if dot and head in index.columns:
+            return tuple(f"{at} 안의 경로 {rest}" for at in index.columns[head])
+    return ()
 
 
 def held(snapshot: KnowledgeSnapshot, name: str) -> bool:
     """Whether the catalog holds what `name` names (module doc)."""
-    exact, columns = _names(snapshot)
-    return _held(_folded(name), exact, columns)
+    return bool(_where(_folded(name), _index(snapshot)))
 
 
-def _held(name: str, exact: set[str], columns: set[str]) -> bool:
-    for tail in _tails(name):
-        if tail in exact:
-            return True
-        head = tail.split(".", 1)[0]
-        if "." in tail and head in columns:
-            return True  # a path into a column it holds (a JSON column's field)
-    return False
+def found(
+    snapshot: KnowledgeSnapshot,
+    names: Iterable[str],
+    told: Sequence[Mapping[str, str]] = (),
+) -> list[Found]:
+    """Each of `names` the catalog, or a definition the person gave (`told`: {term,
+    meaning}), holds, with what holds it (module doc); in their order, each once."""
+    index = _index(snapshot, told)
+    kept: list[Found] = []
+    for name in dict.fromkeys(n.strip() for n in names):
+        if name and (where := _where(_folded(name), index)):
+            kept.append(Found(name, where))
+    return kept
 
 
 def _nests(column: ColumnKnowledge) -> bool:
@@ -90,15 +153,14 @@ def _nests(column: ColumnKnowledge) -> bool:
 
 def _absent(tables: list[TableKnowledge], name: str) -> bool:
     """Whether `name` is table.column of a table no field hides in, and no column of it."""
-    parts = [p.strip("`\"'[] ").casefold() for p in name.split(".")]
+    parts = [_key(p).strip("`\"'[] ") for p in name.split(".")]
     if len(parts) < 2 or not all(parts):
         return False
     owner, column = ".".join(parts[:-1]), parts[-1]
     # By its id, or its name alone (each table of that name, in any database).
-    named = [t for t in tables if owner in {t.id.casefold(), t.name.casefold()}]
+    named = [t for t in tables if owner in {_key(t.id), _key(t.name)}]
     return bool(named) and all(
-        not any(_nests(c) for c in t.columns)
-        and column not in {c.name.casefold() for c in t.columns}
+        not any(_nests(c) for c in t.columns) and column not in {_key(c.name) for c in t.columns}
         for t in named
     )
 
@@ -109,5 +171,5 @@ def lacks_all(snapshot: KnowledgeSnapshot, names: Iterable[str]) -> bool:
     wanted = [_folded(n) for n in names if _folded(n)]
     if not wanted:
         return False
-    exact, columns = _names(snapshot)
-    return all(not _held(n, exact, columns) and _absent(snapshot.tables, n) for n in wanted)
+    index = _index(snapshot)
+    return all(not _where(n, index) and _absent(snapshot.tables, n) for n in wanted)
