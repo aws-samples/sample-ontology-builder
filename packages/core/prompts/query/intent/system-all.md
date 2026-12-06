@@ -175,6 +175,19 @@ never force a question into fields that do not mean it.
   dimension on its key and max. Its columns are the measure table's or a table it meets
   N:1 (`via`); a mapped value is one the catalog lists for its column, as it is written.
   Write the formula whole, every column it names; a number no one gave is asked back.
+- Conditions joined by or, or a not, across columns, and a number computed on each row
+  compared (`compared`: an `expression` and `op` against a `value` or an `other`
+  expression), are a condition tree in `filters`, the question's or a measure's own:
+  `all_of`, `any_of` or `none_of` over conditions and trees.
+- A number on each row that changes by its conditions is an expression `case`: ordered
+  `branches` (`when` a condition or tree, `then` a number tree), the first that holds
+  wins, `otherwise` the rest.
+- Rows broken down by a label each one's conditions choose are a dimension with `labels`
+  (`table` the counted table, `column` empty): ordered `branches` (`when`, `label`), the
+  first that holds wins, `otherwise` the rest.
+- Each group labelled by its figures is a measure with only `label` and `labels`, its
+  conditions `figure` leaves comparing measures by position as `compare` does.
+- A label and a line are the question's own words; never invent one it did not say.
 - A question about the groups where figures disagree or pass a line (a count stored in a
   column against the rows counted in another table, a figure above a number) is those
   figures as measures, grouped by what they describe, and `compare` between them. It is
@@ -246,12 +259,11 @@ never force a question into fields that do not mean it.
 - `outputs`: each thing the question asks the result to show (and what a `terms`
   meaning of its words asks too), in their words and order, each shown by the dimension
   or measure whose `label` is in `column`. Record one these fields cannot show (a rank
-  of each row, a value written the same on every row, a label the question or a reply
-  tells to put on rows) all the same, its `column` empty: the host passes the question
-  on to a path that writes its own query. `form` `list` or `object`: values asked
-  together as one array or one object in a cell (no field here shows either); else
-  `value`. `identifier`: the person asked for an id or code itself, not for the thing
-  it names.
+  of each row, a value written the same on every row) all the same, its `column` empty:
+  the host passes the question on to a path that writes its own query. `form` `list` or
+  `object`: values asked together as one array or one object in a cell (no field here
+  shows either); else `value`. `identifier`: the person asked for an id or code itself,
+  not for the thing it names.
 - The first n within each group is `top_per_group` on the group's dimension; rows after
   the first n are `offset`.
 - A number broken into ranges is a dimension on that column with `bins`, the edges

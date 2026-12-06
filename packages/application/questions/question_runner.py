@@ -94,7 +94,7 @@ from core.query.previous_answer import following, preferred, previous_answer
 from core.query.scope_selection import scope_selection, selected_parts
 from core.query.seeds import Seeds
 from core.query.service_choice import asked_by_person
-from core.query.spec import QuerySpec
+from core.query.spec import Condition, ConditionTree, QuerySpec
 from core.query.spec_running import hearing_plans, hearing_specs
 from core.query.table_pick_cache import TablePickCache
 from core.response_language import ResponseLanguage, ResponseLanguageClient
@@ -1267,7 +1267,7 @@ class QuestionRunner(TermLearning, NewestData):
                 answerable=True,
                 measures=request.measures,
                 dimensions=request.dimensions,
-                filters=request.filters,
+                filters=list[Condition | ConditionTree](request.filters),
                 period=request.period,
             ),
             enabled=False,

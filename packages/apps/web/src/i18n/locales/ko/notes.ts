@@ -56,6 +56,7 @@ export default {
     once: '{{column}}이(가) {{whose}}{{periods}} 기간({{start}}~{{end}}) 안에 든 행만 셌습니다. 여러 기간에 든 행도 한 번만 셉니다.',
   },
   groups: {
+    labels: '{{dimension}}: 행마다 처음 맞는 조건의 이름표로 나눴습니다: {{branches}}.',
     elsewhere: '{{label}}: {{other}}에 행이 있는 대상과 없는 대상으로 나눴습니다.',
     other_identifier:
       '{{label}}: {{other}}(으)로 구분되는 행이라 이 식별자의 이름을 찾을 수 없어 비워 두었습니다.',
@@ -89,6 +90,8 @@ export default {
     lacks: '{{measure}}: {{other}}에{{later}} 행이 없는 대상만 셌습니다.',
   },
   measure: {
+    labels: '{{measure}}: 그룹마다 수치가 처음 맞는 조건의 이름표입니다: {{branches}}.',
+    filter_tree: '{{measure}}: {{condition}}인 행만 셌습니다.',
     history_period:
       '{{metric}}: 마지막 활동 시각만 남은 현재 상태로는 지난 기간을 다 셀 수 없어, 같은 대상의 활동 이력을 담은 {{other}}(으)로 읽었습니다.',
     last_activity_past:
@@ -111,6 +114,7 @@ export default {
     overall_within: '{{measure}}: 그룹마다가 아니라 {{within}}마다 그 모든 행으로 센 값입니다.',
   },
   expression: {
+    case: '{{measure}}: {{case}}은(는) 행마다 처음 맞는 조건의 값입니다: {{branches}}.',
     mapped:
       '{{measure}}: {{column}}의 값을 수로 읽었습니다({{numbers}}). 그 밖의 값과 값이 없는 행은 {{otherwise}}입니다.',
     mapped_unlisted:
@@ -118,6 +122,15 @@ export default {
     divided: '{{measure}}: 0으로 나누는 행은 값이 없는 것으로 보았습니다.',
   },
   condition: {
+    no_label: '그 밖에는 이름표 없음',
+    no_value: '그 밖에는 값 없음',
+    otherwise: '그 밖에는 {{value}}',
+    next: '{{first}}, {{rest}}',
+    then: '{{condition}}이면 {{value}}',
+    not: '{{condition}}이(가) 아님',
+    or: '{{left}} 또는 {{right}}',
+    and: '{{left}} 그리고 {{right}}',
+    group: '({{condition}})',
     age_reference: '{{column}}의 나이·기간 조건은 기간의 마지막 날({{day}}) 기준으로 셌습니다.',
     entries:
       '{{column}}의 {{value}}은(는) 한 번 그 값이 되면 이어지는 상태라, 그날 새로 {{value}}이(가) 된 대상(전날은 {{value}}이(가) 아님)으로 셌습니다. 그날 {{value}}인 대상 전체를 보려면 상태로 물어 주세요.',
@@ -396,6 +409,9 @@ export default {
       '이 프로젝트의 정의는 {{project}}({{project_table}})입니다. 이 답은 다른 정의인 {{metric}}({{table}})으로 셌습니다.',
   },
   filter: {
+    tree_null: "값이 없는 행은 그 값의 조건을 만족하지 않는 것으로 보아, '아님' 조건에는 듭니다.",
+    tree: '{{condition}}인 행만 셌습니다.',
+    case: '{{case}}은(는) 행마다 처음 맞는 조건의 값입니다: {{branches}}.',
     matched_values: "{{column}}: '{{pattern}}'를 낱말로 담은 값 {{n}}개를 셌습니다: {{values}}.",
     shared_name:
       "{{table}}에는 {{column}}이(가) '{{value}}'인 행이 {{n}}개({{keys}}) 있어 모두 함께 셌습니다.",

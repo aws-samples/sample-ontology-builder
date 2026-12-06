@@ -5,21 +5,23 @@ the rows of a period, a time bucket, a predicate as §2.3 reads it: the compleme
 """
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from sqlglot import exp
 
 from core.query.plan.bound import (
+    BoundCase,
     BoundColumn,
+    BoundCondition,
     BoundExpression,
     BoundMapped,
     BoundNumber,
     BoundPredicate,
 )
 from core.query.plan.errors import PlanBug, Unsupported
-from core.query.plan.expression import numbers_kind
+from core.query.plan.expression import case_kind, numbers_kind
 from core.sqltree import (
     cast,
     compact_day,
@@ -321,13 +323,21 @@ def _exact_literal(value: Decimal, scale: int) -> exp.Expr:
     return cast(string(format(written, "f")), f"DECIMAL({digits + scale},{scale})")
 
 
-def expression_sql(ref: Callable[[BoundColumn], exp.Expr], e: BoundExpression) -> exp.Expr:
+def expression_sql(
+    ref: Callable[[BoundColumn], exp.Expr],
+    e: BoundExpression,
+    condition: Callable[[BoundCondition], exp.Expr],
+) -> exp.Expr:
     """Definition table measure.expression on a row: its columns as `ref` reads them (an
     integer one a BIGINT, a REAL one a DOUBLE: never narrower than the figure), numbers
     exact, a mapped column's values each its number (any other value, or none, `otherwise`,
     else NULL), + - * as Trino computes exact numbers, and a quotient of DOUBLE operands,
     NULL where the divisor is 0 (the plan divides in DOUBLE: an integer quotient is never
-    cut to its whole part, a decimal one never to its operands' scale)."""
+    cut to its whole part, a decimal one never to its operands' scale). A case
+    (expression.case) is a CASE WHEN of its conditions as `condition` writes them, each
+    COALESCEd to FALSE: a choice of the row's number, never a figure's own condition on its
+    rows (contradiction.py reads those), and its numbers each cast to the type they have
+    together (expression.case_kind), a decimal never a DOUBLE."""
     if isinstance(e, BoundColumn):
         value = ref(e)
         kind = e.type.lower()
@@ -349,8 +359,40 @@ def expression_sql(ref: Callable[[BoundColumn], exp.Expr], e: BoundExpression) -
         ]
         default = _exact_literal(e.otherwise, scale) if e.otherwise is not None else None
         return exp.Case(this=ref(e.column), ifs=ifs, default=default)
-    left, right = expression_sql(ref, e.left), expression_sql(ref, e.right)
+    if isinstance(e, BoundCase):
+        kind, scale = case_kind(e, "")
+        as_type = {"integer": None, "decimal": f"DECIMAL(38,{scale})", "double": "DOUBLE"}[kind]
+
+        def number_of(x: BoundExpression) -> exp.Expr:
+            value = expression_sql(ref, x, condition)
+            return cast(value, as_type) if as_type is not None else value
+
+        return exp.Case(
+            ifs=[
+                exp.If(this=exp.func("coalesce", condition(when), exp.false()), true=number_of(x))
+                for when, x in e.branches
+            ],
+            default=number_of(e.otherwise) if e.otherwise is not None else None,
+        )
+    left = expression_sql(ref, e.left, condition)
+    right = expression_sql(ref, e.right, condition)
     if e.op == "/":
         return fragment("CAST(:a AS DOUBLE) / nullif(CAST(:b AS DOUBLE), 0)", a=left, b=right)
     made = {"+": exp.Add, "-": exp.Sub, "*": exp.Mul}[e.op]
     return exp.paren(made(this=left, expression=right), copy=False)
+
+
+def labelled[C](
+    branches: Sequence[tuple[C, str]], otherwise: str | None, condition: Callable[[C], exp.Expr]
+) -> exp.Expr:
+    """Labels chosen by ordered branches (definition table dim.labels, measure.labels): CASE
+    WHEN of each branch's condition as `condition` writes it, COALESCEd to FALSE (a branch
+    whose condition is unknown on a row or a group is not its label), then its label; none,
+    `otherwise` (else NULL). The labels are the question's words, written as text literals."""
+    return exp.Case(
+        ifs=[
+            exp.If(this=exp.func("coalesce", condition(c), exp.false()), true=string(label))
+            for c, label in branches
+        ],
+        default=string(otherwise) if otherwise is not None else None,
+    )

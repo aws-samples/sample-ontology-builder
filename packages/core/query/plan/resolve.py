@@ -32,7 +32,9 @@ from core.query.plan.bound import (
     BoundSpec,
     BoundStep,
     Shift,
+    SpecPath,
 )
+from core.query.plan.conditions import columns_written, labels_checked
 from core.query.plan.errors import PartUnmet, ResolveError, Unsupported
 from core.query.plan.periods import check_quote
 from core.query.plan.resolve_fields import (
@@ -76,8 +78,10 @@ from core.query.plan.single import sql_type
 from core.query.plan.top_share import bound_share, check_asked, ranked_spec
 from core.query.spec import (
     Condition,
+    ConditionTree,
     Derived,
     Dimension,
+    Expression,
     Measure,
     Period,
     QuerySpec,
@@ -118,7 +122,45 @@ def _as_counted(snapshot: KnowledgeSnapshot, base: Measure, name: str) -> object
     return own.get(name, value)
 
 
+def _trees(spec: QuerySpec) -> list[SpecPath]:
+    """Where a spec writes a condition tree or labels (definition table cond.tree,
+    dim.labels, measure.labels), or a case in a number computed on the row
+    (expression.case)."""
+    found = [f"filters[{i}]" for i, c in enumerate(spec.filters) if isinstance(c, ConditionTree)]
+    for i, m in enumerate(spec.measures):
+        if any(isinstance(c, ConditionTree) for c in m.filters):
+            found.append(f"measures[{i}].filters")
+        if m.labels is not None:
+            found.append(f"measures[{i}].labels")
+        if m.expression is not None and _cased(m.expression):
+            found.append(f"measures[{i}].expression")
+    found += [f"dimensions[{i}].labels" for i, d in enumerate(spec.dimensions) if d.labels]
+    return found
+
+
+def _cased(e: Expression) -> bool:
+    if e.case is not None:
+        return True
+    return any(_cased(x) for x in (e.left, e.right) if x is not None)
+
+
 def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
+    labels_checked(spec)
+    trees = _trees(spec)
+    inner = spec.over
+    if inner is not None:
+        trees += [
+            f"over.measures[{i}]"
+            for i, m in enumerate(inner.measures)
+            if any(isinstance(c, ConditionTree) for c in m.filters)
+            or m.labels is not None
+            or (m.expression is not None and _cased(m.expression))
+        ]
+        trees += [f"over.dimensions[{i}]" for i, d in enumerate(inner.dimensions) if d.labels]
+    if trees and (spec.over or spec.funnel or spec.during or spec.top_share):
+        # A tree, a case or labels are planned on a question's own rows and groups; not yet
+        # in an inner query, a funnel's steps, periods' rows or a share's ranks.
+        raise Unsupported("plan.unplanned", field=trees[0])
     if spec.during and (spec.over or spec.funnel or spec.windows):
         raise Unsupported("plan.unplanned", field="during")
     if spec.near and (spec.over or spec.funnel):
@@ -234,6 +276,10 @@ def _resolved(
             raise ResolveError("shift.period")
     placed = _placed(snapshot, spec, counted_ids)
     if len(placed) > 1:
+        trees = _trees(spec)
+        if trees:
+            # Figures of several parts met: a tree, a case or labels not planned across them.
+            raise Unsupported("plan.unplanned", field=trees[0])
         beside = next((i for i, m in enumerate(spec.measures) if m.overall is not None), None)
         if beside is not None:
             # Figures of several parts met: over every row of which part, not planned yet.
@@ -316,7 +362,8 @@ def _funnel(
             )
         )
     tables = list(dict.fromkeys(s.table.id for s in steps))
-    for c in spec.filters:
+    conditions = columns_written(spec.filters, "filters")
+    for c in conditions:
         if c.table not in tables:
             raise ResolveError("funnel.filter_table", table=c.table)
     counted = [_table(snapshot, t) for t in tables]
@@ -332,7 +379,7 @@ def _funnel(
                 own=steps[0].time.label,
             )
     filters = tuple(
-        (f"filters[{i}]", _condition(snapshot, c.table, c)) for i, c in enumerate(spec.filters)
+        (f"filters[{i}]", _condition(snapshot, c.table, c)) for i, c in enumerate(conditions)
     )
     return BoundSpec(
         tables=tuple(bound_table(t) for t in counted),
@@ -480,7 +527,7 @@ def _over(
         answerable=True,
         measures=over.measures,
         dimensions=over.dimensions,
-        filters=over.filters,
+        filters=list[Condition | ConditionTree](over.filters),
         period=over.period or spec.period,
         windows=over.windows,
         rows_in=over.rows_in,
@@ -613,8 +660,8 @@ def _placed(
     axis = _axis_dimension(snapshot, spec, counted)
     parts: dict[Part, list[Placed]] = {}
     for i, m in enumerate(spec.measures):
-        if m.derive is not None:
-            continue
+        if m.derive is not None or m.labels is not None:
+            continue  # made of the others' figures
         metric = _metric(snapshot, m.metric) if m.metric else None
         table = metric.table if metric else m.table
         if not table:
@@ -782,7 +829,7 @@ def _holds_own_default(
         other is not condition
         and defaulted_by(snapshot, spec, other) == term
         and _read_as(snapshot, table, other.table, other.column, other.via) is not None
-        for other in spec.filters
+        for other in columns_written(spec.filters, "filters")
     )
 
 
@@ -803,7 +850,7 @@ def _share_held_apart(
         other is not condition
         and other.table == table
         and defaulted_by(snapshot, spec, other) == term
-        for other in spec.filters
+        for other in columns_written(spec.filters, "filters")
     )
 
 
@@ -852,8 +899,9 @@ def _part_spec(
         dimensions.append(
             d.model_copy(update={"table": found[0], "column": found[1], "via": list(found[3])})
         )
-    filters, paths = [], []
-    for i, c in enumerate(spec.filters):
+    filters: list[Condition | ConditionTree] = []
+    paths = []
+    for i, c in enumerate(columns_written(spec.filters, "filters")):
         if _share_held_apart(snapshot, spec, table, c):
             continue  # this part holds the asker's scope on its own rows
         found = _read_as(snapshot, table, c.table, c.column, c.via)
@@ -983,6 +1031,6 @@ def _shares(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[tuple[str, ..
     refers to, each its own column), as paths: one condition to the parts (I3)."""
     found: dict[str, list[str]] = {}
     for i, c in enumerate(spec.filters):
-        if (term := defaulted_by(snapshot, spec, c)) is not None:
+        if isinstance(c, Condition) and (term := defaulted_by(snapshot, spec, c)) is not None:
             found.setdefault(term, []).append(f"filters[{i}]")
     return tuple(tuple(paths) for paths in found.values() if len(paths) > 1)

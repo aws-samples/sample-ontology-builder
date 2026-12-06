@@ -12,7 +12,7 @@ pattern by its own marks).
 import re
 
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.spec import QuerySpec
+from core.query.spec import QuerySpec, column_leaves
 
 # The sampled values must be this many at least, of at most this many shapes, for a
 # literal of another shape to be said unlike them.
@@ -26,10 +26,11 @@ def shape(value: str) -> str:
 
 def unlike_stored(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
     """The table.column of each condition of `spec` (its own, a measure's) on a text
-    column whose literal's shape none of its sampled values has (module docstring)."""
+    column whose literal's shape none of its sampled values has (module docstring), one
+    inside a tree (cond.tree) too: meeting no row, it is its branch's nothing."""
     tables = {t.id: t for t in snapshot.tables}
     found: list[str] = []
-    for c in [*spec.filters, *(f for m in spec.measures for f in m.filters)]:
+    for c in column_leaves([*spec.filters, *(f for m in spec.measures for f in m.filters)]):
         if c.op not in ("=", "in", "between"):
             continue
         table = tables.get(c.table)

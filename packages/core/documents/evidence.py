@@ -19,7 +19,7 @@ from core.documents.evidence_index import membership_key
 from core.documents.model import Document
 from core.knowledge.concepts import entity_iri
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.spec import QuerySpec
+from core.query.spec import QuerySpec, condition_columns, required
 
 MOST = 8
 # What is said about an answer's instances in other words: a few, after the rest.
@@ -104,7 +104,9 @@ def asked_about(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> Asked:
     }
     entities: list[str] = []
     concepts: list[str] = []
-    for condition in spec.filters:
+    # The instances every row of the answer is held to (an alternative's or a complement's
+    # value is not what the answer is about: definition table cond.tree).
+    for condition in required(spec.filters):
         binding = keyed.get((condition.table, condition.column))
         if binding is None or condition.op not in {"=", "in"}:
             continue
@@ -142,11 +144,20 @@ def read_items(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
     for measure in spec.measures:
         if measure.metric:
             found.append(("metric", measure.metric))
-    for part in (*spec.filters, *spec.dimensions):
-        if part.table in tables:
-            found += [("table", part.table)]
-            if part.column:
-                found.append(("column", f"{part.table}.{part.column}"))
+    # Each column a condition reads, in its trees and its numbers too, and each breakdown's.
+    read = [pair for c in spec.filters for pair in condition_columns(c)]
+    read += [(d.table, d.column) for d in spec.dimensions]
+    read += [
+        pair
+        for d in spec.dimensions
+        for b in (d.labels.branches if d.labels else [])
+        for pair in condition_columns(b.when)
+    ]
+    for table, column in read:
+        if table in tables:
+            found += [("table", table)]
+            if column:
+                found.append(("column", f"{table}.{column}"))
     iris = [item_iri(snapshot, kind, item) for kind, item in dict.fromkeys(found)]
     return [str(i) for i in iris if i is not None][:MOST_ITEMS]
 

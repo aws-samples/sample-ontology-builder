@@ -47,6 +47,7 @@ export default {
     once: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。複数の期間に入る行も1回だけ数えます。',
   },
   groups: {
+    labels: '{{dimension}}: 行ごとに最初に当てはまる条件のラベルで分けました: {{branches}}。',
     elsewhere: '{{label}}: {{other}}に行がある対象とない対象に分けました。',
     other_identifier:
       '{{label}}: {{other}}で区別される行はこの識別子の名前が見つからず、空にしました。',
@@ -80,6 +81,8 @@ export default {
     lacks: '{{measure}}: {{other}}に{{later}}行がない対象だけを数えました。',
   },
   measure: {
+    labels: '{{measure}}: グループごとに数値が最初に当てはまる条件のラベルです: {{branches}}。',
+    filter_tree: '{{measure}}: {{condition}}の行だけを数えました。',
     history_period:
       '{{metric}}：最終活動時刻のみの現在の状態では過去の期間を数えきれないため、同じ対象の活動履歴を持つ{{other}}で読みました。',
     last_activity_past:
@@ -103,6 +106,7 @@ export default {
       '{{measure}}: グループごとではなく、{{within}}ごとにそのすべての行で数えた値です。',
   },
   expression: {
+    case: '{{measure}}: {{case}}は行ごとに最初に当てはまる条件の値です: {{branches}}。',
     mapped:
       '{{measure}}: {{column}}の値を数として読みました({{numbers}})。それ以外の値と値のない行は{{otherwise}}です。',
     mapped_unlisted:
@@ -110,6 +114,15 @@ export default {
     divided: '{{measure}}: 0で割る行は値がないものとしました。',
   },
   condition: {
+    no_label: 'それ以外はラベルなし',
+    no_value: 'それ以外は値なし',
+    otherwise: 'それ以外は{{value}}',
+    next: '{{first}}、{{rest}}',
+    then: '{{condition}}なら{{value}}',
+    not: '{{condition}}ではない',
+    or: '{{left}} または {{right}}',
+    and: '{{left}} かつ {{right}}',
+    group: '({{condition}})',
     age_reference: '{{column}}の年齢・期間の条件は、期間の最終日（{{day}}）を基準に数えました。',
     entries:
       '{{column}}の{{value}}は一度なると続く状態のため、その日に新たに{{value}}になった対象（前日は{{value}}ではない）として数えました。その日に{{value}}である対象全体を見るには、状態として尋ねてください。',
@@ -388,6 +401,9 @@ export default {
       'このプロジェクトの定義は {{project}}({{project_table}})です。この回答はもう一方の定義 {{metric}}({{table}})で数えました。',
   },
   filter: {
+    tree_null: '値がない行はその値の条件を満たさないものとし、「ではない」条件には含めました。',
+    tree: '{{condition}}の行だけを数えました。',
+    case: '{{case}}は行ごとに最初に当てはまる条件の値です: {{branches}}。',
     matched_values: "{{column}}：'{{pattern}}'を語として含む値{{n}}件を数えました：{{values}}。",
     shared_name:
       "{{table}}には{{column}}が'{{value}}'の行が{{n}}件（{{keys}}）あり、すべて合わせて数えました。",
