@@ -83,13 +83,14 @@ def test_an_answer_that_is_no_refusal_is_said_as_it_is(monkeypatch, status):
 
 @pytest.mark.parametrize("language", ["ko", "en", "ja"])
 def test_a_plan_only_hold_of_a_run_that_said_nothing_says_why(language):
-    # A relationship chosen among two (plan-only): no later path reads it, and the plan's
-    # own failure, said in no words, is held refused, said so.
+    # A relationship a person picked among two (plan-only): no later path is told the pick,
+    # and the plan's own failure, said in no words, is held refused, said so.
     dimension = Dimension(table="dw.members", column="member_id", via=[ONE.id], label="Member")
     spec = QuerySpec(answerable=True, dimensions=[dimension])
     first = Answer(
-        question=QUESTION[language], status="failed", message="", spec=spec, knowledge_version=1
-    )
+        question=QUESTION[language], status="failed", message="", spec=spec, knowledge_version=1,
+        spec_engine="replay",
+    )  # fmt: skip
     fell = Fallthrough(engine="queryspec", kind="compile", reason="")
     reading = READER.set(language)
     try:
