@@ -374,6 +374,14 @@ export default {
     assumed:
       "この分析の仮定: {{assumption}} ('{{term}}')。この会話でのみ使い、知識には保存していません。",
     declined: "'{{term}}' の定義のうち '{{words}}' は適用しませんでした: {{why}}",
+    misbound:
+      "'{{term}}' の定義は {{number}} を {{told}} に使いますが、この答えは {{written}} に使いました。",
+  },
+  held: {
+    applied: "'{{term}}' はこの会話で決めた定義どおりに計算しました: {{words}}",
+    changed: "'{{term}}' の定義が変わったため、新しい定義で計算し直しました。",
+    applied_over:
+      "最初の解釈が '{{term}}' を決めた定義と違う形で使ったため、決めた定義に直して計算しました。",
   },
   sent_back: {
     untold_value:

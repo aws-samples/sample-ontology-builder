@@ -171,7 +171,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # its formula or mapping was asked in this conversation and not given.
         # Repinned 2026-12-05: condition trees, an expression's `case`, and `labels` of rows
         # and of groups (plan/conditions.py), a label or a line the question's own.
-        == "c409d02dc19f44fb7a6c6ebefa392807773a82650d5b1ab0b227e3f6686e761b"
+        # Repinned 2026-12-06: a definition given in this conversation is referenced by its
+        # id and placed by the code (plan/held.py).
+        == "856b7867ad97155e2d392612cb7dca0ef553159361baf8411e113b925b350323"
     )
 
 
