@@ -484,6 +484,7 @@ export default {
       doubted: '검토에서 질문과 다른 계산으로 봄',
       empty: '수치가 모두 비어 있음',
       intent: '해석 실패',
+      sent_back: '질문이나 답해 주신 말의 일부를 담지 못함',
       failed: '실패',
       linking: { miss: '필요한 데이터를 찾지 못함' },
       sparql: { construct_missing: '행끼리 비교하는 계산이 SPARQL에 없음' },

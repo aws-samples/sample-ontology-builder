@@ -607,6 +607,7 @@ COMPUTED_NOTES = frozenset(
         "answer.retried_unshown",
         "answer.retried_partial",
         "answer.retried_missing_found",
+        "answer.retried_sent_back",
         "answer.constant_figure_kept",
         "answer.catalog_linked",
         "answer.catalog_trimmed",

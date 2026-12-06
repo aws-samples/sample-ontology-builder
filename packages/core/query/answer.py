@@ -67,7 +67,7 @@ from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.execution_trace import span
 from core.query.grounding import MissingEvidence
 from core.query.grounding import check as grounding_check
-from core.query.intent import IntentError, SpecFailure
+from core.query.intent import IntentError
 from core.query.key_names import named_keys
 from core.query.like_named import spec_misread
 from core.query.metric_choice import (
@@ -97,7 +97,7 @@ from core.query.plan import binding
 from core.query.plan.crash import digest, unplanned_field
 from core.query.plan.errors import ResolveError
 from core.query.plan.resolve_tables import DATA_UNMET, dead_joins, scope_orphans
-from core.query.plan_only import chooses_a_role, plan_only
+from core.query.plan_only import chooses_a_role, plan_only, relationship
 from core.query.previous_answer import FOLLOWS_ELSEWHERE
 from core.query.proposals import (
     SPEC_ASK_UNASKED,
@@ -186,6 +186,7 @@ from core.query.spec import (
     column_leaves,
     condition_columns,
 )
+from core.query.spec_attempt import SENT_BACK, AttemptState
 from core.query.spec_result import all_empty as _all_empty
 from core.query.spec_result import says_nothing as _says_nothing
 from core.query.spec_result import zero as _zero
@@ -1096,7 +1097,6 @@ def _spec_path(
     from core.query.membership_intent import refused as membership_refused
     from core.query.refusals import KO
     from core.query.spec_attempt import (
-        AttemptState,
         FinishedReading,
         RetryReading,
         StoppedReading,
@@ -1208,16 +1208,23 @@ def _spec_path(
             )
         if state.via_repair is not None:
             candidate = authored.spec
-            if (
-                not candidate.answerable
-                and candidate.clarify is not None
-                and not any(option.join_path for option in candidate.clarify.options)
-            ):
+            if (grounded := _grounded_asked(candidate)) is not None:
                 # Only a grounded question is adopted. The original executable spec
                 # and its plan-only relationship remain; no probe or later engine runs.
-                return _asked_back(result, state.snapshot, candidate.clarify)
+                return _asked_back(result, state.snapshot, grounded)
             if authored.replayed or not state.via_repair.accepts(candidate):
                 return refused_via()
+        if state.kept is not None:
+            # Read again to mend one part of a reading whose roles are locked (AttemptState.
+            # mend): it runs only if it keeps the relationships that reading selected; a
+            # question back offering none is asked. Any other is not run, nor passed on: the
+            # answer the reading gave before stands, else the question is refused, why it
+            # was read again kept (BIRD-Interact s2u polar_2: a told number sent back under
+            # a chosen join was refused with no reason, its repair never read).
+            if (grounded := _grounded_asked(authored.spec)) is not None:
+                return _asked_back(result, state.snapshot, grounded)
+            if relationship(authored.spec, state.snapshot) != state.kept:
+                return state.doubted or _relationship_unkept(result, state)
         # A word read as a computed figure is asked how it is computed (computed_terms).
         spec = as_asked(authored.spec, answered)
         if (word := asked_again(state.snapshot, authored.spec, spec, answered)) is not None:
@@ -1408,7 +1415,27 @@ def _spec_path(
                     *restricting_words.sent_notes(unread),
                 ]
                 sent_words += [u.record.words for u in unread]
-                state = replace(state, failed=(spec, "\n".join(repairs)), why="compile")
+                # Its first cause, coded as the answer says it: its fall-through's should
+                # no reading after it answer (_not_answered), never a compiler's refusal.
+                cause = next(
+                    (
+                        code
+                        for code, found in (
+                            ("sent_back.condition_dropped", lost),
+                            *((u.note().code, told_lost) for u in told_lost[:1]),
+                            ("held.unapplied", held_repair),
+                            ("told.misbound", misbound),
+                            ("sent_back.unkept", edit_lost),
+                            ("sent_back.mapping_unsourced", unsourced),
+                            ("answer.figure_left_out", unasked),
+                            ("sent_back.untold_value", untold),
+                            *((n.code, unread) for n in restricting_words.sent_notes(unread)[:1]),
+                        )
+                        if found
+                    ),
+                    "",
+                )
+                state = state.mend(attempt, spec, "\n".join(repairs), SENT_BACK, cause)
                 if quotes_lost:
                     quotes_sent = True
                     # Sent back on a reading after the first: one reading more for it.
@@ -1479,7 +1506,7 @@ def _spec_path(
                         ),
                     }
                 ), None
-            state = replace(state, failed=(spec, service_mismatch), why="compile")
+            state = state.mend(attempt, spec, service_mismatch, SENT_BACK, "service.scope_mismatch")
             continue
         # A multi-query plan needs the person's selection first: it never waits for the
         # data clocks. Its saved parts are validated below without executing a query.
@@ -1511,7 +1538,7 @@ def _spec_path(
                 return result.model_copy(update={"message": unstated.text}), _fell(
                     "period.unstated", unstated.text
                 )
-            state = replace(state, failed=(spec, _RELATIVE_DAYS), why="relative_days")
+            state = state.mend(attempt, spec, _RELATIVE_DAYS, "relative_days")
             continue
         if not authored.replayed and (
             guessed := calendar_guessed(state.snapshot, spec, answered, question)
@@ -1522,7 +1549,7 @@ def _spec_path(
             if tries:
                 result.spec = spec
                 return _asked_back(result, state.snapshot, calendar_asked(state.snapshot, spec))
-            state = replace(state, failed=(spec, guessed), why="calendar")
+            state = state.mend(attempt, spec, guessed, "calendar")
             continue
         try:
             period = read_period(state.snapshot, spec, today, question, chosen)
@@ -1531,7 +1558,7 @@ def _spec_path(
             result.spec = spec
             return _asked_back(result, state.snapshot, asked.asking)
         except ResolveError as error:
-            state = replace(state, failed=(spec, str(error)), why="relative_days")
+            state = state.mend(attempt, spec, str(error), "relative_days")
             continue
         result._periods = stated_periods(list(period.notes))
         meaning = read_meaning(state.snapshot, period, today, question, answered or ())
@@ -1572,7 +1599,7 @@ def _spec_path(
             scope = resolved_clarification(state.snapshot, question, spec.clarify, chosen)
             if scope:
                 if not tries:
-                    state = replace(state, failed=(spec, scope), why="compile")
+                    state = state.mend(attempt, spec, scope, SENT_BACK, "scope.already_resolved")
                     continue
                 # The same resolved question is not a new request for user input: refused,
                 # said so to the reader (the scope's words are the model's, not theirs).
@@ -1586,7 +1613,7 @@ def _spec_path(
             # choice (per_subject). Read again with the value shown per subject, once;
             # asked as written after that.
             if not tries and (alone := not_a_choice(state.snapshot, spec)) is not None:
-                state = replace(state, failed=(spec, alone), why="compile")
+                state = state.mend(attempt, spec, alone, SENT_BACK)
                 continue
         # A value the question names, found in the table that holds it (value_probe).
         # Not in a question its spec splits: each part, asked on its own, probes for
@@ -1602,7 +1629,7 @@ def _spec_path(
             and not tries
             and (settled := resolved_by_value(state.snapshot, question, spec, probe))
         ):
-            state = replace(state, failed=(spec, settled), why="compile")
+            state = state.mend(attempt, spec, settled, SENT_BACK, "table.picked_by_value")
             continue
         service_said: list[Note] = []
         deferred: list[bool] = []
@@ -1923,7 +1950,7 @@ def _spec_path(
         state = reviewed.state
     if state.doubted:
         return state.doubted
-    return _not_answered(result, state.failed, state.why, state.last_refusal, state.last_said)
+    return _not_answered(result, state)
 
 
 # What the spec writer is told beside what its result does not show (asked_outputs.sent_back).
@@ -3072,26 +3099,70 @@ def _reviewed(
     return found, verdict
 
 
-def _not_answered(
-    result: Answer,
-    failed: SpecFailure | None,
-    why: str,
-    last_refusal: Refusal | None,
-    last_said: str,
-) -> tuple[Answer, Fallthrough]:
+def _not_answered(result: Answer, state: AttemptState) -> tuple[Answer, Fallthrough]:
     """No reading answered: the last one's reason, and the compiler's refusal when that
-    is why (its code, and the shape an unplanned field is), for a later path to try."""
-    message = str(failed[1]) if failed else ""
+    is why (its code, and the shape an unplanned field is), for a later path to try. One
+    sent back before it compiled (SENT_BACK) ends with what it was sent back for: its
+    code (AttemptState.sent) and what it was told, never a compiler's refusal it never
+    had. Its reason is never none while the reading was told one; what the writer was
+    told stays the fall-through's, never the reader's words."""
+    told = str(state.failed[1]) if state.failed else ""
+    why = state.why if state.failed else ""
     # A run's failure is known by why the reading failed (set with it), not its words.
-    kind = "run" if failed and why == "run" else "compile"
-    refusal = last_refusal if why == "compile" else result.refusal
-    message = last_said if why == "compile" else message
-    fell = _fell(kind, message, sql=result.sql)
+    kind = why if why in ("run", SENT_BACK) else "compile"
+    if why == "compile":
+        refusal, message = state.last_refusal, state.last_said
+    elif why == SENT_BACK:
+        refusal, message = result.refusal, ""
+    else:
+        refusal, message = result.refusal, told
+    fell = _fell(kind, message or told, sql=result.sql)
     if refusal is not None:
         field = refusal.params.get("field", "") if refusal.code == "plan.unplanned" else ""
         shape = unplanned_field(field) if field else ""
         fell = fell.model_copy(update={"code": refusal.code, "shape": shape})
+    elif why == SENT_BACK:
+        fell = fell.model_copy(update={"code": state.sent})
     return result.model_copy(update={"message": message, "refusal": refusal}), fell
+
+
+# A reading read again to mend one part of one whose roles were locked, into other
+# relationships than that one selected (answer._spec_path, AttemptState.mend).
+RELATIONSHIP_UNKEPT = "spec.relationship_unkept"
+
+
+def _relationship_unkept(result: Answer, state: AttemptState) -> tuple[Answer, Fallthrough]:
+    """A reading of locked roles read again to mend another part of it, into other
+    relationships than it selected (plan_only.relationship): refused, never run nor
+    passed on. The reading it mends stays the answer's spec (its relationship held from
+    every later path: plan_refused, by the construct that locked it), and why it was read
+    again its fall-through's code and reason."""
+    kept = state.written
+    refused = result.model_copy(
+        update={
+            "status": "not_answerable",
+            "spec": kept,
+            "message": KO[RELATIONSHIP_UNKEPT],
+            "refusal": _refusal(RELATIONSHIP_UNKEPT, {}),
+        }
+    )
+    held = Fallthrough(
+        engine="queryspec",
+        kind="plan_refused",
+        reason=str(state.failed[1]) if state.failed else "",
+        code=state.sent or state.why,
+        held_by=(plan_only(kept, state.snapshot) or "") if kept is not None else "",
+    )
+    return refused, held
+
+
+def _grounded_asked(spec: QuerySpec) -> Clarification | None:
+    """The question back a reading read again under locked roles may ask: one offering
+    no relationship to choose (no option's join path)."""
+    asking = spec.clarify
+    if spec.answerable or asking is None or any(o.join_path for o in asking.options):
+        return None
+    return asking
 
 
 def _render(
@@ -3363,16 +3434,18 @@ def _held(
     # follow-up naming its only join was held from every path). So does one the compiler
     # refused to build (across.unreachable: no join reaches a table, BIRD-Interact s2d, a
     # two-hop join the SQL writer had answered by): a relationship that is the only join
-    # between its tables is the one a later path takes too. One the plan built, ran and did
-    # not answer stays the plan's (a repaired relationship opens no later engine).
-    over = snapshot if fell.kind in ("shape", "compile") else None
+    # between its tables is the one a later path takes too. So does one sent back before it
+    # compiled (SENT_BACK). One the plan built, ran and did not answer stays the plan's (a
+    # repaired relationship opens no later engine). Held, it says by which construct, its
+    # code and reason the failure's (a cause kept, never none).
+    over = snapshot if fell.kind in ("shape", "compile", SENT_BACK) else None
     read = first.spec
     if read is not None and fell.kind == ROUTE_UNWRITTEN:
         # Its relationships are the model's, one of them none it could write: no choice of
         # a person's or of the plan's a later path would read otherwise (2026-12-05 ruling).
         read = _routes_unchosen(read)
-    if read is not None and plan_only(read, over):
-        held = fell.model_copy(update={"kind": "plan_refused"})
+    if read is not None and (construct := plan_only(read, over)):
+        held = fell.model_copy(update={"kind": "plan_refused", "held_by": construct})
         if first.status == "answered":
             return first, held
         # Refused with its own words, or said refused when it had none (a run that came
@@ -4311,8 +4384,11 @@ def _cascade(
     first, fell = _held(first, fell, snapshot, question)
     if first.status == "answered" and first.engine == "queryspec" and first.sql:
         # What its SQL left out of a definition in hand, said (told_parts): its columns
-        # outputs by the labels they are shown by (its SQL names them d0, m0).
-        told_said = told_parts.said(snapshot, first.sql, mappings=False, shown=first.columns)
+        # outputs by the labels they are shown by (its SQL names them d0, m0); a number told
+        # that its spec holds nowhere, whatever numbers of the code's own its SQL writes.
+        told_said = told_parts.said(
+            snapshot, first.sql, mappings=False, shown=first.columns, spec=first.spec
+        )
         first = first.model_copy(update={"notes": [*first.notes, *told_said]})
     if fell is None or not goes_on(fell) or not later:
         return _gated(first.model_copy(update={"fallthrough": [fell] if fell else []}), fell)
@@ -5238,6 +5314,10 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
     reader = options.pop("response_language", None) or question_language(
         question, snapshot.base_language
     )
+    # The words among `answered` told in the turns before it (the question runner's, as
+    # told): in hand to read with, never held to its spec as its own replies are
+    # (told_parts.spec_unheld).
+    earlier = options.pop("told_earlier", None) or ()
     reading = READER.set(reader)
     # A default the person picked every one of its kind for, asked back of this question
     # (outside_default): lifted on every path, only it.
@@ -5250,6 +5330,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             told_parts.told_with(
                 options.get("answered"),
                 [question, *(str(t.get("question", "")) for t in options.get("history") or ())],
+                earlier=earlier,
             ),
             lifting(snapshot, question) as (snapshot, chosen_all),
         ):

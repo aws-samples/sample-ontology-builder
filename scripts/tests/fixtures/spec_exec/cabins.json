@@ -1,0 +1,321 @@
+{
+ "about": "Five units, each related to two cabins by two relationships of the same tables: its home cabin and its backup cabin (C1 On, C2 Off, C3 Low), so the heater read by the other relationship gives other rows. The person told the margin as (100 - load) / 100, rounded to 2 decimals (a number no field of a spec writes; every margin here has 2 decimals already), and a fit unit as one of load under 60 (U1 25, U2 40, U5 50; U3 70 is not; U4 has no load, so no margin). The follow-up counts the units with a margin by their home (or backup) cabin's heater: the fit threshold told in the turn before is not its own, so U3 counts.",
+ "tables": [
+  {
+   "id": "fleet.units",
+   "role": "event",
+   "label": "장비",
+   "description": "장비 한 대마다 한 행",
+   "grain": "장비 한 대",
+   "key_columns": ["unit_id"],
+   "key_verified": true,
+   "columns": [
+    {"name": "unit_id", "type": "string", "role": "identifier", "label": "장비 ID"},
+    {"name": "home_cabin", "type": "string", "role": "identifier", "label": "홈 캐빈"},
+    {"name": "backup_cabin", "type": "string", "role": "identifier", "label": "예비 캐빈"},
+    {"name": "load_pct", "type": "double", "role": "measure", "label": "하중 비율", "unit": "%"}
+   ]
+  },
+  {
+   "id": "fleet.cabins",
+   "role": "dimension",
+   "label": "캐빈",
+   "description": "캐빈 하나마다 한 행",
+   "grain": "캐빈 하나",
+   "key_columns": ["cabin_id"],
+   "key_verified": true,
+   "columns": [
+    {"name": "cabin_id", "type": "string", "role": "identifier", "label": "캐빈 ID"},
+    {"name": "heater", "type": "string", "role": "code", "label": "히터 상태", "values": ["Low", "Off", "On"]}
+   ]
+  }
+ ],
+ "joins": [
+  ["fleet.units", "fleet.cabins", [["home_cabin", "cabin_id"]], {"id": "home", "coverage": 1.0}],
+  ["fleet.units", "fleet.cabins", [["backup_cabin", "cabin_id"]], {"id": "backup", "coverage": 1.0}]
+ ],
+ "rows": {
+  "fleet.units": [
+   ["U1", "C1", "C2", 25.0],
+   ["U2", "C2", "C3", 40.0],
+   ["U3", "C3", "C1", 70.0],
+   ["U4", "C1", "C3", null],
+   ["U5", "C2", "C1", 50.0]
+  ],
+  "fleet.cabins": [
+   ["C1", "On"],
+   ["C2", "Off"],
+   ["C3", "Low"]
+  ]
+ },
+ "cases": [
+  {
+   "id": "cabins_fit_home_heater",
+   "reading": "chosen_role_told_precision",
+   "twin": "cabins_fit_backup_heater",
+   "question": {
+    "ko": "적합한 장비마다 홈 캐빈의 히터 상태와 구조 여유를 보여 주세요.",
+    "en": "Show each fit unit with its home cabin's heater status and its structure margin."
+   },
+   "told": [
+    {
+     "term": {"ko": "구조 여유", "en": "structure margin"},
+     "meaning": {
+      "ko": "구조 여유는 100에서 하중 비율을 뺀 값을 100으로 나눈 값입니다. 결과는 소수점 2자리까지 반올림합니다.",
+      "en": "The structure margin is 100 minus the load percent, divided by 100. Round the result to 2 decimals."
+     }
+    },
+    {
+     "term": {"ko": "적합한 장비", "en": "fit unit"},
+     "meaning": {
+      "ko": "하중 비율이 60 미만인 장비가 적합한 장비입니다.",
+      "en": "A unit is fit when its load percent is below 60."
+     }
+    }
+   ],
+   "expected": {"rows": [["U1", "On", 0.75], ["U2", "Off", 0.6], ["U5", "Off", 0.5]]},
+   "derivation": "fit = load under 60: U1 25, U2 40, U5 50 (U3 70 is not, U4 has none); their home cabins C1 On, C2 Off, C2 Off; margin (100 - load) / 100 = 0.75, 0.6, 0.5, 2 decimals already",
+   "uses": ["chosen_role", "expression", "told"],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "fleet.units",
+      "aggregation": "max",
+      "expression": {
+       "op": "/",
+       "left": {"op": "-", "left": {"number": 100}, "right": {"column": {"table": "fleet.units", "column": "load_pct"}}},
+       "right": {"number": 100}
+      },
+      "label": "구조 여유"
+     }
+    ],
+    "dimensions": [
+     {"table": "fleet.units", "column": "unit_id", "label": "장비"},
+     {"table": "fleet.cabins", "column": "heater", "via": ["home"], "label": "히터 상태"}
+    ],
+    "filters": [{"table": "fleet.units", "column": "load_pct", "op": "<", "value": "60"}]
+   }
+  },
+  {
+   "id": "cabins_fit_home_heater_paraphrase",
+   "reading": "chosen_role_told_precision",
+   "twin": "cabins_fit_backup_heater",
+   "question": {
+    "ko": "하중이 낮아 적합한 장비를 골라, 장비마다 구조 여유와 홈 캐빈의 히터 상태를 알려 주세요.",
+    "en": "Which units are fit? List each with its structure margin and the heater status of its home cabin."
+   },
+   "told": [
+    {
+     "term": {"ko": "구조 여유", "en": "structure margin"},
+     "meaning": {
+      "ko": "구조 여유는 100에서 하중 비율을 뺀 값을 100으로 나눈 값입니다. 결과는 소수점 2자리까지 반올림합니다.",
+      "en": "The structure margin is 100 minus the load percent, divided by 100. Round the result to 2 decimals."
+     }
+    },
+    {
+     "term": {"ko": "적합한 장비", "en": "fit unit"},
+     "meaning": {
+      "ko": "하중 비율이 60 미만인 장비가 적합한 장비입니다.",
+      "en": "A unit is fit when its load percent is below 60."
+     }
+    }
+   ],
+   "expected": {"rows": [["U1", "On", 0.75], ["U2", "Off", 0.6], ["U5", "Off", 0.5]]},
+   "derivation": "the same reading in other words: fit = load under 60: U1, U2, U5; home cabins C1 On, C2 Off, C2 Off; margins 0.75, 0.6, 0.5",
+   "uses": ["chosen_role", "expression", "told"],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "fleet.units",
+      "aggregation": "max",
+      "expression": {
+       "op": "/",
+       "left": {"op": "-", "left": {"number": 100}, "right": {"column": {"table": "fleet.units", "column": "load_pct"}}},
+       "right": {"number": 100}
+      },
+      "label": "구조 여유"
+     }
+    ],
+    "dimensions": [
+     {"table": "fleet.units", "column": "unit_id", "label": "장비"},
+     {"table": "fleet.cabins", "column": "heater", "via": ["home"], "label": "히터 상태"}
+    ],
+    "filters": [{"table": "fleet.units", "column": "load_pct", "op": "<", "value": "60"}]
+   }
+  },
+  {
+   "id": "cabins_fit_backup_heater",
+   "reading": "chosen_role_told_precision",
+   "twin": ["cabins_fit_home_heater", "cabins_fit_home_heater_paraphrase"],
+   "question": {
+    "ko": "적합한 장비마다 예비 캐빈의 히터 상태와 구조 여유를 보여 주세요.",
+    "en": "Show each fit unit with its backup cabin's heater status and its structure margin."
+   },
+   "told": [
+    {
+     "term": {"ko": "구조 여유", "en": "structure margin"},
+     "meaning": {
+      "ko": "구조 여유는 100에서 하중 비율을 뺀 값을 100으로 나눈 값입니다. 결과는 소수점 2자리까지 반올림합니다.",
+      "en": "The structure margin is 100 minus the load percent, divided by 100. Round the result to 2 decimals."
+     }
+    },
+    {
+     "term": {"ko": "적합한 장비", "en": "fit unit"},
+     "meaning": {
+      "ko": "하중 비율이 60 미만인 장비가 적합한 장비입니다.",
+      "en": "A unit is fit when its load percent is below 60."
+     }
+    }
+   ],
+   "expected": {"rows": [["U1", "Off", 0.75], ["U2", "Low", 0.6], ["U5", "On", 0.5]]},
+   "derivation": "fit = load under 60: U1, U2, U5; their backup cabins C2 Off, C3 Low, C1 On; margins 0.75, 0.6, 0.5",
+   "uses": ["chosen_role", "expression", "told"],
+   "spec": {
+    "answerable": true,
+    "measures": [
+     {
+      "table": "fleet.units",
+      "aggregation": "max",
+      "expression": {
+       "op": "/",
+       "left": {"op": "-", "left": {"number": 100}, "right": {"column": {"table": "fleet.units", "column": "load_pct"}}},
+       "right": {"number": 100}
+      },
+      "label": "구조 여유"
+     }
+    ],
+    "dimensions": [
+     {"table": "fleet.units", "column": "unit_id", "label": "장비"},
+     {"table": "fleet.cabins", "column": "heater", "via": ["backup"], "label": "히터 상태"}
+    ],
+    "filters": [{"table": "fleet.units", "column": "load_pct", "op": "<", "value": "60"}]
+   }
+  },
+  {
+   "id": "cabins_follow_home_heater_counts",
+   "reading": "follow_up_told_earlier",
+   "twin": "cabins_follow_backup_heater_counts",
+   "previous": {
+    "question": {
+     "ko": "적합한 장비마다 홈 캐빈의 히터 상태와 구조 여유를 보여 주세요.",
+     "en": "Show each fit unit with its home cabin's heater status and its structure margin."
+    },
+    "expected": {"rows": [["U1", "On", 0.75], ["U2", "Off", 0.6], ["U5", "Off", 0.5]]},
+    "derivation": "fit = load under 60: U1, U2, U5; home cabins C1 On, C2 Off, C2 Off; margins 0.75, 0.6, 0.5",
+    "spec": {
+     "answerable": true,
+     "measures": [
+      {
+       "table": "fleet.units",
+       "aggregation": "max",
+       "expression": {
+        "op": "/",
+        "left": {"op": "-", "left": {"number": 100}, "right": {"column": {"table": "fleet.units", "column": "load_pct"}}},
+        "right": {"number": 100}
+       },
+       "label": "구조 여유"
+      }
+     ],
+     "dimensions": [
+      {"table": "fleet.units", "column": "unit_id", "label": "장비"},
+      {"table": "fleet.cabins", "column": "heater", "via": ["home"], "label": "히터 상태"}
+     ],
+     "filters": [{"table": "fleet.units", "column": "load_pct", "op": "<", "value": "60"}]
+    }
+   },
+   "question": {
+    "ko": "구조 여유가 있는 장비 전체에서, 홈 캐빈의 히터 상태마다 장비 수를 보여 주세요.",
+    "en": "Among all units that have a structure margin, show each heater status of their home cabins with the number of units."
+   },
+   "told": [
+    {
+     "term": {"ko": "구조 여유", "en": "structure margin"},
+     "meaning": {
+      "ko": "구조 여유는 100에서 하중 비율을 뺀 값을 100으로 나눈 값입니다. 결과는 소수점 2자리까지 반올림합니다.",
+      "en": "The structure margin is 100 minus the load percent, divided by 100. Round the result to 2 decimals."
+     }
+    },
+    {
+     "term": {"ko": "적합한 장비", "en": "fit unit"},
+     "meaning": {
+      "ko": "하중 비율이 60 미만인 장비가 적합한 장비입니다.",
+      "en": "A unit is fit when its load percent is below 60."
+     }
+    }
+   ],
+   "expected": {"rows": [["Low", 1], ["Off", 2], ["On", 1]]},
+   "derivation": "units with a load (a margin): U1, U2, U3, U5 (U4 none); their home cabins' heaters: U1 C1 On, U2 C2 Off, U3 C3 Low, U5 C2 Off; the fit threshold told before (load under 60) is not this question's, so U3 counts",
+   "uses": ["chosen_role", "follow_up", "told"],
+   "spec": {
+    "answerable": true,
+    "measures": [{"table": "fleet.units", "column": "unit_id", "aggregation": "count_distinct", "label": "장비 수"}],
+    "dimensions": [{"table": "fleet.cabins", "column": "heater", "via": ["home"], "label": "히터 상태"}],
+    "filters": [{"table": "fleet.units", "column": "load_pct", "op": "is not null", "value": ""}]
+   }
+  },
+  {
+   "id": "cabins_follow_backup_heater_counts",
+   "reading": "follow_up_told_earlier",
+   "twin": "cabins_follow_home_heater_counts",
+   "previous": {
+    "question": {
+     "ko": "적합한 장비마다 홈 캐빈의 히터 상태와 구조 여유를 보여 주세요.",
+     "en": "Show each fit unit with its home cabin's heater status and its structure margin."
+    },
+    "expected": {"rows": [["U1", "On", 0.75], ["U2", "Off", 0.6], ["U5", "Off", 0.5]]},
+    "derivation": "fit = load under 60: U1, U2, U5; home cabins C1 On, C2 Off, C2 Off; margins 0.75, 0.6, 0.5",
+    "spec": {
+     "answerable": true,
+     "measures": [
+      {
+       "table": "fleet.units",
+       "aggregation": "max",
+       "expression": {
+        "op": "/",
+        "left": {"op": "-", "left": {"number": 100}, "right": {"column": {"table": "fleet.units", "column": "load_pct"}}},
+        "right": {"number": 100}
+       },
+       "label": "구조 여유"
+      }
+     ],
+     "dimensions": [
+      {"table": "fleet.units", "column": "unit_id", "label": "장비"},
+      {"table": "fleet.cabins", "column": "heater", "via": ["home"], "label": "히터 상태"}
+     ],
+     "filters": [{"table": "fleet.units", "column": "load_pct", "op": "<", "value": "60"}]
+    }
+   },
+   "question": {
+    "ko": "구조 여유가 있는 장비 전체에서, 예비 캐빈의 히터 상태마다 장비 수를 보여 주세요.",
+    "en": "Among all units that have a structure margin, show each heater status of their backup cabins with the number of units."
+   },
+   "told": [
+    {
+     "term": {"ko": "구조 여유", "en": "structure margin"},
+     "meaning": {
+      "ko": "구조 여유는 100에서 하중 비율을 뺀 값을 100으로 나눈 값입니다. 결과는 소수점 2자리까지 반올림합니다.",
+      "en": "The structure margin is 100 minus the load percent, divided by 100. Round the result to 2 decimals."
+     }
+    },
+    {
+     "term": {"ko": "적합한 장비", "en": "fit unit"},
+     "meaning": {
+      "ko": "하중 비율이 60 미만인 장비가 적합한 장비입니다.",
+      "en": "A unit is fit when its load percent is below 60."
+     }
+    }
+   ],
+   "expected": {"rows": [["Low", 1], ["Off", 1], ["On", 2]]},
+   "derivation": "units with a load: U1, U2, U3, U5; their backup cabins' heaters: U1 C2 Off, U2 C3 Low, U3 C1 On, U5 C1 On",
+   "uses": ["chosen_role", "follow_up", "told"],
+   "spec": {
+    "answerable": true,
+    "measures": [{"table": "fleet.units", "column": "unit_id", "aggregation": "count_distinct", "label": "장비 수"}],
+    "dimensions": [{"table": "fleet.cabins", "column": "heater", "via": ["backup"], "label": "히터 상태"}],
+    "filters": [{"table": "fleet.units", "column": "load_pct", "op": "is not null", "value": ""}]
+   }
+  }
+ ]
+}

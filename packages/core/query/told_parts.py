@@ -33,7 +33,7 @@ never left out in silence.
 
 import json
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -193,6 +193,9 @@ class _Answered:
     offered: tuple[str, ...] = ()
     # What they were asked of it (computed_terms.ASKED_FORMULA: how it is computed).
     asked: str = ""
+    # Told in a turn before this question (told_with's `earlier`), not in reply to what
+    # this question asked back.
+    earlier: bool = False
 
 
 _answered: ContextVar[tuple[_Answered, ...]] = ContextVar("told_answered", default=())
@@ -210,12 +213,17 @@ def _offered(given: Mapping[str, Any]) -> tuple[str, ...]:
 
 @contextmanager
 def told_with(
-    answered: Sequence[Mapping[str, Any]] | None, asked: Sequence[str] = ()
+    answered: Sequence[Mapping[str, Any]] | None,
+    asked: Sequence[str] = (),
+    *,
+    earlier: Collection[str] = (),
 ) -> Iterator[None]:
     """The person's answers to what this question asked back ({term, meaning}: the terms
     they became, query/terms; `assumption` and `offered`, of an answer to a proposal), in
     hand on every path while it is answered; `asked`, their own words of the question and
-    of those before it in the conversation."""
+    of those before it in the conversation. `earlier`: the terms among them told in the
+    turns before it (the conversation's, read as told), not in reply to it."""
+    before = set(earlier)
     token = _answered.set(
         tuple(
             _Answered(
@@ -224,6 +232,7 @@ def told_with(
                 str(a.get("assumption", "") or ""),
                 _offered(a),
                 str(a.get("asked", "") or ""),
+                str(a.get("term", "")) in before,
             )
             for a in answered or ()
         )
@@ -258,13 +267,18 @@ def reply_of(meaning: str) -> str:
     return meaning.strip()
 
 
-def in_hand(snapshot: KnowledgeSnapshot, *, documents: bool = True) -> list[Told]:
-    """The definitions this question is answered with: the person's answers (told_with),
-    then (`documents`) the documents' definitions read in as its terms (definition_choice.
-    document_terms: added by the document, of this question only), each in the document's
-    own words. One said twice is one."""
+def in_hand(
+    snapshot: KnowledgeSnapshot, *, documents: bool = True, earlier: bool = True
+) -> list[Told]:
+    """The definitions this question is answered with: the person's answers (told_with;
+    `earlier`, those told in the turns before it too), then (`documents`) the documents'
+    definitions read in as its terms (definition_choice.document_terms: added by the
+    document, of this question only), each in the document's own words. One said twice is
+    one."""
     found: dict[str, Told] = {}
     for given in _answered.get():
+        if given.earlier and not earlier:
+            continue
         # Its columns are the writer's to list (ToldPart.columns): a reading's refers may
         # hold a column the person named only to say it is not the one meant.
         words = reply_of(given.meaning)
@@ -645,16 +659,22 @@ _QUOTED_SAID = (
 
 def spec_repair(missing: Sequence[Unheld], spec: QuerySpec | None = None) -> str:
     """What the spec writer is told when its spec holds a number of the person's answer
-    nowhere (spec_unheld), or a value they gave in quote marks that `spec`, writing labels,
-    does not write as told (spec_quotes_unheld): its labels named beside them."""
+    nowhere (spec_unheld): to write each condition it states where it belongs, and to
+    leave one the spec has no place for as it is, never a condition or a term made up to
+    hold it (the answer then says it was not applied: said); or a value they gave in quote
+    marks that `spec`, writing labels, does not write as told (spec_quotes_unheld): its
+    labels named beside them."""
     said: list[str] = []
     if figures := [u for u in missing if u.kind != "value"]:
         said.append(
             "사람이 되물음에 답한 정의의 다음 숫자가 스펙 어디에도 없습니다:\n"
             + _missing(figures)
-            + "\n각 조건을 그 값 그대로 filters, rows_in, 측정의 filters·window 등 알맞은 곳에 "
-            "적으세요. 이 스펙으로 정말 적을 수 없는 조건이면 answerable=false로 그 이유를 "
-            "적으세요."
+            + "\n숫자가 말하는 조건(행을 거르는 기준, 수치의 기준값, 식의 항)은 그 값 그대로 "
+            "filters, rows_in, 측정의 filters·window·expression 등 알맞은 곳에 적으세요. 이 "
+            "스펙의 어느 필드로도 적을 수 없는 숫자(결과를 보이는 방식처럼 조건이 아닌 것)는 "
+            "그것을 담으려고 조건이나 식을 지어내지 말고 스펙의 나머지를 그대로 두세요: 답이 그 "
+            "숫자를 적용하지 못했다고 말합니다. 질문 전체를 이 스펙으로 답할 수 없을 때만 "
+            "answerable=false로 그 이유를 적으세요."
         )
     if values := [u for u in missing if u.kind == "value"]:
         labels = ", ".join(f"'{label}'" for label in _labels(spec)) if spec is not None else ""
@@ -675,21 +695,32 @@ def said(
     *,
     mappings: bool = True,
     shown: Sequence[str] = (),
+    spec: QuerySpec | None = None,
 ) -> list[Note]:
     """What an answer says of the definitions in hand its SQL does not hold (unheld), and
     each assumption of this analysis it computed with (assumed). `mappings` false: a SQL
     the code compiled from a spec, whose own mappings were held as the spec's
     (spec_unsourced), its other CASEs the code's own (an order, a bucket), no one's.
-    `shown`: the answer's columns, by the names it shows them (unheld)."""
+    `shown`: the answer's columns, by the names it shows them (unheld). `spec`: the spec it
+    was compiled from, whose SQL writes numbers of the code's own (an ordinal, a precision,
+    a row cap): a number of the person's answer the spec holds nowhere (spec_unheld) is
+    said unheld whatever the SQL writes besides, unless it is a column's own
+    (_named_numbers): a number told that no field of the spec could write, left as it was,
+    is said not applied, never silently."""
     definitions = in_hand(snapshot)
-    return [
-        *(
-            u.note()
-            for u in unheld(definitions, parts, sql, snapshot, shown)
-            if mappings or u.kind != "mapping"
-        ),
-        *assumed(definitions, sql),
+    found = [
+        u
+        for u in unheld(definitions, parts, sql, snapshot, shown)
+        if mappings or u.kind != "mapping"
     ]
+    if spec is not None and sql.strip():
+        named = _named_numbers(snapshot, _read(sql))
+        found += [
+            u
+            for u in spec_unheld(snapshot, spec)
+            if u not in found and float(u.missing) not in named
+        ]
+    return [*(u.note() for u in found), *assumed(definitions, sql)]
 
 
 def assumed(definitions: Sequence[Told], sql: str) -> list[Note]:
@@ -714,15 +745,16 @@ _QUOTES = {"quote", "year_said"}
 
 
 def _held_to(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, *, earlier: bool = True
 ) -> tuple[list[Told], dict[str, Any], list[dict[str, Any]]] | None:
     """The person's answers in hand an answerable spec is held to (in_hand, no document's:
-    the code applies those a spec names, by their structure), its fields as dumped (its free
-    words aside, and a measure's places in the stated numbers) and the metrics it names
-    (each holding its own conditions). None for a refusal, or no answer in hand."""
+    the code applies those a spec names, by their structure; `earlier` false, none told in a
+    turn before this question), its fields as dumped (its free words aside, and a measure's
+    places in the stated numbers) and the metrics it names (each holding its own
+    conditions). None for a refusal, or no answer in hand."""
     if not spec.answerable:
         return None
-    definitions = in_hand(snapshot, documents=False)
+    definitions = in_hand(snapshot, documents=False, earlier=earlier)
     if not definitions:
         return None
     written: dict[str, Any] = spec.model_dump(mode="json", exclude=_FREE_TEXT)
@@ -737,9 +769,12 @@ def _held_to(
 
 
 def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
-    """The numbers of the person's answers in hand that an answerable spec holds nowhere
-    (_held_to): in none of its fields but its free words, nor in a metric it names."""
-    held_to = _held_to(snapshot, spec)
+    """The numbers of the person's answers to what this question asked back that an
+    answerable spec holds nowhere (_held_to: none told in a turn before it, which this
+    question may well not apply: a follow-up is never sent back to write an earlier turn's
+    thresholds, BIRD-Interact s2u polar_2): in none of its fields but its free words, nor in
+    a metric it names (which holds its own conditions)."""
+    held_to = _held_to(snapshot, spec, earlier=False)
     if held_to is None:
         return []
     definitions, written, metrics = held_to

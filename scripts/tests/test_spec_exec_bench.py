@@ -459,6 +459,30 @@ def test_a_follow_up_is_asked_after_its_question_on_the_answer_shown_before_it()
     assert [t["question"] for t in history] == [keeps.previous.questions["ko"]]
 
 
+def test_a_follow_up_reads_the_definitions_told_before_it_as_told_never_as_its_own():
+    world, counts = BY_ID["cabins_follow_home_heater_counts"]
+    found = bench.run_case(
+        world,
+        counts,
+        "en",
+        client=bench.NoModel(),
+        model="scripted",
+        engine=bench.Scripted(counts.spec),
+        before=bench.Scripted(counts.previous.spec),
+    )
+    assert found["stage"] == "pass", found
+    # The follow-up counts the units with a margin: the margin's numbers and the fit
+    # threshold, told in reply to the question before it, are no numbers it is sent back
+    # to write (told_earlier, as the question runner passes them).
+    assert found["attempts"] == 1
+    # The question before it, by a relationship chosen among two, is sent back once for
+    # its told rounding (no field of a spec writes it) and read again, its relationship
+    # kept.
+    first, again = found["previous"]["written"]
+    assert "sent_back" not in first and "Round the result to 2 decimals." in again["sent_back"]
+    assert found["previous"]["stage"] == "pass"
+
+
 def test_a_follow_up_whose_first_answer_is_wrong_is_not_asked():
     world, keeps = BY_ID["comp_follow_keeps_matches"]
     then = Heard(keeps.spec)

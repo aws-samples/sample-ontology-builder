@@ -9,14 +9,15 @@ fields read elsewhere, ruled to mean another thing), how a spec is found to carr
 when only some of what it finds would be read otherwise by a later path, which (apart).
 """
 
+import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from pydantic import BaseModel
 
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot
 from core.query.membership_intent import protected as membership_present
-from core.query.spec import ColumnRef, Condition, Dimension, QuerySpec
+from core.query.spec import ColumnRef, Condition, Dimension, Measure, Membership, QuerySpec
 
 
 @dataclass(frozen=True)
@@ -53,16 +54,53 @@ def plan_only(spec: QuerySpec, snapshot: KnowledgeSnapshot | None = None) -> str
     )
 
 
-def _selected_vias(value: object) -> Iterator[list[str]]:
-    """Every relationship path an executable reference of `value` names."""
-    if isinstance(value, Condition | Dimension | ColumnRef) and value.via:
-        yield value.via
+def _models(value: object) -> Iterator[BaseModel]:
+    """Every model within `value` (itself among them), wherever it is written."""
     if isinstance(value, BaseModel):
+        yield value
         for name in type(value).model_fields:
-            yield from _selected_vias(getattr(value, name))
+            yield from _models(getattr(value, name))
     elif isinstance(value, list | tuple):
         for item in value:
-            yield from _selected_vias(item)
+            yield from _models(item)
+
+
+def _references(value: object) -> Iterator[Condition | Dimension | ColumnRef]:
+    """Every executable reference of `value`: a dimension, a condition, a column read."""
+    return (m for m in _models(value) if isinstance(m, Condition | Dimension | ColumnRef))
+
+
+def _selected_vias(value: object) -> Iterator[list[str]]:
+    """Every relationship path an executable reference of `value` names."""
+    return (reference.via for reference in _references(value) if reference.via)
+
+
+def relationship(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> str:
+    """The relationships `spec` selects, as one value: each relationship path it names
+    that is a choice (_chosen), with the table its reference reads (so the path's start,
+    end and role); each membership it groups by; and what its figures and its record list
+    count (each figure's metric or table, the column a distinct count counts; the table
+    a list lists). A reading read again to mend another part of it holds them as they
+    were (answer._spec_path): a number told, a label, an output mended leave them so; a
+    path, a membership or a population counted changed do not, nor one dropped or added."""
+    from core.knowledge.identifiers import canonical_tables
+
+    read = canonical_tables(spec, snapshot.table_aliases)
+    joins = {j.id: j for j in snapshot.joins}
+    paths = sorted(
+        {(r.table, *r.via) for r in _references(read) if r.via and _chosen(r.via, joins, snapshot)}
+    )
+    memberships = sorted({m.model_dump_json() for m in _models(read) if isinstance(m, Membership)})
+    measures = [*read.measures, *(read.over.measures if read.over is not None else [])]
+    counted = {(m.metric or "", m.table or "", _distinct(m)) for m in measures}
+    if read.records_from is not None:
+        counted.add(("", read.records_from.table, ""))
+    return json.dumps([paths, memberships, sorted(counted)], ensure_ascii=False)
+
+
+def _distinct(measure: Measure) -> str:
+    """The column whose distinct values a figure counts: what it counts, its population."""
+    return (measure.column or "") if measure.aggregation == "count_distinct" else ""
 
 
 def selected_join_paths(spec: QuerySpec) -> bool:
@@ -71,23 +109,25 @@ def selected_join_paths(spec: QuerySpec) -> bool:
 
 
 def chooses_a_role(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> bool:
-    """Whether a relationship path the spec names is a choice: its ends are related by
-    another shortest path too, or it is not the shortest. A path that is the one shortest
+    """Whether a relationship path the spec names is a choice (_chosen)."""
+    joins = {j.id: j for j in snapshot.joins}
+    return any(_chosen(via, joins, snapshot) for via in _selected_vias(spec))
+
+
+def _chosen(via: list[str], joins: dict[str, JoinKnowledge], snapshot: KnowledgeSnapshot) -> bool:
+    """Whether a relationship path named is a choice: its ends are related by another
+    shortest path too, or it is not the shortest. A path that is the one shortest
     relationship between its ends is the join every path takes unasked (resolve_tables.
     join_path without `via`): no later path reads it otherwise (BIRD-Interact s2b: a
     follow-up naming its only join was held from every later path, none answering it).
     A path naming a join the knowledge does not hold is a choice (never read otherwise)."""
     from core.query.plan.resolve_tables import candidate_paths
 
-    joins = {j.id: j for j in snapshot.joins}
-    for via in _selected_vias(spec):
-        chain = [joins[ident] for ident in via if ident in joins]
-        if len(chain) != len(via):
-            return True
-        shortest = candidate_paths(snapshot, chain[0].child_table, chain[-1].parent_table)
-        if shortest != (tuple(via),):
-            return True
-    return False
+    chain = [joins[ident] for ident in via if ident in joins]
+    if len(chain) != len(via):
+        return True
+    shortest = candidate_paths(snapshot, chain[0].child_table, chain[-1].parent_table)
+    return shortest != (tuple(via),)
 
 
 # Direct SQL and Ontop receive the question's words, not these selected relationships: a

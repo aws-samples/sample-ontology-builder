@@ -8719,6 +8719,11 @@ export interface components {
              */
             column: string;
             shown?: components["schemas"]["Note"] | null;
+            /**
+             * Held By
+             * @default
+             */
+            held_by: string;
         };
         /** FallthroughReport */
         FallthroughReport: {
