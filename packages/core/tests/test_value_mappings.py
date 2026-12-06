@@ -13,9 +13,10 @@ from pathlib import Path as FilePath
 from core.analysis.athena import QueryResult
 from core.knowledge.model import Assumption, TermKnowledge, TermRef
 from core.query.answer import answer
+from core.query.asked_outputs import AskedOutput
 from core.query.direct import answer_directly
 from core.query.path import Path
-from core.query.proposals import asked_before, options_of, proposed_before
+from core.query.proposals import asked_before, left_unasked, options_of, proposed_before
 from core.query.spec import QuerySpec
 from core.query.value_mappings import Mapping, spec_mappings, sql_mappings, unsourced
 
@@ -461,3 +462,148 @@ def test_a_mapping_is_proposed_once_by_its_word_or_by_the_column_it_maps():
     assert asked_before(known, SCORE, "meaning", [])
     options = options_of(KNOWN, SCORE, [Way(o, grade) for o in [*OFFERED, *OFFERED, "x", "y"]])
     assert [o.label for o in options] == OFFERED
+
+
+# A figure is left out only after this conversation asked for what it needs and did not
+# get it (proposals.left_unasked): left out on first sight, it is sent back once to be
+# asked, and asked back if left out so again (BIRD-Interact 2026-12-05: never-asked
+# figures left out on first sight, fewer asks, follow-up accuracy 26.0 to 19.0).
+
+UNASKED = "never asked in this conversation"
+
+
+def _no_formula() -> list[dict]:
+    """An answer to a question back of how the grade score is computed that gave none."""
+    return [{"term": SCORE, "meaning": "I don't know", "asked": "formula"}]
+
+
+def _taught(term: str, synonyms=()) -> TermKnowledge:
+    return TermKnowledge(
+        term=term,
+        meaning="I don't know",
+        synonyms=list(synonyms),
+        source="conversation:c",
+        added_by="alice",
+        added_at=datetime(2026, 11, 30, tzinfo=UTC),
+    )
+
+
+def _computed_asked(term: str = SCORE) -> dict:
+    return {
+        "answerable": False,
+        "clarify": {
+            "kind": "term",
+            "reads_as": "computed",
+            "term": term,
+            "question": f"How is the {term} computed?",
+            "options": [],
+        },
+    }
+
+
+def test_a_figure_is_asked_for_by_a_word_asked_so_written_in_its_words_or_needs():
+    # Its word in full-width letters ("grade"), one with it in NFKC.
+    left = AskedOutput(asked="average \uff47\uff52\uff41\uff44\uff45 score", needs="its formula")
+    by_needs = AskedOutput(asked="quality", needs="how the Grade Score is computed")
+    named = [left, by_needs]
+    # Never asked: every one is unasked, even of a word the conversation answered otherwise.
+    assert left_unasked(KNOWN, named, []) == named
+    taught = KNOWN.model_copy(update={"terms": [_taught(SCORE, ["quality points"])]})
+    assert left_unasked(taught, named, []) == named
+    # Its formula asked (by its word, NFKC and case folded), or its synonym's.
+    assert left_unasked(KNOWN, named, ["Grade Score"]) == []
+    synonym = AskedOutput(asked="quality points per store", needs="a formula")
+    assert left_unasked(taught, [synonym], [SCORE]) == []
+    # A mapping proposed and none taken; one agreed to is no figure to leave out.
+    declined = KNOWN.model_copy(update={"terms": [_proposed()]})
+    assert left_unasked(declined, named, []) == []
+    agreed = KNOWN.model_copy(update={"terms": [_proposed(AGREED)]})
+    assert left_unasked(agreed, named, []) == named
+    # Another word asked says nothing of this one; a figure shown is none left out.
+    assert left_unasked(KNOWN, named, ["store rank"]) == named
+    assert left_unasked(KNOWN, [AskedOutput(asked=SCORE, column="s")], []) == []
+
+
+def test_spec_a_figure_left_out_never_asked_is_sent_back_once_then_asked():
+    executed: list[str] = []
+    found, model = _by_spec(ASKED, _counted(outputs=LEFT_OUT), _computed_asked(), executed=executed)
+    assert len(model.calls) == 2
+    sent = told(model.calls[1])
+    assert UNASKED in sent and f"'average grade score' needs {NEEDS}" in sent
+    assert "reads_as computed or condition" in sent
+    assert found.status == "needs_clarification" and executed == []
+    assert found.clarification is not None and found.clarification.term == SCORE
+    assert found.clarification.reads_as == "computed"
+    assert "answer.figure_left_out" not in _codes(found)
+
+
+def test_spec_a_figure_left_out_again_unasked_is_asked_back_never_a_partial_answer():
+    executed: list[str] = []
+    found, model = _by_spec(ASKED, _counted(outputs=LEFT_OUT), executed=executed)
+    assert len(model.calls) == 2 and executed == []
+    assert found.status == "needs_clarification" and found.clarification is not None
+    assert found.clarification.term == "average grade score"
+    assert found.clarification.reads_as == "computed" and found.clarification.options == []
+    assert "answer.figure_left_out" not in _codes(found)
+
+
+def test_spec_a_figure_whose_formula_was_asked_and_not_given_is_left_out_as_a_part():
+    known = KNOWN.model_copy(update={"terms": [_taught(SCORE)]})
+    found, model = _by_spec(ASKED, _counted(outputs=LEFT_OUT), answered=_no_formula(), known=known)
+    assert found.status == "answered" and len(model.calls) == 1
+    assert _figures(found) == {"s1": "2", "s2": "2"}
+    [left] = [n for n in found.notes if n.code == "answer.figure_left_out"]
+    assert left.params == {"figure": "average grade score", "needs": NEEDS}
+
+
+def test_spec_a_figure_whose_mapping_was_declined_is_left_out_as_a_part():
+    known = KNOWN.model_copy(update={"terms": [_proposed()]})
+    found, model = _by_spec(ASKED, _counted(outputs=LEFT_OUT), answered=_took_none(), known=known)
+    assert found.status == "answered" and len(model.calls) == 1
+    assert "answer.figure_left_out" in _codes(found)
+
+
+def test_direct_a_figure_left_out_never_asked_is_sent_back_once_then_asked():
+    asking = {
+        "answerable": False,
+        "reason": "no formula for the grade score",
+        "undefined": [{"term": SCORE, "kind": "meaning", "question": "How is it computed?"}],
+    }
+    executed: list[str] = []
+    writer = _writer(_sql(COUNTED, outputs=LEFT_OUT), asking)
+    found = _directly(ASKED, writer, executed=executed)
+    assert len(writer.calls) == 2
+    sent = told(writer.calls[1])
+    assert sent.startswith("A figure the question asks was left out")
+    assert UNASKED in sent and "undefined kind meaning" in sent
+    assert found.status == "needs_clarification" and executed == []
+    assert found.clarification is not None and found.clarification.term == SCORE
+
+
+def test_direct_a_figure_left_out_again_unasked_is_asked_back_never_a_partial_answer():
+    executed: list[str] = []
+    writer = _writer(_sql(COUNTED, outputs=LEFT_OUT))
+    found = _directly(ASKED, writer, executed=executed)
+    assert len(writer.calls) == 2 and executed == []
+    assert found.status == "needs_clarification" and found.clarification is not None
+    assert found.clarification.term == "average grade score"
+    assert found.clarification.reads_as == "computed"
+    assert "answer.figure_left_out" not in _codes(found)
+
+
+def test_direct_a_figure_whose_formula_was_asked_and_not_given_is_left_out_as_a_part():
+    writer = _writer(_sql(COUNTED, outputs=LEFT_OUT))
+    known = KNOWN.model_copy(update={"terms": [_taught(SCORE)]})
+    found = _directly(ASKED, writer, answered=_no_formula(), known=known)
+    assert found.status == "answered" and len(writer.calls) == 1
+    assert found.rows == [["s1", "2"], ["s2", "2"]]
+    [left] = [n for n in found.notes if n.code == "answer.figure_left_out"]
+    assert left.params == {"figure": "average grade score", "needs": NEEDS}
+
+
+def test_direct_a_figure_whose_mapping_was_declined_is_left_out_as_a_part():
+    writer = _writer(_sql(COUNTED, outputs=LEFT_OUT))
+    known = KNOWN.model_copy(update={"terms": [_proposed()]})
+    found = _directly(ASKED, writer, answered=_took_none(), known=known)
+    assert found.status == "answered" and len(writer.calls) == 1
+    assert "answer.figure_left_out" in _codes(found)

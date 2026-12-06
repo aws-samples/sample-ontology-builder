@@ -14,13 +14,22 @@ A mapping is proposed once in a conversation: proposed and not taken, the figure
 out and named with what it needs, the rest of the question answered (asked_outputs.
 left_out); a figure whose formula was asked once and not told is read so too
 (computed_terms). Never a whole refusal for one figure, never asked a third time.
+
+A figure is left out only after this conversation asked for what it needs and did not get
+it (left_unasked): one left out on first sight is sent back once to be asked, and asked
+back if left out so again (BIRD-Interact 2026-12-05: 17 and 21 turns of a run left out
+"the formula for revenue per view", "the cut-off for 'high engagement'" never asked, asks
+123 to 107 per run, follow-up accuracy 26.0 to 19.0).
 """
 
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Protocol
 
 from core.knowledge.model import KnowledgeSnapshot, TermRef
+from core.query.asked_outputs import AskedOutput, left_out
+from core.query.asked_words import asked
 from core.query.computed_terms import formula_unsaid
+from core.query.path import Undefined
 from core.query.spec import Clarification, Option, QuerySpec
 
 
@@ -155,3 +164,77 @@ def asked_again(
     if proposes(asking) and proposed_before(snapshot, asking.term, asking.options):
         return asking.term.strip()
     return None
+
+
+def _asked_for(snapshot: KnowledgeSnapshot, formulas: Iterable[str]) -> list[str]:
+    """The words this conversation asked for what a figure needs and did not get: each word
+    asked how it is computed (`formulas`), and each term of the conversation (its word and
+    synonyms) whose mapping was proposed and none taken, or whose word was asked so."""
+    from core.query.untold_values import _folded
+
+    asked = [w for w in formulas if w.strip()]
+    folded = {_folded(w).strip() for w in asked}
+    for t in snapshot.terms:
+        if not t.source.startswith("conversation:"):
+            continue
+        proposal = t.assumption
+        declined = proposal is not None and bool(proposal.offered) and not proposal.agreed
+        words = [t.term, *t.synonyms]
+        if declined or any(_folded(w).strip() in folded for w in words):
+            asked += [w for w in words if w.strip()]
+    return asked
+
+
+def left_unasked(
+    snapshot: KnowledgeSnapshot, outputs: Sequence[AskedOutput], formulas: Iterable[str]
+) -> list[AskedOutput]:
+    """Each figure left out (asked_outputs.left_out) that this conversation never asked for
+    what it needs: no word asked so (_asked_for; `formulas`, the words asked how they are
+    computed) is written whole in the words it is asked by or in its `needs`. Left out so,
+    it is asked back, never answered as a part (2026-12-05)."""
+    from core.query.untold_values import _said
+
+    words = _asked_for(snapshot, formulas)
+    return [o for o in left_out(outputs) if not any(_said(w, [o.asked, o.needs]) for w in words)]
+
+
+# How a writer asks a figure's formula or criterion back: the spec's clarify, the SQL's
+# undefined.
+SPEC_ASK_UNASKED = "clarify kind term, reads_as computed or condition"
+ASK_UNASKED = "undefined kind meaning"
+# How what is sent back begins (a writer's loop tells its own send-back by it).
+UNASKED_SAID = "A figure the question asks was left out before anyone was asked for it:"
+_UNASKED = (
+    "'{figure}' needs {needs}; it was never asked in this conversation: ask it back ({ask}; "
+    "ask every missing definition together if several), do not leave it out."
+)
+
+
+def unasked_repair(unasked: Sequence[AskedOutput], ask: str) -> str:
+    """What the writer is told of each figure it left out that no one was asked for."""
+    lines = (
+        _UNASKED.format(figure=o.asked.strip(), needs=o.needs.strip(), ask=ask) for o in unasked
+    )
+    return "\n".join([UNASKED_SAID, *lines])
+
+
+def unasked_clarification(unasked: AskedOutput) -> Clarification:
+    """The question back of a figure left out again that no one was asked for: how it is
+    computed (computed_terms), in its own words."""
+    word = unasked.asked.strip()
+    return Clarification(
+        kind="term",
+        term=word,
+        question=asked("formula", options="", word=word),
+        reads_as="computed",
+    )
+
+
+def unasked_undefined(unasked: AskedOutput) -> Undefined:
+    """What a path that writes its own query could not answer for want of, of a figure it
+    left out again that no one was asked for: asked how it is computed when no path
+    answers (answer._asked_undefined)."""
+    word = unasked.asked.strip()
+    return Undefined(
+        term=word, question=asked("formula", options="", word=word), reads_as="computed"
+    )

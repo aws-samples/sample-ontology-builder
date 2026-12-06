@@ -95,20 +95,23 @@ PLAIN = snapshot(
 # Repinned 2026-12-05 for intent: an inner query `over` is a question of its own (tables
 # met on the subject, a figure of two or a share, its own compare and top), and a figure
 # beside the same figure over every row of the question is a measure with `overall`.
-# Repinned 2026-12-05 for intent: conditions joined by or or not, and numbers computed on
-# each row compared, are a condition tree; a number chosen by conditions is a `case`; a
-# label of each row is a dimension's `labels`, of each group by its figures a measure's
-# (plan/conditions.py); a label or a line is the question's own.
 # Repinned 2026-12-05 for intent, sparql and direct: a number a calculation reads each
 # value of a column as is never assumed (query/semantics/mappings.md): asked with
 # concrete proposals, an agreed one this analysis's assumption, one taken none of left
 # out and named with what it needs (query/value_mappings.py, query/proposals.py).
+# Repinned 2026-12-05 for intent: conditions joined by or or not, and numbers computed on
+# each row compared, are a condition tree; a number chosen by conditions is a `case`; a
+# label of each row is a dimension's `labels`, of each group by its figures a measure's
+# (plan/conditions.py); a label or a line is the question's own.
+# Repinned 2026-12-06 for intent, sparql and direct: a figure is left out only after its
+# formula or mapping was asked in this conversation and not given; before that, asked
+# (query/semantics/mappings.md; proposals.left_unasked).
 # Repinned 2026-12-06 for intent: every word the answer still needs is asked in one
-# question back (`also`), never one a turn (computed_terms.as_asked).
+# question back (`also`), never one a turn; a choice is asked alone.
 BEFORE = {
-    intent: "312d8b0bdcdc97e2028b59552f3feb29acd4ad27ce03ab940653a2288634a330",
-    sparql: "f60f3245219efb0389a4ce9a3b59eabcf07782078846b50145fe95ad2c8cdd16",
-    direct: "d8ee879a7cccf3099f8bac5c7eed480681bdbd5bc5bf67a52c16decc5668d241",
+    intent: "e9cc16010cb4ec32be2abb9c7a527cf616250ed2a6cb5b891646b8bd17d8be04",
+    sparql: "aab636b9d59873049a60dc4686aab9d95e5384a76587da5aeb5389a203a2615b",
+    direct: "7678f24ff8215b2953a57f9b2742cb5a295ecbd3bff423811d09afd9dcff2e5c",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")

@@ -1,7 +1,7 @@
 import { ArrowRight, Check, Fingerprint, ListFilter, Sigma } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import type { Measure } from '../../lib/questions';
+import { isCondition, type Measure } from '../../lib/questions';
 import './answer-measure-calculation.css';
 
 export function measureDefinition(measure: Measure | undefined, snapshot?: KnowledgeSnapshot) {
@@ -17,7 +17,7 @@ export function measureDefinition(measure: Measure | undefined, snapshot?: Knowl
     divided: measure?.divide_by || metric?.divide_by,
     filters: [
       ...(metric?.filters ?? []).map((filter) => ({ ...filter, table: metric!.table })),
-      ...(measure?.filters ?? []),
+      ...(measure?.filters ?? []).filter(isCondition),
     ],
   };
 }
