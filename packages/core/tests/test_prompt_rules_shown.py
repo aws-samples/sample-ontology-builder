@@ -95,14 +95,14 @@ PLAIN = snapshot(
 # Repinned 2026-12-05 for intent: an inner query `over` is a question of its own (tables
 # met on the subject, a figure of two or a share, its own compare and top), and a figure
 # beside the same figure over every row of the question is a measure with `overall`.
-# Repinned 2026-12-05 for intent: conditions joined by or or not, and numbers computed on
-# each row compared, are a condition tree; a number chosen by conditions is a `case`; a
-# label of each row is a dimension's `labels`, of each group by its figures a measure's
-# (plan/conditions.py); a label or a line is the question's own.
 # Repinned 2026-12-05 for intent, sparql and direct: a number a calculation reads each
 # value of a column as is never assumed (query/semantics/mappings.md): asked with
 # concrete proposals, an agreed one this analysis's assumption, one taken none of left
 # out and named with what it needs (query/value_mappings.py, query/proposals.py).
+# Repinned 2026-12-05 for intent: conditions joined by or or not, and numbers computed on
+# each row compared, are a condition tree; a number chosen by conditions is a `case`; a
+# label of each row is a dimension's `labels`, of each group by its figures a measure's
+# (plan/conditions.py); a label or a line is the question's own.
 # Repinned 2026-12-06 for intent, sparql and direct: a figure is left out only after its
 # formula or mapping was asked in this conversation and not given; before that, asked
 # (query/semantics/mappings.md; proposals.left_unasked).

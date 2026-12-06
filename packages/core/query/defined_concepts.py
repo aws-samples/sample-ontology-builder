@@ -606,6 +606,11 @@ def _unplaced(spec: QuerySpec) -> QuerySpec:
     return spec
 
 
+def _placeable(filters: list[Condition | ConditionTree]) -> list[Condition]:
+    """The filters a definition may have placed: its conditions alone, never a tree."""
+    return [c for c in filters if isinstance(c, Condition)]
+
+
 def _every_holder(spec: QuerySpec) -> list[QuerySpec | InnerQuery | Measure]:
     inner: list[QuerySpec | InnerQuery | Measure] = [spec.over] if spec.over else []
     return [spec, *inner, *spec.measures, *(spec.over.measures if spec.over else [])]
@@ -766,15 +771,10 @@ def with_definitions(
         name
         for name in dict.fromkeys(
             x.defined
+            # A tree is the question's own: a definition places conditions alone (_unplaced).
             for x in [
-                # A tree carries no concept placed (_unplaced): the question's own, or a
-                # held definition placed by core.query.plan.held.
-                *(
-                    y
-                    for h in _every_holder(spec)
-                    for y in [*h.filters, *h.rows_in]
-                    if not isinstance(y, ConditionTree)
-                ),
+                # A held definition is placed by core.query.plan.held, never here.
+                *(y for h in _every_holder(spec) for y in [*_placeable(h.filters), *h.rows_in]),
                 *spec.near,
             ]
             if x.defined is not None
