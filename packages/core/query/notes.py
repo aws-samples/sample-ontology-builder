@@ -601,6 +601,10 @@ KO = {
         "{table}에는 {column}이(가) '{value}'인 행이 {n}개({keys}) 있어 모두 함께 셌습니다."
     ),
     "filter.matched_picked": "'{pattern}'는 고른 값으로 셌습니다: {values}.",
+    "filter.stored_values": (
+        "{column}: '{value}'은(는) 뒤의 공백 수만 다른 값 {n}개로 저장되어 있어 모두 "
+        "셌습니다: {values}."
+    ),
     "period.recent_default": "기간 길이 없이 '최근'이라고 해서 최근 {days}일로 읽었습니다.",
     "period.relative": "{asked}({start}~{end}) 기준입니다.",
     "period.data_year": "연도 없이 말한 {asked}은(는) 데이터가 있는 {year}년으로 읽었습니다.",

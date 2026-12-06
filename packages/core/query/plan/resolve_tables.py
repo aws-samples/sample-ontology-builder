@@ -52,6 +52,7 @@ from core.query.spec import (
     Condition,
     QuerySpec,
 )
+from core.query.stored_values import EXACT, stored
 
 # The fields a QuerySpec carries about its answer, not what it computes: no plan node
 # consumes them (I1 leaves them out).
@@ -534,8 +535,16 @@ def _typed_check(column: BoundColumn, value: str) -> None:
         ) from error
 
 
+def known_column(column: BoundColumn) -> ColumnKnowledge | None:
+    """What the knowledge holds of a bound column (None: a column the view made, a JSON
+    field's of no knowledge of its own)."""
+    return next((c for c in column.table.knowledge.columns if c.name == column.name), None)
+
+
 def predicate(column: BoundColumn, op: str, value: str | list[str]) -> BoundPredicate:
-    """A condition as §2.3 reads it, its values checked against the column's type."""
+    """A condition as §2.3 reads it, its values checked against the column's type and an
+    exact comparison's each read as the column stores it (definition table
+    cond.stored_value: 'Overdue' of a column holding 'Overdue   ' is that value)."""
     if op in ("is null", "is not null"):
         return BoundPredicate(column, op, ())
     if isinstance(value, list):
@@ -553,6 +562,8 @@ def predicate(column: BoundColumn, op: str, value: str | list[str]) -> BoundPred
     if op not in ("like", "not like"):
         for v in values:
             _typed_check(column, v)
+    if op in EXACT:
+        values = stored(known_column(column), values)
     return BoundPredicate(column, op, values)
 
 

@@ -60,6 +60,7 @@ from core.query.plan.single import plan_single
 from core.query.snapshot_taken import Taken, said_of
 from core.query.spec import QuerySpec
 from core.query.sticky import readings_said
+from core.query.stored_values import stored_said
 from core.sqltree import render
 
 __all__ = [
@@ -274,6 +275,8 @@ def compile_plan(
     check_i12(plan, said.noted)
     said.notes.extend(n for n in [*unnamed, *ignored] if n not in said.notes)
     said.notes.extend(n for n in alike_tables(snapshot, spec, question) if n not in said.notes)
+    # A value stored with different padding, each counted (definition table cond.stored_value).
+    said.notes.extend(n for n in stored_said(view, spec) if n not in said.notes)
     # Which reading of each value held on day after day was counted (query/sticky.py).
     said.notes.extend(n for n in readings_said(snapshot, spec) if n not in said.notes)
     tree = describe(plan)
