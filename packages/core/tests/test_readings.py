@@ -44,6 +44,29 @@ def test_a_share_reads_as_a_percent_and_a_ratio_of_other_things_as_a_number():
     assert spec_readings(data, derived, ["구분", "전체", "비중"]) == ["", "number", "percent"]
 
 
+def test_a_place_read_as_a_fraction_of_the_rows_reads_as_a_percent_and_a_rank_as_a_number():
+    # A percent rank and a cumulative share are fractions of the rows (0.998 is 99.8%, as
+    # a percentile is read); a rank, a dense rank and a bucket count places.
+    data = known(ALL, ON, ROWS, PER)
+    places = ["rank", "dense_rank", "percent_rank", "cume_dist", "ntile"]
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(metric=ALL.id, label="기기"),
+            *(
+                Measure(
+                    label=op,
+                    derive=Derived(op=op, of=0, lowest=False, buckets=4 if op == "ntile" else None),
+                )
+                for op in places
+            ),
+        ],
+    )
+    assert spec_readings(data, spec, ["구분", "기기", *places]) == [
+        "", "number", "number", "number", "percent", "percent", "number",
+    ]  # fmt: skip
+
+
 def test_a_share_in_sql_another_path_wrote_reads_as_a_percent():
     shared = (
         'SELECT CAST(COUNT(DISTINCT CASE WHEN t0."state" = \'on\' THEN t0."gadget_id" END) '
