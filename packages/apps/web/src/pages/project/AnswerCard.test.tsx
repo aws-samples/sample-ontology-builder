@@ -327,26 +327,34 @@ test('a zero over unloaded days is shown as unavailable data, with its evidence 
   expect(screen.getByRole('button', { name: '자세히 보기' })).toBeInTheDocument();
 });
 
-test.each([
-  {
-    note: noDataNote,
-    en: 'There is no data for 2026-10-01–2026-10-31. The newest data is from 2014-05-30.',
-    ja: '指定期間（2026-10-01〜2026-10-31）のデータはありません。最新データは2014-05-30までです。',
-  },
-  {
-    note: noDataBeforeNote,
-    en: 'There is no data for 2026-10-01–2026-10-31. The data begins on 2026-11-01.',
-    ja: '指定期間（2026-10-01〜2026-10-31）のデータはありません。データは2026-11-01からです。',
-  },
-])(
-  '$note.code follows the reader language, but execution failures remain errors',
-  async ({ note, en, ja }) => {
+test.each(
+  [
+    {
+      note: noDataNote,
+      en: 'There is no data for 2026-10-01–2026-10-31. The newest data is from 2014-05-30.',
+      ja: '指定期間（2026-10-01〜2026-10-31）のデータはありません。最新データは2014-05-30までです。',
+    },
+    {
+      note: noDataBeforeNote,
+      en: 'There is no data for 2026-10-01–2026-10-31. The data begins on 2026-11-01.',
+      ja: '指定期間（2026-10-01〜2026-10-31）のデータはありません。データは2026-11-01からです。',
+    },
+  ].flatMap((said) => [
+    { ...said, refused: false },
+    { ...said, refused: true },
+  ]),
+)(
+  '$note.code (refused: $refused) follows the reader language, but execution failures remain errors',
+  async ({ note, en, ja, refused }) => {
     const missing: Answer = {
       ...answer,
       status: 'not_answerable',
       rows: [],
       notes: [note],
       fallthrough: [],
+      // Refused coded as every refusal is since 2026-12-08, by the note's own code and
+      // values (core/query/answer.py); an answer stored before carries the note alone.
+      ...(refused && { refusal: { code: note.code, params: note.params } }),
     };
     const { container, rerender } = render(
       <AnswerCard
@@ -373,7 +381,7 @@ test.each([
         <AnswerCard
           question={question({
             status: 'failed',
-            answer: { ...missing, status: 'failed' },
+            answer: { ...missing, status: 'failed', refusal: null },
             error: 'Query timed out',
           })}
         />,

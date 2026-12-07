@@ -5563,9 +5563,16 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             )
         # No figure is known for days the data does not hold: not answerable, in the
         # note's words, on every path (eval No 49: answered with the note alone was
-        # graded as an answer). Counted again to the data's newest day, the answer is
-        # that figure, said as such: the asked days have none, these are its days.
-        update |= {"status": "not_answerable", "rows": [], "message": " ".join(said)}
+        # graded as an answer), coded as every refusal is and said in the reader's
+        # language (refusals.SPEC; BIRD-Interact 2026-12-08: seven English questions
+        # were told so in Korean over two full runs). Counted again to the data's newest
+        # day, the answer is that figure, said as such: the asked days have none, these
+        # are its days.
+        from core.query.refusals import to_person
+
+        refused = _refusal(empty.code, empty.params)
+        message = to_person(refused.code, refused.params, reader) or " ".join(said)
+        update |= {"status": "not_answerable", "rows": [], "message": message, "refusal": refused}
         if counted is not None:
             # The recount is the answer: its SQL, read, columns and rows (its SQL run
             # gives its rows); the first reading, over days the data does not hold, is
@@ -5575,6 +5582,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             reason = update.get("spec", given.spec).reason if given.spec is not None else ""
             update |= {
                 "status": "answered",
+                "refusal": None,
                 "total_rows": None,
                 "sql": counted.sql,
                 "sql_pretty": _pretty(counted.sql),

@@ -570,6 +570,9 @@ SPEC = {
         "답하지 않았습니다. 정의대로 다시 묻거나 정의를 다시 알려 주세요."
     ),
     "held.unknown": "해석이 이 대화에 없는 정의({definition})를 가리켜 계산하지 못했습니다.",
+    # A period whose days the data does not hold (knowledge.sql.coverage, notes.period.*).
+    "period.no_data": NOTES["period.no_data"],
+    "period.no_data_before": NOTES["period.no_data_before"],
     "ratio.counted_apart": (
         "{measure}: 분자는 {numerator}(으)로, 분모는 {denominator}(으)로 세어 서로 다른 것을 "
         "셉니다. 분자와 분모를 같은 컬럼(또는 같은 행을 세는 키)으로 세세요."

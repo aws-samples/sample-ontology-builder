@@ -243,6 +243,51 @@ def test_yesterday_without_loaded_data_keeps_the_empty_result_and_still_reviews_
     assert "period.no_data" in {n.code for n in found.notes}
 
 
+def test_days_the_data_holds_none_of_are_refused_coded_and_said_in_the_reader_s_language(
+    monkeypatch,
+):
+    import importlib
+
+    from core.query.review import Review
+
+    monkeypatch.setattr(
+        importlib.import_module("core.query.answer"),
+        "review",
+        lambda *args, **kwargs: (Review(answers=True), {}),
+    )
+    spec = by_country(dimensions=[], period_relative=rel("yesterday"))
+    told = {}
+    for question in ("어제 매출", "What was the revenue yesterday?"):
+        found = answer(
+            question,
+            SNAPSHOT,
+            client=FakeModel(spec.model_dump(mode="json")),
+            model_id="m",
+            run_sql=lambda *args: QueryResult(columns=["m0"], rows=[[None]], scanned_bytes=0),
+            today=D(2026, 10, 11),
+            check=True,
+        )
+        assert found.status == "not_answerable" and found.rows == []
+        assert found.refusal is not None and found.refusal.code == "period.no_data"
+        assert found.refusal.params == {
+            "newest": "2026-07-29",
+            "start": "2026-10-10",
+            "end": "2026-10-10",
+        }
+        told[question] = found.message
+    # The Korean words as they were; an English question's in English, as the screen says
+    # the note (BIRD-Interact 2026-12-08: English questions were told so in Korean).
+    assert told == {
+        "어제 매출": (
+            "요청 기간(2026-10-10~2026-10-10)에는 데이터가 없습니다. "
+            "최신 데이터는 2026-07-29까지입니다."
+        ),
+        "What was the revenue yesterday?": (
+            "There is no data for 2026-10-10\u20132026-10-10. The newest data is from 2026-07-29."
+        ),
+    }
+
+
 def test_the_sql_writer_is_given_the_stated_days_beside_the_question_and_never_without_them():
     from core.query.direct import write_sql
 
