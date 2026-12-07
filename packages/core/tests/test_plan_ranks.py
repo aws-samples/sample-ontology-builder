@@ -264,6 +264,64 @@ def test_the_first_n_and_the_order_shown_read_the_figures_beside_the_place():
     assert [r[2] for r in got] == [1, 2, 3, 4, 5, 5, 6, None]
 
 
+def test_rows_asked_by_a_place_within_a_breakdown_come_group_by_group():
+    """Definition table order.asked: a sort asked by a place counted within a breakdown
+    shows each of its groups' rows together, in the breakdown's order, by the place within
+    each; by the place alone the teams' rows interleave (BIRD-Interact s2: areas ranked
+    within their category, shown 1, 1, 1, 2, 2, ... across the categories)."""
+    asked = spec(
+        total(),
+        place("rank", label="in the team", within=1),
+        dimensions=[REP, TEAM],
+        sort={"measure": 1, "lowest": True},
+    )
+    planned = compile_plan(KNOWN, asked, today_is=T)
+    got, _ = answer_rows(planned, _ran(loaded(KNOWN, ROWS), planned.sql))
+    assert [tuple(r) for r in got] == [
+        ("R1", "A", 100.0, 1),
+        ("R2", "A", 95.0, 2),
+        ("R4", "A", 85.0, 3),
+        ("R6", "A", 70.0, 4),
+        ("R3", "B", 90.0, 1),
+        ("R5", "B", 70.0, 2),
+        ("R7", "B", 50.0, 3),
+        ("R8", "B", None, None),
+    ]
+    # Labelled teams in the labels' order, as a breakdown of labels is shown.
+    labelled = {
+        "table": "crm.deals",
+        "label": "half",
+        "labels": {
+            "branches": [
+                {
+                    "when": {"table": "crm.deals", "column": "team", "op": "=", "value": "B"},
+                    "label": "first",
+                }
+            ],
+            "otherwise": "second",
+        },
+    }
+    by_label = spec(
+        total(),
+        place("rank", label="in the half", within=1),
+        dimensions=[REP, labelled],
+        sort={"measure": 1, "lowest": True},
+    )
+    planned = compile_plan(KNOWN, by_label, today_is=T)
+    got, _ = answer_rows(planned, _ran(loaded(KNOWN, ROWS), planned.sql))
+    assert [(r[1], r[3]) for r in got] == [
+        ("first", 1), ("first", 2), ("first", 3), ("first", None),
+        ("second", 1), ("second", 2), ("second", 3), ("second", 4),
+    ]  # fmt: skip
+    # A place among every group is shown by its place alone, as before.
+    among_all = spec(
+        total(), place("rank"), dimensions=[REP, TEAM], sort={"measure": 1, "lowest": True}
+    )
+    planned = compile_plan(KNOWN, among_all, today_is=T)
+    got, _ = answer_rows(planned, _ran(loaded(KNOWN, ROWS), planned.sql))
+    assert [r[3] for r in got] == [1, 2, 3, 4, 5, 5, 7, None]
+
+
 def test_each_group_labelled_by_its_place():
     asked = spec(
         total(),
