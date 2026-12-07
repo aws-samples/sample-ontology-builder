@@ -1926,18 +1926,19 @@ def _spec_path(
             found = found.model_copy(update={"notes": [*found.notes, *picked_said, *matched]})
         if (unshown_by := _spec_unshown(spec, compiled, found)) is not None:
             # An output the question asks that its result does not show as asked: a
-            # column it named that is not there is sent back once (this answer kept should
-            # the reading after fail); one no field shows, or still not shown, passes on.
-            kept_unshown, fell_unshown, resend = unshown_by
+            # column it named that is not there is sent back once (this refusal kept should
+            # the reading after fail); one no field shows, or still not shown, passes on,
+            # the answer never served.
+            refused_unshown, fell_unshown, resend = unshown_by
             if resend and not tries:
                 state = replace(
                     state,
-                    doubted=(kept_unshown, fell_unshown),
+                    doubted=(refused_unshown, fell_unshown),
                     failed=(spec, resend),
                     why="unshown",
                 )
                 continue
-            return kept_unshown, fell_unshown
+            return refused_unshown, fell_unshown
         rendered = found.rows
         if not unavailable and rendered and _all_empty(rendered, len(spec.measures)):
             return found, _fell("empty", "행은 있지만 수치가 모두 비어 있습니다.", sql=result.sql)
@@ -1992,7 +1993,9 @@ def _spec_unshown(
 ) -> tuple[Answer, Fallthrough, str] | None:
     """What the spec's result does not show of what its writer recorded the question asks
     (asked_outputs.unshown on its columns, as a later path's result is held): the answer
-    saying so, the fall-through passing the question on, and what to send back. Sent back
+    refused saying so, its rows not shown, the fall-through passing the question on, and
+    what to send back. Never served: of 45 such answers over four BIRD-Interact full runs
+    (2026-12-06/07) 2 were right, a later path's answer or none is the answer. Sent back
     only for an output the writer named a column for that is not there (a label written
     otherwise, a figure left out); one it left without a column (no field here shows it)
     or asked as a list or an object (no spec shows one) is passed on as it is. None when
@@ -2002,14 +2005,27 @@ def _spec_unshown(
     missed = asked_outputs.unshown(spec.outputs, found.columns, found.column_types, found.rows)
     if not missed:
         return None
-    said = note(ASKED_UNSHOWN, outputs=", ".join(asked_outputs.said(missed)))
-    kept = found.model_copy(update={"notes": [*found.notes, said]})
+    params = {"outputs": ", ".join(asked_outputs.said(missed))}
+    refused = found.model_copy(
+        update={
+            "status": "not_answerable",
+            "message": KO[ASKED_UNSHOWN].format(**params),
+            "refusal": _refusal(ASKED_UNSHOWN, params),
+            "columns": [],
+            "column_types": [],
+            "rows": [],
+        }
+    )
     fell = Fallthrough(
-        engine="queryspec", kind=ASKED_UNSHOWN, code=ASKED_UNSHOWN, reason=said.text, sql=found.sql
+        engine="queryspec",
+        kind=ASKED_UNSHOWN,
+        code=ASKED_UNSHOWN,
+        reason=note(ASKED_UNSHOWN, **params).text,
+        sql=found.sql,
     )
     named = [u for u in missed if u.why == "missing" and u.output.column.strip()]
     resend = f"{asked_outputs.sent_back(named)}\n{_SPEC_UNSHOWN}" if named else ""
-    return kept, fell, resend
+    return refused, fell, resend
 
 
 def _spec_rows(
@@ -4748,23 +4764,9 @@ def _cascade(
             )
         if first.status != "answered" and kept is not None:
             # Doubted, yet the only answer: it stands, with every reason, its own doubt too,
-            # unless its doubt refuses it.
+            # unless its doubt refuses it. So over a QuerySpec answer refused for leaving
+            # out an output the question asks (_spec_unshown): never served, whatever after.
             return begun.settled(_gated(by(*kept), kept_doubt))
-        if (
-            kept is not None
-            and data_refusal is None
-            and not scope_refused
-            and fell is not None
-            and fell.kind == ASKED_UNSHOWN
-            and not kept[1].unshown
-            and (shown := _gated(by(*kept), kept_doubt)).status == "answered"
-        ):
-            # The QuerySpec's answer leaves out an output the question asks (measured by the
-            # code on its columns); a later path's that shows every one, held only by a doubt
-            # (a reviewer's reading, not a measure), is the answer: one known to lack what
-            # was asked is never served over one that has it (BIRD-Interact full1: a status
-            # label and a JSON array asked, the QuerySpec's answer without them served).
-            return begun.settled(shown)
         if held_empty is not None and first.status != "answered":
             # Held to the default and empty: that answer, said scoped (the default's note,
             # _answer), and asked back when rows lie outside it (_outside_asked).

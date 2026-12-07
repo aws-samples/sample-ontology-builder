@@ -285,11 +285,15 @@ def test_a_spec_result_missing_an_output_no_field_shows_passes_on_unsent(unshowa
     [fell] = [f for f in got.fallthrough if f.engine == "queryspec"]
     assert fell.code == ASKED_UNSHOWN and unshowable.asked in fell.reason
     failed = AnswerPath(engine="direct", run=lambda q, s, p: PathAnswer(status="failed"))
-    kept = _by_spec(FakeModel(_spec(*asked)), failed)
-    # No path after it answers: the spec's answer stands, saying what it does not show.
-    assert kept.status == "answered" and kept.engine == "queryspec"
-    [said] = [n for n in kept.notes if n.code == ASKED_UNSHOWN]
-    assert said.params["outputs"] == unshowable.asked
+    # No path after it answers, or none is after it: the spec's answer is never served
+    # without it, refused saying what it cannot show, its rows not shown.
+    for refused in (_by_spec(FakeModel(_spec(*asked)), failed), _by_spec(FakeModel(_spec(*asked)))):
+        assert refused.status == "not_answerable" and refused.engine == "queryspec"
+        assert refused.refusal is not None and refused.refusal.code == ASKED_UNSHOWN
+        assert refused.refusal.params == {"outputs": unshowable.asked}
+        assert unshowable.asked in refused.message
+        assert refused.rows == [] and refused.columns == [] and refused.column_types == []
+        assert [f.code for f in refused.fallthrough if f.engine == "queryspec"] == [ASKED_UNSHOWN]
 
 
 def test_a_spec_showing_every_asked_output_is_answered_as_before():
@@ -330,7 +334,8 @@ def test_a_later_answer_held_only_by_a_doubt_is_served_over_a_spec_missing_an_ou
 ):
     # The spec's result lacks an asked output (measured on its columns); the model's SQL
     # shows every one and is doubted by its review alone: that answer is served, unless
-    # its doubt refuses it, where the spec's answer stands, saying what it does not show.
+    # its doubt refuses it, where the doubt's refusal is the answer: the spec's, lacking
+    # what was asked, is never served.
     import importlib
 
     from core.query.path import Fallthrough
@@ -346,8 +351,9 @@ def test_a_later_answer_held_only_by_a_doubt_is_served_over_a_spec_missing_an_ou
         run_sql=lambda *_: result_rows(), today=date(2026, 9, 24), later=[_ranked()], check=True,
     )  # fmt: skip
     if difference:
-        assert got.status == "answered" and got.engine == "queryspec"
-        assert ASKED_UNSHOWN in {n.code for n in got.notes}
+        assert got.status == "not_answerable" and got.engine == "direct" and got.rows == []
+        assert got.refusal is not None and got.refusal.code == "review.figure"
+        assert [f.code for f in got.fallthrough if f.engine == "queryspec"] == [ASKED_UNSHOWN]
         return
     assert got.status == "answered" and got.engine == "direct" and got.columns[-1] == "rnk"
     assert [f.code for f in got.fallthrough if f.engine == "queryspec"] == [ASKED_UNSHOWN]

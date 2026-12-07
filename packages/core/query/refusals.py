@@ -516,6 +516,11 @@ SNAPSHOT: dict[str, str] = {}
 # The answer's checks of a spec before the plan compiles it (query/ratio_keys.py), and of
 # the concepts people defined it uses (query/defined_concepts.py, answer._held).
 SPEC = {
+    # A spec's answer that does not show an output the question asks to see, measured on
+    # its columns (answer._spec_unshown): refused, never served without it.
+    "answer.asked_unshown": (
+        "질문이 보여 달라고 한 {outputs}을(를) 물은 대로 보일 수 없어 답하지 않았습니다."
+    ),
     "defined.funnel": "'{term}'의 정의를 단계별 도달(퍼널) 계산에는 아직 적용하지 못합니다.",
     "defined.no_complement": (
         "'{term}'을(를) 빼고 세려면 그 정의의 반대가 필요한데, 이 정의의 반대는 아직 셀 수 "
