@@ -2,8 +2,9 @@
 (query/plan/errors.py raises them).
 
 In blocks by who keeps them, each sorted by code, so two units adding codes meet only
-where their codes do: the plan's (query/plan), the snapshot block's, and the answer
-reviewer's (an answer it doubts, refused). Phase 1's own block, and the list of the codes
+where their codes do: the plan's (query/plan), the snapshot block's, the answer's checks of
+a spec, the sense of time's (query/settle.py), and the answer reviewer's (an answer it
+doubts, refused). Phase 1's own block, and the list of the codes
 it shared with the plan, went with phase 1.
 
 One meaning per placeholder, for a reader of a refusal and the screen's words alike:
@@ -19,6 +20,7 @@ import re
 from pathlib import Path
 
 from core.query.code_values import SAID as VALUE_UNCHECKED
+from core.query.notes import KO as NOTES
 from core.query.over_columns import SAID as OVER_COLUMN
 
 # The plan's (query/plan): each refusal made by a spec in test_plan_check, each bug.* by
@@ -582,6 +584,17 @@ SPEC = {
     ),
 }
 
+# The question's sense of time read on its figures before the plan compiles them
+# (query/settle.by_sense): a sense no figure of it has, refused in the words the answer says
+# it by ({sense}, {have}: semantics, in the reader's language).
+SENSE = {
+    "metric.sense_missing": NOTES["metric.sense_missing"],
+    "sense.event_period": NOTES["sense.event_period"],
+    "sense.no_time": NOTES["sense.no_time"],
+    "sense.snapshot_state": NOTES["sense.snapshot_state"],
+    "sense.state_newest": NOTES["sense.state_newest"],
+}
+
 UNRESOLVED_EMPTY = "review.unresolved_empty"
 
 
@@ -604,7 +617,7 @@ REVIEW = {
     ),
 }
 
-KO = {**PLAN, **SNAPSHOT, **SPEC, **REVIEW}
+KO = {**PLAN, **SNAPSHOT, **SPEC, **SENSE, **REVIEW}
 
 
 # What a person reads of a refusal: the screen's catalogue in each language (refusal_texts/

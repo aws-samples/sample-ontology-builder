@@ -1657,6 +1657,7 @@ def _spec_path(
         # A sense refused is said after the family and service gates: a question back
         # they allow is asked, never lost to it.
         sense_refused = reading.refused
+        sense_refusal = _refusal(reading.code, reading.params) if reading.refused else None
         spec = reading.spec
         # An attribute a document says is read through another relation (route_rules):
         # read so, said as the document's.
@@ -1786,7 +1787,11 @@ def _spec_path(
         if sense_refused and (ended is None or ended[0].status != "needs_clarification"):
             result.spec = spec
             return result.model_copy(
-                update={"status": "not_answerable", "message": sense_refused}
+                update={
+                    "status": "not_answerable",
+                    "message": sense_refused,
+                    "refusal": sense_refusal,
+                }
             ), None
         if ended is not None:
             return ended
