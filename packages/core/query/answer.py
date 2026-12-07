@@ -32,6 +32,7 @@ from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
 from core.query.asked_words import asked as asked_sentence
+from core.query.assumed_words import assumed_asked
 from core.query.catalog_lacks import Found, lacks_all
 from core.query.catalog_lacks import found as found_held
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
@@ -1230,8 +1231,16 @@ def _spec_path(
             if relationship(authored.spec, state.snapshot) != state.kept:
                 return state.doubted or _relationship_unkept(result, state)
         # A word read as a computed figure is asked how it is computed (computed_terms).
-        spec = as_asked(authored.spec, answered)
-        if (word := asked_again(state.snapshot, authored.spec, spec, answered)) is not None:
+        # A word read by the writer's own guess, no knowledge or person defining it, is asked
+        # back before any answer rests on it (assumed_words); a route a person picked is
+        # resumed as it was read.
+        written = (
+            authored.spec
+            if authored.replayed
+            else assumed_asked(state.snapshot, authored.spec, answered)
+        )
+        spec = as_asked(written, answered)
+        if (word := asked_again(state.snapshot, written, spec, answered)) is not None:
             if not partial_spent and not authored.replayed and state.via_repair is None:
                 # Its one figure asked already and still not computable: the rest of the
                 # question is answered, that figure named with what it needs; never a
