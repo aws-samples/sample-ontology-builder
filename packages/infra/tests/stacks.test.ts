@@ -26,6 +26,7 @@ import { BUTTON_TEXT, PRIMARY_BUTTON } from '../stacks/login-branding.js';
 import { EdgeStack, REQUESTS_PER_IP_PER_5_MIN } from '../stacks/edge-stack.js';
 import { GraphStack } from '../stacks/graph-stack.js';
 import { installNames } from '../stacks/install-names.js';
+import { unexplainedWildcards } from './wildcard-grants.js';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const env = { account: '123456789012', region: 'ap-northeast-2' };
@@ -1001,6 +1002,41 @@ describe('app', () => {
         expect(variables.KNORIA_COGNITO_REGION, `${id} KNORIA_COGNITO_REGION`).toBeTruthy();
       }
     }
+  });
+
+  test('a password is twelve characters of four kinds; a temporary one lapses when the invitation says', () => {
+    const [pool] = Object.values(app.findResources('AWS::Cognito::UserPool'));
+    const policy = pool.Properties.Policies.PasswordPolicy;
+    expect(policy).toEqual({
+      MinimumLength: 12,
+      RequireLowercase: true,
+      RequireUppercase: true,
+      RequireNumbers: true,
+      RequireSymbols: true,
+      TemporaryPasswordValidityDays: 7,
+    });
+    const invitation = JSON.stringify(
+      pool.Properties.AdminCreateUserConfig.InviteMessageTemplate.EmailMessage,
+    );
+    expect(invitation).toContain(
+      `임시 비밀번호는 ${policy.TemporaryPasswordValidityDays}일 뒤 만료`,
+    );
+    expect(invitation).toContain(`expires in ${policy.TemporaryPasswordValidityDays} days`);
+    // A CloudShell install's first sign-in is made with this temporary password, so it passes.
+    const install = readFileSync(path.join(repoRoot, 'scripts/cloudshell/install.sh'), 'utf8');
+    const temporary = /^TEMP_PASSWORD="([^"]+)"$/m.exec(install)![1];
+    expect(temporary.length).toBeGreaterThanOrEqual(policy.MinimumLength);
+    for (const kind of [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/]) expect(temporary).toMatch(kind);
+  });
+
+  test('sign-ins are watched for threats on the Plus plan, audit only to begin with', () => {
+    const [pool] = Object.values(app.findResources('AWS::Cognito::UserPool'));
+    expect(pool.Properties.UserPoolTier).toBe('PLUS');
+    expect(pool.Properties.UserPoolAddOns).toEqual({ AdvancedSecurityMode: 'AUDIT' });
+    // Why audit only, for cdk-nag's COG3 (which asks for full function), with AWS's page.
+    const [cog3] = pool.Metadata.cdk_nag.rules_to_suppress;
+    expect(cog3.id).toBe('AwsSolutions-COG3');
+    expect(cog3.reason).toContain('https://docs.aws.amazon.com/cognito/');
   });
 
   test('users are created by administrators and sign in with a username or email', () => {
@@ -2594,6 +2630,39 @@ test.each(['discovery', 'provisioner'])(
   },
 );
 
+// Every IAM grant on Resource "*" says why where it is granted: its policy (or role) carries
+// the reason, in cdk-nag's AwsSolutions-IAM5 suppression format, naming each such action.
+test.each([
+  'data',
+  'graph',
+  'edge',
+  'app',
+  'configuredApp',
+  'mcpOffApp',
+  'rotatingApp',
+  'lanceData',
+  'retiringData',
+  'lanceApp',
+  'vectorData',
+  'vectorApp',
+])('every grant on Resource * in the %s template says why', (name) => {
+  const templates: Record<string, Template> = {
+    data,
+    graph,
+    edge,
+    app,
+    configuredApp,
+    mcpOffApp,
+    rotatingApp,
+    lanceData,
+    retiringData,
+    lanceApp,
+    vectorData,
+    vectorApp,
+  };
+  expect(unexplainedWildcards(templates[name])).toEqual([]);
+});
+
 test('a role the provisioner makes carries the boundary, and it passes only its connectors', () => {
   const policies = Object.values(configuredApp.findResources('AWS::IAM::Policy'))
     .filter((p) =>
@@ -2622,6 +2691,17 @@ test('a role the provisioner makes carries the boundary, and it passes only its 
   configuredApp.hasResourceProperties('AWS::IAM::ManagedPolicy', {
     ManagedPolicyName: 'knoria-apne2-conn-boundary',
   });
+  // A connector reads its query's status in the install's workgroup alone, as its readers
+  // start them there: nothing of Athena's on "*".
+  const [boundary] = Object.values(configuredApp.findResources('AWS::IAM::ManagedPolicy')).filter(
+    (p) => p.Properties.ManagedPolicyName === 'knoria-apne2-conn-boundary',
+  );
+  const athena = (
+    boundary.Properties.PolicyDocument.Statement as { Action: string[]; Resource: unknown }[]
+  ).filter((s) => [s.Action].flat().some((a) => String(a).startsWith('athena:')));
+  expect(athena.some((s) => [s.Resource].flat().includes('*'))).toBe(false);
+  const status = athena.filter((s) => [s.Action].flat().includes('athena:GetQueryExecution'));
+  expect(JSON.stringify(status.map((s) => s.Resource))).toContain(':workgroup/knoria-apne2-conn');
   configuredApp.hasResourceProperties('AWS::Athena::WorkGroup', { Name: 'knoria-apne2-conn' });
 });
 

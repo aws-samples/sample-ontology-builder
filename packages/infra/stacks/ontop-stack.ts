@@ -27,6 +27,7 @@ import type { IBucket } from 'aws-cdk-lib/aws-s3';
 import { PrivateDnsNamespace } from 'aws-cdk-lib/aws-servicediscovery';
 import type { Construct } from 'constructs';
 import { PythonFunction } from '../constructs/python-function.js';
+import { explainWildcardGrants } from '../constructs/wildcard-reasons.js';
 
 export interface OntopStackProps extends StackProps {
   repoRoot: string;
@@ -49,6 +50,7 @@ export class OntopStack extends Stack {
 
   constructor(scope: Construct, id: string, props: OntopStackProps) {
     super(scope, id, props);
+    explainWildcardGrants(this);
 
     // One AZ: the service is a single task, and interface endpoints are billed per AZ.
     const subnets = { subnets: [props.vpc.isolatedSubnets[0]] };

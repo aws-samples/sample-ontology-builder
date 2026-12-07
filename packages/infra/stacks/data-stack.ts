@@ -18,6 +18,7 @@ import type { Construct } from 'constructs';
 import { accessLogsBucket, logTarget } from '../constructs/access-logs.js';
 import { Key, KeySpec, KeyUsage } from 'aws-cdk-lib/aws-kms';
 import { AnyPrincipal, Effect, PolicyStatement, ServicePrincipal } from 'aws-cdk-lib/aws-iam';
+import { explainWildcardGrants } from '../constructs/wildcard-reasons.js';
 
 /** Stateful resources. Retained on stack deletion so the app stack can be rebuilt freely. */
 export interface DataStackProps extends StackProps {
@@ -90,6 +91,7 @@ export class DataStack extends Stack {
 
   constructor(scope: Construct, id: string, props?: DataStackProps) {
     super(scope, id, props);
+    explainWildcardGrants(this);
     this.mcpAuthorization = new TableV2(this, 'McpAuthorization', {
       partitionKey: { name: 'PK', type: AttributeType.STRING },
       sortKey: { name: 'SK', type: AttributeType.STRING },

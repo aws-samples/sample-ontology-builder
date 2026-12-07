@@ -9,6 +9,7 @@ import {
 } from 'aws-cdk-lib/aws-ec2';
 import { CfnDBCluster, CfnDBInstance, CfnDBSubnetGroup } from 'aws-cdk-lib/aws-neptune';
 import type { Construct } from 'constructs';
+import { explainWildcardGrants } from '../constructs/wildcard-reasons.js';
 
 /**
  * The knowledge graph: Neptune Serverless in a private VPC with no internet path.
@@ -23,6 +24,7 @@ export class GraphStack extends Stack {
 
   constructor(scope: Construct, id: string, props?: StackProps) {
     super(scope, id, props);
+    explainWildcardGrants(this);
 
     this.vpc = new Vpc(this, 'Vpc', {
       maxAzs: 2,

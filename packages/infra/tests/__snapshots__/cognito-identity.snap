@@ -61,7 +61,21 @@
       "DeletionProtection": "ACTIVE",
       "EmailVerificationMessage": "The verification code to your new account is {####}",
       "EmailVerificationSubject": "Verify your new account",
+      "Policies": {
+        "PasswordPolicy": {
+          "MinimumLength": 12,
+          "RequireLowercase": true,
+          "RequireNumbers": true,
+          "RequireSymbols": true,
+          "RequireUppercase": true,
+          "TemporaryPasswordValidityDays": 7
+        }
+      },
       "SmsVerificationMessage": "The verification code to your new account is {####}",
+      "UserPoolAddOns": {
+        "AdvancedSecurityMode": "AUDIT"
+      },
+      "UserPoolTier": "PLUS",
       "UsernameConfiguration": {
         "CaseSensitive": false
       },
@@ -73,7 +87,17 @@
       }
     },
     "UpdateReplacePolicy": "Retain",
-    "DeletionPolicy": "Retain"
+    "DeletionPolicy": "Retain",
+    "Metadata": {
+      "cdk_nag": {
+        "rules_to_suppress": [
+          {
+            "id": "AwsSolutions-COG3",
+            "reason": "Threat protection runs audit-only first, as AWS advises for two weeks or more before full function (https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pool-settings-threat-protection.html): risk is logged and no sign-in blocked until its responses are chosen."
+          }
+        ]
+      }
+    }
   },
   "UserPoolLoginDomain7848D1BF": {
     "Type": "AWS::Cognito::UserPoolDomain",

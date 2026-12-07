@@ -39,8 +39,10 @@ import {
   AccountRecovery,
   CfnManagedLoginBranding,
   type CfnUserPool,
+  FeaturePlan,
   ManagedLoginVersion,
   OAuthScope,
+  StandardThreatProtectionMode,
   UserPool,
 } from 'aws-cdk-lib/aws-cognito';
 import type { ITableV2 } from 'aws-cdk-lib/aws-dynamodb';
@@ -110,6 +112,7 @@ import { PythonFunction } from '../constructs/python-function.js';
 import type { IKey } from 'aws-cdk-lib/aws-kms';
 import { Realtime } from '../constructs/realtime.js';
 import { webSecurityHeaders } from '../constructs/web-security.js';
+import { explainWildcard, explainWildcardGrants } from '../constructs/wildcard-reasons.js';
 import { loginBrandingSettings } from './login-branding.js';
 import type { InstallNames } from './install-names.js';
 
@@ -251,6 +254,9 @@ export const WEB_ROUNDS = 3;
 /** How many rounds a web source's summary runs in at most (application/analysis/deadlines.py). */
 export const WEB_SUMMARY_ROUNDS = 3;
 
+/** How long a temporary password stands: the pool's policy, and the invitation that says it. */
+const TEMPORARY_PASSWORD_DAYS = 7;
+
 /** Web routes without a file extension are served by the SPA; /api/* never reaches this. */
 // /{prefix}/runtimes/{arn}/invocations reaches AgentCore as /runtimes/{arn}/invocations:
 // the steward's runtime at /steward/*, the answerer's at /answerer/*.
@@ -269,6 +275,7 @@ const SPA_REWRITE = `function handler(event) {
 export class AppStack extends Stack {
   constructor(scope: Construct, id: string, props: AppStackProps) {
     super(scope, id, props);
+    explainWildcardGrants(this);
     const membershipWrites = process.env.KNORIA_MEMBERSHIP_WRITES ?? '0';
     if (!['0', '1'].includes(membershipWrites)) {
       throw new Error('KNORIA_MEMBERSHIP_WRITES must be exactly 0 or 1');
@@ -293,9 +300,35 @@ export class AppStack extends Stack {
       signInAliases: { username: true, email: true },
       signInCaseSensitive: false,
       accountRecovery: AccountRecovery.EMAIL_ONLY,
+      // Twelve characters of all four kinds, checked when a password is set (one set before
+      // stands until it is changed). A temporary password lapses in the 7 days the
+      // invitation says (InviteMessageTemplate below).
+      passwordPolicy: {
+        minLength: 12,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: true,
+        tempPasswordValidity: Duration.days(TEMPORARY_PASSWORD_DAYS),
+      },
+      // Plus, for threat protection: each sign-in is given a risk level and checked for
+      // leaked credentials. Audit only to begin with, as AWS advises for two weeks or more:
+      // risks are logged and no sign-in is blocked, until the logs are read and full
+      // function's responses chosen (its default blocks a sign-in with leaked credentials).
+      featurePlan: FeaturePlan.PLUS,
+      standardThreatProtectionMode: StandardThreatProtectionMode.AUDIT_ONLY,
       removalPolicy: RemovalPolicy.RETAIN,
       // Every sign-in lives here: a stack mistake must not take it.
       deletionProtection: true,
+    });
+    (userPool.node.defaultChild as CfnUserPool).addMetadata('cdk_nag', {
+      rules_to_suppress: [
+        {
+          id: 'AwsSolutions-COG3',
+          reason:
+            'Threat protection runs audit-only first, as AWS advises for two weeks or more before full function (https://docs.aws.amazon.com/cognito/latest/developerguide/cognito-user-pool-settings-threat-protection.html): risk is logged and no sign-in blocked until its responses are chosen.',
+        },
+      ],
     });
     // The hosted sign-in on Managed Login (v2), so it can wear the app's look (below).
     const domain = userPool.addDomain('LoginDomain', {
@@ -384,6 +417,12 @@ export class AppStack extends Stack {
         conditions: { StringLike: { 'sts:RoleSessionName': 'text2sql-*' } },
       }),
     );
+    explainWildcard(workerRole, {
+      actions: ['sts:AssumeRole'],
+      condition: 'sts:RoleSessionName',
+      why: "reading customer accounts: a customer's role ARN is a person's input when connecting, not known when this stack is deployed; sessions are held to text2sql-* names, and Knoria refuses a customer role whose trust policy does not check the project's External ID (adapters/warehouse/athena_glue.require_bound; a role connected before that check stays admitted for its one project)",
+      doc: 'https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_create_for-user_externalid.html',
+    });
 
     // Analysis: Step Functions drives the worker Lambda through the pipeline stages.
     const workerLogs = new LogGroup(this, 'AnalysisWorkerLogs', {
@@ -2098,11 +2137,11 @@ export class AppStack extends Stack {
           `주소: <a href="${appUrl}/">${appUrl}</a><br>`,
           '사용자 이름: {username}<br>',
           '임시 비밀번호: {####}<br><br>',
-          '처음 로그인할 때 새 비밀번호를 정합니다. 임시 비밀번호는 7일 뒤 만료됩니다.<br><br>',
+          `처음 로그인할 때 새 비밀번호를 정합니다. 임시 비밀번호는 ${TEMPORARY_PASSWORD_DAYS}일 뒤 만료됩니다.<br><br>`,
           '---<br><br>',
           `You have been invited to Knoria at <a href="${appUrl}/">${appUrl}</a>.<br>`,
           'Username: {username}<br>Temporary password: {####}<br>',
-          'You set a new password at your first sign-in; the temporary one expires in 7 days.',
+          `You set a new password at your first sign-in; the temporary one expires in ${TEMPORARY_PASSWORD_DAYS} days.`,
         ].join(''),
       },
     );
