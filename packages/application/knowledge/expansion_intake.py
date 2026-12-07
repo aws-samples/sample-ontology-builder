@@ -163,11 +163,17 @@ class ExpansionIntake:
         return candidate
 
     def document(
-        self, document: Document, analysis: DocumentAnalysis, comparer: Any = None
+        self,
+        document: Document,
+        analysis: DocumentAnalysis,
+        comparer: Any = None,
+        *,
+        again: bool = False,
     ) -> list[str]:
         """One immutable publication observation, not one review case per noun; and
         the document's definitions as candidates (document_definitions.register): a
-        decision only where one conflicts with the knowledge's.
+        decision only where one conflicts with the knowledge's. `again`: its definitions
+        registered again on the active knowledge, published since (register's `again`).
 
         The source-graph publisher validates and indexes individual evidence. The
         registry retains the publication receipt without duplicating every claim in
@@ -224,7 +230,12 @@ class ExpansionIntake:
         from application.knowledge.document_definitions import register
 
         return register(
-            self.registry, document, analysis, self._stored_snapshot(document), comparer
+            self.registry,
+            document,
+            analysis,
+            self._stored_snapshot(document),
+            comparer,
+            again=again,
         )
 
     def _stored_snapshot(self, document: Document):

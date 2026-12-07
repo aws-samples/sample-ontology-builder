@@ -81,11 +81,14 @@ from application.documents.document_queue import QueueJob, QueueTurns
 from application.documents.document_search import DocumentSearch
 from application.documents.document_translation import ROUNDS as DOCUMENT_TRANSLATION_ROUNDS
 from application.documents.document_translation import DocumentTranslation
+from application.documents.documents_before_tables import ROUNDS as DOCUMENTS_BEFORE_TABLES_ROUNDS
+from application.documents.documents_before_tables import DocumentsBeforeTables
 from application.documents.web_sources import WebSources, tier_readings
 from application.install_names import install_names
 from application.knowledge.candidate_texts import CandidateTexts
 from application.knowledge.column_types import ColumnTypes
 from application.knowledge.display_texts import TextPreparer
+from application.knowledge.document_definitions import unread_documents
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.impact_reading import held_message
@@ -227,6 +230,7 @@ def _analysis() -> Pipeline:
             DynamoProjectRepository(settings.table_name), project_id
         ),
         translations=_start_translation,
+        documents_before_tables=_documents_after_publish,
         context_for_run=lambda run: _context().for_run(run),
         context_current=lambda run, revision: _context().current(run, revision),
         progress=DynamoProgressRepository(settings.table_name),
@@ -300,6 +304,49 @@ def _start_linking(project_id: str, document_id: str) -> None:
 
 def _link_document(event: dict[str, Any]) -> dict[str, Any]:
     return _documents().link_entities(event["project_id"], event["document_id"])
+
+
+def _start_documents_before_tables(project_id: str, round_: int = 0, after: str = "") -> None:
+    """Round `round_` (0: a new job) of the registration again of a project's documents
+    analysed before any table's knowledge was published, in the worker apart from the
+    publish that started it (application.documents.documents_before_tables)."""
+    function = get_settings().question_function_name or os.environ.get(
+        "AWS_LAMBDA_FUNCTION_NAME", ""
+    )
+    if function:
+        start(
+            function,
+            {
+                "action": "documents_before_tables",
+                "project_id": project_id,
+                "round": round_,
+                **({"after": after} if after else {}),
+            },
+        )
+
+
+def _documents_after_publish(project_id: str) -> None:
+    """A table analysis's version made active: the job started when a document of the
+    project holds a definition kept unread, none invoked for nothing else."""
+    intake = _expansion()
+    if intake is not None and unread_documents(intake.registry.records, project_id):
+        _start_documents_before_tables(project_id)
+
+
+def _documents_before_tables(
+    event: dict[str, Any], remaining: Callable[[], float]
+) -> dict[str, Any]:
+    """One round of it, the next started when time ran out with some left."""
+    intake = _expansion()
+    if intake is None:
+        return {"skipped": "no registry"}
+    project_id, round_ = event["project_id"], int(event.get("round", 0))
+    done = DocumentsBeforeTables(intake.registry.records, _documents().register_again).run(
+        project_id, remaining, after=str(event.get("after", ""))
+    )
+    if done.more and round_ + 1 < DOCUMENTS_BEFORE_TABLES_ROUNDS:
+        _start_documents_before_tables(project_id, round_ + 1, done.last)
+    return done.model_dump(mode="json")
 
 
 @cache
@@ -1646,6 +1693,7 @@ ACTIONS = {
     "translate": lambda: _translate,
     "translate_documents": lambda: _translate_documents,
     "link_document": lambda: _link_document,
+    "documents_before_tables": lambda: _documents_before_tables,
     "knowledge_index": lambda: _knowledge_index,
 }
 
@@ -1661,6 +1709,7 @@ _TIMED = {
     "evaluate_registered",
     "translate",
     "translate_documents",
+    "documents_before_tables",
 }
 
 

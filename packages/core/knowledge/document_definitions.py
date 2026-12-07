@@ -363,10 +363,13 @@ def adopted(snapshot: KnowledgeSnapshot | None) -> list[DocumentDefinition]:
 FORMULA_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 
 
-def _read(d: DocumentDefinition) -> bool:
-    """Whether anything read `d` already: a structure, a metric or term of the data, the
-    figures it lists, the document's words; or it defines no word."""
-    return bool(
+def unread(d: DocumentDefinition) -> bool:
+    """Whether nothing has read `d`: no structure, no metric or term of the data, no figures
+    it lists, not the document's words (one defining no word is none to read). Its document
+    analysed before any table's knowledge was published, it is kept so (application/
+    knowledge/document_definitions.register) until registered again on the knowledge
+    published since (application/documents/documents_before_tables)."""
+    return not (
         d.structure
         or d.metrics
         or d.terms
@@ -401,7 +404,7 @@ def formulas(
     name (named): a column named in more than three tables names none of them, a common
     name (id, name, status) says which column nobody can tell. `columns`: the snapshot's
     (_columns), when read already."""
-    if _read(d):
+    if not unread(d):
         return d
     by_name = _columns(snapshot) if columns is None else columns
     named: list[tuple[str, str]] = []
@@ -421,9 +424,11 @@ def read_unread(
     its document was analysed, before any table's knowledge was published: application/
     knowledge/document_definitions.register) read on `whole`, the project's knowledge, as
     the document's words with the columns its formula names (formulas): as it would have
-    been read had the tables come first. On the whole knowledge, never a person's view: one
-    naming a column kept from them is then no definition of theirs (scoped, within_view)."""
-    if all(_read(d) for d in held):
+    been read had the tables come first, until its document is registered again on it
+    (application/documents/documents_before_tables). On the whole knowledge, never a
+    person's view: one naming a column kept from them is then no definition of theirs
+    (scoped, within_view)."""
+    if not any(unread(d) for d in held):
         return list(held)
     columns = _columns(whole)
     return [formulas(whole, d, columns) for d in held]

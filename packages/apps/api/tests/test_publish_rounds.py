@@ -423,13 +423,7 @@ def test_the_steps_after_the_version_resume_in_the_next_round_and_publish_nothin
     steps = [r.getMessage() for r in caplog.records if r.getMessage().startswith("publish.")]
     assert [
         s.split(" ")[0] for s in steps if not s.startswith(("publish.paused", "publish.memory"))
-    ] == [
-        "publish.final",
-        "publish.step",
-        "publish.step",
-        "publish.step",
-        "publish.step",
-    ]
+    ] == ["publish.final"] + ["publish.step"] * 5  # supersede ... documents
 
 
 def test_registration_still_left_in_the_last_round_is_deferred_and_the_run_succeeds(
@@ -546,8 +540,48 @@ def test_after_publish_skips_registry_work_for_held_or_replaced_versions(
     result = pipeline._after_publish(run, measures, lambda: math.inf)
     assert result["version"] == (2 if held else 1)
     # A round of the release before staged no readings: none to write.
-    assert measures.published["done"] == ["supersede", "translations", "readings", "expansion"]
+    assert measures.published["done"] == [
+        "supersede",
+        "translations",
+        "readings",
+        "expansion",
+        "documents",
+    ]
     assert expansion.calls == []
+
+
+@pytest.mark.parametrize(
+    ("candidate", "changed", "started"),
+    [(False, True, ["p"]), (True, True, []), (False, False, [])],
+)
+def test_a_version_made_active_starts_the_documents_read_before_the_tables(
+    app, client, as_user, monkeypatch, candidate, changed, started
+):
+    """A version this run made active, and changed: the documents analysed before any
+    table's knowledge was are registered again on it (documents_before_tables). A held
+    candidate is not active; a publish changing nothing has no new knowledge to read on."""
+    from application.analysis.publish_measures import PublishMeasures, publish_measures_key
+
+    pipeline = app.state.analysis_starter._pipeline
+    project = connected(client, as_user, "documents-before-tables")
+    run = only_run(app, project)
+    asked: list[str] = []
+    monkeypatch.setattr(pipeline, "documents_before_tables", asked.append)
+    monkeypatch.setattr(pipeline, "expansion", Expansion())
+    measures = PublishMeasures(
+        app.state.artifacts, publish_measures_key(run), resumed=False, round_=0
+    )
+    measures.published = {
+        "version": 1,
+        "candidate": candidate,
+        "changed": changed,
+        "result": {"version": 1},
+        "done": ["supersede", "readings", "translations", "expansion"],
+        "deferred": [],
+    }
+    pipeline._after_publish(run, measures, lambda: math.inf)
+    assert asked == [project] * len(started)
+    assert measures.published["done"][-1] == "documents"
 
 
 def test_confirmation_history_requires_activation_and_keeps_legacy_ancestry(app, client, as_user):

@@ -330,6 +330,10 @@ class Pipeline:
     # Starts the forms of the other languages for a project whose version this run made
     # active (application.knowledge.translation); none given, none are started.
     translations: TranslationStarter | None = None
+    # Told the project whose knowledge a version this run made active changed: the
+    # documents analysed before any table's knowledge was published are registered again
+    # on it (application.documents.documents_before_tables); none given, none are.
+    documents_before_tables: Callable[[str], None] | None = None
     # Separate, optional observation records. Older runs and workers need none.
     progress: ProgressRepository | None = None
     identifiers: IdentifierRepository | None = None
@@ -1355,11 +1359,25 @@ class Pipeline:
             )
             return left
 
+        def documents() -> int:
+            if (
+                self.documents_before_tables is not None
+                and not marker["candidate"]
+                and marker["changed"]
+                and current()
+            ):
+                # The definitions of documents analysed before any table's knowledge was,
+                # kept unread, read on this version: in a job of its own, a model call
+                # each (a publish that changed nothing has no new knowledge to read on).
+                self.documents_before_tables(run.project_id)
+            return 0
+
         for name, step in (
             ("supersede", supersede),
             ("readings", read),
             ("translations", translate),
             ("expansion", expand),
+            ("documents", documents),
         ):
             if name in marker["done"] or name in marker["deferred"]:
                 continue

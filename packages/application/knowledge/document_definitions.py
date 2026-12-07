@@ -61,6 +61,7 @@ from core.knowledge.document_definitions import (
     still_held,
     terms_against,
     terms_named,
+    unread,
 )
 from core.knowledge.edit import TermAdd
 from core.knowledge.forms import basis
@@ -831,17 +832,34 @@ def _hold(
     raise ExpansionConflict("The definition's decision is being written; retry")
 
 
+def registration_run(
+    document: Document, analysis: DocumentAnalysis, read_on: int | None = None
+) -> str:
+    """The run a document analysis's definitions are observed in: the analysis's own, or,
+    registered again on a knowledge version `read_on` published since (its document
+    analysed before any table's knowledge was: documents_before_tables), one of its own."""
+    run = f"document:{document.id}:analysis:{analysis.version}"
+    return run if read_on is None else f"{run}:knowledge:{read_on}"
+
+
 def register(
     registry: ExpansionRegistry,
     document: Document,
     analysis: DocumentAnalysis,
     current: KnowledgeSnapshot | None,
     comparer: Comparer | None = None,
+    *,
+    again: bool = False,
 ) -> list[str]:
     """Each distinct definition of the document as a term candidate with its citations;
     a decision card where it conflicts with `current` (the active knowledge, as stored:
     its metric ids are those questions read), compared by `comparer`; one pending of
-    its comparison kept apart. The candidates' ids."""
+    its comparison kept apart. The candidates' ids. `again`: registered again on
+    `current`, published since the analysis registered them with no knowledge to read
+    them on (application/documents/documents_before_tables): the observations a run of
+    their own, of the version read on (registration_run), the analysis's own left as they
+    were (an observation is made once: the same one read otherwise is a conflict)."""
+    read_on = current.version if again and current is not None else None
     found = definitions_of(document, analysis)
     if len(found) > MOST_DEFINITIONS:
         log.warning(
@@ -916,8 +934,8 @@ def register(
             or f"analysis:{analysis.version}",
             locator="definition:" + fingerprint([word(definition.word), prose(definition.meaning)]),
             extractor=EXTRACTOR,
-            run_id=f"document:{document.id}:analysis:{analysis.version}",
-            knowledge_version=analysis.knowledge_version or 0,
+            run_id=registration_run(document, analysis, read_on),
+            knowledge_version=(analysis.knowledge_version or 0) if read_on is None else read_on,
             references=definition.citations,
             # Its words in other languages are no part of what was observed: kept apart
             # (candidate_texts), so preparing them makes no candidate and moves no case.
@@ -1106,6 +1124,24 @@ def pending(
     return found
 
 
+def unread_documents(records: ExpansionRepository, project: str) -> list[str]:
+    """The documents, by id, holding a definition kept unread (register: no knowledge was
+    there to read it on, its document analysed before any table's knowledge was
+    published): those to register again on the knowledge published since (application/
+    documents/documents_before_tables)."""
+    found: set[str] = set()
+    after = ""
+    while True:
+        rows, following = records.page(project, PENDING, 100, after)
+        for row in rows:
+            held = DocumentDefinition.model_validate(row.data["definition"], context=STORED)
+            if unread(held):
+                found.add(held.document_id)
+        if following is None:
+            return sorted(found)
+        after = following
+
+
 def held_of(
     records: ExpansionRepository, project: str, candidate: Candidate
 ) -> DocumentDefinition | None:
@@ -1157,18 +1193,23 @@ def adopted_term(
 
 
 def compared_in(registry: ExpansionRegistry, document: Document) -> list[dict[str, Any]]:
-    """The document's definitions as its published analysis registered them, each with
-    what it was found against the data then (metrics defined otherwise, equivalent, or
-    pending of their comparison, and why: `compared`) and where its candidate stands now
-    (open, adopted, rejected, separate) with its case's state. Read off the registry's
-    observations of the document (no model call): a document analysed before registration
-    or of no definition has none."""
+    """The document's definitions as its published analysis registered them (or, its
+    document analysed before any table's knowledge was, as registered again on the newest
+    version since: registration_run), each with what it was found against the data then
+    (metrics defined otherwise, equivalent, or pending of their comparison, and why:
+    `compared`) and where its candidate stands now (open, adopted, rejected, separate)
+    with its case's state. Read off the registry's observations of the document (no model
+    call): a document analysed before registration or of no definition has none."""
     project, run = (
         document.project_id,
         f"document:{document.id}:analysis:{document.analysis_version}",
     )
     prefix = f"SOURCE#{fingerprint(['document', document.id])}#"
     found: dict[str, dict[str, Any]] = {}
+    # Of one definition registered again on knowledge published since (registration_run),
+    # as read again, on the newest version: the analysis's own registration had none to
+    # read it on.
+    read_on: dict[str, tuple[bool, int]] = {}
     after = ""
     while True:
         rows, following = registry.records.page(project, prefix, 100, after)
@@ -1177,7 +1218,13 @@ def compared_in(registry: ExpansionRegistry, document: Document) -> list[dict[st
             if observed is None:
                 continue
             observation = observed.data["observation"]
-            if observation.get("extractor") != EXTRACTOR or observation.get("run_id") != run:
+            of = str(observation.get("run_id", ""))
+            if observation.get("extractor") != EXTRACTOR or not (
+                of == run or of.startswith(f"{run}:knowledge:")
+            ):
+                continue
+            rank = (of != run, int(observation.get("knowledge_version") or 0))
+            if read_on.get(row.data["candidate_id"], (False, -1)) > rank:
                 continue
             try:
                 original = json.loads(registry.artifacts.get_json(observation["original_key"]))
@@ -1193,6 +1240,7 @@ def compared_in(registry: ExpansionRegistry, document: Document) -> list[dict[st
                 if candidate
                 else None
             )
+            read_on[row.data["candidate_id"]] = rank
             found[row.data["candidate_id"]] = {
                 "definition": definition,
                 "status": candidate.data.get("status", "open") if candidate else "open",
