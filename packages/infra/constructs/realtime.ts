@@ -55,6 +55,9 @@ export class Realtime extends Construct {
                 'revision',
               ],
             },
+            // A GetItem without a projection returns every attribute whatever the list says:
+            // only a read naming its attributes (Select SPECIFIC_ATTRIBUTES) is allowed.
+            StringEqualsIfExists: { 'dynamodb:Select': 'SPECIFIC_ATTRIBUTES' },
           },
         }),
       );
