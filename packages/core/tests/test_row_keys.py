@@ -15,7 +15,7 @@ from core.analysis.athena import QueryResult
 from core.knowledge.model import JoinKnowledge, TextForm
 from core.query.answer import answer
 from core.query.row_keys import with_row_keys
-from core.query.spec import Dimension, QuerySpec
+from core.query.spec import Dimension, Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import FakeModel
@@ -111,8 +111,22 @@ def test_an_id_shown_already_is_not_shown_again():
     assert _added(_spec(by)) == [("disaster_ref", "Disaster reference")]
 
 
+def test_an_asked_output_shown_by_an_identifier_column_is_an_asked_id():
+    """The writer did not record "registry ID" as an id, but it is shown by a column the
+    knowledge holds as an identifier: the same row's other keys are shown beside it."""
+    assert _added(_spec(identifier=False)) == [
+        ("disaster_ref", "Disaster reference"),
+        ("zone_code", "Zone code"),
+    ]
+    by_day = [
+        {"table": "dw.areas", "column": "area_id", "label": "Area"},
+        {"table": "dw.areas", "column": "day", "label": "Registry ID"},
+    ]
+    # Shown by a column of no identifier, and not recorded as one: no id asked.
+    assert _added(_spec(by_day, identifier=False)) == []
+
+
 def test_nothing_is_added_unless_an_id_is_asked_and_each_group_is_one_row():
-    assert _added(_spec(identifier=False)) == []
     assert _added(_spec(asked="score")) == []  # the id asked is not this breakdown
     assert _added(_spec().model_copy(update={"outputs": []})) == []
     hubs = [{"table": "dw.areas", "column": "hub_ref", "label": "Registry ID"}]
@@ -131,14 +145,70 @@ def test_a_query_whose_rows_are_not_the_table_s_own_is_left_as_written():
         },
     ]
     assert _added(_spec(filled)) == []
-    over = {
-        "measures": [
-            {"table": "dw.areas", "aggregation": "max", "column": "score", "label": "score"}
-        ],
-        "dimensions": [{"table": "dw.areas", "column": "area_id", "label": "Registry ID"}],
-    }
-    outer = [{"table": "over", "column": "d0", "label": "Registry ID"}]
-    assert _added(_spec(outer, over=over)) == []
+
+
+def _over(inner_dimensions: list, outer_dimensions: list) -> QuerySpec:
+    """Each area's best score among its hub's (the inner rows: an area's id and its hub),
+    shown by what the outer query takes of them."""
+    return _spec(outer_dimensions).model_copy(
+        update={
+            "over": QuerySpec.model_validate(
+                {
+                    "answerable": True,
+                    "over": {
+                        "measures": [
+                            {
+                                "table": "dw.areas",
+                                "aggregation": "max",
+                                "column": "score",
+                                "label": "best",
+                            }
+                        ],
+                        "dimensions": inner_dimensions,
+                    },
+                }
+            ).over,
+            "measures": [
+                Measure(table="over", column="m0", aggregation="max", label="score"),
+            ],
+        }
+    )
+
+
+AREA_ID = {"table": "dw.areas", "column": "area_id", "label": "Registry ID"}
+HUB = {"table": "dw.areas", "column": "hub_ref", "label": "Hub"}
+
+
+def test_over_an_inner_query_the_inner_row_s_keys_are_added_to_both_queries():
+    spec = _over([AREA_ID, HUB], [{"table": "over", "column": "d0", "label": "Registry ID"}])
+    keyed = with_row_keys(KNOWN, spec, "Show each area's registry ID and score")
+    assert keyed is not None and keyed.over is not None and spec.over is not None
+    added = keyed.over.dimensions[len(spec.over.dimensions) :]
+    assert [(d.column, d.label) for d in added] == [
+        ("disaster_ref", "Disaster reference"),
+        ("zone_code", "Zone code"),
+    ]
+    # Taken by the outer query as they are, after its own breakdowns.
+    assert [(d.table, d.column, d.label) for d in keyed.dimensions] == [
+        ("over", "d0", "Registry ID"),
+        ("over", "d2", "Disaster reference"),
+        ("over", "d3", "Zone code"),
+    ]
+    assert run(KNOWN, spec, ROWS) == [("a2", 0.7), ("a1", 0.5)]
+    assert run(KNOWN, keyed, ROWS) == [("a2", "d2", "z2", 0.7), ("a1", "d1", "z1", 0.5)]
+
+
+def test_over_an_inner_query_no_key_is_added_where_an_outer_group_is_many_rows():
+    # The outer query takes only the hub: several areas a group.
+    by_hub = [{"table": "over", "column": "d1", "label": "Registry ID"}]
+    assert with_row_keys(KNOWN, _over([AREA_ID, HUB], by_hub), "each hub's ID") is None
+    # The inner query reads rows elsewhere: not the table's own.
+    spec = _over([AREA_ID], [{"table": "over", "column": "d0", "label": "Registry ID"}])
+    assert spec.over is not None
+    laid = Dimension.model_validate({**AREA_ID, "fill": True})
+    within = spec.over.model_copy(update={"dimensions": [laid]})
+    filled = spec.model_copy(update={"over": within})
+    assert with_row_keys(KNOWN, filled, "Show each area's registry ID and score") is None
 
 
 def test_a_label_another_output_holds_is_told_apart_by_its_column_name():
