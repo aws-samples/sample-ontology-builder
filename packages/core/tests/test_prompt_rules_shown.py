@@ -113,8 +113,10 @@ PLAIN = snapshot(
 # Repinned 2026-12-06 for intent: where each group stands among the others by a figure
 # (rank, dense_rank, percent_rank, cume_dist, ntile) is a place `derive`, its direction
 # written, counted before compare and top; a rank of each row is no longer passed on.
+# Repinned 2026-12-07 for intent: an identifier asked where the catalog holds more than one
+# the words could mean, none singled out, is asked back with those columns, never picked.
 BEFORE = {
-    intent: "475f70b6f4410b0c875f327e48b04db911b66c5d8ef97b7785be0962a7bd9e49",
+    intent: "67e702a1267296bbd328f7ed8860d3453fafb3ab3375619b3bc517722dcdd589",
     sparql: "aab636b9d59873049a60dc4686aab9d95e5384a76587da5aeb5389a203a2615b",
     direct: "7678f24ff8215b2953a57f9b2742cb5a295ecbd3bff423811d09afd9dcff2e5c",
 }
