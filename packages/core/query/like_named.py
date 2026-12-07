@@ -20,6 +20,9 @@ those same words. What is checked is structure, never a list of words:
   none of its other terms.
 
 A column the person named when asked back (their reply in hand) is theirs to read. A
+spec computing the figure from every column its formula is built on (one measure's
+expression reading each) shows the document's figure: a column of it listed beside, as
+the question asks, is that column's own value. A
 column documented as that figure (its label, description or synonyms say the figure's
 word or abbreviation whole, or its name/label carries every token of the word) holds it:
 the stored figure is the document's, no misreading. A definition already in hand
@@ -218,8 +221,19 @@ def spec_misread(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec) ->
     if not read:
         return []
     names = {c.name.casefold() for c in read}
+    # A figure the spec computes from every column a formula is built on (one measure's
+    # expression reading each) is the document's: a column of it shown beside, as the
+    # question asks it shown, is that column's own value (BIRD-Interact gaming_5: BER
+    # computed by its formula, each device's battery hours and power draw listed with it).
+    computed = [
+        {column.casefold() for _, column in m.expression.columns()}
+        for m in measures
+        if m.expression is not None
+    ]
 
     def apart(column: str, own: set[str]) -> bool:
+        if any(own <= read_in for read_in in computed):
+            return False
         # A spec's figure reads one column: a term of the formula alone is no formula.
         others = own - {column}
         return bool(others) if column in own else not others & names

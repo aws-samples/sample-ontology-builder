@@ -30,6 +30,7 @@ from core.query.told_parts import (
     reply_of,
     said,
     spec_unheld,
+    stated,
     told_with,
     unheld,
 )
@@ -339,6 +340,20 @@ def test_a_spec_holding_a_number_of_the_person_s_answer_nowhere_is_unheld():
         # Nor do the question's words for what it asks to show.
         shown = [AskedOutput(asked="server 5 revenue", column="매출")]
         assert spec_unheld(SNAPSHOT, _by_country(outputs=shown)) != []
+
+
+def test_the_marks_numbering_a_reply_s_items_are_no_numbers_it_states():
+    # A person numbering their answers as they were asked: "(1)", "(2)" number the words
+    # after them; the cut-off a numbered item states is still the spec's to hold.
+    reply = (
+        "(1) Sensitive means a rating of High or Medium.\n\n"
+        "(2) Use the thresholds. High must not exceed 50 lux. 3) Medium 200 lux."
+    )
+    assert stated(reply) == [50.0, 200.0]
+    with told_with([{"term": "sensitive", "meaning": reply}]):
+        assert [u.missing for u in spec_unheld(SNAPSHOT, _by_country())] == ["50", "200"]
+    # A number in parentheses inside a sentence, or a decimal at a line's start, is stated.
+    assert stated("Keep level (2) rows.\n2.5 lux at most.") == [2.0, 2.5]
 
 
 def test_a_spec_that_left_out_the_person_s_number_is_sent_back_once_told_which():
