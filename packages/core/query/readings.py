@@ -3,8 +3,10 @@ figure as a number, by what the figure is, never by its values (a share reads th
 every period).
 
 A share is a part of a whole counted alike: a measure deriving one (share, a rate of
-change), a ratio of two counts of one subject, the numerator's some of the
-denominator's (its conditions the denominator's and more), as the screen reads a spec's
+change), a place read as a fraction of the rows (a percent rank, a cumulative share:
+0.998 is 99.8%, as a percentile is read), a ratio of two counts of one subject, the
+numerator's some of the denominator's (its conditions the denominator's and more), as
+the screen reads a spec's
 measures (web lib/answer-values.measureReadings, now told by this); for an answer whose
 SQL another path wrote, a division of two counts of one column, the numerator's rows some
 of the denominator's (ratios.shares). Any other ratio (events per subject, an amount per
@@ -16,7 +18,7 @@ The rows keep the value as it is (0.3949); a reading only says how it is shown (
 from typing import Literal
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
-from core.query.spec import Condition, Measure, QuerySpec
+from core.query.spec import FRACTION_PLACES, Condition, Measure, QuerySpec
 
 Reading = Literal["percent", "number", ""]
 
@@ -131,7 +133,7 @@ def spec_readings(
             found.append("")
             continue
         op = measure.derive.op if measure.derive is not None else None
-        if op in ("share", "change_rate"):
+        if op in ("share", "change_rate") or op in FRACTION_PLACES:
             found.append("percent")
             continue
         parts = _parts(snapshot, measure, spec.measures)

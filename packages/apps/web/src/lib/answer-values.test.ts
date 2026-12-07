@@ -93,6 +93,27 @@ test('a share and a rate of change read as percentages, whatever their size', ()
   expect(measureReadings(shares, snapshot)).toEqual([null, 'number', 'percent', 'percent']);
 });
 
+test('a percent rank and a cumulative share read as percentages, a rank and a bucket as numbers', () => {
+  const places = answer(
+    [
+      { label: '구매자', metric: 'db.orders.buyers' },
+      { label: '순위', derive: { op: 'rank', of: 0, lowest: false } },
+      { label: '백분위', derive: { op: 'percent_rank', of: 0, lowest: false } },
+      { label: '누적', derive: { op: 'cume_dist', of: 0, lowest: false } },
+      { label: '구간', derive: { op: 'ntile', of: 0, lowest: false, buckets: 4 } },
+    ],
+    [['A', '10', '1', '0.998', '1', '1']],
+  );
+  expect(measureReadings(places, snapshot)).toEqual([
+    null,
+    'number',
+    'number',
+    'percent',
+    'percent',
+    'number',
+  ]);
+});
+
 test('a count over a count of other things is a number per thing, even when every value is below 1', () => {
   // Purchases per member: rows over subjects.
   expect(

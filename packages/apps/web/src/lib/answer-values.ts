@@ -122,7 +122,8 @@ function ratioParts(
 /**
  * How each of an answer's columns reads (null: not a measure), by what its measure means,
  * never by its values (a measure reads the same in every period): a share of a whole and
- * a rate of change as percentages; a ratio as a percentage only when it counts distinct
+ * a rate of change, and a place read as a fraction of the rows (a percent rank, a
+ * cumulative share) as percentages; a ratio as a percentage only when it counts distinct
  * subjects among the same subjects, the numerator some of the denominator's; any other
  * ratio (events per subject, one subject per another, an amount per subject) as a number.
  * Without the knowledge a ratio of metrics reads as a number.
@@ -136,7 +137,8 @@ export function measureReadings(answer: Answer, snapshot?: KnowledgeSnapshot): (
     const measure = measureAt(answer, index);
     if (!measure) return null;
     const op = measure.derive?.op;
-    if (op === 'share' || op === 'change_rate') return 'percent';
+    if (op === 'share' || op === 'change_rate' || op === 'percent_rank' || op === 'cume_dist')
+      return 'percent';
     if (!snapshot && !measure.derive) return 'number';
     const known = snapshot ?? ({ metrics: [], concepts: [] } as unknown as KnowledgeSnapshot);
     const parts = ratioParts(measure, measures, known);

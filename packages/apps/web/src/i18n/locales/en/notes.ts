@@ -304,9 +304,9 @@ export default {
     dense_rank:
       '{{measure}}: the place of {{of}} among {{among}}, counted {{order}}. Equal values share a place and the next place skips none (1, 1, 2). Rows with no {{of}} have no place and were not counted.',
     percent_rank:
-      '{{measure}}: the percent rank of {{of}} among {{among}}, counted {{order}}: its place minus 1, divided by the number of rows with a value minus 1 (0 to 1, 0 when there is one row). Equal values share a place.',
+      '{{measure}}: the percent rank of {{of}} among {{among}}, counted {{order}}: its place minus 1, divided by the number of rows with a value minus 1 (0% to 100%, 0% when there is one row). Equal values share a place.',
     cume_dist:
-      '{{measure}}: the share of {{among}}, counted by {{of}} {{order}}, that come up to its value, equal values included (0 to 1). Rows with no {{of}} were not counted.',
+      '{{measure}}: the share of {{among}}, counted by {{of}} {{order}}, that come up to its value, equal values included (0% to 100%). Rows with no {{of}} were not counted.',
     ntile:
       '{{measure}}: which of {{buckets}} buckets (from 1) the row falls in when {{among}} are split by {{of}} {{order}}. When the rows do not divide evenly, the first buckets hold one row more, and rows tied on {{of}} are split in the order of {{ties}}. Rows with no {{of}} were not counted.',
   },
