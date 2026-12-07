@@ -14,7 +14,7 @@ from core.analysis.athena import QueryResult
 from core.analysis.interpret import Filter
 from core.query.answer import answer
 from core.query.readings import percent_text, spec_readings, sql_readings
-from core.query.spec import Derived, Measure, QuerySpec
+from core.query.spec import Derived, Dimension, InnerQuery, Measure, QuerySpec
 
 ALL = metric("d.gadget", "all", "기기 수")
 ON = metric(
@@ -65,6 +65,46 @@ def test_a_place_read_as_a_fraction_of_the_rows_reads_as_a_percent_and_a_rank_as
     assert spec_readings(data, spec, ["구분", "기기", *places]) == [
         "", "number", "number", "number", "percent", "percent", "number",
     ]  # fmt: skip
+
+
+def test_a_statistic_among_an_inner_share_s_values_reads_as_a_share_and_their_sum_as_a_number():
+    # Each state's share of the gadgets, then a figure of those shares over every state:
+    # their average, least or most is a share (0.348 is 34.8%); their sum or count is not
+    # (two states' shares sum to 1, never 100% of anything asked), nor an inner count's
+    # average, nor an inner ratio of other things.
+    data = known(ALL, ON, ROWS, PER)
+    inner = InnerQuery(
+        dimensions=[Dimension(table="d.gadget", column="state", label="상태")],
+        measures=[
+            Measure(metric=ALL.id, label="기기"),
+            Measure(label="비중", derive=Derived(op="share", of=0)),
+            Measure(metric=ON.id, label="켜진 비율"),
+            Measure(metric=PER.id, label="기기당"),
+        ],
+    )
+
+    def over(column: str, aggregation: str, label: str) -> Measure:
+        return Measure(table="over", column=column, aggregation=aggregation, label=label)
+
+    outer = [
+        over("m1", "avg", "평균 비중"),
+        over("m1", "max", "최대 비중"),
+        over("m1", "median", "중앙 비중"),
+        over("m2", "min", "최소 켜진 비율"),
+        over("m1", "sum", "비중 합"),
+        over("m1", "count", "비중 수"),
+        over("m0", "avg", "평균 기기"),
+        over("m3", "avg", "평균 기기당"),
+    ]
+    spec = QuerySpec(answerable=True, over=inner, measures=outer)
+    assert spec_readings(data, spec, [m.label for m in outer]) == [
+        "percent", "percent", "percent", "percent", "number", "number", "number", "number",
+    ]  # fmt: skip
+    # A share made of the outer figures reads as a share as before.
+    shared = spec.model_copy(
+        update={"measures": [outer[6], Measure(label="몫", derive=Derived(op="share", of=0))]}
+    )
+    assert spec_readings(data, shared, ["평균 기기", "몫"]) == ["number", "percent"]
 
 
 def test_a_share_in_sql_another_path_wrote_reads_as_a_percent():
