@@ -137,6 +137,7 @@
   "point.subject": "Whose date to pick in {{table}} is not one ({{candidates}}). Please say in the question whom (or what) it is for.{{hint}}",
   "point.tie": "A unique join from rows in {{table}} to entity {{subject}} could not be determined.",
   "ratio.counted_apart": "{{measure}}: the numerator counts {{numerator}} and the denominator {{denominator}}, different things, so it was not calculated.",
+  "figure.parent_over_child_rows": "{{measure}}: averaging {{parent}}'s values over the rows of {{table}} would count each {{parent}} row once for every {{table}} row and leave out those with none, so it was not calculated.",
   "records.population_unverified": "A query that preserves the requested record scope could not be confirmed.",
   "records.source_required": "Could not determine the source of the requested records.",
   "spec.relationship_unkept": "The first reading was read again to correct one part of it, but the new reading changed the relationship chosen for this question, so it was not answered.",

@@ -542,6 +542,7 @@ def _compiled(
     not answered (the model's retry told it, coded), or the plan's own mistake. A crash,
     or a result the answer cannot lay out, is logged at ERROR by its digest (never the
     spec), coded, its record kept with the answer, and ends the path for a later one."""
+    from core.query.parent_figures import parent_over_child
     from core.query.ratio_keys import counted_apart_ratio
     from core.query.refusals import KO
 
@@ -581,6 +582,12 @@ def _compiled(
         spec_hash = digest(spec.model_dump_json())
         log.error("plan.render_mismatch %s", json.dumps({"spec_hash": spec_hash}))
         return _failed("plan.render_mismatch", spec)
+    if planned.bound is not None and (over := parent_over_child(planned.bound)) is not None:
+        # An average of a parent's columns over its child's rows (query/parent_figures.py):
+        # told, read again; read so again, a later path answers.
+        code, params = over
+        text = KO[code].format(**params)
+        return _Compile(told=f"[{code}] {text}", said=text, refusal=_refusal(code, params))
     return _Compile(ready=_planned(planned))
 
 
