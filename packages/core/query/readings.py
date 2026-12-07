@@ -12,18 +12,28 @@ SQL another path wrote, a division of two counts of one column, the numerator's 
 of the denominator's (ratios.shares). Any other ratio (events per subject, an amount per
 subject) is a number: 3 devices per upload is never 300%.
 
+A figure over an inner query (spec.over) that is one of an inner figure's values or lies
+among them (their average, least, most, median or percentile, a subject's first or last)
+reads as that figure does: the average of monthly shares is a share (34.81%, never 0.3481
+under "average monthly share"); their sum or count is a number.
+
 The rows keep the value as it is (0.3949); a reading only says how it is shown (39.49%).
 """
 
+import re
 from typing import Literal
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
-from core.query.spec import FRACTION_PLACES, Condition, Measure, QuerySpec
+from core.query.spec import FRACTION_PLACES, Condition, InnerQuery, Measure, QuerySpec
 
 Reading = Literal["percent", "number", ""]
 
 # One subject counted: what (a concept, else the column), on which table, under what.
 _Counted = tuple[str, str, frozenset[str]]
+# An outer figure taking an inner query's n-th figure (table "over", column "mN").
+_INNER = re.compile(r"m(\d+)")
+# Statistics whose value is one of the values or lies among them: of shares, a share.
+_AMONG = frozenset({"avg", "min", "max", "median", "p90", "p95", "p99", "first", "last"})
 
 
 def _subject(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
@@ -122,6 +132,29 @@ def _measure_at(spec: QuerySpec, columns: list[str], index: int) -> Measure | No
     return spec.measures[index - first] if index >= first else None
 
 
+def _reading(
+    snapshot: KnowledgeSnapshot,
+    measure: Measure,
+    measures: list[Measure],
+    inner: InnerQuery | None,
+) -> Reading:
+    """How one figure reads, among the `measures` its derive names, over `inner` when it
+    takes an inner query's figure (module docstring)."""
+    op = measure.derive.op if measure.derive is not None else None
+    if op in ("share", "change_rate") or op in FRACTION_PLACES:
+        return "percent"
+    taken = _INNER.fullmatch(measure.column or "") if measure.table == "over" else None
+    if inner is not None and taken is not None and measure.derive is None:
+        at = int(taken[1])
+        if measure.aggregation not in _AMONG or at >= len(inner.measures):
+            return "number"
+        return _reading(snapshot, inner.measures[at], inner.measures, None)
+    parts = _parts(snapshot, measure, measures)
+    numerator, denominator = parts if parts is not None else (None, None)
+    share = numerator and denominator and _within(snapshot, numerator, denominator)
+    return "percent" if share else "number"
+
+
 def spec_readings(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, columns: list[str]
 ) -> list[Reading]:
@@ -129,17 +162,9 @@ def spec_readings(
     found: list[Reading] = []
     for index in range(len(columns)):
         measure = _measure_at(spec, columns, index)
-        if measure is None:
-            found.append("")
-            continue
-        op = measure.derive.op if measure.derive is not None else None
-        if op in ("share", "change_rate") or op in FRACTION_PLACES:
-            found.append("percent")
-            continue
-        parts = _parts(snapshot, measure, spec.measures)
-        numerator, denominator = parts if parts is not None else (None, None)
-        share = numerator and denominator and _within(snapshot, numerator, denominator)
-        found.append("percent" if share else "number")
+        found.append(
+            "" if measure is None else _reading(snapshot, measure, spec.measures, spec.over)
+        )
     return found
 
 
