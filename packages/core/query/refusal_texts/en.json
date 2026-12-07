@@ -6,6 +6,7 @@
   "across.unreachable": "There is no way to break down or filter {{table_label}}'s figures by {{what}}: there is neither a connecting join nor a column with matching values.",
   "answer.nothing": "Could not determine what to calculate.",
   "answer.unanswerable": "{{reason}}",
+  "answer.asked_unshown": "The answer could not show {{outputs}} as the question asked, so it was not given.",
   "between.column": "{{measure}}: the time between the two dates could not be set up, so it was not calculated.",
   "between.metric": "{{measure}}: a registered metric cannot count the time between two dates, so it was not calculated.",
   "bug.additive": "{{measure}}: A non-additive value is being summed again using {{what}}.",

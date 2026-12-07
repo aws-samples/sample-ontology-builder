@@ -6,6 +6,7 @@
   "across.unreachable": "{{table_label}}の数値を{{what}}で分類したり絞り込んだりする方法がありません。接続する結合も、対応する値を持つ列もありません。",
   "answer.nothing": "何を計算するか決められませんでした。",
   "answer.unanswerable": "{{reason}}",
+  "answer.asked_unshown": "質問が表示を求めた{{outputs}}を求められた形で示せないため、答えませんでした。",
   "between.column": "{{measure}}: 二つの日付の間の時間を数える形にできず、計算しませんでした。",
   "between.metric": "{{measure}}: 登録済みの指標では二つの日付の間の時間を数えられないため、計算しませんでした。",
   "bug.additive": "{{measure}}: 加算できない値を{{what}}で再び合計しようとしています。",

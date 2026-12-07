@@ -6,6 +6,7 @@
   "across.unreachable": "{{table_label}}의 수치를 {{what}}(으)로 나누거나 거를 방법이 없습니다: 이어지는 조인도, 같은 값을 가진 컬럼도 없습니다.",
   "answer.nothing": "무엇을 계산할지 정하지 못했습니다.",
   "answer.unanswerable": "{{reason}}",
+  "answer.asked_unshown": "질문이 보여 달라고 한 {{outputs}}을(를) 물은 대로 보일 수 없어 답하지 않았습니다.",
   "between.column": "{{measure}}: 두 날짜 사이의 시간을 셀 값을 정하지 못해 계산하지 않았습니다.",
   "between.metric": "{{measure}}: 등록된 지표로는 두 날짜 사이의 시간을 셀 수 없어 계산하지 않았습니다.",
   "bug.additive": "{{measure}}: 더할 수 없는 값을 {{what}}(으)로 다시 더합니다.",
