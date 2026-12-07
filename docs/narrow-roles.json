@@ -88,13 +88,12 @@
       "xray:PutTelemetryRecords"
     ]
   },
-  "realtime": {
-    "_": "The WebSocket router and stream delivery share this isolated notification role. GetItem on PROJECT#* is restricted to the project/membership attributes projected by DynamoAuthority; CRUD is restricted to the ephemeral connection table. The stream images are projected into small identifier-only notifications. Tickets are single use; project membership and scope are checked for every subscription, heartbeat and delivery. ManageConnections names this WebSocket API's live stage alone.",
-    "role": "RealtimeRole",
+  "realtime_router": {
+    "_": "The WebSocket routes' role (RealtimeRouter): on the ephemeral connection table a ticket consumed and its connection registered ($connect), its subscriptions replaced (subscribe, a transaction of Put and Delete), the connection removed ($disconnect, of Delete). It lists no project's subscribers (Query) and reads no stream: those are delivery's. GetItem on PROJECT#* is restricted to the project/membership attributes projected by DynamoAuthority; ManageConnections names this WebSocket API's live stage alone. Tickets are single use; project membership and scope are checked for every subscription, heartbeat and delivery.",
+    "role": "RealtimeRouterRole",
     "entry": "knoria_worker/realtime_worker.py",
     "actions": [
       "dynamodb:GetItem",
-      "dynamodb:Query",
       "dynamodb:PutItem",
       "dynamodb:DeleteItem",
       "execute-api:ManageConnections"
@@ -107,7 +106,41 @@
         ]
       }
     },
-    "not_made": {},
+    "not_made": {
+      "adapters.persistence.realtime:DynamoRegistry": [
+        "dynamodb Query"
+      ]
+    },
+    "own": [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]
+  },
+  "realtime_fanout": {
+    "_": "Stream delivery's role (RealtimeFanout): on the ephemeral connection table a project's subscribers listed (Query) and a gone or refused connection removed (a transaction of Delete alone); the data table's stream. It registers nothing (PutItem): tickets are the API's and the answerer's, connections and subscriptions the routes'. The stream images are projected into small identifier-only notifications. GetItem on PROJECT#* is restricted to the project/membership attributes projected by DynamoAuthority; ManageConnections names this WebSocket API's live stage alone. Tickets are single use; project membership and scope are checked for every subscription, heartbeat and delivery.",
+    "role": "RealtimeFanoutRole",
+    "entry": "knoria_worker/realtime_worker.py",
+    "actions": [
+      "dynamodb:GetItem",
+      "dynamodb:Query",
+      "dynamodb:DeleteItem",
+      "execute-api:ManageConnections"
+    ],
+    "call_actions": {
+      "adapters.persistence.realtime:DynamoRegistry": {
+        "dynamodb TransactWriteItems": [
+          "dynamodb:DeleteItem"
+        ]
+      }
+    },
+    "not_made": {
+      "adapters.persistence.realtime:DynamoRegistry": [
+        "dynamodb PutItem"
+      ],
+      "adapters.persistence.realtime:DynamoTicketIssuer": [
+        "dynamodb PutItem"
+      ]
+    },
     "own": [
       "dynamodb:DescribeStream",
       "dynamodb:GetRecords",

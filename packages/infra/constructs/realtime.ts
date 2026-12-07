@@ -30,36 +30,38 @@ export class Realtime extends Construct {
       timeToLiveAttribute: 'expires_at',
       removalPolicy: RemovalPolicy.DESTROY,
     });
-    const role = new Role(this, 'Role', {
-      assumedBy: new ServicePrincipal('lambda.amazonaws.com'),
-    });
-    role.addToPrincipalPolicy(
-      new PolicyStatement({
-        actions: ['dynamodb:GetItem'],
-        resources: [props.table.tableArn],
-        conditions: {
-          'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PROJECT#*'] },
-          'ForAllValues:StringEquals': {
-            'dynamodb:Attributes': [
-              'PK',
-              'SK',
-              'deleting_at',
-              'role',
-              'scope_tables',
-              'scope_denied_columns',
-              'revision',
-            ],
+    // One role per function, each granted the actions its own path makes. Both read a
+    // project's existence and a member's access (DynamoAuthority) under PROJECT#, only the
+    // attributes those reads project: a projection this list lacks is refused at GetItem.
+    const worker = (name: string, handler: string, connections: string[]) => {
+      const role = new Role(this, `${name}Role`, {
+        assumedBy: new ServicePrincipal('lambda.amazonaws.com'),
+      });
+      role.addToPrincipalPolicy(
+        new PolicyStatement({
+          actions: ['dynamodb:GetItem'],
+          resources: [props.table.tableArn],
+          conditions: {
+            'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PROJECT#*'] },
+            'ForAllValues:StringEquals': {
+              'dynamodb:Attributes': [
+                'PK',
+                'SK',
+                'deleting_at',
+                'role',
+                'scope_tables',
+                'scope_denied_columns',
+                'scope_rows',
+                'revision',
+              ],
+            },
           },
-        },
-      }),
-    );
-    role.addToPrincipalPolicy(
-      new PolicyStatement({
-        actions: ['dynamodb:GetItem', 'dynamodb:Query', 'dynamodb:PutItem', 'dynamodb:DeleteItem'],
-        resources: [this.table.tableArn],
-      }),
-    );
-    const worker = (name: string, handler: string) => {
+        }),
+      );
+      // A transaction is authorized by the action of each item in it (Put, Delete).
+      role.addToPrincipalPolicy(
+        new PolicyStatement({ actions: connections, resources: [this.table.tableArn] }),
+      );
       const logs = new LogGroup(this, `${name}Logs`, {
         retention: RetentionDays.ONE_MONTH,
         removalPolicy: RemovalPolicy.DESTROY,
@@ -79,8 +81,21 @@ export class Realtime extends Construct {
         },
       });
     };
-    this.router = worker('Router', 'handler');
-    this.fanout = worker('Fanout', 'fanout');
+    // The routes: a ticket consumed and its connection registered ($connect), the
+    // subscriptions replaced (subscribe), the connection removed ($disconnect). They list
+    // no project's subscribers.
+    this.router = worker('Router', 'handler', [
+      'dynamodb:GetItem',
+      'dynamodb:PutItem',
+      'dynamodb:DeleteItem',
+    ]);
+    // Delivery: a project's subscribers listed, a gone or refused one removed. It
+    // registers nothing.
+    this.fanout = worker('Fanout', 'fanout', [
+      'dynamodb:Query',
+      'dynamodb:GetItem',
+      'dynamodb:DeleteItem',
+    ]);
     const api = new WebSocketApi(this, 'Api', {
       routeSelectionExpression: '$request.body.action',
       connectRouteOptions: {
@@ -104,12 +119,13 @@ export class Realtime extends Construct {
       dataTraceEnabled: false,
     };
     this.url = stage.url;
-    // Exactly this API and stage, for both POST and DELETE @connections.
-    stage.grantManagementApiAccess(role);
     for (const fn of [this.router, this.fanout]) {
+      // Exactly this API and stage, for both POST and DELETE @connections.
+      stage.grantManagementApiAccess(fn);
       fn.addEnvironment('KNORIA_REALTIME_MANAGEMENT_URL', stage.callbackUrl);
     }
-    props.table.grantStreamRead(role);
+    // The stream is read for delivery alone (the mapping polls it as the fanout's role).
+    props.table.grantStreamRead(this.fanout);
     new EventSourceMapping(this, 'Changes', {
       target: this.fanout,
       eventSourceArn: props.table.tableStreamArn,

@@ -2507,30 +2507,54 @@ test('realtime observes retained data and keeps ephemeral subscriptions in its o
     MaximumRecordAgeInSeconds: 300,
   });
   configuredApp.hasResourceProperties('AWS::Lambda::EventSourceMapping', { Enabled: true });
-  const statements = Object.values(app.findResources('AWS::IAM::Policy'))
-    .filter((p) => JSON.stringify(p.Properties.Roles).includes('RealtimeRole'))
-    .flatMap((p) => p.Properties.PolicyDocument.Statement);
-  const access = statements.find((s) => s.Condition?.['ForAllValues:StringEquals']);
-  expect(access.Action).toBe('dynamodb:GetItem');
-  expect(access.Condition['ForAllValues:StringEquals']['dynamodb:Attributes']).toEqual([
-    'PK',
-    'SK',
-    'deleting_at',
-    'role',
-    'scope_tables',
-    'scope_denied_columns',
-    'revision',
-  ]);
-  const manage = statements.find((s) =>
-    [s.Action].flat().includes('execute-api:ManageConnections'),
+  // One role per function: the routes' and delivery's (each one's actions: the narrow test below).
+  const functions = Object.values(app.findResources('AWS::Lambda::Function'));
+  const roleOf = (handler: string) =>
+    JSON.stringify(
+      functions.find((f) => f.Properties.Handler === `knoria_worker.realtime_worker.${handler}`)!
+        .Properties.Role,
+    );
+  expect(roleOf('handler')).toContain('RealtimeRouterRole');
+  expect(roleOf('fanout')).toContain('RealtimeFanoutRole');
+  // The attributes the access reads project (adapters/persistence/realtime_access.py), the
+  // keys beside them: IAM refuses a GetItem projecting one it does not list, and with it
+  // every subscription and heartbeat (as the member's scope_rows once was).
+  const access = readFileSync(
+    path.join(repoRoot, 'packages/adapters/persistence/realtime_access.py'),
+    'utf8',
   );
-  expect(JSON.stringify(manage.Resource)).toContain('/live/*/@connections/*');
-  const writes = statements.filter((s) =>
-    [s.Action].flat().some((a: string) => ['dynamodb:PutItem', 'dynamodb:DeleteItem'].includes(a)),
+  const names = Object.fromEntries(
+    [...access.matchAll(/"(#\w+)": "(\w+)"/g)].map((m) => [m[1], m[2]]),
   );
-  expect(writes).toHaveLength(1);
-  expect(JSON.stringify(writes[0].Resource)).toContain('RealtimeConnections');
-  expect(JSON.stringify(writes)).not.toContain('Fn::ImportValue');
+  const projected = [...access.matchAll(/ProjectionExpression="([^"]+)"/g)].flatMap((m) =>
+    m[1].split(',').map((a) => names[a.trim()] ?? a.trim()),
+  );
+  expect(projected).toContain('scope_rows');
+  for (const role of ['RealtimeRouterRole', 'RealtimeFanoutRole']) {
+    const statements = Object.values(app.findResources('AWS::IAM::Policy'))
+      .filter((p) => JSON.stringify(p.Properties.Roles).includes(role))
+      .flatMap((p) => p.Properties.PolicyDocument.Statement);
+    const read = statements.find((s) => s.Condition?.['ForAllValues:StringEquals']);
+    expect(read.Action).toBe('dynamodb:GetItem');
+    expect(read.Condition['ForAllValues:StringLike']).toEqual({
+      'dynamodb:LeadingKeys': ['PROJECT#*'],
+    });
+    expect([...read.Condition['ForAllValues:StringEquals']['dynamodb:Attributes']].sort()).toEqual(
+      [...new Set(['PK', 'SK', ...projected])].sort(),
+    );
+    const manage = statements.find((s) =>
+      [s.Action].flat().includes('execute-api:ManageConnections'),
+    );
+    expect(JSON.stringify(manage.Resource)).toContain('/live/*/@connections/*');
+    const writes = statements.filter((s) =>
+      [s.Action]
+        .flat()
+        .some((a: string) => ['dynamodb:PutItem', 'dynamodb:DeleteItem'].includes(a)),
+    );
+    expect(writes).toHaveLength(1);
+    expect(JSON.stringify(writes[0].Resource)).toContain('RealtimeConnections');
+    expect(JSON.stringify(writes)).not.toContain('Fn::ImportValue');
+  }
 });
 
 const narrow = JSON.parse(readFileSync(path.join(repoRoot, 'docs/narrow-roles.json'), 'utf-8'));
@@ -2540,7 +2564,8 @@ test.each([
   'answerer',
   'evaluator',
   'mcp',
-  'realtime',
+  'realtime_router',
+  'realtime_fanout',
   'mcp_auth',
   'mcp_audit',
   'mcp_identity_sync',
