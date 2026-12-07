@@ -391,6 +391,13 @@ asked back costs the person a turn; a wrong reading costs them a wrong number.
   - "condition": which rows or things count (a grouping, a status, a cut-off, a grade, a
     standard): its options are 2-4 conditions on the catalog's columns and values.
   With no candidate at all, leave options empty; the user will say it in words.
+- An identifier the question asks to be shown (an id, a reference, a registry number of
+  its rows' subject or of what they relate to), where the catalog holds more than one
+  column the words could mean (a table's own key beside a customer's or client's
+  reference, the registry ids of several related tables) and neither an exact label or
+  synonym of the words, `terms` nor `answered` singles one out, is asked back, never
+  picked: kind "term", the words, reads_as "stored", its options those identifier
+  columns by their labels. The person may name more than one.
 - A word the catalog does hold, whose value the question leaves open and where the
   answer depends on it with nothing to favor one, is asked with kind "choice": the
   options are the values themselves, from the catalog's values and code lists. It is
