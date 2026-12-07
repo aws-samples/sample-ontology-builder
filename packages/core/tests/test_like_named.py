@@ -11,7 +11,7 @@ from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.query.direct import answer_directly
 from core.query.like_named import spec_misread, sql_misread
-from core.query.spec import Dimension, Measure, QuerySpec
+from core.query.spec import ColumnRef, Dimension, Expression, Measure, QuerySpec
 from core.query.told_parts import TOLD_UNHELD, Told, repair, told_with
 
 sys.path.insert(0, str(FilePath(__file__).parent))
@@ -187,6 +187,41 @@ def test_a_spec_figure_of_a_column_the_formula_is_built_on_falls_to_a_later_path
         measures=[Measure(aggregation="count", label="units")],
     )
     assert [u.missing for u in spec_misread(_built_on(), QUESTION, spec)] == ["steadidx"]
+
+
+def test_a_spec_computing_the_formula_lists_a_column_it_is_built_on_as_that_column_s_own():
+    def read(name: str) -> Expression:
+        return Expression(column=ColumnRef(table="dw.readings", column=name))
+
+    tenth = Expression(op="/", left=read("wobble_a"), right=Expression(number=10))
+    grade = Expression(
+        op="*",
+        left=Expression(op="-", left=Expression(number=1), right=tenth),
+        right=read("steadidx"),
+    )
+
+    def spec(expression: Expression) -> QuerySpec:
+        return QuerySpec(
+            answerable=True,
+            dimensions=[
+                Dimension(table="dw.readings", column="unit_id", label="unit"),
+                Dimension(table="dw.readings", column="steadidx", label="steadiness"),
+            ],
+            measures=[
+                Measure(
+                    aggregation="max",
+                    table="dw.readings",
+                    expression=expression,
+                    label="steadiness score",
+                )
+            ],
+        )
+
+    # The figure computed from both columns it is built on: its index listed beside it is
+    # the index, no misreading of the figure.
+    assert spec_misread(_built_on(), QUESTION, spec(grade)) == []
+    # A part of it computed is no computing of it: the index listed alone is read apart.
+    assert [u.missing for u in spec_misread(_built_on(), QUESTION, spec(tenth))] == ["steadidx"]
 
 
 def test_a_column_the_person_named_when_asked_back_is_theirs_to_read():

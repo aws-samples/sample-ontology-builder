@@ -79,6 +79,12 @@ _SHOWN = 160
 # A run of digits in a column's name (tempvar24h, q3_sales): what the name writes of a
 # number, its letters around it no part of it.
 _NAME_DIGITS = re.compile(r"\d+")
+# A number marking an item of a list the words make: at a line's start or a sentence's,
+# alone in parentheses or closed by one or a stop, then a space ("(1) Sensitive means …",
+# "2) Use …", "3. Flag …"). It numbers the words after it, as a person numbers their
+# answers to what they were asked (BIRD-Interact museum_8: "(2) Use the Light Exposure
+# Thresholds." sent back as a number the spec held nowhere), no value they state.
+_ITEM_MARK = re.compile(r"(?m)(?:^|(?<=[.;!?。]))[ \t]*(?:\(\d{1,2}\)|\d{1,2}[.)])(?=[ \t])")
 
 
 class ToldPart(BaseModel):
@@ -327,6 +333,12 @@ def numbers(text: str) -> list[float]:
     return list(dict.fromkeys(_value(m) for m in _NUMBER.finditer(text)))
 
 
+def stated(words: str) -> list[float]:
+    """The numbers a definition's `words` state (numbers), the marks numbering its list's
+    items aside (_ITEM_MARK)."""
+    return numbers(_ITEM_MARK.sub(lambda m: " " * len(m[0]), words))
+
+
 @dataclass(frozen=True)
 class _Read:
     """What a SQL holds: its literals' numbers and texts, the columns it reads, its
@@ -494,7 +506,7 @@ def _unheld(
                 declined |= {c.rsplit(".", 1)[-1].casefold() for c in part.columns}
                 found.append(Unheld("declined", told.term, part.quote, why=part.why_not.strip()))
                 continue
-            values = part.values or [str(n) for n in numbers(part.quote)] + quoted(part.quote)
+            values = part.values or [str(n) for n in stated(part.quote)] + quoted(part.quote)
             missing = [v for v in values if not _holds(read, v) and not _writes(read, v)]
             if part.output and part.output.casefold() not in read.outputs:
                 missing.append(part.output)
@@ -504,7 +516,7 @@ def _unheld(
         # A number of the word itself ("Top 10 customers") is its name, no condition; so
         # is one of a column the SQL reads (_named_numbers).
         named = set(numbers(told.term)) | of_columns
-        for n in numbers(told.words):
+        for n in stated(told.words):
             if n not in covered and n not in named and n not in read.numbers:
                 shown = f"{n:g}"
                 found.append(Unheld("number", told.term, _piece(told.words, n), shown))
@@ -782,7 +794,7 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
     return [
         Unheld("number", told.term, _piece(told.words, n), f"{n:g}")
         for told in definitions
-        for n in numbers(told.words)
+        for n in stated(told.words)
         if n not in held and n not in numbers(told.term)
     ]
 
