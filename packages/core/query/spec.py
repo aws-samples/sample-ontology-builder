@@ -1521,12 +1521,17 @@ class QuerySpec(BaseModel):
 
     @model_validator(mode="after")
     def _record_source_authored(self, info: ValidationInfo) -> Self:
+        # Held to an answer only: a question back or a refusal reads no records, and the
+        # record table it names says which records the question lists (the base the paths
+        # after a refusal are held to: answer._cascade). Refused for it, the question back
+        # was never asked (BIRD-Interact, 2026-12-06/07: six first turns asking which
+        # values a word meant ended "records.source_required" over five full runs).
         if (
             (info.context or {}).get("model")
+            and self.answerable
             and self.records_from is not None
             and (
-                not self.answerable
-                or self.measures
+                self.measures
                 or self.over is not None
                 or self.funnel is not None
                 or not self.dimensions

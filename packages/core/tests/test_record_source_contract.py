@@ -619,3 +619,126 @@ def test_a_filtered_view_of_the_child_cannot_stand_in_for_the_ledger():
             f"SELECT p.id FROM dw.ledger p JOIN {POLICY_VIEW} AS u ON p.id = u.parent_id",
             "dw.ledger",
         )
+
+
+# A question back or a refusal reads no records: the record table it names is no contract
+# broken, the records the question lists (BIRD-Interact 2026-12-06/07: such question backs
+# ended "records.source_required", never asked).
+
+ASKED = {"kind": "term", "term": "recent", "question": "What counts as recent?"}
+
+
+def test_a_question_back_naming_the_records_it_would_list_is_read_as_written():
+    from core.query.intent import to_spec
+
+    raw = {
+        "answerable": False,
+        "records_from": {"table": "dw.ledger"},
+        "dimensions": [{"table": "dw.ledger", "column": "id", "label": "ID"}],
+        "clarify": ASKED,
+    }
+
+    class Client:
+        def converse(self, **request):
+            return {"output": {"message": {"content": [{"toolUse": {"input": raw}}]}}}
+
+    spec, _ = to_spec("List recent ledger records", knowledge(), Client(), "offline", TODAY)
+    assert not spec.answerable and spec.clarify is not None
+    assert spec.records_from == RecordSource(table="dw.ledger")
+    # An answer naming one outside a record list is still held to it.
+    with pytest.raises(ValidationError, match="record_source_forbidden"):
+        QuerySpec.model_validate(
+            {
+                "answerable": True,
+                "records_from": {"table": "dw.ledger"},
+                "measures": [{"table": "dw.ledger", "aggregation": "count", "label": "n"}],
+            },
+            context=MODEL,
+        )
+
+
+def test_a_question_back_naming_its_record_table_is_asked_on_its_first_reading():
+    answer = import_module("core.query.answer")
+    from core.query.spec import Clarification
+
+    asking = listing().model_copy(
+        update={"answerable": False, "clarify": Clarification.model_validate(ASKED)}
+    )
+    calls = []
+
+    class Engine:
+        name = "offline"
+
+        def author(self, request):
+            calls.append(request)
+            return Authored(asking, {})
+
+    result = answer._cascade(
+        "List recent ledger records and their upload status",
+        knowledge(),
+        client=None,
+        model_id="offline",
+        engine=Engine(),
+        run_sql=lambda *_: pytest.fail("A question back reads no data"),
+        today=TODAY,
+        later=[Path("direct", lambda *_: pytest.fail("A question back is asked"))],
+        check=False,
+    )
+    assert result.status == "needs_clarification" and len(calls) == 1
+    assert result.clarification is not None and result.clarification.term == "recent"
+
+
+def test_a_refused_record_list_holds_the_paths_after_it_to_the_records_it_named():
+    answer = import_module("core.query.answer")
+    refused = listing().model_copy(
+        update={"answerable": False, "unsupported": "rows packed in one cell", "reason": "r"}
+    )
+    held = []
+
+    class Engine:
+        name = "offline"
+
+        def author(self, request):
+            return Authored(refused, {})
+
+    def read(question, snapshot, periods):
+        held.append(population_payload(snapshot).get("records_from", {}).get("catalog_id"))
+        return PathAnswer(status="failed", message="not here")
+
+    answer._cascade(
+        "List ledger records with their uploads packed in one cell",
+        knowledge(),
+        client=None,
+        model_id="offline",
+        engine=Engine(),
+        run_sql=lambda *_: pytest.fail("A refusal reads no data"),
+        today=TODAY,
+        later=[
+            Path("ontop", lambda *_: pytest.fail("Ontop cannot carry it")),
+            Path("direct", read),
+        ],
+        check=False,
+    )
+    assert held == ["dw.ledger"]
+
+
+@pytest.mark.parametrize("answerable", [False, "false", 0])
+def test_a_question_back_out_of_shape_is_no_record_contract_failure(answerable):
+    from core.query.intent import IntentError, to_spec
+
+    raw = {
+        "answerable": answerable,
+        "records_from": {"table": "dw.ledger"},
+        "dimensions": [{"table": "dw.ledger", "column": "id", "label": "ID"}],
+        "clarify": {**ASKED, "kind": "???"},
+    }
+
+    class Client:
+        def converse(self, **request):
+            return {"output": {"message": {"content": [{"toolUse": {"input": raw}}]}}}
+
+    with pytest.raises(IntentError) as failed:
+        to_spec("List recent ledger records", knowledge(), Client(), "offline", TODAY)
+    # Read again as any reading out of shape is, never ended as a record list's.
+    assert failed.value.code != "records.source_required"
+    assert "clarify.kind" in failed.value.retry.diagnostic

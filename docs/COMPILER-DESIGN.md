@@ -145,6 +145,13 @@ resolve가 정하는 것과 그 규칙은 1단계에서 절차로 넣은 것을 
 없는 직접 SQL로 넘어가지 않는다. 새 필드를 무시하는 이전 reader로 되돌리면 이 계약은
 보장되지 않으므로 writer와 reader를 함께 배포한다.
 
+되묻기와 거절(`answerable=false`)은 기록을 읽지 않으므로 이 계약의 대상이 아니다. 거기 적힌
+`records_from`은 질문이 묻는 기록이 무엇인지 말할 뿐이다. 되묻기는 그대로 묻고, 기록 목록의
+거절은 뒤 경로(Direct)를 그 기준으로 검증한다(`record_source.lists_records`). 앞 답을 고치는
+후속 질문의 되묻기·거절도 앞 spec의 부분을 빠뜨린 편집으로 읽지 않는다(`spec_edit.unkept`).
+둘 다 예전에는 되돌려 보낸 뒤 `records.source_required`로 끝나 되물을 말을 묻지 못했다
+(BIRD-Interact 2026-12-06/07, 전체 실행 다섯 번의 기록 기준 종료 30턴 중 22턴).
+
 `resolve_fields._counted`가 명시한 기준을 사용하고, Scan은 `records_from` 출처를 가진다.
 `compile_plan`은 재작성 전후의 실제 자체 스캔을 확인한다. 사용자가 승인한 리전 통합은
 `combined_view`의 검증된 구성원 전체가 기준이다. 이 기준은 출력에 없더라도 기본 조회 범위,

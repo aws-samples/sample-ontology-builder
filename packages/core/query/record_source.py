@@ -59,14 +59,15 @@ def _refuse(detail: str) -> PopulationUnverified:
     )
 
 
+def lists_records(spec: QuerySpec) -> bool:
+    """The spec's shape is a plain record list (dimensions, no measure, window or funnel),
+    whether it answers or not: a question back or a refusal of one names the records the
+    question lists, the base the paths after it are held to."""
+    return bool(spec.dimensions and not spec.measures and spec.over is None and spec.funnel is None)
+
+
 def record_list(spec: QuerySpec) -> bool:
-    return bool(
-        spec.answerable
-        and spec.dimensions
-        and not spec.measures
-        and spec.over is None
-        and spec.funnel is None
-    )
+    return bool(spec.answerable and lists_records(spec))
 
 
 def population_for(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> RecordPopulation:

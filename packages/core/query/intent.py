@@ -487,6 +487,16 @@ def _validation_diagnostic(error: ValidationError) -> str:
     )[:MAX_DIAGNOSTIC]
 
 
+def _answers(found: dict[str, Any]) -> bool:
+    """Whether a reading says it answers, `answerable` read as the spec reads it (a "false"
+    string is false); one unreadable or missing is held as answering. A question back or a
+    refusal reads no records: no record table is held to it (spec._record_source_authored)."""
+    try:
+        return TypeAdapter(bool).validate_python(found.get("answerable", True))
+    except ValidationError:
+        return True
+
+
 def _missing_record_source(found: Any) -> bool:
     return (
         isinstance(found, dict)
@@ -818,6 +828,7 @@ def written(
             ) from error
         if (
             isinstance(answer, dict)
+            and _answers(answer)
             and (
                 answer.get("records_from")
                 or (
