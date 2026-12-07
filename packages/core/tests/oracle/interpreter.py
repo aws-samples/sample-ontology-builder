@@ -26,7 +26,7 @@ import math
 import re
 import struct
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, localcontext
@@ -195,6 +195,8 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # derived figure over every group (lookbacks, shares, derivations), compare keeps groups,
 # the first n per group of those kept, top/offset, the rows shown; a group whose best row
 # fails a compare keeps its best row that holds (plan check I16).
+# A sort asked by a place counted within a breakdown shows the breakdown's groups in its
+# order, each group's rows together by the place (definition table order.asked).
 # D12 = B1 (decided, design §2.3; O1) A time bucket dimension on a time column of a
 # measured table is the time axis. A figure whose metric has its own date
 # (metric.time_column) receives the period AND is bucketed on that date; an ad-hoc
@@ -392,6 +394,12 @@ class Answer:
     # Which measure (after the keys) a "rank" order is by: top.measure, or sort's.
     ranked: int = 0
     descending: bool = True
+    # D11, definition table order.asked: a "rank" order by a place counted within a
+    # breakdown (derive.within) is by that breakdown first: its key columns, each group's
+    # rows together in their order (within_place), the place's within each.
+    within: tuple[int, ...] = ()
+    within_among: tuple[str, ...] = ()  # a breakdown of labels: their order (D38)
+    within_bins: bool = False  # a breakdown of ranges: theirs (D21)
     # A top/offset/per-group cut falls inside tied values: several row sets are right.
     tied_cut: bool = False
     # The ranked values the cut kept, and every row it chose among (for a tied cut).
@@ -2732,7 +2740,13 @@ def _shown(answer: Answer) -> Answer:
     for i, label in enumerate(answer.labels):
         labels += [label, f"{label} 식별자"] if i in at else [label]
     rows = [replace(r, values=flat(r.values)) for r in answer.rows]
-    return replace(answer, labels=labels, keys=answer.keys + len(at), rows=rows)
+    within: list[int] = []
+    for i in answer.within:
+        moved = i + sum(1 for j in at if j < i)
+        within += [moved, moved + 1] if i in at else [moved]
+    return replace(
+        answer, labels=labels, keys=answer.keys + len(at), rows=rows, within=tuple(within)
+    )
 
 
 def row_identity(table: TableKnowledge, column: str | None) -> Any:
@@ -5081,6 +5095,44 @@ def _tie_key(value: Any, descending: bool) -> tuple:
     return (0, -v if descending else v)
 
 
+def within_place(answer: Answer, values: Sequence[Any]) -> tuple:
+    """D11, definition table order.asked: the place of a row's group in a "rank" order
+    within a breakdown (Answer.within): labels in their written order (D38, a row of none
+    last), ranges in theirs (D21), any other value as SQL orders its type, NULL last; a key
+    of who the rows are (D22) by its value, then which identifier it is."""
+    found: list[Any] = []
+    for i in answer.within:
+        value = values[i]
+        if answer.within_among:
+            among = answer.within_among
+            found.append(among.index(value) if value in among else len(among))
+        elif answer.within_bins:
+            found.append(bin_rank(value))
+        elif isinstance(value, Who):
+            found += [_tie_key(value.value, False), _tie_key(value.kind, False)]
+        else:
+            found.append(_tie_key(value, False))
+    return tuple(found)
+
+
+def _ordered_within(answer: Answer, spec: QuerySpec, dims: list[DimRead]) -> None:
+    """D11, definition table order.asked: a sort asked by a place counted within a
+    breakdown (derive.within) orders the rows by that breakdown first (Answer.within)."""
+    assert spec.sort is not None
+    if not 0 <= spec.sort.measure < len(spec.measures):
+        return
+    d = spec.measures[spec.sort.measure].derive
+    if d is None or d.op not in RANK_OPS or d.within is None or not 0 <= d.within < len(dims):
+        return
+    dim = dims[d.within].dim
+    answer.within = (d.within,)
+    if dim.labels is not None:
+        written = [b.label for b in dim.labels.branches]
+        written += [dim.labels.otherwise] if dim.labels.otherwise is not None else []
+        answer.within_among = tuple(dict.fromkeys(written))
+    answer.within_bins = dim.bins is not None
+
+
 def _cut(
     answer: Answer,
     spec: QuerySpec,
@@ -5222,6 +5274,10 @@ def _cut(
         answer.descending = not spec.sort.lowest
         shown_by, down = k + spec.sort.measure, answer.descending
         rows = sorted(rows, key=lambda r: _rank_key(r.values[shown_by], down))
+        _ordered_within(answer, spec, dims)
+        if answer.within:
+            # (a stable sort: each group's rows in the place's order, as they were)
+            rows = sorted(rows, key=lambda r: within_place(answer, r.values))
     elif t_i is not None:
         answer.order, answer.time_key = "time", t_i
     elif binned is not None and not (spec.top or spec.offset) and spec.top_per_group is None:

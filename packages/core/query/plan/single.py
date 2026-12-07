@@ -25,6 +25,7 @@ from core.query.plan.bound import (
     BoundBetween,
     BoundColumn,
     BoundCondition,
+    BoundDerived,
     BoundDimension,
     BoundJoin,
     BoundMeasure,
@@ -1115,6 +1116,39 @@ def among(k: GrainKey) -> tuple[str, ...]:
     return tuple(dict.fromkeys(written))
 
 
+def within_keys(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
+    """The keys of the breakdown a derived figure is made within (derive.within): none
+    when it is made over every row."""
+    if d.within is None:
+        return ()
+    dimension: BoundDimension = spec.dimensions[d.within]
+    column = dimension.column
+    if (
+        dimension.grain is None
+        and not dimension.bins
+        and row_identity_of(column.table.knowledge, column.name)
+    ):
+        # Definition table id.per_group: which identifier the value is, a group of its own with it.
+        return (f"d{dimension.index}", f"d{dimension.index}_kind")
+    return (f"d{dimension.index}",)
+
+
+def _within_first(spec: BoundSpec, keys: list[GrainKey], measure: int) -> tuple[SortKey, ...]:
+    """Definition table order.asked: rows asked in the order of a place counted within a
+    breakdown (derive.rank within) are in that breakdown's order first, each group's places
+    together as they were counted; by the places alone the groups interleave (every group's
+    first, then every group's second). A breakdown of ranges or labels in their order."""
+    place = next((d for d in spec.derived if d.index == measure and d.ranks), None)
+    if place is None:
+        return ()
+    named = {k.name: k for k in keys}
+    return tuple(
+        SortKey(n, among=among(named[n])) if named[n].bins or named[n].labels else SortKey(n)
+        for n in within_keys(spec, place)
+        if n in named
+    )
+
+
 def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
     """§D11 (T3): the first n asked are the first n by the ranked measure (top.measure,
     else the first), shown in the order asked (sort), else in time order when the rows
@@ -1137,6 +1171,7 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
             input=shown,
             keys=TotalOrder(
                 (
+                    *_within_first(spec, keys, spec.sort.measure),
                     SortKey(f"m{spec.sort.measure}", desc=not spec.sort.lowest, nulls_first=False),
                     *(SortKey(n) for n in grain),
                 ),

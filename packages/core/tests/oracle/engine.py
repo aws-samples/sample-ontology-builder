@@ -24,7 +24,7 @@ from core.query.plan import answer_rows as plan_rows
 from core.query.plan.held import placed
 from core.query.settle import by_sense
 from core.query.spec import QuerySpec
-from oracle.interpreter import Answer, Loose, Undefined, bin_rank, interpret
+from oracle.interpreter import Answer, Loose, Undefined, bin_rank, interpret, within_place
 
 _TYPES = {
     "string": "VARCHAR",
@@ -279,14 +279,24 @@ def _ordered(expected: Answer, actual: list[tuple]) -> str | None:
             return "order: not in time order"
     by = k + expected.ranked  # the measure the order is by (definition table order.asked)
     if expected.order == "rank" and by < len(expected.labels):
-        seen = [r[by] for r in actual if isinstance(r[by], int | float | Decimal)]
-        for a, b in itertools.pairwise(seen):
-            if isinstance(a, float) and isinstance(b, float) and abs(a - b) <= 1e-9:
-                continue
-            if expected.descending and a < b:
-                return "order: not highest first"
-            if not expected.descending and a > b:
-                return "order: not lowest first"
+        # A place counted within a breakdown: each group's rows together, the groups in the
+        # breakdown's order, the place's order within each (Answer.within).
+        runs = [
+            list(run)
+            for _, run in itertools.groupby(actual, key=lambda r: within_place(expected, r))
+        ]
+        places = [within_place(expected, run[0]) for run in runs]
+        if any(a >= b for a, b in itertools.pairwise(places)):
+            return "order: not each group's rows together, in the breakdown's order"
+        for run in runs:
+            seen = [r[by] for r in run if isinstance(r[by], int | float | Decimal)]
+            for a, b in itertools.pairwise(seen):
+                if isinstance(a, float) and isinstance(b, float) and abs(a - b) <= 1e-9:
+                    continue
+                if expected.descending and a < b:
+                    return "order: not highest first"
+                if not expected.descending and a > b:
+                    return "order: not lowest first"
     if expected.order == "bins" and expected.time_key is not None:
         ranks = [bin_rank(r[expected.time_key]) for r in actual]
         if any(a > b for a, b in itertools.pairwise(ranks)):

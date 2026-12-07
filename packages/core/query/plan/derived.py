@@ -33,14 +33,12 @@ from functools import reduce
 from core.knowledge.days import covered_from, day_of
 from core.knowledge.labels import a_name
 from core.knowledge.model import TableKnowledge
-from core.knowledge.row_identity import row_identity_of
 from core.knowledge.sql import spine_range
 from core.query.plan.bound import (
     BoundColumn,
     BoundCompare,
     BoundCondition,
     BoundDerived,
-    BoundDimension,
     BoundFigureCondition,
     BoundMeasure,
     BoundPredicate,
@@ -100,7 +98,14 @@ from core.query.plan.periods import (
     meet_days,
     shifted_bucket,
 )
-from core.query.plan.single import axis_of, beside_parts, ordered, own_figures, part
+from core.query.plan.single import (
+    axis_of,
+    beside_parts,
+    ordered,
+    own_figures,
+    part,
+    within_keys,
+)
 from core.query.readding import readds_snapshot_days
 from core.query.snapshot_taken import taken_columns
 from core.query.spec import FRACTION_PLACES
@@ -686,26 +691,11 @@ def _row_figure(spec: BoundSpec, d: BoundDerived, grain: tuple[str, ...]) -> Der
         op=_ROW_OPS[d.op],
         of=f"m{d.of}",
         other=None if d.op == "share" or d.ranks else f"m{d.other}",
-        within=_within(spec, d),
+        within=within_keys(spec, d),
         lowest=d.lowest if d.ranks else None,
         buckets=d.buckets if d.op == "ntile" else None,
         ties=grain if d.op == "ntile" else (),
     )
-
-
-def _within(spec: BoundSpec, d: BoundDerived) -> tuple[str, ...]:
-    if d.within is None:
-        return ()
-    dimension: BoundDimension = spec.dimensions[d.within]
-    column = dimension.column
-    if (
-        dimension.grain is None
-        and not dimension.bins
-        and row_identity_of(column.table.knowledge, column.name)
-    ):
-        # Definition table id.per_group: which identifier the value is, a group of its own with it.
-        return (f"d{dimension.index}", f"d{dimension.index}_kind")
-    return (f"d{dimension.index}",)
 
 
 def _beside(
