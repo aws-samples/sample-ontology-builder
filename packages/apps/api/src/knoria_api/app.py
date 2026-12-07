@@ -746,6 +746,25 @@ def create_app(
             )
         )
     )
+    # The documents analysed before any table's knowledge was published, registered again
+    # on the knowledge a table analysis publishes: the worker's job (documents_before_
+    # tables), here when the analysis and the documents both run in this process.
+    analysis_pipeline = getattr(app.state.analysis_starter, "_pipeline", None)
+    if (
+        analysis_pipeline is not None
+        and inline_pipeline is not None
+        and app.state.expansion_intake is not None
+    ):
+        from application.documents.documents_before_tables import DocumentsBeforeTables
+
+        before_tables = DocumentsBeforeTables(
+            app.state.expansion_intake.registry.records, inline_pipeline.register_again
+        )
+
+        def documents_before_tables(project_id: str) -> None:
+            before_tables.run(project_id)
+
+        analysis_pipeline.documents_before_tables = documents_before_tables
     from adapters.persistence.project_graph_runtime import attach as attach_project_graph
 
     attach_project_graph(app, settings)

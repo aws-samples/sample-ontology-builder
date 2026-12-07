@@ -1523,6 +1523,41 @@ class DocumentPipeline:
                 # The links are the document's to the knowledge, made again by a backfill.
                 log.exception("document linking could not be started")
 
+    def register_again(self, project_id: str, document_id: str) -> bool:
+        """The published analysis's definitions registered again on the active knowledge:
+        compared with its metrics and read onto its catalog by the document's model, as at
+        its publish (_after_publish). For a document analysed before any table's knowledge
+        was published, its definitions kept unread (application/documents/
+        documents_before_tables). False when none were: no registry, the document not
+        analyzed (or analysed again now), or the registration failed (said; its
+        definitions stay as they were kept)."""
+        document = self.documents.get(project_id, document_id)
+        if (
+            self.expansion is None
+            or document is None
+            or document.status != "analyzed"
+            or document.analysis_version is None
+        ):
+            return False
+        analysis = load_analysis(self.files, project_id, document_id, document.analysis_version)
+        try:
+            self.expansion.document(
+                document, analysis, comparer=self._comparer(document), again=True
+            )
+        except Exception as error:
+            log.warning(
+                "document.registered_again_failed %s",
+                json.dumps(
+                    {
+                        "project": project_id,
+                        "document": document_id,
+                        "error": f"{type(error).__name__}: {error}"[:300],
+                    }
+                ),
+            )
+            return False
+        return True
+
     def _comparer(self, document: Document) -> Any:
         """How the document's definitions are compared with the metrics: read onto the
         catalog by the document's model (its cost the document's), measured on the
