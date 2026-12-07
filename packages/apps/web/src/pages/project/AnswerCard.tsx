@@ -593,9 +593,11 @@ function AnswerCardContent({
   // The plan's own mistake (core/query/answer.py _PLAN_CRASHED) is said as what it is, in
   // the reader's language: an internal error, kept with the question.
   const crashed = PLAN_MISTAKES.has(answer?.refusal?.code ?? '');
+  // Days the data holds none of are a notice, not a problem: refused coded as such since
+  // 2026-12-08 (core/query/answer.py), the note alone before.
   const unavailableData =
     question.status === 'not_answerable' &&
-    !answer?.refusal &&
+    (!answer?.refusal || NO_DATA_NOTES.includes(answer.refusal.code)) &&
     answer?.notes.find((note) => NO_DATA_NOTES.includes(note.code));
   const diagnostic = jobError(sayNoteText(tn, question.error, answer?.notes ?? []));
   const refusal = sayRefusal(tr, answer?.refusal);

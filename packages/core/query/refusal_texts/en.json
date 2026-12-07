@@ -210,5 +210,7 @@
   "sense.event_period": "{{measure}}: a value of a table of events counts only what happened in the period; no metric counts it as {{sense}}.",
   "sense.no_time": "{{measure}} has no date or time to read a period by.",
   "sense.snapshot_state": "{{measure}}: a value of a table holding each day's state counts only the state on a day; no metric counts it as {{sense}}.",
-  "sense.state_newest": "{{measure}}: the table a condition or breakdown reads as the day's state ({{table}}) does not meet each row on its own day, so only its newest day's state is read; it cannot be counted as the state on the day."
+  "sense.state_newest": "{{measure}}: the table a condition or breakdown reads as the day's state ({{table}}) does not meet each row on its own day, so only its newest day's state is read; it cannot be counted as the state on the day.",
+  "period.no_data": "There is no data for {{start}}–{{end}}. The newest data is from {{newest}}.",
+  "period.no_data_before": "There is no data for {{start}}–{{end}}. The data begins on {{earliest}}."
 }
