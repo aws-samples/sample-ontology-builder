@@ -2,6 +2,7 @@ import { Stack, type StackProps } from 'aws-cdk-lib';
 import { CfnWebACL } from 'aws-cdk-lib/aws-wafv2';
 import type { Construct } from 'constructs';
 import { CSP_REPORT_PATH } from '../constructs/web-security.js';
+import { explainWildcardGrants } from '../constructs/wildcard-reasons.js';
 
 // Core rule set rules that read a loopback URL as SSRF/RFI, and the labels they set.
 const LOOPBACK_CALLBACK_RULES = [
@@ -40,6 +41,7 @@ export class EdgeStack extends Stack {
 
   constructor(scope: Construct, id: string, props: EdgeStackProps) {
     super(scope, id, props);
+    explainWildcardGrants(this);
 
     const visibility = (metricName: string): CfnWebACL.VisibilityConfigProperty => ({
       cloudWatchMetricsEnabled: true,

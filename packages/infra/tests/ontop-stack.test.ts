@@ -2,10 +2,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
-import { test } from 'vitest';
+import { expect, test } from 'vitest';
 import { DataStack } from '../stacks/data-stack.js';
 import { GraphStack } from '../stacks/graph-stack.js';
 import { OntopStack } from '../stacks/ontop-stack.js';
+import { unexplainedWildcards } from './wildcard-grants.js';
 
 test('the translator advertises bounded preparation on the existing service', () => {
   const cdk = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
@@ -44,4 +45,6 @@ test('the translator advertises bounded preparation on the existing service', ()
   template.hasResourceProperties('AWS::ECS::Cluster', {
     ClusterSettings: [{ Name: 'containerInsights', Value: 'enabled' }],
   });
+  // Every grant on Resource "*" says why (constructs/wildcard-reasons.ts).
+  expect(unexplainedWildcards(template)).toEqual([]);
 }, 60_000);

@@ -14,6 +14,7 @@ import {
 import { Construct } from 'constructs';
 
 import { PythonFunction } from './python-function.js';
+import { explainWildcard } from './wildcard-reasons.js';
 
 export interface ManagedConnectionsProps {
   readonly installId: string;
@@ -109,7 +110,6 @@ export class ManagedConnections extends Construct {
               `arn:aws:logs:${region}:${account}:log-group:/aws/lambda/${functions}:*`,
             ],
           }),
-          new PolicyStatement({ actions: ['athena:GetQueryExecution'], resources: ['*'] }),
           new PolicyStatement({
             actions: [
               'ec2:CreateNetworkInterface',
@@ -144,6 +144,10 @@ export class ManagedConnections extends Construct {
             ],
             resources: [`arn:aws:athena:${region}:${account}:datacatalog/${catalogs}`],
           }),
+          // GetQueryExecution of the workgroup alone: a connector's own policy reads a query's
+          // status on any (as Athena's connector stack writes it), held here to the one its
+          // readers may start queries in. Denied another's, the connector logs it and the query
+          // runs on (the SDK's QueryStatusChecker only stops early on a query ended).
           new PolicyStatement({
             actions: [
               'athena:StartQueryExecution',
@@ -160,6 +164,25 @@ export class ManagedConnections extends Construct {
           }),
         ],
       }),
+    });
+    // A boundary is a ceiling, not a grant: what each role is given names its own resources.
+    const boundaries =
+      'https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_boundaries.html';
+    explainWildcard(this.boundary, {
+      actions: [
+        'secretsmanager:GetSecretValue',
+        'ec2:CreateNetworkInterface',
+        'ec2:DeleteNetworkInterface',
+        'ec2:DetachNetworkInterface',
+      ],
+      why: "a permissions boundary, the most a role the provisioner makes may do, not a grant: each connection role's own policy names its secret's ARN, and Lambda makes its connector's network interfaces in the subnets a person picks for the connection, not known when this stack is deployed",
+      doc: boundaries,
+    });
+    explainWildcard(this.boundary, {
+      actions: ['kms:Decrypt'],
+      condition: 'kms:ViaService',
+      why: "a permissions boundary, not a grant: through Secrets Manager only (kms:ViaService); each connection role's own policy names its secret's key, a person's pick",
+      doc: boundaries,
     });
 
     // Discovery: read-only, the account's DBs, networks and secrets' names (no value).
@@ -199,6 +222,17 @@ export class ManagedConnections extends Construct {
         resources: ['*'],
       }),
     );
+    explainWildcard(this.discovery.role!, {
+      actions: [
+        'rds:DescribeDBClusters',
+        'rds:DescribeDBInstances',
+        'rds:DescribeDBSubnetGroups',
+        'redshift:DescribeClusters',
+        'redshift-serverless:GetNamespace',
+      ],
+      why: "connection discovery, read-only: it lists the account's databases to offer them as connections; these calls accept a resource ARN, but the resources are what the listing finds, not known before it",
+      doc: 'https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonrds.html',
+    });
 
     // The provisioner: makes and removes a connection's resources, from its record.
     this.provisioner = new PythonFunction(this, 'Provisioner', {
