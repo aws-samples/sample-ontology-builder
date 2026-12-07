@@ -118,3 +118,97 @@ def test_a_refusal_is_said_in_the_language_the_asker_selected():
     result = _refused("Revenue by country", response_language="ja")
     assert result.message == to_person("measure.incomplete", result.refusal.params, "ja")
     assert not HANGUL.search(result.message.replace("매출", ""))
+
+
+def _sensed(language: str):
+    """Revenue as a day's state, of namesakes counting what happened and a total to date,
+    read by a reader of `language`."""
+    from test_query_semantics import FEB_TO_APR, PAY, PAY_METRICS, snapshot
+
+    from core.query.asked_words import READER
+    from core.query.settle import by_sense
+    from core.query.spec import Measure, QuerySpec
+
+    event = [
+        m.model_copy(update={"time_semantics": "event"}) if m.id == "dw.pay.revenue" else m
+        for m in PAY_METRICS
+    ]
+    total = PAY_METRICS[1].model_copy(
+        update={"id": "dw.pay.revenue_total", "name": "total", "time_semantics": "cumulative"}
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="dw.pay.revenue", label="매출")],
+        period=FEB_TO_APR,
+        time_sense="day_state",
+    )
+    token = READER.set(language)
+    try:
+        return by_sense(snapshot([PAY], metrics=[*event, total]), spec)
+    finally:
+        READER.reset(token)
+
+
+def test_a_sense_refused_before_the_plan_is_said_in_the_reader_s_language():
+    """A sense of time no figure of the question has is refused before the plan
+    (settle.by_sense) as every refusal is: coded, said in the reader's language, its
+    semantics in the reader's words; the answer's Korean words as they were. They were
+    Korean whatever the question's (BIRD-Interact s2, 2026-12-07: an English conversation
+    ended in a Korean refusal)."""
+    ko, en, ja = (_sensed(language) for language in LANGUAGES)
+    assert {r.code for r in (ko, en, ja)} == {"metric.sense_missing"}
+    korean = (
+        "매출: 그날 상태 기준으로 센 지표가 없습니다(기간 내 발생, 그날까지 누적 기준만 있습니다)."
+    )
+    assert ko.refused == en.refused == ja.refused == korean
+    assert ko.params == {
+        "metric": "매출",
+        "sense": "그날 상태",
+        "have": "기간 내 발생, 그날까지 누적",
+    }
+    assert to_person(en.code, en.params, "en") == (
+        "매출: no metric counts it as the state on the day (only as what happened in the "
+        "period and the total up to the day)."
+    )
+    assert to_person(ja.code, ja.params, "ja") == (
+        "매출: その日の状態の基準で数えた指標がありません"
+        "（期間内の発生、その日までの累計の基準のみです）。"  # noqa: RUF001
+    )
+
+
+def _day_state(question: str, quote: str):
+    from test_query_semantics import FEB_TO_APR, PAYING
+
+    from core.query.spec import Measure, QuerySpec
+
+    # (the largest payment: no metric of it, a figure of the table's own)
+    largest = Measure(table="dw.pay", column="amt", aggregation="max", label="Largest")
+    period = FEB_TO_APR.model_copy(update={"quote": quote})
+    spec = QuerySpec(answerable=True, measures=[largest], period=period, time_sense="day_state")
+    return answer(
+        question,
+        PAYING,
+        client=FakeModel(spec.model_dump(mode="json")),
+        model_id="m",
+        run_sql=lambda *_: result_rows(),
+        today=date(2026, 9, 27),
+    )
+
+
+def test_an_answer_refused_for_its_sense_of_time_carries_the_refusal():
+    found = _day_state(
+        "Largest payment as of the day, February to April 2026", "February to April 2026"
+    )
+    assert found.status == "not_answerable" and found.refusal is not None
+    assert found.refusal.code == "sense.event_period"
+    assert found.refusal.params == {"measure": "Largest", "sense": "the state on the day"}
+    assert found.message == (
+        "Largest: a value of a table of events counts only what happened in the period; no "
+        "metric counts it as the state on the day."
+    )
+    korean = _day_state("2026년 2월부터 4월까지 그날 기준 가장 큰 결제", "2026년 2월부터 4월까지")
+    assert korean.refusal is not None and korean.refusal.code == "sense.event_period"
+    assert korean.message == (
+        "Largest: 일어난 일을 담은 표의 값이라 기간 동안 일어난 것으로만 셉니다. 그날 상태 "
+        "기준으로 센 지표는 없습니다."
+    )

@@ -205,5 +205,10 @@
   "held.size": "A formula or condition holding a definition from this conversation grew past what one query holds, so it was not calculated.",
   "held.unknown": "The reading referred to a definition ({{definition}}) this conversation does not hold, so it was not calculated.",
   "held.unapplied": "'{{term}}' has a definition given in this conversation, but the reading computed it another way, so it was not answered. Please ask as defined, or give the definition again.",
-  "definition.unplaced": "A reference to a definition ({{at}}) was left in the spec unexpanded, so it was not calculated."
+  "definition.unplaced": "A reference to a definition ({{at}}) was left in the spec unexpanded, so it was not calculated.",
+  "metric.sense_missing": "{{metric}}: no metric counts it as {{sense}} (only as {{have}}).",
+  "sense.event_period": "{{measure}}: a value of a table of events counts only what happened in the period; no metric counts it as {{sense}}.",
+  "sense.no_time": "{{measure}} has no date or time to read a period by.",
+  "sense.snapshot_state": "{{measure}}: a value of a table holding each day's state counts only the state on a day; no metric counts it as {{sense}}.",
+  "sense.state_newest": "{{measure}}: the table a condition or breakdown reads as the day's state ({{table}}) does not meet each row on its own day, so only its newest day's state is read; it cannot be counted as the state on the day."
 }

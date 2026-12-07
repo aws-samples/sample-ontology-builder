@@ -9,7 +9,7 @@ computes it the same way.
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from core.knowledge.model import (
@@ -22,6 +22,7 @@ from core.knowledge.model import (
 from core.knowledge.semantics import _norm, namesakes
 from core.knowledge.sql import table_cover
 from core.knowledge.time_sense import last_activity
+from core.query.asked_words import READER
 from core.query.notes import Note, note
 from core.query.spec import (
     Condition,
@@ -148,7 +149,29 @@ def settle(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
 # a day's state, then a total to date).
 _SENSE = {"period": "event", "day_state": "state", "to_date": "cumulative"}
 DEFAULT_ORDER = ("event", "state", "cumulative")
-_SAID = {"event": "기간 내 발생", "state": "그날 상태", "cumulative": "그날까지 누적"}
+# Each semantics in words, by language: Korean's in the answer's notes and in the Korean
+# words of a refusal; a refusal's values in the reader's language (READER) too, for the
+# person reading it (refusals.to_person, the screen's catalogue).
+_WORDS = {
+    "ko": {"event": "기간 내 발생", "state": "그날 상태", "cumulative": "그날까지 누적"},
+    "en": {
+        "event": "what happened in the period",
+        "state": "the state on the day",
+        "cumulative": "the total up to the day",
+    },
+    "ja": {"event": "期間内の発生", "state": "その日の状態", "cumulative": "その日までの累計"},
+}
+_SAID = _WORDS["ko"]
+
+
+def _senses(kinds: tuple[str, ...], language: str) -> str:
+    """Semantics listed in `language`'s words (Korean's where it has none)."""
+    words = [_WORDS.get(language, _SAID)[k] for k in kinds]
+    if language == "ja":
+        return "、".join(words)
+    if language == "en" and len(words) > 1:
+        return f"{', '.join(words[:-1])} and {words[-1]}"
+    return ", ".join(words)
 
 
 @dataclass(frozen=True)
@@ -160,9 +183,24 @@ class SenseReading:
     notes: tuple[Note, ...] = ()
     refused: str = ""
     code: str = ""  # the refusal's
+    # The refusal's values, each semantics in the reader's language: what the person reads.
+    params: dict[str, str] = field(default_factory=dict)
     # The measures time_sense was read for (each naming a valid metric, among namesakes
     # or not): what a compiler counts it consumed by (the plan's I1).
     read: tuple[int, ...] = ()
+
+
+def _refused(
+    spec: QuerySpec, code: str, senses: dict[str, tuple[str, ...]] | None = None, **values: str
+) -> SenseReading:
+    """`spec` refused by `code`: in Korean (the answer's words), and by the values the
+    person reads it by, each of `senses` (a placeholder's semantics) in the reader's
+    language. A sense refused before the plan is said as every other refusal is, in the
+    reader's language: its words alone were Korean whatever the question's."""
+    said = note(code, **values, **{k: _senses(v, "ko") for k, v in (senses or {}).items()})
+    reader = READER.get()
+    worded = {k: _senses(v, reader) for k, v in (senses or {}).items()}
+    return SenseReading(spec, refused=said.text, code=code, params={**values, **worded})
 
 
 def _own_sense(snapshot: KnowledgeSnapshot, table_id: str | None) -> str | None:
@@ -579,8 +617,7 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
                 and _a_day_of_events(snapshot, spec, measure, entries)
             )
             if a_day and (apart := _apart_from_its_day(snapshot, spec, measure)):
-                said = note("sense.state_newest", measure=measure.label, table=apart)
-                return SenseReading(spec, refused=said.text, code=said.code)
+                return _refused(spec, "sense.state_newest", measure=measure.label, table=apart)
             if own is not None and (
                 spec.time_sense == own
                 or a_day
@@ -593,8 +630,8 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
                 read.append(index)
             elif own is not None and spec.time_sense != "unstated":
                 code = "sense.snapshot_state" if own == "day_state" else "sense.event_period"
-                said = note(code, measure=measure.label, sense=_SAID[_SENSE[spec.time_sense]])
-                return SenseReading(spec, refused=said.text, code=said.code)
+                sense = (_SENSE[spec.time_sense],)
+                return _refused(spec, code, {"sense": sense}, measure=measure.label)
             elif own is None and (dated := _own_date(snapshot, spec, measure)) is not None:
                 # A count of a table's own rows (the subjects themselves) over a period the
                 # question states on that table's own date (the day a subject enrolled):
@@ -640,11 +677,9 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         if spec.time_sense != "unstated":
             wanted = _SENSE[spec.time_sense]
             if wanted not in kinds:
-                have = ", ".join(_SAID[k] for k in DEFAULT_ORDER if k in kinds)
-                said = note(
-                    "metric.sense_missing", metric=chosen.label, sense=_SAID[wanted], have=have
-                )
-                return SenseReading(spec, refused=said.text, code=said.code)
+                have = tuple(k for k in DEFAULT_ORDER if k in kinds)
+                senses = {"sense": (wanted,), "have": have}
+                return _refused(spec, "metric.sense_missing", senses, metric=chosen.label)
         else:
             wanted = next(k for k in DEFAULT_ORDER if k in kinds)
         if chosen.time_semantics != wanted:
@@ -678,8 +713,7 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         # A spec of no figure at all (its breakdowns listed) has none to name: the plan says it does
         # not plan a sense of time there yet (plan.unplanned time_sense), a later path tries.
         named = [m.label for m in spec.measures if not m.derive] or [spec.measures[0].label]
-        said = note("sense.no_time", measure=", ".join(named))
-        return SenseReading(spec, refused=said.text, code=said.code)
+        return _refused(spec, "sense.no_time", measure=", ".join(named))
     return SenseReading(
         spec.model_copy(update={"measures": measures}), tuple(notes), read=tuple(read)
     )
