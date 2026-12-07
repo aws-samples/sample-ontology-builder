@@ -20,6 +20,7 @@ from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, p
 from core.analysis.interpret import Filter
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
 from core.knowledge.definition_structure import RelatedRows, StructuredDefinition
+from core.knowledge.document_definitions import for_questions, read_unread
 from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
@@ -277,7 +278,32 @@ def test_a_document_only_project_registers_source_candidates_and_no_card():
     assert len(ids) == 2
     assert set(classes(registry).values()) == {"source"}
     assert [r for r in registry.records.page(PROJECT, CONTEXT)[0]] == []
-    assert pending(registry.records, PROJECT) == []
+    # Kept, unread (no knowledge to read them on): nothing asks of them yet.
+    held = pending(registry.records, PROJECT)
+    assert sorted(d.word for d in held) == ["Active vendor", "Purchase amount"]
+    assert not any(d.read_as_words or d.named or d.structure or d.metrics for d in held)
+
+
+def test_a_document_analysed_before_the_tables_is_read_on_the_knowledge_a_question_reads():
+    """Documents may be analysed before any table's knowledge is published: their
+    definitions are kept, and a question asked once the tables' knowledge is published
+    reads them on it as the document's words, a formula's columns named, as had the
+    tables come first; one of another document read on the knowledge stays as read."""
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), InMemoryArtifactStore())
+    ExpansionIntake(registry).document(POLICY_DOC, POLICY_READ)
+    held = pending(registry.records, PROJECT)
+    read = {
+        d.word: d
+        for d in for_questions(knowledge_snapshot(), read_unread(knowledge_snapshot(), held))
+    }
+    assert read["Purchase amount"].read_as_words
+    assert read["Purchase amount"].named == [("shop.purchase", "subtotal")]
+    # Its meaning names no column: read as the document's words alone.
+    assert read["Active vendor"].read_as_words and read["Active vendor"].named == []
+    # What is stored stays unread: the knowledge a question reads may be another's view.
+    assert not any(d.read_as_words for d in pending(registry.records, PROJECT))
+    # Read already, it is read no further: one read on the knowledge stays as read.
+    assert read_unread(knowledge_snapshot(), list(read.values())) == list(read.values())
 
 
 def test_the_same_word_of_another_subject_makes_no_card(intake):

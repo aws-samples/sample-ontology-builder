@@ -232,3 +232,39 @@ def test_a_term_adopted_from_a_definition_out_of_the_view_leaves_it(runner):
     assert {t.term for t in view.terms} == {"완료 결제 금액"}
     whole = runner.snapshot("p", scope=EVERYTHING)
     assert {t.term for t in whole.terms} == {"완료 결제 금액", "VIP 카드 등급"}
+
+
+# Kept unread: their document was analysed before any table's knowledge was published.
+UNREAD = [
+    DocumentDefinition(
+        word="순결제액", meaning="net equals amount minus discount", document_id="guide"
+    ),
+    DocumentDefinition(
+        word="등급 결제액", meaning="graded equals amount times card_grade", document_id="guide"
+    ),
+]
+
+
+def test_a_definition_its_document_read_before_the_tables_is_read_on_the_whole_knowledge():
+    """Read on the whole knowledge, the columns its formula names (as had the tables come
+    first), then held to a person's view as every other: one whose formula names a column
+    kept from them is not theirs, though it names one they may read beside it."""
+    artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    publish_version(
+        artifacts, versions, knowledge(), origin="t", applied="automatic", replaces=None
+    )
+    runner = QuestionRunner(
+        InMemoryQuestionRepository(),
+        versions,
+        artifacts,
+        InMemorySourceRepository(),
+        "unused",
+        model_client=unused,
+        query_factory=unused,
+        definitions=lambda _project: UNREAD,
+    )
+    whole = {d.word: d for d in runner.snapshot("p", scope=EVERYTHING)._document_definitions}
+    assert whole["순결제액"].read_as_words
+    assert whole["순결제액"].named == [(PAYMENT, "amount")]
+    assert whole["등급 결제액"].named == [(PAYMENT, "amount"), (PAYMENT, "card_grade")]
+    assert words(runner.snapshot("p", scope=SCOPE)) == {"순결제액"}

@@ -363,15 +363,10 @@ def adopted(snapshot: KnowledgeSnapshot | None) -> list[DocumentDefinition]:
 FORMULA_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 
 
-def formulas(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefinition:
-    """`d` read as the document's words (read_as_words), where nothing else read it (no
-    structure, no metric or term of the data it is held against, no figures it lists): a
-    question saying its word is given them, a formula's or a class's alike ("CCS equals
-    (1 minus FalsePosProb) times DecodeConf"; "a trader whose OMI is over 30% and ..."),
-    and asks back only what they leave undefined. With the catalog's columns its words
-    name (named): a column named in more than three tables names none of them, a common
-    name (id, name, status) says which column nobody can tell."""
-    if (
+def _read(d: DocumentDefinition) -> bool:
+    """Whether anything read `d` already: a structure, a metric or term of the data, the
+    figures it lists, the document's words; or it defines no word."""
+    return bool(
         d.structure
         or d.metrics
         or d.terms
@@ -381,12 +376,34 @@ def formulas(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefi
         or not d.word
         or d.named
         or d.read_as_words
-    ):
-        return d
+    )
+
+
+def _columns(snapshot: KnowledgeSnapshot) -> dict[str, list[tuple[str, str]]]:
+    """The catalog's columns by name (casefolded): the tables holding each."""
     by_name: dict[str, list[tuple[str, str]]] = {}
     for t in snapshot.tables:
         for c in t.columns:
             by_name.setdefault(c.name.casefold(), []).append((t.id, c.name))
+    return by_name
+
+
+def formulas(
+    snapshot: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    columns: dict[str, list[tuple[str, str]]] | None = None,
+) -> DocumentDefinition:
+    """`d` read as the document's words (read_as_words), where nothing else read it (no
+    structure, no metric or term of the data it is held against, no figures it lists): a
+    question saying its word is given them, a formula's or a class's alike ("CCS equals
+    (1 minus FalsePosProb) times DecodeConf"; "a trader whose OMI is over 30% and ..."),
+    and asks back only what they leave undefined. With the catalog's columns its words
+    name (named): a column named in more than three tables names none of them, a common
+    name (id, name, status) says which column nobody can tell. `columns`: the snapshot's
+    (_columns), when read already."""
+    if _read(d):
+        return d
+    by_name = _columns(snapshot) if columns is None else columns
     named: list[tuple[str, str]] = []
     for said in dict.fromkeys(m.casefold() for m in FORMULA_NAME.findall(d.meaning)):
         places = by_name.get(said, [])
@@ -395,6 +412,21 @@ def formulas(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefi
     if not d.meaning.strip():
         return d
     return d.model_copy(update={"named": named, "read_as_words": True})
+
+
+def read_unread(
+    whole: KnowledgeSnapshot, held: Sequence[DocumentDefinition]
+) -> list[DocumentDefinition]:
+    """`held` with each definition kept unread (no knowledge was there to read it on when
+    its document was analysed, before any table's knowledge was published: application/
+    knowledge/document_definitions.register) read on `whole`, the project's knowledge, as
+    the document's words with the columns its formula names (formulas): as it would have
+    been read had the tables come first. On the whole knowledge, never a person's view: one
+    naming a column kept from them is then no definition of theirs (scoped, within_view)."""
+    if all(_read(d) for d in held):
+        return list(held)
+    columns = _columns(whole)
+    return [formulas(whole, d, columns) for d in held]
 
 
 # The analysis of its document a definition was read in, as its citation names it

@@ -931,7 +931,11 @@ def register(
         )
         if current is None or not (metrics or terms):
             _classify(registry.records, document.project_id, candidate.case_id, "source")
-            if held.pending or held.usable or held.named or held.read_as_words:
+            # One with no knowledge to read it on (its document analysed before any table's
+            # knowledge was published) is kept all the same, unread: read on the project's
+            # whole knowledge when a question is asked (core.knowledge.document_definitions.
+            # read_unread), then held to the asker's view as every other.
+            if current is None or held.pending or held.usable or held.named or held.read_as_words:
                 _keep_pending(registry.records, document.project_id, held)
                 kept.add(candidate.id)
             continue
