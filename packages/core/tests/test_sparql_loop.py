@@ -177,7 +177,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # id and placed by the code (plan/held.py).
         # Repinned 2026-12-06: a group's place among the others by a figure is a place
         # `derive` (rank, dense_rank, percent_rank, cume_dist, ntile), counted before compare.
-        == "1eb4a367fa5be4060de6a0ead9771768f96f0fe375e4f63650b721ed092a95db"
+        # Repinned 2026-12-07: an identifier the question asks shown, the catalog holding
+        # more than one column its words could mean and nothing singling one out, is asked
+        # back offering those columns, never picked.
+        == "ba7dc94736c1081da70dda53191890f9004a8a494a1b6c08c9092736915652dc"
     )
 
 
