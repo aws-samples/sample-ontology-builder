@@ -140,6 +140,7 @@ from core.query.review import (
     same_column,
 )
 from core.query.row_cap import at_most, count_of, counting, limit_of
+from core.query.row_keys import with_row_keys
 from core.query.said import Said, without_sentences
 from core.query.said import quoted as quoted_in
 from core.query.scan_estimate import (
@@ -589,6 +590,29 @@ def _compiled(
         text = KO[code].format(**params)
         return _Compile(told=f"[{code}] {text}", said=text, refusal=_refusal(code, params))
     return _Compile(ready=_planned(planned))
+
+
+def _keys_compiled(
+    snapshot: KnowledgeSnapshot,
+    keyed: QuerySpec,
+    question: str,
+    today: date,
+    sense_read: tuple[int, ...],
+) -> _Compile | None:
+    """A spec with the other keys of its rows added (query/row_keys.py) compiled, None
+    where it is not: the keys are the code's addition to a spec that compiled, so a plan
+    refusing them, or failing on them, leaves the spec as written (said at INFO, never as
+    the plan's crash on the person's question)."""
+    try:
+        plan_compiler.compile_plan(
+            snapshot, keyed, today_is=today, question=question, sense_read=sense_read
+        )
+    except Exception as error:
+        said = {"spec_hash": digest(keyed.model_dump_json()), "error": type(error).__name__}
+        log.info("row_keys.uncompiled %s", json.dumps({**said, "code": getattr(error, "code", "")}))
+        return None
+    made = _compiled(snapshot, keyed, question, today, sense_read=sense_read)
+    return made if made.ready is not None else None
 
 
 def _failed(code: str, spec: QuerySpec, crash: PlanCrash | None = None) -> _Compile:
@@ -1804,6 +1828,15 @@ def _spec_path(
                 spec, made, reading, left_out = rest
                 result.spec = spec
                 scoped.append(left_out)
+            if (
+                made.ready is not None
+                and (keyed := with_row_keys(state.snapshot, spec, question))
+                and (beside := _keys_compiled(state.snapshot, keyed, question, today, reading.read))
+            ):
+                # The other keys of each row whose id was asked, shown beside it
+                # (query/row_keys.py); the spec as written where those do not compile.
+                spec, made = keyed, beside
+                result.spec = spec
             unmet = made.refusal is not None and made.refusal.code in DATA_UNMET
             refused_by_default = False
             if made.ready is None and not made.ended and spec.defaulted and not unmet:
