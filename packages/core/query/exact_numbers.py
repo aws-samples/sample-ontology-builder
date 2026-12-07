@@ -1,5 +1,9 @@
 """Numbers in SQL a model or Ontop wrote, computed as the data writes them and rounded only
-where they are shown. The plan compiler writes no ROUND and divides in DOUBLE already.
+where they are shown. The plan compiler writes no ROUND and divides in DOUBLE already, its
+figures compared and ordered as the plan defines them (the oracle's): of its SQL, an
+output shown computed in DOUBLE from exact numbers (shown_in_double) is read back as the
+short decimal it stands for (as_short_decimal), as the outputs below are shown, and one
+whose decimal does not end (a third) is the double the oracle computes.
 
 What Athena does (each recorded in tests/conformance/trino.json): a literal with a point
 is a DOUBLE (100.0); ROUND of a DOUBLE rounds its binary value, so a figure whose decimal
@@ -35,6 +39,7 @@ So, before the SQL runs:
 SQL that does not parse, or holds none of these, is returned as it was.
 """
 
+import math
 from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
@@ -50,6 +55,11 @@ INTEGER, DECIMAL, DOUBLE = "integer", "decimal", "double"
 # The significant digits a double holds exactly (DBL_DIG): a figure computed in DOUBLE is
 # the decimal they write, its last binary digits the arithmetic's, not the data's.
 DOUBLE_DIGITS = 15
+# A double whose 15 digits end in two zeros or more stands for the decimal of this many
+# significant digits or fewer they write, missed by the arithmetic's last binary digits
+# (264.475); a decimal that does not end (a third) has its 15 digits end so once in a
+# hundred.
+SHORT_DIGITS = DOUBLE_DIGITS - 2
 _KINDS = {
     "tinyint": INTEGER,
     "smallint": INTEGER,
@@ -802,22 +812,66 @@ def _shown_selects(tree: exp.Expr) -> list[exp.Select]:
     return []
 
 
+def _computed_in_double(select: exp.Select, projection: exp.Expr, kinds: NumberKinds) -> bool:
+    """Whether a shown output is computed in DOUBLE from exact numbers only: not a group key
+    (it is the group's), not one rounded (decimal_round shows it so already) or at its 15
+    digits already, not a value the data stores."""
+    value = projection.this if isinstance(projection, exp.Alias) else projection
+    if projection.is_star or _grouped(select, projection) or _shown_as_computed(value, kinds):
+        return False
+    if kinds.kind(value) != DOUBLE or not kinds.computed(value):
+        return False
+    return _exact_inputs(value, kinds)
+
+
+def shown_in_double(sql: str, columns: Mapping[str, Mapping[str, str]]) -> frozenset[int]:
+    """The positions of the outputs `sql` shows computed in DOUBLE from exact numbers only
+    (in each branch of a set operation): those whose values as_short_decimal reads back as
+    the decimals they stand for. None where it does not parse."""
+    try:
+        tree = sqlglot.parse_one(sql, dialect=DIALECT)
+        kinds = NumberKinds(tree, columns)
+        selects = _shown_selects(tree)
+        found = [
+            {i for i, p in enumerate(s.expressions) if _computed_in_double(s, p, kinds)}
+            for s in selects
+        ]
+    except SqlglotError, KeyError, ValueError, RecursionError:
+        return frozenset()
+    return frozenset(found[0].intersection(*found[1:])) if found else frozenset()
+
+
+def as_short_decimal(value: str | float | None) -> str | float | None:
+    """A DOUBLE an output computed from exact numbers shows, as the short decimal it stands
+    for (SHORT_DIGITS): 264.475, not the 264.47499999999997 its last binary digits make. A
+    third stays 0.3333333333333333, the double the arithmetic makes (15 digits of it are no
+    nearer). Text stays text; NULL, NaN, the infinities and a value that decimal is already
+    are as they were."""
+    if value is None or isinstance(value, bool):
+        return value
+    try:
+        number = float(value)
+    except ValueError:
+        return value
+    if not math.isfinite(number):
+        return value
+    written = f"{number:.{DOUBLE_DIGITS - 1}e}"
+    shown = float(written)
+    digits = written.partition("e")[0].replace(".", "").lstrip("-").rstrip("0")
+    if shown == number or len(digits) > SHORT_DIGITS:
+        return value
+    return repr(shown) if isinstance(value, str) else shown
+
+
 def _shown_at_double_digits(tree: exp.Expr, kinds: NumberKinds) -> bool:
-    """Each shown output computed in DOUBLE from exact numbers only, at its 15
-    significant digits (double_digits), its name kept: not a group key (it is the group's),
-    not one rounded (decimal_round shows it so already), not a value the data stores."""
+    """Each shown output computed in DOUBLE from exact numbers only (_computed_in_double),
+    at its 15 significant digits (double_digits), its name kept."""
     changed = False
     for select in _shown_selects(tree):
         for projection in list(select.expressions):
+            if not _computed_in_double(select, projection, kinds):
+                continue
             value = projection.this if isinstance(projection, exp.Alias) else projection
-            if projection.is_star or _grouped(select, projection):
-                continue
-            if _shown_as_computed(value, kinds):
-                continue
-            if kinds.kind(value) != DOUBLE or not kinds.computed(value):
-                continue
-            if not _exact_inputs(value, kinds):
-                continue
             shown = double_digits(value.copy())
             if isinstance(projection, exp.Alias):
                 projection.set("this", shown)

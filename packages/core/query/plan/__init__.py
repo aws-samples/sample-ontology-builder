@@ -18,6 +18,7 @@ from core.query.alike_tables import alike_tables
 from core.query.code_values import ValueUnchecked, unchecked_values
 from core.query.column_schema import ColumnRole, ColumnSchema
 from core.query.contradiction import SPEC_CODE, in_spec
+from core.query.exact_numbers import as_short_decimal, column_types, shown_in_double
 from core.query.key_days import CODE as KEY_CONDITION
 from core.query.key_days import KeyConditionRefused, as_period
 from core.query.notes import Note, compared_unknown, note
@@ -124,6 +125,9 @@ class PlanCompiled:
     taken: tuple[Taken, ...] = ()
     # The dates the answer picks among other rows, each checked when it says nothing.
     points: tuple[PointCheck, ...] = ()
+    # The outputs computed in DOUBLE from exact numbers (exact_numbers.shown_in_double):
+    # read back as the short decimals they stand for, 264.475 for 264.47499999999997.
+    double_digits: frozenset[int] = frozenset()
     plan: Plan | None = field(default=None, compare=False, repr=False)
     bound: BoundSpec | None = field(default=None, compare=False, repr=False)
 
@@ -288,8 +292,9 @@ def compile_plan(
     tree = describe(plan)
     dims = {d.index: d for d in bound.dimensions}
     spine = next((n for n in walk(plan) if isinstance(n, TimeSpine)), None)
+    sql = render(lowered.tree)
     return PlanCompiled(
-        sql=render(lowered.tree),
+        sql=sql,
         checked_sql=render(checked.tree) if checked else "",
         explain=explain_text(tree),
         explain_json=tree,
@@ -327,6 +332,7 @@ def compile_plan(
         ),
         taken=_taken(snapshot, bound, shown, spine),
         points=_points(plan),
+        double_digits=shown_in_double(sql, column_types(snapshot)),
         plan=plan,
         bound=bound,
     )
@@ -436,8 +442,14 @@ def _base_table(snapshot: KnowledgeSnapshot, bound: BoundSpec) -> str:
 def answer_rows(
     compiled: PlanCompiled, rows: list[list[Any]]
 ) -> tuple[list[list[Any]], list[Note]]:
-    """The answer's own rows, and what the columns carried after them say: the groups
+    """The answer's own rows, each figure computed in DOUBLE from exact numbers read back as
+    the short decimal it stands for, and what the columns carried after them say: the groups
     left out because only the buckets read back hold them, and from when they show."""
+    if compiled.double_digits:
+        rows = [
+            [as_short_decimal(v) if i in compiled.double_digits else v for i, v in enumerate(row)]
+            for row in rows
+        ]
     width = len(compiled.carried)
     if not width:
         return rows, []
