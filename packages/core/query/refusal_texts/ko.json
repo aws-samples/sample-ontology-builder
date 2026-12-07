@@ -137,6 +137,7 @@
   "point.subject": "{{table}}에서 날짜를 고를 대상이 하나로 정해지지 않습니다({{candidates}}). 누구(무엇)를 기준으로 볼지 질문에 적어 주세요.{{hint}}",
   "point.tie": "{{table}}의 행을 대상 {{subject}}에 이을 조인이 하나로 정해지지 않습니다.",
   "ratio.counted_apart": "{{measure}}: 분자는 {{numerator}}(으)로, 분모는 {{denominator}}(으)로 세어 서로 다른 것을 세게 되어 계산하지 않았습니다.",
+  "figure.parent_over_child_rows": "{{measure}}: {{parent}}의 값으로 구하는 평균을 {{table}}의 행마다 세면 {{parent}}의 각 행이 {{table}} 행 수만큼 거듭 들어가고 {{table}} 행이 없는 것은 빠져, 계산하지 않았습니다.",
   "records.population_unverified": "요청한 기록 범위를 유지하는 조회를 확정하지 못했습니다.",
   "records.source_required": "요청한 기록의 기준을 확정하지 못했습니다.",
   "spec.relationship_unkept": "처음 해석의 한 부분을 고치려고 다시 해석했지만, 다시 한 해석이 이 질문에 고른 관계를 바꾸어 답하지 않았습니다.",

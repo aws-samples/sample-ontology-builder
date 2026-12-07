@@ -1,0 +1,205 @@
+"""An average of a parent table's columns read over its child's rows is refused unless each
+group is one child row, or one parent row beside a breakdown of the child's own
+(query/parent_figures.py): told to the model's retry, and read so again, handed to a later
+path. BIRD-Interact s2 (2026-12-07): the conditions of each observatory averaged over its
+signals' rows (observatories with no signal left out), the win rate of traders averaged over
+their behaviour rows (a trader weighed by its rows): of 422 QuerySpec answers of 10 runs
+replayed on their knowledge, the 14 read so were all wrong, none of the 200 right ones."""
+
+import sys
+from datetime import date
+from pathlib import Path
+
+from core.analysis.athena import QueryResult
+from core.knowledge.model import JoinKnowledge
+from core.query.answer import answer
+from core.query.parent_figures import CODE, parent_over_child
+from core.query.plan import compile_plan
+from core.query.refusals import to_person
+from core.query.spec import QuerySpec
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query import FakeModel
+from test_query_semantics import TODAY, column, join, snapshot, table
+
+OBSERVATORIES = table(
+    "dw.observatories",
+    [
+        column("station", "string", "identifier"),
+        column("region", "string", "attribute"),
+        column("glare", "double", "measure"),
+        column("haze", "double", "measure"),
+    ],
+    role="dimension",
+    label="observatories",
+    key_columns=["station"],
+    key_verified=True,
+)
+SIGNALS = table(
+    "dw.signals",
+    [
+        column("signal_id", "string", "identifier"),
+        column("station", "string", "identifier"),
+        column("band", "string", "attribute"),
+        column("power", "double", "measure"),
+    ],
+    label="signals",
+    key_columns=["signal_id"],
+    key_verified=True,
+)
+TO_STATION = join("dw.signals", "dw.observatories", ["station", "station"])
+KNOWN = snapshot([SIGNALS, OBSERVATORIES], [TO_STATION])
+VIA = [TO_STATION.id]
+
+
+def _of(table_id: str, name: str, via=()) -> dict:
+    return {"column": {"table": table_id, "column": name, "via": list(via)}}
+
+
+# The observatory's interference, its own columns only: glare * haze.
+INTERFERENCE = {
+    "op": "*",
+    "left": _of(OBSERVATORIES.id, "glare", VIA),
+    "right": _of(OBSERVATORIES.id, "haze", VIA),
+}
+
+
+def _by(table_id: str, name: str, via=()) -> dict:
+    return {"table": table_id, "column": name, "via": list(via), "label": name}
+
+
+def _spec(dimensions=(), aggregation="avg", expression=INTERFERENCE, **more) -> QuerySpec:
+    figure = {
+        "table": SIGNALS.id,
+        "aggregation": aggregation,
+        "expression": expression,
+        "label": "interference",
+    }
+    return QuerySpec.model_validate(
+        {"answerable": True, "measures": [figure], "dimensions": list(dimensions), **more}
+    )
+
+
+def _refused(spec: QuerySpec, known=KNOWN):
+    plan = compile_plan(known, spec, today_is=TODAY)
+    assert plan.bound is not None
+    return parent_over_child(plan.bound)
+
+
+def test_an_average_of_the_parent_s_columns_over_the_child_s_rows_is_refused():
+    station = _by(OBSERVATORIES.id, "station", VIA)
+    # Each observatory a group: those with no signal left out.
+    assert _refused(_spec([station])) == (
+        CODE,
+        {
+            "measure": "interference",
+            "parent": "observatories",
+            "parent_id": "dw.observatories",
+            "table": "signals",
+            "table_id": "dw.signals",
+        },
+    )
+    # Its key as the child writes it: the same groups.
+    assert _refused(_spec([_by(SIGNALS.id, "station")])) is not None
+    # Several observatories a group, or none named: each weighed by its signals.
+    assert _refused(_spec([_by(OBSERVATORIES.id, "region", VIA)])) is not None
+    assert _refused(_spec([_by(SIGNALS.id, "band")])) is not None
+    assert _refused(_spec()) is not None
+
+
+def test_one_child_row_or_one_parent_beside_the_child_s_own_breakdown_is_its_value():
+    band = _by(SIGNALS.id, "band")
+    assert _refused(_spec([_by(SIGNALS.id, "signal_id")])) is None
+    assert _refused(_spec([_by(OBSERVATORIES.id, "station", VIA), band])) is None
+    assert _refused(_spec([_by(SIGNALS.id, "station"), band])) is None
+
+
+def test_a_sum_a_figure_of_the_child_s_own_and_a_one_to_one_parent_are_kept():
+    region = _by(OBSERVATORIES.id, "region", VIA)
+    assert _refused(_spec([region], aggregation="sum")) is None
+    own = _of(SIGNALS.id, "power")
+    assert _refused(_spec([region], expression=own)) is None
+    # A figure reading the child's row beside its parent's: each signal its own.
+    by_band = {
+        "case": {
+            "branches": [
+                {
+                    "when": {"table": SIGNALS.id, "column": "band", "op": "=", "value": "x"},
+                    "then": _of(OBSERVATORIES.id, "glare", VIA),
+                }
+            ]
+        }
+    }
+    assert _refused(_spec([region], expression=by_band)) is None
+    times_power = {"op": "*", "left": _of(OBSERVATORIES.id, "glare", VIA), "right": own}
+    assert _refused(_spec([region], expression=times_power)) is None
+    one = JoinKnowledge.model_validate(TO_STATION.model_dump() | {"cardinality": "1:1"})
+    assert _refused(_spec([region]), snapshot([SIGNALS, OBSERVATORIES], [one])) is None
+
+
+# The parent's own rows averaged, the child's counted beside them on the breakdown.
+AVERAGED_OWN = {
+    "answerable": True,
+    "measures": [
+        {
+            "table": OBSERVATORIES.id,
+            "aggregation": "avg",
+            "expression": {
+                "op": "*",
+                "left": _of(OBSERVATORIES.id, "glare"),
+                "right": _of(OBSERVATORIES.id, "haze"),
+            },
+            "label": "interference",
+        },
+        {"table": SIGNALS.id, "aggregation": "count", "label": "signals"},
+    ],
+    "dimensions": [_by(OBSERVATORIES.id, "station")],
+}
+
+
+def test_the_parent_s_own_rows_averaged_beside_a_count_of_the_child_s_are_kept():
+    assert _refused(QuerySpec.model_validate(AVERAGED_OWN)) is None
+
+
+class _Readings(FakeModel):
+    """Each call answers the next spec (the last again after that)."""
+
+    def __init__(self, *specs):
+        super().__init__(specs[0])
+        self.specs = list(specs)
+
+    def converse(self, **request):
+        self.spec = self.specs.pop(0) if len(self.specs) > 1 else self.specs[0]
+        return super().converse(**request)
+
+
+def _asked(model):
+    return answer(
+        "Average interference of each observatory?", KNOWN, client=model, model_id="m",
+        run_sql=lambda *a: QueryResult(["d0", "m0", "m1"], [["s1", "0.5", "3"]], 0),
+        today=date(2026, 12, 7),
+    )  # fmt: skip
+
+
+OVER_SIGNALS = _spec([_by(OBSERVATORIES.id, "station", VIA)]).model_dump(mode="json")
+
+
+def test_the_reading_is_told_why_and_a_reading_of_the_parent_s_own_rows_answers():
+    model = _Readings(OVER_SIGNALS, AVERAGED_OWN)
+    found = _asked(model)
+    assert found.status == "answered"
+    assert len(model.calls) == 2
+    told = str(model.calls[1]["messages"])
+    assert CODE in told and "dw.observatories" in told
+
+
+def test_read_so_again_the_question_goes_to_a_later_path_coded_by_the_refusal():
+    model = _Readings(OVER_SIGNALS)
+    found = _asked(model)
+    assert len(model.calls) == 2
+    assert found.status != "answered" and found.sql == ""
+    assert found.refusal is not None and found.refusal.code == CODE
+    [fell] = found.fallthrough
+    assert fell.code == CODE
+    said = to_person(CODE, found.refusal.params, "en")
+    assert said is not None and said.startswith("interference: averaging observatories'")

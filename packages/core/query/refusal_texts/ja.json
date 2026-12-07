@@ -137,6 +137,7 @@
   "point.subject": "{{table}}で日付を選ぶ対象が一つに決まりません（{{candidates}}）。誰（何）を基準に見るかを質問に書いてください。{{hint}}",
   "point.tie": "{{table}}の行を対象{{subject}}につなぐ結合を一つに決められません。",
   "ratio.counted_apart": "{{measure}}: 分子は{{numerator}}、分母は{{denominator}}で数えると異なるものを数えることになるため、計算しませんでした。",
+  "figure.parent_over_child_rows": "{{measure}}: {{parent}}の値の平均を{{table}}の行ごとに求めると、{{parent}}の各行が{{table}}の行数だけ重ねて数えられ、{{table}}の行がないものは除かれるため、計算しませんでした。",
   "records.population_unverified": "要求されたレコード範囲を維持するクエリを確定できませんでした。",
   "records.source_required": "要求されたレコードの基準となるソースを確定できませんでした。",
   "spec.relationship_unkept": "最初の解釈の一部を直すために解釈し直しましたが、新しい解釈がこの質問で選んだ関係を変えたため、回答しませんでした。",
