@@ -80,6 +80,36 @@ def ask(client, project_id, headers):
     return said.json()
 
 
+def ask_answering_back(client, model, project_id, headers):
+    """`ask`, where the answer reads words by its writer's own guess: those are asked back
+    first (core.query.assumed_words), and the answer, the guess listed as its assumptions,
+    is given once the person said what the words mean. The fake model records no reading
+    of the reply, so its words are the meaning (terms.term_from_text); every other call is
+    answered with its spec, as before."""
+    answering = model.converse
+
+    def converse(**request):
+        tools = request.get("toolConfig", {}).get("tools", [])
+        if any(t.get("toolSpec", {}).get("name") == "record_term" for t in tools):
+            content = [{"text": ""}]
+            return {"output": {"message": {"content": content}}, "usage": {"inputTokens": 1}}
+        return answering(**request)
+
+    model.converse = converse
+    asked_back = ask(client, project_id, headers)
+    assert asked_back["status"] == "needs_clarification", asked_back
+    replied = client.post(
+        f"/projects/{project_id}/questions/{asked_back['id']}/reply",
+        json={"text": "결제한 사람입니다."},
+        headers=headers,
+    )
+    assert replied.status_code == 202, replied.text
+    question = replied.json()
+    assert question["status"] == "answered", question
+    assert question["answer"]["spec"]["assumed_terms"], question
+    return question
+
+
 def scope(client, project_id, owner, tables, denied=()):
     """vera kept to `tables` (physical names or the knowledge's ids), `denied` hidden."""
     named = Scoped(client.app)
@@ -306,7 +336,7 @@ def test_a_word_taught_from_the_answer_in_the_wider_scope_is_not_served_narrowed
             }
         ]
     }
-    question = ask(client, project_id, vera)
+    question = ask_answering_back(client, model, project_id, vera)
     remembered = client.post(
         f"/projects/{project_id}/questions/{question['id']}/remember",
         json={"assumption": 0},
@@ -442,7 +472,7 @@ def test_an_assumption_not_served_narrowed_is_not_there_to_confirm(client, as_us
             for term in ("회원", "고객")
         ]
     }
-    question = ask(client, project_id, vera)
+    question = ask_answering_back(client, model, project_id, vera)
     served_narrowed(client, as_user, project_id, question, hidden)
     base = f"/projects/{project_id}/questions/{question['id']}/remember"
     beyond = client.post(base, json={"assumption": 9}, headers=vera)
