@@ -566,10 +566,13 @@ def test_a_recounts_reason_shown_drops_the_first_readings_outcome():
     def run(_table, sql, *checked):
         return QueryResult(["m0"], [["79"] if "2025-" in sql else [None]], 0)
 
+    # The word the reading assumed, answered by the person (else it is asked back first:
+    # assumed_words).
     found = answering.answer(
         "활성 공급사는 몇 곳?", snapshot([orders]),
         client=FakeModel(spec.model_dump(mode="json")), model_id="m", run_sql=run,
         today=date(2026, 10, 22), check=False, count_to_the_data=True,
+        answered=[{"term": "활성", "meaning": "주문이 있는 공급사"}],
     )  # fmt: skip
     assert found.status == "answered" and found.rows == [["79"]]
     assert "2025-09-21 기준" in found.message

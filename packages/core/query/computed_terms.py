@@ -15,7 +15,7 @@ it, is asked once more; asked for it and still unsaid, it is refused, said so.
 from collections.abc import Iterable, Mapping, Sequence
 
 from core.knowledge.model import TermKnowledge
-from core.query.asked_words import READER, asked
+from core.query.asked_words import asked, quoted_words
 from core.query.spec import AlsoAsked, Clarification, QuerySpec
 
 # What an answered word was asked (the `answered` entry's `asked`): how it is computed, or
@@ -69,10 +69,6 @@ def answered_word(term: TermKnowledge, formula_terms: set[str]) -> dict[str, str
 
 # The most words one question back asks about together: its term and the others.
 ASKED_TOGETHER = 6
-
-# How a language quotes a word in a sentence listing several.
-_QUOTED = {"ja": "「{}」", "ko": "'{}'", "en": "'{}'"}
-_LISTED = {"ja": "、", "ko": ", ", "en": ", "}
 
 
 def _given(answered: Sequence[Mapping[str, str]] | None) -> dict[str, str]:
@@ -132,11 +128,7 @@ def as_asked(spec: QuerySpec, answered: Sequence[Mapping[str, str]] | None) -> Q
     words = words_asked(asking)
     if asking.also:
         if all(w.reads_as == "computed" for w in words):
-            language = READER.get()
-            quote = _QUOTED.get(language, _QUOTED["ko"])
-            listed = _LISTED.get(language, _LISTED["ko"]).join(
-                quote.format(w.term.strip()) for w in words
-            )
+            listed = quoted_words([w.term.strip() for w in words])
             asking = asking.model_copy(
                 update={"question": asked("formulas", options="", words=listed)}
             )

@@ -138,6 +138,37 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "Which rows does '{word}' mean? Please say which values or criteria keep them.",
         "ja": "「{word}」はどの行を指しますか? どの値や基準で絞り込むか教えてください。",
     },
+    # A word the reading tied to the data by its own guess, no knowledge defining it
+    # (assumed_words): what the person means by it, asked before any answer rests on it.
+    "assumed": {
+        "ko": (
+            "'{word}'의 뜻이 지식에 없습니다. 무엇을 뜻하나요? 어떤 값이나 기준, 계산인지 "
+            "알려 주세요."
+        ),
+        "en": (
+            "The knowledge does not define '{word}'. What do you mean by it? Please say which "
+            "values, criteria or calculation it stands for."
+        ),
+        "ja": (
+            "「{word}」の意味はナレッジにありません。どういう意味ですか? どの値や基準、計算を"
+            "指すか教えてください。"
+        ),
+    },
+    # Several such words in one question back. `words`: each quoted (quoted_words).
+    "assumed_words": {
+        "ko": (
+            "다음 말의 뜻이 지식에 없습니다: {words}. 말마다 무엇을 뜻하는지(어떤 값이나 기준, "
+            "계산인지) 알려 주세요."
+        ),
+        "en": (
+            "The knowledge does not define these words: {words}. For each, please say what you "
+            "mean (which values, criteria or calculation it stands for)."
+        ),
+        "ja": (
+            "次の言葉の意味はナレッジにありません: {words}。それぞれ何を意味するか(どの値や基準、"
+            "計算を指すか)教えてください。"
+        ),
+    },
     # Not questions back: what an answer says when no path answered it (answer.py's
     # REFUSED_BY_SPEC, _PLAN_FAILED, _PLAN_CRASHED, _PATH_FAILED: the same Korean).
     "refused_not_answerable": {
@@ -506,6 +537,18 @@ _SAID: dict[str, dict[str, str]] = {
 
 # The tables an option's description names at most; the rest are counted ("외 43개").
 SHOWN_TABLES = 3
+
+
+_QUOTE = {"ja": "「{}」", "ko": "'{}'", "en": "'{}'"}
+_LIST = {"ja": "、", "ko": ", ", "en": ", "}
+
+
+def quoted_words(words: list[str], language: str | None = None) -> str:
+    """`words`, each quoted and listed as the reader's language writes them ('a', 'b';
+    「a」、「b」)."""
+    language = language or READER.get()
+    quote = _QUOTE.get(language, _QUOTE["ko"])
+    return _LIST.get(language, _LIST["ko"]).join(quote.format(w) for w in words)
 
 
 def listed(names: list[str], *, most: int = SHOWN_TABLES, language: str | None = None) -> str:
