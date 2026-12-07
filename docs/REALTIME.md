@@ -84,9 +84,14 @@ SQL은 해시로만 남긴다. S3에만 결과를 남기는 번역도 기록 저
 질문 진행)와 실행 중 화면은 60초 복구 조회로만 갱신된다. ping은 router만 거치므로 이를 알지
 못한다. 전달 지연·오류 알람으로 감지한다.
 
-알림 역할은 데이터 테이블에서 프로젝트/멤버 필드만 `GetItem`하도록 키·속성을 제한한다.
-쓰기 권한은 임시 연결 테이블에만 있다. 스트림 읽기와 해당 WebSocket API의 `live/@connections`
-관리 권한을 갖는다. API·answerer에는 임시 테이블의 `TICKET#*`에 대한 `PutItem`만 추가한다.
+router와 fanout은 역할을 하나씩 쓴다. 두 역할 모두 데이터 테이블에서 프로젝트/멤버 필드만
+`GetItem`하도록 키·속성을 제한하고, 해당 WebSocket API의 `live/@connections` 관리 권한을 갖는다.
+허용 속성은 `realtime_access.py`가 projection하는 속성과 같아야 한다. 하나라도 빠지면 그 GetItem이
+거부되어 모든 구독과 heartbeat가 실패한다. infra 테스트가 둘을 맞춰 본다. 쓰기 권한은 임시
+연결 테이블에만 있고, 함수마다 자기 경로가 쓰는 액션만 받는다. router는 `GetItem`·`PutItem`·
+`DeleteItem`(트랜잭션은 Put·Delete)을, fanout은 `Query`·`GetItem`·`DeleteItem`(트랜잭션은
+Delete만)과 스트림 읽기를 갖는다. API·answerer에는 임시 테이블의 `TICKET#*`에 대한 `PutItem`만
+추가한다.
 CSP에는 해당 WebSocket endpoint를 추가한다.
 
 ## 배포와 되돌리기
