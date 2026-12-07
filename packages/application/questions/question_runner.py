@@ -73,6 +73,7 @@ from application.refusals import Refused
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     for_questions,
+    read_unread,
     scoped,
 )
 from core.knowledge.edit import TermAdd, apply_changes
@@ -1154,15 +1155,20 @@ class QuestionRunner(TermLearning, NewestData):
             ]
             if taught:
                 snapshot = apply_changes(snapshot, taught)
-        if self.definitions is not None and within == EVERYTHING:
-            # Held against the knowledge as it is now (a metric since changed asks nothing),
-            # and those adopted as terms: their code labels and route rules still read.
-            snapshot._document_definitions = for_questions(snapshot, self._definitions(project_id))
-        elif self.definitions is not None:
-            # A person of a scope reads those of what their view holds alone (scoped): one
-            # reading a table or column kept from them is no definition of theirs.
-            snapshot, held = scoped(snapshot, self._definitions(project_id))
-            snapshot._document_definitions = held
+        if self.definitions is not None:
+            # One its document's analysis had no knowledge to read on (the document analysed
+            # before the tables) read on the whole knowledge, as had the tables come first.
+            held = read_unread(whole, self._definitions(project_id))
+            if within == EVERYTHING:
+                # Held against the knowledge as it is now (a metric since changed asks
+                # nothing), and those adopted as terms: their code labels and route rules
+                # still read.
+                snapshot._document_definitions = for_questions(snapshot, held)
+            else:
+                # A person of a scope reads those of what their view holds alone (scoped):
+                # one reading a table or column kept from them is no definition of theirs.
+                snapshot, held = scoped(snapshot, held)
+                snapshot._document_definitions = held
         if snapshot.source_context:
             snapshot._source_context = runtime_view(
                 snapshot, load_revisions(self.artifacts, snapshot), whole=within == EVERYTHING
