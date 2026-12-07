@@ -2539,6 +2539,10 @@ test('realtime observes retained data and keeps ephemeral subscriptions in its o
     expect(read.Condition['ForAllValues:StringLike']).toEqual({
       'dynamodb:LeadingKeys': ['PROJECT#*'],
     });
+    // The list holds only for a read that names its attributes: one naming none reads all.
+    expect(read.Condition.StringEqualsIfExists).toEqual({
+      'dynamodb:Select': 'SPECIFIC_ATTRIBUTES',
+    });
     expect([...read.Condition['ForAllValues:StringEquals']['dynamodb:Attributes']].sort()).toEqual(
       [...new Set(['PK', 'SK', ...projected])].sort(),
     );

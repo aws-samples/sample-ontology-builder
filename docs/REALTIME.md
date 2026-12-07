@@ -87,11 +87,12 @@ SQL은 해시로만 남긴다. S3에만 결과를 남기는 번역도 기록 저
 router와 fanout은 역할을 하나씩 쓴다. 두 역할 모두 데이터 테이블에서 프로젝트/멤버 필드만
 `GetItem`하도록 키·속성을 제한하고, 해당 WebSocket API의 `live/@connections` 관리 권한을 갖는다.
 허용 속성은 `realtime_access.py`가 projection하는 속성과 같아야 한다. 하나라도 빠지면 그 GetItem이
-거부되어 모든 구독과 heartbeat가 실패한다. infra 테스트가 둘을 맞춰 본다. 쓰기 권한은 임시
-연결 테이블에만 있고, 함수마다 자기 경로가 쓰는 액션만 받는다. router는 `GetItem`·`PutItem`·
-`DeleteItem`(트랜잭션은 Put·Delete)을, fanout은 `Query`·`GetItem`·`DeleteItem`(트랜잭션은
-Delete만)과 스트림 읽기를 갖는다. API·answerer에는 임시 테이블의 `TICKET#*`에 대한 `PutItem`만
-추가한다.
+거부되어 모든 구독과 heartbeat가 실패한다. infra 테스트가 둘을 맞춰 본다. projection 없이 읽으면
+목록과 상관없이 모든 속성이 돌아오므로, 속성을 지정한 읽기(`dynamodb:Select`가
+`SPECIFIC_ATTRIBUTES`)만 허용한다. 쓰기 권한은 임시 연결 테이블에만 있고, 함수마다 자기 경로가
+쓰는 액션만 받는다. router는 `GetItem`·`PutItem`·`DeleteItem`(트랜잭션은 Put·Delete)을, fanout은
+`Query`·`GetItem`·`DeleteItem`(트랜잭션은 Delete만)과 스트림 읽기를 갖는다. API·answerer에는 임시
+테이블의 `TICKET#*`에 대한 `PutItem`만 추가한다.
 CSP에는 해당 WebSocket endpoint를 추가한다.
 
 ## 배포와 되돌리기
