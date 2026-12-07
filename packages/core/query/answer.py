@@ -1040,13 +1040,23 @@ def _row_scope_before_fresh(
 def _edit_unkept(snapshot: KnowledgeSnapshot, authored: Authored, spec: QuerySpec) -> list[str]:
     """What of the spec shown before the question `spec`, written as its edit, no longer
     holds and its record does not list as changed (spec_edit.unkept); none for a question
-    with no spec before it, one not said to edit it, or a spec given again."""
+    with no spec before it, one not said to edit it, or a spec given again, nor for a
+    question back or a refusal: it edits nothing, it asks or says why it cannot. Read as an
+    edit dropping every part, a question back was sent back to keep them and never asked
+    (BIRD-Interact, 2026-12-06/07: 16 follow-ups over five full runs, 15 of them questions
+    back, ended "records.source_required", one task's in every run)."""
     from core.query.held import held_in
     from core.query.previous_answer import previous_answer
 
     previous = previous_answer()
     edit = authored.edit
-    if previous is None or previous.spec is None or edit is None or authored.replayed:
+    if (
+        previous is None
+        or previous.spec is None
+        or edit is None
+        or authored.replayed
+        or not spec.answerable
+    ):
         return []
     if not edit.edits_previous:
         return []
@@ -1191,6 +1201,19 @@ def _spec_path(
 
                 if error.code == REQUIRED:
                     message = public_message(REQUIRED)
+                    # Which fields of the reading failed, their paths and kinds and never
+                    # their values (intent._validation_diagnostic): the record list it
+                    # wrote may have failed on any field (BIRD-Interact 2026-12-06/07: 8
+                    # of the 30 record-source endings over five full runs held no
+                    # question back, their reason unrecorded).
+                    log.warning(
+                        "records.source_required fields=%s",
+                        "; ".join(
+                            line[2:]
+                            for line in error.retry.diagnostic.splitlines()
+                            if line.startswith("- ")
+                        ),
+                    )
                     return result.model_copy(
                         update={"message": message, "refusal": _refusal(REQUIRED, {})}
                     ), _fell(REQUIRED, message)
@@ -1317,14 +1340,20 @@ def _spec_path(
             return _asked_back(result, state.snapshot, asking)
         from core.query.record_source import record_list
 
+        # An answer's record table is held to its shape; a question back's or a refusal's
+        # names the records the question lists and reads none (spec._record_source_authored).
         if not authored.replayed and (
             (record_list(spec) and spec.records_from is None)
-            or (not record_list(spec) and spec.records_from is not None)
+            or (spec.answerable and not record_list(spec) and spec.records_from is not None)
         ):
             from core.query.record_source import FORBIDDEN, MISSING, REQUIRED, public_message
 
             if tries:
                 message = public_message(REQUIRED)
+                log.warning(
+                    "records.source_required written=%s",
+                    "missing" if record_list(spec) else "outside a record list",
+                )
                 return result.model_copy(
                     update={"message": message, "spec": spec, "refusal": _refusal(REQUIRED, {})}
                 ), _fell(REQUIRED, message)
@@ -4484,10 +4513,17 @@ def _cascade(
     if fell is None or not goes_on(fell) or not later:
         return _gated(first.model_copy(update={"fallthrough": [fell] if fell else []}), fell)
     population = None
-    if first.spec is not None and first.spec.records_from is not None:
-        from core.query.record_source import record_list
+    from core.query.record_source import lists_records
 
-        if not record_list(first.spec):
+    # The record table a refusal names is held as an answer's is: the records the question
+    # lists, the base the paths after it are checked against (record_source); one naming it
+    # outside a record list goes on as a refusal naming none does.
+    if (
+        first.spec is not None
+        and first.spec.records_from is not None
+        and (first.spec.answerable or lists_records(first.spec))
+    ):
+        if not lists_records(first.spec):
             return _gated(first.model_copy(update={"fallthrough": [fell]}), fell)
         from core.query.record_source import (
             UNVERIFIED,

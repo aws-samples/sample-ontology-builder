@@ -244,6 +244,27 @@ def test_an_edit_dropping_the_definition_is_sent_back_once_and_said():
     assert found.spec.measures[0].expression.held == d.tag()
 
 
+def test_a_follow_up_asking_back_is_asked_on_its_first_reading_never_held_as_an_edit():
+    # A question back keeps no part of the spec before it: it asks. Read as an edit
+    # dropping every part, it was sent back to keep them and never asked (BIRD-Interact
+    # 2026-12-06/07: 15 follow-ups over five full runs ended "records.source_required").
+    d = score()
+    asking = {
+        "answerable": False,
+        "clarify": {
+            "kind": "term",
+            "term": "CSR",
+            "question": "How is CSR calculated?",
+            "reads_as": "computed",
+        },
+    }
+    engine = Edits([(asking, [])])
+    found = _followed(engine, d, held_spec(d), "and their CSR?")
+    assert found.status == "needs_clarification" and len(engine.asked) == 1
+    assert found.clarification is not None and found.clarification.term == "CSR"
+    assert "sent_back.unkept" not in [n.code for n in found.notes]
+
+
 def test_an_edit_keeping_the_definition_is_answered_on_the_first_reading():
     d = score()
     kept = {
