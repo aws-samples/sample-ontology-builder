@@ -10796,14 +10796,26 @@ export interface components {
             reading?: ("entries" | "holders") | null;
             /**
              * Aggregation
-             * @description 지표가 없을 때만. first·last: 대상마다 by 컬럼 순으로 첫·마지막 행의 column 값 (예: 첫 결제의 유형)
+             * @description 지표가 없을 때만. first·last: 대상마다 by 컬럼 순으로 첫·마지막 행의 column 값 (예: 첫 결제의 유형). list: 그룹마다(차원이 없으면 전체) 행들의 column 값을 separator로 이어 붙인 한 문자열 (예: 쉼표로 이은 이름들). 행마다 하나씩이라 같은 값도 거듭 나오고, 값이 없는 행은 빼며, 값이 하나도 없으면 null
              */
-            aggregation?: ("sum" | "count" | "count_distinct" | "avg" | "min" | "max" | "median" | "p90" | "p95" | "p99") | ("first" | "last") | null;
+            aggregation?: ("sum" | "count" | "count_distinct" | "avg" | "min" | "max" | "median" | "p90" | "p95" | "p99") | ("first" | "last" | "list") | null;
             /**
              * By
-             * @description first·last의 순서 컬럼 (같은 테이블의 시간 컬럼)
+             * @description first·last의 순서 컬럼 (같은 테이블의 시간 컬럼). list에서는 질문이 순서를 말할 때만 그 순서의 컬럼 (안쪽 질의의 순위 수치 m0… 포함). 비우면 값 순
              */
             by?: string | null;
+            /**
+             * Descending
+             * @description list에서 by가 큰 값부터일 때만 true (상위 n개를 높은 순으로)
+             * @default false
+             */
+            descending: boolean;
+            /**
+             * Separator
+             * @description list의 구분자. 질문이 다른 구분자를 말할 때만 바꾼다
+             * @default ,
+             */
+            separator: string;
             /**
              * Rows In
              * @description 이 측정값에만 걸리는 rows_in: 같은 대상이 어떤 테이블에 (다음 기간에) 행이 있는 경우만 (예: 리텐션의 분자)

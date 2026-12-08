@@ -33,6 +33,7 @@ Aggregation = Literal[
     "p99",
     "first",
     "last",
+    "list",
 ]
 DerivedOp = Literal[
     "difference",
@@ -308,8 +309,12 @@ class TimedMeasure:
     rows_in: tuple[BoundRowsIn, ...] = ()
     # Aggregates each row's time since the subject's row before (D13).
     gap: BoundGap | None = None
-    # first/last: the column rows are ordered by (definition table agg.first_last).
+    # first/last: the column rows are ordered by (definition table agg.first_last); list:
+    # the order its values are joined in, when said (definition table agg.list).
     by: BoundColumn | None = None
+    # list: joined from the largest `by` down, and with what between them.
+    descending: bool = False
+    separator: str = ", "
     # Aggregates each row's time between two of its dates (definition table between).
     between: BoundBetween | None = None
     # Counts only its rows within a window of days of another date (definition table window).
@@ -344,6 +349,8 @@ class TimelessMeasure:
     rows_in: tuple[BoundRowsIn, ...] = ()
     gap: BoundGap | None = None
     by: BoundColumn | None = None
+    descending: bool = False
+    separator: str = ", "
     between: BoundBetween | None = None
     window: BoundWindow | None = None
     expression: BoundExpression | None = None

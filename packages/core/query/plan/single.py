@@ -135,6 +135,8 @@ def _measure_type(m: BoundMeasure) -> str:
         return "DOUBLE"
     if m.agg in ("count", "count_distinct"):
         return "BIGINT"
+    if m.agg == "list":
+        return "VARCHAR"
     if m.gap is not None:
         return "DOUBLE"
     if m.between is not None:

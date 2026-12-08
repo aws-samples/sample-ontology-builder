@@ -61,7 +61,7 @@ def _simple(spec: QuerySpec) -> bool:
             or m.period_shift
             or m.ranked_by
             or m.reading
-            or m.aggregation in {"first", "last"}
+            or m.aggregation in {"first", "last", "list"}
             or m.labels
             for m in spec.measures
         )

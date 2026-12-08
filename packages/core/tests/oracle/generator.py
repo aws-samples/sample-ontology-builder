@@ -1795,6 +1795,85 @@ def first_value_over_example(c: Chooser, w: World | None = None) -> Example:
     return Example(w, spec, feats)
 
 
+# The values joined in one text (definition table agg.list): each group's own (in the
+# value's order, or a column's), the first n subjects of an inner query joined in their
+# ranking's order, and those both refuse or leave unplanned (no column; a fraction's text;
+# a comparison with a number).
+LIST_KINDS = ("plain", "ordered", "over_top", "no_column", "fraction", "compared")
+
+
+def list_example(c: Chooser, kind: str, w: World | None = None) -> Example:
+    """A question whose figure is its rows' values joined in one text, separator-said:
+    "the platforms of each player's payments, comma-separated", "the top 3 players' ids as
+    one string". Drawn apart, so the numbered examples stay as they were."""
+    w = w or world(c)
+    feats = set(w.features) | {f"agg.list.{kind}"}
+    separator = c.pick([", ", ", ", "; ", "|"])
+    if kind == "over_top":
+        inner = InnerQuery(
+            measures=[
+                c.pick(
+                    [
+                        Measure(table=PAY, aggregation="sum", column="amt", label="금액"),
+                        Measure(table=PAY, aggregation="count", label="건수"),
+                    ]
+                )
+            ],
+            dimensions=[
+                Dimension(table=PAY, column="player_id", label="대상"),
+                *(
+                    [Dimension(table=PAY, column="platform", label="플랫폼")]
+                    if c.chance(0.3)
+                    else []
+                ),
+            ],
+            top=Top(n=c.pick([1, 2, 3]), lowest=c.chance(0.3)) if c.chance(0.8) else None,
+        )
+        joined = Measure(
+            table="over",
+            aggregation="list",
+            column="d0",
+            by="m0" if c.chance(0.8) else None,
+            descending=c.chance(0.7),
+            separator=separator,
+            label="대상들",
+        )
+        by_platform = len(inner.dimensions) > 1 and c.chance(0.5)
+        spec = QuerySpec(
+            answerable=True,
+            over=inner,
+            measures=[joined],
+            dimensions=[Dimension(table="over", column="d1", label="플랫폼")]
+            if by_platform
+            else [],
+        )
+        return Example(w, spec, feats)
+    column = {"no_column": None, "fraction": "amt"}.get(kind, c.pick(["platform", "player_id"]))
+    joined = Measure(
+        table=PAY,
+        aggregation="list",
+        column=column,
+        by=c.pick([_time_column(w, PAY), "amt"]) if kind == "ordered" else None,
+        descending=kind == "ordered" and c.chance(0.5),
+        separator=separator,
+        label="값들",
+        filters=[_cond(c, PAY, "platform", "code")] if c.chance(0.3) else [],
+    )
+    # A text figure is never an order key; a count ranks the rows (D11).
+    spec_: dict[str, Any] = {
+        "measures": [Measure(table=PAY, aggregation="count", label="건수"), joined]
+    }
+    if c.chance(0.7):
+        spec_["dimensions"] = [
+            Dimension(table=PAY, column=c.pick(["player_id", "platform"]), label="대상")
+        ]
+    if c.chance(0.3):
+        spec_["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if kind == "compared":
+        spec_["compare"] = [MeasureCompare(measure=1, op=">", value=1)]
+    return Example(w, QuerySpec(answerable=True, **spec_), feats)
+
+
 CODES = "o.codes"
 # The column a set is of, the table counted, and the codes its values are.
 CODE_SET_ON = [
