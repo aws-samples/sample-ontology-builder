@@ -11,6 +11,8 @@ from core.knowledge.written_formula import (
     agrees,
     arithmetic_of,
     evaluate,
+    formula_said,
+    grouped,
     parse,
     read_formula,
     written_formula,
@@ -103,6 +105,45 @@ def test_the_forms_the_documents_write_their_arithmetic_in(arithmetic, values, e
 )
 def test_what_the_reader_does_not_read_is_no_formula(arithmetic):
     assert parse(arithmetic) is None
+
+
+@pytest.mark.parametrize(
+    "arithmetic",
+    [
+        # Functions, as a cybermarket formula writes them: never COUNT times txregistry.
+        "\\frac{COUNT(txregistry)}{(MAX(eventstamp) - MIN(eventstamp))}",
+        "Spread Percentage (SP) / volmeter",  # an aside
+        "Price \\times 10\\%",  # a tenth, or ten
+        "a \\times 0,5",  # a half, or 0 and 5
+        "(" * 40 + "a" + ")" * 40,  # past the groups read through
+        "-" * 300 + "a",  # past the tokens read through
+    ],
+)
+def test_what_reads_two_ways_or_past_its_bounds_is_no_formula(arithmetic):
+    assert parse(arithmetic) is None
+
+
+def test_a_comma_inside_a_number_is_no_cut_of_the_formula():
+    rate = "Rate = events / users \\times 1,000, per thousand users"
+    assert arithmetic_of(rate) == ["events / users \\times 1,000"]
+    [node] = read_formula(rate)
+    assert evaluate(node, {"events": 3, "users": 6}) == pytest.approx(500)
+    # Cut at its comma, "a times 0,5" was a times 0: no order is said of a number read
+    # two ways.
+    assert formula_said("X = a \\times 0,5") == "X = a \\times 0,5"
+
+
+def test_the_second_reading_runs_no_code_and_builds_no_number_past_a_float():
+    # "a(b)" is a call to Python, as a name before a group is to the reader: no product.
+    assert not agrees("a(b)", Node(op="*", left=Node(name="a"), right=Node(name="b")))
+    assert agrees("a \\frac{b}{c}", parse("a \\frac{b}{c}") or Node())
+    # Exact, 10^300 times 10^300 is an int past any float; read, it is said as written.
+    said = formula_said("X = 10^{300} \\times 10^{300}")
+    assert said.startswith("X = 10^{300} \\times 10^{300}")
+
+
+def test_the_order_says_a_number_with_every_digit_written():
+    assert grouped(parse("miles \\times 1.609344") or Node()) == "miles * 1.609344"
 
 
 def test_a_second_equal_side_is_read_on_its_own():
@@ -199,8 +240,6 @@ def test_a_question_saying_the_word_is_given_the_formula_as_written_and_its_orde
 
 
 def test_the_order_is_written_with_each_group_in_brackets():
-    from core.knowledge.written_formula import grouped
-
     [vas] = read_formula(written_formula(["Volatility-Adjusted Spread"], DOCUMENT) or "")
     assert grouped(vas) == "[Spread Percentage] / (volmeter * 0.1)"
     slip = parse("\\frac{dealcount}{bidunits or askunits} \\times spreadband")
