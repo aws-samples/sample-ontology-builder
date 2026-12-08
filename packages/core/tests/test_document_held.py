@@ -11,8 +11,10 @@ import pytest
 from test_query_semantics import column, loaded, snapshot, table
 from trino_duckdb import to_duckdb
 
+from core.analysis.json_text import JsonField
 from core.knowledge.document_definitions import DocumentDefinition, for_questions, formulas
 from core.knowledge.edit import TermAdd, apply_changes
+from core.knowledge.json_columns import with_field_columns
 from core.query.definition_choice import document_terms, with_document_held
 from core.query.document_held import document_id, minted
 from core.query.held import held_in, reference, shown
@@ -255,3 +257,90 @@ def test_a_question_saying_a_composed_word_holds_it_with_the_other_documents_def
     expected = minted(KNOWN, SKEW, [SKEW, DEPTH]).held
     assert expected is not None
     assert held_in(with_document_held(kept, question)) == {expected.id: expected}
+
+
+# A formula naming a JSON column's fields (BIRD-Interact's "levratio" of risk_profile):
+# the fields as the QuerySpec path reads them (core.knowledge.json_columns).
+RISK = "c.risk"
+FIELDED = snapshot(
+    [
+        table(
+            RISK,
+            [
+                column("market", "string", "code", values=["A", "B"]),
+                column(
+                    "profile",
+                    "string",
+                    "attribute",
+                    json_fields=[
+                        JsonField(path=["levratio"], kind="number", seen=3),
+                        JsonField(path=["margin", "used"], kind="number", seen=3),
+                        JsonField(path=["band"], kind="text", seen=3, values=["low", "high"]),
+                    ],
+                ),
+                column("capital", "double", "measure"),
+            ],
+        )
+    ]
+)
+
+
+def test_a_name_that_is_a_json_field_is_that_field_as_the_spec_path_reads_it():
+    leaf = minted(FIELDED, _doc("Leverage Load", "Leverage Load = levratio \\times capital")).held
+    assert leaf is not None and leaf.table == RISK and leaf.figure is not None
+    named = {e.column.column for e in (leaf.figure.left, leaf.figure.right) if e and e.column}
+    assert named == {"profile.levratio", "capital"}
+    # Its column and path, as the field column is named.
+    full = minted(FIELDED, _doc("Margin Share", "Margin Share = profile.margin.used / capital"))
+    assert full.held is not None
+    # A field of text is no figure; a name no field ends with is no field.
+    assert minted(FIELDED, _doc("X", "X = band / capital")).why == "not_number"
+    assert minted(FIELDED, _doc("X", "X = levmax / capital")).why == "name_unbound"
+    # Computed as written on the view the spec path reads.
+    spec = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": [
+                {
+                    "table": RISK,
+                    "aggregation": "sum",
+                    "expression": {"definition": leaf.id},
+                    "label": "load",
+                }
+            ],
+            "dimensions": [{"table": RISK, "column": "market", "label": "market"}],
+        }
+    )
+    view = with_field_columns(FIELDED)
+    put = placed(spec, {leaf.id: leaf})
+    result = compile_plan(view, put.spec, today_is=date(2026, 12, 8))
+    rows = {
+        RISK: [
+            ("A", '{"levratio": 2, "margin": {"used": 1}, "band": "low"}', 10.0),
+            ("A", '{"levratio": 3, "margin": {"used": 1}, "band": "high"}', 1.0),
+            ("B", '{"levratio": 0.5, "margin": {"used": 1}, "band": "low"}', 4.0),
+        ]
+    }
+    with loaded(FIELDED, rows) as db:
+        got = dict(db.execute(to_duckdb(result.sql)).fetchall())
+    assert got == {"A": pytest.approx(23.0), "B": pytest.approx(2.0)}
+
+
+def test_a_last_key_two_fields_or_a_column_end_with_is_neither():
+    two = FIELDED.model_copy(deep=True)
+    two.tables[0].columns.append(
+        column(
+            "other",
+            "string",
+            "attribute",
+            json_fields=[JsonField(path=["levratio"], kind="number", seen=3)],
+        )
+    )
+    assert minted(two, _doc("X", "X = levratio * 2")).why == "name_unbound"
+    # Its full name still says which.
+    assert minted(two, _doc("X", "X = other.levratio * 2")).held is not None
+    shadowed = FIELDED.model_copy(deep=True)
+    shadowed.tables[0].columns.append(column("levratio", "double", "measure"))
+    held = minted(shadowed, _doc("X", "X = levratio * 2")).held
+    assert held is not None and held.figure is not None and held.figure.left is not None
+    assert held.figure.left.column is not None and held.figure.left.column.column == "levratio"
