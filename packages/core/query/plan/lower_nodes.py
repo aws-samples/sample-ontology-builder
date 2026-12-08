@@ -442,7 +442,15 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
         if measure.expression is not None
         else ""
     )
-    return _empty_as_said(q, m, _aggregate(measure.agg, target, by, input_type=input_type), kept)
+    figure = _aggregate(
+        measure.agg,
+        target,
+        by,
+        input_type=input_type,
+        descending=measure.descending,
+        separator=measure.separator,
+    )
+    return _empty_as_said(q, m, figure, kept)
 
 
 def _select(q: _Query, shown: Project) -> exp.Select:

@@ -477,6 +477,18 @@ def _measure(
         if not m.by or target is None:
             raise ResolveError("measure.by", measure=m.label, aggregation=agg)
         by = bound_column(table, m.by)
+    if agg == "list":
+        # Each row's value joined in one text (definition table agg.list): a column's value,
+        # in the order said, else its own.
+        if target is None:
+            raise ResolveError("measure.needs_column", measure=m.label, aggregation=agg)
+        if not listed(target.type):
+            raise Unsupported("plan.unplanned", field=f"{source}.column")
+        by = bound_column(table, m.by) if m.by else None
+    elif m.descending or m.separator != ", ":
+        # A list's own fields on another figure: nothing reads them (I1).
+        field = "descending" if m.descending else "separator"
+        raise Unsupported("plan.unplanned", field=f"{source}.{field}")
     written = [
         (j, c, bound)
         for j, w in enumerate(conditions)
@@ -543,6 +555,8 @@ def _measure(
         else additivity(table, agg, column, divided is not None),
         gap=gap,
         by=by,
+        descending=agg == "list" and m.descending,
+        separator=m.separator,
         between=between,
         window=window,
         expression=expression,
@@ -1739,8 +1753,24 @@ def _top_per_group(spec: QuerySpec) -> BoundTopPerGroup | None:
     return BoundTopPerGroup(dimension=top.dimension, n=top.n, measure=top.measure)
 
 
+def listed(kind: str) -> bool:
+    """A column type whose values a list joins as each engine writes them alike: text, whole
+    numbers, days and true/false (a fraction's, a decimal's or a time's text is the
+    engine's own: Trino writes 1.5E0, a decimal's scale and a time's milliseconds)."""
+    base = kind.lower().split("(")[0].strip()
+    return base.startswith(("varchar", "char")) or base in _LISTED
+
+
+_LISTED = frozenset(
+    {"string", "text", "tinyint", "smallint", "int", "integer", "bigint", "date", "boolean"}
+)
+
+
 def figure_kind(m: BoundMeasure) -> str:
-    """`number`, or the type of the row's value a first, last, minimum or maximum picks."""
+    """`number`, the type of the row's value a first, last, minimum or maximum picks, or
+    `list`: values joined, which compare with nothing."""
+    if m.agg == "list":
+        return "list"
     plain = m.divided_by is None and m.gap is None and m.between is None
     if plain and m.agg in ("min", "max", "first", "last") and m.target is not None:
         return "number" if is_number(m.target.type) else m.target.type.lower()

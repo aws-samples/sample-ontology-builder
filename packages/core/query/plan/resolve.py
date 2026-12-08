@@ -439,6 +439,8 @@ def _inner_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> s
         agg, table, target = m.aggregation, m.table, m.column
     if agg in ("count", "count_distinct"):
         return "bigint"
+    if agg == "list":
+        return "string"
     if agg in ("min", "max", "first", "last") and table and target:
         # A row's own value (a first purchase's kind, a first day): its column's type, as
         # phase 1 reads it (compiler/over.py).

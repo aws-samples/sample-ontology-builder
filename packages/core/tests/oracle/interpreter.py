@@ -1432,7 +1432,9 @@ class Figure:
     key_target: bool = False  # count_distinct over a verified one-column key
     who: Any = None  # D22: the table's row identity of `column`, if it has one
     own_date: str | None = None  # the metric's time_column (D12)
-    by: str | None = None  # first/last: the column rows are ordered by (D22)
+    by: str | None = None  # first/last: the column rows are ordered by (D22); list: its order
+    descending: bool = False  # list: from the largest `by` (definition table agg.list)
+    separator: str = ", "  # list: what its values are joined with
     between: contract.Between | None = None  # D24
     window: contract.Window | None = None  # D25, the figure's own
     shift: str | None = None  # D26
@@ -1625,6 +1627,8 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
 
 def _figure_kind(data: Data, f: Figure | DerivedFigure | LabelFigure) -> str:
     """`number`, or the type of the row's value a first, last, minimum or maximum picks."""
+    if isinstance(f, Figure) and f.agg == "list":
+        return "list"  # values joined compare with nothing
     if not isinstance(f, Figure) or f.divide_by or f.gap or f.between or not f.column:
         return "number"
     if f.agg not in ("min", "max", "first", "last"):
@@ -1671,6 +1675,14 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         if not m.by or not column:
             raise Undefined("measure.by", f"{agg} needs a column and by")
         data.column(table, m.by)
+    if agg == "list":
+        # Definition table agg.list: each row's value of one column, joined as text.
+        if not column:
+            raise Undefined("measure.column", f"{agg} needs a column")
+        if not _listed(data.column(table, column).type):
+            raise uncovered("measure.list_type", data.column(table, column).type)
+        if m.by:
+            data.column(table, m.by)
     if m.between is not None and column:
         raise Undefined("between.column", "a between's value is its time")
     if m.gap is not None:
@@ -1693,7 +1705,9 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         key_target=agg == "count_distinct" and _key_target(data.table(table), column),
         who=row_identity(data.table(table), column),
         own_date=metric_time,
-        by=m.by if agg in ("first", "last") else None,
+        by=m.by if agg in ("first", "last", "list") else None,
+        descending=agg == "list" and m.descending,
+        separator=m.separator,
         between=m.between,
         window=m.window,
         shift=m.period_shift,
@@ -2826,6 +2840,8 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
     """The figure over its rows. D6 for the empty cases."""
     if f.agg in ("first", "last"):
         return _first_last(f, counted)
+    if f.agg == "list":
+        return _joined(f, counted)
     if f.gap is not None or f.between is not None or f.expression is not None:
         values = [c.gap for c in counted if c.gap is not None]
     elif f.column is None:
@@ -2882,6 +2898,49 @@ def _first_last(f: Figure, counted: list[Counted]) -> Any:
     best = (min if f.agg == "first" else max)(o for o, _ in ordered)
     values = list(dict.fromkeys(c.row.get(f.column) for o, c in ordered if o == best))
     return values[0] if len(values) == 1 else Loose(tuple(values))
+
+
+def _listed(kind: str) -> bool:
+    """Definition table agg.list: the types whose text both engines write alike (text,
+    whole numbers, days, true/false); a fraction's, a decimal's and a time's are not."""
+    base = kind.lower().split("(")[0].strip()
+    return base.startswith(("varchar", "char")) or base in {
+        "string",
+        "text",
+        "tinyint",
+        "smallint",
+        "int",
+        "integer",
+        "bigint",
+        "date",
+        "boolean",
+    }
+
+
+def _text(v: Any) -> str:
+    """A value as Trino's CAST(... AS VARCHAR) writes it."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, date):
+        return v.isoformat()
+    return str(v)
+
+
+def _joined(f: Figure, counted: list[Counted]) -> Any:
+    """Definition table agg.list: every counted row's value (equal ones each time, a row of
+    none left out) as text, in the order of `by` (from the largest when descending, NULL
+    last), ties and an unsaid order by the value; joined by the separator, NULL when no row
+    has a value."""
+    assert f.column is not None
+    rows = [c.row for c in counted if c.row.get(f.column) is not None]
+    if not rows:
+        return None
+    rows.sort(key=lambda r: r[f.column])
+    if f.by is not None:
+        known = [r for r in rows if r.get(f.by) is not None]
+        known.sort(key=lambda r: _order_value(r[f.by]), reverse=f.descending)
+        rows = known + [r for r in rows if r.get(f.by) is None]
+    return f.separator.join(_text(r[f.column]) for r in rows)
 
 
 def number(v: Any, zero: bool = True) -> float | None:

@@ -833,13 +833,23 @@ class Measure(BaseModel):
         description="지표의 조건이 dynamics가 sticky인 값을 거를 때만 반드시: entries(그날 새로 "
         "그 값이 된 대상) 또는 holders(그날 그 값인 대상). 그 밖에는 비움",
     )
-    aggregation: Aggregation | Literal["first", "last"] | None = Field(
+    aggregation: Aggregation | Literal["first", "last", "list"] | None = Field(
         default=None,
         description="지표가 없을 때만. first·last: 대상마다 by 컬럼 순으로 첫·마지막 행의 "
-        "column 값 (예: 첫 결제의 유형)",
+        "column 값 (예: 첫 결제의 유형). list: 그룹마다(차원이 없으면 전체) 행들의 column "
+        "값을 separator로 이어 붙인 한 문자열 (예: 쉼표로 이은 이름들). 행마다 하나씩이라 "
+        "같은 값도 거듭 나오고, 값이 없는 행은 빼며, 값이 하나도 없으면 null",
     )
     by: str | None = Field(
-        default=None, description="first·last의 순서 컬럼 (같은 테이블의 시간 컬럼)"
+        default=None,
+        description="first·last의 순서 컬럼 (같은 테이블의 시간 컬럼). list에서는 질문이 "
+        "순서를 말할 때만 그 순서의 컬럼 (안쪽 질의의 순위 수치 m0… 포함). 비우면 값 순",
+    )
+    descending: bool = Field(
+        default=False, description="list에서 by가 큰 값부터일 때만 true (상위 n개를 높은 순으로)"
+    )
+    separator: str = Field(
+        default=", ", description="list의 구분자. 질문이 다른 구분자를 말할 때만 바꾼다"
     )
     rows_in: list[RowsIn] = Field(
         default=[],
