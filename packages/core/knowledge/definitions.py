@@ -496,10 +496,13 @@ def pair_query(
         period = Period(start=end - timedelta(days=DAYS - 1), end=end)
     elif not all(t.rows is not None and t.rows <= WHOLE_ROWS for t in tables):
         return None
+    # Every day of them is a row, of no rows too (fill): the two agree only where both
+    # count 0 on a day either has none of (empty.zero: unasked, only the days of rows).
+    day = Dimension(table=a.table, column=dates[0], label="day", time_grain="day", fill=True)
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(metric=a.id, label="a"), Measure(metric=b.id, label="b")],
-        dimensions=[Dimension(table=a.table, column=dates[0], label="day", time_grain="day")],
+        dimensions=[day],
         period=period,
     )
     try:
