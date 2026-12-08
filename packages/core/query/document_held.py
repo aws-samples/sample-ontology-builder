@@ -13,6 +13,12 @@ and a hash, the prefix reserved for it), it is source-based and not approved (์
 the question saying its word, never stored with the knowledge. A conversation's own
 definition of the same word is the person's: theirs is held, this one not.
 
+A name that is no column of the catalog but the word of another of its documents' definitions
+("CQI = CUR \\times credscore", CUR a definition of its own) is that definition's formula,
+read by code in its place (composed): the figure is one tree of columns, checked as any is,
+and a part not minted itself is the whole's reason ("part_" and the part's). A name two
+definitions say, or a definition read again inside itself, is none.
+
 What is not minted, and why (Minted.why): no formula written; a formula the reader does
 not read, or whose value differs from the formula as written; words after it saying a
 number it does not (a rule it does not read: "each component is capped at 1.0"); a name
@@ -23,7 +29,8 @@ audit ยง12).
 """
 
 import hashlib
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 
 from core.knowledge.concept_inference import numeric_columns
 from core.knowledge.document_definitions import DocumentDefinition
@@ -50,22 +57,21 @@ def document_id(document: str, word: str) -> str:
     return DOCUMENT_PREFIX + hashlib.sha256(key.encode()).hexdigest()[:8]
 
 
-def minted(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> Minted:
+def minted(
+    snapshot: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    others: Sequence[DocumentDefinition] = (),
+) -> Minted:
     """`d`'s formula as an executable definition on `snapshot` (module doc), or the reason
-    it is none."""
-    if not d.formula:
-        return Minted(None, "no_formula")
-    node, why = checked(d.formula)
-    if node is None:
-        return Minted(None, why)
-    if numbers_of(d.formula) - numbers_of(" ".join(arithmetic_of(d.formula))):
-        # The words after the arithmetic say a number it does not ("each component is
-        # capped at 1.0"): a rule of the computation the reader does not read.
-        return Minted(None, "clause_number")
+    it is none. `others`: the documents' definitions a name of it may be (composed)."""
     by_name: dict[str, list[tuple[str, str]]] = {}
     for t in snapshot.tables:
         for c in t.columns:
             by_name.setdefault(c.name.casefold(), []).append((t.id, c.name))
+    used: list[DocumentDefinition] = []
+    node, why = _tree(d, by_name, others, (), used)
+    if node is None:
+        return Minted(None, why)
     numbers = numeric_columns(snapshot)
     bound: dict[str, tuple[str, str]] = {}
     for name in node.names():
@@ -90,9 +96,65 @@ def minted(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> Minted:
             kind="figure",
             table=next(iter(tables)),
             figure=figure,
-            words=d.formula,
+            # Composed: each part's formula as written after the whole's.
+            words="; ".join([d.formula, *(u.formula for u in used)]),
             whole=True,
         )
+    )
+
+
+def _tree(
+    d: DocumentDefinition,
+    by_name: dict[str, list[tuple[str, str]]],
+    others: Sequence[DocumentDefinition],
+    within: tuple[str, ...],
+    used: list[DocumentDefinition],
+) -> tuple[Node | None, Reason]:
+    """`d`'s formula read by code, each name no column is but another definition's word
+    replaced by that definition's own tree (composed), or why none."""
+    if not d.formula:
+        return None, "no_formula"
+    node, why = checked(d.formula)
+    if node is None:
+        return None, why
+    if numbers_of(d.formula) - numbers_of(" ".join(arithmetic_of(d.formula))):
+        # The words after the arithmetic say a number it does not ("each component is
+        # capped at 1.0"): a rule of the computation the reader does not read.
+        return None, "clause_number"
+    parts: dict[str, Node] = {}
+    for name in node.names():
+        if name.casefold() in by_name:
+            continue
+        said = [o for o in others if o.word != d.word and _says(o, name)]
+        if not said:
+            continue
+        if len(said) > 1:
+            return None, "name_ambiguous"
+        if said[0].word in within:
+            return None, "part_cycle"
+        part, why = _tree(said[0], by_name, others, (*within, d.word), used)
+        if part is None:
+            return None, why if why.startswith("part_") else f"part_{why}"
+        parts[name] = part
+        if said[0] not in used:
+            used.append(said[0])
+    return (_composed(node, parts) if parts else node), ""
+
+
+def _says(d: DocumentDefinition, name: str) -> bool:
+    """`name` is one of the forms `d`'s word is said by (definition_choice.word_forms)."""
+    from core.query.definition_choice import word_forms
+
+    return name.strip().casefold() in {f.casefold() for f in word_forms(d.word)}
+
+
+def _composed(node: Node, parts: dict[str, Node]) -> Node:
+    if node.name is not None:
+        return parts.get(node.name, node)
+    return replace(
+        node,
+        left=_composed(node.left, parts) if node.left is not None else None,
+        right=_composed(node.right, parts) if node.right is not None else None,
     )
 
 

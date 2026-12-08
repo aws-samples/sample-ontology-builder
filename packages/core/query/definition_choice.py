@@ -466,12 +466,16 @@ def with_document_held(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeS
     by_word = {d.word: d for d in _formulas(snapshot, question)}
     if not by_word:
         return snapshot
+    # A name of a formula may be another definition's word (document_held: composed).
+    others = getattr(snapshot, "_document_definitions", None) or []
     terms = []
     changed = False
     for t in snapshot.terms:
         d = by_word.get(t.term)
         held = (
-            minted(snapshot, d).held if d is not None and t.source.startswith("document:") else None
+            minted(snapshot, d, others).held
+            if d is not None and t.source.startswith("document:")
+            else None
         )
         if held is not None and t.held is None:
             t = t.model_copy(update={"held": held.model_dump(mode="json")})
