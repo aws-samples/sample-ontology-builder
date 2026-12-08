@@ -400,9 +400,10 @@ def tool_spec(
     # The authoring tool always asks for the nullable declaration. Stored legacy
     # QuerySpecs still default to None; only fresh record lists require a table.
     schema["required"] = list(dict.fromkeys([*schema.get("required", []), "records_from"]))
-    if snapshot is not None and not membership and shown_held(snapshot):
+    if snapshot is not None and shown_held(snapshot):
         # A definition held in this conversation is written by its id: the reference is the
-        # schema's only while one is (a request without one is as before).
+        # schema's only while one is (a request without one is as before), for either
+        # writer, as the catalog and the rules name it by its id alone for either.
         schema = with_references(schema)
     if snapshot and snapshot.identifier_format == "scoped-v1":
         for model in [schema, *schema.get("$defs", {}).values()]:
