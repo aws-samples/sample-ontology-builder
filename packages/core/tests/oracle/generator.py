@@ -39,6 +39,7 @@ from core.query.spec import (
     Case,
     CaseBranch,
     ColumnRef,
+    ColumnsCompared,
     Condition,
     ConditionTree,
     DatePoint,
@@ -2156,7 +2157,16 @@ def expression_example(c: Chooser, kind: str | None = None) -> Example:
 # The kinds drawn: an alternative across columns, a complement, numbers of the row compared
 # (the question's and a figure's own), a figure's own tree, a case in a number of the row,
 # rows broken down by labels, groups labelled by their figures; then each refusal.
-CONDITION_KINDS = ("any_of", "none_of", "compared", "own", "case", "row_labels", "group_labels")
+CONDITION_KINDS = (
+    "any_of",
+    "none_of",
+    "compared",
+    "own",
+    "case",
+    "row_labels",
+    "group_labels",
+    "columns",
+)
 CONDITION_REFUSED = (
     "too_deep",
     "too_many",
@@ -2166,6 +2176,7 @@ CONDITION_REFUSED = (
     "as_figure",
     "labels_fields",
     "entries_alternative",
+    "columns_unlike",
 )
 
 
@@ -2203,6 +2214,60 @@ def _compared(c: Chooser) -> ConditionTree:
         )
     value = c.pick([0, 1, 1.25, 2.5, -1, 3])
     return ConditionTree(compared=NumbersCompared(expression=_row_number(c), op=op, value=value))
+
+
+# Two columns of a purchase's row of one kind (cond.columns, D36b): its country shipped to
+# and its player's (an N:1 join), its budget and its amount or count, its days.
+_LIKE_COLUMNS = (
+    ((PAY, "ship_to"), (PLAYERS, "country")),
+    ((PAY, "budget"), (PAY, "amt")),
+    ((PAY, "qty"), (PAY, "budget")),
+    ((PAY, "paid_on"), (PLAYERS, "signup_on")),
+)
+# And of two kinds: a text with a number, a number with a day (refused by both).
+_UNLIKE_COLUMNS = (
+    ((PAY, "ship_to"), (PAY, "amt")),
+    ((PAY, "budget"), (PLAYERS, "signup_on")),
+    ((PLAYERS, "country"), (PAY, "qty")),
+)
+
+
+def columns_world(c: Chooser) -> World:
+    """`expression_world`, its purchases holding the country each is shipped to (a player's
+    country or another) and a budget beside the amount."""
+    w = expression_world(c)
+    pay = w.snapshot.table(PAY)
+    columns = [
+        *pay.columns,
+        _col("ship_to", "string", "code", values=["KR", "JP", "US"]),
+        _col("budget", "decimal(10,2)", "measure"),
+    ]
+    w.rows[PAY] = [
+        (
+            *r,
+            c.pick(["KR", "JP", "US", None]),
+            c.pick([Decimal("0"), Decimal("1.00"), Decimal("3.00"), Decimal("12.50"), None]),
+        )
+        for r in w.rows[PAY]
+    ]
+    tables = [
+        pay.model_copy(update={"columns": columns}) if t.id == PAY else t for t in w.snapshot.tables
+    ]
+    w.snapshot = w.snapshot.model_copy(update={"tables": tables})
+    return w
+
+
+def _two_columns(c: Chooser, pairs=_LIKE_COLUMNS) -> ConditionTree:
+    (a, b) = c.pick(list(pairs))
+    if c.chance(0.5):
+        a, b = b, a
+    return ConditionTree(
+        columns=ColumnsCompared(
+            column=ColumnRef(table=a[0], column=a[1]),
+            op=c.pick(["=", "!=", ">", ">=", "<", "<="]),
+            other=ColumnRef(table=b[0], column=b[1]),
+        )
+    )
 
 
 def _tree(c: Chooser, w: World, kind: str, depth: int = 1, compared: float = 0.3) -> ConditionTree:
@@ -2279,7 +2344,7 @@ def condition_example(c: Chooser, kind: str | None = None) -> Example:
     kind = kind or c.pick([*CONDITION_KINDS, *CONDITION_REFUSED])
     if kind == "entries_alternative":
         return _entries_alternative(c)
-    w = expression_world(c)
+    w = columns_world(c) if kind in ("columns", "columns_unlike") else expression_world(c)
     feats = set(w.features) | {f"condition.{kind}"}
     agg = c.pick(["count", "sum", "count_distinct", "max"])
     column = {"sum": "amt", "max": "price", "count_distinct": "player_id"}.get(agg)
@@ -2327,6 +2392,31 @@ def condition_example(c: Chooser, kind: str | None = None) -> Example:
         measures.append(Measure(label="상태", labels=_labels(c, lambda: _figures_tree(c, n))))
         if c.chance(0.4):
             extra["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<=", "!="]), value=1)]
+    elif kind == "columns":
+        place = c.int(0, 3)
+        if place == 0:
+            filters.append(_two_columns(c))
+        elif place == 1:
+            tree_kind = c.pick(["any_of", "none_of", "all_of"])
+            items = [_two_columns(c), _leaf(c, w), *([_compared(c)] if c.chance(0.3) else [])]
+            filters.append(ConditionTree.model_validate({tree_kind: items}))
+        elif place == 2:
+            measures.append(
+                Measure(table=PAY, aggregation="count", label="곁", filters=[_two_columns(c)])
+            )
+        else:
+            branch = CaseBranch(when=_two_columns(c), then=_own_number(c))
+            otherwise = c.pick([None, Expression(number=0)])
+            measures = [
+                Measure(
+                    table=PAY,
+                    aggregation=c.pick(["sum", "max"]),
+                    label="점수",
+                    expression=Expression(case=Case(branches=[branch], otherwise=otherwise)),
+                )
+            ]
+    elif kind == "columns_unlike":
+        filters.append(_two_columns(c, _UNLIKE_COLUMNS))
     elif kind == "too_deep":
         filters.append(_nested(c, w, CONDITION_DEPTH + 1))
     elif kind == "too_many":

@@ -35,6 +35,7 @@ from core.query.plan.resolve_tables import _condition, _reached, _typed_check, k
 from core.query.spec import (
     CONDITION_DEPTH,
     CONDITION_NODES,
+    ColumnsCompared,
     Condition,
     ConditionTree,
     Expression,
@@ -147,6 +148,8 @@ def _bound_condition(
         kind_of(left, measure)  # refused here when past what a decimal holds
         kind_of(right, measure)
         return BoundCompared(left, x.op, right)
+    if c.columns is not None:
+        return columns_compared(snapshot, counted, c.columns, f"{field}.columns")
     kind: Literal["all_of", "any_of", "none_of"] = (
         "all_of" if c.all_of else "any_of" if c.any_of else "none_of"
     )
@@ -157,6 +160,44 @@ def _bound_condition(
             for i, inner in enumerate(c.items)
         ),
     )
+
+
+def columns_compared(
+    snapshot: KnowledgeSnapshot, counted: str, x: ColumnsCompared, field: str
+) -> BoundCompared:
+    """Two columns of a row of `counted` compared (definition table cond.columns), each
+    reached as a filter's column is (its own table, or one an N:1 join reaches), both of one
+    kind (value_kind): Trino compares no text with a number nor a date with a text
+    (TYPE_MISMATCH), so one of another kind is refused as a figure of another kind is."""
+    left = _reached(
+        snapshot, counted, x.column.table, x.column.column, via=x.column.via, field=field
+    )
+    right = _reached(snapshot, counted, x.other.table, x.other.column, via=x.other.via, field=field)
+    if value_kind(left.type) != value_kind(right.type):
+        raise ResolveError(
+            "compare.unlike",
+            measure=left.label or left.name,
+            kind=left.type.lower(),
+            other=right.label or right.name,
+        )
+    return BoundCompared(left, x.op, right, written="columns")
+
+
+def value_kind(type_: str) -> str:
+    """The kind of a column's values two columns compared must share: a number (of any
+    numeric type), a text, a date, a timestamp, a truth value; another type its own."""
+    kind = type_.lower().replace(" ", "")
+    if is_number(kind):
+        return "number"
+    for name, prefixes in (
+        ("text", ("varchar", "char", "string")),
+        ("timestamp", ("timestamp",)),
+        ("date", ("date",)),
+        ("boolean", ("boolean",)),
+    ):
+        if kind.startswith(prefixes):
+            return name
+    return kind
 
 
 def _other(e: Expression | None) -> Expression:

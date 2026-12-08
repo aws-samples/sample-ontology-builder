@@ -222,11 +222,15 @@ BoundExpression = BoundColumn | BoundNumber | BoundMapped | BoundArithmetic | Bo
 @dataclass(frozen=True)
 class BoundCompared:
     """A number computed on each row compared with another (a number written: BoundNumber),
-    definition table cond.tree: a row of no number on either side holds no comparison."""
+    definition table cond.tree: a row of no number on either side holds no comparison. Two
+    columns of the row compared (cond.columns, `written` "columns") are its two sides, each
+    a column of one kind, a text or a date as well as a number."""
 
     left: BoundExpression
     op: CompareOp
     right: BoundExpression
+    # The spec's field it is written as: numbers compared, or two columns (cond.columns).
+    written: Literal["compared", "columns"] = "compared"
     # Where the spec writes it, when it is a list's own condition (nodes.read_paths): the
     # branches of one inside a tree are read by their place in it.
     source: SpecPath = ""

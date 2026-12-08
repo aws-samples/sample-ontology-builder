@@ -1445,6 +1445,8 @@ def condition_paths(c: BoundCondition, at: SpecPath) -> Iterator[SpecPath]:
     if isinstance(c, BoundTree):
         for i, inner in enumerate(c.items):
             yield from condition_paths(inner, f"{at}.{c.kind}[{i}]")
+    elif isinstance(c, BoundCompared) and c.written == "columns":
+        yield f"{at}.columns"
     elif isinstance(c, BoundCompared):
         yield f"{at}.compared"
         yield from expression_paths(c.left, f"{at}.compared.expression")

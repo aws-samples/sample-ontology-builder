@@ -602,11 +602,29 @@ class NumbersCompared(BaseModel):
         return self
 
 
+class ColumnsCompared(BaseModel):
+    """Two columns of the same row compared with each other (definition table
+    cond.columns): the row's value of one with its value of the other, both of one kind (a
+    number with a number, a text, a date or a time with one of its own type), as stored. A
+    row of no value on either side holds no comparison, `!=` none either."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column: ColumnRef = Field(
+        description="견주는 컬럼 (조건을 거는 행의 테이블, 또는 N:1 조인으로 닿는 테이블)"
+    )
+    op: CompareOp
+    other: ColumnRef = Field(
+        description="같은 행에서 견줄 다른 컬럼 (값이 아니라 컬럼): 출발지와 도착지가 다른 행처럼"
+    )
+
+
 class ConditionTree(BaseModel):
     """A node of a condition tree (definition table cond.tree): the rows where every one of
     its conditions holds (all_of), at least one (any_of) or none (none_of); or a leaf that
-    is no column's condition: a number computed on each row compared (compared), or a
-    group's figure compared (figure: the branches of a measure's labels only). Its other
+    is no column's condition: a number computed on each row compared (compared), two
+    columns of the row compared (columns), or a group's figure compared (figure: the
+    branches of a measure's labels only). Its other
     leaves are Conditions on a column, each read as a filter is. Exactly one of them."""
 
     model_config = ConfigDict(extra="forbid")
@@ -622,6 +640,11 @@ class ConditionTree(BaseModel):
     )
     compared: NumbersCompared | None = Field(
         default=None, description="행마다 계산한 수를 숫자나 다른 식과 견주는 조건"
+    )
+    columns: ColumnsCompared | None = Field(
+        default=None,
+        description="같은 행의 두 컬럼을 서로 견주는 조건 (수가 아닌 글자·날짜 컬럼도): "
+        "어느 쪽이든 값이 없는 행은 맞지 않는다",
     )
     figure: MeasureCompare | None = Field(
         default=None,
@@ -642,14 +665,15 @@ class ConditionTree(BaseModel):
             bool(self.any_of),
             bool(self.none_of),
             self.compared is not None,
+            self.columns is not None,
             self.figure is not None,
             self.definition is not None,
         ]
         if sum(kinds) != 1:
             raise PydanticCustomError(
                 "condition_node",
-                "a condition tree node is one of all_of, any_of, none_of, compared, figure, "
-                "definition",
+                "a condition tree node is one of all_of, any_of, none_of, compared, columns, "
+                "figure, definition",
             )
         return self
 
@@ -661,13 +685,15 @@ class ConditionTree(BaseModel):
 
 def condition_leaves(
     c: Condition | ConditionTree,
-) -> Iterator[Condition | NumbersCompared | MeasureCompare]:
+) -> Iterator[Condition | NumbersCompared | ColumnsCompared | MeasureCompare]:
     """Every leaf of a condition (itself, when it is one), in order: a held definition not
     yet expanded holds none."""
     if isinstance(c, Condition):
         yield c
     elif c.compared is not None:
         yield c.compared
+    elif c.columns is not None:
+        yield c.columns
     elif c.figure is not None:
         yield c.figure
     else:
@@ -735,6 +761,8 @@ def condition_columns(c: Condition | ConditionTree) -> list[tuple[str, str]]:
             found.append((x.table, x.column))
         elif isinstance(x, NumbersCompared):
             found += x.expression.columns() + (x.other.columns() if x.other else [])
+        elif isinstance(x, ColumnsCompared):
+            found += [(x.column.table, x.column.column), (x.other.table, x.other.column)]
     return found
 
 
@@ -1394,7 +1422,8 @@ class QuerySpec(BaseModel):
     filters: list[Condition | ConditionTree] = Field(
         default=[],
         description="질문의 행 조건: 모두 맞는 행만(AND). 서로 다른 컬럼의 또는(OR)·아닌(NOT)과 "
-        "행마다 계산한 수의 비교는 조건 나무(any_of·all_of·none_of·compared)로",
+        "행마다 계산한 수의 비교, 같은 행의 두 컬럼끼리의 비교는 조건 나무"
+        "(any_of·all_of·none_of·compared·columns)로",
     )
     # Which figure in time the question asks for, in its own words: a count over the
     # period ("7월 활성 유저 수"), the state of each day ("그날 기준", "보유"), a total

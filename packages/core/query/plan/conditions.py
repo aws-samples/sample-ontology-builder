@@ -249,7 +249,7 @@ def _group_condition(
     label: str,
     source: str,
 ) -> BoundFigureCondition:
-    if isinstance(c, Condition) or c.compared is not None:
+    if isinstance(c, Condition) or c.compared is not None or c.columns is not None:
         raise ResolveError("labels.row_on_group", measure=label)
     if c.figure is not None:
         return figure_compared(spec, kinds, c.figure, source)
