@@ -23,13 +23,12 @@ audit §12).
 """
 
 import hashlib
-import re
 from dataclasses import dataclass
 
 from core.knowledge.concept_inference import numeric_columns
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import KnowledgeSnapshot
-from core.knowledge.written_formula import Node, agrees, arithmetic_of, evaluate, parse
+from core.knowledge.written_formula import Node, arithmetic_of, checked, evaluate, numbers_of
 from core.query.held import DOCUMENT_PREFIX, HeldDefinition
 from core.query.spec import ColumnRef, Expression
 
@@ -56,13 +55,10 @@ def minted(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> Minted:
     it is none."""
     if not d.formula:
         return Minted(None, "no_formula")
-    sides = arithmetic_of(d.formula)
-    node = parse(sides[0]) if sides else None
+    node, why = checked(d.formula)
     if node is None:
-        return Minted(None, "unread")
-    if not agrees(sides[0], node):
-        return Minted(None, "value_differs")
-    if _numbers(d.formula) - _numbers(" ".join(sides)):
+        return Minted(None, why)
+    if numbers_of(d.formula) - numbers_of(" ".join(arithmetic_of(d.formula))):
         # The words after the arithmetic say a number it does not ("each component is
         # capped at 1.0"): a rule of the computation the reader does not read.
         return Minted(None, "clause_number")
@@ -98,14 +94,6 @@ def minted(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> Minted:
             whole=True,
         )
     )
-
-
-# A number written on its own (not of a name: rsi14spot, ipcountrynum).
-_NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w])")
-
-
-def _numbers(text: str) -> set[float]:
-    return {float(n) for n in _NUMBER.findall(text)}
 
 
 def _expression(node: Node, bound: dict[str, tuple[str, str]]) -> Expression:

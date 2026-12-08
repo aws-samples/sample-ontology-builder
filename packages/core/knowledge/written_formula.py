@@ -13,13 +13,20 @@ What it reads (LaTeX or plain text): numbers (a power of a number written out: 1
 10^{-2}), names (\\text{X}, an escaped \\_, words and spaces between operators), + - and a
 leading minus, * \\times \\cdot and the multiplication signs, / and the division sign,
 \\frac{a}{b}, grouping by ( ) [ ] { } and \\left( \\right), a name or a group raised to -1
-(1/x), 2 or 3 (x·x, x·x·x). What it reads as no formula: anything else (a root, an
-exponential, |x|, a case, a comparison; "a or b" between names is one name no column
-holds): the words are still the formula as written, never read otherwise.
+(1/x), 2 or 3 (x·x, x·x·x), and "\\times 100\\%" as the number of percent it says. What it
+reads as no formula: anything else (a root, an exponential, |x|, a case, a comparison;
+"a or b" between names is one name no column holds), any other percent ("\\times 10\\%" is a
+tenth to one reader and ten to another), a name before a group ("COUNT(x)" is a function,
+"Spread Percentage (SP)" an aside: neither is a product), a comma inside a number other
+than a thousand's (1,000 is read as the languages a project is read in write it; "0,5" is
+a half, or 0 and 5): the words are still the formula as written, never read otherwise.
 """
 
+import ast
 import math
+import operator
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -27,6 +34,11 @@ Op = Literal["+", "-", "*", "/"]
 
 # The most nodes a formula is read into; past it, none (Expression's own bound is larger).
 MOST_NODES = 64
+# The most tokens and groups inside one another a line is read through, before reading it:
+# a document's line is no input to descend into without a bound (a formula of MOST_NODES
+# is far inside both).
+MOST_TOKENS = 4 * MOST_NODES
+MOST_DEPTH = 16
 
 
 @dataclass(frozen=True)
@@ -57,9 +69,10 @@ class Node:
 def grouped(node: Node) -> str:
     """The tree written with each group in brackets: what it computes first is said, never
     left to a reader ("[Spread Percentage] / (volmeter * 0.1)"). A name of more than one
-    word in square brackets: one name as written ("[bidunits or askunits]")."""
+    word in square brackets: one name as written ("[bidunits or askunits]"). A number with
+    every digit it is written with (1.609344, never the six of `g`: 1.60934)."""
     if node.number is not None:
-        return f"{node.number:g}"
+        return f"{node.number:.15g}"
     if node.name is not None:
         return f"[{node.name}]" if len(node.name.split()) > 1 else node.name
     assert node.left is not None and node.right is not None
@@ -124,16 +137,38 @@ def arithmetic_of(formula: str) -> list[str]:
 
 def _before_comma(text: str) -> str:
     """The words before the first comma outside any group: what follows is said of it
-    ("custlifeval, which factors in ..."), never its arithmetic."""
+    ("custlifeval, which factors in ..."), never its arithmetic. A comma between digits is
+    of a number (a thousand's, or no number read: _thousands), never a clause's: cut there,
+    "a \\times 1,000" would be read as a times 1."""
     depth = 0
     for i, c in enumerate(text):
         if c in "({[":
             depth += 1
         elif c in ")}]":
             depth -= 1
-        elif c == "," and depth == 0:
+        elif c == "," and depth == 0 and not (text[i - 1 : i] + text[i + 1 : i + 2]).isdigit():
             return text[:i]
     return text
+
+
+# A comma between a digit and three more (and no further digit) groups a number's thousands
+# (1,000 and LaTeX's 1{,}000), as the languages a project is read in write it. Any other
+# comma between digits is left, for the reader to read as no number ("0,5": a half or 0
+# and 5).
+_THOUSANDS = re.compile(r"(?<=\d)(?:,|\{,\})(?=\d{3}(?!\d))")
+
+
+def _thousands(text: str) -> str:
+    return _THOUSANDS.sub("", text)
+
+
+# A number written on its own (not of a name: rsi14spot, ipcountrynum).
+_OWN_NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w])")
+
+
+def numbers_of(text: str) -> set[float]:
+    """The numbers a text writes on their own, a thousand's comma read as written."""
+    return {float(n) for n in _OWN_NUMBER.findall(_thousands(text))}
 
 
 # ======================================================================================
@@ -157,7 +192,7 @@ _CONTROLS = {"\t": "\\t", "\f": "\\f", "\b": "\\b", "\r": "\\r", "\v": "\\v"}
 
 def _normalized(text: str) -> str:
     out = re.sub(r"[\t\f\b\r\v](?=[a-z])", lambda m: _CONTROLS[m.group()], text)
-    out = out.replace("$", " ").replace("{,}", "")
+    out = _thousands(out.replace("$", " "))
     # A name's subscript is of the name: SSE_{avg} is SSE_avg.
     out = re.sub(
         r"([A-Za-z0-9])_\{([A-Za-z0-9_ ]*)\}",
@@ -166,7 +201,10 @@ def _normalized(text: str) -> str:
     )
     for left, right in (("\\left", ""), ("\\right", ""), ("\\,", " "), ("\\;", " "), ("\\!", "")):
         out = out.replace(left, right)
-    out = out.replace("\\_", "_").replace("\\%", "").replace("%", "")
+    out = out.replace("\\_", "_")
+    # "\times 100\%": the figure as a number of percent (times 100). Any other percent is
+    # left, read as no formula (the module's doc).
+    out = re.sub(r"(?<![\d.])100\s*\\?%", "100", out)
     out = out.replace("\u2212", "-").replace("\u2013", "-")  # minus sign, en dash
     for t in _TIMES:
         out = out.replace(t, " * ")
@@ -301,6 +339,10 @@ class _Reader:
             self.take(_OPENS[found])
             return inner
         if found.startswith("name:"):
+            if self.peek() in _OPENS:
+                # A name before a group is a function's ("COUNT(txregistry)") or an aside
+                # ("Spread Percentage (SP)"), never a product of the two.
+                raise Unread(found)
             return Node(name=found[5:])
         if _NUMBER.fullmatch(found):
             return Node(number=float(found))
@@ -313,11 +355,26 @@ class _Reader:
         return inner
 
 
+def _depth(tokens: list[str]) -> int:
+    """The most groups the tokens open inside one another."""
+    depth = most = 0
+    for t in tokens:
+        if t in _OPENS:
+            depth += 1
+            most = max(most, depth)
+        elif t in _OPENS.values():
+            depth -= 1
+    return most
+
+
 def parse(arithmetic: str) -> Node | None:
     """The tree of the arithmetic as written (one side of `arithmetic_of`), its grouping
     kept; None where it says anything the reader does not read (module doc)."""
     try:
-        reader = _Reader(_tokens(_normalized(arithmetic)))
+        tokens = _tokens(_normalized(arithmetic))
+        if len(tokens) > MOST_TOKENS or _depth(tokens) > MOST_DEPTH:
+            return None
+        reader = _Reader(tokens)
         node = reader.sum()
         if reader.peek() is not None:
             raise Unread(str(reader.peek()))
@@ -342,6 +399,9 @@ def _as_python(arithmetic: str, names: list[str]) -> str:
     out = _normalized(arithmetic)
     for i, name in enumerate(sorted(names, key=len, reverse=True)):
         out = re.sub(r"(?<![\w.])" + re.escape(name) + r"(?![\w])", f" v{i} ", out)
+    # A fraction written beside what is before it is a product ("x \\frac{a}{b}"), as the
+    # reader reads it: a fraction is no function's call.
+    out = re.sub(r"(v\d+|\d|[)}\]])\s*\\frac", r"\1*\\frac", out)
     while "\\frac" in out:
         replaced = re.sub(r"\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r"((\1)/(\2))", out)
         if replaced == out:
@@ -349,41 +409,85 @@ def _as_python(arithmetic: str, names: list[str]) -> str:
         out = replaced
     out = out.replace("{", "(").replace("}", ")").replace("[", "(").replace("]", ")")
     out = out.replace("^", "**")
-    # Side by side is a product: ")(" and "2(" and ")v0".
+    # Side by side is a product: ")(" and "2(" and ")v0"; never a variable and a group
+    # ("v0 (": a call, as Python reads it, as the reader reads a name before a group).
     out = re.sub(r"\)\s*\(", ")*(", out)
-    out = re.sub(r"(\d)\s*\(", r"\1*(", out)
+    out = re.sub(r"(?<![\w.])(\d+(?:\.\d+)?|\.\d+)\s*\(", r"\1*(", out)
     out = re.sub(r"\)\s*(v\d+|\d)", r")*\1", out)
     return out.strip()
+
+
+# The arithmetic Python's grammar reads (`_as_python`), its value computed in floats over
+# its tree: numbers, the variables, + - * / ** and a sign, nothing else. Never eval: a
+# document's line is no code to run, and an int power no number to build ("10^{300}
+# \times 10^{300}", exact, is past any float).
+_BINARY: dict[type[ast.operator], Callable[[float, float], float]] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: math.pow,
+}
+
+
+def _python_value(node: ast.expr, variables: dict[str, float]) -> float:
+    value = node.value if isinstance(node, ast.Constant) else None
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return float(value)
+    if isinstance(node, ast.Name) and node.id in variables:
+        return variables[node.id]
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub | ast.UAdd):
+        value = _python_value(node.operand, variables)
+        return -value if isinstance(node.op, ast.USub) else value
+    if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
+        left, right = (_python_value(n, variables) for n in (node.left, node.right))
+        return _BINARY[type(node.op)](left, right)
+    raise Unread(type(node).__name__)
 
 
 def agrees(arithmetic: str, node: Node, samples: int = 5) -> bool:
     """Whether the tree's value is the arithmetic's as Python reads it, for each of a few
     sets of small values of its names (none of them 0): a tree that lost a group, or
     moved one, differs. Fixed values: the same answer every time."""
-    names = node.names()
+    ordered = sorted(node.names(), key=len, reverse=True)
     try:
-        python = _as_python(arithmetic, sorted(names, key=len, reverse=True))
-        code = compile(python, "<formula>", "eval")
+        python = ast.parse(_as_python(arithmetic, ordered), mode="eval").body
     except Unread, SyntaxError, ValueError:
         return False
-    if any(n not in {"v" + str(i) for i in range(len(names))} for n in code.co_names):
-        return False
-    ordered = sorted(names, key=len, reverse=True)
     for k in range(samples):
         values = {name: 1.5 + ((i * 7 + k * 3) % 11) * 0.75 for i, name in enumerate(ordered)}
         variables = {f"v{i}": values[name] for i, name in enumerate(ordered)}
+        expected: float | None
         try:
-            expected = eval(code, {"__builtins__": {}}, variables)
+            expected = _python_value(python, variables)
         except ZeroDivisionError:
             expected = None
+        except Unread, ArithmeticError, ValueError:
+            # Not arithmetic to Python (a call), or past a float (math.pow's overflow, or
+            # its domain): no value to agree with.
+            return False
         got = evaluate(node, values)
         if expected is None or got is None:
             if expected is not got:
                 return False
             continue
-        if not math.isclose(got, float(expected), rel_tol=1e-9, abs_tol=1e-12):
+        if not math.isclose(got, expected, rel_tol=1e-9, abs_tol=1e-12):
             return False
     return True
+
+
+def checked(formula: str) -> tuple[Node | None, str]:
+    """The tree of a formula's arithmetic (its first side: `arithmetic_of`), read (`parse`)
+    and its value checked a second way (`agrees`), or why none: "unread", "value_differs".
+    The one reading of a formula both its order said (formula_said) and its execution
+    (core.query.document_held) are of."""
+    sides = arithmetic_of(formula)
+    node = parse(sides[0]) if sides else None
+    if node is None:
+        return None, "unread"
+    if not agrees(sides[0], node):
+        return None, "value_differs"
+    return node, ""
 
 
 # ======================================================================================
@@ -403,8 +507,7 @@ def formula_said(formula: str) -> str:
     if not formula:
         return ""
     said = formula[:MOST_SAID]
-    sides = arithmetic_of(formula)
-    node = parse(sides[0]) if sides else None
-    if node is not None and agrees(sides[0], node):
+    node, _ = checked(formula)
+    if node is not None:
         said += _ORDER.format(order=grouped(node))
     return said
