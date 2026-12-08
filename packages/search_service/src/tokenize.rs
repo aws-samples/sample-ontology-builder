@@ -18,10 +18,10 @@ use icu_segmenter::options::WordBreakInvariantOptions;
 use lindera::dictionary::{DictionaryKind, load_embedded_dictionary};
 use lindera::mode::Mode;
 use lindera::segmenter::Segmenter;
-use lindera::token_filter::BoxTokenFilter;
-use lindera::token_filter::japanese_stop_tags::JapaneseStopTagsTokenFilter;
-use lindera::token_filter::korean_stop_tags::KoreanStopTagsTokenFilter;
-use lindera::tokenizer::Tokenizer;
+use lindera::analysis::token_filter::BoxTokenFilter;
+use lindera::analysis::token_filter::japanese_stop_tags::JapaneseStopTagsTokenFilter;
+use lindera::analysis::token_filter::korean_stop_tags::KoreanStopTagsTokenFilter;
+use lindera::analysis::tokenizer::Tokenizer;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Script {
