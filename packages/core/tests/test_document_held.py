@@ -178,3 +178,80 @@ def test_the_writer_is_given_its_words_its_id_and_the_rule_and_schema_of_referen
     assert said["table"] == BOOKS and "원문 식" in said["meaning"]
     assert "a formula a document" in intent.system_for(held)
     assert "a formula a document" not in intent.system_for(kept)
+
+
+# A formula whose name is another definition's word (its abbreviation, or its whole word):
+# that definition's formula in its place, read by code (composed).
+DEPTH = _doc("Total Book Depth (TBD)", "TBD = biddepth + askdepth")
+SKEW = _doc("Depth Skew Index (DSI)", "DSI = \\frac{biddepth - askdepth}{TBD}")
+
+
+def test_a_name_that_is_another_definition_s_word_is_its_formula_composed():
+    held = minted(KNOWN, SKEW, [DEPTH, SKEW]).held
+    assert held is not None and held.table == BOOKS
+    # The whole's formula as written, then each part's.
+    assert held.words == f"{SKEW.formula}; {DEPTH.formula}"
+    assert held.figure is not None and held.figure.op == "/"
+    assert held.figure.right is not None and held.figure.right.op == "+"
+    # Its whole word says it as well as its abbreviation.
+    by_word = _doc("Y", "Y = 2 \\times Total Book Depth")
+    assert minted(KNOWN, by_word, [DEPTH]).held is not None
+    # Without the other definition, its name is no column.
+    assert minted(KNOWN, SKEW).why == "name_unbound"
+    # Computed as written: (3 - 1) / (3 + 1), (1 - 3) / 4 and (6 - 2) / 8.
+    spec = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": [
+                {
+                    "table": BOOKS,
+                    "aggregation": "avg",
+                    "expression": {"definition": held.id},
+                    "label": "skew",
+                }
+            ],
+            "dimensions": [{"table": BOOKS, "column": "market", "label": "market"}],
+        }
+    )
+    put = placed(spec, {held.id: held})
+    result = compile_plan(KNOWN, put.spec, today_is=date(2026, 12, 8))
+    with loaded(KNOWN, ROWS) as db:
+        rows = dict(db.execute(to_duckdb(result.sql)).fetchall())
+    assert rows == {"A": pytest.approx(0.0), "B": pytest.approx(0.5)}
+
+
+@pytest.mark.parametrize(
+    ("others", "why"),
+    [
+        # A part the reader cannot mint is the whole's reason, said as the part's.
+        ([_doc("Total Book Depth (TBD)", "TBD = \\sqrt{biddepth}")], "part_unread"),
+        ([_doc("Total Book Depth (TBD)", "")], "part_no_formula"),
+        # A part of another table's columns: the whole is of two tables.
+        ([_doc("Total Book Depth (TBD)", "TBD = volmeter")], "tables_apart"),
+        # Two definitions saying the name: which, nobody can tell.
+        ([DEPTH, _doc("Trade Book Delta (TBD)", "TBD = biddepth")], "name_ambiguous"),
+        # A definition read again inside itself.
+        ([_doc("Total Book Depth (TBD)", "TBD = DSI + 1")], "part_cycle"),
+    ],
+)
+def test_a_composed_formula_not_minted_says_why(others, why):
+    found = minted(KNOWN, SKEW, [SKEW, *others])
+    assert found.held is None and found.why == why
+
+
+def test_a_column_of_the_name_is_read_before_a_definition_of_it():
+    # "biddepth" is a column: a definition of that word does not stand in for it.
+    shadow = _doc("biddepth", "biddepth = askdepth * 2")
+    held = minted(KNOWN, IMBALANCE, [IMBALANCE, shadow]).held
+    assert held == minted(KNOWN, IMBALANCE).held
+
+
+def test_a_question_saying_a_composed_word_holds_it_with_the_other_documents_definitions():
+    question = "Which market has the highest Depth Skew Index?"
+    shot = KNOWN.model_copy()
+    shot._document_definitions = for_questions(shot, [formulas(shot, SKEW), formulas(shot, DEPTH)])
+    kept = apply_changes(shot, [TermAdd(term=t) for t in document_terms(shot, question)])
+    kept._document_definitions = shot._document_definitions
+    expected = minted(KNOWN, SKEW, [SKEW, DEPTH]).held
+    assert expected is not None
+    assert held_in(with_document_held(kept, question)) == {expected.id: expected}
