@@ -288,7 +288,9 @@ def test_a_calendar_of_a_date_past_the_partitions_cover_loses_no_row():
     known = SHOP.model_copy(
         update={"tables": [first if t.id == "dw.orders" else t for t in SHOP.tables]}
     )
-    by_shipped = Dimension(table="dw.orders", column="shipped_on", label="일", time_grain="day")
+    by_shipped = Dimension(
+        table="dw.orders", column="shipped_on", label="일", time_grain="day", fill=True
+    )
     spec = QuerySpec(
         answerable=True,
         measures=[Measure(table="dw.orders", aggregation="count", label="건수")],

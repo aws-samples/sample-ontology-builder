@@ -30,6 +30,14 @@ from test_query_semantics import column, compiled, join, run, snapshot, table
 
 from core.query.plan import PlanRefusal
 
+
+def every_bucket(d: Dimension) -> Dimension:
+    """A time dimension asked to fill: every bucket of the calendar a row, one of no rows
+    too. The tests of the calendar's own rules ask it; unasked, a bucket is a row only
+    where its group has rows (empty.zero, 2026-12-08 user ruling)."""
+    return d.model_copy(update={"fill": True})
+
+
 JULY = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
 
 PLAYERS = table(
@@ -193,9 +201,11 @@ BY_DAY = Dimension(table="g.pay", column="paid_on", label="일", time_grain="day
 
 
 def test_a_day_of_rows_none_of_a_figure_counts_is_0_for_its_sum():
-    spec = QuerySpec(answerable=True, measures=[AOS_SUM, PAID], dimensions=[BY_DAY], period=JULY)
+    spec = QuerySpec(
+        answerable=True, measures=[AOS_SUM, PAID], dimensions=[every_bucket(BY_DAY)], period=JULY
+    )
     # 7/1 has an iOS purchase only: no AOS purchase, 0; 7/3's AOS purchase has no amount.
-    # The days of July after them, of no purchase, are 0 of both (§2.3).
+    # The days of July after them, of no purchase, are 0 of both, asked to fill (§2.3).
     assert sorted(run(PAYING, spec, PAYING_ROWS)) == [
         (date(2026, 7, 1), 0.0, 1),
         (date(2026, 7, 2), 3.0, 2),
@@ -291,9 +301,12 @@ def test_a_sum_of_rows_of_no_value_is_empty_on_the_calendar_or_off_it(fill):
         dimensions=[BY_DAY.model_copy(update={"fill": fill})],
         period=Period(start=date(2026, 7, 3), end=date(2026, 7, 4)),
     )
-    # 7/3 has a purchase of no amount: not known, not 0; 7/4 has none: 0. Each day of the
-    # period is a row, filled or not (§2.3).
-    assert run(PAYING, spec, PAYING_ROWS) == [(date(2026, 7, 3), None), (date(2026, 7, 4), 0.0)]
+    # 7/3 has a purchase of no amount: not known, not 0, on the calendar or off it. 7/4 has
+    # none: a row of 0 only when the question asks for every day (fill); otherwise only the
+    # days of rows are rows (empty.zero, 2026-12-08 user ruling).
+    july_3 = (date(2026, 7, 3), None)
+    want = [july_3, (date(2026, 7, 4), 0.0)] if fill else [july_3]
+    assert run(PAYING, spec, PAYING_ROWS) == want
 
 
 def test_rows_of_no_subject_are_no_subject_s_rows_before_or_after():
