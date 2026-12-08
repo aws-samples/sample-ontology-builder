@@ -622,6 +622,9 @@ COMPUTED_NOTES = frozenset(
         "answer.constant_figure_kept",
         "answer.catalog_linked",
         "answer.catalog_trimmed",
+        # The base the SQL computed a log with (query/log_base), a number naming nothing.
+        "answer.log_base_e",
+        "answer.log_base",
         "answer.truncated",
         "answer.truncated_newest",
         "answer.selection_uncounted",

@@ -76,6 +76,7 @@ from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
 from core.query.like_named import sql_misread
+from core.query.log_base import base_notes
 from core.query.notes import Note, note, plain, texts
 from core.query.path import UNDEFINED_FIELD, PathAnswer, StatedPeriod, Undefined, types_for
 from core.query.previous_answer import (
@@ -1088,6 +1089,8 @@ def _answer_once(
                     *([plain(written.reason)] if plain(written.reason) else []),
                     *unkept_rules(snapshot, sql, tables),
                     *texts(covered_said(snapshot, sql)),
+                    # The base its logs used where a definition in hand writes none.
+                    *texts(base_notes(told, sql)),
                     # Its groups of no value and the code labels shown beside codes.
                     *texts(values),
                     *(texts([note("answer.catalog_linked")]) if fitted.linked else []),
