@@ -180,7 +180,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-07: an identifier the question asks shown, the catalog holding
         # more than one column its words could mean and nothing singling one out, is asked
         # back offering those columns, never picked.
-        == "ba7dc94736c1081da70dda53191890f9004a8a494a1b6c08c9092736915652dc"
+        # Repinned 2026-12-08: a term shown with a definition id may be a formula a document
+        # writes, minted by code (core.query.document_held), not only the person's; the rule
+        # is sent only where one is held.
+        == "a9fe9f75de83f355bcdc78c20885705a4be67ad391591857af0b91cbd04f79d3"
     )
 
 

@@ -36,6 +36,7 @@ from core.knowledge.json_columns import field_columns, field_of
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TermRef
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
+from core.knowledge.written_formula import formula_said
 from core.query.asked_words import asked
 from core.query.metric_choice import metric_option
 from core.query.notes import Note, note
@@ -429,7 +430,7 @@ def document_terms(snapshot: KnowledgeSnapshot, question: str) -> list[TermKnowl
             TermKnowledge(
                 term=d.word,
                 synonyms=[f for f in word_forms(d.word) if f != d.word],
-                meaning=f"자료 기준(미승인), 문서 '{name}'의 정의(식): {d.meaning}",
+                meaning=f"자료 기준(미승인), 문서 '{name}'의 정의(식): {formula_words(d)}",
                 refers=[TermRef(table=t, column=c) for t, c in d.named],
                 source=f"document:{d.document_id}",
                 added_by="document",
@@ -437,6 +438,50 @@ def document_terms(snapshot: KnowledgeSnapshot, question: str) -> list[TermKnowl
             )
         )
     return terms
+
+
+# A formula as its document writes it, beside the reading's words of it: what a reading of
+# the question is given (written_formula.formula_said).
+_AS_WRITTEN = "{meaning} 원문 식: {formula}"
+
+
+def formula_words(d: DocumentDefinition, most: int | None = None) -> str:
+    """A formula's words for a reading (document_terms, formula_repair): its document's
+    meaning, and where its segment writes the formula (DocumentDefinition.formula) that
+    line as written and the order of its computation (formula_said). `most`: the meaning
+    cut to that many characters, the formula never."""
+    meaning = d.meaning if most is None else d.meaning[:most]
+    if not d.formula:
+        return meaning
+    return _AS_WRITTEN.format(meaning=meaning, formula=formula_said(d.formula))
+
+
+def with_document_held(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeSnapshot:
+    """The snapshot with each formula term of this question (document_terms, applied) given
+    the executable definition its formula is minted into (core.query.document_held), where
+    it is: the writer refers to it by id and the code computes it as written. One the
+    formula is not minted for is its words as before."""
+    from core.query.document_held import minted
+
+    by_word = {d.word: d for d in _formulas(snapshot, question)}
+    if not by_word:
+        return snapshot
+    terms = []
+    changed = False
+    for t in snapshot.terms:
+        d = by_word.get(t.term)
+        held = (
+            minted(snapshot, d).held if d is not None and t.source.startswith("document:") else None
+        )
+        if held is not None and t.held is None:
+            t = t.model_copy(update={"held": held.model_dump(mode="json")})
+            changed = True
+        terms.append(t)
+    if not changed:
+        return snapshot
+    kept = snapshot.model_copy(update={"terms": terms})
+    kept._document_definitions = snapshot._document_definitions
+    return kept
 
 
 def document_term(
@@ -578,7 +623,7 @@ def formula_repair(found: Sequence[Uncomputed]) -> str:
         _FORMULA_SAID.format(
             word=u.definition.word,
             document=u.definition.document_name or u.definition.document_id,
-            meaning=u.definition.meaning[:400],
+            meaning=formula_words(u.definition, 400),
             why=(
                 _FORMULA_ASKED
                 if u.asked

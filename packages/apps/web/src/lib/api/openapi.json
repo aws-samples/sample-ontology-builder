@@ -22446,6 +22446,11 @@
       },
       "type": "object",
       "title": "I18N"
+     },
+     "formula": {
+      "type": "string",
+      "title": "Formula",
+      "default": ""
      }
     },
     "type": "object",

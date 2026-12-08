@@ -1,0 +1,209 @@
+"""A document's formula kept as written and read by code, its grouping kept
+(core.knowledge.written_formula): the 2026-12-08 audit's Volatility-Adjusted Spread, read
+by the analysis as "Spread Percentage divided by volmeter times 0.1" and computed as a
+hundredth of the document's figure; and the forms other formulas of the same documents are
+written in. The formulas are of the BIRD-Interact knowledge bases (public)."""
+
+import pytest
+
+from core.knowledge.written_formula import (
+    Node,
+    agrees,
+    arithmetic_of,
+    evaluate,
+    parse,
+    read_formula,
+    written_formula,
+)
+
+VAS_LINE = (
+    "  Definition: Volatility-Adjusted Spread = \\frac{Spread Percentage}{volmeter \\times "
+    "0.1}, \\text{where } Spread Percentage \\text{ is the spread as percentage of midpoint "
+    "price and } volmeter \\text{ is the volatility or fluctuation rating.}"
+)
+DOCUMENT = (
+    "Volatility-Adjusted Spread\n  Kind: calculation knowledge\n  Description: Normalizes the "
+    "spread by the market volatility.\n" + VAS_LINE + "\n  Builds on: Spread Percentage\n"
+)
+
+
+def test_the_formula_is_the_line_after_the_word_kept_as_written():
+    found = written_formula(["Volatility-Adjusted Spread", "VAS"], DOCUMENT)
+    assert found is not None and found.startswith("Volatility-Adjusted Spread = \\frac{")
+    assert found.endswith("fluctuation rating.}")
+    assert arithmetic_of(found) == ["\\frac{Spread Percentage}{volmeter \\times 0.1}"]
+    # A word said nowhere with "=" after it has no formula; nor one inside another word.
+    assert written_formula(["Spread Percentage"], DOCUMENT) is None
+    assert written_formula(["Spread"], "Bid-Spread = 2") is None
+
+
+def test_the_denominator_keeps_its_group():
+    [vas] = read_formula(written_formula(["Volatility-Adjusted Spread"], DOCUMENT) or "")
+    assert vas.names() == ["Spread Percentage", "volmeter"]
+    # The audit's example: 2 / (4 x 0.1) is 5, never (2 / 4) x 0.1 = 0.05.
+    assert evaluate(vas, {"Spread Percentage": 2, "volmeter": 4}) == pytest.approx(5.0)
+    assert vas == Node(
+        op="/",
+        left=Node(name="Spread Percentage"),
+        right=Node(op="*", left=Node(name="volmeter"), right=Node(number=0.1)),
+    )
+    assert agrees("\\frac{Spread Percentage}{volmeter \\times 0.1}", vas)
+
+
+@pytest.mark.parametrize(
+    ("arithmetic", "values", "expected"),
+    [
+        ("\\text{BwidthPct} \\times \\frac{\\text{DataSizeMB}}{\\text{DurMin}}",
+         {"BwidthPct": 2, "DataSizeMB": 9, "DurMin": 3}, 6),
+        ("\\text{RiskAssess} \\times \\text{CtrlEff}^{-1}",
+         {"RiskAssess": 6, "CtrlEff": 3}, 2),
+        ("\\frac{\\text{CostUSD}}{\\text{PenUSD} + 1}", {"CostUSD": 10, "PenUSD": 4}, 2),
+        ("\\text{DTE} \\times (1 - \\text{RtryTally} / (\\text{ErrTally} + 1))",
+         {"DTE": 10, "RtryTally": 2, "ErrTally": 3}, 5),
+        ("0.4 \u00d7 \\frac{credscore}{850} + 0.6 \u00d7 (1 - CUR)",
+         {"credscore": 425, "CUR": 0.5}, 0.5),
+        ("\\frac{FacetFaces}{FacetVerts \\times FacetResMm^2} \\times 10^3",
+         {"FacetFaces": 8, "FacetVerts": 2, "FacetResMm": 2}, 1000),
+        ("\\frac{TexPix}{FacetFaces \\times FacetResMm} \\times 10^{-2}",
+         {"TexPix": 600, "FacetFaces": 2, "FacetResMm": 3}, 1),
+        ("arbpotential + xexchband + (fundgap \\times 2) + basisgap",
+         {"arbpotential": 1, "xexchband": 2, "fundgap": 3, "basisgap": 4}, 13),
+        ("\\left(SQS \\times 0.4\\right) + \\left(MFS \\times 0.4\\right) - 5 \\times SCE",
+         {"SQS": 10, "MFS": 5, "SCE": 1}, 1),
+        ("\\frac{\\text{Monthly Housing Payment}}{\\text{Monthly Income}} \u00d7 100\\%",
+         {"Monthly Housing Payment": 1, "Monthly Income": 4}, 25),
+        ("EquipStatus\\_value / 2", {"EquipStatus_value": 3}, 1.5),
+        ("-a + b", {"a": 1, "b": 3}, 2),
+        ("\\frac{SSE_{avg} + FRAI}{2}", {"SSE_avg": 1, "FRAI": 3}, 2),
+        ("$\\frac{\\text{BwHz}}{\\text{CenterFreqMhz} \\times 1{,}000}$",
+         {"BwHz": 4000, "CenterFreqMhz": 2}, 2),
+        # "\\text" through an unescaped JSON string: a tab and "ext".
+        ("\\frac{\text{RCP}}{100}", {"RCP": 50}, 0.5),
+    ],
+)  # fmt: skip
+def test_the_forms_the_documents_write_their_arithmetic_in(arithmetic, values, expected):
+    node = parse(arithmetic)
+    assert node is not None
+    assert evaluate(node, values) == pytest.approx(expected)
+    assert set(node.names()) == set(values)
+    assert agrees(arithmetic, node)
+
+
+@pytest.mark.parametrize(
+    "arithmetic",
+    [
+        "\\frac{SQS \\times \\sqrt{CoverPct}}{SpanMin}",  # a root
+        "MCR \\times \\left(1 + \\exp\\left(-GeomDeltaMm\\right)\\right)",  # an exponential
+        "\\text{RES} \\times \\begin{cases} 2 & \\text{if a} \\\\ 1 \\end{cases}",  # a case
+        "\\frac{|entryquote - stopquote|}{2}",  # an absolute value
+        "(\\frac{PointDense}{CloudDense})^{0.5}",  # a power of a name past 3
+        "a + ",  # cut off
+        "(a + b",  # unclosed
+    ],
+)
+def test_what_the_reader_does_not_read_is_no_formula(arithmetic):
+    assert parse(arithmetic) is None
+
+
+def test_a_second_equal_side_is_read_on_its_own():
+    line = "DTI = \\frac{\\text{Total Monthly Debt Payments}}{\\text{Monthly Income}} = debincratio"
+    ratio, held = read_formula(line)
+    assert ratio.op == "/" and held == Node(name="debincratio")
+
+
+def test_a_tree_that_moved_a_group_is_found_by_its_values():
+    moved = Node(
+        op="*",
+        left=Node(op="/", left=Node(name="Spread Percentage"), right=Node(name="volmeter")),
+        right=Node(number=0.1),
+    )
+    assert not agrees("\\frac{Spread Percentage}{volmeter \\times 0.1}", moved)
+
+
+def test_a_division_by_zero_is_no_value():
+    node = parse("a / (b - 1)")
+    assert node is not None and evaluate(node, {"a": 1, "b": 1}) is None
+
+
+def test_an_analysis_keeps_the_formula_its_segment_writes_beside_the_models_words():
+    # The audit's case: the reading model said the formula in words and quoted the
+    # description; the segment's own line is kept as written, found by code.
+    from core.documents.extract import Extraction, validate
+    from core.documents.model import Segment
+
+    segment = Segment(index=2, kind="section", title="", text=DOCUMENT)
+    said = Extraction.model_validate(
+        {
+            "summary": "",
+            "statements": [
+                {
+                    "kind": "metric",
+                    "term": "Volatility-Adjusted Spread",
+                    "text": "Spread Percentage divided by volmeter times 0.1",
+                    "quote": "Normalizes the spread by the market volatility.",
+                },
+                {"kind": "fact", "text": "a fact", "quote": "calculation knowledge"},
+            ],
+        }
+    )
+    validated = validate(said, [segment], set(), set(), "b1-")
+    metric, fact = validated.statements
+    assert metric.formula == written_formula(["Volatility-Adjusted Spread"], DOCUMENT)
+    assert metric.text == "Spread Percentage divided by volmeter times 0.1"
+    assert fact.formula == ""
+    assert "formula" not in fact.model_dump()
+
+
+def test_a_question_saying_the_word_is_given_the_formula_as_written_and_its_order():
+    # The written formula reaches each later path's reading whole, with its order said in
+    # brackets, beside the analysis's words that lost the group.
+    from test_query_semantics import column, snapshot, table
+
+    from core.knowledge.document_definitions import DocumentDefinition, for_questions, formulas
+    from core.query.definition_choice import Uncomputed, document_terms, formula_repair
+
+    stats = table(
+        "c.marketstats",
+        [
+            column("marketstatsmark", "string", "identifier"),
+            column("volmeter", "double", "measure"),
+        ],
+    )
+    shot = snapshot([stats])
+    vas = DocumentDefinition(
+        word="Volatility-Adjusted Spread",
+        meaning="Volatility-Adjusted Spread is Spread Percentage divided by volmeter times 0.1.",
+        kind="metric",
+        document_id="d1",
+        document_name="crypto.txt",
+        formula=written_formula(["Volatility-Adjusted Spread"], DOCUMENT) or "",
+    )
+    read = formulas(shot, vas)
+    assert read.named == [("c.marketstats", "volmeter")]
+    shot._document_definitions = for_questions(shot, [read])
+    [term] = document_terms(shot, "Which markets have the lowest Volatility-Adjusted Spread?")
+    assert (
+        "원문 식: Volatility-Adjusted Spread = \\frac{Spread Percentage}{volmeter \\times 0.1}"
+        in (term.meaning)
+    )
+    assert term.meaning.endswith("(계산 순서, 괄호대로: [Spread Percentage] / (volmeter * 0.1))")
+    assert "\\frac{Spread Percentage}" in formula_repair(
+        [Uncomputed(read, ("c.marketstats.volmeter",))]
+    )
+    # A definition of no formula written is given its words as before.
+    plain = vas.model_copy(update={"formula": ""})
+    assert "formula" not in plain.model_dump()
+    shot._document_definitions = for_questions(shot, [formulas(shot, plain)])
+    [term] = document_terms(shot, "Volatility-Adjusted Spread by market")
+    assert "원문 식" not in term.meaning
+
+
+def test_the_order_is_written_with_each_group_in_brackets():
+    from core.knowledge.written_formula import grouped
+
+    [vas] = read_formula(written_formula(["Volatility-Adjusted Spread"], DOCUMENT) or "")
+    assert grouped(vas) == "[Spread Percentage] / (volmeter * 0.1)"
+    slip = parse("\\frac{dealcount}{bidunits or askunits} \\times spreadband")
+    assert slip is not None
+    assert grouped(slip) == "(dealcount / [bidunits or askunits]) * spreadband"
+    assert grouped(parse("-a + 2^{-1}") or Node()) == "(-1 * a) + 0.5"

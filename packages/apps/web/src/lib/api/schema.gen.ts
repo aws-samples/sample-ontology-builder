@@ -7734,6 +7734,11 @@ export interface components {
             i18n?: {
                 [key: string]: components["schemas"]["TextForm"];
             };
+            /**
+             * Formula
+             * @default
+             */
+            formula: string;
         };
         /**
          * DocumentTranslationRecord

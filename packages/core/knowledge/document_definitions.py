@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TextForm
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm, label_language
+from core.knowledge.written_formula import read_formula
 
 # The endings a word may have beyond a name and still name its figure: a plural, or a
 # count's or a total's ending (compacted).
@@ -95,6 +96,13 @@ class DocumentDefinition(BaseModel):
     # documents.texts), for the words it holds now (their basis). Display only: no
     # candidate, decision or comparison reads it. Additive: absent, none prepared.
     i18n: dict[str, TextForm] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # The formula the document writes for its word, as written, found by code in its
+    # statement's segment (core.documents.model.DocumentStatement.formula): what a question
+    # saying its word is given beside its meaning, never the meaning alone (2026-12-08
+    # audit: "Spread Percentage divided by volmeter times 0.1" lost the denominator's
+    # group). No part of what was observed (its candidate's original): an analysis before
+    # it observed the same definition. Additive: absent, none.
+    formula: str = Field(default="", exclude_if=lambda value: not value)
 
 
 def _compact(text: str) -> str:
@@ -408,7 +416,9 @@ def formulas(
         return d
     by_name = _columns(snapshot) if columns is None else columns
     named: list[tuple[str, str]] = []
-    for said in dict.fromkeys(m.casefold() for m in FORMULA_NAME.findall(d.meaning)):
+    # The names its formula as written is read of (written_formula), beside its meaning's.
+    written = [n for node in read_formula(d.formula) for n in node.names()] if d.formula else []
+    for said in dict.fromkeys(m.casefold() for m in [*FORMULA_NAME.findall(d.meaning), *written]):
         places = by_name.get(said, [])
         if 0 < len(places) <= 3:
             named += [p for p in places if p not in named]

@@ -44,6 +44,7 @@ from pydantic import BaseModel, Field
 from sqlglot import exp
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.written_formula import formula_said
 from core.query import value_mappings
 from core.query.notes import Note, note
 from core.query.spec import QuerySpec
@@ -121,11 +122,16 @@ class Told:
     columns: tuple[str, ...] = ()
     assumption: str = ""
     offered: tuple[str, ...] = ()
+    # A document's definition's formula as its segment writes it, and its order
+    # (written_formula.formula_said): shown beside its words, never read for what the SQL
+    # must hold (a LaTeX 10^3 is no 10 and 3 to write).
+    formula: str = ""
 
     def payload(self) -> dict[str, Any]:
         return {
             "term": self.term,
             "definition": self.words,
+            **({"formula": self.formula} if self.formula else {}),
             **({"assumption": self.assumption} if self.assumption else {}),
             **({"offered": list(self.offered)} if self.offered and not self.assumption else {}),
         }
@@ -303,13 +309,14 @@ def in_hand(
             if t.added_by != "document" or not t.source.startswith("document:"):
                 continue
             own = t.source.removeprefix("document:")
-            words = next(
-                (d.meaning for d in definitions if d.document_id == own and d.word == t.term),
-                "",
-            )
+            d = next((d for d in definitions if d.document_id == own and d.word == t.term), None)
+            words = d.meaning if d is not None else ""
             if words.strip():
                 columns = tuple(r.column for r in t.refers if r.column)
-                found.setdefault(_flat(words), Told(t.term, words.strip(), columns))
+                formula = formula_said(d.formula) if d is not None else ""
+                found.setdefault(
+                    _flat(words), Told(t.term, words.strip(), columns, formula=formula)
+                )
     return list(found.values())
 
 

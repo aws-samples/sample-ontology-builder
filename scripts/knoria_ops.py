@@ -43,6 +43,10 @@
         --apply has the operator worker bring each project's knowledge index up to date
     uv run python scripts/knoria_ops.py texts-backfill [--project <id>] [--apply]  # counts;
         --apply asks the project's model for words missing in its languages and writes them
+    uv run python scripts/knoria_ops.py formulas-backfill [--project <id>] [--apply]  # counts;
+        --apply carries the formulas documents write (read by code) onto their definitions
+    uv run python scripts/knoria_ops.py knowledge-readiness [--project <id>]  # read-only: what
+        each project's knowledge lacks that the deployed code expects, and the step for it
     uv run python scripts/knoria_ops.py fallthroughs [<project_id>] [--since 7d|24h|<iso>]
         [--code 'plan.*'] [--merge]   # read-only: why the QuerySpec passed questions on
     uv run python scripts/knoria_ops.py leftovers [--out docs/local/deletion-dryrun-<date>.txt]
