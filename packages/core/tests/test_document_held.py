@@ -1,0 +1,180 @@
+"""A document's formula held as an executable definition for a question saying its word
+(core.query.document_held): read by code with its grouping kept, its names bound to one
+table's columns of numbers, checked on small values, referenced by id from the spec and
+expanded by the code, its value the formula's as written; and what is not minted, with why
+(2026-12-08 audit: the Volatility-Adjusted Spread computed as a hundredth of the
+document's figure). Synthetic tables only; the formulas' forms are BIRD-Interact's."""
+
+from datetime import date
+
+import pytest
+from test_query_semantics import column, loaded, snapshot, table
+from trino_duckdb import to_duckdb
+
+from core.knowledge.document_definitions import DocumentDefinition, for_questions, formulas
+from core.knowledge.edit import TermAdd, apply_changes
+from core.query.definition_choice import document_terms, with_document_held
+from core.query.document_held import document_id, minted
+from core.query.held import held_in, reference, shown
+from core.query.plan import compile_plan
+from core.query.plan.held import placed
+from core.query.spec import QuerySpec
+
+BOOKS = "c.books"
+STATS = "c.stats"
+KNOWN = snapshot(
+    [
+        table(
+            BOOKS,
+            [
+                column("market", "string", "code", values=["A", "B"]),
+                column("biddepth", "double", "measure"),
+                column("askdepth", "double", "measure"),
+                column("note", "string", "attribute"),
+            ],
+        ),
+        table(
+            STATS, [column("volmeter", "double", "measure"), column("note", "string", "attribute")]
+        ),
+    ]
+)
+
+
+def _doc(word: str, formula: str) -> DocumentDefinition:
+    return DocumentDefinition(
+        word=word,
+        meaning=f"{word} as the document says it in words.",
+        kind="metric",
+        document_id="kb",
+        document_name="crypto.txt",
+        formula=formula,
+    )
+
+
+IMBALANCE = _doc(
+    "Order Book Imbalance Ratio",
+    "Order Book Imbalance Ratio = \\frac{biddepth - askdepth}{biddepth + askdepth}, \\text{where}"
+    " biddepth is the depth on the bid side (rsi14spot aside).",
+)
+VAS = _doc(
+    "Volatility-Adjusted Spread",
+    "Volatility-Adjusted Spread = \\frac{Spread Percentage}{volmeter \\times 0.1}",
+)
+
+
+def test_a_formula_of_one_table_s_columns_is_minted_as_written():
+    held = minted(KNOWN, IMBALANCE).held
+    assert held is not None
+    assert held.id == document_id("kb", "Order Book Imbalance Ratio") and held.id.startswith("doc:")
+    assert held.kind == "figure" and held.table == BOOKS and held.whole
+    assert held.words == IMBALANCE.formula
+    assert held.figure is not None and held.figure.op == "/"
+    assert held.figure.left is not None and held.figure.left.op == "-"
+    assert held.figure.right is not None and held.figure.right.op == "+"
+    # The same document and word, the same id, whatever its words.
+    assert minted(KNOWN, IMBALANCE.model_copy(update={"meaning": "other"})).held == held
+
+
+@pytest.mark.parametrize(
+    ("formula", "why"),
+    [
+        ("", "no_formula"),
+        ("X = \\sqrt{biddepth}", "unread"),
+        # Spread Percentage is a definition the document hides, not a column.
+        (VAS.formula, "name_unbound"),
+        ("X = note / 2", "name_ambiguous"),
+        ("X = biddepth / volmeter", "tables_apart"),
+        ("X = 2 / 4", "no_column"),
+        # A rule the words after it say, with a number of its own: not the formula's.
+        ("X = 0.4 * biddepth, \\text{where each component is capped at 1.0}", "clause_number"),
+    ],
+)
+def test_what_is_not_minted_says_why(formula, why):
+    found = minted(KNOWN, _doc("X", formula))
+    assert found.held is None and found.why == why
+
+
+def test_a_column_not_of_numbers_is_no_figure():
+    one = snapshot(
+        [table(BOOKS, [column("market", "string", "code"), column("depth", "double", "measure")])]
+    )
+    assert minted(one, _doc("X", "X = market / depth")).why == "not_number"
+
+
+ROWS = {
+    BOOKS: [("A", 3.0, 1.0, "x"), ("A", 1.0, 3.0, "y"), ("B", 6.0, 2.0, "z")],
+    STATS: [(2.0, "x")],
+}
+
+
+def test_the_spec_refers_to_it_and_the_code_computes_the_formula_s_value():
+    held = minted(KNOWN, IMBALANCE).held
+    assert held is not None
+    spec = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": [
+                {
+                    "table": BOOKS,
+                    "aggregation": "avg",
+                    "expression": {"definition": held.id},
+                    "label": "imbalance",
+                }
+            ],
+            "dimensions": [{"table": BOOKS, "column": "market", "label": "market"}],
+        }
+    )
+    put = placed(spec, {held.id: held})
+    assert not put.unknown and not put.misplaced
+    # Said as the document's (figure.document_definition_used), never as this conversation's.
+    assert [n.code for n in put.notes] == []
+    result = compile_plan(KNOWN, put.spec, today_is=date(2026, 12, 8))
+    with loaded(KNOWN, ROWS) as db:
+        rows = dict(db.execute(to_duckdb(result.sql)).fetchall())
+    # (3 - 1) / (3 + 1) = 0.5 and (1 - 3) / (1 + 3) = -0.5: A averages 0; B is 4 / 8.
+    assert rows == {"A": pytest.approx(0.0), "B": pytest.approx(0.5)}
+
+
+def test_a_question_saying_the_word_holds_it_and_the_writer_is_shown_its_id():
+    question = "Which market has the highest Order Book Imbalance Ratio?"
+    shot = KNOWN.model_copy()
+    shot._document_definitions = for_questions(
+        shot, [formulas(shot, IMBALANCE), formulas(shot, VAS)]
+    )
+    terms = document_terms(shot, question)
+    kept = apply_changes(shot, [TermAdd(term=t) for t in terms])
+    kept._document_definitions = shot._document_definitions
+    held = with_document_held(kept, question)
+    expected = minted(KNOWN, IMBALANCE).held
+    assert expected is not None
+    assert held_in(held) == {expected.id: expected}
+    assert shown(held) == {"order book imbalance ratio": expected}
+    assert reference(expected)["definition"].startswith("doc:")
+    # The term keeps the document's words and its formula as written.
+    [term] = [t for t in held.terms if t.held is not None]
+    assert "원문 식: Order Book Imbalance Ratio = \\frac{biddepth - askdepth}" in term.meaning
+    # A question not saying it holds nothing; one whose formula is not minted, nothing.
+    assert held_in(with_document_held(kept, "markets by note")) == {}
+    vas_question = "Which market has the lowest Volatility-Adjusted Spread?"
+    vas_terms = document_terms(shot, vas_question)
+    vas_kept = apply_changes(shot, [TermAdd(term=t) for t in vas_terms])
+    vas_kept._document_definitions = shot._document_definitions
+    assert held_in(with_document_held(vas_kept, vas_question)) == {}
+
+
+def test_the_writer_is_given_its_words_its_id_and_the_rule_and_schema_of_references():
+    from core.query import intent
+
+    question = "Which market has the highest Order Book Imbalance Ratio?"
+    shot = KNOWN.model_copy()
+    shot._document_definitions = for_questions(shot, [formulas(shot, IMBALANCE)])
+    kept = apply_changes(shot, [TermAdd(term=t) for t in document_terms(shot, question)])
+    kept._document_definitions = shot._document_definitions
+    held = with_document_held(kept, question)
+    expected = minted(KNOWN, IMBALANCE).held
+    assert expected is not None
+    [said] = [t for t in intent.catalog(held)["terms"] if t["term"] == IMBALANCE.word]
+    assert said["definition"] == expected.id and said["reads"] == "figure"
+    assert said["table"] == BOOKS and "원문 식" in said["meaning"]
+    assert "a formula a document" in intent.system_for(held)
+    assert "a formula a document" not in intent.system_for(kept)

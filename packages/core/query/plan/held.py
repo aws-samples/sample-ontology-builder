@@ -48,7 +48,7 @@ from pydantic import BaseModel, ValidationError
 
 from core.knowledge.identifiers import canonical_tables
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.held import HeldDefinition, HeldPart, held_id, split_tag
+from core.query.held import DOCUMENT_PREFIX, HeldDefinition, HeldPart, held_id, split_tag
 from core.query.notes import Note, note
 from core.query.plan.errors import PlanRefusal
 from core.query.plan.expression import bound_condition, bound_expression, exact
@@ -319,9 +319,12 @@ def placed(spec: QuerySpec, held: Mapping[str, HeldDefinition]) -> Placed:
         return Placed(spec)
     said = [
         *(note("held.changed", term=held[i].term) for i in dict.fromkeys(changed)),
+        # A document's formula is said as the document's (figure.document_definition_used),
+        # never as one this conversation defined.
         *(
             note("held.applied", term=held[i].term, words=held[i].words)
             for i in dict.fromkeys(found.used)
+            if not i.startswith(DOCUMENT_PREFIX)
         ),
     ]
     return Placed(_validated(out), tuple(said))

@@ -223,7 +223,7 @@ def with_document_terms(snapshot: KnowledgeSnapshot, question: str) -> Knowledge
     """The snapshot with the documents' definitions the question's words are of no
     metric's (definition_choice.document_terms), as terms of this question: read as the
     document defines them, source-based and not approved, said in the answer."""
-    from core.query.definition_choice import document_terms
+    from core.query.definition_choice import document_terms, with_document_held
 
     if not getattr(snapshot, "_document_definitions", None):
         return snapshot
@@ -237,4 +237,6 @@ def with_document_terms(snapshot: KnowledgeSnapshot, question: str) -> Knowledge
         log.exception("question.document_terms_unapplied")
         return snapshot
     kept._document_definitions = held
-    return kept
+    # A formula among them held as the definition it is minted into (document_held): after
+    # the edit, which takes no held definition of any term that is not a session's.
+    return with_document_held(kept, question)

@@ -23,7 +23,7 @@ from core.query.catalog_blocks import compact_catalog_blocks
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
-from core.query.held import held_answered, is_session, with_references
+from core.query.held import held_answered, is_document, is_session, with_references
 from core.query.held import reference as held_reference
 from core.query.held import shown as shown_held
 from core.query.prompt_knowledge import description_shown
@@ -219,6 +219,15 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
             **held_reference(held[key]),
         }
         if (key := t.term.strip().casefold()) in held and is_session(t)
+        # A document's formula held for this question (core.query.document_held): its words
+        # as the document writes them, and its id to refer to in place of writing it out.
+        else {
+            "term": t.term,
+            "meaning": t.meaning,
+            **({"synonyms": t.synonyms} if t.synonyms else {}),
+            **held_reference(held[key]),
+        }
+        if key in held and is_document(t)
         else {
             "term": t.term,
             "meaning": t.meaning,

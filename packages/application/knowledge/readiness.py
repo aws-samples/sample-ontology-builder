@@ -1,0 +1,69 @@
+"""What the code deployed expects of a project's knowledge that a version published before it
+may lack, and the once-only step that brings it (2026-12-08 audit, its second priority: that
+the code supports a reading is not that the knowledge is ready for it). Solar's version 6
+knew `irradiance_types` as one list, though the compiler reads a tuple's positions since
+6b1211c1: the fourth entry a question asked for was nowhere in its catalog.
+
+Each refresh says since when the code expects it, what of a project's knowledge lacks it
+(read only, `lacking`), and the step that brings it: a candidate version a person promotes,
+or the registered definitions carried. A feature whose code expects knowledge of its own is
+added here with it, so a deploy knows which projects to refresh (knoria_ops
+knowledge-readiness)."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from application.knowledge.json_field_refresh import unprofiled, unsought
+from core.knowledge.model import KnowledgeSnapshot
+
+
+@dataclass(frozen=True)
+class Refresh:
+    """One thing the code expects of the knowledge, and the step that brings it."""
+
+    name: str
+    # The commit and the day the code expects it from.
+    since: str
+    expects: str
+    # The once-only step, {project} its project.
+    step: str
+
+
+JSON_FIELDS = Refresh(
+    "json-fields",
+    "6b1211c1 2026-12-05",
+    "each JSON column read for its fields beyond keys (a tuple's positions, JSON written as "
+    "text) and each field profiled",
+    "knoria_ops json-fields {project} --prepare, then knoria_ops promote",
+)
+DOCUMENT_FORMULAS = Refresh(
+    "document-formulas",
+    "2026-12-08",
+    "each registered document definition holding the formula its segment writes",
+    "knoria_ops formulas-backfill --project {project} --apply",
+)
+REFRESHES = (JSON_FIELDS, DOCUMENT_FORMULAS)
+
+
+def json_lacking(snapshot: KnowledgeSnapshot) -> list[str]:
+    """The JSON columns ("table.column") the knowledge never read beyond keys or whose
+    fields no profile measured (json_field_refresh)."""
+    found: list[str] = []
+    for table in snapshot.tables:
+        columns = [c for c, _ in unprofiled(table)] + unsought(table)
+        found += [f"{table.id}.{c}" for c in dict.fromkeys(columns)]
+    return found
+
+
+def lacking(
+    snapshot: KnowledgeSnapshot | None, formulas_due: Callable[[], int]
+) -> dict[str, list[str]]:
+    """What of a project each refresh finds lacking (none: ready): its JSON columns, and
+    the number of its registered definitions a formula would be carried onto
+    (`formulas_due`: formulas_backfill's count, nothing written)."""
+    found: dict[str, list[str]] = {}
+    if snapshot is not None and (columns := json_lacking(snapshot)):
+        found[JSON_FIELDS.name] = columns
+    if (due := formulas_due()) > 0:
+        found[DOCUMENT_FORMULAS.name] = [f"{due} definition row(s)"]
+    return found
