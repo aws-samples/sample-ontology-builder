@@ -1040,6 +1040,8 @@ def _tree_holds(data: Data, table_id: str, row: dict, tree: contract.ConditionTr
     wherever it is written. A group's figure compared is no condition on a row."""
     if tree.compared is not None:
         return _compared_holds(data, table_id, row, tree.compared)
+    if tree.columns is not None:
+        return _columns_holds(data, table_id, row, tree.columns)
     if tree.figure is not None:
         raise Undefined("condition.grain", "a group's figure where rows are chosen")
     held = [condition_holds(data, table_id, row, x) for x in tree.items]
@@ -1069,6 +1071,50 @@ def _compared_holds(data: Data, table: str, row: dict, x: contract.NumbersCompar
     return _COMPARED[x.op](a, b)
 
 
+def _kind(type_: str) -> str:
+    """D36b: the kind two columns compared share: a number of any numeric type, a text, a
+    date, a timestamp, a truth value; any other type its own."""
+    t = type_.lower().replace(" ", "")
+    if _numeric(t):
+        return "number"
+    if t.startswith(("varchar", "char", "string")):
+        return "text"
+    if t.startswith("timestamp"):
+        return "timestamp"
+    if t.startswith("date"):
+        return "date"
+    return "boolean" if t.startswith("boolean") else t
+
+
+def _columns_kinds(data: Data, items: Iterable[Written]) -> None:
+    """D36b: two columns compared are of one kind wherever they are written, whether or not
+    any row is read (refused, compare.unlike)."""
+    for c in items:
+        for x in _leaves(c):
+            if isinstance(x, contract.ColumnsCompared):
+                a = data.column(x.column.table, x.column.column).type
+                b = data.column(x.other.table, x.other.column).type
+                if _kind(a) != _kind(b):
+                    raise Undefined("compare.unlike", f"{a} with {b}")
+
+
+def _columns_holds(data: Data, table: str, row: dict, x: contract.ColumnsCompared) -> bool:
+    """D36b (cond.columns): the row's value of one column compared with its value of
+    another, as stored, both of one kind (else refused, compare.unlike); no value on either
+    side, no comparison (`!=` too). Numbers exact unless one is a double."""
+    a_col = data.column(x.column.table, x.column.column)
+    b_col = data.column(x.other.table, x.other.column)
+    if _kind(a_col.type) != _kind(b_col.type):
+        raise Undefined("compare.unlike", f"{a_col.type} with {b_col.type}")
+    a = _comparable(a_col, data.value(table, row, x.column.table, x.column.column, x.column.via))
+    b = _comparable(b_col, data.value(table, row, x.other.table, x.other.column, x.other.via))
+    if a is None or b is None:
+        return False
+    if isinstance(a, float) or isinstance(b, float):
+        a, b = float(a), float(b)
+    return _COMPARED[x.op](a, b)
+
+
 _COMPARED: dict[str, Callable[[Any, Any], bool]] = {
     "=": lambda a, b: a == b,
     "!=": lambda a, b: a != b,
@@ -1091,11 +1137,17 @@ def _flat(items: Iterable[Written]) -> list[Written]:
     return found
 
 
-def _leaves(c: Written) -> Iterator[Condition | contract.NumbersCompared | contract.MeasureCompare]:
+def _leaves(
+    c: Written,
+) -> Iterator[
+    Condition | contract.NumbersCompared | contract.ColumnsCompared | contract.MeasureCompare
+]:
     if isinstance(c, Condition):
         yield c
     elif c.compared is not None:
         yield c.compared
+    elif c.columns is not None:
+        yield c.columns
     elif c.figure is not None:
         yield c.figure
     else:
@@ -1143,6 +1195,8 @@ def _reads(items: Iterable[Written]) -> list[tuple[str, tuple[str, ...]]]:
         for x in _leaves(c):
             if isinstance(x, Condition):
                 found.append((x.table, tuple(x.via)))
+            elif isinstance(x, contract.ColumnsCompared):
+                found += [(r.table, tuple(r.via)) for r in (x.column, x.other)]
             elif isinstance(x, contract.NumbersCompared):
                 found += _expression_reads(x.expression)
                 if x.other is not None:
@@ -1737,6 +1791,7 @@ def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[st
         # own as Trino types a CASE's results: integers while all are, a decimal of the
         # most places once one is, a double once one is.
         for b in e.case.branches:
+            _columns_kinds(data, [b.when])
             for x in _leaves(b.when):
                 if isinstance(x, contract.NumbersCompared):
                     for side in (x.expression, x.other):
@@ -2602,6 +2657,7 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     for table, via in _reads(f.conditions):
         if not data.reaches(f.table, table, list(via)):
             raise Undefined("measure.filter_table", table)
+    _columns_kinds(data, [*question, *f.conditions])
     rows = [r for r in rows if all(condition_holds(data, f.table, r, c) for c in question)]
     if spec.windows:
         points = Points(ctx)
@@ -5007,6 +5063,9 @@ def _condition_columns(c: Any) -> Iterator[tuple[str, str, list[str]]]:
         yield from _expression_columns(c.compared.expression)
         if c.compared.other is not None:
             yield from _expression_columns(c.compared.other)
+    if c.columns is not None:
+        for r in (c.columns.column, c.columns.other):
+            yield r.table, r.column, list(r.via)
 
 
 def _expression_columns(e: contract.Expression) -> Iterator[tuple[str, str, list[str]]]:

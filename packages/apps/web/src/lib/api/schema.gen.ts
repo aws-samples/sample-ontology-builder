@@ -5775,6 +5775,24 @@ export interface components {
             /** Lifecycle */
             lifecycle?: boolean | null;
         };
+        /**
+         * ColumnsCompared
+         * @description Two columns of the same row compared with each other (definition table
+         *     cond.columns): the row's value of one with its value of the other, both of one kind (a
+         *     number with a number, a text, a date or a time with one of its own type), as stored. A
+         *     row of no value on either side holds no comparison, `!=` none either.
+         */
+        ColumnsCompared: {
+            /** @description 견주는 컬럼 (조건을 거는 행의 테이블, 또는 N:1 조인으로 닿는 테이블) */
+            column: components["schemas"]["ColumnRef"];
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "=" | "!=" | ">" | ">=" | "<" | "<=";
+            /** @description 같은 행에서 견줄 다른 컬럼 (값이 아니라 컬럼): 출발지와 도착지가 다른 행처럼 */
+            other: components["schemas"]["ColumnRef"];
+        };
         /** Compare */
         Compare: {
             /** Other Candidate Id */
@@ -6091,8 +6109,9 @@ export interface components {
          * ConditionTree
          * @description A node of a condition tree (definition table cond.tree): the rows where every one of
          *     its conditions holds (all_of), at least one (any_of) or none (none_of); or a leaf that
-         *     is no column's condition: a number computed on each row compared (compared), or a
-         *     group's figure compared (figure: the branches of a measure's labels only). Its other
+         *     is no column's condition: a number computed on each row compared (compared), two
+         *     columns of the row compared (columns), or a group's figure compared (figure: the
+         *     branches of a measure's labels only). Its other
          *     leaves are Conditions on a column, each read as a filter is. Exactly one of them.
          */
         ConditionTree: {
@@ -6116,6 +6135,8 @@ export interface components {
             none_of: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
             /** @description 행마다 계산한 수를 숫자나 다른 식과 견주는 조건 */
             compared?: components["schemas"]["NumbersCompared"] | null;
+            /** @description 같은 행의 두 컬럼을 서로 견주는 조건 (수가 아닌 글자·날짜 컬럼도): 어느 쪽이든 값이 없는 행은 맞지 않는다 */
+            columns?: components["schemas"]["ColumnsCompared"] | null;
             /** @description 그룹의 수치(measures의 순서)를 숫자나 다른 수치와 견주는 조건: 측정값의 labels에서만 */
             figure?: components["schemas"]["MeasureCompare"] | null;
         };
@@ -12490,7 +12511,7 @@ export interface components {
             records_from?: components["schemas"]["RecordSource"] | null;
             /**
              * Filters
-             * @description 질문의 행 조건: 모두 맞는 행만(AND). 서로 다른 컬럼의 또는(OR)·아닌(NOT)과 행마다 계산한 수의 비교는 조건 나무(any_of·all_of·none_of·compared)로
+             * @description 질문의 행 조건: 모두 맞는 행만(AND). 서로 다른 컬럼의 또는(OR)·아닌(NOT)과 행마다 계산한 수의 비교, 같은 행의 두 컬럼끼리의 비교는 조건 나무(any_of·all_of·none_of·compared·columns)로
              * @default []
              */
             filters: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];

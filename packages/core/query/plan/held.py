@@ -384,6 +384,14 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
             c = x.compared
             other = canonical(compared_with(c))
             return ("compared", canonical(c.expression), c.op, other)
+        if x.columns is not None:
+            a, b = x.columns.column, x.columns.other
+            return (
+                "columns",
+                ("column", a.table, a.column, tuple(a.via)),
+                x.columns.op,
+                ("column", b.table, b.column, tuple(b.via)),
+            )
         if x.figure is not None:
             return ("figure", x.figure.model_dump_json())
         kind = "all_of" if x.all_of else "any_of" if x.any_of else "none_of"
