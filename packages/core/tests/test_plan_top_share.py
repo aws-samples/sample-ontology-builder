@@ -148,7 +148,10 @@ def test_the_inner_day_bucketed_by_a_day_again_is_that_day():
 def test_the_cut_is_rounded_up_exactly_and_a_figure_unranked_counts_every_row():
     """Of all the inner rows (no outer breakdown), the GET ones ranked: 4 (a, b, c on 6/18,
     b on 6/19); 25% is exactly one row, 30% ⌈1.2⌉ = 2, 0.5% ⌈0.02⌉ = 1. The rows unranked
-    are every inner row (5 members and kinds by 2 days, the calendar's), the same at each."""
+    are every inner row, the same at each: the member, kind and day the rows have (a, b, c,
+    d GET and a USE on 6/18, b GET on 6/19), not each pair on each day of the calendar (10)
+    since empty.zero (2026-12-08 user ruling): an inner day not asked to fill is a row only
+    where it has rows."""
     spec = TOP_BY_DAY.model_copy(
         update={
             "top_share": TopShare(percents=[0.5, 25, 30], label="상위"),
@@ -160,7 +163,7 @@ def test_the_cut_is_rounded_up_exactly_and_a_figure_unranked_counts_every_row():
         }
     )
     rows, c = answer(spec)
-    assert rows == [(0.5, 100.0, 10), (25.0, 100.0, 10), (30.0, 150.0, 10)]
+    assert rows == [(0.5, 100.0, 6), (25.0, 100.0, 6), (30.0, 150.0, 6)]
     assert [d.label for d in c.bound.dimensions] == ["상위"]
 
 

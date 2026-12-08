@@ -73,6 +73,7 @@ def test_a_filtered_out_padding_week_is_not_an_invented_zero():
 
     known, asked, rows = fixture()
     asked.dimensions[0].time_grain = "week"
+    asked.dimensions[0].fill = True  # the padding week a row only asked to fill (empty.zero)
     asked.period = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
     asked.filters = [Condition(table="d.events", column="day", op=">=", value="2026-07-05")]
     out = differ(known, asked, rows)
@@ -107,6 +108,13 @@ def test_an_unexcluded_empty_day_is_still_a_zero_row_in_the_average():
         Measure(label="two rows", derive=Derived(op="moving_average", of=0, periods=2)),
     ]
     rows["d.events"] = [row for row in rows["d.events"] if row[0].day != 24]
+    # Unasked, the empty day is no row (empty.zero, 2026-12-08 user ruling), and the
+    # window over the calendar still reads it as 0.
+    out = differ(known, asked, rows)
+    assert out.kind == "match", out.detail
+    got = {row[0].day: row[1:] for row in out.actual}
+    assert 24 not in got and got[25] == (5, 2.5)
+    asked.dimensions[0].fill = True
     out = differ(known, asked, rows)
     assert out.kind == "match", out.detail
     got = {row[0].day: row[1:] for row in out.actual}
