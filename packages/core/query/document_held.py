@@ -19,6 +19,10 @@ read by code in its place (composed): the figure is one tree of columns, checked
 and a part not minted itself is the whole's reason ("part_" and the part's). A name two
 definitions say, or a definition read again inside itself, is none.
 
+A name that is a field of a JSON column ("levratio", or "risk.levratio" as its column and
+path) is that field, as the QuerySpec path reads it (core.knowledge.json_columns): the
+figure names the field's column, never its JSON, and a field only of numbers is one.
+
 What is not minted, and why (Minted.why): no formula written; a formula the reader does
 not read, or whose value differs from the formula as written; words after it saying a
 number it does not (a rule it does not read: "each component is capped at 1.0"); a name
@@ -34,6 +38,7 @@ from dataclasses import dataclass, replace
 
 from core.knowledge.concept_inference import numeric_columns
 from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.json_columns import field_columns
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.written_formula import Node, arithmetic_of, checked, evaluate, numbers_of
 from core.query.held import DOCUMENT_PREFIX, HeldDefinition
@@ -64,15 +69,11 @@ def minted(
 ) -> Minted:
     """`d`'s formula as an executable definition on `snapshot` (module doc), or the reason
     it is none. `others`: the documents' definitions a name of it may be (composed)."""
-    by_name: dict[str, list[tuple[str, str]]] = {}
-    for t in snapshot.tables:
-        for c in t.columns:
-            by_name.setdefault(c.name.casefold(), []).append((t.id, c.name))
+    by_name, numbers = _places(snapshot)
     used: list[DocumentDefinition] = []
     node, why = _tree(d, by_name, others, (), used)
     if node is None:
         return Minted(None, why)
-    numbers = numeric_columns(snapshot)
     bound: dict[str, tuple[str, str]] = {}
     for name in node.names():
         places = by_name.get(name.casefold(), [])
@@ -101,6 +102,33 @@ def minted(
             whole=True,
         )
     )
+
+
+def _places(
+    snapshot: KnowledgeSnapshot,
+) -> tuple[dict[str, list[tuple[str, str]]], frozenset[tuple[str, str]]]:
+    """What a formula's name may be, by name (casefolded): each column of the catalog, and
+    each field of a JSON column as the column the QuerySpec path reads it as
+    (json_columns.field_columns: "<column>.<field>"), by that name and by its last key
+    where no column and no other field is named so; and those holding numbers."""
+    by_name: dict[str, list[tuple[str, str]]] = {}
+    for t in snapshot.tables:
+        for c in t.columns:
+            by_name.setdefault(c.name.casefold(), []).append((t.id, c.name))
+    columns = set(by_name)
+    numbers = set(numeric_columns(snapshot))
+    leaves: dict[str, list[tuple[str, str]]] = {}
+    for t in snapshot.tables:
+        for name, (_, field) in field_columns(t).items():
+            by_name.setdefault(name.casefold(), []).append((t.id, name))
+            if field.keys:
+                leaves.setdefault(field.keys[-1].casefold(), []).append((t.id, name))
+            if field.reads_number:
+                numbers.add((t.id, name))
+    for leaf, places in leaves.items():
+        if leaf not in columns and len(places) == 1:
+            by_name.setdefault(leaf, []).extend(places)
+    return by_name, frozenset(numbers)
 
 
 def _tree(
