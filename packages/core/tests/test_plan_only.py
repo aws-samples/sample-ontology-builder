@@ -13,4 +13,4 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 def test_a_construct_is_registered_once():
     with pytest.raises(ValueError, match="twice"):
-        register(PlanOnly("over.inner_calendar", (), lambda spec: False))
+        register(PlanOnly("code_set", (), lambda spec: False))

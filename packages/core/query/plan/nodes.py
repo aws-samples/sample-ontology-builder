@@ -1039,6 +1039,19 @@ SpineAligned = TimeSpine | Window | Trim
 _SPINE_ALIGNED = (TimeSpine, Window, Trim)
 
 
+@dataclass(frozen=True, kw_only=True)
+class Observed(Part):
+    """The calendar's rows each group has rows in (Dimension.population observed): the
+    buckets laid for no row of the group left out, after every figure read along time has
+    read them. No longer a calendar: no window reads it (I7)."""
+
+    input: SpineAligned
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.input, _SPINE_ALIGNED):
+            _refuse(self, "the observed rows are cut from a calendar")
+
+
 def spine_of(node: Part) -> TimeSpine:
     """The calendar a SpineAligned relation is aligned to."""
     while not isinstance(node, TimeSpine):
@@ -1280,6 +1293,7 @@ Relation = (
     | TimeSpine
     | Window
     | Trim
+    | Observed
     | Derive
     | Beside
     | Rank
@@ -1295,6 +1309,7 @@ _RELATIONS = (
     TimeSpine,
     Window,
     Trim,
+    Observed,
     Derive,
     Beside,
     Rank,

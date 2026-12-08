@@ -67,6 +67,7 @@ from core.query.plan.nodes import (
     MembershipRows,
     MembershipTotals,
     Nearby,
+    Observed,
     Part,
     PartitionWindow,
     Pick,
@@ -1484,6 +1485,8 @@ def describe(node: Part) -> dict[str, Any]:
         )
     elif isinstance(node, Trim):
         out.update(start=str(node.start) if node.start else "the rows' first")
+    elif isinstance(node, Observed):
+        out.update(rows="the buckets each group has rows in")
     elif isinstance(node, Derive):
         out.update(
             figures=[
