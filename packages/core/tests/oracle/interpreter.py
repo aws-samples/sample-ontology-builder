@@ -162,19 +162,22 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # group (decided, §2.3, C8: no NULL group; the compiler says so). A rows_in with no
 # period reads the other table's newest partition, the question's own scope (C4).
 # within="ever" reads every row of every day, a snapshot's too (decided).
-# D9 (decided, §2.3 coverage and buckets) Answer rows of a time bucket dimension:
-# every calendar bucket of the question's period, with fill or not; with no period,
-# every bucket of the range the figures' tables cover (earliest_partition to the newest
-# day; not known: from the first to the last bucket with rows). A bucket the data covers
-# holds 0 for sum, count and count_distinct and NULL otherwise (D6); a bucket of the
-# period the data does not cover is a NULL row (and a note). With other dimensions,
-# each of their groups (those with rows in the period) has every bucket. A calendar
-# walked because a derived figure reads back (previous, moving_average, change_rate
-# with no other) adds no row before the period. A group only the lookback holds is no
-# answer row (the compiler names it in a note). A bucket none of whose days the
-# question's conditions on that date keep is no row (spine.kept_days: no row
-# can be of it; a day left out by `!=` was a 0 no row was counted for); a condition on a
-# time, or on a text date compared in another form, keeps every bucket.
+# D9 (decided, §2.3 coverage and buckets) The calendar of a time bucket dimension, with
+# fill or not: every bucket of the question's period; with no period, every bucket of
+# the range the figures' tables cover (earliest_partition to the newest day; not known:
+# from the first to the last bucket with rows). A bucket the data covers holds 0 for
+# sum, count and count_distinct and NULL otherwise (D6); a bucket of the period the
+# data does not cover is NULL (and a note). With other dimensions, each of their groups
+# (those with rows in the period) has every bucket. A figure read along time reads that
+# calendar. Its answer rows (empty.zero, 2026-12-08 user ruling, news_7) are the
+# buckets each group has rows in, as GROUP BY keeps them, cut after the figures read
+# along time; with fill, every bucket of it. A calendar walked because a derived figure
+# reads back (previous, moving_average, change_rate with no other) adds no row before
+# the period. A group only the lookback holds is no answer row (the compiler names it in
+# a note). A bucket none of whose days the question's conditions on that date keep is no
+# bucket (spine.kept_days: no row can be of it; a day left out by `!=` was a 0 no row
+# was counted for); a condition on a time, or on a text date compared in another form,
+# keeps every bucket.
 READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # D43: the places (Derived.op), read by name here.
 RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"})
@@ -4138,10 +4141,14 @@ def aggregated_answer(ctx: Context) -> Answer:
     ):
         raise uncovered("plan.unplanned", "a tree, a case or labels across tables")
     fill = any(d.dim.fill for d in dims)
-    # D9: a time bucket dimension shows every bucket, with fill or not ("spine_fill_only":
-    # the earlier reading, only with fill), where it buckets each figure by its
-    # own time (a bucket on another date than a figure's is not a calendar of its data);
-    # a figure read back walks it to compute, and adds no row before the period.
+    # empty.zero (2026-12-08 user ruling, news_7): a time bucket the question does not ask
+    # to fill shows the buckets its groups have rows in alone, as GROUP BY keeps them, cut
+    # after every figure read along time has read the calendar.
+    observed_only = t_i is not None and not fill
+    # D9: a time bucket dimension walks the calendar, with fill or not ("spine_fill_only":
+    # a reading where only fill walks it), where it buckets each figure by its own time
+    # (a bucket on another date than a figure's is not a calendar of its data); a figure
+    # read back walks it to compute, and adds no row before the period.
     own_times = t_i is not None and all(
         _bucket_column(dims[t_i], f, data.readings) == f.time for f in groups_of
     )
@@ -4393,6 +4400,8 @@ def aggregated_answer(ctx: Context) -> Answer:
         else None
     )
     calendar_cover = ""
+    # The groups the rows make (D9, §2.3 rule 1), before the calendar adds its buckets.
+    observed = set(keys)
     if spine:
         if ctx.period is not None:
             calendar = buckets(ctx.period.start, ctx.period.end, grain)
@@ -4486,6 +4495,11 @@ def aggregated_answer(ctx: Context) -> Answer:
     def series_covers(f: Figure, key: tuple, b: date) -> bool | None:
         return covers(f, (*key[:t_i], b, *key[t_i + 1 :]))
 
+    if observed_only:
+        # Only the groups' own buckets are rows; a figure read along time reads the
+        # calendar by series, whatever rows are kept.
+        keys = {k: req for k, req in keys.items() if k in observed}
+        values = {k: v for k, v in values.items() if k in observed}
     required = [k for k, req in keys.items() if req]
     for d in _places_last(derived):
         if d.derive.op in RANK_OPS:

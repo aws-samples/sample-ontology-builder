@@ -111,6 +111,7 @@ from core.query.plan.nodes import (
     MembershipRows,
     MembershipTotals,
     Nearby,
+    Observed,
     PartitionWindow,
     Pick,
     Pin,
@@ -612,6 +613,10 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
         return _window(ctx, node)
     if isinstance(node, Trim):
         return _trim(ctx, node)
+    if isinstance(node, Observed):
+        # A bucket the calendar laid for no row of its group (HAD 0) is no row.
+        below = _relation(ctx, node.input)
+        return _where(ctx, below, exp.EQ(this=col(None, HAD), expression=number(1)))
     if isinstance(node, Derive):
         return _derive(ctx, node)
     if isinstance(node, Rank):

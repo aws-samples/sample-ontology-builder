@@ -75,6 +75,7 @@ from core.query.plan.nodes import (
     MembershipRows,
     MembershipTotals,
     Nearby,
+    Observed,
     Output,
     Part,
     PartitionWindow,
@@ -576,6 +577,7 @@ PLACE: dict[type[Part], int | None] = {
     Window: 3,
     MembershipTotals: 3,
     Trim: 3,
+    Observed: 3,
     Derive: 3,
     # Beside the aggregated rows (measure.overall): a figure of more rows set beside every
     # group, over the calendar and the figures read back, before any figure is made of it.

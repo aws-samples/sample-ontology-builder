@@ -644,6 +644,10 @@ class BoundDimension:
     code_domain: str | None = None
     # Every bucket of the calendar is a row, one of no rows too.
     fill: bool = False
+    # Of the calendar, only the buckets the group has rows in are rows: a time bucket the
+    # question does not ask to fill (2026-12-08 user ruling, news_7). Figures read along
+    # time still read every bucket.
+    observed: bool = False
     # Two groups, the rows whose subject has rows elsewhere and those without (`column`:
     # the row's own tie column).
     rows_in: BoundRowsIn | None = None

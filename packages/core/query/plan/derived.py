@@ -71,6 +71,7 @@ from core.query.plan.nodes import (
     Meet,
     MetFigure,
     MetRatio,
+    Observed,
     Output,
     Plan,
     Project,
@@ -584,8 +585,13 @@ def _calendar(spec: BoundSpec, base: _Aggregated) -> tuple[Relation, tuple[str, 
             figures=tuple(running),
             source=frozenset(d.source for d in along if d.op == "running_total"),
         )
-    # Every period of the question's is a row (§2.3), not only when fill asks for it.
+    # Every period of the question's is a calendar row (§2.3), read by every figure along
+    # time; of them, the rows are those a group has rows in unless fill asks for every one
+    # (empty.zero, 2026-12-08 user ruling).
     shown: Relation = rel
+    observed = [d for d in spec.dimensions if d.observed]
+    if observed:
+        shown = Observed(input=rel, source=frozenset(d.source for d in observed))
     carried = (
         *(LOOKBACK_ONLY if question_start is not None and groups else ()),
         *taken_columns(len(spine.taken)),

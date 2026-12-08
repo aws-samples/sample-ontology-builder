@@ -686,7 +686,16 @@ def _dimension(
         if not _is_time(known):
             raise ResolveError("time.not_time", column=column.name, column_label=column.label)
         return BoundDimension(
-            i, d.label, column, d.time_grain, d.table == counted, source, fill=d.fill
+            i,
+            d.label,
+            column,
+            d.time_grain,
+            d.table == counted,
+            source,
+            fill=d.fill,
+            # The buckets of rows alone, as GROUP BY keeps them, unless the question asks
+            # for every one (fill): 2026-12-08 user ruling, news_7.
+            observed=not d.fill,
         )
     if d.fill:
         raise ResolveError("fill.no_time", dimension=d.label)
