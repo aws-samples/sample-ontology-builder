@@ -964,12 +964,38 @@ def test_the_questions_passed_on_are_gathered_by_the_shape_the_spec_could_not_sa
     )
 
 
+def searched_cases(app):
+    """The knowledge index in memory, as deployed: the question runner searches it, and a
+    confirmed case is prepared at once (the worker's verified_prepare, run inline) in the
+    project's language. One meaning for the questions about repurchases, one for others."""
+    from application.artifacts import InMemoryArtifactStore
+    from application.knowledge.knowledge_search import KnowledgeSearch
+    from application.questions.verified_examples import ExampleIndex, prepare_case
+    from application.search.search_index import InMemorySearchIndex
+
+    def embed(text: str, purpose: str) -> list[float]:
+        return [1.0, 0.0] if "재구매" in text else [0.0, 1.0]
+
+    memory = InMemorySearchIndex(2)
+    runner = app.state.question_runner
+    runner.knowledge_search = KnowledgeSearch(
+        InMemoryArtifactStore(), memory.index(), embed, "nova-test"
+    )
+    app.state.case_index = ExampleIndex(memory.index(), embed)
+    app.state.prepare_case = lambda project, case: prepare_case(
+        runner.verified, app.state.case_index, project, case, runner._whole(project), ("ko",), None
+    )
+    return memory
+
+
 def test_an_answer_an_editor_confirms_becomes_an_example_for_questions_alike(
     app, client, project_id, as_user, model, source_queries
 ):
+    from application.search.search_index import KNOWLEDGE
     from core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
+    memory = searched_cases(app)
     table = ROWS_METRIC.rsplit(".", 1)[0]
     sql = f'SELECT count(*) AS "건수" FROM {table}'
     by_tool(
@@ -994,17 +1020,55 @@ def test_an_answer_an_editor_confirms_becomes_an_example_for_questions_alike(
         "direct",
     )
 
-    # A question alike is written with it as an example; one unlike is not.
+    # A question alike is written with it as an example; one unlike is not. A later path's
+    # SQL answered it: its SQL is the example, no spec shown to the QuerySpec's writer.
     ask(client, project_id, as_user("alice"), "게임별 재구매 플레이어 비율 알려줘")
     assert '"examples"' in model.questions[-1] and "재구매" in model.questions[-1]
+    assert not any('"worked_examples"' in q for q in model.questions)
     ask(client, project_id, as_user("alice"), "전혀 다른 물음")
     assert '"examples"' not in model.questions[-1]
 
+    # Taken away: the case, then its records.
+    assert memory.items[KNOWLEDGE]
     client.delete(f"/projects/{project_id}/verified/{kept['id']}", headers=as_user("alice"))
     assert (
         client.get(f"/projects/{project_id}/verified", headers=as_user("alice")).json()["verified"]
         == []
     )
+    assert memory.items[KNOWLEDGE] == {}
+    ask(client, project_id, as_user("alice"), "게임별 재구매 플레이어 비율 알려줘")
+    assert '"examples"' not in model.questions[-1]
+
+
+def test_a_confirmed_queryspec_answer_is_shown_to_a_question_alike_s_writer_as_its_spec(
+    app, client, project_id, as_user, model, source_queries
+):
+    import json
+
+    from core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    searched_cases(app)
+    model.converse = model.answering
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    first = ask(client, project_id, as_user("alice"), "재구매 건수").json()
+    assert first["answer"]["engine"] == "queryspec"
+    client.post(f"/projects/{project_id}/questions/{first['id']}/verify", headers=as_user("alice"))
+    [kept] = app.state.question_runner.verified.list(project_id)
+    assert kept.spec is not None and kept.written is not None and kept.compiled_sql
+    # Never served: the spec, how it compiled, its words and records.
+    [listed] = client.get(f"/projects/{project_id}/verified", headers=as_user("alice")).json()[
+        "verified"
+    ]
+    assert not {"spec", "written", "compiled_sql", "texts", "indexed"} & listed.keys()
+
+    model.questions.clear()
+    ask(client, project_id, as_user("alice"), "재구매 건수 알려줘")
+    [shown] = [json.loads(q) for q in model.questions if '"worked_examples"' in q]
+    [one] = shown["worked_examples"]["examples"]
+    assert one["question"] == "재구매 건수" and one["spec"]["measures"][0]["label"] == "건수"
+    assert "sql" not in json.dumps(one)
 
 
 def test_a_confirmed_answer_is_kept_as_a_reference_case_expecting_the_values_it_gave(

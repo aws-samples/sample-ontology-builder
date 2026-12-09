@@ -4325,7 +4325,7 @@
      "questions"
     ],
     "summary": "Verify",
-    "description": "An editor confirms an answer is right: its question and SQL become an example that\nquestions alike are answered with, when the model writes their SQL, and a reference\ncase expecting the values it gave (_keep_as_reference). Confirming again an answer\nwhose case was taken away keeps it again.",
+    "description": "An editor confirms an answer is right: it is kept as a case (verified_examples), the\ncomputation questions alike are written with, its spec where the QuerySpec computed it,\nelse its SQL; and a reference case expecting the values it gave (_keep_as_reference).\nThe same answer confirmed again, or by two editors at once, is one case. Its words in\nthe project's languages and its search records are prepared in the worker after.",
     "operationId": "verify_projects__project_id__questions__question_id__verify_post",
     "parameters": [
      {
@@ -4377,6 +4377,7 @@
      "questions"
     ],
     "summary": "List Verified",
+    "description": "The cases the editor may read: each made within a scope theirs covers, its SQL read\nwithin it (answer_scope.case_readable), as a case is shown to a writer.",
     "operationId": "list_verified_projects__project_id__verified_get",
     "parameters": [
      {
@@ -4419,7 +4420,7 @@
      "questions"
     ],
     "summary": "Delete Verified",
-    "description": "An example that no longer holds (the knowledge changed under it) is taken away.",
+    "description": "An example that no longer holds (the knowledge changed under it) is taken away: its\ncase, then its records in every language (a record left behind is no case's: a search\nreads the case again before showing it).",
     "operationId": "delete_verified_projects__project_id__verified__verified_id__delete",
     "parameters": [
      {
@@ -15900,6 +15901,30 @@
      "question"
     ],
     "title": "CaseLabel"
+   },
+   "CaseTexts": {
+    "properties": {
+     "question": {
+      "type": "string",
+      "title": "Question"
+     },
+     "computes": {
+      "type": "string",
+      "title": "Computes"
+     },
+     "basis": {
+      "type": "string",
+      "title": "Basis"
+     }
+    },
+    "type": "object",
+    "required": [
+     "question",
+     "computes",
+     "basis"
+    ],
+    "title": "CaseTexts",
+    "description": "A case's words in one language, as its search finds it: its question and what it\ncomputes, and the digest of the words they were prepared from (`basis`): a\npreparation of words changed since is prepared again (verified_examples.prepared)."
    },
    "Cases": {
     "properties": {
@@ -41280,6 +41305,53 @@
      "knowledge_version": {
       "type": "integer",
       "title": "Knowledge Version"
+     },
+     "format": {
+      "type": "integer",
+      "title": "Format",
+      "default": 0
+     },
+     "answer_rev": {
+      "type": "string",
+      "title": "Answer Rev",
+      "default": ""
+     },
+     "conversation_id": {
+      "type": "string",
+      "title": "Conversation Id",
+      "default": ""
+     },
+     "reference_day": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reference Day"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "usable",
+       "needs_review",
+       "suspended"
+      ],
+      "title": "Status",
+      "default": "usable"
+     },
+     "status_reason": {
+      "type": "string",
+      "title": "Status Reason",
+      "default": ""
+     },
+     "checked_version": {
+      "type": "integer",
+      "title": "Checked Version",
+      "default": 0
      }
     },
     "type": "object",

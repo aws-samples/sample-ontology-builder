@@ -100,3 +100,52 @@ def test_a_question_worker_asks_the_analysis_worker_by_name(monkeypatch):
     assert analysis_worker._index_requester("") is None
     with pytest.raises(ValueError, match="only stored question IDs"):
         question_worker.handler({"action": "knowledge_index", "project_id": "p"}, None)
+
+
+def test_a_confirmed_case_is_prepared_by_the_worker_and_forgotten_with_its_project(
+    wired, monkeypatch
+):
+    from application.questions.verified_examples import ExampleIndex
+    from application.questions.verified_store import InMemoryVerifiedRepository, VerifiedQuery
+
+    settings, memory = wired
+    settings.table_name = "t"
+    settings.llm_model_id = "claude"
+    cases = InMemoryVerifiedRepository()
+    index = ExampleIndex(memory.index(), lambda *_: [1.0, 0, 0, 0])
+    monkeypatch.setattr(analysis_worker, "_cases", lambda: (cases, index))
+    monkeypatch.setattr(analysis_worker, "DynamoProjectRepository", lambda _table: None)
+    monkeypatch.setattr(analysis_worker, "knowledge_languages", lambda _projects, _p: ["ko"])
+    models: list[str] = []
+    monkeypatch.setattr(analysis_worker, "translate_with_bedrock", lambda m: models.append(m))
+    case = cases.create(
+        VerifiedQuery(
+            id="verified-1",
+            project_id="p",
+            question="방문 수",
+            sql='SELECT count(*) FROM "dw"."visits"',
+            tables=["dw.visits"],
+            engine="direct",
+            question_id="question-1",
+            confirmed_by="alice",
+            confirmed_at=WHEN,
+            knowledge_version=1,
+        )
+    )
+
+    def prepare(verified_id: str) -> dict:
+        event = {"action": "verified_prepare", "project_id": "p", "verified_id": verified_id}
+        return analysis_worker._handle(event, None)
+
+    done = prepare(case.id)
+    assert done["put"] == 1 and done["languages"] == ["ko"]
+    # Its words go to the analysis's model alone (a Claude model, the stack's check).
+    assert models == ["claude"]
+    [key] = cases.get("p", case.id).indexed
+    assert key in memory.items[KNOWLEDGE]
+    # A case gone: nothing done.
+    assert prepare("verified-9") == {"skipped": "gone"}
+    # The project erased: its knowledge's records and its cases'.
+    analysis_worker._handle({"action": "knowledge_index", "project_id": "p"}, None)
+    assert analysis_worker._forget_cases("p") == 1
+    assert key not in memory.items[KNOWLEDGE] and memory.items[KNOWLEDGE]

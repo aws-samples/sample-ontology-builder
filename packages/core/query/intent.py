@@ -739,6 +739,11 @@ def written(
     payload = question_payload(question, snapshot, today, answered, chosen)
     # The answer shown before it, when there is one: what an edit of it starts from.
     payload |= previous_payload("spec")
+    from core.query.worked_examples import payload as examples_payload
+
+    # Confirmed answers alike, when there are some: how they were computed, in the
+    # request alone (never what the question was given: _spec_unsaid reads none).
+    payload |= examples_payload()
     messages = []
     for turn in history or []:
         messages.append({"role": "user", "content": [{"text": turn["question"]}]})
