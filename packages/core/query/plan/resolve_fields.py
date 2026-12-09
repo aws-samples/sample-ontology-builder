@@ -8,7 +8,7 @@ on, else the time bucket of its table, else a snapshot's day, else the table's o
 a dated partition is the meaning of a period only when the table has no other date.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any, Literal
@@ -927,7 +927,9 @@ def _one(
         )
         for f in figures
     )
-    derived = _derived(spec, {m.index: figure_kind(m) for m in measures})
+    kinds = {m.index: figure_kind(m) for m in measures}
+    derived = _derived(spec, kinds)
+    _decimals_of_numbers(spec, {f.index: f.measure for f in figures}, kinds)
     counted = [_table(snapshot, t) for t in counted_ids]
     base = counted_ids[0]
     paths = filter_paths if filter_paths is not None else range(len(spec.filters))
@@ -1636,6 +1638,25 @@ def _derived(spec: QuerySpec, kinds: dict[int, str] | None = None) -> tuple[Boun
     if found and not base:
         raise ResolveError("answer.nothing")
     return tuple(found)
+
+
+def _decimals_of_numbers(
+    spec: QuerySpec, figures: Mapping[int, Measure], kinds: Mapping[int, str]
+) -> None:
+    """Definition table measure.decimals: the places a figure is shown in are a number's; a
+    text's, a day's or a time's value is shown as it is. `figures`: the base figures bound
+    here, by their places in the whole spec, `kinds` their figure_kind. A figure made of
+    others is a number, but the bucket before, which is its own's kind: `spec`'s, by those
+    places (a part of a drill-across has none, the whole reads them: resolve._met)."""
+    for i, m in figures.items():
+        if m.decimals is not None and kinds[i] != "number":
+            raise ResolveError("decimals.not_number", measure=m.label, kind=kinds[i])
+    for m in spec.measures:
+        if m.decimals is None or m.derive is None or m.derive.op != "previous":
+            continue
+        kind = kinds.get(m.derive.of, "number")
+        if kind != "number":
+            raise ResolveError("decimals.not_number", measure=m.label, kind=kind)
 
 
 # The kinds of figure a place is taken by: a number's size or a time's order (a text or a

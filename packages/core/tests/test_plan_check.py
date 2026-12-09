@@ -91,6 +91,7 @@ from test_join_days import BY_COUNTRY as DAYS_ASKED
 from test_join_days import MISMATCHED as DAYS_NOT_ALIKE
 from test_json_fields import list_rows_refused
 from test_plan_conditions import conditions_refused
+from test_plan_decimals import decimals_refused
 from test_plan_entered import KNOWN as STICKY
 from test_plan_entered import USERS, _with_metrics, churned, entries_beside, metric_spec
 from test_plan_entered import spec as sticky_spec
@@ -1449,6 +1450,8 @@ def plan_refusals() -> set[str]:
         *(_refusal(s, k) for s, k in conditions_refused()),
         # Each group's place among the groups by a figure (test_plan_ranks.py).
         *(_refusal(s, k) for s, k in ranks_refused()),
+        # A figure shown in so many decimal places (test_plan_decimals.py).
+        *(_refusal(s, k) for s, k in decimals_refused()),
     }
 
 

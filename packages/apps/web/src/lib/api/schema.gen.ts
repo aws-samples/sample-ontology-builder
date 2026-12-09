@@ -10863,6 +10863,11 @@ export interface components {
              * @description 결과 컬럼 이름(한국어)
              */
             label: string;
+            /**
+             * Decimals
+             * @description 질문(이나 사용자 답)이 이 수치를 소수 몇째 자리까지 보이라고 할 때만 그 자리 수 (소수 둘째 자리까지, rounded to 2 decimal places: 2. 정수로 반올림: 0). 비율을 퍼센트로 보일 때도 퍼센트의 자리 수. 순위·정렬·상위 n·다른 값의 계산은 반올림 전 값으로 한다. 말하지 않았으면 null
+             */
+            decimals?: number | null;
             /** @description 다른 측정값들로 만든 값(차이·비중·누적·증감률 등). 이때 metric·aggregation은 비운다 */
             derive?: components["schemas"]["Derived"] | null;
             /** @description 행마다 같은 대상의 직전 행까지의 시간을 값으로 삼아 aggregation으로 집계 (예: 결제 간 평균 간격). table은 그 행들의 테이블, column은 비움 */

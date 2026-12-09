@@ -10,6 +10,7 @@ from dataclasses import replace
 
 from sqlglot import exp
 
+from core.query.exact_numbers import decimal_round
 from core.query.plan.bound import (
     BoundColumn,
     BoundCompared,
@@ -1041,18 +1042,45 @@ def ordered_query(ctx: _Lowering, plan: Plan) -> tuple[exp.Query, exp.Select, Pr
     query: exp.Query = select
     # The columns carried after the outputs order the rows too (the keys a row pick added).
     positions = {n: i + 1 for i, n in enumerate((*(o.name for o in node.outputs), *node.carried))}
-    if layers and isinstance(layers[0], Sort) and layers[0].beyond_first:
+    rounded = {o.name for o in node.outputs if o.decimals is not None}
+    series = bool(layers) and isinstance(layers[0], Sort) and layers[0].beyond_first
+    if series:
         shown, limit, cut = layers
         assert isinstance(shown, Sort) and isinstance(limit, Limit) and isinstance(cut, Sort)
 
         def keys(sort: Sort) -> list[Key]:
             return [(positions[k.output], k.desc, k.nulls_first) for k in sort.keys.keys]
 
-        query = cut_first(select, keys(cut), keys(shown), limit.n, ctx.names)
+        if any(k.output in rounded for k in (*shown.keys.keys, *cut.keys.keys)):
+            raise PlanBug("bug.node", node="Sort", detail="a series is cut by a figure rounded")
+        # A series cut to its newest buckets: by its buckets, so its figures are rounded in
+        # the rows it cuts (definition table measure.decimals).
+        rows = _rounded(ctx, select, node) if rounded else select
+        query = cut_first(rows, keys(cut), keys(shown), limit.n, ctx.names)
         layers = []
+    # The figures asked in so many decimals are rounded under the outermost order, which
+    # orders by their values before (definition table measure.decimals): the cut and the
+    # order are the values', the rows shown the rounded ones.
+    outermost = next((layer for layer in layers if isinstance(layer, Sort)), None)
     for layer in reversed(layers):
         if isinstance(layer, Sort):
             among = any(k.among for k in layer.keys.keys)
+            if rounded and layer is outermost:
+                # Ordered by its source's columns: an output's name would be the rounded one.
+                over = ctx.names("r")
+                query = _rounded(ctx, query, node, over).order_by(
+                    *(
+                        exp.Ordered(
+                            this=_placed(col(over, k.output), k.among)
+                            if k.among
+                            else col(over, k.output),
+                            desc=k.desc,
+                            nulls_first=k.nulls_first,
+                        )
+                        for k in layer.keys.keys
+                    )
+                )
+                continue
             if (
                 isinstance(query, exp.Select)
                 and not query.args.get("limit")
@@ -1085,7 +1113,38 @@ def ordered_query(ctx: _Lowering, plan: Plan) -> tuple[exp.Query, exp.Select, Pr
             if layer.offset:
                 query = query.offset(layer.offset)
             query = query.limit(layer.n)
+    if rounded and not series and outermost is None:
+        query = _rounded(ctx, query, node)  # rows in no order: rounded as they are
     return query, select, node
+
+
+def _rounded(ctx: _Lowering, query: exp.Query, shown: Project, alias: str = "") -> exp.Select:
+    """Definition table measure.decimals: the rows of `query` with each figure asked in so
+    many decimals rounded to them as the decimal it stands for (_decimal_rounding), cast
+    to its declared type again (I14); the other outputs, and what is carried after them, as
+    they are."""
+    alias = alias or ctx.names("r")
+    items = [
+        aliased(
+            cast(_decimal_rounding(col(alias, o.name), o.sql_type, o.decimals), o.sql_type)
+            if o.decimals is not None
+            else col(alias, o.name),
+            o.name,
+        )
+        for o in shown.outputs
+    ]
+    items += [aliased(col(alias, c), c) for c in shown.carried]
+    return exp.Select(expressions=items).from_(subquery(query, alias))
+
+
+def _decimal_rounding(value: exp.Expr, sql_type: str, places: int) -> exp.Expr:
+    """A figure rounded to `places` decimals, half away from zero, as the decimal it stands
+    for: a DOUBLE as the decimal its 15 significant digits write (exact_numbers.
+    decimal_round, the rounding of a model's SQL too: 0.285, held as 0.28499999999999998,
+    is 0.29); a DECIMAL exactly and a whole number as it is (ROUND)."""
+    if sql_type == "DOUBLE":
+        return decimal_round(value, places)
+    return exp.Round(this=value, decimals=number(places))
 
 
 def _placed(value: exp.Expr, among: tuple[str, ...]) -> exp.Expr:

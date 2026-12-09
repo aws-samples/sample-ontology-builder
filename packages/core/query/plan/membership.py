@@ -230,7 +230,8 @@ def bind(
     if len(filters) != len(spec.filters) or len(own) != len(spec.measures[0].filters):
         _unsupported("condition trees")
     measure = spec.measures[0]
-    allowed = {"metric", "aggregation", "table", "column", "label", "filters"}
+    # Its decimals are how it is shown, rounded on the answer's own outputs (plan/decimals.py).
+    allowed = {"metric", "aggregation", "table", "column", "label", "filters", "decimals"}
     if set(measure.model_dump(exclude_defaults=True)) - allowed:
         _unsupported("measure modifiers")
     rows_counted = measure.aggregation == "count" and measure.column is None

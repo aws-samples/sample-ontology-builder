@@ -691,6 +691,9 @@ class Output(Part):
         "unknown"
     )
     of: str | None = None
+    # The decimal places the figure is shown in (definition table measure.decimals): set on
+    # the answer's own outputs only (plan/decimals.py), rounded where the rows are shown.
+    decimals: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True)

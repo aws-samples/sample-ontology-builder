@@ -19,6 +19,7 @@ from sqlglot import exp, parse_one
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import Scope, build_scope
 
+from core.query.exact_numbers import decimal_rounded
 from core.sqltree import DIALECT
 
 # How deep a column is followed through subqueries and CTEs.
@@ -201,7 +202,8 @@ def _division(node: exp.Expression) -> exp.Div | None:
 
 
 def _bare(node: exp.Expression) -> exp.Expression:
-    """Under an alias, a cast, parentheses, NULLIF(x, 0), COALESCE(x, …) and the plan's
+    """Under an alias, a cast, parentheses, NULLIF(x, 0), COALESCE(x, …), a rounding (ROUND,
+    or a DOUBLE's as the decimal it stands for: exact_numbers.decimal_round) and the plan's
     guard of a group of no rows (CASE WHEN COUNT(*) = 0 THEN 0 ELSE x END): x."""
     while True:
         wrapped = exp.Alias | exp.Paren | exp.Cast | exp.TryCast | exp.Round
@@ -209,6 +211,8 @@ def _bare(node: exp.Expression) -> exp.Expression:
             node = node.this
         elif (guarded := _guarded(node)) is not None:
             node = guarded
+        elif (rounded := decimal_rounded(node)) is not None:
+            node = rounded
         else:
             return node
 

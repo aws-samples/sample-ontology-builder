@@ -2,9 +2,11 @@
 in the answer's read on every path: "X인 Y의 비율" over every Y and over a part of them
 are two answers, and the read tells them apart whatever the question's words."""
 
+from sqlglot import exp
 from test_query_semantics import column, compiled, join, snapshot, table
 
 from core.knowledge.model import MetricKnowledge
+from core.query.exact_numbers import decimal_round
 from core.query.ratios import ratios
 from core.query.read import answer_read
 from core.query.spec import Dimension, Measure, QuerySpec
@@ -103,6 +105,20 @@ def test_a_percentage_a_rounding_and_a_scalar_subquery_are_divisions_too():
         "SELECT (SELECT COUNT(*) FROM club.visits) * 1.0 / (SELECT COUNT(*) FROM club.members) AS r"
     )
     assert sub.denominator.tables == ["club.members"]
+
+
+def test_a_ratio_rounded_as_the_decimal_it_stands_for_is_read_through_its_rounding():
+    """The rounding exact_numbers.decimal_round writes (a model's ROUND of a DOUBLE, a plan
+    figure asked in so many decimals) wraps a column the division is computed into: it is
+    followed as a ROUND is."""
+    rounded = decimal_round(exp.column("v", table="r"), 2).sql("trino")
+    sql = (
+        f"SELECT {rounded} AS per FROM (SELECT CAST(SUM(fee) AS DOUBLE) / COUNT(*) AS v "
+        "FROM club.visits) AS r"
+    )
+    [found] = ratios(sql)
+    assert (found.column, found.numerator.aggregation) == ("per", "sum")
+    assert (found.denominator.aggregation, found.denominator.tables) == ("count", ["club.visits"])
 
 
 def test_no_division_and_sql_it_cannot_read_say_nothing():

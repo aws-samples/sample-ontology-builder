@@ -13,7 +13,7 @@ child rows, NULL keys, nullable codes, a second date column.
 
 import random
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from itertools import product
@@ -1872,6 +1872,135 @@ def list_example(c: Chooser, kind: str, w: World | None = None) -> Example:
     if kind == "compared":
         spec_["compare"] = [MeasureCompare(measure=1, op=">", value=1)]
     return Example(w, QuerySpec(answerable=True, **spec_), feats)
+
+
+# A figure shown in so many decimal places (definition table measure.decimals): the main
+# grammar's figures each rounded or not; a top n and an order by a figure rounded (ranked by
+# its value before); shares and places read as percentages, two places more; a series cut
+# to its newest buckets; an outer figure over an inner query; and those both refuse: an
+# inner figure's places, a text's, a day's or a time's, a label's.
+DECIMALS_KINDS = ("drawn", "ranked", "share", "series", "over", "inner", "text", "labels")
+
+
+def decimals_example(c: Chooser, kind: str, w: World | None = None) -> Example:
+    """A question asking its figures rounded: "rounded to 2 decimal places", "소수 셋째
+    자리까지". Drawn apart, so the numbered examples stay as they were."""
+    if kind == "drawn":
+        ex = example(c, w)
+        measures = [
+            m.model_copy(update={"decimals": c.pick([0, 1, 2, 3])}) if c.chance(0.6) else m
+            for m in ex.spec.measures
+        ]
+        spec = ex.spec.model_copy(update={"measures": measures})
+        return Example(ex.world, spec, ex.features | {"measure.decimals.drawn"})
+    w = w or world(c)
+    feats = set(w.features) | {f"measure.decimals.{kind}"}
+    places = c.pick([0, 1, 2, 3])
+    average = Measure(table=PAY, aggregation="avg", column="amt", label="평균", decimals=places)
+    count = Measure(table=PAY, aggregation="count", label="건수")
+    who = Dimension(table=PAY, column=c.pick(["player_id", "platform"]), label="대상")
+    period = Period(start=date(2026, 7, 1), end=date(2026, 7, 31)) if c.chance(0.3) else None
+    if kind == "ranked":
+        # Amounts of one size, each a little more by a binary fraction (its sums exact, its
+        # averages one rounding of their quotient): groups whose values differ, rounded
+        # alike, are cut and ordered by the values.
+        rows = [
+            (*r[:4], 5.0 + c.int(1, 9) / 1024 if r[4] is not None else None, *r[5:])
+            for r in w.rows[PAY]
+        ]
+        w = replace(w, rows={**w.rows, PAY: rows})
+        ranked = 0 if c.chance(0.8) else 1
+        spec = QuerySpec(
+            answerable=True,
+            measures=[average.model_copy(update={"decimals": c.pick([0, 1, 2])}), count],
+            dimensions=[Dimension(table=PAY, column="player_id", label="대상")],
+            period=period,
+            top=Top(n=c.int(1, 2), lowest=c.chance(0.3), measure=ranked) if c.chance(0.9) else None,
+            sort=Sort(measure=c.pick([0, 1]), lowest=c.chance(0.5)) if c.chance(0.4) else None,
+        )
+        return Example(w, spec, feats)
+    if kind == "share":
+        payers = Measure(
+            table=PAY, aggregation="count_distinct", column="player_id", label="결제자"
+        )
+        on = Condition(table=PAY, column="platform", op="=", value=c.pick(["aos", "ios"]))
+        some = payers.model_copy(update={"label": "그 플랫폼 결제자", "filters": [on]})
+        total = Measure(table=PAY, aggregation="sum", column="amt", label="금액")
+        made = c.pick(
+            [
+                Derived(op="share", of=2),
+                Derived(op="percent_rank", of=c.pick([0, 2]), lowest=c.chance(0.5)),
+                Derived(op="cume_dist", of=c.pick([0, 2]), lowest=c.chance(0.5)),
+                Derived(op="ratio", of=1, other=0),  # some of the payers among them: a share
+                Derived(op="ratio", of=2, other=0),  # an amount per payer: a number
+            ]
+        )
+        figure = Measure(label="몫", derive=made, decimals=places)
+        spec = QuerySpec(
+            answerable=True,
+            measures=[
+                payers,
+                some,
+                total.model_copy(update={"decimals": c.pick([None, 1])}),
+                figure,
+            ],
+            dimensions=[who],
+            period=period,
+        )
+        return Example(w, spec, feats)
+    if kind == "series":
+        grain = c.pick(["day", "month", "week"])
+        spec = QuerySpec(
+            answerable=True,
+            measures=[average, count.model_copy(update={"decimals": c.pick([None, 1])})],
+            dimensions=[
+                Dimension(table=PAY, column=_time_column(w, PAY), label="t", time_grain=grain)
+            ],
+            period=Period(start=date(2026, 6, 1), end=date(2026, 8, 31)),
+        )
+        return Example(w, spec, feats)
+    inner = InnerQuery(
+        measures=[
+            Measure(
+                table=PAY,
+                aggregation=c.pick(["sum", "avg"]),
+                column="amt",
+                label="금액",
+                decimals=places if kind == "inner" else None,
+            )
+        ],
+        dimensions=[Dimension(table=PAY, column="player_id", label="대상")],
+    )
+    if kind in ("over", "inner"):
+        outer = Measure(
+            table="over",
+            aggregation=c.pick(["avg", "max", "sum", "median"]),
+            column="m0",
+            label="대상별",
+            decimals=places if kind == "over" else None,
+        )
+        return Example(w, QuerySpec(answerable=True, over=inner, measures=[outer]), feats)
+    if kind == "text":
+        text = c.pick(
+            [
+                Measure(table=PAY, aggregation="list", column="platform", label="값들"),
+                Measure(table=PAY, aggregation="max", column="platform", label="가장 큰 값"),
+                Measure(
+                    table=PAY, aggregation="first", column="platform", by="paid_on", label="첫"
+                ),
+                Measure(table=PAY, aggregation="max", column="paid_on", label="마지막 날"),
+            ]
+        )
+        spec = QuerySpec(
+            answerable=True,
+            measures=[count, text.model_copy(update={"decimals": places})],
+            dimensions=[who] if c.chance(0.7) else [],
+            period=period,
+        )
+        return Example(w, spec, feats)
+    labelled = Measure(label="상태", labels=_labels(c, lambda: _figure(c, 1)), decimals=places)
+    spec = QuerySpec(answerable=True, measures=[count, labelled], dimensions=[who], period=period)
+    return Example(w, spec, feats)
 
 
 CODES = "o.codes"
