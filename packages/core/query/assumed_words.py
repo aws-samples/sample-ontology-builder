@@ -26,7 +26,7 @@ def _key(word: str) -> str:
     return word.strip().casefold()
 
 
-def _known(snapshot: KnowledgeSnapshot) -> set[str]:
+def known_words(snapshot: KnowledgeSnapshot) -> set[str]:
     """The words (casefolded) the knowledge names: its terms and their synonyms, its
     metrics' names, labels and synonyms, its documents' defined words."""
     words = {t.term for t in snapshot.terms} | {s for t in snapshot.terms for s in t.synonyms}
@@ -50,7 +50,7 @@ def unasked(
     if not spec.answerable or spec.clarify is not None:
         return []
     given = {_key(str(g.get("term", ""))) for g in answered or ()}
-    known = _known(snapshot)
+    known = known_words(snapshot)
     # The words of a stated period are its own to read (period_calendar holds a calendar
     # the writer guessed, asking back itself).
     period = _key(spec.period.quote or "") if spec.period is not None else ""
