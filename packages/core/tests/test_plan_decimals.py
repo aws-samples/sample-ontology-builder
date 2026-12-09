@@ -222,6 +222,28 @@ def test_a_series_cut_to_its_newest_buckets_shows_its_figures_rounded():
     assert "kept_at" in compile_plan(SHOP, spec, today_is=T).sql
 
 
+def test_a_series_cut_by_a_figure_rounded_is_a_plan_bug():
+    """A series is cut by its buckets, and its figures are rounded in the rows it cuts: a
+    bucket shown rounded would cut it by the rounded value, a plan bug."""
+    spec = _asked(measures=[_average(decimals=2)], dimensions=[DAY])
+    plan = shown_rounded(SHOP, spec, plan_single(resolve(SHOP, spec, today=T)))
+    with pytest.raises(PlanBug) as cut:
+        lower(_swapped(plan, project_of(plan), _marked(project_of(plan), "dimension")))
+    assert cut.value.code == "bug.node"
+    assert cut.value.params == {"node": "Sort", "detail": "a series is cut by a figure rounded"}
+
+
+def test_ranges_in_their_order_show_their_figures_rounded():
+    """A breakdown of ranges is in the ranges' order (dim.bins), each range's place read
+    under the rounded figures, never the labels' text order ('2~10' before '< 2'): 0.25
+    is 0.3, 2.25 and 9 are 5.6, 10 and 12.5 are 11.3."""
+    rows = _orders(("u1", 0.25), ("u1", 2.25), ("u1", 9.0), ("u1", 10.0), ("u1", 12.5))
+    ranges = Dimension(table="dw.orders", column="amt", label="금액대", bins=[2.0, 10.0])
+    spec = _asked(measures=[_average(decimals=1)], dimensions=[ranges])
+    assert _answer(spec, rows) == [("< 2", 0.3), ("2~10", 5.6), ("≥ 10", 11.3)]
+    assert "ORDER BY CASE" in compile_plan(SHOP, spec, today_is=T).sql
+
+
 def test_an_outer_figure_over_an_inner_query_is_rounded():
     """Each user's amount, then their average: 5 over 3 users is 1.67."""
     inner = InnerQuery(measures=[_total()], dimensions=[USER], period=JULY)
