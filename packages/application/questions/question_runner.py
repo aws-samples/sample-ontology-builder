@@ -68,6 +68,7 @@ from application.questions.verified_examples import (
     Asker,
     ExampleIndex,
     VerifiedExamples,
+    on_linked,
     picked_now,
     picking,
     sql_examples,
@@ -1426,10 +1427,13 @@ class QuestionRunner(TermLearning, NewestData):
         def asked(over: KnowledgeSnapshot) -> Answer:
             if not cases:
                 cases.append(self.cases(project_id, text, snapshot, scope, engine))
+            # Of them, those of the tables this reading's prompt sends (on_linked).
+            here = on_linked(cases[0], over)
+            examples = worked(here)
             with (
                 selected_scope(text, chosen),
-                showing(worked(cases[0])),
-                picking(cases[0]),
+                showing(examples),
+                picking(here),
                 span(
                     "attempt",
                     attempt=len(attempts) + 1,
@@ -1438,6 +1442,8 @@ class QuestionRunner(TermLearning, NewestData):
                         sorted(over._linked.tables) if over._linked else None
                     ),
                     choices_hash=fingerprint(chosen),
+                    # The cases it is written with, and how many the spec's writer is shown.
+                    **({"cases": [c.id for c in here], "worked": len(examples)} if here else {}),
                 ) as attempt,
             ):
                 found = answer(
