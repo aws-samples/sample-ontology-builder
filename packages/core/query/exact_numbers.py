@@ -1,9 +1,11 @@
 """Numbers in SQL a model or Ontop wrote, computed as the data writes them and rounded only
-where they are shown. The plan compiler writes no ROUND and divides in DOUBLE already, its
-figures compared and ordered as the plan defines them (the oracle's): of its SQL, an
-output shown computed in DOUBLE from exact numbers (shown_in_double) is read back as the
-short decimal it stands for (as_short_decimal), as the outputs below are shown, and one
-whose decimal does not end (a third) is the double the oracle computes.
+where they are shown. The plan compiler rounds only the answer's own figures a question
+asks in so many decimals, a DOUBLE as below (decimal_round: definition table
+measure.decimals), and divides in DOUBLE already, its figures compared and ordered as the
+plan defines them (the oracle's): of its SQL, an output shown computed in DOUBLE from
+exact numbers (shown_in_double) is read back as the short decimal it stands for
+(as_short_decimal), as the outputs below are shown, and one whose decimal does not end (a
+third) is the double the oracle computes.
 
 What Athena does (each recorded in tests/conformance/trino.json): a literal with a point
 is a DOUBLE (100.0); ROUND of a DOUBLE rounds its binary value, so a figure whose decimal
@@ -894,6 +896,15 @@ def decimal_round(value: exp.Expr, places: int) -> exp.Expr:
         f"AS DECIMAL(38, {places})) AS DOUBLE) ELSE round(:x, {places}) END",
         x=value,
     )
+
+
+def decimal_rounded(node: exp.Expr) -> exp.Expr | None:
+    """What a rounding decimal_round wrote rounds (the value its ELSE's ROUND reads); None
+    for any other node."""
+    fallback = node.args.get("default") if isinstance(node, exp.Case) else None
+    if isinstance(fallback, exp.Round) and _rounded_already(fallback):
+        return fallback.this
+    return None
 
 
 def _rounded_already(node: exp.Expr) -> bool:

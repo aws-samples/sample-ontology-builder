@@ -22,6 +22,7 @@ from oracle.generator import (
     CONDITION_KINDS,
     CONDITION_REFUSED,
     DAY_SENSE_KINDS,
+    DECIMALS_KINDS,
     EXPRESSION_KINDS,
     INNER_KINDS,
     JOIN_DAY_KINDS,
@@ -42,6 +43,7 @@ from oracle.generator import (
     code_set_example,
     condition_example,
     day_sense_example,
+    decimals_example,
     expression_example,
     first_value_over_example,
     identity_example,
@@ -282,6 +284,44 @@ def test_values_joined_in_one_text_answer_as_the_interpreter_counts(kind):
         # Uncovered: a period on a table of two dates, refused first by both.
         assert kinds["unplanned"] + kinds["uncovered"] == n, dict(kinds)
         assert kinds["unplanned"] >= n // 2, dict(kinds)
+    else:
+        assert kinds["match"] >= n * 3 // 4, dict(kinds)
+        assert not kinds["unplanned"], dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+DECIMALS_REFUSED = ("inner", "text", "labels")
+
+
+@pytest.mark.parametrize("kind", DECIMALS_KINDS)
+def test_figures_shown_in_so_many_decimal_places_answer_as_the_interpreter_counts(kind):
+    """Definition table measure.decimals: each figure asked in so many places shown rounded
+    to them, half away from zero, as the decimal it stands for; the order, the first n, a share's
+    places as its percentage's, a series cut to its newest buckets and an outer figure over
+    an inner query read the value before; an inner figure's places, a text's, a day's or a
+    label's refused by both. The main grammar's figures drawn rounded or not are what they
+    are without places (their known differences, _known), never a difference of places."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = decimals_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if kind == "drawn":
+            # Refused or unplanned by its other fields as it is without places, never by these.
+            failed = (
+                out.kind in ("mismatch", "compiled_undefined", "crash") and not _known(ex, out)
+            ) or (out.kind in ("unsupported", "unplanned") and "decimals" in out.detail)
+        else:
+            failed = out.kind in ("mismatch", "compiled_undefined", "crash", "unsupported")
+        if failed:
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("decimals", kind, dict(kinds))
+    if kind in DECIMALS_REFUSED:
+        assert kinds["refused_both"] == n, dict(kinds)
+    elif kind == "drawn":
+        assert kinds["match"] >= n // 2, dict(kinds)
     else:
         assert kinds["match"] >= n * 3 // 4, dict(kinds)
         assert not kinds["unplanned"], dict(kinds)

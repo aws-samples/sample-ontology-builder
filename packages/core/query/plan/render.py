@@ -1449,6 +1449,8 @@ def describe(node: Part) -> dict[str, Any]:
                     "value": o.value
                     if isinstance(o.value, str)
                     else f"{o.value.above} / {o.value.below}",
+                    # Shown rounded to so many decimals (definition table measure.decimals).
+                    **({"decimals": o.decimals} if o.decimals is not None else {}),
                 }
                 for o in node.outputs
             ]
@@ -1584,7 +1586,10 @@ def explain_text(tree: dict[str, Any], depth: int = 0) -> str:
                 for g in value
             )
         elif key == "outputs":
-            value = ", ".join(f"{o['name']} {o['type']}" for o in value)
+            value = ", ".join(
+                f"{o['name']} {o['type']}" + (f" round {o['decimals']}" if "decimals" in o else "")
+                for o in value
+            )
         elif isinstance(value, list):
             value = ", ".join(map(str, value))
         details.append(f"{key}: {value}")

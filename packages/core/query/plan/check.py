@@ -23,6 +23,8 @@ cannot answer (a date whose form is not known) is refused (Unsupported).
   no row answers it, and a figure would be 0 with no word of why
 - I16 after the aggregate, one order (D11): derived figures, compare, the first n per
   group, top/offset; every node has its place in it (PLACE)
+- a figure is rounded to the decimals asked only where the answer shows it: the answer's
+  own outputs, each a figure (definition table measure.decimals)
 """
 
 from collections.abc import Collection, Iterable
@@ -628,6 +630,21 @@ def check_plan(plan: Part, spec: BoundSpec, *, rewritten: bool = False) -> None:
     check_beside(plan, spec)
     check_membership(plan, spec)
     check_spine_groups(plan)
+    check_decimals(plan)
+
+
+def check_decimals(plan: Part) -> None:
+    """Definition table measure.decimals: a figure is rounded where the answer shows it,
+    the answer's own outputs (plan/decimals.py), never below them: what orders, cuts,
+    compares or derives reads the value before."""
+    projects = [node for node in walk(plan) if isinstance(node, Project)]
+    for node in projects:
+        shown = node is projects[0]
+        for o in node.outputs:
+            if o.decimals is not None and not (shown and o.role == "measure"):
+                raise PlanBug(
+                    "bug.node", node="Project", detail=f"{o.name} rounded where it is not shown"
+                )
 
 
 def check_membership(plan: Part, spec: BoundSpec) -> None:

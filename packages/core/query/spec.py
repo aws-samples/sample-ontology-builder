@@ -891,6 +891,18 @@ class Measure(BaseModel):
         "한 값",
     )
     label: str = Field(description="결과 컬럼 이름(한국어)")
+    # The decimal places the question (or the person's answer) asks this figure shown in:
+    # rounded where the answer shows it, never where it is ordered, cut or computed from
+    # (definition table measure.decimals).
+    decimals: int | None = Field(
+        default=None,
+        ge=0,
+        le=6,
+        description="질문(이나 사용자 답)이 이 수치를 소수 몇째 자리까지 보이라고 할 때만 그 "
+        "자리 수 (소수 둘째 자리까지, rounded to 2 decimal places: 2. 정수로 반올림: 0). 비율을 "
+        "퍼센트로 보일 때도 퍼센트의 자리 수. 순위·정렬·상위 n·다른 값의 계산은 반올림 전 "
+        "값으로 한다. 말하지 않았으면 null",
+    )
     derive: Derived | None = Field(
         default=None,
         description="다른 측정값들로 만든 값(차이·비중·누적·증감률 등). "

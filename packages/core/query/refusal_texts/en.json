@@ -44,6 +44,8 @@
   "data.join_unmet": "Rows from {{start_label}} do not connect to rows from {{goal_label}}. The joins between them ({{joins}}) were measured and no rows matched a parent. Since the data does not connect the two, a different calculation will not produce an answer.",
   "data.join_unmet_scope": "Rows of {{start_label}} within the question's default scope (default filters) do not connect to rows of {{goal_label}}. The joins between them ({{joins}}) were measured to connect no rows in this scope. The data does not connect these two within this scope, so changing the calculation will not produce an answer.",
   "date.form_unknown": "The date format of {{column}} is unknown, so it cannot be read as {{use}}.",
+  "decimals.not_number": "{{measure}} is a {{kind}} value and cannot be rounded to decimal places. Decimal places are set on numbers only.",
+  "decimals.unshown": "{{measure}} is a value of the per-subject step of a calculation done in steps and is not shown in the answer. Decimal places are set on the figures the answer shows.",
   "defined.funnel": "The definition of '{{term}}' cannot be applied to a funnel (steps reached) yet.",
   "defined.no_complement": "Counting everything except '{{term}}' needs the opposite of its definition, which cannot be counted yet.",
   "defined.paths": "Questions that use defined concepts ({{terms}}) are answered only by the path that counts them as defined, and that path could not answer: {{reason}}",

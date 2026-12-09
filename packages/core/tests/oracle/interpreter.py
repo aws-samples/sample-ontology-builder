@@ -29,7 +29,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 from functools import cmp_to_key
 from typing import Any, NamedTuple
@@ -338,6 +338,15 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # compare exactly (a decimal as its fraction). Refused: no direction, a place of a place,
 # of a text or a truth, an ntile of no buckets or buckets of another place, a place within
 # the only dimension. An inner query's places are among its own rows (D20).
+# D44 (definition table measure.decimals) A figure asked in so many decimal places is shown
+# rounded to them, after every other definition read its value (the order, the first n,
+# the places, compare, the figures made of it): rounded half away from zero as the decimal
+# it stands for (held_rounded: a DOUBLE as the decimal its 15 significant digits write,
+# 0.285 to 0.29; a DECIMAL exactly). A figure read as a share of a whole (shown_as_percent;
+# a column read by its name, the first figure of that label) is shown as a percentage, its
+# places two more of the fraction. Refused: an inner query's figure (read again, never
+# shown), a figure of text, a day or a time (a first, last, least or most of one, or the
+# bucket before of one), a label (D39).
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -1291,6 +1300,8 @@ def _with_trees(spec: QuerySpec) -> QuerySpec:
     for i in sorted(labelled):
         m = spec.measures[i]
         taken = [n for n in _NOT_LABELLED if getattr(m, n)]
+        if m.decimals is not None:
+            taken.append("decimals")  # a label has no places (D44), 0 none
         if taken:
             raise Undefined("labels.fields", f"{m.label}: {taken}")
     used = [
@@ -1622,6 +1633,15 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
         ]
         if kinds[0] != kinds[1]:
             raise Undefined("compare.unlike", f"{kinds[0]} against {kinds[1]}")
+    for i, m in enumerate(spec.measures):
+        if m.decimals is None:
+            continue
+        # D44 (measure.decimals): a number's places. The bucket before of a
+        # figure is that figure's kind; any other figure made of others is a number.
+        before = m.derive.of if m.derive is not None and m.derive.op == "previous" else i
+        kind = _figure_kind(data, out[before] if 0 <= before < len(out) else out[i])
+        if kind != "number":
+            raise Undefined("decimals.not_number", f"{m.label}: {kind}")
     return out
 
 
@@ -3159,12 +3179,14 @@ def interpret(
     ):
         from oracle.membership_interpreter import interpret as membership_answer
 
-        return membership_answer(snapshot, spec, rows, readings, shown)
+        found = membership_answer(snapshot, spec, rows, readings, shown)
+        return _decimals_shown(snapshot, spec, found)
     snapshot, rows = _combined(snapshot, spec, rows)
-    answer = _interpret(snapshot, spec, rows, readings)
+    answer = _decimals_shown(snapshot, spec, _interpret(snapshot, spec, rows, readings))
     gaps = any(m.gap for m in [*spec.measures, *(spec.over.measures if spec.over else [])])
     if gaps and "gap_ties_reversed" not in readings:
         other = _interpret(snapshot, spec, rows, readings | {"gap_ties_reversed"})
+        other = _decimals_shown(snapshot, spec, other)
         if other.rows != answer.rows:
             answer = replace(answer, either=[_shown(other) if shown else other])
     return _shown(answer) if shown else answer
@@ -3353,6 +3375,187 @@ def _unshown(answer: Answer, asked: int) -> Answer:
         rows=[own(r) for r in answer.rows],
         candidates=[own(r) for r in answer.candidates],
     )
+
+
+def _decimals_shown(snapshot: KnowledgeSnapshot, spec: QuerySpec, answer: Answer) -> Answer:
+    """D44 (measure.decimals): each figure asked in so many decimal places shown
+    rounded to them, a share's at its percentage's (two places more of the fraction); the
+    rows as their values before ordered and cut them, and the rows a tied cut chose among
+    alike."""
+    asked = {i: m.decimals for i, m in enumerate(spec.measures) if m.decimals is not None}
+    if not asked:
+        return answer
+    if spec.funnel is not None or answer.keys + len(spec.measures) != len(answer.labels):
+        raise uncovered("decimals.columns", "the figures are no columns of their own")
+    # A column read by its name, as the answer reads its columns: the first figure of it.
+    named = {m.label: m for m in reversed(spec.measures)}
+    places = {
+        answer.keys + i: d + 2
+        if shown_as_percent(snapshot, named[spec.measures[i].label], spec)
+        else d
+        for i, d in asked.items()
+    }
+
+    def rounded(row: Row) -> Row:
+        values = tuple(
+            held_rounded(v, places[i]) if i in places else v for i, v in enumerate(row.values)
+        )
+        return replace(row, values=values)
+
+    return replace(
+        answer,
+        rows=[rounded(r) for r in answer.rows],
+        candidates=[rounded(r) for r in answer.candidates],
+    )
+
+
+def held_rounded(v: Any, places: int) -> Any:
+    """D44 (measure.decimals): a value rounded to `places` decimals, half away from zero, as
+    the decimal it stands for. A DOUBLE as the decimal its 15 significant digits write (the
+    digits a double holds exactly: '%.14e', then a DECIMAL of `places` decimals), so 0.285,
+    held as 0.28499999999999998, rounds to 0.29, 17.474999999999998 (17.475 computed) to
+    17.48, 0.125 to 0.13, never to the even 0.12 Python's round gives. One of more digits
+    than a double holds at those places (|x| of 10^(15 - places) or more) as the engine
+    rounds the double itself, DuckDB 1.5's round mirrored: std::round(x * 10^d) / 10^d, the
+    product a double too (its RoundOperatorPrecision; the input as it was where that is no
+    number); Trino rounds alike (Math.round of |x| * 10^d: tests/conformance/trino.json
+    round.double_binary). A DECIMAL exactly, half away from zero; a whole number as it is;
+    an empty cell's readings each (D6)."""
+    if isinstance(v, Loose):
+        options = tuple(held_rounded(x, places) for x in v.options)
+        return v if options == v.options else Loose(options)
+    if isinstance(v, Decimal):
+        with localcontext() as context:
+            context.prec = max(context.prec, abs(v.adjusted()) + places + 3)
+            return v.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+    if isinstance(v, Fraction):
+        v = float(v)  # the double the engine holds
+    if not isinstance(v, float) or not math.isfinite(v):
+        return v
+    if abs(v) < 10.0 ** (15 - places):
+        written = Decimal(f"{v:.14e}")  # its 15 significant digits
+        return float(written.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+    scaled = v * 10.0**places
+    whole = math.trunc(scaled)
+    if abs(scaled - whole) >= 0.5:  # std::round: a half away from zero
+        whole += 1 if scaled > 0 else -1
+    rounded = whole / 10.0**places
+    return rounded if math.isfinite(rounded) else v
+
+
+# Statistics whose value is one of the values or lies among them: of shares, a share.
+_AMONG = frozenset({"avg", "min", "max", "median", "p90", "p95", "p99", "first", "last"})
+# One subject counted: what (a concept bound to the column alone, else the column), on
+# which table, under which conditions.
+_Subjects = tuple[str, str, frozenset[str]]
+
+
+def shown_as_percent(
+    snapshot: KnowledgeSnapshot, m: Measure, spec: QuerySpec | contract.InnerQuery
+) -> bool:
+    """D44 (measure.decimals), as the answer shows a figure (readings.py's
+    definition, read here again): a share of a whole, shown as a percentage, is a figure
+    deriving one (a share, a rate of change), a place read as a fraction of the rows (a
+    percent rank, a cumulative share), a ratio of two counts of one subject whose
+    numerator's rows are some of the denominator's, or, over an inner query, a figure that
+    is one of an inner share's values or lies among them (their average, least, most,
+    median, a percentile, a subject's first or last)."""
+    op = m.derive.op if m.derive is not None else None
+    if op in ("share", "change_rate", "percent_rank", "cume_dist"):
+        return True
+    inner = spec.over if isinstance(spec, QuerySpec) else None
+    taken = re.fullmatch(r"m(\d+)", m.column or "") if m.table == "over" else None
+    if inner is not None and taken is not None and m.derive is None:
+        at = int(taken[1])
+        return (
+            m.aggregation in _AMONG
+            and at < len(inner.measures)
+            and shown_as_percent(snapshot, inner.measures[at], inner)
+        )
+    measures = spec.measures
+    if m.derive is not None:
+        if m.derive.op != "ratio" or m.derive.other is None:
+            return False
+        of, other = m.derive.of, m.derive.other
+        if not (0 <= of < len(measures) and 0 <= other < len(measures)):
+            return False
+        return _some_of(
+            snapshot, _subjects(snapshot, measures[of]), _subjects(snapshot, measures[other])
+        )
+    metric = next((x for x in snapshot.metrics if x.id == m.metric), None)
+    divided = m.divide_by or (metric.divide_by if metric is not None else None)
+    if not divided:
+        return False
+    below = next((x for x in snapshot.metrics if x.id == divided), None)
+    return _some_of(
+        snapshot, _subjects(snapshot, m, dividing=True), _metric_subjects(snapshot, below)
+    )
+
+
+def _subject_named(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
+    for concept in snapshot.concepts:
+        if any(b.table == table and b.columns == [column] for b in concept.bindings):
+            return f"concept:{concept.name}"
+    return f"{table}.{column}"
+
+
+def _condition_text(table: str, f: Any) -> str:
+    return (
+        f"{table}.{getattr(f, 'column', '')} {getattr(f, 'op', '')} {getattr(f, 'value', None)!r}"
+    )
+
+
+def _metric_subjects(
+    snapshot: KnowledgeSnapshot, metric: MetricKnowledge | None, dividing: bool = False
+) -> _Subjects | None:
+    if metric is None or metric.aggregation != "count_distinct" or not metric.target_column:
+        return None
+    if metric.divide_by and not dividing:
+        return None
+    return (
+        _subject_named(snapshot, metric.table, metric.target_column),
+        metric.table,
+        frozenset(_condition_text(metric.table, f) for f in metric.filters),
+    )
+
+
+def _subjects(snapshot: KnowledgeSnapshot, m: Measure, dividing: bool = False) -> _Subjects | None:
+    """The subjects a figure counts, each once, when it counts them so."""
+    if m.derive is not None or m.labels is not None or (m.divide_by and not dividing):
+        return None
+    if m.metric:
+        metric = next((x for x in snapshot.metrics if x.id == m.metric), None)
+        base = _metric_subjects(snapshot, metric, dividing)
+    elif m.aggregation == "count_distinct" and m.table and m.column:
+        base = (_subject_named(snapshot, m.table, m.column), m.table, frozenset())
+    else:
+        base = None
+    if base is None:
+        return None
+    own = {
+        _condition_text(f.table, f) if isinstance(f, Condition) else f"tree {f.model_dump_json()}"
+        for f in m.filters
+    }
+    own |= {f"rows_in {r.model_dump_json()}" for r in m.rows_in}
+    return base[0], base[1], base[2] | frozenset(own)
+
+
+def _some_of(
+    snapshot: KnowledgeSnapshot, numerator: _Subjects | None, denominator: _Subjects | None
+) -> bool:
+    """The numerator's subjects are some of the denominator's: the same subjects under
+    every condition the denominator has and more; or, of another table, the subjects the
+    denominator counts all of (its table the concept's instances), under no condition."""
+    if numerator is None or denominator is None or numerator[0] != denominator[0]:
+        return False
+    if numerator[1] == denominator[1]:
+        return denominator[2] < numerator[2]
+    whole = any(
+        f"concept:{c.name}" == denominator[0]
+        and any(b.table == denominator[1] and b.identity for b in c.bindings)
+        for c in snapshot.concepts
+    )
+    return whole and not denominator[2]
 
 
 def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
@@ -3727,6 +3930,9 @@ def over_answer(ctx: Context) -> Answer:
             raise Undefined("over.inner_along", m.label)
         if m.overall is not None:
             raise uncovered("over.inner_overall", m.label)
+        if m.decimals is not None:
+            # D44 (measure.decimals): an inner figure is read again, never shown.
+            raise Undefined("decimals.unshown", m.label)
     if spec.top_share is not None and over.top is not None:
         raise uncovered("over.top_share_cut", "the top percents of the first n")
     if not spec.measures:
