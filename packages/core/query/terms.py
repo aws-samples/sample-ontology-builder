@@ -10,7 +10,7 @@ from core.bedrock import READING_ANSWER_TOKENS, SHORT_ANSWER_TOKENS
 from core.knowledge.model import MODEL, Assumption, KnowledgeSnapshot, TermKnowledge, TermRef
 from core.prompts import text
 from core.query.context import converse_within
-from core.query.held import held_in, with_references
+from core.query.held import HeldDefinition, held_id, held_in, with_references
 from core.query.intent import fitted_catalog
 from core.query.plan.held import minted
 from core.query.proposals import offered, proposes
@@ -66,7 +66,8 @@ def term_from_option(
     clarification: Clarification, option: Option, *, source: str, added_by: str
 ) -> TermKnowledge:
     """A picked option read as the term. A proposal picked (proposes) is this analysis's
-    assumption: its label, as offered, what the person agreed to."""
+    assumption: its label, as offered, what the person agreed to. A document's formula
+    picked (Option.held) is held as the person's definition of their word (_picked_held)."""
     return TermKnowledge(
         term=clarification.term,
         meaning=option.meaning or " ".join(p for p in (option.label, option.description) if p),
@@ -79,7 +80,22 @@ def term_from_option(
             if proposes(clarification)
             else None
         ),
+        held=_picked_held(option, clarification.term, source),
     )
+
+
+def _picked_held(option: Option, term: str, source: str) -> dict[str, Any] | None:
+    """The definition an option's document formula is minted into (Option.held), as the
+    conversation's once picked: its id this conversation's of the person's word (held_id),
+    held by their term as a definition they gave is. One that no longer reads, none."""
+    if option.held is None:
+        return None
+    try:
+        found = HeldDefinition.model_validate(option.held)
+    except ValidationError:
+        return None
+    mine = found.model_copy(update={"id": held_id(source, term), "term": term})
+    return mine.model_dump(mode="json")
 
 
 def system() -> str:
