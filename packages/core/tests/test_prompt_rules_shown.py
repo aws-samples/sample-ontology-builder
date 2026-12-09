@@ -115,10 +115,13 @@ PLAIN = snapshot(
 # written, counted before compare and top; a rank of each row is no longer passed on.
 # Repinned 2026-12-07 for intent: an identifier asked where the catalog holds more than one
 # the words could mean, none singled out, is asked back with those columns, never picked.
+# Repinned 2026-12-09 for direct: a list asked is one JSON array cell (CAST(ARRAY_AGG(...)
+# AS JSON)), an engine's array sent back (asked_outputs: its cell text loses each value's
+# edges).
 BEFORE = {
     intent: "67e702a1267296bbd328f7ed8860d3453fafb3ab3375619b3bc517722dcdd589",
     sparql: "aab636b9d59873049a60dc4686aab9d95e5384a76587da5aeb5389a203a2615b",
-    direct: "7678f24ff8215b2953a57f9b2742cb5a295ecbd3bff423811d09afd9dcff2e5c",
+    direct: "c3b52693e13fab622ae3b69da7e8ad077d42ccc3c2568f4af0795ac61c81df1a",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")

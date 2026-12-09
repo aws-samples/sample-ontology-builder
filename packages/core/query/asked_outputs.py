@@ -25,9 +25,8 @@ from pydantic import BaseModel, Field
 
 Form = Literal["value", "list", "object"]
 
-# The engine's types (QueryResult.types) a list or an object is held in. Athena says a
-# column's type without its element's (array, map, row, json).
-_LIST_TYPES = ("array",)
+# The engine's types (QueryResult.types) an object is held in; a list is one json cell.
+# Athena says a column's type without its element's (array, map, row, json).
 _OBJECT_TYPES = ("map", "row")
 _JSON = "json"
 
@@ -107,6 +106,13 @@ def _object(value: str) -> dict[str, object] | None:
     return read if isinstance(read, dict) else None
 
 
+def _json_list(value: str) -> bool:
+    try:
+        return isinstance(json.loads(value), list)
+    except ValueError:
+        return False
+
+
 def _why(output: AskedOutput, type_: str, values: list[str]) -> Why | None:
     """Why the column does not hold `output` in its form; None when it does, or when
     neither its type nor its values tell (no rows, no type)."""
@@ -115,11 +121,12 @@ def _why(output: AskedOutput, type_: str, values: list[str]) -> Why | None:
     kind = type_.strip().lower()
     held = [v.strip() for v in values]
     if output.form == "list":
-        if kind.startswith(_LIST_TYPES):
-            return None
+        # One JSON array: an engine's array comes back as its values' text between
+        # brackets, unquoted ("[jkennedy, timothyjoyce]"), and a value holding a comma is
+        # no longer told from two (2026-12-09, BIRD-Interact vaccine_6 and virtual_9).
         if kind and not kind.startswith(_JSON):
             return "form"
-        return None if all(v.startswith("[") for v in held) else "form"
+        return None if all(_json_list(v) for v in held) else "form"
     if kind.startswith(_OBJECT_TYPES):
         return None
     if kind and not kind.startswith(_JSON):
@@ -173,7 +180,7 @@ def unwritten_forms(outputs: Sequence[AskedOutput]) -> list[AskedOutput]:
     return [o for o in outputs if o.form != "value"]
 
 
-_FORMS = {"list": "목록(배열) 하나", "object": "객체(JSON) 하나"}
+_FORMS = {"list": "목록(JSON 배열) 하나", "object": "객체(JSON) 하나"}
 # How what is sent back begins (a writer's loop tells its own send-back by it).
 UNSHOWN_SAID = "질문이 보여 달라고 한 것을 결과가 물은 대로 보이지 않습니다:"
 

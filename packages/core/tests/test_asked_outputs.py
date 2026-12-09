@@ -40,9 +40,17 @@ def test_an_output_no_column_shows_or_not_in_its_form_is_unshown_and_named_back(
     # A list asked, a string of joined values shown (its engine type says varchar).
     missed = unshown(asked, ["Container", "alerts"], ("varchar", "varchar"), [["C1", "a, b"]])
     assert [(u.output.asked, u.why) for u in missed] == [("alert types", "form")]
-    assert unshown(asked, ["container", "alerts"], ("varchar", "array"), [["C1", "[a, b]"]]) == []
+    # A list is one JSON array: an engine's array comes back unquoted, a value holding a
+    # comma no longer told from two.
+    assert unshown(asked, ["container", "alerts"], ("varchar", "json"), [["C1", '["a","b"]']]) == []
+    missed = unshown(asked, ["container", "alerts"], ("varchar", "array"), [["C1", "[a, b]"]])
+    assert [u.why for u in missed] == ["form"]
+    assert "JSON" in sent_back(missed)
     # No type told: the values say it.
-    assert unshown(asked, ["container", "alerts"], (), [["C1", "[a, b]"]]) == []
+    assert unshown(asked, ["container", "alerts"], (), [["C1", '["a, b"]']]) == []
+    assert [u.why for u in unshown(asked, ["container", "alerts"], (), [["C1", "[a, b]"]])] == [
+        "form"
+    ]
     assert [u.why for u in unshown(asked, ["container"], ())] == ["missing"]
     told = sent_back(unshown(asked, ["container"], ()))
     assert "alert types" in told and "'alerts'" in told
