@@ -24,15 +24,19 @@ knowledge as it is now (its spec compiles there, within the scope it was answere
 the SQL it compiled to then: `holds`, once a knowledge version), may be read by the asker
 (answer_scope.case_readable) and needs no definition of another conversation that this
 one does not hold alike. A failed search, none found, none left: no case, the question
-written as before. The writer is shown a case's spec as its writer wrote it
-(core.query.worked_examples); a later path that writes SQL, its question and SQL.
+written as before. A reading past the linking target is written with those of them whose
+every table its prompt sends in full (`on_linked`). The writer is shown a case's spec as
+its writer wrote it (core.query.worked_examples); a later path that writes SQL, its
+question and SQL. The question's trace holds, by their ids, the cases found, why each one
+not shown was left out, and those each reading was written with (a case's id is of its
+answer: one revision, one id).
 """
 
 import hashlib
 import json
 import logging
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
@@ -67,6 +71,7 @@ from core.knowledge.impact import compiled
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.translate import Batch
 from core.query.evaluate import read_only_tables
+from core.query.execution_trace import annotate
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.spec import Condition, QuerySpec
 from core.query.worked_examples import WorkedExample, example
@@ -135,16 +140,20 @@ def _read_tables(sql: str, names: Relations) -> list[str]:
     return sorted({t for relation in tables if (t := names(relation)) is not None})
 
 
-def reads_known(sql: str, now: KnowledgeSnapshot) -> bool:
-    """Whether each table the SQL reads is one `now` holds, by the name the SQL reads it
-    by (answer_scope.relations: the same across the knowledge's own ids, a table named by
-    two none)."""
-    names, held = relations(now), {t.id for t in now.tables}
+def reads_within(sql: str, names: Relations, held: Collection[str]) -> bool:
+    """Whether each table the SQL reads is one of `held`, by the name the SQL reads it by
+    (answer_scope.relations: the same across the knowledge's own ids, a table named by two
+    none)."""
     try:
         tables = read_only_tables(sql)
     except Exception:
         return False
     return all(names(relation) in held for relation in tables)
+
+
+def reads_known(sql: str, now: KnowledgeSnapshot) -> bool:
+    """Whether each table the SQL reads is one `now` holds."""
+    return reads_within(sql, relations(now), {t.id for t in now.tables})
 
 
 def kept_case(
@@ -304,7 +313,7 @@ def prepared(
     missing = [lang for lang in languages if lang not in texts]
     if missing and translated is not None:
         sent, held = masked(case.question)
-        item = Item("document_text", "question", "", sent, (), {})
+        item = Item("document_text", "question", "", sent, (), {}, "a question asked of the data")
         batch = translated([(item, missing)], asked_in)
         for form in batch.forms:
             back = unmasked(form.description, held) if form.lang in missing else None
@@ -590,18 +599,29 @@ class VerifiedExamples:
             reasons.append(why or "shown")
             if not why:
                 picked.append(case)
-        log.info(
-            "verified_examples.picked %s",
-            json.dumps(
-                {
-                    "project": project_id,
-                    "found": [f for f, _ in hits],
-                    "reasons": reasons,
-                    "shown": [c.id for c in picked],
-                }
-            ),
-        )
+        said = {
+            "found": [f for f, _ in hits],
+            "reasons": reasons,
+            "shown": [c.id for c in picked],
+        }
+        # The question's trace (its ids and reasons alone, beside the question): what was
+        # found, why each was left out, what was shown.
+        annotate(cases=said)
+        log.info("verified_examples.picked %s", json.dumps({"project": project_id, **said}))
         return picked
+
+
+def on_linked(cases: Sequence[VerifiedQuery], over: KnowledgeSnapshot) -> list[VerifiedQuery]:
+    """The cases a reading of `over` is written with. Past the linking target, those whose
+    every table is one its prompt sends in full (linking.linked), as a definition the
+    knowledge search finds is kept only where its tables are linked: a case of other
+    tables computes over data the question was not found to be about, and its writer
+    holds no detail of them. Unlinked, the prompt sends every table: each case."""
+    chosen = over._linked
+    if chosen is None:
+        return list(cases)
+    names = relations(over)
+    return [case for case in cases if reads_within(case.sql, names, chosen.tables)]
 
 
 def worked(cases: Sequence[VerifiedQuery], budget: int = SHOWN_CHARS) -> list[WorkedExample]:

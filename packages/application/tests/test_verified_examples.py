@@ -28,6 +28,7 @@ from application.questions.verified_examples import (
     forget_cases,
     holds,
     kept_case,
+    on_linked,
     prepare_case,
     prepared,
     sql_examples,
@@ -41,7 +42,9 @@ from core.knowledge.impact import compiled
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.translate import Batch
 from core.query.answer import Answer
+from core.query.execution_trace import Trace, span, tracing
 from core.query.firewall import EVERYTHING, DataScope
+from core.query.linking import Linked, linked
 from core.query.notes import Note
 from core.query.spec import Condition, Measure, QuerySpec
 from core.query.worked_examples import conversation_definitions
@@ -502,6 +505,43 @@ def test_cases_are_shown_within_their_budget_one_too_long_left_out_whole():
     alone = kept(answered(engine="direct"))
     assert worked([alone]) == [] and sql_examples([alone]) == [
         {"question": alone.question, "sql": alone.sql}
+    ]
+
+
+def test_a_reading_past_the_linking_target_is_written_with_the_cases_of_its_tables_alone():
+    salary = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric="hr.salaries.total", label="급여 총액")],
+        time_sense="period",
+    )
+    on_salaries = answered(spec=salary, written=salary, question_id="question-2", text="급여 총액")
+    on_salaries.answer.sql = compiled(snapshot(), salary, "급여 총액", DAY)[0]
+    rate, pay = kept(), kept(on_salaries)
+    # Unlinked, the prompt sends every table: each case.
+    assert on_linked([rate, pay], snapshot()) == [rate, pay]
+
+    def reading(*tables: str) -> KnowledgeSnapshot:
+        return linked(snapshot(), Linked(tables=frozenset(tables), tier0=[], most=len(tables)))
+
+    assert on_linked([rate, pay], reading("dw.visits")) == [rate]
+    assert on_linked([rate, pay], reading("hr.salaries")) == [pay]
+    assert on_linked([rate, pay], reading("dw.visits", "hr.salaries")) == [rate, pay]
+
+
+def test_the_question_s_trace_holds_the_cases_found_why_each_was_left_out_and_those_shown():
+    cases = store_with(kept())
+    index, _ = indexed(cases, kept().id)
+    trace = Trace({"project_id": "p", "question_id": "q"})
+    changed = snapshot(version=3)
+    changed.metrics[0] = changed.metrics[0].model_copy(update={"aggregation": "count"})
+    with tracing(trace):
+        for now in (snapshot(version=2), changed):
+            with span("search.examples"):
+                shown_for(cases, index, "고객 A 재방문율", now=now)
+    said = [s["cases"] for s in trace.payload()["spans"]]
+    assert said == [
+        {"found": [kept().id], "reasons": ["shown"], "shown": [kept().id]},
+        {"found": [kept().id], "reasons": ["needs_review"], "shown": []},
     ]
 
 
