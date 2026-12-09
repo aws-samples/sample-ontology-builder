@@ -64,6 +64,7 @@ RUNS = {
     "knowledge-index": ("stack", "knowledge_index"),
     "search-retokenize": ("stack", "search_retokenize"),
     "search-smoke": ("stack", "search_smoke"),
+    "cases-index": ("stack", "cases_index"),
     "texts-backfill": ("stack", "texts_backfill"),
     "formulas-backfill": ("stack", "formulas_backfill"),
     "knowledge-readiness": ("stack", "knowledge_readiness"),

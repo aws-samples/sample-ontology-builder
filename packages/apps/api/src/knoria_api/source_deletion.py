@@ -11,20 +11,24 @@ group), after the source's record.
 Each step can run again: a deletion stopped part way is finished by deleting again.
 """
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
 from application.analysis.analysis_store import AnalysisRepository
-from application.knowledge.knowledge_store import VersionConflict
+from application.knowledge.knowledge_store import KnowledgeVersion, VersionConflict, load_snapshot
 from application.projects.access import Role, require
 from application.projects.csv_warehouse import CsvWarehouse
 from application.projects.project_deletion import ours
 from application.projects.source_removal import SourceRemoval
 from application.projects.source_store import CsvConfig, Source
+from application.questions.verified_examples import suspend_unread
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Sources, source_or_404
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/projects/{project_id}/sources", tags=["sources"])
 
@@ -41,6 +45,23 @@ def busy(source: Source, analyses: AnalysisRepository) -> str:
 def removal(request: Request) -> SourceRemoval:
     state: Any = request.app.state
     return SourceRemoval(state.knowledge, state.artifacts, state.published)
+
+
+def suspend_cases(request: Request, version: KnowledgeVersion) -> None:
+    """The confirmed cases that read a table the source's removal took out: suspended,
+    their records in every language dropped (verified_examples.suspend_unread)."""
+    state: Any = request.app.state
+    runner = getattr(state, "question_runner", None)
+    if runner is None:
+        return
+    try:
+        suspend_unread(
+            runner.verified,
+            getattr(state, "case_index", None),
+            load_snapshot(state.artifacts, version),
+        )
+    except Exception:  # a case left is no case shown: it compiles no more (holds)
+        log.warning("source.cases_unsuspended", exc_info=True)
 
 
 def erase_uploaded(warehouse: CsvWarehouse, source: Source) -> None:
@@ -82,9 +103,11 @@ def delete_source(
         raise HTTPException(409, running)
     # The knowledge first: if it cannot be published, nothing is deleted.
     try:
-        removal(request).remove(project_id, source_id)
+        version = removal(request).remove(project_id, source_id)
     except VersionConflict as conflict:
         raise HTTPException(409, "지식이 방금 바뀌었습니다. 다시 시도해 주세요.") from conflict
+    if version is not None:
+        suspend_cases(request, version)
     if isinstance(source.config, CsvConfig):
         warehouse: CsvWarehouse | None = request.app.state.csv_warehouse
         if warehouse is None:

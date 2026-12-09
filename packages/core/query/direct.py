@@ -654,13 +654,13 @@ def _given(
     question: str,
     told: list[Told],
     periods: tuple[StatedPeriod, ...],
-    examples: list[dict[str, str]] | None,
     history: list[dict[str, str]] | None,
 ) -> Given:
     """What the writer was given beside the question (write_sql's payload: the family's
-    values, the partitions, the answer before it, the periods, the definitions in hand,
-    the examples; and the conversation's turns): what a value its conditions keep rows by
-    may be said by (untold_values)."""
+    values, the partitions, the answer before it, the periods, the definitions in hand;
+    and the conversation's turns): what a value its conditions keep rows by may be said
+    by (untold_values). Never the confirmed examples: a value of another question's is
+    none this one gave (core.query.worked_examples)."""
     from core.query.alike_tables import selection_payload
     from core.query.partitioned_scope import payload as partitioned_payload
 
@@ -670,7 +670,6 @@ def _given(
         **previous_payload("sql"),
         **({"periods": [p.payload() for p in periods]} if periods else {}),
         **({"told": [d.payload() for d in told]} if told else {}),
-        **({"examples": examples} if examples else {}),
         **({"history": history} if history else {}),
     }
     return given(snapshot, question, [json.dumps(beside, ensure_ascii=False, default=str)])
@@ -798,7 +797,7 @@ def _answer_once(
     sent: list[Note] = []
     # What a value its conditions keep rows by may be said by (untold_values), and the
     # question's restricting words held to them (restricting_words): read once.
-    was_given = _given(snapshot, question, told, periods, examples, history)
+    was_given = _given(snapshot, question, told, periods, history)
     for attempt in range(3):
         if attempt == 2 and not told_sent:
             break

@@ -5,8 +5,9 @@ from typing import Any
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
-from application.questions.verified_store import VerifiedQuery
+from application.questions.verified_store import VerifiedQuery, stored_json, written
 from core.knowledge.model import STORED
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
@@ -21,14 +22,53 @@ class DynamoVerifiedRepository:
     def __init__(self, table_name: str) -> None:
         self._table = boto3.resource("dynamodb").Table(table_name)
 
+    def create(self, verified: VerifiedQuery) -> VerifiedQuery:
+        made = written(verified)
+        try:
+            self._table.put_item(
+                Item=self._item(made), ConditionExpression="attribute_not_exists(SK)"
+            )
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            kept = self.get(verified.project_id, verified.id)
+            if kept is None:  # deleted between the two: kept now
+                return self.create(verified)
+            return kept
+        return made
+
     def put(self, verified: VerifiedQuery) -> None:
-        self._table.put_item(
-            Item={
-                "PK": f"PROJECT#{verified.project_id}",
-                "SK": f"VERIFIED#{verified.id}",
-                "verified": verified.model_dump_json(),
+        self._table.put_item(Item=self._item(written(verified)))
+
+    def replace(self, verified: VerifiedQuery) -> VerifiedQuery | None:
+        # The write it was read from, beside its body: what the condition compares (a case
+        # kept before writes had one has none).
+        if verified.revision:
+            held = {
+                "ConditionExpression": "revision = :rev",
+                "ExpressionAttributeValues": {":rev": verified.revision},
             }
-        )
+        else:
+            held = {
+                "ConditionExpression": "attribute_exists(SK) AND attribute_not_exists(revision)"
+            }
+        made = written(verified)
+        try:
+            self._table.put_item(Item=self._item(made), **held)
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            return None
+        return made
+
+    @staticmethod
+    def _item(verified: VerifiedQuery) -> dict[str, str]:
+        return {
+            "PK": f"PROJECT#{verified.project_id}",
+            "SK": f"VERIFIED#{verified.id}",
+            "verified": stored_json(verified),
+            "revision": verified.revision,
+        }
 
     def get(self, project_id: str, verified_id: str) -> VerifiedQuery | None:
         item = self._table.get_item(

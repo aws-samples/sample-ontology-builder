@@ -345,6 +345,17 @@ class Answer(BaseModel):
     # question store writes it (question_store.stored_json). None: no crash, or an answer
     # stored before this was.
     plan_crash: PlanCrash | None = Field(default=None, exclude=True)
+    # The spec as its writer wrote it for the reading that gave this answer, the person's
+    # replies applied, before the code found its days, placed its definitions and default
+    # filters: what a confirmed answer is shown as to a later question's writer
+    # (application/questions/verified_examples.py). Never served: the question store
+    # writes it (question_store.stored_json). None: not answered by a written spec (a
+    # later path's SQL answered), or an answer stored before this was kept.
+    written: QuerySpec | None = Field(default=None, exclude=True)
+    # The definitions of its conversation in hand when it was answered, each word's digest
+    # (worked_examples.conversation_definitions): a confirmed answer is shown to another
+    # conversation only where it defines each alike. Never served, written as `written` is.
+    conversation_definitions: dict[str, str] = Field(default={}, exclude=True)
     # What the words of every model that wrote this answer's texts claim, quoted (said.py:
     # the spec's, a later path's and the attempts' before it): held to the SQL, the
     # measured days and the rows once the answer is whole. In-process only: never stored,
@@ -1318,6 +1329,8 @@ def _spec_path(
                     }
                 )
         state = replace(state, written=spec)
+        # Kept with the answer this reading gives (a reading doubted keeps its own copy).
+        result.written = spec
         # A definition the person gave in this conversation, held (core.query.held): placed
         # by the code right after the spec is written, before anything reads it; written by
         # hand otherwise, or by an id held nowhere, sent back with the reading's other
@@ -4659,6 +4672,8 @@ def _cascade(
                 "clarification": None,
                 "fallthrough": shown,
                 "spec": spec,
+                # The spec that failed is no reading of what this SQL computed.
+                "written": None,
                 "tokens": tokens,
                 "elapsed_ms": elapsed,
                 "scanned_bytes": got.scanned_bytes,
@@ -5531,12 +5546,15 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         from core.query.refusals import to_person
 
         message = to_person(given.refusal.code, given.refusal.params, reader) or message
+    from core.query.worked_examples import conversation_definitions
+
     update: dict[str, Any] = {
         "notes": notes,
         "message": _refusal_said(given.status, checked(message), reader),
         # Every model-written text shown is held to the measured days alike: the reason
         # shown beside the answer, its question back.
         "reason_shown": checked(given.reason_shown),
+        "conversation_definitions": conversation_definitions(snapshot),
     }
     if given.clarification is not None:
         update["clarification"] = _clarification_checked(given.clarification, checked)
@@ -5584,6 +5602,8 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
                 "status": "answered",
                 "refusal": None,
                 "total_rows": None,
+                # The recount's SQL is the code's, no reading's as its writer wrote it.
+                "written": None,
                 "sql": counted.sql,
                 "sql_pretty": _pretty(counted.sql),
                 "read": counted.read,

@@ -1264,10 +1264,11 @@ export interface paths {
         put?: never;
         /**
          * Verify
-         * @description An editor confirms an answer is right: its question and SQL become an example that
-         *     questions alike are answered with, when the model writes their SQL, and a reference
-         *     case expecting the values it gave (_keep_as_reference). Confirming again an answer
-         *     whose case was taken away keeps it again.
+         * @description An editor confirms an answer is right: it is kept as a case (verified_examples), the
+         *     computation questions alike are written with, its spec where the QuerySpec computed it,
+         *     else its SQL; and a reference case expecting the values it gave (_keep_as_reference).
+         *     The same answer confirmed again, or by two editors at once, is one case. Its words in
+         *     the project's languages and its search records are prepared in the worker after.
          */
         post: operations["verify_projects__project_id__questions__question_id__verify_post"];
         delete?: never;
@@ -1283,7 +1284,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Verified */
+        /**
+         * List Verified
+         * @description The cases the editor may read: each made within a scope theirs covers, its SQL read
+         *     within it (answer_scope.case_readable), as a case is shown to a writer.
+         */
         get: operations["list_verified_projects__project_id__verified_get"];
         put?: never;
         post?: never;
@@ -1305,7 +1310,9 @@ export interface paths {
         post?: never;
         /**
          * Delete Verified
-         * @description An example that no longer holds (the knowledge changed under it) is taken away.
+         * @description An example that no longer holds (the knowledge changed under it) is taken away: its
+         *     case, then its records in every language (a record left behind is no case's: a search
+         *     reads the case again before showing it).
          */
         delete: operations["delete_verified_projects__project_id__verified__verified_id__delete"];
         options?: never;
@@ -4850,6 +4857,20 @@ export interface components {
             title: string;
             /** Question */
             question: string;
+        };
+        /**
+         * CaseTexts
+         * @description A case's words in one language, as its search finds it: its question and what it
+         *     computes, and the digest of the words they were prepared from (`basis`): a
+         *     preparation of words changed since is prepared again (verified_examples.prepared).
+         */
+        CaseTexts: {
+            /** Question */
+            question: string;
+            /** Computes */
+            computes: string;
+            /** Basis */
+            basis: string;
         };
         /** Cases */
         Cases: {
@@ -16356,6 +16377,39 @@ export interface components {
             confirmed_at: string;
             /** Knowledge Version */
             knowledge_version: number;
+            /**
+             * Format
+             * @default 0
+             */
+            format: number;
+            /**
+             * Answer Rev
+             * @default
+             */
+            answer_rev: string;
+            /**
+             * Conversation Id
+             * @default
+             */
+            conversation_id: string;
+            /** Reference Day */
+            reference_day?: string | null;
+            /**
+             * Status
+             * @default usable
+             * @enum {string}
+             */
+            status: "usable" | "needs_review" | "suspended";
+            /**
+             * Status Reason
+             * @default
+             */
+            status_reason: string;
+            /**
+             * Checked Version
+             * @default 0
+             */
+            checked_version: number;
         };
         /** VerifyInput */
         VerifyInput: {

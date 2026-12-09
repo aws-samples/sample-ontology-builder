@@ -164,6 +164,16 @@ def _made_within(question: Question, scope: DataScope) -> bool:
     return _within(question.answered_within, scope)
 
 
+def case_readable(sql: str, then: AnsweredScope | None, scope: DataScope, names: Relations) -> bool:
+    """Whether a confirmed case (verified_examples) may be shown to a reader held to
+    `scope`: its SQL read within `scope` and made within a scope `scope` covers, as a
+    stored answer is (_readable). One kept before the scope it was made within was is
+    shown to a reader of all of the data alone: nothing says whose part it read."""
+    if scope == EVERYTHING:
+        return True
+    return _within(then, scope) and _reads_within(sql, scope, names)
+
+
 def _says(question: Question) -> bool:
     """Whether the question says anything of its own beside its question: an answer, a
     comparison, or an error (a run that failed records it alone)."""
@@ -235,6 +245,10 @@ SAID_ANSWER = frozenset(
         "fallthrough",
         "evidence",
         "coverage",  # model judgments and source references made within the original scope
+        # The spec as its writer wrote it and the conversation's definitions in hand,
+        # never served at all (question_store.stored_json).
+        "written",
+        "conversation_definitions",
     }
 )
 COMPUTED_SPEC = frozenset(

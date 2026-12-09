@@ -406,9 +406,88 @@ def test_verified_queries_read_back_newest_first_and_go_when_deleted(kind):
     verified.delete("p", "verified-2")
     verified.delete("p", "verified-9")  # none: no error
 
-    assert verified.get("p", "verified-1") == made[0]
+    assert unwritten(verified.get("p", "verified-1")) == made[0]
     assert verified.get("p", "verified-2") is None
     assert [v.id for v in verified.list("p")] == ["verified-3", "verified-1"]
+
+
+def unwritten(case):
+    """A case as it was given to the store: its write's token (`revision`) left out."""
+    return case.model_copy(update={"revision": ""})
+
+
+def test_a_case_created_twice_is_the_first_kept_with_what_is_never_served(kind):
+    from datetime import date
+
+    from application.questions.question_store import AnsweredScope
+    from application.questions.verified_store import CaseTexts
+    from core.query.spec import Measure, QuerySpec
+
+    verified = store(kind, InMemoryVerifiedRepository, DynamoVerifiedRepository)
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.t", column="amount", aggregation="sum", label="매출")],
+    )
+    first = VerifiedQuery(
+        id="verified-a",
+        project_id="p",
+        question="매출",
+        sql="SELECT 1",
+        tables=["dw.t"],
+        engine="queryspec",
+        question_id="question-1",
+        confirmed_by="alice",
+        confirmed_at=later(1),
+        knowledge_version=1,
+        format=1,
+        answer_rev="r1",
+        reference_day=date(2026, 12, 1),
+        spec=spec,
+        written=spec,
+        compiled_sql="SELECT 1",
+        read_tables=["t"],
+        conversation_definitions={"우수 고객": "abc"},
+        answered_within=AnsweredScope(tables=["t"]),
+        texts={"en": CaseTexts(question="revenue", computes="sum of amount", basis="b")},
+        indexed=["p#example#k"],
+    )
+    again = first.model_copy(update={"confirmed_by": "bob", "confirmed_at": later(2)})
+
+    kept = verified.create(first)
+    assert unwritten(kept) == first and kept.revision
+    # Confirmed again, or by another editor at once: the case kept, unchanged.
+    assert verified.create(again) == kept
+    assert verified.get("p", "verified-a") == kept
+    shown = verified.get("p", "verified-a").model_dump()
+    assert not {"spec", "answered_within", "texts", "revision"} & shown.keys()
+
+
+def test_a_case_is_written_over_only_as_it_was_read(kind):
+    verified = store(kind, InMemoryVerifiedRepository, DynamoVerifiedRepository)
+    case = VerifiedQuery(
+        id="verified-a",
+        project_id="p",
+        question="매출",
+        sql="SELECT 1",
+        tables=["dw.t"],
+        engine="queryspec",
+        question_id="question-1",
+        confirmed_by="alice",
+        confirmed_at=later(1),
+        knowledge_version=1,
+    )
+    read = verified.create(case)
+    assert verified.replace(read.model_copy(update={"status": "suspended"}))
+    # A job that read it before: never writes back over what was changed since.
+    assert not verified.replace(read.model_copy(update={"indexed": ["p#example#k"]}))
+    now = verified.get("p", "verified-a")
+    assert now.status == "suspended" and now.indexed == [] and now.revision != read.revision
+    verified.delete("p", "verified-a")
+    assert not verified.replace(now)
+    # Kept anew from the same answer: a job of the one taken away writes nothing over it.
+    anew = verified.create(case)
+    assert not verified.replace(now) and not verified.replace(read)
+    assert verified.get("p", "verified-a") == anew
 
 
 def test_conversations_read_back_by_their_user_most_recently_updated_first(kind):

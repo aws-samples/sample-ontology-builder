@@ -64,10 +64,19 @@ from application.questions.question_store import (
 )
 from application.questions.question_terms import TermLearning, answered_words
 from application.questions.scoped_sql import Billed, later_sql
+from application.questions.verified_examples import (
+    Asker,
+    ExampleIndex,
+    VerifiedExamples,
+    picked_now,
+    picking,
+    sql_examples,
+    worked,
+)
 from application.questions.verified_store import (
     InMemoryVerifiedRepository,
+    VerifiedQuery,
     VerifiedRepository,
-    similar,
 )
 from application.refusals import Refused
 from core.knowledge.document_definitions import (
@@ -78,7 +87,6 @@ from core.knowledge.document_definitions import (
 )
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
-from core.knowledge.sql import row_rules
 from core.knowledge.steward import Check, MeasureInput, measure
 from core.query import asked_words, linking
 from core.query.alike_tables import selected_scope
@@ -98,6 +106,7 @@ from core.query.service_choice import asked_by_person
 from core.query.spec import Condition, ConditionTree, QuerySpec
 from core.query.spec_running import hearing_plans, hearing_specs
 from core.query.table_pick_cache import TablePickCache
+from core.query.worked_examples import showing
 from core.response_language import ResponseLanguage, ResponseLanguageClient
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
@@ -1110,16 +1119,56 @@ class QuestionRunner(TermLearning, NewestData):
         """How the project's whole knowledge, the version questions are answered on, names
         the tables a stored answer's SQL read (answer_scope.within_scope): read when a
         relation is first asked, as its reader may see none of it."""
+        return lazily(lambda: self._whole(project_id))
 
-        def whole() -> KnowledgeSnapshot | None:
-            version = (
-                self.knowledge.active(project_id)
-                if self.version is None
-                else find_version(self.knowledge, project_id, self.version)
-            )
-            return load_snapshot(self.artifacts, version) if version is not None else None
+    def _whole(self, project_id: str) -> KnowledgeSnapshot | None:
+        """The project's whole knowledge, the version questions are answered on."""
+        version = (
+            self.knowledge.active(project_id)
+            if self.version is None
+            else find_version(self.knowledge, project_id, self.version)
+        )
+        return load_snapshot(self.artifacts, version) if version is not None else None
 
-        return lazily(whole)
+    def whole_at(self, project_id: str, version: int) -> KnowledgeSnapshot | None:
+        """The project's whole knowledge of `version`; None when it is not kept."""
+        found = find_version(self.knowledge, project_id, version)
+        return load_snapshot(self.artifacts, found) if found is not None else None
+
+    def cases(
+        self,
+        project_id: str,
+        text: str,
+        snapshot: KnowledgeSnapshot,
+        scope: DataScope,
+        engine: SpecEngine | None,
+    ) -> list[VerifiedQuery]:
+        """The confirmed cases the question is written with (verified_examples), for the
+        person asking in `snapshot` (their view, their conversation's definitions): none
+        for a replay, which writes nothing, or without the knowledge index."""
+        if isinstance(engine, ReplayEngine) or self.knowledge_search is None:
+            return []
+        from core.query.worked_examples import conversation_definitions
+
+        whole: list[KnowledgeSnapshot] = []
+
+        def now() -> KnowledgeSnapshot:
+            if not whole:
+                found = self._whole(project_id)
+                whole.append(found if found is not None else snapshot)
+            return whole[0]
+
+        index = ExampleIndex(self.knowledge_search.index_records, self.knowledge_search.embed)
+        asker = Asker(scope, lazily(now), conversation_definitions(snapshot))
+        tables, _ = snapshot._hidden or (frozenset(), frozenset())
+        try:
+            with span("search.examples"):
+                return VerifiedExamples(self.verified, index).picked(
+                    project_id, text, asker, now, hidden_tables=tables
+                )
+        except Exception as error:  # a help: the question is written without cases
+            log.warning("verified_examples.failed error=%s", type(error).__name__)
+            return []
 
     def snapshot(
         self, project_id: str, user: str | None = None, scope: DataScope | None = None
@@ -1371,10 +1420,16 @@ class QuestionRunner(TermLearning, NewestData):
         start_by = time.monotonic() + LATER_PATHS_BY
 
         attempts: list[Answer] = []
+        # The confirmed cases it is written with, found once, at its first reading.
+        cases: list[list[VerifiedQuery]] = []
 
         def asked(over: KnowledgeSnapshot) -> Answer:
+            if not cases:
+                cases.append(self.cases(project_id, text, snapshot, scope, engine))
             with (
                 selected_scope(text, chosen),
+                showing(worked(cases[0])),
+                picking(cases[0]),
                 span(
                     "attempt",
                     attempt=len(attempts) + 1,
@@ -1665,13 +1720,8 @@ class QuestionRunner(TermLearning, NewestData):
             def direct(
                 text: str, snapshot: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...]
             ) -> PathAnswer:
-                # Examples read only tables SQL written for this person may read.
-                seen = {
-                    f"{t.database}.{t.name}"
-                    for t in snapshot.tables
-                    if not row_rules(snapshot, t).hidden
-                }
-                examples = similar(self.verified.list(project_id), text, seen)
+                # The confirmed cases picked for this question (ask), for this person.
+                examples = sql_examples(picked_now())
                 return answer_directly(
                     text,
                     snapshot,
