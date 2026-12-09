@@ -72,6 +72,7 @@ from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
 from core.query.key_names import named_keys
 from core.query.like_named import spec_misread
+from core.query.meant_definitions import meant_asked
 from core.query.metric_choice import (
     asks_service,
     metric_asked,
@@ -3940,7 +3941,9 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     whichever path gave it, the path's answer kept as a fall-through; one read from the
     default says so. The QuerySpec path decided it before compiling (family_choice): for
     its answers this is the backstop. A figure with another definition says which
-    (definition_notes), whichever path counted it.
+    (definition_notes), whichever path counted it. A question back of a word nothing
+    defines, whichever path asked it, first offers the document's definition the word may
+    be in other words, to confirm (_meant).
 
     A question in another of the knowledge's languages reads each item's form in it beside
     its base words (forms.asked_in: its label and synonyms as more synonyms), so a
@@ -3974,6 +3977,8 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     given = _cascade(question, snapshot, **options)
     if agree and (agreed := _options_agree(question, snapshot, given, options)) is not None:
         return agreed
+    if given.status == "needs_clarification":
+        return _meant(question, snapshot, given, options)
     if given.status != "answered" or not given.sql:
         return given
     if given.read is not None:
@@ -4139,6 +4144,34 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     if added or notes != given.notes:
         return given.model_copy(update={"notes": [*notes, *added]})
     return given
+
+
+def _meant(
+    question: str, snapshot: KnowledgeSnapshot, given: Answer, options: dict[str, Any]
+) -> Answer:
+    """A question back, whichever path asked it, with the document's definition its word
+    may be (said in other words) offered to confirm first (meant_definitions); as it was
+    where none is, while the readings of a question back are compared (_COMPARING: those
+    runs make no model call), and once the question's time to start a model call is spent
+    (`start_by`, as a later path's)."""
+    asking = given.clarification
+    if asking is None or _COMPARING.get():
+        return given
+    start_by = options.get("start_by")
+    if start_by is not None and time.monotonic() > start_by:
+        return given
+    meant, tokens = meant_asked(
+        snapshot,
+        question,
+        asking,
+        client=options.get("client"),
+        model_id=str(options.get("model_id") or ""),
+        answered=options.get("answered"),
+    )
+    update: dict[str, Any] = {"tokens": _added(given.tokens, tokens)} if tokens else {}
+    if meant is not asking:
+        update |= {"clarification": meant, "message": meant.question}
+    return given.model_copy(update=update) if update else given
 
 
 def parent_repeat_notes(snapshot: KnowledgeSnapshot, read: Read | None) -> list[Note]:
