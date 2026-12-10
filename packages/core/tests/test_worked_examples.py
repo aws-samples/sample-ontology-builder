@@ -121,11 +121,21 @@ def test_no_example_leaves_the_request_as_it_was_and_one_rides_in_a_block_of_its
 
     plain, empty, shown_one = Model(), Model(), Model()
     to_spec("전체 매출", snapshot(), plain, "test", TODAY)
-    with showing([]):
+    with showing(lambda: []):
         to_spec("전체 매출", snapshot(), empty, "test", TODAY)
-    with showing([example("고객 A의 2026년 10월 매출", OF_A)]):
-        assert payload()["worked_examples"]["rule"].startswith("An example shows")
+    # Read when the writer's request is written, never before (a case is picked by a
+    # search and a model's reading: a question answered before its writer picks none).
+    read: list[int] = []
+
+    def examples() -> list:
+        read.append(1)
+        return [example("고객 A의 2026년 10월 매출", OF_A)]
+
+    with showing(examples):
+        assert read == []
         to_spec("전체 매출", snapshot(), shown_one, "test", TODAY)
+        assert read
+        assert payload()["worked_examples"]["rule"].startswith("An example shows")
     assert payload() == {}
     assert json.dumps(plain.calls, default=str) == json.dumps(empty.calls, default=str)
     [before], [after] = plain.calls, shown_one.calls
@@ -142,7 +152,7 @@ def test_an_example_s_value_is_none_this_question_gave():
     """With "고객 A의 매출" shown, "전체 매출" written with A's condition is sent back: the
     examples are no evidence of a condition (untold_values reads the question's payload)."""
     copied = QuerySpec(answerable=True, measures=[SALES], filters=OF_A.filters)
-    with showing([example("고객 A의 매출", copied)]):
+    with showing(lambda: [example("고객 A의 매출", copied)]):
         untold, _ = _spec_unsaid(snapshot(), "전체 매출", copied, TODAY, None, None, ())
     assert untold and "A" in untold[0]
     # The question saying it, the same condition is its own.

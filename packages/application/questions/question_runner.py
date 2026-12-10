@@ -6,7 +6,7 @@ import contextvars
 import json
 import logging
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from copy import copy
@@ -68,6 +68,10 @@ from application.questions.verified_examples import (
     Asker,
     Current,
     ExampleIndex,
+    Once,
+    PickedCases,
+    Picking,
+    Reader,
     VerifiedExamples,
     on_linked,
     picked_now,
@@ -107,7 +111,7 @@ from core.query.service_choice import asked_by_person
 from core.query.spec import Condition, ConditionTree, QuerySpec
 from core.query.spec_running import hearing_plans, hearing_specs
 from core.query.table_pick_cache import TablePickCache
-from core.query.worked_examples import showing
+from core.query.worked_examples import WorkedExample, showing
 from core.response_language import ResponseLanguage, ResponseLanguageClient
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
@@ -1143,14 +1147,19 @@ class QuestionRunner(TermLearning, NewestData):
         snapshot: KnowledgeSnapshot,
         scope: DataScope,
         engine: SpecEngine | None,
-    ) -> list[VerifiedQuery]:
+        client: Any,
+        searched: Seeds | None = None,
+    ) -> PickedCases:
         """The confirmed cases the question is written with (verified_examples), for the
-        person asking in `snapshot` (their view, their conversation's definitions): none
-        for a replay, which writes nothing, or without the knowledge index. Each is checked
-        on the project's whole knowledge and the documents' definitions as the question is
-        read with them (_definitions_held: the same reading); those unread, none holds."""
+        person asking in `snapshot` (their view, their conversation's definitions), and what
+        reading them spent: none for a replay, which writes nothing, or without the
+        knowledge index. Each is checked on the project's whole knowledge and the documents'
+        definitions as the question is read with them (_definitions_held: the same reading);
+        those unread, none holds. Those that pass are read for the question by its own model
+        (`client`, core.query.relevant_cases), against the definitions its words have in
+        hand and the metrics its knowledge search found (`searched`; None: none ran)."""
         if isinstance(engine, ReplayEngine) or self.knowledge_search is None:
-            return []
+            return PickedCases()
         from core.query.worked_examples import conversation_definitions
 
         whole: list[Current] = []
@@ -1164,17 +1173,20 @@ class QuestionRunner(TermLearning, NewestData):
                 whole.append(Current(knowledge, definitions))
             return whole[0]
 
-        index = ExampleIndex(self.knowledge_search.index_records, self.knowledge_search.embed)
-        asker = Asker(scope, lazily(lambda: now().knowledge), conversation_definitions(snapshot))
+        found = None if searched is None else frozenset(searched.metrics)
+        reader = Reader(client, self.model_id, snapshot, text, found)
         tables, _ = snapshot._hidden or (frozenset(), frozenset())
         try:
+            index = ExampleIndex(self.knowledge_search.index_records, self.knowledge_search.embed)
+            names = lazily(lambda: now().knowledge)
+            asker = Asker(scope, names, conversation_definitions(snapshot))
             with span("search.examples"):
                 return VerifiedExamples(self.verified, index).picked(
-                    project_id, text, asker, now, hidden_tables=tables
+                    project_id, text, asker, now, reader, hidden_tables=tables
                 )
         except Exception as error:  # a help: the question is written without cases
             log.warning("verified_examples.failed error=%s", type(error).__name__)
-            return []
+            return PickedCases()
 
     def snapshot(
         self, project_id: str, user: str | None = None, scope: DataScope | None = None
@@ -1427,19 +1439,35 @@ class QuestionRunner(TermLearning, NewestData):
         start_by = time.monotonic() + LATER_PATHS_BY
 
         attempts: list[Answer] = []
-        # The confirmed cases it is written with, found once, at its first reading.
-        cases: list[list[VerifiedQuery]] = []
+        # What its knowledge search found, past the target alone (none ran: none), which
+        # the confirmed cases are read against.
+        searched: list[Seeds | None] = []
+        # The confirmed cases it is written with, picked once (Picking): past the target
+        # beside its tables' linking, else at its writer's first request; none when it is
+        # answered before.
+        picks = Picking(
+            lambda: self.cases(
+                project_id,
+                text,
+                snapshot,
+                scope,
+                engine,
+                client,
+                searched[0] if searched else None,
+            )
+        )
 
         def asked(over: KnowledgeSnapshot) -> Answer:
-            if not cases:
-                cases.append(self.cases(project_id, text, snapshot, scope, engine))
-            # Of them, those of the tables this reading's prompt sends (on_linked).
-            here = on_linked(cases[0], over)
-            examples = worked(here)
+            def linked_cases() -> tuple[list[VerifiedQuery], list[WorkedExample]]:
+                # Of them, those of the tables this reading's prompt sends (on_linked).
+                here = on_linked(picks.get(), over)
+                return here, worked(here)
+
+            here = Once(linked_cases)
             with (
                 selected_scope(text, chosen),
-                showing(examples),
-                picking(here),
+                showing(lambda: here()[1]),
+                picking(lambda: here()[0]),
                 span(
                     "attempt",
                     attempt=len(attempts) + 1,
@@ -1448,8 +1476,6 @@ class QuestionRunner(TermLearning, NewestData):
                         sorted(over._linked.tables) if over._linked else None
                     ),
                     choices_hash=fingerprint(chosen),
-                    # The cases it is written with, and how many the spec's writer is shown.
-                    **({"cases": [c.id for c in here], "worked": len(examples)} if here else {}),
                 ) as attempt,
             ):
                 found = answer(
@@ -1490,6 +1516,10 @@ class QuestionRunner(TermLearning, NewestData):
                 attempt["spec_hash"] = (
                     fingerprint(found.spec.model_dump(mode="json")) if found.spec else None
                 )
+                if (read := here.known()) is not None and read[0]:
+                    # The cases it was written with, and how many the spec's writer was shown.
+                    attempt["cases"] = [c.id for c in read[0]]
+                    attempt["worked"] = len(read[1])
                 attempts.append(found)
                 return found
 
@@ -1515,7 +1545,8 @@ class QuestionRunner(TermLearning, NewestData):
             or early_choice(snapshot, text, chosen) is not None
             or early_missing(snapshot, text) is not None
         ):
-            return unmeasured(asked(snapshot))
+            # What reading its cases spent is its too (none picked, none spent).
+            return unmeasured(_with_tokens(asked(snapshot), picks.tokens()))
         # Past the target the prompt is the question's tables in full (linking.py): the
         # person's view is what is linked, so no table they may not see is named. A
         # question those tables do not answer is linked once more with twice as many,
@@ -1528,6 +1559,10 @@ class QuestionRunner(TermLearning, NewestData):
             {"project": project_id, "scope": AnsweredScope.of(scope).model_dump()}
         )
         found_items = self._searched(project_id, snapshot, text)
+        # Its cases are picked beside its tables' linking (a model's pick of the tables):
+        # their search and reading wait while it does, not after it.
+        searched.append(found_items)
+        picks.begin()
         # The words the person taught it, replying to its questions back: in every prompt.
         taught = [given["term"] for given in answered or ()]
         with span("search.tables", attempt=1):
@@ -1651,6 +1686,8 @@ class QuestionRunner(TermLearning, NewestData):
                     spent.append(found.tokens)
                 if found.status in _LINKING_MISSES:
                     found = _retry_missed(first, found, wider, picked, left_out, reader)
+        # And what reading its cases spent, read once they are picked.
+        spent.append(picks.tokens())
         tokens = {k: sum(s.get(k, 0) for s in spent) for k in {k for s in spent for k in s}}
         elapsed = {
             key: sum(a.elapsed_ms.get(key, 0) for a in attempts)
@@ -1748,6 +1785,14 @@ class QuestionRunner(TermLearning, NewestData):
 
             paths.append(Path("direct", shown(direct)))
         return paths
+
+
+def _with_tokens(found: Answer, more: Mapping[str, int]) -> Answer:
+    """`found` with `more` tokens added to its own."""
+    if not more:
+        return found
+    tokens = {k: found.tokens.get(k, 0) + more.get(k, 0) for k in {*found.tokens, *more}}
+    return found.model_copy(update={"tokens": tokens})
 
 
 def _retry_budget() -> int:

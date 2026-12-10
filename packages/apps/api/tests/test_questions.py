@@ -964,6 +964,32 @@ def test_the_questions_passed_on_are_gathered_by_the_shape_the_spec_could_not_sa
     )
 
 
+def cases_read(model, verdict="usable"):
+    """The fake model reading every confirmed case listed for a question `verdict`
+    (core.query.relevant_cases), whatever else it answers; that reading is none of
+    `model.questions`. Its usage is its own (1000 tokens in, every other call 1)."""
+    import json
+
+    from core.query.relevant_cases import TOOL
+
+    plain = model.converse
+
+    def converse(**request):
+        if request.get("toolConfig", {}).get("toolChoice", {}).get("tool", {}).get("name") != TOOL:
+            return plain(**request)
+        model.read.append(request)
+        listed = json.loads(request["messages"][-1]["content"][0]["text"])["cases"]
+        said = [{"id": c["id"], "why": "the same count", "verdict": verdict} for c in listed]
+        use = {"toolUse": {"name": TOOL, "input": {"cases": said}}}
+        return {
+            "output": {"message": {"content": [use]}},
+            "usage": {"inputTokens": 1000, "outputTokens": 1},
+        }
+
+    model.read = []
+    model.converse = converse
+
+
 def searched_cases(app):
     """The knowledge index in memory, as deployed: the question runner searches it, and a
     confirmed case is prepared at once (the worker's verified_prepare, run inline) in the
@@ -1020,13 +1046,20 @@ def test_an_answer_an_editor_confirms_becomes_an_example_for_questions_alike(
         "direct",
     )
 
-    # A question alike is written with it as an example; one unlike is not. A later path's
-    # SQL answered it: its SQL is the example, no spec shown to the QuerySpec's writer.
+    # A question alike is written with it as an example, once the question's model reads
+    # it usable for it; one unlike is not. A later path's SQL answered it: its SQL is the
+    # example, no spec shown to the QuerySpec's writer.
+    cases_read(model)
     ask(client, project_id, as_user("alice"), "게임별 재구매 플레이어 비율 알려줘")
     assert '"examples"' in model.questions[-1] and "재구매" in model.questions[-1]
     assert not any('"worked_examples"' in q for q in model.questions)
+    assert len(model.read) == 1
     ask(client, project_id, as_user("alice"), "전혀 다른 물음")
     assert '"examples"' not in model.questions[-1]
+    # Read as another calculation, it is not shown.
+    cases_read(model, "unrelated")
+    ask(client, project_id, as_user("alice"), "게임별 재구매 플레이어 비율 알려줘")
+    assert model.read and '"examples"' not in model.questions[-1]
 
     # Taken away: the case, then its records.
     assert memory.items[KNOWLEDGE]
@@ -1066,8 +1099,11 @@ def test_a_confirmed_queryspec_answer_is_shown_to_a_question_alike_s_writer_as_i
     assert not {"spec", "written", "compiled_sql", "texts", "indexed"} & listed.keys()
 
     model.questions.clear()
-    ask(client, project_id, as_user("alice"), "재구매 건수 알려줘")
+    cases_read(model)
+    asked = ask(client, project_id, as_user("alice"), "재구매 건수 알려줘").json()
     [shown] = [json.loads(q) for q in model.questions if '"worked_examples"' in q]
+    # Its reading is billed with the question.
+    assert len(model.read) == 1 and asked["answer"]["tokens"]["input"] >= 1000
     [one] = shown["worked_examples"]["examples"]
     assert one["question"] == "재구매 건수" and one["spec"]["measures"][0]["label"] == "건수"
     assert "sql" not in json.dumps(one)

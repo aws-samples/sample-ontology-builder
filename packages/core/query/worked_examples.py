@@ -10,15 +10,18 @@ month", found again from this question's day), a stated one its days and quote.
 
 The examples go to the writer's request alone (intent.written), in a block of their own
 with its rule, only when there are some: without, the request is as it was, byte for
-byte. Nothing of them is what this question was given: the values a written condition may
-be said by are the question's, the person's replies and the knowledge's (untold_values,
-read from the question's payload, which holds no example), so a value copied from an
-example is sent back as one no one gave.
+byte. They are read when the first request is written (`showing` holds how to read them:
+a case is picked by a search and a model's reading, application/questions/
+verified_examples), so a question answered before its writer is asked reads none.
+Nothing of them is what this question was given: the values a written condition may be
+said by are the question's, the person's replies and the knowledge's (untold_values, read
+from the question's payload, which holds no example), so a value copied from an example
+is sent back as one no one gave.
 """
 
 import hashlib
 import json
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -129,13 +132,16 @@ def conversation_definitions(snapshot: KnowledgeSnapshot) -> dict[str, str]:
     return {t.term.strip().casefold(): _digest(t) for t in snapshot.terms if is_session(t)}
 
 
-_SHOWN: ContextVar[tuple[WorkedExample, ...]] = ContextVar("worked_examples", default=())
+_SHOWN: ContextVar[Callable[[], Sequence[WorkedExample]]] = ContextVar(
+    "worked_examples", default=lambda: ()
+)
 
 
 @contextmanager
-def showing(examples: Sequence[WorkedExample]) -> Iterator[None]:
-    """The writer's requests in this context carry `examples` (payload)."""
-    token = _SHOWN.set(tuple(examples))
+def showing(examples: Callable[[], Sequence[WorkedExample]]) -> Iterator[None]:
+    """The writer's requests in this context carry what `examples` reads, read when the
+    first of them is written (payload; its caller reads them once)."""
+    token = _SHOWN.set(examples)
     try:
         yield
     finally:
@@ -144,7 +150,7 @@ def showing(examples: Sequence[WorkedExample]) -> Iterator[None]:
 
 def payload() -> dict[str, Any]:
     """The examples' block of the writer's request, with its rule; none without examples."""
-    examples = _SHOWN.get()
+    examples = tuple(_SHOWN.get()())
     if not examples:
         return {}
     return {
