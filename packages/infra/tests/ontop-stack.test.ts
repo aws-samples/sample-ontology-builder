@@ -2,13 +2,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { App } from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
-import { expect, test } from 'vitest';
+import { beforeAll, expect, test } from 'vitest';
 import { DataStack } from '../stacks/data-stack.js';
 import { GraphStack } from '../stacks/graph-stack.js';
 import { OntopStack } from '../stacks/ontop-stack.js';
 import { unexplainedWildcards } from './wildcard-grants.js';
 
-test('the translator advertises bounded preparation on the existing service', () => {
+let template: Template;
+
+beforeAll(() => {
   const cdk = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
   const env = { account: '123456789012', region: 'ap-northeast-2' };
   const data = new DataStack(cdk, 'Data', { env });
@@ -22,7 +24,10 @@ test('the translator advertises bounded preparation on the existing service', ()
     artifacts: data.artifacts,
     domain: 'knoria.internal',
   });
-  const template = Template.fromStack(stack);
+  template = Template.fromStack(stack);
+}, 60_000);
+
+test('the translator advertises bounded preparation on the existing service', () => {
   template.resourceCountIs('AWS::Lambda::Function', 1);
   template.hasResourceProperties('AWS::Lambda::Function', {
     Handler: 'knoria_worker.ontop_translator.handler',
@@ -47,4 +52,28 @@ test('the translator advertises bounded preparation on the existing service', ()
   });
   // Every grant on Resource "*" says why (constructs/wildcard-reasons.ts).
   expect(unexplainedWildcards(template)).toEqual([]);
-}, 60_000);
+});
+
+test("the task reads a project's items one by one, and the engine logs warnings and errors only", () => {
+  const [task] = Object.values(template.findResources('AWS::ECS::TaskDefinition'));
+  const statements = (role: string) =>
+    Object.values(template.findResources('AWS::IAM::Policy'))
+      .filter((policy) => policy.Properties.Roles.some((r: { Ref?: string }) => r.Ref === role))
+      .flatMap((policy) => policy.Properties.PolicyDocument.Statement);
+  const dynamodb = (role: string) =>
+    statements(role).filter((statement) => JSON.stringify(statement.Action).includes('dynamodb:'));
+  // The router's one DynamoDB call (router.py _item) is a GetItem of PK PROJECT#<id>:
+  // the table's own ARN (no index), a project's records only.
+  expect(dynamodb(task.Properties.TaskRoleArn['Fn::GetAtt'][0])).toEqual([
+    {
+      Effect: 'Allow',
+      Action: 'dynamodb:GetItem',
+      Resource: { 'Fn::ImportValue': expect.stringMatching(/Table.*Arn/) },
+      Condition: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PROJECT#*'] } },
+    },
+  ]);
+  expect(dynamodb(task.Properties.ExecutionRoleArn['Fn::GetAtt'][0])).toEqual([]);
+  // At INFO the engine writes each mapping's source query as it loads a version.
+  const [container] = task.Properties.ContainerDefinitions;
+  expect(container.Environment).toContainEqual({ Name: 'ONTOP_LOG_LEVEL', Value: 'WARN' });
+});

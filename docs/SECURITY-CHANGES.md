@@ -219,3 +219,22 @@
 - **보안 diff (Knoria-App)**: `CsvCatalog` 정책(API 역할과 worker 역할)에 `glue:UpdateTable` 하나를 더한다. 리소스는 그대로(이 계정·리전의 catalog, CSV DB 접두어(`names.csvDatabasePrefix`)의 `database/…*`, `table/…*/*`)라서 Knoria가 만든 CSV·파일 소스 DB의 테이블만 바꿀 수 있다. 고객 DB, 복사본(`kcopy_*`), 고객 역할 신뢰는 바뀌지 않는다. 다른 액션도 더하지 않는다. 이유: `POST .../csv-tables/reimport`가 테이블을 옆에 새로 만든 뒤(`{name}__next_{run}` CTAS) 원래 테이블의 열·위치를 Glue 변경 한 번으로 바꾼다(`csv_warehouse.replace_table`). 그래서 질문은 바뀌기 직전까지 옛 테이블을 읽고, 실패하면 옛 테이블이 그대로 남는다. DeleteTable 다음에 CreateTable을 하면 그 사이에 테이블이 없는 순간이 생기므로 쓰지 않는다. docs/aws-calls.txt에 `glue UpdateTable | glue:UpdateTable | worker api` 줄을 넣었다. 인프라 테스트가 이 줄을 실행하는 역할마다 그 액션이 있는지 확인한다.
 - **확인**: 배포 뒤 임시 CSV 프로젝트 하나에서 재가져오기를 실행하고, 원래 테이블 이름의 Glue 열 타입이 `decimal(p,s)`로 바뀌었는지, `__next_` 테이블이 남지 않았는지 본다.
 - **되돌리기**: 이 커밋 이전 App으로 배포(`rollback-to`). 이미 바뀐 테이블은 새 타입으로 남는다(데이터는 같은 파일에서 다시 만든 것이다).
+
+### 2026-12-10 — 보안 점검(PSM) 남은 수정: Ontop 태스크 역할과 엔진 로그, 알람 토픽과 감사 실패 큐의 TLS
+
+- **보안 diff (Knoria-Ontop)**: 태스크 역할의 DynamoDB 권한이 `grantReadData`(메인 테이블과 `index/*`에 `BatchGetItem`·`ConditionCheckItem`·`DescribeTable`·`GetItem`·`GetRecords`·`GetShardIterator`·`Query`·`Scan`)에서 `dynamodb:GetItem` 하나로 줄어든다(PSM ECS5·ECS9). 리소스는 메인 테이블 ARN뿐(인덱스 없음)이고, 조건은 `ForAllValues:StringLike` `dynamodb:LeadingKeys` = `PROJECT#*`다. 라우터가 테이블에 하는 일은 `router.py` `_item()`의 `aws dynamodb get-item`(키 `PK=PROJECT#<id>`, 활성 버전과 물어본 버전) 하나뿐이다(라우터와 엔트리포인트의 다른 AWS 호출은 S3 `cp`뿐). 메인 테이블은 AWS 소유 키로 암호화되어(두 계정 모두 `SSEDescription` 없음) KMS 권한은 필요 없다. S3 읽기(`projects/*/knowledge/*`)는 그대로다.
+  - 엔진 로그(PSM ECS7): 태스크 환경에 `ONTOP_LOG_LEVEL=WARN`을 더한다. Ontop CLI 5.5.0의 `ontop` 스크립트가 이 변수를 받아(없으면 `info`) `log/logback.xml`의 root 레벨(`${ONTOP_LOG_LEVEL:-INFO}`)로 넘긴다. INFO에서는 엔진이 버전을 읽을 때 매핑마다 `R2RMLToSQLPPTriplesMapConverter`가 source query(고객 SQL)를 남겼다. 남는 WARN·ERROR 줄(OWL 2 QL 번역 경고, 번역 예외와 스택)에는 SQL이 없다(우리 계정 14일, 새 계정 최근 3,000줄에서 확인). 라우터의 줄(`ontop.start`·`ontop.request`·`ontop.busy`, `scripts/ontop_capacity.py`가 읽는 것)은 엔진 로그가 아니라 그대로 남는다. 이미지는 바뀌지 않는다.
+  - 태스크 정의가 새 리비전이 되어 서비스가 태스크를 교체한다(태스크 1개, minHealthyPercent 0). 교체 중에 번역하지 못한 질문은 다음 경로로 넘어가고, 새 태스크에서는 프로젝트마다 첫 번역이 엔진을 다시 띄운다.
+- **보안 diff (Knoria-App)**:
+  - 알람 토픽(`MonitoringAlarms`)에 토픽 정책(`AWS::SNS::TopicPolicy`)이 새로 생긴다(PSM SNS3). 지금은 SNS 기본 정책이다(`__default_statement_ID`: `Principal AWS *`, `AWS:SourceOwner` = 이 계정, Publish·Subscribe·SetTopicAttributes 등 8개 액션). 새 정책은 이것을 대신하는 두 문장이다.
+    - Deny: `aws:SecureTransport` = `false`이면 모든 주체의 `sns:Publish`.
+    - Allow: `cloudwatch.amazonaws.com`의 `sns:Publish`, `aws:SourceAccount` = 이 계정이고 `aws:SourceArn`이 이 계정·리전의 `alarm:*`일 때만.
+    - Allow 문장이 필요한 이유: 기본 정책이 없어지면 토픽의 유일한 발행자인 CloudWatch 알람을 허용하는 문장이 없다. CloudWatch는 서비스 주체로 발행한다(키 정책이 이미 `cloudwatch.amazonaws.com`을 허용하는 것과 같다). 이 계정의 사람과 역할은 자기 IAM 정책으로 토픽에 접근한다(전과 같다).
+  - MCP 감사 실패 큐(`McpAuthorizationAuditFailures`)에 큐 정책(`AWS::SQS::QueuePolicy`)이 새로 생긴다(PSM SQS4): `aws:SecureTransport` = `false`이면 모든 주체(`AWS *`)의 `sqs:*`를 Deny한다. 문서 큐 두 개에는 이미 같은 정책이 있다. 이 큐에 보내는 것은 감사 함수의 스트림 이벤트 소스(실패 배치)뿐이다.
+- **IAM**: 넓어지는 역할 권한은 없다. Ontop 태스크 역할이 좁아지고, 리소스 정책은 위의 토픽 정책과 큐 정책이 새로 생긴다. 고객 쪽 변경은 없다. 인프라 테스트가 태스크 역할의 DynamoDB 권한(GetItem 하나와 LeadingKeys 조건), 태스크의 `ONTOP_LOG_LEVEL`, 토픽 정책의 두 문장, App의 모든 큐 정책의 SecureTransport Deny를 확인한다.
+- **확인**: 배포 뒤 다음을 본다.
+  - Ontop 경로를 타는 질문 하나가 번역되는지 본다. 새 태스크 로그에 `AccessDenied`와 source query 줄이 없어야 한다.
+  - 알람 하나를 `aws cloudwatch set-alarm-state`로 ALARM으로 바꾼 뒤, 토픽의 `NumberOfMessagesPublished`가 늘고 `NumberOfNotificationsFailed`가 0인지 본다.
+  - `aws sqs get-queue-attributes --attribute-names Policy`로 감사 실패 큐 정책에 SecureTransport Deny가 있는지 본다.
+  - 함수의 `KNORIA_COMMIT`과 태스크 정의의 리비전·환경으로 배포된 커밋을 확인한다.
+- **되돌리기**: 이 커밋 이전 Ontop·App으로 배포(`rollback-to`). 토픽 정책과 큐 정책은 그 배포에서 지워진다. 지워진 뒤 `aws sns get-topic-attributes`로 토픽이 기본 정책으로 돌아왔는지 본다.

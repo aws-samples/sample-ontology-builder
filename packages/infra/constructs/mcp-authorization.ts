@@ -382,6 +382,8 @@ export class McpAuthorization extends Construct {
     const failed = new Queue(this, 'AuditFailures', {
       encryption: QueueEncryption.SQS_MANAGED,
       retentionPeriod: Duration.days(14),
+      // Over TLS only, as the document queues (security review PSM SQS4).
+      enforceSSL: true,
     });
     this.auditFunction.addEventSource(
       new DynamoEventSource(props.state, {
