@@ -1057,6 +1057,8 @@ def test_a_confirmed_queryspec_answer_is_shown_to_a_question_alike_s_writer_as_i
     client.post(f"/projects/{project_id}/questions/{first['id']}/verify", headers=as_user("alice"))
     [kept] = app.state.question_runner.verified.list(project_id)
     assert kept.spec is not None and kept.written is not None and kept.compiled_sql
+    # The documents' definitions it was read with, recorded and kept (none defines its words).
+    assert kept.document_definitions == {}
     # Never served: the spec, how it compiled, its words and records.
     [listed] = client.get(f"/projects/{project_id}/verified", headers=as_user("alice")).json()[
         "verified"
@@ -1069,6 +1071,16 @@ def test_a_confirmed_queryspec_answer_is_shown_to_a_question_alike_s_writer_as_i
     [one] = shown["worked_examples"]["examples"]
     assert one["question"] == "재구매 건수" and one["spec"]["measures"][0]["label"] == "건수"
     assert "sql" not in json.dumps(one)
+
+    # The documents' definitions unread: no case holds, the question is written without.
+    def unread(project: str):
+        raise RuntimeError("registry down")
+
+    runner = app.state.question_runner
+    runner.definitions, runner._definitions_read = unread, {}
+    model.questions.clear()
+    ask(client, project_id, as_user("alice"), "재구매 건수 알려줘")
+    assert model.questions and not any('"worked_examples"' in q for q in model.questions)
 
 
 def test_a_confirmed_answer_is_kept_as_a_reference_case_expecting_the_values_it_gave(

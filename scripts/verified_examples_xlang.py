@@ -234,6 +234,8 @@ def confirmed(snapshot: KnowledgeSnapshot, number: int, text: str, spec: QuerySp
             sql=sql,
             knowledge_version=1,
             written=spec,
+            # The shop's knowledge holds no document's definition: none read.
+            document_definitions={},
         ),
     )
 
@@ -263,7 +265,7 @@ def asked(
     """What the question finds: the cases in order, the wanted one's rank, its best word
     rank and cosine against the nearest other case's, the cases shown and how long."""
     from application.knowledge.knowledge_search import EXAMPLE
-    from application.questions.verified_examples import NEAR
+    from application.questions.verified_examples import NEAR, Current
     from application.search.search_index import KNOWLEDGE, All, Eq, In, SearchQuery
 
     began = time.monotonic()
@@ -293,7 +295,7 @@ def asked(
     meaning_rank, cosine = best(raw.meaning, True)
     _, other_cosine = best(raw.meaning, False)
     began = time.monotonic()
-    shown = examples.picked(project, question, asker, lambda: snapshot)
+    shown = examples.picked(project, question, asker, lambda: Current(snapshot, []))
     picked_ms = round((time.monotonic() - began) * 1000)
     return {
         "question": question,

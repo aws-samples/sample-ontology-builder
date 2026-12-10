@@ -64,6 +64,7 @@ from core.query.definition_choice import (
     used_definition_notes,
 )
 from core.query.definition_notes import definition_notes
+from core.query.definitions_read import read_with
 from core.query.engines import Authored, ModelSpecEngine, ReplayEngine, SpecEngine
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.execution_trace import span
@@ -357,6 +358,11 @@ class Answer(BaseModel):
     # (worked_examples.conversation_definitions): a confirmed answer is shown to another
     # conversation only where it defines each alike. Never served, written as `written` is.
     conversation_definitions: dict[str, str] = Field(default={}, exclude=True)
+    # The documents' definitions its question and SQL were read with, each key's digest
+    # (definitions_read.read_with): a confirmed answer is shown to a later question only
+    # while they are read alike. Never served, written as `written` is. None: it did not
+    # answer, or it was stored before they were recorded.
+    document_definitions: dict[str, str] | None = Field(default=None, exclude=True)
     # What the words of every model that wrote this answer's texts claim, quoted (said.py:
     # the spec's, a later path's and the attempts' before it): held to the SQL, the
     # measured days and the rows once the answer is whole. In-process only: never stored,
@@ -5589,6 +5595,17 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         "reason_shown": checked(given.reason_shown),
         "conversation_definitions": conversation_definitions(snapshot),
     }
+
+    def made() -> Answer:
+        """The answer as `update` makes it, with the documents' definitions it was read
+        with when it answered with SQL (definitions_read): what a confirmed case of it is
+        held to (application/questions/verified_examples)."""
+        sql = update.get("sql", given.sql)
+        if update.get("status", given.status) == "answered" and sql:
+            held = getattr(snapshot, "_document_definitions", None) or []
+            update["document_definitions"] = read_with(snapshot, held, question, sql)
+        return _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
+
     if given.clarification is not None:
         update["clarification"] = _clarification_checked(given.clarification, checked)
     if given.spec is not None and (given.spec.reason or given.spec.assumed_terms):
@@ -5681,9 +5698,9 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             update["reason_shown"] = _off_the_days(
                 update.get("reason_shown", given.reason_shown), claimed, counted
             )
-            return _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
+            return made()
         update["notes"] = notes
-    return _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
+    return made()
 
 
 def _refusal_said(status: str, message: str, language: str | None = None) -> str:

@@ -22,6 +22,7 @@ from application.questions.answer_scope import relations
 from application.questions.question_store import AnsweredScope, Question
 from application.questions.verified_examples import (
     Asker,
+    Current,
     ExampleIndex,
     VerifiedExamples,
     case_id,
@@ -37,11 +38,13 @@ from application.questions.verified_examples import (
 )
 from application.questions.verified_store import InMemoryVerifiedRepository, VerifiedQuery
 from application.search.search_index import KNOWLEDGE, InMemorySearchIndex, SearchIndex
+from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.forms import Generated
 from core.knowledge.impact import compiled
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.translate import Batch
 from core.query.answer import Answer
+from core.query.definitions_read import read_with
 from core.query.execution_trace import Trace, span, tracing
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.linking import Linked, linked
@@ -69,8 +72,16 @@ WORDS = {
 def fresh_holds():
     """`holds` is kept once a version for the process: each test its own."""
     verified_examples._HELD.clear()
+    verified_examples._READ.clear()
     yield
     verified_examples._HELD.clear()
+    verified_examples._READ.clear()
+
+
+def on(knowledge: KnowledgeSnapshot | None = None, definitions=()) -> Current:
+    """The project as a case is checked on: `knowledge` (the test's), and the documents'
+    definitions the registry holds."""
+    return Current(snapshot() if knowledge is None else knowledge, list(definitions))
 
 
 def answered(
@@ -84,12 +95,19 @@ def answered(
     within: AnsweredScope | None = None,
     conversation: str = "c1",
     text: str = ASKED,
+    documents: list[DocumentDefinition] | None = None,
+    legacy: bool = False,
 ) -> Question:
+    """A question answered and stored as the question runner stores it: the documents'
+    definitions it was read with recorded (definitions_read) of `documents`, as its asker's
+    snapshot held them (none: a project whose documents define nothing); `legacy`, one
+    answered before they were recorded."""
     sql = (
         compiled(snapshot(), RATE, text, DAY)[0]
         if spec is not None
         else 'SELECT 1 FROM "dw"."visits"'
     )
+    read = None if legacy else read_with(snapshot(), documents or [], text, sql)
     return Question(
         id=question_id,
         project_id="p",
@@ -111,6 +129,7 @@ def answered(
             notes=notes or [],
             written=written,
             conversation_definitions=definitions or {},
+            document_definitions=read,
         ),
     )
 
@@ -159,10 +178,15 @@ def everyone(conversation: dict[str, str] | None = None) -> Asker:
 
 
 def shown_for(
-    cases, index, question: str, asker: Asker | None = None, now: KnowledgeSnapshot | None = None
+    cases,
+    index,
+    question: str,
+    asker: Asker | None = None,
+    now: KnowledgeSnapshot | None = None,
+    definitions=(),
 ) -> list[VerifiedQuery]:
-    whole = snapshot() if now is None else now
-    return VerifiedExamples(cases, index).picked("p", question, asker or everyone(), lambda: whole)
+    held = on(now, definitions)
+    return VerifiedExamples(cases, index).picked("p", question, asker or everyone(), lambda: held)
 
 
 # ---- what a case keeps (§1)
@@ -170,7 +194,7 @@ def shown_for(
 
 def test_a_case_keeps_its_spec_only_where_the_queryspec_computed_the_answer_whole():
     case = kept()
-    assert case.spec == RATE and case.written == RATE and case.format == 1
+    assert case.spec == RATE and case.written == RATE and case.format == 2
     assert case.compiled_sql == case.sql and case.read_tables == ["dw.visits"]
     assert case.checked_version == 1 and case.reference_day == DAY
     # A later path answered (the spec failed first): its SQL is an example alone.
@@ -276,7 +300,7 @@ def test_a_record_of_a_case_taken_away_or_of_words_it_no_longer_has_is_never_sho
     assert cases.replace(case.model_copy(update={"indexed": ["p#example#other"]}))
     assert (
         VerifiedExamples(cases, index).excluded(
-            cases.get("p", case.id), case.indexed, everyone(), snapshot()
+            cases.get("p", case.id), case.indexed, everyone(), on()
         )
         == "stale_record"
     )
@@ -324,7 +348,7 @@ def test_a_case_is_shown_to_a_reader_whose_scope_covers_the_one_it_was_made_in()
     # Its validity is the knowledge's, within the scope it was made in: one reader's scope
     # leaves it as it is for the others.
     case = cases.get("p", kept(answered(within=made_in)).id)
-    assert holds(case, snapshot(version=2)) == "" and case.status == "usable"
+    assert holds(case, on(snapshot(version=2))) == "" and case.status == "usable"
 
 
 def test_a_case_kept_before_its_scope_was_is_shown_to_a_reader_of_all_the_data_alone():
@@ -364,7 +388,7 @@ def test_two_conversations_defining_a_word_otherwise_never_read_each_other_s_cas
     alike = Asker(EVERYTHING, names, defined("구매 3회 이상", "c3"))
     held = cases.get("p", case.id)
     for asker in (other, none):
-        assert examples.excluded(held, held.indexed, asker, snapshot()) == "conversation_definition"
+        assert examples.excluded(held, held.indexed, asker, on()) == "conversation_definition"
         picked = shown_for(cases, index, "우수 고객 재방문율", asker)
         assert picked == [] and sql_examples(picked) == [] and worked(picked) == []
     assert [c.id for c in shown_for(cases, index, "우수 고객 재방문율", alike)] == [case.id]
@@ -380,17 +404,17 @@ def test_two_conversations_defining_a_word_otherwise_never_read_each_other_s_cas
 
 def test_a_case_holds_while_its_spec_compiles_to_the_sql_it_compiled_to():
     case = kept()
-    assert holds(case, snapshot(version=2)) == ""
+    assert holds(case, on(snapshot(version=2))) == ""
     changed = snapshot(version=3)
     changed.metrics[0] = changed.metrics[0].model_copy(update={"aggregation": "count"})
-    assert holds(case, changed) == "needs_review"
+    assert holds(case, on(changed)) == "needs_review"
     gone = snapshot(version=4)
     gone.metrics = gone.metrics[1:]
-    assert holds(case, gone) == "suspended"
+    assert holds(case, on(gone)) == "suspended"
     # An SQL example alone: while each table it read is known.
     alone = kept(answered(engine="direct"))
-    assert holds(alone, snapshot(version=5)) == ""
-    assert holds(alone, snapshot(version=6, tables=snapshot().tables[1:])) == "suspended"
+    assert holds(alone, on(snapshot(version=5))) == ""
+    assert holds(alone, on(snapshot(version=6, tables=snapshot().tables[1:]))) == "suspended"
 
 
 def test_a_case_that_no_longer_holds_is_not_shown():
@@ -400,6 +424,102 @@ def test_a_case_that_no_longer_holds_is_not_shown():
     changed.metrics[0] = changed.metrics[0].model_copy(update={"aggregation": "count"})
     assert shown_for(cases, index, "고객 A 재방문율", now=changed) == []
     assert shown_for(cases, index, "고객 A 재방문율", now=snapshot(version=2))
+
+
+# ---- the documents' definitions it was read with (definitions_read)
+
+LOYAL = DocumentDefinition(
+    word="충성 고객",
+    meaning="방문 10회 이상인 사용자",
+    document_id="doc-1",
+    document_name="고객 정의서",
+    candidate_id="cand-1",
+    read_as_words=True,
+)
+SALARY_BAND = DocumentDefinition(
+    word="급여 등급",
+    meaning="급여액 500 이상이면 상위",
+    document_id="doc-2",
+    candidate_id="cand-2",
+    read_as_words=True,
+)
+LOYAL_ASKED = "충성 고객의 재방문율"
+
+
+def test_a_definition_its_question_was_read_with_rewritten_in_place_is_shown_no_more():
+    """The knowledge's version unchanged, the document's definition of a word the case's
+    question says rewritten in place (a backfill, an edit; "10회" now "7회") or taken away:
+    the case is not shown, though it was checked once before (held for the process), its
+    trace saying which definition; one its question was not read with rewritten leaves it
+    shown, and the definition back to what it said holds it again."""
+    case = kept(answered(text=LOYAL_ASKED, documents=[LOYAL, SALARY_BAND]))
+    assert set(case.document_definitions) == {"doc-1#cand-1"}
+    cases = store_with(case)
+    index, _ = indexed(cases, case.id)
+    then = [LOYAL, SALARY_BAND]
+    assert [c.id for c in shown_for(cases, index, LOYAL_ASKED, definitions=then)] == [case.id]
+    seven = LOYAL.model_copy(update={"meaning": "방문 7회 이상인 사용자"})
+    trace = Trace({"project_id": "p", "question_id": "q"})
+    with tracing(trace), span("search.examples"):
+        assert shown_for(cases, index, LOYAL_ASKED, definitions=[seven, SALARY_BAND]) == []
+    [said] = [s["cases"] for s in trace.payload()["spans"]]
+    assert said == {
+        "found": [case.id],
+        "reasons": ["definition_changed"],
+        "shown": [],
+        "definitions": {case.id: ["doc-1#cand-1"]},
+    }
+    held = cases.get("p", case.id)
+    assert holds(held, on(definitions=[seven, SALARY_BAND])) == "definition_changed"
+    # Its structure read anew by a backfill, its words the same: changed too.
+    backfilled = LOYAL.model_copy(update={"structure": {"table": "dw.visits", "mapped": True}})
+    assert holds(held, on(definitions=[backfilled, SALARY_BAND])) == "definition_changed"
+    # Taken away (its card decided, its document deleted).
+    assert holds(held, on(definitions=[SALARY_BAND])) == "definition_deleted"
+    # Back to what it said: it holds again.
+    assert holds(held, on(definitions=then)) == ""
+    # One its question was not read with, rewritten: it still holds.
+    other = SALARY_BAND.model_copy(update={"meaning": "급여액 700 이상이면 상위"})
+    assert holds(held, on(definitions=[LOYAL, other])) == ""
+    assert [c.id for c in shown_for(cases, index, LOYAL_ASKED, definitions=[LOYAL, other])] == [
+        case.id
+    ]
+
+
+def test_a_definition_of_its_word_written_since_holds_it_no_more():
+    """Confirmed when no document defined its word: a document defining it since is a
+    reading of its question it was never confirmed on."""
+    case = kept(answered(text=LOYAL_ASKED))
+    assert case.document_definitions == {}
+    assert holds(case, on(definitions=[SALARY_BAND])) == ""
+    assert holds(case, on(definitions=[LOYAL, SALARY_BAND])) == "definition_added"
+
+
+def test_a_case_kept_before_its_definitions_were_recorded_or_checked_on_none_read_is_not_shown():
+    """Nothing says which definitions one kept before they were recorded was read with:
+    never shown (a person confirms an answer made since). The registry unread, none holds."""
+    legacy = kept(answered(legacy=True))
+    assert legacy.document_definitions is None
+    cases = store_with(legacy)
+    index, _ = indexed(cases, legacy.id)
+    assert holds(legacy, on()) == "definitions_unrecorded"
+    assert shown_for(cases, index, "고객 A 재방문율") == []
+    assert holds(kept(), Current(snapshot(), None)) == "definitions_unread"
+    assert holds(kept(), on()) == ""
+
+
+def test_a_case_s_definitions_are_read_as_its_scope_read_them_never_as_its_reader_s():
+    """A document's words naming no column are no definition of a reader of a scope
+    (document_definitions.within_view): a case answered within one was read without them,
+    and is checked so, whoever reads it (a reader of all of the data, who holds them, is
+    shown it as it was). One answered for all of the data was read with them."""
+    visits = DataScope(tables=frozenset({"dw.visits"}))
+    scoped = kept(answered(text=LOYAL_ASKED, within=AnsweredScope.of(visits)))
+    assert scoped.document_definitions == {}
+    assert holds(scoped, on(definitions=[LOYAL])) == ""
+    whole = kept(answered(text=LOYAL_ASKED, documents=[LOYAL], question_id="question-2"))
+    assert holds(whole, on(definitions=[LOYAL])) == ""
+    assert holds(whole, on(definitions=[])) == "definition_deleted"
 
 
 # ---- taken away, and late jobs

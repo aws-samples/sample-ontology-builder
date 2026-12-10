@@ -20,16 +20,21 @@ by the case's id: its translations are one case, never more.
 Picked (`VerifiedExamples.picked`): the index finds records for the question by words and
 meaning, merged by case; each case is read again from the store and shown only when it is
 the case its record was made of (the record one of its keys now), usable, holds on the
-knowledge as it is now (its spec compiles there, within the scope it was answered in, to
-the SQL it compiled to then: `holds`, once a knowledge version), may be read by the asker
+knowledge as it is now (`holds`: its question and SQL read with the documents' definitions
+they were read with, each alike, core.query.definitions_read, once a version and a reading
+of the definitions; its spec compiling there, within the scope it was answered in, to the
+SQL it compiled to then, once a knowledge version), may be read by the asker
 (answer_scope.case_readable) and needs no definition of another conversation that this
-one does not hold alike. A failed search, none found, none left: no case, the question
-written as before. A reading past the linking target is written with those of them whose
-every table its prompt sends in full (`on_linked`). The writer is shown a case's spec as
-its writer wrote it (core.query.worked_examples); a later path that writes SQL, its
-question and SQL. The question's trace holds, by their ids, the cases found, why each one
-not shown was left out, and those each reading was written with (a case's id is of its
-answer: one revision, one id).
+one does not hold alike. A document's definitions are rewritten in place, the knowledge's
+version unchanged: one of them changed, gone or new since, and the case is not shown (one
+kept before they were recorded neither, nor any while they cannot be read). A failed
+search, none found, none left: no case, the question written as before. A reading past
+the linking target is written with those of them whose every table its prompt sends in
+full (`on_linked`). The writer is shown a case's spec as its writer wrote it
+(core.query.worked_examples); a later path that writes SQL, its question and SQL. The
+question's trace holds, by their ids, the cases found, why each one not shown was left
+out (by the documents' definitions: which, by their keys), and those each reading was
+written with (a case's id is of its answer: one revision, one id).
 """
 
 import hashlib
@@ -43,6 +48,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import cached_property
 from threading import Lock
 from typing import Any
 
@@ -66,10 +72,12 @@ from application.search.search_index import (
     SearchIndex,
     SearchQuery,
 )
+from core.knowledge.document_definitions import DocumentDefinition, held_in_view
 from core.knowledge.forms import Item
 from core.knowledge.impact import compiled
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.translate import Batch
+from core.query.definitions_read import changes, held_digest, read_with
 from core.query.evaluate import read_only_tables
 from core.query.execution_trace import annotate
 from core.query.firewall import EVERYTHING, DataScope, visible
@@ -187,6 +195,9 @@ def kept_case(
         checked_version=found.knowledge_version,
         read_tables=_read_tables(found.sql, names),
         conversation_definitions=dict(found.conversation_definitions),
+        document_definitions=(
+            None if found.document_definitions is None else dict(found.document_definitions)
+        ),
         answered_within=question.answered_within,
     )
     if then is None or not spec_kept(question):
@@ -202,12 +213,18 @@ def kept_case(
     return with_spec if len(stored_json(with_spec)) <= STORED_MOST else case
 
 
+def _of_everything(case: VerifiedQuery) -> bool:
+    """Whether the case was answered for a reader of all of the data (one kept before its
+    scope was is shown to such a reader alone: answer_scope.case_readable)."""
+    return case.answered_within is None or case.answered_within.as_scope() == EVERYTHING
+
+
 def _within(snapshot: KnowledgeSnapshot, case: VerifiedQuery) -> KnowledgeSnapshot:
     """The knowledge as the case's asker saw it: within the scope it was answered in."""
-    if case.answered_within is None:
+    if _of_everything(case):
         return snapshot
-    scope = case.answered_within.as_scope()
-    return snapshot if scope == EVERYTHING else visible(snapshot, scope)
+    assert case.answered_within is not None
+    return visible(snapshot, case.answered_within.as_scope())
 
 
 # ---- its words, in each language
@@ -507,30 +524,81 @@ class Asker:
     conversation: Mapping[str, str] = field(default_factory=dict)
 
 
-# Whether a case holds on a knowledge version (holds), by its project, id, answer and
-# version: the same for every question of the process, compiled once.
+@dataclass(frozen=True)
+class Current:
+    """The project as a case is checked on: its whole knowledge as it is now, and its
+    documents' definitions as the registry holds them, read on it (document_definitions.
+    read_unread), as QuestionRunner.snapshot reads a question with them. `definitions`
+    None: the registry could not be read, and no case holds."""
+
+    knowledge: KnowledgeSnapshot
+    definitions: Sequence[DocumentDefinition] | None
+
+    @cached_property
+    def definitions_digest(self) -> str:
+        return held_digest(self.definitions or ())
+
+
+# Whether a case's question and SQL are read with the documents' definitions they were
+# (definitions_changed: by its project, id, answer, the knowledge's version and every
+# definition held), and whether its spec compiles alike on a knowledge version (holds: by
+# the version): the same for every question of the process, read once.
+_READ: dict[tuple[str, str, str, int, str], tuple[str, tuple[str, ...]]] = {}
 _HELD: dict[tuple[str, str, str, int], str] = {}
 _HELD_MOST = 20_000
 _HELD_LOCK = Lock()
 
 
-def holds(case: VerifiedQuery, now: KnowledgeSnapshot) -> str:
-    """Why the case does not hold on `now`, the project's whole knowledge ("": it does). A
-    case with a spec: that spec compiled within the scope it was answered in (never an
-    asker's) to the SQL it compiled to when it was confirmed, at its day; another SQL is
-    needs_review, none suspended. An SQL example alone: each table it reads still held.
-    Once a version."""
-    key = (case.project_id, case.id, case.answer_rev, now.version)
+def definitions_changed(case: VerifiedQuery, now: Current) -> tuple[str, tuple[str, ...]]:
+    """Why the case's question and SQL are not read with the documents' definitions they
+    were read with ("": they are), and the keys of those that differ: each definition read
+    now as it would be for a person of the scope it was answered in (held_in_view, on the
+    knowledge within it), compared with those it kept (definitions_read.changes). Kept
+    before they were recorded: definitions_unrecorded; the registry unread:
+    definitions_unread. One back to what it said then reads alike again."""
+    if now.definitions is None:
+        return "definitions_unread", ()
+    if case.document_definitions is None:
+        return "definitions_unrecorded", ()
+    key = (case.project_id, case.id, case.answer_rev, now.knowledge.version)
+    keyed = (*key, now.definitions_digest)
+    with _HELD_LOCK:
+        if keyed in _READ:
+            return _READ[keyed]
+    view, held = held_in_view(
+        _within(now.knowledge, case), now.definitions, whole=_of_everything(case)
+    )
+    why, keys = changes(case.document_definitions, read_with(view, held, case.question, case.sql))
+    found = (why, tuple(keys))
+    with _HELD_LOCK:
+        if len(_READ) >= _HELD_MOST:
+            _READ.clear()
+        _READ[keyed] = found
+    return found
+
+
+def holds(case: VerifiedQuery, now: Current) -> str:
+    """Why the case does not hold on `now` ("": it does): its question and SQL read with
+    another reading of the documents' definitions than they were (definitions_changed);
+    else, a case with a spec: that spec compiled within the scope it was answered in
+    (never an asker's) to the SQL it compiled to when it was confirmed, at its day;
+    another SQL is needs_review, none suspended. An SQL example alone: each table it reads
+    still held. Its compilation once a version, its definitions once a reading of them."""
+    why, _ = definitions_changed(case, now)
+    if why:
+        return why
+    knowledge = now.knowledge
+    key = (case.project_id, case.id, case.answer_rev, knowledge.version)
     with _HELD_LOCK:
         if key in _HELD:
             return _HELD[key]
     if case.spec is None:
-        why = "" if reads_known(case.sql, now) else "suspended"
-    elif case.checked_version == now.version:
+        why = "" if reads_known(case.sql, knowledge) else "suspended"
+    elif case.checked_version == knowledge.version:
         why = ""
     else:
         day = case.reference_day or case.confirmed_at.date()
-        sql, _, error = compiled(_within(now, case), case.spec, case.question, day)
+        sql, _, error = compiled(_within(knowledge, case), case.spec, case.question, day)
         same = bool(sql) and not error and sql == case.compiled_sql
         why = "" if same else "suspended" if error or not sql else "needs_review"
     with _HELD_LOCK:
@@ -545,9 +613,7 @@ class VerifiedExamples:
     cases: VerifiedRepository
     index: ExampleIndex | None
 
-    def excluded(
-        self, case: VerifiedQuery, keys: Iterable[str], asker: Asker, now: KnowledgeSnapshot
-    ) -> str:
+    def excluded(self, case: VerifiedQuery, keys: Iterable[str], asker: Asker, now: Current) -> str:
         """Why the case is not shown for this question ("": it is). `keys`: its records
         found; none of them its own now (a record of words it no longer has), none."""
         if not set(keys) & set(case.indexed):
@@ -566,15 +632,15 @@ class VerifiedExamples:
         project_id: str,
         question: str,
         asker: Asker,
-        now: Callable[[], KnowledgeSnapshot],
+        now: Callable[[], Current],
         *,
         hidden_tables: Iterable[str] = (),
         most: int = MOST,
     ) -> list[VerifiedQuery]:
         """The cases shown for `question` (module doc), best first: one selection for every
         path, the QuerySpec's writer shown those with a spec (worked), a later path's SQL
-        writer any (sql_examples). `now`: the project's whole knowledge as it is now, read
-        only when a case is found."""
+        writer any (sql_examples). `now`: the project's whole knowledge as it is now and
+        its documents' definitions, read only when a case is found."""
         if self.index is None:
             return []
         running = _SEARCHES.submit(self.index.found, project_id, question, tuple(hidden_tables))
@@ -585,7 +651,9 @@ class VerifiedExamples:
             return []
         picked: list[VerifiedQuery] = []
         reasons: list[str] = []
-        whole: list[KnowledgeSnapshot] = []
+        # The documents' definitions (their keys) each case left out by them differs in.
+        differ: dict[str, list[str]] = {}
+        whole: list[Current] = []
         for found, keys in hits:
             if len(picked) >= most:
                 break
@@ -599,10 +667,13 @@ class VerifiedExamples:
             reasons.append(why or "shown")
             if not why:
                 picked.append(case)
-        said = {
+            elif why.startswith("definition_"):
+                differ[case.id] = list(definitions_changed(case, whole[0])[1])
+        said: dict[str, Any] = {
             "found": [f for f, _ in hits],
             "reasons": reasons,
             "shown": [c.id for c in picked],
+            **({"definitions": differ} if differ else {}),
         }
         # The question's trace (its ids and reasons alone, beside the question): what was
         # found, why each was left out, what was shown.

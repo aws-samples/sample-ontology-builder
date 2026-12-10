@@ -245,10 +245,11 @@ SAID_ANSWER = frozenset(
         "fallthrough",
         "evidence",
         "coverage",  # model judgments and source references made within the original scope
-        # The spec as its writer wrote it and the conversation's definitions in hand,
-        # never served at all (question_store.stored_json).
+        # The spec as its writer wrote it, the conversation's definitions in hand and
+        # the documents' it was read with, never served at all (question_store.stored_json).
         "written",
         "conversation_definitions",
+        "document_definitions",
     }
 )
 COMPUTED_SPEC = frozenset(
