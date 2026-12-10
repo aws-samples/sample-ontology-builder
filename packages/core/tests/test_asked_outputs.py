@@ -28,7 +28,7 @@ from core.knowledge.rdf import table_class
 from core.query.answer import ASKED_UNSHOWN, answer
 from core.query.asked_outputs import UNSHOWN_SAID, AskedOutput, labelled, sent_back, unshown
 from core.query.direct import WrittenSql, answer_directly
-from core.query.joined_text import in_sql
+from core.query.joined_text import in_spec, in_sql
 from core.query.path import Path as AnswerPath
 from core.query.path import PathAnswer
 from core.query.sparql import projected, to_sparql
@@ -441,19 +441,88 @@ def test_values_holding_the_separator_a_quote_or_a_backslash_are_shown_as_they_a
     assert [u.why for u in unshown(as_list, ["ids"], (), [["ART36303"]])] == ["form"]
 
 
-def test_a_separator_is_held_by_its_marks_the_spaces_beside_them_the_writing_s():
-    for written in (", ", ",", " , "):
-        assert unshown([COMMAS], ["ids"], ("varchar",), [["a,b"]], joined={"ids": written}) == []
-    [u] = unshown([COMMAS], ["ids"], ("varchar",), [["a、b"]], joined={"ids": "、"})
-    assert (u.why, u.by) == ("separator", "、")
-    # Spaces alone are compared as they are; none recorded holds any join.
+# The separator asked against the one a query joins by (the 2026-12-10 decision after
+# lf1/lf2): a mark named alone, held as that mark with at most one ASCII space before it
+# and one after, never a tab or a line break; characters the person fixed (no spaces, a
+# comma and a space, a tab, nothing between), exactly; none named, any. The model's SQL
+# is read by what it writes (joined_text.in_sql), a QuerySpec by its list measure's
+# separator (joined_text.in_spec).
+NAMED = joined("comma-separated IDs", "ids", ", ")
+UNSPACED = joined("IDs joined by commas without spaces", "ids", ",", separator_exact=True)
+SPACED = joined("IDs joined by ', '", "ids", ", ", separator_exact=True)
+TABBED = joined("tab-separated IDs", "ids", "\t", separator_exact=True)
+TOGETHER = joined("IDs run together with no separator", "ids", "", separator_exact=True)
+SEPARATORS = [
+    (NAMED, ", ", True),
+    (NAMED, ",", True),
+    (NAMED, " , ", True),
+    (NAMED, ",  ", False),
+    (NAMED, ",\t", False),
+    (NAMED, ",\n", False),
+    (NAMED, "", False),
+    (NAMED, "、", False),
+    (UNSPACED, ",", True),
+    (UNSPACED, ", ", False),
+    (SPACED, ", ", True),
+    (SPACED, ",", False),
+    (SPACED, " , ", False),
+    (TABBED, "\t", True),
+    (TABBED, " \t", False),
+    (TABBED, "    ", False),
+    (TOGETHER, "", True),
+    (TOGETHER, ", ", False),
+    (ONE_TEXT, "", True),
+    (ONE_TEXT, "; ", True),
+    (ONE_TEXT, "\t", True),
+]
+
+
+def _in_trino(separator: str) -> str:
+    """The separator as Trino SQL writes it: its text quoted, a tab or a line break as CHR
+    of it (a Trino string reads no backslash escape), the parts joined by ||."""
+    parts: list[str] = []
+    for c in separator:
+        if c in "\t\n":
+            parts.append(f"CHR({ord(c)})")
+        elif parts and parts[-1].startswith("'"):
+            parts[-1] = parts[-1][:-1] + c.replace("'", "''") + "'"
+        else:
+            parts.append("'" + c.replace("'", "''") + "'")
+    return " || ".join(parts) or "''"
+
+
+@pytest.mark.parametrize(("asked", "written", "held"), SEPARATORS)
+def test_a_separator_asked_holds_the_model_s_sql_as_the_decision_reads_it(asked, written, held):
+    sql = f"SELECT ARRAY_JOIN(ARRAY_AGG(id ORDER BY id), {_in_trino(written)}) AS ids FROM db.a"
+    joined_by = in_sql(sql)
+    assert joined_by == {"ids": written}
+    missed = unshown([asked], ["ids"], ("varchar",), [], joined=joined_by)
+    assert [(u.why, u.by) for u in missed] == ([] if held else [("separator", written)])
+
+
+@pytest.mark.parametrize(("asked", "written", "held"), SEPARATORS)
+def test_a_separator_asked_holds_the_spec_s_list_measure_alike(asked, written, held):
+    listed = Measure(
+        table="dw.sales", aggregation="list", column="guid", label="ids", separator=written
+    )
+    joined_by = in_spec(by_country(measures=[listed], outputs=[asked]))
+    assert joined_by["ids"] == written
+    missed = unshown([asked], ["ids"], ("varchar",), [], joined=joined_by)
+    assert [(u.why, u.by) for u in missed] == ([] if held else [("separator", written)])
+
+
+def test_a_record_stored_before_the_separator_was_fixed_or_not_reads_as_none_named():
+    stored = AskedOutput.model_validate(
+        {"asked": "the IDs as one string", "form": "joined", "separator": "", "column": "ids"}
+    )
+    assert stored.separator_exact is False
+    assert unshown([stored], ["ids"], ("varchar",), [], joined={"ids": "|"}) == []
+    # A separator of whitespace alone has no mark to space: exactly, whoever recorded it.
     spaced = [joined("space-separated IDs", "ids", " ")]
     by_line = unshown(spaced, ["ids"], ("varchar",), [["a\nb"]], joined={"ids": "\n"})
     assert [u.why for u in by_line] == ["separator"]
-    unsaid = [joined("the IDs joined", "ids", "")]
-    assert unshown(unsaid, ["ids"], ("varchar",), [["a|b"]], joined={"ids": "|"}) == []
     # What the query does not tell is not claimed: its type alone is read.
-    assert unshown([COMMAS], ["ids"], ("varchar",), [["a; b"]], joined={}) == []
+    assert unshown([UNSPACED], ["ids"], ("varchar",), [["a; b"]], joined={}) == []
 
 
 def test_values_asked_with_no_cell_said_are_rows_never_sent_back_for_being_rows():
@@ -475,6 +544,15 @@ def test_what_is_sent_back_says_the_separator_asked_and_the_one_written():
     assert "값들을 이어 붙인 텍스트 하나로 물었는데" in told_text
     told_list = sent_back(unshown([AS_LIST], ["ids"], ("varchar",), [[BY_COMMA]]))
     assert "목록(JSON 배열) 하나" in told_list and "(varchar)" in told_list
+    # Characters fixed are said so; a tab is seen as one; nothing between is said so.
+    told_exact = sent_back(unshown([UNSPACED], ["ids"], ("varchar",), [], joined={"ids": ", "}))
+    assert "정확히 ','(으)로 이어 붙인" in told_exact and "', '(으)로 이었습니다" in told_exact
+    told_tab = sent_back(unshown([TABBED], ["ids"], ("varchar",), [], joined={"ids": "    "}))
+    assert "정확히 '\\t'(으)로 이어 붙인" in told_tab
+    told_none = sent_back(unshown([TOGETHER], ["ids"], ("varchar",), [], joined={"ids": ", "}))
+    assert "값들을 구분자 없이 이어 붙인" in told_none
+    told_unjoined = sent_back(unshown([NAMED], ["ids"], ("varchar",), [], joined={"ids": ""}))
+    assert "구분자 없이 이었습니다" in told_unjoined
 
 
 # The model's SQL: each region's amounts as a JSON array, or joined by a separator.
@@ -540,6 +618,29 @@ def test_joined_text_written_by_another_separator_is_sent_back_naming_both(monke
     got, writes, ran = _held(monkeypatch, "Amounts by region", outputs, sqls, [("varchar", "5, 9")])
     assert got.status == "answered" and got.unshown == [] and len(ran) == 1
     assert writes[1][0] == sqls[0] and "'; '(으)로 이었습니다" in writes[1][1]
+
+
+@pytest.mark.parametrize(
+    ("question", "asked"),
+    [
+        ("지역별 금액을 공백 없이 쉼표로 이어서", "공백 없이 쉼표로 이은 금액"),
+        ("Each region's amounts joined by commas without spaces", "amounts, no spaces"),
+        ("地域ごとの金額をスペースなしのカンマで", "スペースなしのカンマ区切りの金額"),
+    ],
+)
+def test_characters_fixed_are_sent_back_spaced_otherwise_a_mark_named_alone_is_not(
+    monkeypatch, question, asked
+):
+    fixed = [out("region", "Region"), joined(asked, "Amounts", ",", separator_exact=True)]
+    sqls = [_joined_sql(", "), _joined_sql(",")]
+    got, writes, ran = _held(monkeypatch, question, fixed, sqls, [("varchar", "5,9")])
+    assert got.status == "answered" and got.unshown == [] and len(ran) == 1
+    assert writes[1][0] == sqls[0] and "정확히 ','(으)로 이어 붙인" in writes[1][1]
+    # The mark named alone: either spacing of it is the answer, never sent back.
+    named = [out("region", "Region"), joined("comma-separated amounts", "Amounts", ", ")]
+    asked_named = "Each region's amounts, comma-separated"
+    got, writes, ran = _held(monkeypatch, asked_named, named, [sqls[1]], [("varchar", "5,9")])
+    assert got.status == "answered" and writes == [None] and len(ran) == 1
 
 
 def test_a_json_array_asked_is_answered_as_before_and_joined_text_for_it_sent_back(monkeypatch):
@@ -615,9 +716,27 @@ def test_the_spec_s_list_measure_for_a_json_array_asked_is_passed_on_as_before()
     assert [f.code for f in got.fallthrough if f.engine == "queryspec"] == [ASKED_UNSHOWN]
 
 
-def test_joined_text_its_list_measure_joins_by_another_separator_is_sent_back_once():
-    record = (out("country", "국가"), joined("users separated by semicolons", "유저들", "; "))
-    wrong, right = _listed(*record), _listed(*record, separator="; ")
+@pytest.mark.parametrize(
+    ("question", "asked", "said"),
+    [
+        (
+            "Users of each country, separated by semicolons",
+            joined("users separated by semicolons", "유저들", "; "),
+            "'; '(으)로 이어 붙인",
+        ),
+        (
+            "국가별 유저를 공백 없이 쉼표로 이어서",
+            joined("공백 없이 쉼표로 이은 유저", "유저들", ",", separator_exact=True),
+            "정확히 ','(으)로 이어 붙인",
+        ),
+    ],
+)
+def test_joined_text_its_list_measure_joins_by_another_separator_is_sent_back_once(
+    question, asked, said
+):
+    # The writer's list measure first joins by its default, ', ', then as asked.
+    record = (out("country", "국가"), asked)
+    wrong, right = _listed(*record), _listed(*record, separator=asked.separator)
 
     class Model(FakeModel):
         def converse(self, **request):
@@ -625,10 +744,10 @@ def test_joined_text_its_list_measure_joins_by_another_separator_is_sent_back_on
             return super().converse(**request)
 
     model = Model(wrong)
-    got = _by_listed(model, "Users of each country, separated by semicolons")
+    got = _by_listed(model, question)
     assert got.status == "answered" and got.engine == "queryspec" and len(model.calls) == 2
     retry = told(model.calls[1])
-    assert UNSHOWN_SAID in retry and "'; '(으)로 이어 붙인" in retry
+    assert UNSHOWN_SAID in retry and said in retry
     assert "', '(으)로 이었습니다" in retry
 
 

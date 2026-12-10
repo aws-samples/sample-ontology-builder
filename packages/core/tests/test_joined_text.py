@@ -1,7 +1,8 @@
 """What each output of a query a path wrote joins its values into one text by, read off
-what it wrote (query/joined_text.py): the SQL's join and its separator, JSON or an array
-told as such, a stored column or a text computed otherwise never claimed; a QuerySpec's
-list measure by its separator, every other output not joined. Synthetic SQL only."""
+what it wrote (query/joined_text.py): the SQL's join and its separator (a string, CHR of a
+code point, those concatenated), JSON or an array told as such, a stored column or a text
+computed otherwise never claimed; a QuerySpec's list measure by its separator, every
+other output not joined. Synthetic SQL only."""
 
 import pytest
 
@@ -22,6 +23,13 @@ from core.query.spec import Dimension, Measure, QuerySpec
         # A separator holding a quote or a backslash, as Trino writes it.
         ("ARRAY_JOIN(ARRAY_AGG(a.id), ''', ''')", "', '"),
         ("ARRAY_JOIN(ARRAY_AGG(a.id), '\\')", "\\"),
+        # CHR of a code point (a Trino string reads no backslash escape), and texts
+        # concatenated: a tab, a line break, a mark and a space; nothing between.
+        ("ARRAY_JOIN(ARRAY_AGG(a.id), CHR(9))", "\t"),
+        ("ARRAY_JOIN(ARRAY_AGG(a.id), chr(59))", ";"),
+        ("ARRAY_JOIN(ARRAY_AGG(a.id), ',' || CHR(10))", ",\n"),
+        ("ARRAY_JOIN(ARRAY_AGG(a.id), CONCAT(';', ' '))", "; "),
+        ("ARRAY_JOIN(ARRAY_AGG(a.id), '')", ""),
     ],
 )
 def test_a_join_of_values_is_read_with_the_separator_it_writes(written, separator):
@@ -54,7 +62,9 @@ def test_values_written_as_json_or_an_array_are_told_as_no_join(written):
         "a.tags",
         # A join whose separator is not written out as a text.
         "ARRAY_JOIN(ARRAY_AGG(a.id), a.sep)",
-        "ARRAY_JOIN(ARRAY_AGG(a.id), chr(59))",
+        "ARRAY_JOIN(ARRAY_AGG(a.id), CHR(a.code))",
+        "ARRAY_JOIN(ARRAY_AGG(a.id), ',' || a.sep)",
+        "ARRAY_JOIN(ARRAY_AGG(a.id), CHR(1114112))",
         # A text computed otherwise.
         "reduce(ARRAY_AGG(a.id), '', (s, v) -> s || v || ',', s -> s)",
         "a.first || ', ' || a.last",

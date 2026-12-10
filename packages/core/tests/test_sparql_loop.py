@@ -187,7 +187,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # the person names in `separator` as written between values, shown by a list
         # measure by that separator; `list` is an array or a JSON array asked (asked_outputs,
         # joined_text).
-        == "47b6e376305e178c4b03b1fad868521c62a2c1d3f8ff52edfde2250ec672100a"
+        # Repinned 2026-12-10: the separator said in the passage the three paths share
+        # (query/semantics/separator): the characters between values and whether the
+        # person fixed them (`separator_exact`), the list measure's the same characters.
+        == "7e1a442eb4bdd1bdc3c012b79000072a991f29045cadc33d828cf82ff581fffa"
     )
 
 

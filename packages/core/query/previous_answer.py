@@ -15,12 +15,13 @@ records whether the question edits it, and the SQL and QuerySpec writers what of
 remove or replace (`SqlEdit`; spec_edit.SpecEdit, whose spec is held to the rest by
 structure there); code checks that the SQL keeps the rest (`unkept`): every condition of
 the previous SQL on a catalog column, its top N, its first sort key, what it groups by, its
-columns by name, a column's values joined into one text by a separator, or written as JSON
-or an array, still so (joined_text). A condition the edit adds holds at every step that
-reads those rows (`unplaced`): a CTE or subquery ranking or limiting a table's rows without
-it picks its top N from rows the condition does not keep (a restated threshold applied
-after the CTE that ranked the series: other series ranked first). What it drops unlisted,
-and what it adds too late, is sent back once and together, as SQL that fails to run is.
+columns by name, a column's values joined into one text by the same characters, or
+written as JSON or an array, still so (joined_text). A condition the edit adds holds at
+every step that reads those rows (`unplaced`): a CTE or subquery ranking or limiting a
+table's rows without it picks its top N from rows the condition does not keep (a restated
+threshold applied after the CTE that ranked the series: other series ranked first). What
+it drops unlisted, and what it adds too late, is sent back once and together, as SQL that
+fails to run is.
 
 The path that wrote the previous answer is asked first to edit it (`preferred`); the
 QuerySpec path, shown SQL another path wrote, steps aside (FOLLOWS_ELSEWHERE) when its
@@ -43,7 +44,6 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.tokens import TokenType
 
 from core.prompts import text
-from core.query.asked_outputs import same_separator
 from core.query.joined_text import in_sql as joined_in
 from core.query.notes import Note, note
 from core.query.path import Path
@@ -273,10 +273,13 @@ def unkept(
 def _shown_otherwise(previous: PreviousAnswer, sql: str, dropped: set[str]) -> list[str]:
     """Each output column of `previous` whose values its SQL joins into one text by a
     separator, or writes as JSON or an array, that `sql` writes otherwise under the same
-    name (joined_text.in_sql: by another separator, as JSON for joined text, as joined
+    name (joined_text.in_sql: by other characters, as JSON for joined text, as joined
     text for JSON), unless `changed` lists it (`dropped`): a follow-up keeps the form the
-    person saw (2026-12-10, museum_6). A separator is the same by its marks, the spaces
-    beside them aside (asked_outputs.same_separator); one written empty only as empty. A
+    person saw (2026-12-10, museum_6). Its separator is kept as the characters the
+    previous SQL wrote, exactly: a stored answer keeps no record of whether the person
+    fixed them or named a mark alone (the record asked_outputs.joins_as_asked reads is
+    the writer's, never stored), so the characters they saw are held, as spec_edit holds
+    a list measure's separator; other characters are the edit's to list in `changed`. A
     column either SQL does not tell is not read; JSON and an array are not told apart here
     (asked_outputs holds an output to its form)."""
     before, after = joined_in(authored(previous.sql)), joined_in(sql)
@@ -285,8 +288,8 @@ def _shown_otherwise(previous: PreviousAnswer, sql: str, dropped: set[str]) -> l
         key = name.casefold()
         if key in dropped or key not in before or key not in after:
             continue
-        was, now = before[key], after[key]
-        if was == now or (was and now is not None and same_separator(was, now)):
+        was = before[key]
+        if was == after[key]:
             continue
         said = f"as text joined by {was!r}" if was is not None else "as JSON or an array"
         lost.append(f"{name!r} {said}")
