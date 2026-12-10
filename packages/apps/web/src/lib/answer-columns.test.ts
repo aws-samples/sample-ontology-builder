@@ -92,6 +92,8 @@ test('a measure that is no number is written as it came, never as 0', () => {
   expect(cellText('n/a', figure)).toBe('n/a');
   expect(cellText(null, figure)).toBe('-');
   expect(cellText('0.0042', figure)).toBe('0.0042');
+  expect(cellText('-0.0', figure)).toBe('0');
+  expect(cellText('-0.0', figure, true)).toBe('0');
 });
 
 test("engine types that hold numbers, from Athena and from Ontop's XML Schema", () => {

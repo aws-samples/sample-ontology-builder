@@ -1,9 +1,16 @@
 import { locale } from '../i18n';
 
-const whole = () => new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 });
-const decimal = () => new Intl.NumberFormat(locale(), { maximumFractionDigits: 2 });
-const significant = (digits: number) =>
-  new Intl.NumberFormat(locale(), { maximumSignificantDigits: digits });
+/**
+ * Every number the screen writes. A zero reads "0", never "-0": Athena keeps the sign of a
+ * DOUBLE's zero (a median of -0.0 alone comes back "-0.0"), and a value below zero can
+ * round to one.
+ */
+const numberFormat = (options: Intl.NumberFormatOptions) =>
+  new Intl.NumberFormat(locale(), { ...options, signDisplay: 'negative' });
+
+const whole = () => numberFormat({ maximumFractionDigits: 0 });
+const decimal = () => numberFormat({ maximumFractionDigits: 2 });
+const significant = (digits: number) => numberFormat({ maximumSignificantDigits: digits });
 
 /** How a value reads: a number as it is, or a share of a whole as a percentage. */
 export type Reading = 'number' | 'percent';
@@ -13,8 +20,7 @@ export type Reading = 'number' | 'percent';
  * 0.0003 -> "0.03%"), whole percents from 100% up (12.345 -> "1,235%").
  */
 function percentText(share: number, digits: number, fraction: number): string {
-  return new Intl.NumberFormat(
-    locale(),
+  return numberFormat(
     Math.abs(share) >= 1
       ? { style: 'percent', maximumFractionDigits: fraction }
       : { style: 'percent', maximumSignificantDigits: digits },
@@ -35,10 +41,7 @@ export function toNumber(value: string | null | undefined): number | null {
 export function compactKo(value: number, reading: Reading = 'number'): string {
   if (reading === 'percent') return percentText(value, 3, 0);
   if (Math.abs(value) >= 1e5) {
-    return new Intl.NumberFormat(locale(), {
-      notation: 'compact',
-      maximumSignificantDigits: 3,
-    }).format(value);
+    return numberFormat({ notation: 'compact', maximumSignificantDigits: 3 }).format(value);
   }
   if (Number.isInteger(value)) return whole().format(value);
   return Math.abs(value) >= 1 ? decimal().format(value) : significant(3).format(value);
