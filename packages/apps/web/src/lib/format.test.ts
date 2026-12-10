@@ -24,6 +24,20 @@ test('a small fraction is never shown as 0: significant digits below 1', () => {
   expect(compactKo(0)).toBe('0');
 });
 
+test('a zero reads 0, never -0, and a value below zero keeps its sign', () => {
+  // Athena keeps the sign of a DOUBLE's zero: a median of -0.0 alone comes back "-0.0".
+  const zero = toNumber('-0.0')!;
+  expect(Object.is(zero, -0)).toBe(true);
+  expect(compactKo(zero)).toBe('0');
+  expect(fullKo(zero)).toBe('0');
+  expect(compactKo(zero, 'percent')).toBe('0%');
+  expect(fullKo(zero, 'percent')).toBe('0%');
+  expect(compactKo(-0.00123456)).toBe('-0.00123');
+  expect(compactKo(-1.004)).toBe('-1');
+  expect(compactKo(-12345678)).toBe('-1230만');
+  expect(fullKo(-1234.4)).toBe('-1,234');
+});
+
 test('a share reads as a percentage, with the precision its size needs', () => {
   expect(compactKo(0.0457, 'percent')).toBe('4.57%');
   expect(compactKo(0.4567, 'percent')).toBe('45.7%');
