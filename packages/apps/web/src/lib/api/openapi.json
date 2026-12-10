@@ -4325,7 +4325,7 @@
      "questions"
     ],
     "summary": "Verify",
-    "description": "An editor confirms an answer is right: it is kept as a case (verified_examples), the\ncomputation questions alike are written with, its spec where the QuerySpec computed it,\nelse its SQL; and a reference case expecting the values it gave (_keep_as_reference).\nThe same answer confirmed again, or by two editors at once, is one case. Its words in\nthe project's languages and its search records are prepared in the worker after.",
+    "description": "An editor confirms an answer is right: it is kept as a case (verified_examples), the\ncomputation questions alike are written with, its spec where the QuerySpec computed it,\nelse its SQL; and a reference case expecting the values it gave (_keep_as_reference).\nThe same answer confirmed again, or by two editors at once, is one case: confirming it\nagain keeps the case it was (its reference case kept, if none is), never one checked\nanew. A case no longer shown (its documents' definitions changed since, or kept before\nthey were recorded; the knowledge computing it otherwise) is not brought back so: the\nquestion asked again is read with the knowledge and definitions as they are now, and\nthat new answer confirmed is a case of its own. Its words in the project's languages\nand its search records are prepared in the worker after.",
     "operationId": "verify_projects__project_id__questions__question_id__verify_post",
     "parameters": [
      {

@@ -552,7 +552,8 @@ def test_a_definition_of_its_word_written_since_holds_it_no_more():
 
 def test_a_case_kept_before_its_definitions_were_recorded_or_checked_on_none_read_is_not_shown():
     """Nothing says which definitions one kept before they were recorded was read with:
-    never shown (a person confirms an answer made since). The registry unread, none holds."""
+    never shown (its question asked again, and that new answer confirmed, is a case of its
+    own: test_questions). The registry unread, none holds."""
     legacy = kept(answered(legacy=True))
     assert legacy.document_definitions is None
     cases = store_with(legacy)

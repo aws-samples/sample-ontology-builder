@@ -1119,6 +1119,58 @@ def test_a_confirmed_queryspec_answer_is_shown_to_a_question_alike_s_writer_as_i
     assert model.questions and not any('"worked_examples"' in q for q in model.questions)
 
 
+def test_an_answer_kept_before_its_definitions_were_recorded_holds_once_asked_again(
+    app, client, project_id, as_user, model, source_queries
+):
+    """An answer stored before it kept the documents' definitions it was read with: its case
+    keeps none and is shown to no question, and confirming it again changes nothing (never
+    given the definitions held now). Its question asked again is read with the definitions
+    as they are now, and that new answer confirmed is a case of its own, shown to a question
+    alike (2026-12-10 review §4)."""
+    import json
+
+    from application.questions.question_store import update
+    from core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    searched_cases(app)
+    model.converse = model.answering
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    runner = app.state.question_runner
+    first = ask(client, project_id, as_user("alice"), "재구매 건수").json()
+
+    def unrecorded(q):
+        assert q.answer is not None
+        return q.model_copy(
+            update={"answer": q.answer.model_copy(update={"document_definitions": None})}
+        )
+
+    update(runner.questions, project_id, first["id"], unrecorded)
+    verify = f"/projects/{project_id}/questions/{first['id']}/verify"
+    client.post(verify, headers=as_user("alice"))
+    client.post(verify, headers=as_user("alice"))
+    [legacy] = runner.verified.list(project_id)
+    assert legacy.document_definitions is None
+    cases_read(model)
+    model.questions.clear()
+    ask(client, project_id, as_user("alice"), "재구매 건수 알려줘")
+    assert model.questions and not any('"worked_examples"' in q for q in model.questions)
+
+    again = ask(client, project_id, as_user("alice"), "재구매 건수").json()
+    confirmed = client.post(
+        f"/projects/{project_id}/questions/{again['id']}/verify", headers=as_user("alice")
+    ).json()
+    cases = {c.id: c for c in runner.verified.list(project_id)}
+    assert set(cases) == {legacy.id, confirmed["verified_id"]}
+    assert cases[confirmed["verified_id"]].document_definitions == {}
+    assert cases[legacy.id].document_definitions is None
+    model.questions.clear()
+    ask(client, project_id, as_user("alice"), "재구매 건수 알려줘")
+    [shown] = [json.loads(q) for q in model.questions if '"worked_examples"' in q]
+    assert [e["question"] for e in shown["worked_examples"]["examples"]] == ["재구매 건수"]
+
+
 def test_a_confirmed_answer_is_kept_as_a_reference_case_expecting_the_values_it_gave(
     app, client, project_id, as_user, model, source_queries
 ):

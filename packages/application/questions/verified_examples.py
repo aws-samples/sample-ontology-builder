@@ -27,7 +27,9 @@ SQL it compiled to then, once a knowledge version), may be read by the asker
 (answer_scope.case_readable) and needs no definition of another conversation that this
 one does not hold alike. A document's definitions are rewritten in place, the knowledge's
 version unchanged: one of them changed, gone or new since, and the case is not shown (one
-kept before they were recorded neither, nor any while they cannot be read). Found is not
+kept before they were recorded neither, nor any while they cannot be read): its question
+asked again, read with them as they are now, and that new answer confirmed is a case of
+its own, never the old one given the definitions held now. Found is not
 relevant: of those that pass, the first MOST_LISTED are read in one model request beside
 the question (core.query.relevant_cases), and only those it reads usable for it are shown,
 the first MOST; the reading failing or late, none (it fails closed). A failed search, none
@@ -419,8 +421,9 @@ def suspend_unread(
     cases: VerifiedRepository, index: ExampleIndex | None, now: KnowledgeSnapshot
 ) -> list[str]:
     """Each case of `now`'s project that read a table `now` no longer holds (its source
-    deleted, the table taken out): suspended, its records dropped. Never shown again
-    until a person confirms an answer again; its words are kept."""
+    deleted, the table taken out): suspended, its records dropped. Never shown again (its
+    question asked again and that new answer confirmed is a case of its own); its words
+    are kept."""
     suspended = []
     for listed in cases.list(now.project_id):
         case: VerifiedQuery | None = listed
