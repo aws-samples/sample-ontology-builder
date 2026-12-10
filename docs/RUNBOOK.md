@@ -504,3 +504,54 @@ push가 기다리기에는 긴 두 게이트를 GitLab의 예약 파이프라인
 이는 검증 차단 표식과 감사를 원자적으로 쓰며 KMS 키를 삭제하지 않는다. 앱 롤백으로
 키 목록이 되돌아가도 폐기 표식은 존중된다. 테이블 백업 복구는 maintenance 아래서
 키 정책·owner epoch를 함께 검토하고, 필요하면 새 키로 재로그인을 요구한다.
+
+## 새 DB 사용자 비밀번호 키 (CloudFront 필드 수준 암호화)
+
+연결 시작(`POST /api/projects/{id}/connections/start`, form)의 `password` 필드는 CloudFront가
+가장자리에서 암호화한다(`packages/infra/constructs/password-field-encryption.ts`). 그래서 API,
+요청이 지나는 곳, 로그는 암호문만 본다. 설치 ID가 있는 App에만 있다(JDBC 연결 방식 B와 같다).
+
+- **키**: 세대마다 KMS 비대칭 키 하나(RSA_2048, ENCRYPT_DECRYPT)를 만든다. 개인 반쪽은 KMS를
+  떠나지 않는다(내보낼 수 없다). 키 정책의 Deny 한 문장이 provisioner 역할이 아닌 모든 주체에게
+  `kms:Decrypt`와 `kms:ReEncrypt*`를 막는다. 계정 루트와 관리자도 막힌다. IAM이 무엇을 주든
+  같다. provisioner 역할의 IAM 허용에는 `kms:EncryptionAlgorithm = RSAES_OAEP_SHA_256` 조건이
+  붙는다.
+- **공개 키**: 배포 때 배포용 함수(`assets/kms-public-key`, `kms:GetPublicKey`만, 그 키에만)가 KMS
+  공개 키(DER)를 PEM으로 바꿔 CloudFront PublicKey `knoria-<id>-conn-password-<세대>`에 넣는다.
+  저장소, 템플릿, 출력, 파라미터에는 키 재료가 없다.
+- **읽기**: provisioner가 AWS Encryption SDK로 메시지를 읽고, 데이터 키는 KMS `Decrypt`로 푼다.
+  CloudFront가 암호화하지 않은 값(execute-api로 직접 보낸 값, 다른 키나 provider의 값)은
+  `password_unreadable`로 거절한다. 그때는 아무것도 만들지 않고 연결 기록도 지운다.
+- **세대 설정**: `KNORIA_PASSWORD_KEY_GENERATIONS`(JSON 목록, 기본 `["1"]`)와
+  `KNORIA_ACTIVE_PASSWORD_KEY_GENERATION`(기본 `1`)으로 정한다. 두 계정 모두 같은 방법을 쓴다.
+  세대 이름은 영문, 숫자, `-`로 24자 이내다.
+
+### 교체 (rotation)
+
+KMS는 비대칭 키를 자동으로 교체하지 않는다. 새 세대를 더하고 옛 세대를 뺀다. 암호문 하나는
+요청 하나 동안만 쓰이므로 옛 세대로 다시 풀어야 할 데이터는 없다.
+
+1. `KNORIA_PASSWORD_KEY_GENERATIONS='["1","2"]' KNORIA_ACTIVE_PASSWORD_KEY_GENERATION=2 mise run deploy-app`
+   - 세대 2의 KMS 키, PublicKey, 프로필이 생긴다.
+   - 설정(config)의 form 프로필이 세대 2로 바뀐다.
+   - provisioner는 두 세대를 다 읽는다.
+2. CloudFront가 바뀐 설정을 모든 가장자리에 퍼뜨릴 때까지 기다린다(보통 몇 분, 넉넉히 30분).
+   그동안 세대 1로 암호화된 요청도 읽힌다.
+3. `KNORIA_PASSWORD_KEY_GENERATIONS='["2"]' KNORIA_ACTIVE_PASSWORD_KEY_GENERATION=2 mise run deploy-app`
+   - 세대 1의 프로필과 PublicKey가 지워진다.
+   - KMS 키는 30일 대기 뒤 지워진다(`aws kms cancel-key-deletion`으로 그 안에 되살릴 수 있다).
+   - 2를 너무 일찍 끝내면 옛 세대로 암호화된 요청 하나가 `password_unreadable`로 거절될 수 있다.
+     사람은 비밀번호를 다시 넣으면 된다.
+4. 다음 배포부터는 두 값을 배포 설정(local.env)에 `["2"]`, `2`로 둔다. 빼면 기본값(세대 1)으로
+   돌아가 새 세대 1을 만들고 세대 2를 한 번에 지운다. 두 단계 없이 교체되는 것이다.
+
+### 확인 (비밀번호를 드러내지 않고, 고객에게 보이는 것을 만들지 않고)
+
+- `aws cloudfront list-field-level-encryption-configs`, `get-field-level-encryption-profile`: 설정의
+  form 프로필이 활성 세대인지, 모르는 content type과 query arg 프로필을 거절하는지 본다.
+- `aws cloudfront get-distribution-config`: `/api/projects/*/connections/start` behavior가
+  `/api/*`보다 앞에 있고 `FieldLevelEncryptionId`가 그 설정인지 본다.
+- `aws kms get-key-policy`: Deny 문장의 `aws:PrincipalArn`이 provisioner 역할인지 본다.
+- 가장자리 확인(가짜 프로젝트 ID, 토큰 없음): JSON body로 `/connections/start`에 보내면
+  CloudFront가 막고(4xx, API 로그에 요청 없음), form으로 보내면 API까지 가서 401이 된다.
+  비밀번호 칸에는 임의 문자열을 쓴다.

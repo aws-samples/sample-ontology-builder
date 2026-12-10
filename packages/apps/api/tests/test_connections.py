@@ -1,11 +1,18 @@
 """Managed JDBC connections over the API (knoria_api.connections, way B): who may find the
 account's DBs and start one, the consent each change needs, saving a ready one as a source
-(its config from the record), and removing it with its source and before its project."""
+(its config from the record), and removing it with its source and before its project.
+A new DB user's password comes in the start form alone (CloudFront encrypts its field):
+passed to the provisioner unread, and a value it cannot read makes nothing."""
+
+import base64
+import json
+from urllib.parse import urlencode
 
 import pytest
+from mangum import Mangum
 
 from application.projects.access import Role
-from application.projects.connection_service import ConnectionService
+from application.projects.connection_service import ConnectionRefused, ConnectionService
 from application.projects.managed_connections import InMemoryManagedConnections
 from core.sources.managed_connection import (
     Database,
@@ -53,10 +60,12 @@ class Provisioner:
     """Makes the connection ready at once, as the provisioner function would in minutes."""
 
     def __init__(self, store):
-        self.store, self.calls = store, []
+        self.store, self.calls, self.unreadable = store, [], False
 
-    def secret(self, project_id, connection_id, username, password):
-        self.calls.append(("secret", connection_id, username))
+    def secret(self, project_id, connection_id, username, encrypted_password):
+        self.calls.append(("secret", connection_id, username, encrypted_password))
+        if self.unreadable:  # no value CloudFront encrypted with the install's key
+            raise ConnectionRefused("password_unreadable")
 
     def provision(self, project_id, connection_id):
         self.calls.append(("provision", connection_id))
@@ -98,6 +107,15 @@ PICKED = {
     "identifier": "dvd",
     "secret_arn": "arn:aws:secretsmanager:r:1:secret:rds!cluster-x",
 }
+NEW_USER = {"kind": "aurora", "identifier": "dvd", "new_secret": {"username": "reader"}}
+# A stand-in for the field as CloudFront encrypted it (base64): the API passes it on unread.
+CIPHER = "AgV4dGhlK2ZpZWxk/2VuY3J5cHRlZA=="
+
+
+def form(picked: dict, password: str | None = None) -> dict[str, str]:
+    """The start form as the screen sends it: the choice as JSON, and a new user's password
+    in the field CloudFront encrypts."""
+    return {"picked": json.dumps(picked)} | ({} if password is None else {"password": password})
 
 
 def consents(client, project_id, as_user):
@@ -118,12 +136,17 @@ def test_only_the_owner_over_all_data_finds_the_dbs_and_starts_one(
         ][0]["identifier"]
         == "dvd"
     )
-    for path, body in (("/discover", None), ("/plan", PICKED), ("", PICKED)):
-        method = client.get if body is None else client.post
-        kwargs = {} if body is None else {"json": body}
+    for path, sent in (
+        ("/discover", None),
+        ("/plan", {"json": PICKED}),
+        ("/start", {"data": form(PICKED)}),
+    ):
+        method = client.get if sent is None else client.post
         assert (
             method(
-                f"/projects/{project_id}/connections{path}", headers=as_user("eddie"), **kwargs
+                f"/projects/{project_id}/connections{path}",
+                headers=as_user("eddie"),
+                **(sent or {}),
             ).status_code
             == 403
         )
@@ -136,14 +159,14 @@ def test_a_change_not_agreed_is_refused_and_said_and_the_db_is_the_accounts(
     changes = consents(client, project_id, as_user)
     assert [c["kind"] for c in changes] == ["db_rule", "secret_read"]
     refused = client.post(
-        f"/projects/{project_id}/connections", json=PICKED, headers=as_user("alice")
+        f"/projects/{project_id}/connections/start", data=form(PICKED), headers=as_user("alice")
     )
     assert refused.status_code == 409
     assert refused.json()["detail"]["code"] == "consent_needed"
     assert [c["kind"] for c in refused.json()["detail"]["changes"]] == ["db_rule", "secret_read"]
     unknown = client.post(
-        f"/projects/{project_id}/connections",
-        json={**PICKED, "identifier": "not-in-the-account", "consents": changes},
+        f"/projects/{project_id}/connections/start",
+        data=form({**PICKED, "identifier": "not-in-the-account", "consents": changes}),
         headers=as_user("alice"),
     )
     assert unknown.status_code == 404 and unknown.json()["detail"]["code"] == "db_not_found"
@@ -153,8 +176,8 @@ def test_a_change_not_agreed_is_refused_and_said_and_the_db_is_the_accounts(
 def start(client, project_id, as_user):
     changes = consents(client, project_id, as_user)
     started = client.post(
-        f"/projects/{project_id}/connections",
-        json={**PICKED, "consents": changes},
+        f"/projects/{project_id}/connections/start",
+        data=form({**PICKED, "consents": changes}),
         headers=as_user("alice"),
     )
     assert started.status_code == 202, started.text
@@ -176,25 +199,97 @@ def test_a_started_connection_records_each_consent_and_is_followed_by_an_editor(
     assert got.status_code == 200 and got.json()["id"] == made["id"]
 
 
+def new_user_form(client, project_id, as_user, password: str | None = CIPHER) -> dict:
+    plan = client.post(
+        f"/projects/{project_id}/connections/plan", json=NEW_USER, headers=as_user("alice")
+    )
+    assert plan.status_code == 200 and [c["kind"] for c in plan.json()["changes"]] == ["db_rule"]
+    return form({**NEW_USER, "consents": plan.json()["changes"]}, password)
+
+
 def test_a_new_db_user_is_made_a_secret_first_and_asks_no_secret_consent(
     client, project_id, as_user, service
 ):
-    body = {
-        "kind": "aurora",
-        "identifier": "dvd",
-        "new_secret": {"username": "reader", "password": "pw"},
-    }
-    plan = client.post(
-        f"/projects/{project_id}/connections/plan", json=body, headers=as_user("alice")
-    ).json()
-    assert [c["kind"] for c in plan["changes"]] == ["db_rule"]
     made = client.post(
-        f"/projects/{project_id}/connections",
-        json={**body, "consents": plan["changes"]},
+        f"/projects/{project_id}/connections/start",
+        data=new_user_form(client, project_id, as_user),
         headers=as_user("alice"),
     ).json()
-    assert service.calls[:2] == [("secret", made["id"], "reader"), ("provision", made["id"])]
-    assert "pw" not in str(made)
+    # The field goes to the provisioner as it came (CloudFront's ciphertext), read by none here.
+    assert service.calls[:2] == [
+        ("secret", made["id"], "reader", CIPHER),
+        ("provision", made["id"]),
+    ]
+    assert CIPHER not in str(made)
+
+
+def test_a_password_the_provisioner_cannot_read_makes_nothing_and_says_so(
+    client, app, project_id, as_user, service
+):
+    service.unreadable = True  # e.g. sent past CloudFront, so never encrypted
+    refused = client.post(
+        f"/projects/{project_id}/connections/start",
+        data=new_user_form(client, project_id, as_user, password="hunter2"),
+        headers=as_user("alice"),
+    )
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "password_unreadable"
+    assert [call[0] for call in service.calls] == ["secret"]  # nothing provisioned
+    assert app.state.connections.list(project_id) == []  # and no record left
+    assert "hunter2" not in refused.text
+
+
+def test_the_password_comes_in_the_start_form_alone_never_in_json(
+    client, project_id, as_user, service
+):
+    agreed = json.loads(new_user_form(client, project_id, as_user, password=None)["picked"])
+    body = {**agreed, "new_secret": {"username": "reader", "password": "pw"}}
+    # The JSON start of before is gone, and the start takes no JSON body: CloudFront
+    # encrypts a form's field alone, and refuses any other body on this path.
+    gone = client.post(f"/projects/{project_id}/connections", json=body, headers=as_user("alice"))
+    assert gone.status_code == 405
+    not_a_form = client.post(
+        f"/projects/{project_id}/connections/start", json=body, headers=as_user("alice")
+    )
+    assert not_a_form.status_code == 422
+    # A password said in the choice is not read: without the form's field there is none.
+    refused = client.post(
+        f"/projects/{project_id}/connections/start", data=form(body), headers=as_user("alice")
+    )
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "no_secret"
+    assert service.calls == []
+
+
+@pytest.mark.parametrize("encoded", [True, False])
+def test_the_start_form_is_read_through_api_gateway_its_body_base64_or_not(
+    app, client, project_id, as_user, service, encoded
+):
+    body = urlencode(new_user_form(client, project_id, as_user))
+    path = f"/api/projects/{project_id}/connections/start"
+    event = {
+        "version": "2.0",
+        "routeKey": "$default",
+        "rawPath": path,
+        "rawQueryString": "",
+        "headers": {
+            "host": "example.com",
+            "content-type": "application/x-www-form-urlencoded",
+            **as_user("alice"),
+        },
+        "requestContext": {
+            "http": {"method": "POST", "path": path, "protocol": "HTTP/1.1", "sourceIp": "1.1.1.1"},
+            "stage": "$default",
+        },
+        "body": base64.b64encode(body.encode()).decode() if encoded else body,
+        "isBase64Encoded": encoded,
+    }
+    # As lambda_handler wraps the app.
+    response = Mangum(app, lifespan="off", api_gateway_base_path="/api")(event, None)
+    assert response["statusCode"] == 202, response["body"]
+    made = json.loads(response["body"])
+    assert service.calls[:2] == [
+        ("secret", made["id"], "reader", CIPHER),
+        ("provision", made["id"]),
+    ]
 
 
 def test_saved_as_a_source_its_config_is_the_records_and_it_goes_with_the_source(
@@ -278,14 +373,9 @@ def test_an_install_without_the_functions_offers_no_connection(client, app, proj
 def test_a_plan_needs_no_password_and_a_start_without_one_is_refused(
     client, project_id, as_user, service
 ):
-    planned = {"kind": "aurora", "identifier": "dvd", "new_secret": {"username": "reader"}}
-    plan = client.post(
-        f"/projects/{project_id}/connections/plan", json=planned, headers=as_user("alice")
-    )
-    assert plan.status_code == 200 and [c["kind"] for c in plan.json()["changes"]] == ["db_rule"]
     refused = client.post(
-        f"/projects/{project_id}/connections",
-        json={**planned, "consents": plan.json()["changes"]},
+        f"/projects/{project_id}/connections/start",
+        data=new_user_form(client, project_id, as_user, password=None),
         headers=as_user("alice"),
     )
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "no_secret"

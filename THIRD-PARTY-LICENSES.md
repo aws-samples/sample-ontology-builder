@@ -2,7 +2,7 @@
 
 What Knoria's deployed parts take from others, by ecosystem. Written by `scripts/gen_third_party_licenses.py`; run it again after a dependency changes.
 
-## Python (70)
+## Python (71)
 
 The functions' and runtimes' packages (`uv export --no-dev`).
 
@@ -12,6 +12,7 @@ The functions' and runtimes' packages (`uv export --no-dev`).
 | annotated-types | 0.8.0 | MIT | https://github.com/annotated-types/annotated-types |
 | anyio | 4.15.1 | MIT | https://anyio.readthedocs.io/en/stable/versionhistory.html |
 | attrs | 26.1.0 | MIT | https://www.attrs.org/en/stable/changelog.html |
+| aws-encryption-sdk | 4.0.7 | Apache Software License | https://github.com/aws/aws-encryption-sdk-python |
 | bedrock-agentcore | 1.1.5 | Apache Software License | https://github.com/aws/bedrock-agentcore-sdk-python |
 | boto3 | 1.43.100 | Apache-2.0 | https://github.com/boto/boto3 |
 | botocore | 1.43.100 | Apache-2.0 | https://github.com/boto/botocore |

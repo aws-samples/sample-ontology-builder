@@ -136,7 +136,7 @@ const READY = connection('ready', 9, {
 type Route = (body: unknown, method: string) => [number, unknown];
 
 function serve(routes: Record<string, Route>) {
-  const calls: { path: string; method: string; body: unknown }[] = [];
+  const calls: { path: string; method: string; body: unknown; form: boolean }[] = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -145,8 +145,17 @@ function serve(routes: Record<string, Route>) {
         return new Response(JSON.stringify({ enabled: false, can_review: false }), { status: 200 });
       }
       const method = init?.method ?? 'GET';
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-      calls.push({ path, method, body });
+      // The start is a form (CloudFront encrypts its password field); the rest is JSON.
+      const form =
+        new Headers(init?.headers).get('content-type') === 'application/x-www-form-urlencoded';
+      const sent = init?.body ? String(init.body) : undefined;
+      const body =
+        sent === undefined
+          ? undefined
+          : form
+            ? Object.fromEntries(new URLSearchParams(sent))
+            : JSON.parse(sent);
+      calls.push({ path, method, body, form });
       const route = routes[`${method} ${path}`];
       if (!route) return new Response(JSON.stringify({ detail: 'no route' }), { status: 500 });
       const [status, payload] = route(body, method);
@@ -159,7 +168,7 @@ function serve(routes: Record<string, Route>) {
 const DISCOVER = 'GET /projects/p1/connections/discover';
 const LIST = 'GET /projects/p1/connections';
 const PLAN = 'POST /projects/p1/connections/plan';
-const START = 'POST /projects/p1/connections';
+const START = 'POST /projects/p1/connections/start';
 const ONE = 'GET /projects/p1/connections/c1';
 
 async function openJdbc(user = userEvent.setup()) {
@@ -285,8 +294,12 @@ test('connects only once every change is agreed to, sending the changes as plann
   await user.click(connect);
 
   expect(await screen.findByText('연결을 만드는 중')).toBeInTheDocument();
-  const start = calls.find((c) => c.method === 'POST' && c.path === '/projects/p1/connections');
-  expect(start?.body).toMatchObject({ consents: [RULE, ENDPOINT, READ] });
+  const start = calls.find((c) => c.method === 'POST' && c.path.endsWith('/connections/start'));
+  expect(start?.form).toBe(true);
+  // A secret found: the form is the choice alone, no password field.
+  expect(Object.keys(start?.body as object)).toEqual(['picked']);
+  const picked = JSON.parse((start?.body as { picked: string }).picked);
+  expect(picked).toMatchObject({ consents: [RULE, ENDPOINT, READ], new_secret: null });
 });
 
 test('follows the connection until it is ready, then saves the picked schemas as a source', async () => {
@@ -364,6 +377,8 @@ test('a new DB user: the SQL to make one is shown, the password never is', async
         changes: [],
       },
     ],
+    [START]: () => [202, connection('provisioning', 0)],
+    [ONE]: () => [200, connection('provisioning', 0)],
   });
   const { user } = await openJdbc();
   await user.click(await screen.findByRole('button', { name: 'game-pg 연결' }));
@@ -381,10 +396,21 @@ test('a new DB user: the SQL to make one is shown, the password never is', async
   await user.click(screen.getByRole('button', { name: '점검하기' }));
   expect(await screen.findByText('계정에서 바꿀 것이 없습니다.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '연결' })).toBeEnabled();
-  expect(calls.find((c) => c.path.endsWith('/plan'))?.body).toMatchObject({
-    secret_arn: '',
-    new_secret: { username: 'reader1', password: '' }, // never the password, to plan
-  });
+  const plan = calls.find((c) => c.path.endsWith('/plan'));
+  expect(plan?.body).toMatchObject({ secret_arn: '', new_secret: { username: 'reader1' } });
+  expect(JSON.stringify(plan?.body)).not.toContain('password'); // never the password, to plan
+
+  // The password goes in the start form's own field alone (the field CloudFront encrypts),
+  // as the screen encodes it: UTF-8, base64url, unpadded; never in the JSON of the choice.
+  await user.click(screen.getByRole('button', { name: '연결' }));
+  expect(await screen.findByText('연결을 만드는 중')).toBeInTheDocument();
+  const start = calls.find((c) => c.method === 'POST' && c.path.endsWith('/connections/start'));
+  expect(start?.form).toBe(true);
+  const { picked, password } = start?.body as { picked: string; password: string };
+  expect(password).toBe('czNjcmV0LXB3'); // s3cret-pw
+  expect(JSON.parse(picked)).toMatchObject({ new_secret: { username: 'reader1' } });
+  expect(picked).not.toContain('s3cret-pw');
+  expect(picked).not.toContain('password');
 });
 
 test('a failed connection says why in plain words, and can be removed', async () => {

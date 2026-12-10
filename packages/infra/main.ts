@@ -162,6 +162,9 @@ new AppStack(app, names.appStack, {
   alarmEmail: process.env.KNORIA_ALARM_EMAIL || undefined,
   originCheck: originCheck(process.env.KNORIA_ORIGIN_CHECK),
   originSecretVersion: process.env.KNORIA_ORIGIN_SECRET_VERSION || undefined,
+  // The new DB user password's field-level encryption keys (docs/RUNBOOK.md, replacing it).
+  passwordKeyGenerations: JSON.parse(process.env.KNORIA_PASSWORD_KEY_GENERATIONS ?? '["1"]'),
+  activePasswordKeyGeneration: process.env.KNORIA_ACTIVE_PASSWORD_KEY_GENERATION ?? '1',
   graph: {
     vpc: graph.vpc,
     clientSecurityGroup: graph.clientSecurityGroup,

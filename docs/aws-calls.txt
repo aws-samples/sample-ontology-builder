@@ -107,7 +107,7 @@ s3 UploadPartCopy | s3:GetObject s3:PutObject | worker
 kms Sign | kms:Sign | mcp_auth
 kms GetPublicKey | kms:GetPublicKey | mcp mcp_auth
 kms Encrypt | kms:Encrypt | mcp_auth
-kms Decrypt | kms:Decrypt | mcp_auth
+kms Decrypt | kms:Decrypt | mcp_auth provisioner
 secretsmanager GetSecretValue | secretsmanager:GetSecretValue | mcp_auth
 cognito-idp AdminGetUser | cognito-idp:AdminGetUser | mcp_auth mcp_identity_sync
 # Managed JDBC connections (way B): discovery (read-only) and the provisioner (makes the

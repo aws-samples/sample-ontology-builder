@@ -1,8 +1,9 @@
 """Making and removing a managed JDBC connection (way B), with the provisioner role: the
 only code that may create the connector, its roles and the network changes the person
 agreed to (adapters.warehouse.connection_provisioner). The API calls it: `secret` at once
-(a new DB user's secret, its value in this event only), `provision` and `remove` without
-waiting (minutes: the screen follows the connection's record)."""
+(a new DB user's secret, its password in this event only, as CloudFront encrypted it: read
+here alone, connection_password), `provision` and `remove` without waiting (minutes: the
+screen follows the connection's record)."""
 
 import logging
 import os
@@ -11,6 +12,7 @@ from typing import Any
 from adapters.execution import logs
 from adapters.persistence.managed_connections import DynamoManagedConnections
 from adapters.warehouse.connection_provisioner import Install, Provisioner
+from knoria_worker.connection_password import PasswordKeys, Unreadable
 
 logs.configure()
 log = logging.getLogger(__name__)
@@ -38,7 +40,13 @@ def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     provisioner = Provisioner(install(), connections)
     op = event["op"]
     if op == "secret":
-        done = provisioner.make_secret(found, event["username"], event["password"])
+        try:
+            password = PasswordKeys.from_environment().read(event["encrypted_password"])
+        except Unreadable as refused:
+            # Nothing made: the API removes the record and says why.
+            log.warning("connection.secret id=%s refused=%s", found.id, refused.code)
+            return {"status": "refused", "code": refused.code}
+        done = provisioner.make_secret(found, event["username"], password)
     elif op == "provision":
         done = provisioner.provision(found)
     elif op == "remove":
