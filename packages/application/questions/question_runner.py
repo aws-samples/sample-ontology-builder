@@ -145,7 +145,9 @@ _LINKING_MISSES = {"not_answerable", "needs_clarification", "failed"}
 # choose between, or one that is no relationship of the knowledge (answer._ambiguous_path).
 _ROUTE_REFUSED = frozenset({"path.ambiguous", "path.invalid"})
 
-# How long a project's document definitions read for its questions are kept (_definitions).
+# How long a project's document definitions read for its questions are kept at most, while
+# their source's revision stays the one they were read at (_definitions_held): a bound for a
+# write whose revision never moved (the process writing it gone between the two).
 DEFINITIONS_KEPT_S = 30.0
 
 # What a stopped question says (its error, its answer's message), in the person's words.
@@ -232,9 +234,14 @@ class QuestionRunner(TermLearning, NewestData):
     # (application/knowledge/document_definitions.pending): a whole-data reader's
     # question saying one is asked which it means. None here: none read.
     definitions: Callable[[str], list[DocumentDefinition]] | None = None
-    # Each project's read of them, kept DEFINITIONS_KEPT_S: a question reads its knowledge
-    # more than once (a part, a later path, a reply), not the registry each time.
-    _definitions_read: dict[str, tuple[float, list[DocumentDefinition]]] = field(
+    # What moves whenever `definitions` may read otherwise, read as it is now in any process
+    # (document_definitions.pending_revision); None: none to read, and they are read anew
+    # each time a question reads them.
+    definitions_revision: Callable[[str], object] | None = None
+    # Each project's read of them, at the revision it was read at: a question reads its
+    # knowledge more than once (a part, a later path, a reply, its cases checked), not the
+    # registry each time, while nothing of it moved.
+    _definitions_read: dict[str, tuple[float, object, list[DocumentDefinition]]] = field(
         default_factory=dict, repr=False
     )
     # Whether its runs are said in the operational metrics (each answer's cost and time,
@@ -1326,19 +1333,37 @@ class QuestionRunner(TermLearning, NewestData):
         return [] if found is None else found
 
     def _definitions_held(self, project_id: str) -> list[DocumentDefinition] | None:
-        """The pending definitions, read again once they are DEFINITIONS_KEPT_S old; None
-        when they cannot be read (logged): no confirmed case holds then (cases)."""
+        """The pending definitions as their source holds them now: the read kept, while
+        their source's revision read now (definitions_revision, the same in every process)
+        is the one it was read at and it is under DEFINITIONS_KEPT_S old; else read again,
+        kept at the revision read before it (a write between the two is read again next
+        time). No revision to read, or it cannot be read: read again. None when they
+        cannot be read (logged): no confirmed case holds then (cases)."""
         assert self.definitions is not None
+        revision: object = None
+        if self.definitions_revision is not None:
+            try:
+                revision = self.definitions_revision(project_id)
+            except Exception:
+                log.exception(
+                    "question.document_definitions_revision_unread project=%s", project_id
+                )
         kept = self._definitions_read.get(project_id)
-        if kept is not None and time.monotonic() - kept[0] < DEFINITIONS_KEPT_S:
-            return kept[1]
+        if (
+            revision is not None
+            and kept is not None
+            and kept[1] == revision
+            and time.monotonic() - kept[0] < DEFINITIONS_KEPT_S
+        ):
+            return kept[2]
         try:
             found = self.definitions(project_id)
-            self._definitions_read[project_id] = (time.monotonic(), found)
-            return found
         except Exception:
             log.exception("question.document_definitions_unread project=%s", project_id)
             return None
+        if revision is not None:
+            self._definitions_read[project_id] = (time.monotonic(), revision, found)
+        return found
 
     def measure(self, project_id: str, user: str, request: MeasureInput) -> Check:
         """A steward's measurement over the knowledge its person sees."""

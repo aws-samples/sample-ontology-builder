@@ -39,6 +39,9 @@ class DecisionRecords:
             return self.rows.get(key)
         return self.source.get(project, key)
 
+    def revision(self, project: str) -> int:
+        return self.source.revision(project)
+
     def page(
         self, project: str, prefix: str, limit: int = 50, after: str = ""
     ) -> tuple[list[Row], str | None]:
