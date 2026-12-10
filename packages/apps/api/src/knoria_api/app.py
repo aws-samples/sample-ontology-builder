@@ -82,7 +82,7 @@ from application.knowledge.chat_store import InMemoryChatRepository
 from application.knowledge.column_types import ColumnTypes
 from application.knowledge.display_texts import TextPreparer
 from application.knowledge.document_definitions import pending as pending_definitions
-from application.knowledge.document_definitions import usable_documents
+from application.knowledge.document_definitions import pending_revision, usable_documents
 from application.knowledge.evaluation_import_service import Registration
 from application.knowledge.evaluation_import_store import InMemoryImportRepository
 from application.knowledge.evaluation_store import InMemoryEvaluationRepository
@@ -605,6 +605,7 @@ def create_app(
         project_id,
         usable=usable_documents(app.state.documents, app.state.expansion_records),
     )
+    runner.definitions_revision = pending_revision(app.state.expansion_records, app.state.knowledge)
     # The API learns a confirmed term itself; questions are answered in the worker.
     from application.questions.answer_wording import AnswerTranslator
 

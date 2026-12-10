@@ -1,6 +1,7 @@
 """DynamoDB implementation of the bounded expansion registry transaction."""
 
 import json
+import logging
 from typing import Any
 
 import boto3
@@ -13,7 +14,29 @@ from application.knowledge.expansion_store import ExpansionConflict, Row, valida
 RUNS_AS = {
     "DynamoExpansionRepository": ("api", "worker"),
     "DynamoExpansionReader": ("api", "worker"),
+    "moved": ("api", "worker"),
 }
+
+log = logging.getLogger(__name__)
+
+# The project's registry revision (ExpansionRepository.revision): beside its rows, never
+# one of them (no EXPANSION# page reads it).
+_REVISION = "EXPANSION_REVISION"
+
+
+def moved(table: Any, project: str) -> None:
+    """The project's registry revision moved, after a write of its rows, never before: one
+    reading the new number reads what moved it. A write whose move fails (or a process gone
+    between the two) leaves the number behind: a reader keeping a read by it reads again
+    at its own time bound (question_runner.DEFINITIONS_KEPT_S), logged here."""
+    try:
+        table.update_item(
+            Key={"PK": f"PROJECT#{project}", "SK": _REVISION},
+            UpdateExpression="ADD revision :one",
+            ExpressionAttributeValues={":one": 1},
+        )
+    except ClientError:
+        log.exception("expansion.revision_unmoved project=%s", project)
 
 
 class DynamoExpansionReader:
@@ -31,6 +54,14 @@ class DynamoExpansionReader:
     def get(self, project: str, key: str) -> Row | None:
         result = self._table.get_item(Key=self._key(project, key), ConsistentRead=True).get("Item")
         return self._row(result) if result else None
+
+    def revision(self, project: str) -> int:
+        item = self._table.get_item(
+            Key={"PK": f"PROJECT#{project}", "SK": _REVISION},
+            ProjectionExpression="revision",
+            ConsistentRead=True,
+        ).get("Item")
+        return int(item["revision"]) if item else 0
 
     def page(
         self,
@@ -136,3 +167,4 @@ class DynamoExpansionRepository(DynamoExpansionReader):
             if conflicted(error):
                 raise ExpansionConflict("The reviewed registry state changed") from error
             raise
+        moved(self._table, project)

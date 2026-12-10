@@ -612,6 +612,169 @@ def test_a_case_s_definitions_are_read_as_its_scope_read_them_never_as_its_reade
     assert holds(whole, on(definitions=[])) == "definition_deleted"
 
 
+# ---- the definitions a question reads, as their source holds them now (question_runner)
+
+
+def warm_runners(n: int = 2):
+    """`n` question runners as the API and the worker wire them (app.py, deployed_runner:
+    the documents' definitions read from the registry itself, document_definitions.pending,
+    their documents still usable, kept by the source's revision, pending_revision), each its
+    own process's, on one project's stores (in memory, as DynamoDB holds them for every
+    process): the knowledge published, LOYAL and SALARY_BAND pending of their documents,
+    and the case of LOYAL_ASKED confirmed on the definitions its question was read with."""
+    from application.documents.document_store import InMemoryDocumentRepository
+    from application.knowledge.document_definitions import (
+        _keep_pending,
+        pending,
+        pending_revision,
+        usable_documents,
+    )
+    from application.knowledge.expansion_store import InMemoryExpansionRepository
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+    from application.projects.source_store import InMemorySourceRepository
+    from application.questions.question_runner import QuestionRunner
+    from application.questions.question_store import InMemoryQuestionRepository
+    from core.documents.model import Document
+
+    artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    publish_version(artifacts, versions, snapshot(), origin="t", applied="automatic", replaces=None)
+    records, documents = InMemoryExpansionRepository(), InMemoryDocumentRepository()
+    documents.source_epoch, documents._lock = versions.source_epoch, versions.source_epoch.lock
+    for d in (LOYAL, SALARY_BAND):
+        documents.put_new(
+            Document(
+                id=d.document_id,
+                project_id="p",
+                name=d.document_id,
+                media_type="application/pdf",
+                uploaded_by="alice",
+                uploaded_at=WHEN,
+                status="analyzed",
+                analysis_version=1,
+                sha256=d.document_id * 8,
+            )
+        )
+        candidate = "CANDIDATE#" + d.candidate_id
+        records.transact("p", {candidate: None}, {candidate: {"status": "open"}})
+        _keep_pending(records, "p", d)
+    memory = InMemorySearchIndex(DIM)
+    runners = [
+        QuestionRunner(
+            InMemoryQuestionRepository(),
+            versions,
+            artifacts,
+            InMemorySourceRepository(),
+            "m",
+            model_client=lambda: None,
+            query_factory=lambda *_: None,
+            definitions=lambda project: pending(
+                records, project, usable=usable_documents(documents, records)
+            ),
+            definitions_revision=pending_revision(records, versions),
+            knowledge_search=KnowledgeSearch(artifacts, memory.index(), embed_of([]), "nova-t"),
+        )
+        for _ in range(n)
+    ]
+    view = runners[0].snapshot("p")
+    case = kept(answered(text=LOYAL_ASKED, documents=view._document_definitions))
+    assert set(case.document_definitions or {}) == {"doc-1#cand-1"}
+    cases = store_with(case)
+    index = ExampleIndex(memory.index(), embed_of([]))
+    prepare_case(cases, index, "p", case.id, snapshot(), ("ko", "en", "ja"), translator()[0])
+    for runner in runners:
+        runner.verified = cases
+    return runners, records, documents, case
+
+
+def next_question(runner) -> tuple[list[str], list[str]]:
+    """The cases a runner's next question of LOYAL_ASKED is written with, and why each one
+    found was left out: the question read as the runner reads one (its snapshot, the
+    documents' definitions held in it), its cases picked and checked on that runner."""
+    trace = Trace({"project_id": "p", "question_id": "q"})
+    with tracing(trace):
+        view = runner.snapshot("p")
+        picked = runner.cases("p", LOYAL_ASKED, view, EVERYTHING, None, CaseReader())
+    said = [s["cases"] for s in trace.payload()["spans"] if "cases" in s]
+    return [c.id for c in picked.cases], [r for c in said for r in c.get("reasons", [])]
+
+
+def test_the_next_question_reads_its_definitions_as_their_source_holds_them_in_every_process():
+    """The registry rewritten or a definition taken away (pruned, its candidate decided,
+    its document withdrawn), by any process: the next question of each runner, its caches
+    as warm as they were (the definitions read kept, each case's check kept), reads them
+    as they are and is shown no case read with them otherwise; one its question was not
+    read with rewritten leaves the case shown, and one back to what it said shows it
+    again (2026-12-10 review: a read kept 30 s gave the old list)."""
+    from application.knowledge.document_definitions import _keep_pending
+
+    runners, records, documents, case = warm_runners()
+    for runner in runners:
+        assert next_question(runner) == ([case.id], ["shown"])
+        assert runner._definitions_read  # warm: the read kept, never cleared below
+    pruned = "DOCUMENT_DEFINITION_PENDING#doc-1#cand-1"
+    candidate = "CANDIDATE#cand-1"
+
+    def each(shown: list[str], reasons: list[str]) -> None:
+        for runner in runners:
+            assert next_question(runner) == (shown, reasons)
+
+    _keep_pending(records, "p", LOYAL.model_copy(update={"meaning": "방문 7회 이상인 사용자"}))
+    each([], ["definition_changed"])
+    _keep_pending(records, "p", LOYAL)
+    each([case.id], ["shown"])
+    _keep_pending(records, "p", SALARY_BAND.model_copy(update={"meaning": "급여액 700 이상"}))
+    each([case.id], ["shown"])
+    row = records.get("p", pruned)
+    assert row is not None
+    records.transact("p", {pruned: row.revision}, {}, {pruned})
+    each([], ["definition_deleted"])
+    _keep_pending(records, "p", LOYAL)
+    each([case.id], ["shown"])
+    opened = records.get("p", candidate)
+    assert opened is not None
+    records.transact("p", {candidate: opened.revision}, {candidate: {"status": "rejected"}})
+    each([], ["definition_deleted"])
+    decided = records.get("p", candidate)
+    assert decided is not None
+    records.transact("p", {candidate: decided.revision}, {candidate: {"status": "open"}})
+    each([case.id], ["shown"])
+    held = documents.get("p", "doc-1")
+    assert held is not None
+    documents.withdraw(held)
+    each([], ["definition_deleted"])
+
+
+def test_a_definitions_source_unread_or_of_no_revision_is_read_anew_each_question():
+    """Its revision unreadable, or none wired: the definitions are read again for each
+    question, never kept past what they were read at; the source unread, no case holds."""
+    runners, _, _, case = warm_runners(1)
+    [runner] = runners
+    reads: list[int] = []
+    source = runner.definitions
+    assert source is not None
+
+    def counted(project: str) -> list[DocumentDefinition]:
+        reads.append(1)
+        return source(project)
+
+    def unreadable(_project: str) -> object:
+        raise RuntimeError("throttled")
+
+    runner.definitions = counted
+    runner.definitions_revision = unreadable
+    for _ in range(2):
+        assert next_question(runner)[0] == [case.id]
+    assert len(reads) == 4  # the question's reading and its cases' check, each question
+    runner.definitions_revision = None
+    assert next_question(runner)[0] == [case.id] and len(reads) == 6
+
+    def down(_project: str) -> list[DocumentDefinition]:
+        raise RuntimeError("registry down")
+
+    runner.definitions = down
+    assert next_question(runner) == ([], ["definitions_unread"])
+
+
 # ---- taken away, and late jobs
 
 
