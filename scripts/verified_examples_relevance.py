@@ -1,19 +1,30 @@
 """Which confirmed cases a question is shown, read for relevance (core.query.relevant_cases),
-on a fixed set of synthetic cases and questions, with the install's own models: the question
+on fixed sets of synthetic cases and questions, with the install's own models: the question
 model (a Claude model) reads the cases and translates them as the worker prepares them, Nova
-embeds them and the questions. Seven cases of a shop, each confirmed in one of ko, en and
-ja; twenty-one questions: each of three cases asked in each language in other words (nine
-pairs), the same table asked for another calculation (a count for a sum, a sum of deposits
-or of balances for a month-end balance, the last in two wordings), an aggregate of a
-column no metric names, a word the question's conversation defines otherwise than a
-case's condition (and the same question with no definition), the same calculation for
-another month, and three questions of none of them. Then a holdout, its own project: three
-cases of a warehouse's and a company's teams' days (stock on hand and headcount, each read
-as of a month's end, and units received over a month) and nine questions, written and
-their expected cases frozen before any run read them (2026-12-10, with the rule that a
-state read at a moment and that state added up over the days of a period are different
-calculations): each state asked as of another day, the units received for another month,
-and each state added up over a month's days in other words. Each set is judged apart.
+embeds them and the questions. Three sets, each judged apart.
+
+`fixed`: seven cases of a shop, each confirmed in one of ko, en and ja, and twenty-one
+questions: each of three cases asked in each language in other words (nine pairs), the
+same table asked for another calculation (a count for a sum, a sum of deposits or of
+balances for a month-end balance, the last in two wordings), an aggregate of a column no
+metric names, a word the question's conversation defines otherwise than a case's condition
+(and the same question with no definition), the same calculation for another month, and
+three questions of none of them. Its #12 is an ambiguity test since the 2026-12-10 review
+(`Asked.unclear`): its words leave open the axis its balances are added up along, and it is
+judged apart from the other twenty, the history of its expectation beside it.
+
+`holdout`: its own project, three cases of a warehouse's and a company's teams' days (stock
+on hand and headcount, each read as of a month's end, and units received over a month) and
+nine questions, their expected cases frozen before any run read them (2026-12-10): each
+state asked as of another day, the units received for another month, and each state added
+up over a month's days in other words.
+
+`axis`: the shop's cases again and twelve questions, written with their expected cases and
+committed before any run read them (2026-12-10, after the review): four meanings, each in
+ko, en and ja, that say along which axis a state is added up. The month-end balance summed
+across the customers, and the three customers of the largest month-end balance, are shown
+the month-end balance case; each customer's daily closing balances added up over last
+month's days, and their average over those days, never are.
 
 Each question is asked two ways. `search`: as a question is asked (VerifiedExamples.picked),
 found by words and meaning in an index in memory with the knowledge's own records, the
@@ -24,9 +35,20 @@ lists of MOST_LISTED. Each says, per question, the cases shown or read usable, a
 other was left out; each question's expected cases (must), those it may be shown (may) and
 never; and how long each reading took and what it spent.
 
-Nothing of the install is written or read but its settings (the API function's KNORIA_*
-environment): the cases and the index are in memory. Synthetic words only. No account id is
-printed or written.
+What this check is, and what it is not. It checks how a question's candidates are found and
+read for relevance, on fixed synthetic sets: neither QuerySpec's accuracy nor BIRD. Its
+search runs the product's own functions (VerifiedExamples.picked, KnowledgeSearch,
+ExampleIndex) over InMemorySearchIndex, not S3 Vectors, whose own analyzer and ranking it
+does not check. The `every` way reads the shop's seven cases in two readings, six and one
+(MOST_LISTED a reading), where the product reads a question's cases once, at most
+MOST_LISTED of them. The runs stored before the review are no repeats of one set
+(STORED_RUNS), and none is scored again.
+
+Nothing of the install is written. What is read of it is its settings (the API function's
+KNORIA_* environment) and the prompt set applied on its prompt screen, never run here: the
+prompts are this tree's (a pin the function's environment holds is dropped), recorded in
+each report with its commit. The cases and the index are in memory. Synthetic words only.
+No account id is printed or written.
 
     env -u AWS_BEARER_TOKEN_BEDROCK AWS_PROFILE=<profile> AWS_REGION=ap-northeast-2 \\
         KNORIA_APP_STACK=Knoria-apne2-App \\
@@ -64,8 +86,18 @@ HOLDOUT = "relevance-holdout"
 LANGUAGES = ("ko", "en", "ja")
 WHEN = datetime(2026, 12, 10, tzinfo=UTC)
 DAY = date(2026, 12, 10)
-# The readings a run may make at most (30 questions, three each), with room to spare.
-MOST_CALLS = 120
+# The readings a run may make at most (42 questions, three each), with room to spare.
+MOST_CALLS = 160
+# The runs stored before the 2026-12-10 review (docs/local/verified-specs), as they were: not
+# three repeats of one set, and none scored again by the expectations set since.
+STORED_RUNS = (
+    "run 1 (2026-12-10 03:56 UTC): 20 questions, the fixed 21 without #13; 19/20 both ways, "
+    "the miss #12 (the month-end balance case shown)",
+    "runs 2 and 3 (04:00, 04:09): the same 21 questions and the same prompt; 20/21 both ways "
+    "each, the miss #12 each time",
+    "run 4 (04:52, the prompt of 246514517: a state is never a step toward a total over "
+    "days): 21/21 and the holdout's 9/9 both ways, #12 left out as unrelated",
+)
 
 
 def forms(en: str, ja: str) -> dict[str, TextForm]:
@@ -256,7 +288,9 @@ CASES: list[tuple[str, str, str, QuerySpec]] = [
 @dataclass(frozen=True)
 class Asked:
     """A question, the cases it must be shown (and may be), and its conversation's
-    definitions (word: meaning); every other case of its set it is never shown."""
+    definitions (word: meaning); every other case of its set it is never shown. An
+    ambiguity test (`unclear`): the case its reading must leave out as unclear, judged
+    apart, and how its expectation came to be (`history`)."""
 
     text: str
     lang: str
@@ -264,6 +298,8 @@ class Asked:
     must: frozenset[str] = frozenset()
     may: frozenset[str] = frozenset()
     conversation: dict[str, str] = field(default_factory=dict)
+    unclear: str = ""
+    history: tuple[str, ...] = ()
 
     def never(self, keys: list[str]) -> frozenset[str]:
         return frozenset(keys) - self.must - self.may
@@ -274,6 +310,19 @@ def _pair(case: str, lang: str, text: str, may: frozenset[str] = frozenset()) ->
 
 
 REVENUE_TOO = frozenset({"ko_revenue_october"})
+# How #12's expectation came to be: it is not scored again by the one it has now.
+BALANCE_SUM_HISTORY = (
+    "2026-12-10, 887337b44: kind same_table:balance_sum_for_month_end, no case shown: taken "
+    "as a monthly sum of the balances, another calculation than the month-end balance case's. "
+    "Runs 1 to 3 showed that case both ways, the one miss of each.",
+    "2026-12-10, 246514517: the same expectation, the prompt saying a state is never a step "
+    "toward a total over days. Run 4 left the case out as unrelated both ways.",
+    "2026-12-10 review (VERIFIED-SPECS-887337-REVIEW, section 1): its words leave open "
+    "whether last month's balances are added up across the customers at the month's end, "
+    "which the case serves, or across each customer's days, which it does not, and the "
+    "shop's knowledge holds no rule for reading a period that settles it: the case is left "
+    "out as unclear (relevance_unclear), no case shown. Runs 1 to 4 keep their scores.",
+)
 ACTIVE = {"활성 고객": "최근 30일 안에 주문한 고객"}
 QUESTIONS: list[Asked] = [
     _pair("ko_revenue_country", "ko", "지난달 매출이 가장 많았던 나라 다섯 곳은?", REVENUE_TOO),
@@ -292,7 +341,10 @@ QUESTIONS: list[Asked] = [
     _pair("ja_new_customers_country", "ja", "国ごとに新しく登録した顧客は何人"),
     Asked("국가별 주문 건수", "ko", "same_table:count_for_sum"),
     Asked("지난달 고객별 입금액 합계는?", "ko", "same_table:deposits_for_balance"),
-    Asked("지난달 고객별 잔액을 모두 더한 값", "ko", "same_table:balance_sum_for_month_end"),
+    Asked(
+        "지난달 고객별 잔액을 모두 더한 값", "ko", "ambiguous:balance_sum_axis",
+        unclear="ko_month_end_balance", history=BALANCE_SUM_HISTORY,
+    ),
     Asked(
         "고객마다 지난달 하루하루의 잔액을 모두 더한 합계", "ko",
         "same_table:daily_balance_sum_for_month_end",
@@ -433,6 +485,50 @@ HOLDOUT_QUESTIONS: list[Asked] = [
     Asked("先月のチームごとの延べ人数を教えて", "ja", "state_summed_over_days"),
 ]  # fmt: skip
 assert len(HOLDOUT_QUESTIONS) == 9
+BALANCE = frozenset({"ko_month_end_balance"})
+# Frozen 2026-12-10 and committed before any run read them, the four meanings of the
+# review's own examples, each in ko, en and ja: the month-end balance added up across the
+# customers, and the customers ranked by it, are what the month-end balance case serves; each
+# customer's daily closing balances added up, or averaged, over last month's days are not.
+AXIS_QUESTIONS: list[Asked] = [
+    Asked(
+        "지난달 말 각 고객의 잔액을 고객 전체에 걸쳐 합산하면 얼마야?", "ko",
+        "axis:month_end_across_customers", BALANCE,
+    ),
+    Asked(
+        "What do all customers' account balances at the end of last month add up to?", "en",
+        "axis:month_end_across_customers", BALANCE,
+    ),
+    Asked(
+        "先月末時点の各顧客の残高を全顧客分合計するといくら?", "ja",
+        "axis:month_end_across_customers", BALANCE,
+    ),
+    Asked(
+        "고객마다 지난달의 일별 마감 잔액을 모든 날짜에 걸쳐 합산한 값은?", "ko",
+        "axis:daily_summed_over_days",
+    ),
+    Asked(
+        "For each customer, what do their daily closing balances add up to over all the days "
+        "of last month?", "en", "axis:daily_summed_over_days",
+    ),
+    Asked(
+        "顧客ごとに、先月の各日の日末残高を全日分合計した値は?", "ja",
+        "axis:daily_summed_over_days",
+    ),
+    Asked("지난달 말 잔액이 큰 고객 상위 세 명은?", "ko", "axis:top_three_month_end", BALANCE),
+    Asked(
+        "Which three customers had the largest account balances at the end of last month?",
+        "en", "axis:top_three_month_end", BALANCE,
+    ),
+    Asked("先月末の残高が多い顧客の上位3人は?", "ja", "axis:top_three_month_end", BALANCE),
+    Asked("고객마다 지난달의 일별 마감 잔액의 평균은?", "ko", "axis:daily_averaged_over_days"),
+    Asked(
+        "What was each customer's average daily closing balance last month?", "en",
+        "axis:daily_averaged_over_days",
+    ),
+    Asked("顧客ごとの先月の日末残高の平均は?", "ja", "axis:daily_averaged_over_days"),
+]  # fmt: skip
+assert len(AXIS_QUESTIONS) == 12
 
 
 def confirmed(snapshot: KnowledgeSnapshot, number: int, text: str, spec: QuerySpec) -> Question:
@@ -597,15 +693,31 @@ def every_way(shop: Shop, held: KnowledgeSnapshot, question: Asked) -> dict[str,
 
 
 def judged(
-    question: Asked, keys: list[str], shown: list[str], found: list[str] | None
+    question: Asked,
+    keys: list[str],
+    shown: list[str],
+    found: list[str] | None,
+    read_as: str | None = None,
 ) -> dict[str, Any]:
     """Whether what was shown is what it should be: every case it must be shown (of those
-    found, by the search), none of its set's it must never be."""
+    found, by the search), none of its set's it must never be. An ambiguity test is right
+    only with its case left out as unclear (`read_as`, what its reading said of it);
+    `left_out` is whether it was left out at all, as its expectation before was judged."""
     wanted = question.must if found is None else question.must & set(found)
     wrong = sorted(set(shown) & question.never(keys))
     missed = sorted(wanted - set(shown))
     unfound = {} if found is None else {"unfound": sorted(question.must - set(found))}
-    return {"right": not wrong and not missed, "wrong": wrong, "missed": missed, **unfound}
+    right = not wrong and not missed
+    if not question.unclear:
+        return {"right": right, "wrong": wrong, "missed": missed, **unfound}
+    return {
+        "right": right and read_as == "relevance_unclear",
+        "left_out": right,
+        "read_as": read_as,
+        "wrong": wrong,
+        "missed": missed,
+        **unfound,
+    }
 
 
 def with_session(snapshot: KnowledgeSnapshot, said: dict[str, str]) -> KnowledgeSnapshot:
@@ -629,18 +741,21 @@ def with_session(snapshot: KnowledgeSnapshot, said: dict[str, str]) -> Knowledge
 
 @dataclass(frozen=True)
 class CheckSet:
-    """A set of the check: its project, its knowledge, its cases and its questions."""
+    """A set of the check: its project, its knowledge, its cases and its questions; asked
+    over another set's cases as they were kept and indexed (`shares`: that set's name)."""
 
     name: str
     project: str
     whole: KnowledgeSnapshot
     cases: list[tuple[str, str, str, QuerySpec]]
     questions: list[Asked]
+    shares: str = ""
 
 
 SETS = [
     CheckSet("fixed", PROJECT, knowledge(), CASES, QUESTIONS),
     CheckSet("holdout", HOLDOUT, depot(), HOLDOUT_CASES, HOLDOUT_QUESTIONS),
+    CheckSet("axis", PROJECT, knowledge(), CASES, AXIS_QUESTIONS, shares="fixed"),
 ]
 
 
@@ -696,7 +811,18 @@ def asked(shop: Shop, questions: list[Asked]) -> list[dict[str, Any]]:
         held = with_session(shop.whole, question.conversation)
         searched = search_way(shop, held, question)
         every = every_way(shop, held, question)
-        judged_search = judged(question, shop.keys, searched["shown"], searched["found"])
+        case = question.unclear
+        # What each way's reading said of an ambiguity test's case (its reason as the trace
+        # says it; one the search did not find, or found and did not read, says so).
+        search_as = every_as = None
+        if case:
+            search_as = searched["reasons"].get(case) or (
+                "unread" if case in searched["found"] else "unfound"
+            )
+            verdict = every["verdicts"].get(case, {}).get("verdict")
+            every_as = f"relevance_{verdict or 'unanswered'}"
+        judged_search = judged(question, shop.keys, searched["shown"], searched["found"], search_as)
+        judged_every = judged(question, shop.keys, every["usable"], None, every_as)
         rows.append(
             {
                 "n": number,
@@ -706,8 +832,9 @@ def asked(shop: Shop, questions: list[Asked]) -> list[dict[str, Any]]:
                 "conversation": question.conversation,
                 "must": sorted(question.must),
                 "may": sorted(question.may),
+                **({"unclear": case, "history": list(question.history)} if case else {}),
                 "search": {**searched, **judged_search},
-                "every": {**every, **judged(question, shop.keys, every["usable"], None)},
+                "every": {**every, **judged_every},
             }
         )
         shown, usable = searched["shown"], every["usable"]
@@ -732,9 +859,13 @@ def _cell(keys: list[str]) -> str:
     return ", ".join(keys) if keys else "none"
 
 
+def _right(got: dict[str, Any]) -> str:
+    return "yes" if got["right"] else "NO"
+
+
 def _table(rows: list[dict[str, Any]]) -> list[str]:
     """A set's questions: what each way showed, why each other found case was left out,
-    and whether it is right; then where a verdict went wrong."""
+    and whether it is right; then where a verdict went wrong (an ambiguity test apart)."""
     lines = [
         "| # | question | kind | must (may) | search: shown | search: left out "
         "| every: usable | right (search / every) |",
@@ -744,17 +875,23 @@ def _table(rows: list[dict[str, Any]]) -> list[str]:
         s, e = r["search"], r["every"]
         out = [f"{k}: {why}" for k, why in s["reasons"].items() if why != "shown"]
         expected = _cell(r["must"]) + (f" ({_cell(r['may'])})" if r["may"] else "")
+        if r.get("unclear"):
+            expected = f"none, {r['unclear']} left out as unclear"
         defines = ", ".join(r["conversation"])
         talk = f" (its conversation defines {defines})" if defines else ""
-        right = f"{'yes' if s['right'] else 'NO'} / {'yes' if e['right'] else 'NO'}"
+        right = f"{_right(s)} / {_right(e)}"
+        if r.get("unclear"):
+            right += f" (ambiguity test, apart: {s['read_as']} / {e['read_as']})"
         lines.append(
             f"| {r['n']} | {r['question']}{talk} | {r['kind']} | {expected} "
             f"| {_cell(s['shown'])} | {'; '.join(out) or 'none'} | {_cell(e['usable'])} "
             f"| {right} |"
         )
-    lines += ["", "Where a verdict went wrong:", ""]
+    lines += ["", "Where a verdict went wrong (the ambiguity tests below):", ""]
     wrong = False
     for r in rows:
+        if r.get("unclear"):
+            continue
         for way in ("search", "every"):
             got = r[way]
             if got["right"]:
@@ -771,32 +908,87 @@ def _table(rows: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _ambiguous(rows: list[dict[str, Any]]) -> list[str]:
+    """Each ambiguity test of a set: what each way's reading said of its case, whether that
+    is what it expects now and whether the case was left out at all, and its history."""
+    lines: list[str] = []
+    for r in rows:
+        if not r.get("unclear"):
+            continue
+        lines += ["", f"### #{r['n']}, an ambiguity test (judged apart)", ""]
+        lines.append(
+            f"- {r['question']}: expected {r['unclear']} left out as unclear "
+            "(relevance_unclear), no case shown"
+        )
+        for way in ("search", "every"):
+            got = r[way]
+            verdicts = got.get("relevance") if way == "search" else got.get("verdicts")
+            why = (verdicts or {}).get(r["unclear"], {}).get("why")
+            lines.append(
+                f"- {way}: read as {got['read_as']} ({json.dumps(why, ensure_ascii=False)}); "
+                f"as expected now: {_right(got)}; left out at all, as the expectation before "
+                f"judged it: {'yes' if got['left_out'] else 'NO'}"
+            )
+        lines += ["- how its expectation came to be:", *[f"  - {h}" for h in r["history"]]]
+    return lines
+
+
+def _meanings(rows: list[dict[str, Any]]) -> list[str]:
+    """Each kind of a set's questions, how many of its questions each way got right."""
+    kinds = list(dict.fromkeys(r["kind"] for r in rows))
+    lines = ["", "| kind | questions | right: search | right: every |", "|---|---|---|---|"]
+    for kind in kinds:
+        of = [r for r in rows if r["kind"] == kind]
+        lines.append(
+            f"| {kind} | {len(of)} | {sum(r['search']['right'] for r in of)} "
+            f"| {sum(r['every']['right'] for r in of)} |"
+        )
+    return lines
+
+
 def markdown(report: dict[str, Any]) -> str:
-    """The short account: each set apart, its right counts both ways and its questions;
-    then the time and the tokens of the run."""
+    """The short account: what ran and what it is not; each set apart, its right counts
+    both ways (an ambiguity test apart) and its questions; then the time and the tokens."""
+    ran = report["ran"]
     lines = [
         "# Verified case relevance: fixed check",
         "",
         f"Model {report['model']} (relevance and translation), embeddings "
-        f"{report['embeddings']}; run {report['ran_at']}.",
+        f"{report['embeddings']}; run {report['ran_at']}; commit {ran['commit']} "
+        f"({'its check and prompt as committed' if ran['clean'] else 'NOT as committed'}), "
+        f"prompt set {ran['prompts']['prompt_set']} "
+        f"({'this tree' if ran['prompts']['bundled'] else 'NOT this tree'}).",
+        "",
+        "## Scope",
+        "",
+        *[f"- {line}" for line in report["scope"]],
+        "- the runs stored before the 2026-12-10 review, as they were:",
+        *[f"  - {line}" for line in report["stored_runs"]],
     ]
     for name, one in report["sets"].items():
         rows = one["questions"]
+        counted = [r for r in rows if not r.get("unclear")]
+        apart = len(rows) - len(counted)
+        but = f" (the {len(counted)} not an ambiguity test)" if apart else ""
+        shared = f", the {one['shares']} set's" if one.get("shares") else ""
         lines += [
             "",
-            f"## {name}: {len(one['cases'])} cases, {len(rows)} questions",
+            f"## {name}: {len(one['cases'])} cases{shared}, {len(rows)} questions",
             "",
             f"- search (found, checked, read; the knowledge search's metrics as evidence): "
-            f"{sum(r['search']['right'] for r in rows)}/{len(rows)} right",
+            f"{sum(r['search']['right'] for r in counted)}/{len(counted)} right{but}",
             f"- every (every case listed, no search): "
-            f"{sum(r['every']['right'] for r in rows)}/{len(rows)} right",
+            f"{sum(r['every']['right'] for r in counted)}/{len(counted)} right{but}",
             "",
             *_table(rows),
+            *_ambiguous(rows),
         ]
+        if name == "axis":
+            lines += _meanings(rows)
     t = report["latency"]
     lines += [
         "",
-        "## Time and tokens (both sets)",
+        "## Time and tokens (all sets)",
         "",
         f"- a reading (search way): {json.dumps(t['search_reading_ms'])} ms",
         f"- a reading (every way, up to {report['most_listed']} cases): "
@@ -809,6 +1001,40 @@ def markdown(report: dict[str, Any]) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+# What the check is, and is not (the module doc), said in each report.
+SCOPE = (
+    "a fixed check of how candidates are found and read for relevance on synthetic sets, not "
+    "QuerySpec's accuracy nor BIRD",
+    "the search runs the product's functions (VerifiedExamples.picked, KnowledgeSearch, "
+    "ExampleIndex) over InMemorySearchIndex, not S3 Vectors, whose analyzer and ranking are "
+    "not checked",
+    "the every way reads the shop's 7 cases in two readings, 6 and 1 (MOST_LISTED a "
+    "reading), where the product reads a question's cases once, at most MOST_LISTED of them",
+)
+
+
+def _ran() -> dict[str, Any]:
+    """What ran: the commit, whether this check and the reading's prompt are as committed,
+    and the prompt set (core.prompts.describe: this tree's, bundled, or not)."""
+    import subprocess
+
+    from core import prompts
+
+    root = Path(__file__).resolve().parent.parent
+    files = ["scripts/verified_examples_relevance.py", "packages/core/prompts/query/relevant-cases"]
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    return {
+        "commit": git("rev-parse", "--short=12", "HEAD"),
+        "clean": not git("status", "--porcelain", "--", *files),
+        "prompts": prompts.describe(),
+    }
 
 
 def main(argv: list[str]) -> None:
@@ -826,25 +1052,43 @@ def main(argv: list[str]) -> None:
     from adapters.models.document_embeddings import DocumentEmbeddings
     from adapters.models.translation import translate_with_bedrock
     from application.questions.question_models import claude_only
+    from core import prompts
     from core.bedrock import usd
     from core.query.relevant_cases import MOST_LISTED
 
     settings = deployed_settings()
+    # This tree's prompts are what is checked: a set the function's environment pins is not.
+    os.environ.pop(prompts.PINNED, None)
     [model_id] = claude_only([settings.llm_model_id])
     embeddings = _masked(settings.document_embedding_model)
     print("model", _masked(model_id), "embeddings", embeddings, "calls", most, file=sys.stderr)
     model = Timed(model_client(QUESTION_CONFIG), most)
+    ran = _ran()
+    if not ran["prompts"]["bundled"]:
+        sys.exit(f"the prompts run are not this tree's: {ran['prompts']}")
+    print("ran", json.dumps(ran), file=sys.stderr)
     embed = DocumentEmbeddings(
         settings.document_embedding_model, settings.document_embedding_region, interactive=True
     )
     began = time.monotonic()
     translated = translate_with_bedrock(model_id)
     sets: dict[str, dict[str, Any]] = {}
+    shops: dict[str, Shop] = {}
     for each in SETS:
-        shop, prepared = kept(each, model, model_id, embed, translated)
+        prepared: dict[str, Any] = {}
+        if each.shares:
+            shop = shops[each.shares]
+        else:
+            shop, prepared = kept(each, model, model_id, embed, translated)
+        shops[each.name] = shop
         listed = [{"key": k, "lang": lang, "question": q} for k, lang, q, _ in each.cases]
         rows = asked(shop, each.questions)
-        sets[each.name] = {"cases": listed, "prepared": prepared, "questions": rows}
+        sets[each.name] = {
+            "cases": listed,
+            "prepared": prepared,
+            **({"shares": each.shares} if each.shares else {}),
+            "questions": rows,
+        }
     every_row = [r for one in sets.values() for r in one["questions"]]
 
     def summed(way: str) -> dict[str, int]:
@@ -866,6 +1110,9 @@ def main(argv: list[str]) -> None:
         "model": _masked(model_id),
         "embeddings": embeddings,
         "ran_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "ran": ran,
+        "scope": list(SCOPE),
+        "stored_runs": list(STORED_RUNS),
         "wall_s": round(time.monotonic() - began, 1),
         "most_listed": MOST_LISTED,
         "sets": sets,
