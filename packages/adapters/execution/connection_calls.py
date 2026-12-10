@@ -8,6 +8,7 @@ from typing import Any
 
 import boto3
 
+from application.projects.connection_service import ConnectionRefused
 from core.sources.managed_connection import Database
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
@@ -44,16 +45,25 @@ class LambdaProvisioner:
             {"op": op, "project_id": project_id, "connection_id": connection_id, **more}
         ).encode()
 
-    def secret(self, project_id: str, connection_id: str, username: str, password: str) -> None:
-        # At once: the value goes in this request only and is kept nowhere but the secret.
-        _payload(
+    def secret(
+        self, project_id: str, connection_id: str, username: str, encrypted_password: str
+    ) -> None:
+        # At once: the password as CloudFront encrypted it goes in this request only; the
+        # provisioner alone decrypts it, into the secret.
+        done = _payload(
             self._lambda.invoke(
                 FunctionName=self._function,
                 Payload=self._event(
-                    "secret", project_id, connection_id, username=username, password=password
+                    "secret",
+                    project_id,
+                    connection_id,
+                    username=username,
+                    encrypted_password=encrypted_password,
                 ),
             )
         )
+        if done.get("status") == "refused":
+            raise ConnectionRefused(str(done["code"]))
 
     def provision(self, project_id: str, connection_id: str) -> None:
         self._lambda.invoke(

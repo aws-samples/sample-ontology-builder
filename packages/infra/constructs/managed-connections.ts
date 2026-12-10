@@ -13,8 +13,14 @@ import {
 } from 'aws-cdk-lib/aws-s3';
 import { Construct } from 'constructs';
 
+import type { PasswordFieldEncryption } from './password-field-encryption.js';
 import { PythonFunction } from './python-function.js';
 import { explainWildcard } from './wildcard-reasons.js';
+
+/** The prefix of every name a connection of the install takes (`knoria-<id>-conn`). */
+export function connectionPrefix(installId: string): string {
+  return `knoria-${installId}-conn`;
+}
 
 export interface ManagedConnectionsProps {
   readonly installId: string;
@@ -24,6 +30,8 @@ export interface ManagedConnectionsProps {
   readonly api: LambdaFunction;
   /** Where the bucket's server access logs go (the AccessLogs bucket, as logTarget gives it). */
   readonly accessLogs: IBucket;
+  /** The keys a new DB user's password comes encrypted with: the provisioner alone decrypts. */
+  readonly passwordEncryption: PasswordFieldEncryption;
 }
 
 /**
@@ -49,7 +57,7 @@ export class ManagedConnections extends Construct {
     super(scope, id);
     const { region, account } = Stack.of(this);
     const install = props.installId;
-    const prefix = `knoria-${install}-conn`;
+    const prefix = connectionPrefix(install);
     const catalogs = `knoria_${install}_*`;
     const functions = `athenafederatedcatalog_knoria_${install}_*`;
     const stacks = `athenafederatedcatalog-knoria-${install}-*`;
@@ -465,6 +473,8 @@ export class ManagedConnections extends Construct {
     );
     this.provisioner.addEnvironment('KNORIA_CONNECTION_BUCKET', this.bucket.bucketName);
     this.provisioner.addEnvironment('KNORIA_CONNECTION_WORKGROUP', this.workgroupName);
+    // A new DB user's password, as CloudFront encrypted it: decrypted here, by no one else.
+    props.passwordEncryption.decryptsFor(this.provisioner);
 
     // The API calls them; nothing else does.
     this.discovery.grantInvoke(props.api);

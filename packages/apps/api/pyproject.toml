@@ -13,6 +13,9 @@ dependencies = [
     "mangum>=0.22.0",
     "pydantic-settings>=2.15.0",
     "pyjwt[crypto]>=2.14.0",
+    # The connection start form (FastAPI's Form): its password field is the one CloudFront
+    # encrypts, which it does in a form body only.
+    "python-multipart>=0.0.32",
     "websockets>=17.1,<18",
 ]
 

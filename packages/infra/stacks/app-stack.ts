@@ -8,7 +8,8 @@ import {
 import { createHash } from 'node:crypto';
 import { connectionSettings } from '../constructs/connection-settings.js';
 import { logTarget } from '../constructs/access-logs.js';
-import { ManagedConnections } from '../constructs/managed-connections.js';
+import { ManagedConnections, connectionPrefix } from '../constructs/managed-connections.js';
+import { PASSWORD_PATH, PasswordFieldEncryption } from '../constructs/password-field-encryption.js';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -26,7 +27,9 @@ import { CfnStage, HttpApi } from 'aws-cdk-lib/aws-apigatewayv2';
 import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import {
   AllowedMethods,
+  type BehaviorOptions,
   CachePolicy,
+  type CfnDistribution,
   Distribution,
   Function as CloudFrontFunction,
   FunctionCode,
@@ -207,6 +210,13 @@ export interface AppStackProps extends StackProps {
    * a new one given, both are updated with it; none, the current one.
    */
   originSecretVersion?: string;
+  /**
+   * The key generations of the new DB user password's field-level encryption kept, and
+   * the one CloudFront encrypts with (docs/RUNBOOK.md, replacing the key). An install's
+   * only, as the managed connections are.
+   */
+  passwordKeyGenerations?: string[];
+  activePasswordKeyGeneration?: string;
   /** Bedrock model (inference profile) used by analysis. */
   llmModelId: string;
   /**
@@ -2054,6 +2064,25 @@ export class AppStack extends Stack {
     const apiOrigin = new HttpOrigin(`${httpApi.apiId}.execute-api.${this.region}.amazonaws.com`, {
       customHeaders: { 'x-knoria-origin': originValue },
     });
+    const apiBehavior: BehaviorOptions = {
+      origin: apiOrigin,
+      viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
+      allowedMethods: AllowedMethods.ALLOW_ALL,
+      cachePolicy: CachePolicy.CACHING_DISABLED,
+      originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+      responseHeadersPolicy,
+    };
+    // A new DB user's password, encrypted by CloudFront at the edge on the one path that
+    // carries it (field-level encryption): an install's only, as the connections are.
+    const passwordEncryption =
+      names.id === undefined
+        ? undefined
+        : new PasswordFieldEncryption(this, 'PasswordEncryption', {
+            prefix: connectionPrefix(names.id),
+            repoRoot: props.repoRoot,
+            generations: props.passwordKeyGenerations,
+            activeGeneration: props.activePasswordKeyGeneration,
+          });
     const distribution = new Distribution(this, 'Distribution', {
       defaultRootObject: 'index.html',
       // Standard logging to the access logs bucket (its ACL grant is CloudFront's to add).
@@ -2070,14 +2099,10 @@ export class AppStack extends Stack {
         ],
       },
       additionalBehaviors: {
-        '/api/*': {
-          origin: apiOrigin,
-          viewerProtocolPolicy: ViewerProtocolPolicy.HTTPS_ONLY,
-          allowedMethods: AllowedMethods.ALLOW_ALL,
-          cachePolicy: CachePolicy.CACHING_DISABLED,
-          originRequestPolicy: OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
-          responseHeadersPolicy,
-        },
+        // First, ahead of /api/* (CloudFront takes the first pattern that matches): the
+        // API's behavior with the encryption (its ID set below, which CDK has no prop for).
+        ...(passwordEncryption ? { [PASSWORD_PATH]: apiBehavior } : {}),
+        '/api/*': apiBehavior,
         // The knowledge steward, streamed from AgentCore Runtime. A turn may be quiet while
         // it measures; the steward sends a heartbeat well inside the read timeout.
         '/steward/*': {
@@ -2123,6 +2148,12 @@ export class AppStack extends Stack {
         },
       },
     });
+    if (passwordEncryption) {
+      (distribution.node.defaultChild as CfnDistribution).addPropertyOverride(
+        'DistributionConfig.CacheBehaviors.0.FieldLevelEncryptionId',
+        passwordEncryption.configId,
+      );
+    }
     const appUrl = `https://${distribution.distributionDomainName}`;
     // An administrator created by AdminCreateUser (a CloudShell install's first sign-in,
     // scripts/cloudshell/build-deploy.sh) is mailed where to sign in, as whom, and the
@@ -2268,7 +2299,7 @@ export class AppStack extends Stack {
     apiFunction.addEnvironment('KNORIA_SOURCE_FUNCTION_NAME', worker.functionName);
     // JDBC connections Knoria makes in this account (way B): their own functions and roles,
     // an install's only (their names are under its id).
-    if (names.id !== undefined) {
+    if (names.id !== undefined && passwordEncryption) {
       new ManagedConnections(this, 'ManagedConnections', {
         installId: names.id,
         repoRoot: props.repoRoot,
@@ -2276,6 +2307,7 @@ export class AppStack extends Stack {
         workerRole,
         api: apiFunction,
         accessLogs: logsTo,
+        passwordEncryption,
       });
     }
     worker.addEnvironment(
