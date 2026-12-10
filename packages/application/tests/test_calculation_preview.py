@@ -410,7 +410,7 @@ def test_split_children_inherit_inline_observation_policy(monkeypatch, parallel,
 
     observed = []
 
-    def answer(self, question, _scope, _watch=None):
+    def answer(self, question, _scope, _watch=None, spent=None):
         if question.parent_id:
             defer(lambda: observed.append(question.id))
             return {"status": "answered", "answer": calculated()}
