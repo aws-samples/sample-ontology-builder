@@ -1267,8 +1267,13 @@ export interface paths {
          * @description An editor confirms an answer is right: it is kept as a case (verified_examples), the
          *     computation questions alike are written with, its spec where the QuerySpec computed it,
          *     else its SQL; and a reference case expecting the values it gave (_keep_as_reference).
-         *     The same answer confirmed again, or by two editors at once, is one case. Its words in
-         *     the project's languages and its search records are prepared in the worker after.
+         *     The same answer confirmed again, or by two editors at once, is one case: confirming it
+         *     again keeps the case it was (its reference case kept, if none is), never one checked
+         *     anew. A case no longer shown (its documents' definitions changed since, or kept before
+         *     they were recorded; the knowledge computing it otherwise) is not brought back so: the
+         *     question asked again is read with the knowledge and definitions as they are now, and
+         *     that new answer confirmed is a case of its own. Its words in the project's languages
+         *     and its search records are prepared in the worker after.
          */
         post: operations["verify_projects__project_id__questions__question_id__verify_post"];
         delete?: never;

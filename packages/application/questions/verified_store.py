@@ -26,7 +26,9 @@ FORMAT = 2
 
 # usable: shown to the writers it may be shown to. needs_review: the knowledge since
 # computes it otherwise (its SQL compiles to another); suspended: it no longer compiles,
-# or a source it read is gone. Neither is shown until a person confirms it again.
+# or a source it read is gone. Neither is shown again, nor made usable by confirming its
+# answer again: its question asked again, on the knowledge and definitions as they are
+# now, and that new answer confirmed is a case of its own.
 CaseStatus = Literal["usable", "needs_review", "suspended"]
 
 
