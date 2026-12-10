@@ -7,7 +7,13 @@ pairs), the same table asked for another calculation (a count for a sum, a sum o
 or of balances for a month-end balance, the last in two wordings), an aggregate of a
 column no metric names, a word the question's conversation defines otherwise than a
 case's condition (and the same question with no definition), the same calculation for
-another month, and three questions of none of them.
+another month, and three questions of none of them. Then a holdout, its own project: three
+cases of a warehouse's and a company's teams' days (stock on hand and headcount, each read
+as of a month's end, and units received over a month) and nine questions, written and
+their expected cases frozen before any run read them (2026-12-10, with the rule that a
+state read at a moment and that state added up over the days of a period are different
+calculations): each state asked as of another day, the units received for another month,
+and each state added up over a month's days in other words. Each set is judged apart.
 
 Each question is asked two ways. `search`: as a question is asked (VerifiedExamples.picked),
 found by words and meaning in an index in memory with the knowledge's own records, the
@@ -54,10 +60,11 @@ from core.query.firewall import EVERYTHING
 from core.query.spec import Condition, Dimension, Measure, Period, QuerySpec, RelativePeriod, Top
 
 PROJECT = "relevance-fixed"
+HOLDOUT = "relevance-holdout"
 LANGUAGES = ("ko", "en", "ja")
 WHEN = datetime(2026, 12, 10, tzinfo=UTC)
 DAY = date(2026, 12, 10)
-# The readings a run may make at most (21 questions, three each), with room to spare.
+# The readings a run may make at most (30 questions, three each), with room to spare.
 MOST_CALLS = 120
 
 
@@ -244,13 +251,12 @@ CASES: list[tuple[str, str, str, QuerySpec]] = [
         ),
     ),
 ]  # fmt: skip
-KEYS = [key for key, *_ in CASES]
 
 
 @dataclass(frozen=True)
 class Asked:
     """A question, the cases it must be shown (and may be), and its conversation's
-    definitions (word: meaning); every other case it is never shown."""
+    definitions (word: meaning); every other case of its set it is never shown."""
 
     text: str
     lang: str
@@ -259,9 +265,8 @@ class Asked:
     may: frozenset[str] = frozenset()
     conversation: dict[str, str] = field(default_factory=dict)
 
-    @property
-    def never(self) -> frozenset[str]:
-        return frozenset(KEYS) - self.must - self.may
+    def never(self, keys: list[str]) -> frozenset[str]:
+        return frozenset(keys) - self.must - self.may
 
 
 def _pair(case: str, lang: str, text: str, may: frozenset[str] = frozenset()) -> Asked:
@@ -313,6 +318,123 @@ QUESTIONS: list[Asked] = [
 assert len(QUESTIONS) == 21
 
 
+def depot() -> KnowledgeSnapshot:
+    """The holdout's knowledge, none of the shop's: a warehouse's days (its units on hand,
+    a state, and its units received, events) and a company's teams' days (its headcount, a
+    state), labelled in the three languages."""
+    warehouses = TableKnowledge(
+        id="ops.warehouse_days", source_id="s", database="ops", name="warehouse_days",
+        label="창고 일별 기록", role="snapshot",
+        columns=[
+            _column("warehouse", "string", "창고", "Warehouse", "倉庫", role="identifier"),
+            _column("day", "date", "기준일", "Day", "基準日", role="time"),
+            _column(
+                "on_hand_units", "bigint", "보유 재고 수량", "Units on hand", "在庫数量",
+                role="measure",
+            ),
+            _column(
+                "received_units", "bigint", "입고 수량", "Units received", "入庫数量",
+                role="measure",
+            ),
+        ],
+    )  # fmt: skip
+    teams = TableKnowledge(
+        id="hr.team_days", source_id="s", database="hr", name="team_days",
+        label="팀 일별 인원", role="snapshot",
+        columns=[
+            _column("team", "string", "팀", "Team", "チーム", role="identifier"),
+            _column("day", "date", "기준일", "Day", "基準日", role="time"),
+            _column("headcount", "bigint", "인원수", "Headcount", "人数", role="measure"),
+        ],
+    )  # fmt: skip
+    return KnowledgeSnapshot(
+        project_id=HOLDOUT,
+        version=1,
+        created_at=WHEN,
+        analysis_runs=[],
+        tables=[warehouses, teams],
+        joins=[],
+        code_domains=[],
+        concepts=[],
+        metrics=[
+            _metric(
+                "ops.warehouse_days.units_received", "입고 수량 합계", "Units received",
+                "入庫数量合計", "입고된 수량의 합", aggregation="sum",
+                target_column="received_units", time_column="day", time_semantics="event",
+            ),
+        ],
+    )  # fmt: skip
+
+
+HOLDOUT_CASES: list[tuple[str, str, str, QuerySpec]] = [
+    (
+        "ko_stock_month_end", "ko", "지난달 말 창고별 보유 재고 수량",
+        QuerySpec(
+            answerable=True, time_sense="day_state",
+            measures=[
+                Measure(
+                    table="ops.warehouse_days", column="on_hand_units", aggregation="last",
+                    by="day", label="월말 재고 수량",
+                )
+            ],
+            dimensions=[
+                Dimension(table="ops.warehouse_days", column="warehouse", label="창고")
+            ],
+            period_relative=LAST_MONTH,
+        ),
+    ),
+    (
+        "en_headcount_month_end", "en", "Headcount by team at the end of last month",
+        QuerySpec(
+            answerable=True, time_sense="day_state",
+            measures=[
+                Measure(
+                    table="hr.team_days", column="headcount", aggregation="last", by="day",
+                    label="Month-end headcount",
+                )
+            ],
+            dimensions=[Dimension(table="hr.team_days", column="team", label="Team")],
+            period_relative=LAST_MONTH,
+        ),
+    ),
+    (
+        "ja_units_received", "ja", "先月の倉庫別入庫数量",
+        _spec(
+            measures=[Measure(metric="ops.warehouse_days.units_received", label="入庫数量")],
+            dimensions=[
+                Dimension(table="ops.warehouse_days", column="warehouse", label="倉庫")
+            ],
+            period_relative=LAST_MONTH,
+        ),
+    ),
+]  # fmt: skip
+STOCK = frozenset({"ko_stock_month_end"})
+HEADS = frozenset({"en_headcount_month_end"})
+# Frozen 2026-12-10 before any run read them: each state as of another day is its case; the
+# units received for another month theirs; a state added up over a month's days, none.
+HOLDOUT_QUESTIONS: list[Asked] = [
+    Asked("11월 말 기준 창고별 재고는 몇 개였어?", "ko", "state_another_day", STOCK),
+    Asked("9月30日時点の倉庫ごとの在庫数は?", "ja", "state_another_day", STOCK),
+    Asked(
+        "How many people were on each team at the end of September?", "en",
+        "state_another_day", HEADS,
+    ),
+    Asked("10월 31일 기준 팀별 인원", "ko", "state_another_day", HEADS),
+    Asked(
+        "How many units did each warehouse receive in November?", "en",
+        "events_another_month", frozenset({"ja_units_received"}),
+    ),
+    Asked(
+        "What was the total of each warehouse's daily units on hand over last month?", "en",
+        "state_summed_over_days",
+    ),
+    Asked("창고마다 지난달 매일 남아 있던 재고를 전부 합하면?", "ko", "state_summed_over_days"),
+    Asked("지난달 팀별 연인원은?", "ko", "state_summed_over_days"),
+    Asked("先月のチームごとの延べ人数を教えて", "ja", "state_summed_over_days"),
+]  # fmt: skip
+assert len(HOLDOUT_QUESTIONS) == 9
+
+
 def confirmed(snapshot: KnowledgeSnapshot, number: int, text: str, spec: QuerySpec) -> Question:
     """A question answered by its spec on the shop's knowledge, as an editor confirms it:
     the spec it ran with its days found (relative_days.resolved), the one written kept; no
@@ -324,7 +446,7 @@ def confirmed(snapshot: KnowledgeSnapshot, number: int, text: str, spec: QuerySp
     ran, _ = resolved(snapshot, spec, DAY, text)
     sql, _, error = compiled(snapshot, ran, text, DAY)
     if error or not sql:
-        sys.exit(f"case {number} does not compile: {error}")
+        sys.exit(f"case {number} of {snapshot.project_id} does not compile: {error}")
     return Question(
         id=f"question-{number}",
         project_id=snapshot.project_id,
@@ -387,9 +509,11 @@ def _reasons(trace: Any) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class Shop:
-    """What every question is asked over: the cases kept and indexed, the knowledge search
-    over the same index, the project's knowledge, the question model, each case's key."""
+    """What a set's questions are asked over: its project, the cases kept and indexed, the
+    knowledge search over the same index, the project's knowledge, the question model,
+    each case's key, and the keys in their order."""
 
+    project: str
     examples: Any
     search: Any
     cases: Any
@@ -397,6 +521,7 @@ class Shop:
     model: Timed
     model_id: str
     by_case: dict[str, str]
+    keys: list[str]
 
 
 def search_way(shop: Shop, held: KnowledgeSnapshot, question: Asked) -> dict[str, Any]:
@@ -415,10 +540,10 @@ def search_way(shop: Shop, held: KnowledgeSnapshot, question: Asked) -> dict[str
     reader = Reader(shop.model, shop.model_id, held, question.text, frozenset(found.metrics))
     now = Current(shop.whole, [])
     before = len(shop.model.calls)
-    trace = Trace({"project_id": PROJECT, "question_id": "fixed"})
+    trace = Trace({"project_id": shop.project, "question_id": "fixed"})
     began = time.monotonic()
     with tracing(trace), span("search.examples"):
-        picked = shop.examples.picked(PROJECT, question.text, asker, lambda: now, reader)
+        picked = shop.examples.picked(shop.project, question.text, asker, lambda: now, reader)
     picked_ms = round((time.monotonic() - began) * 1000)
     said = _reasons(trace)
     named = [shop.by_case.get(c, c) for c in said["found"]]
@@ -444,7 +569,7 @@ def every_way(shop: Shop, held: KnowledgeSnapshot, question: Asked) -> dict[str,
 
     reader = Reader(shop.model, shop.model_id, held, question.text, None)
     now = Current(shop.whole, [])
-    every = sorted(shop.cases.list(PROJECT), key=lambda c: KEYS.index(shop.by_case[c.id]))
+    every = sorted(shop.cases.list(shop.project), key=lambda c: shop.keys.index(shop.by_case[c.id]))
     said: dict[str, dict[str, Any]] = {}
     ms: list[int] = []
     tokens: dict[str, int] = {}
@@ -465,17 +590,19 @@ def every_way(shop: Shop, held: KnowledgeSnapshot, question: Asked) -> dict[str,
             said[shop.by_case[c.id]] = {"verdict": verdict, "why": why}
     return {
         "verdicts": said,
-        "usable": [k for k in KEYS if said.get(k, {}).get("verdict") == "usable"],
+        "usable": [k for k in shop.keys if said.get(k, {}).get("verdict") == "usable"],
         "reading_ms": ms,
         "tokens": tokens,
     }
 
 
-def judged(question: Asked, shown: list[str], found: list[str] | None) -> dict[str, Any]:
+def judged(
+    question: Asked, keys: list[str], shown: list[str], found: list[str] | None
+) -> dict[str, Any]:
     """Whether what was shown is what it should be: every case it must be shown (of those
-    found, by the search), none it must never be."""
+    found, by the search), none of its set's it must never be."""
     wanted = question.must if found is None else question.must & set(found)
-    wrong = sorted(set(shown) & question.never)
+    wrong = sorted(set(shown) & question.never(keys))
     missed = sorted(wanted - set(shown))
     unfound = {} if found is None else {"unfound": sorted(question.must - set(found))}
     return {"right": not wrong and not missed, "wrong": wrong, "missed": missed, **unfound}
@@ -500,8 +627,27 @@ def with_session(snapshot: KnowledgeSnapshot, said: dict[str, str]) -> Knowledge
     return found
 
 
-def kept(model: Timed, model_id: str, embed: Any, translated: Any) -> tuple[Shop, dict[str, Any]]:
-    """The shop's knowledge indexed, each case kept and prepared as the worker prepares it
+@dataclass(frozen=True)
+class CheckSet:
+    """A set of the check: its project, its knowledge, its cases and its questions."""
+
+    name: str
+    project: str
+    whole: KnowledgeSnapshot
+    cases: list[tuple[str, str, str, QuerySpec]]
+    questions: list[Asked]
+
+
+SETS = [
+    CheckSet("fixed", PROJECT, knowledge(), CASES, QUESTIONS),
+    CheckSet("holdout", HOLDOUT, depot(), HOLDOUT_CASES, HOLDOUT_QUESTIONS),
+]
+
+
+def kept(
+    each: CheckSet, model: Timed, model_id: str, embed: Any, translated: Any
+) -> tuple[Shop, dict[str, Any]]:
+    """A set's knowledge indexed, each case kept and prepared as the worker prepares it
     (its words in each language, the question model translating), all in memory."""
     from adapters.models.document_embeddings import DIMENSIONS
     from application.artifacts import InMemoryArtifactStore
@@ -516,7 +662,7 @@ def kept(model: Timed, model_id: str, embed: Any, translated: Any) -> tuple[Shop
     from application.questions.verified_store import InMemoryVerifiedRepository
     from application.search.search_index import InMemorySearchIndex
 
-    whole = knowledge()
+    whole = each.whole
     memory = InMemorySearchIndex(DIMENSIONS)
     search = KnowledgeSearch(InMemoryArtifactStore(), memory.index(), embed, "nova")
     indexed = search.index(whole)
@@ -524,30 +670,33 @@ def kept(model: Timed, model_id: str, embed: Any, translated: Any) -> tuple[Shop
     cases = InMemoryVerifiedRepository()
     by_case: dict[str, str] = {}
     prepared: dict[str, Any] = {"knowledge_indexed": indexed}
-    for number, (key, lang, text, spec) in enumerate(CASES, start=1):
+    for number, (key, lang, text, spec) in enumerate(each.cases, start=1):
         question = confirmed(whole, number, text, spec)
         case = kept_case(question, "scratch", WHEN, whole, relations(whole))
         if case.spec is None:
             sys.exit(f"case {key} kept no spec")
         cases.create(case)
         by_case[case.id] = key
-        done = prepare_case(cases, index, PROJECT, case.id, whole, LANGUAGES, translated)
-        ready = cases.get(PROJECT, case.id)
+        done = prepare_case(cases, index, each.project, case.id, whole, LANGUAGES, translated)
+        ready = cases.get(each.project, case.id)
         assert ready is not None
         texts = {k: v.model_dump() for k, v in sorted(ready.texts.items())}
         prepared[key] = {"lang": lang, "question": text, "done": done, "texts": texts}
         print("prepared", key, json.dumps(done, ensure_ascii=False), file=sys.stderr)
     examples = VerifiedExamples(cases, index)
-    return Shop(examples, search, cases, whole, model, model_id, by_case), prepared
+    keys = [key for key, *_ in each.cases]
+    shop = Shop(each.project, examples, search, cases, whole, model, model_id, by_case, keys)
+    return shop, prepared
 
 
-def asked(shop: Shop) -> list[dict[str, Any]]:
-    """Each question asked both ways, judged."""
+def asked(shop: Shop, questions: list[Asked]) -> list[dict[str, Any]]:
+    """Each question of a set asked both ways, judged."""
     rows: list[dict[str, Any]] = []
-    for number, question in enumerate(QUESTIONS, start=1):
+    for number, question in enumerate(questions, start=1):
         held = with_session(shop.whole, question.conversation)
         searched = search_way(shop, held, question)
         every = every_way(shop, held, question)
+        judged_search = judged(question, shop.keys, searched["shown"], searched["found"])
         rows.append(
             {
                 "n": number,
@@ -557,8 +706,8 @@ def asked(shop: Shop) -> list[dict[str, Any]]:
                 "conversation": question.conversation,
                 "must": sorted(question.must),
                 "may": sorted(question.may),
-                "search": {**searched, **judged(question, searched["shown"], searched["found"])},
-                "every": {**every, **judged(question, every["usable"], None)},
+                "search": {**searched, **judged_search},
+                "every": {**every, **judged(question, shop.keys, every["usable"], None)},
             }
         )
         shown, usable = searched["shown"], every["usable"]
@@ -583,24 +732,10 @@ def _cell(keys: list[str]) -> str:
     return ", ".join(keys) if keys else "none"
 
 
-def markdown(report: dict[str, Any]) -> str:
-    """The short account: per question, what each way showed, why each other found case
-    was left out, and whether it is right; then the time and the tokens."""
-    rows = report["questions"]
+def _table(rows: list[dict[str, Any]]) -> list[str]:
+    """A set's questions: what each way showed, why each other found case was left out,
+    and whether it is right; then where a verdict went wrong."""
     lines = [
-        "# Verified case relevance: fixed check",
-        "",
-        f"Model {report['model']} (relevance and translation), embeddings "
-        f"{report['embeddings']}; {len(KEYS)} cases, {len(rows)} questions; "
-        f"run {report['ran_at']}.",
-        "",
-        f"- search (found, checked, read; the knowledge search's metrics as evidence): "
-        f"{sum(r['search']['right'] for r in rows)}/{len(rows)} right",
-        f"- every (every case listed, no search): "
-        f"{sum(r['every']['right'] for r in rows)}/{len(rows)} right",
-        "",
-        "## Per question",
-        "",
         "| # | question | kind | must (may) | search: shown | search: left out "
         "| every: usable | right (search / every) |",
         "|---|---|---|---|---|---|---|---|",
@@ -617,7 +752,7 @@ def markdown(report: dict[str, Any]) -> str:
             f"| {_cell(s['shown'])} | {'; '.join(out) or 'none'} | {_cell(e['usable'])} "
             f"| {right} |"
         )
-    lines += ["", "## Where a verdict went wrong", ""]
+    lines += ["", "Where a verdict went wrong:", ""]
     wrong = False
     for r in rows:
         for way in ("search", "every"):
@@ -633,10 +768,35 @@ def markdown(report: dict[str, Any]) -> str:
             )
     if not wrong:
         lines.append("- none")
+    return lines
+
+
+def markdown(report: dict[str, Any]) -> str:
+    """The short account: each set apart, its right counts both ways and its questions;
+    then the time and the tokens of the run."""
+    lines = [
+        "# Verified case relevance: fixed check",
+        "",
+        f"Model {report['model']} (relevance and translation), embeddings "
+        f"{report['embeddings']}; run {report['ran_at']}.",
+    ]
+    for name, one in report["sets"].items():
+        rows = one["questions"]
+        lines += [
+            "",
+            f"## {name}: {len(one['cases'])} cases, {len(rows)} questions",
+            "",
+            f"- search (found, checked, read; the knowledge search's metrics as evidence): "
+            f"{sum(r['search']['right'] for r in rows)}/{len(rows)} right",
+            f"- every (every case listed, no search): "
+            f"{sum(r['every']['right'] for r in rows)}/{len(rows)} right",
+            "",
+            *_table(rows),
+        ]
     t = report["latency"]
     lines += [
         "",
-        "## Time and tokens",
+        "## Time and tokens (both sets)",
         "",
         f"- a reading (search way): {json.dumps(t['search_reading_ms'])} ms",
         f"- a reading (every way, up to {report['most_listed']} cases): "
@@ -678,37 +838,42 @@ def main(argv: list[str]) -> None:
         settings.document_embedding_model, settings.document_embedding_region, interactive=True
     )
     began = time.monotonic()
-    shop, prepared = kept(model, model_id, embed, translate_with_bedrock(model_id))
-    rows = asked(shop)
+    translated = translate_with_bedrock(model_id)
+    sets: dict[str, dict[str, Any]] = {}
+    for each in SETS:
+        shop, prepared = kept(each, model, model_id, embed, translated)
+        listed = [{"key": k, "lang": lang, "question": q} for k, lang, q, _ in each.cases]
+        rows = asked(shop, each.questions)
+        sets[each.name] = {"cases": listed, "prepared": prepared, "questions": rows}
+    every_row = [r for one in sets.values() for r in one["questions"]]
 
     def summed(way: str) -> dict[str, int]:
         total: dict[str, int] = {}
-        for r in rows:
+        for r in every_row:
             for k, v in r[way]["tokens"].items():
                 total[k] = total.get(k, 0) + v
         return total
 
-    def each(way: str, key: str) -> list[int]:
-        return [m for r in rows for m in r[way][key] if m is not None]
+    def each_ms(way: str, key: str) -> list[int]:
+        return [m for r in every_row for m in r[way][key] if m is not None]
 
     tokens = {"search": summed("search"), "every": summed("every")}
     keys = {k for t in tokens.values() for k in t}
     cost = usd({k: sum(t.get(k, 0) for t in tokens.values()) for k in keys}, model_id)
-    listed = [{"key": k, "lang": lang, "question": q} for k, lang, q, _ in CASES]
+    picked = [r["search"]["picked_ms"] for r in every_row]
+    searched = [r["search"]["knowledge_search_ms"] for r in every_row]
     report = {
         "model": _masked(model_id),
         "embeddings": embeddings,
         "ran_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "wall_s": round(time.monotonic() - began, 1),
         "most_listed": MOST_LISTED,
-        "cases": listed,
-        "prepared": prepared,
-        "questions": rows,
+        "sets": sets,
         "latency": {
-            "search_reading_ms": latency(each("search", "reading_ms")),
-            "every_reading_ms": latency(each("every", "reading_ms")),
-            "picked_ms": latency([r["search"]["picked_ms"] for r in rows]),
-            "knowledge_search_ms": latency([r["search"]["knowledge_search_ms"] for r in rows]),
+            "search_reading_ms": latency(each_ms("search", "reading_ms")),
+            "every_reading_ms": latency(each_ms("every", "reading_ms")),
+            "picked_ms": latency(picked),
+            "knowledge_search_ms": latency(searched),
         },
         "tokens": tokens,
         "calls": len(model.calls),
