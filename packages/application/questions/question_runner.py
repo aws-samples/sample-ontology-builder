@@ -440,7 +440,7 @@ class QuestionRunner(TermLearning, NewestData):
         scope: DataScope | None = None
         try:
             scope = self.scopes(question.project_id, question.asked_by)
-            finished = self._answer(question, scope, watch, calls)
+            finished = self._answer(question, scope, watch, spent=calls)
         except Exception as error:
             log.exception("run failed")
             crashed = True
