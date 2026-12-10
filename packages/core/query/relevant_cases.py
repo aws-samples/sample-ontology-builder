@@ -6,8 +6,8 @@ verified_examples: words merged with meaning past a cosine, every case of a smal
 kept), and found is not relevant: in the 2026-12-10 retrieval check an unrelated Korean
 question's nearest case was nearer by meaning (0.60) than a right English-to-Korean pair
 (0.53), and a case of the same table is no case of the same calculation (a month-end
-balance for a monthly sum). A case whose condition reads a word otherwise than the
-question's definitions in hand would be copied against them.
+balance for each day's balance added up over a month). A case whose condition reads a word
+otherwise than the question's definitions in hand would be copied against them.
 
 So the cases left after the search and the checks (verified_examples.excluded) are read in
 one request beside the question: for each, whether it offers a business topic or a
@@ -20,7 +20,10 @@ it was read with, and the code's evidence of its metrics: those the question's k
 search found (none ran: None), those whose name the question says (`named_metrics`, by the
 knowledge's own names). A metric found or named is strong evidence, never a requirement:
 an aggregate of columns, a compound calculation names none. Another period or value
-alone leaves a case usable (the same revenue for another month).
+alone leaves a case usable (the same revenue for another month). A state read at a moment
+stays that state summed or ranked across what holds it then, and is another calculation
+added up over a period's days: words that leave open which axis they add it up along are
+read unclear (the 2026-12-10 review), and the case is left out.
 
 The model answers each case usable, unrelated, conflicts or unclear, with a short reason.
 Only a case read usable is shown; any other verdict, a case it said nothing of, or said two
