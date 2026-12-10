@@ -1119,6 +1119,48 @@ def test_a_confirmed_queryspec_answer_is_shown_to_a_question_alike_s_writer_as_i
     assert model.questions and not any('"worked_examples"' in q for q in model.questions)
 
 
+def test_a_reading_of_its_cases_past_the_pick_s_time_is_never_read_and_billed_to_it(
+    app, client, project_id, as_user, model, source_queries, monkeypatch, caplog
+):
+    """The model reading a question's confirmed cases answers past the pick's time
+    (verified_examples.PICK_S): its writer is written without them, never waiting for
+    the reading, and what the reading spent is the question's once it ends, kept on its
+    answer (QuestionRunner._billed_late; 2026-12-10 review §5)."""
+    import time
+
+    from application.questions import verified_examples
+    from core.analysis.athena import QueryResult
+    from core.query.relevant_cases import TOOL
+
+    connected(client, project_id, as_user)
+    searched_cases(app)
+    model.converse = model.answering
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    first = ask(client, project_id, as_user("alice"), "재구매 건수").json()
+    client.post(f"/projects/{project_id}/questions/{first['id']}/verify", headers=as_user("alice"))
+    cases_read(model)
+    reading = model.converse
+
+    def slow(**request):
+        if request.get("toolConfig", {}).get("toolChoice", {}).get("tool", {}).get("name") == TOOL:
+            time.sleep(0.6)
+        return reading(**request)
+
+    model.converse = slow
+    monkeypatch.setattr(verified_examples, "PICK_S", 0.2)
+    model.questions.clear()
+    with caplog.at_level("INFO"):
+        asked = ask(client, project_id, as_user("alice"), "재구매 건수 알려줘").json()
+    assert model.questions and not any('"worked_examples"' in q for q in model.questions)
+    # The reading ended after the answer was kept, and was waited for: its 1000 tokens in.
+    assert len(model.read) == 1
+    stored = app.state.question_runner.questions.get(project_id, asked["id"])
+    assert stored is not None and stored.answer is not None
+    assert stored.answer.tokens["input"] >= 1000
+    assert f"question.late_tokens question={asked['id']}" in caplog.text
+
+
 def test_an_answer_kept_before_its_definitions_were_recorded_holds_once_asked_again(
     app, client, project_id, as_user, model, source_queries
 ):
