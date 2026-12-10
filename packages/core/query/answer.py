@@ -27,7 +27,7 @@ from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
-from core.query import asked_outputs, spec_edit, told_parts
+from core.query import asked_outputs, joined_text, spec_edit, told_parts
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
@@ -2095,17 +2095,28 @@ def _spec_unshown(
     spec: QuerySpec, compiled: _Ready, found: Answer
 ) -> tuple[Answer, Fallthrough, str] | None:
     """What the spec's result does not show of what its writer recorded the question asks
-    (asked_outputs.unshown on its columns, as a later path's result is held): the answer
-    refused saying so, its rows not shown, the fall-through passing the question on, and
-    what to send back. Never served: of 45 such answers over four BIRD-Interact full runs
-    (2026-12-06/07) 2 were right, a later path's answer or none is the answer. Sent back
-    only for an output the writer named a column for that is not there (a label written
-    otherwise, a figure left out); one it left without a column (no field here shows it)
-    or asked as a list or an object (no spec shows one) is passed on as it is. None when
-    every recorded output is shown, or when the query names its own columns (a funnel)."""
+    (asked_outputs.unshown on its columns, as a later path's result is held, and on what
+    each output joins its values by: joined_text.in_spec): the answer refused saying so,
+    its rows not shown, the fall-through passing the question on, and what to send back.
+    Never served: of 45 such answers over four BIRD-Interact full runs (2026-12-06/07) 2
+    were right, a later path's answer or none is the answer. Sent back only for an output
+    the writer named a column for that is not there (a label written otherwise, a figure
+    left out), or joined text its list measure joins by another separator than recorded;
+    one it left without a column (no field here shows it), asked as a JSON array or an
+    object (no spec shows one), or asked as joined text no list measure shows, is passed
+    on as it is. Joined text a list measure shows by its separator is shown (2026-12-10:
+    held to a JSON array before, a list measure's joined text was never the spec's
+    answer). None when every recorded output is shown, or when the query names its own
+    columns (a funnel)."""
     if not spec.outputs or compiled.labels:
         return None
-    missed = asked_outputs.unshown(spec.outputs, found.columns, found.column_types, found.rows)
+    missed = asked_outputs.unshown(
+        spec.outputs,
+        found.columns,
+        found.column_types,
+        found.rows,
+        joined=joined_text.in_spec(spec),
+    )
     if not missed:
         return None
     params = {"outputs": ", ".join(asked_outputs.said(missed))}
@@ -2126,7 +2137,7 @@ def _spec_unshown(
         reason=note(ASKED_UNSHOWN, **params).text,
         sql=found.sql,
     )
-    named = [u for u in missed if u.why == "missing" and u.output.column.strip()]
+    named = [u for u in missed if u.why in ("missing", "separator") and u.output.column.strip()]
     resend = f"{asked_outputs.sent_back(named)}\n{_SPEC_UNSHOWN}" if named else ""
     return refused, fell, resend
 
