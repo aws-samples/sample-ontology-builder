@@ -137,6 +137,21 @@ wheels = [
 ]
 
 [[package]]
+name = "aws-encryption-sdk"
+version = "4.0.7"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "attrs" },
+    { name = "boto3" },
+    { name = "cryptography" },
+    { name = "wrapt" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e9/53/55ecb0152d2a38ac26fa79b45964eb1336907089de6c445c397bed3ea95a/aws_encryption_sdk-4.0.7.tar.gz", hash = "sha256:3fa7d2e799f34e841e31aed3d725054bdcdda7b1578066d0a9b7c65bd192e594", size = 261467, upload-time = "2026-09-04T20:20:20.076Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bb/7f/4f97f0bbc35a325f4327f18fd1fc4e781d9888e4d1f3d79ba4bc455ae145/aws_encryption_sdk-4.0.7-py2.py3-none-any.whl", hash = "sha256:5cf36bd8ecfa35cc87dfaba91910bd999bb211588172c3fcc8273f9cb54cf776", size = 99256, upload-time = "2026-09-04T20:20:18.786Z" },
+]
+
+[[package]]
 name = "bedrock-agentcore"
 version = "1.1.5"
 source = { registry = "https://pypi.org/simple" }
@@ -919,6 +934,7 @@ dependencies = [
     { name = "mangum" },
     { name = "pydantic-settings" },
     { name = "pyjwt", extra = ["crypto"] },
+    { name = "python-multipart" },
     { name = "websockets" },
 ]
 
@@ -940,6 +956,7 @@ requires-dist = [
     { name = "mangum", specifier = ">=0.22.0" },
     { name = "pydantic-settings", specifier = ">=2.15.0" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.14.0" },
+    { name = "python-multipart", specifier = ">=0.0.32" },
     { name = "websockets", specifier = ">=17.1,<18" },
 ]
 
@@ -1140,6 +1157,7 @@ name = "knoria-worker"
 version = "0.1.0"
 source = { editable = "packages/apps/worker" }
 dependencies = [
+    { name = "aws-encryption-sdk" },
     { name = "boto3" },
     { name = "knoria-adapters" },
     { name = "knoria-application" },
@@ -1149,6 +1167,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aws-encryption-sdk", specifier = ">=4.0.7" },
     { name = "boto3", specifier = ">=1.44.15" },
     { name = "knoria-adapters", editable = "packages/adapters" },
     { name = "knoria-application", editable = "packages/application" },

@@ -611,7 +611,8 @@
       "s3:ListBucket",
       "glue:UpdateConnection",
       "cloudformation:CreateChangeSet",
-      "lambda:InvokeFunction"
+      "lambda:InvokeFunction",
+      "kms:Decrypt"
     ],
     "not_made": {},
     "own": [

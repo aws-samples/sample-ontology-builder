@@ -238,3 +238,43 @@
   - `aws sqs get-queue-attributes --attribute-names Policy`로 감사 실패 큐 정책에 SecureTransport Deny가 있는지 본다.
   - 함수의 `KNORIA_COMMIT`과 태스크 정의의 리비전·환경으로 배포된 커밋을 확인한다.
 - **되돌리기**: 이 커밋 이전 Ontop·App으로 배포(`rollback-to`). 토픽 정책과 큐 정책은 그 배포에서 지워진다. 지워진 뒤 `aws sns get-topic-attributes`로 토픽이 기본 정책으로 돌아왔는지 본다.
+
+### 2026-12-10 — 새 DB 사용자 비밀번호를 CloudFront 필드 수준 암호화로 받는다 (PSM CFR7)
+
+- **보안 diff (Knoria-App, 설치 ID가 있는 App만: JDBC 연결 방식 B가 있는 곳)**:
+  - 연결 시작이 바뀐다. 전에는 JSON `POST /projects/{id}/connections`였고, 이제는 form `POST /projects/{id}/connections/start`다. form의 `picked`는 고른 것의 JSON이고, `password`는 새 DB 사용자의 비밀번호다.
+    - 옛 JSON 경로는 없어진다(405).
+    - `picked.new_secret`은 사용자 이름뿐이다(`NewSecret.password` 삭제). JSON에 비밀번호를 적어도 읽지 않는다.
+  - CloudFront behavior가 하나 생긴다: `/api/projects/*/connections/start`이고, `/api/*`보다 앞이다(CloudFront는 먼저 맞는 패턴을 쓴다).
+    - 원점(HTTP API, `x-knoria-origin` 헤더), 캐시·원점 요청·응답 헤더 정책, HTTPS 전용, 모든 메서드는 `/api/*`와 같다.
+    - 다른 점은 필드 수준 암호화 설정(`FieldLevelEncryptionId`)이 붙는 것 하나다. L2에 그 속성이 없어 `CacheBehaviors.0`에 override로 넣는다. 인프라 테스트가 그 behavior가 이 경로인지 확인한다.
+  - 새 리소스:
+    - KMS 키 `PasswordEncryptionKey1`: RSA_2048, ENCRYPT_DECRYPT. 비대칭 키라 자동 교체가 없다. 스택에서 빠지면 30일 대기 뒤 지워진다.
+    - 배포용 함수 `PasswordEncryptionPublicKeyFunction`과 Provider: 배포 때 `kms:GetPublicKey`로 받은 공개 키(DER)를 PEM으로 바꾼다. 개인 키 재료는 없다.
+    - CloudFront PublicKey `knoria-apne2-conn-password-1`.
+    - FLE 프로필(같은 이름): provider ID `knoria-connections`, 필드 `password`.
+    - FLE 설정: `application/x-www-form-urlencoded`만 그 프로필로 암호화한다. 모르는 content type과 query arg 프로필(`fle-profile`)은 원점으로 넘기지 않고 거절한다.
+  - 키 정책(리소스 정책): CDK 기본 문장(계정 루트 `kms:*`)에 Deny 한 문장을 더한다. `aws:PrincipalArn`이 provisioner 역할이 아니면 모든 주체(`AWS *`)의 `kms:Decrypt`와 `kms:ReEncrypt*`를 거부한다. 계정 루트와 관리자, API 역할도 풀지 못한다.
+  - provisioner가 비밀번호를 읽는 방법:
+    - AWS Encryption SDK(4.0.7, Apache-2.0)로 메시지를 읽는다. 데이터 키는 KMS `Decrypt`(`RSAES_OAEP_SHA_256`)로 푼다.
+    - CloudFront가 이 설치의 키로 암호화한 값이 아니면 `password_unreadable`로 거절하고 아무것도 만들지 않는다. execute-api로 직접 보낸 평문, 다른 키나 provider의 값, 데이터 키가 둘 이상인 메시지가 그렇다.
+    - 그때 API는 연결 기록을 지우고 409로 답한다.
+    - 로그에는 오류 종류(SDK 예외 이름, KMS 오류 코드)만 남는다. SDK의 로거는 WARNING 이상만 남긴다. info 줄이 메시지의 암호화 컨텍스트를 적기 때문이다.
+- **IAM**:
+  - provisioner 역할에 `kms:Decrypt` 하나를 더한다. 리소스는 비밀번호 키 ARN이고, 조건은 `kms:EncryptionAlgorithm` = `RSAES_OAEP_SHA_256`다.
+  - 배포용 역할 두 개가 새로 생긴다.
+    - 공개 키 함수의 역할: `kms:GetPublicKey`를 그 키에만, 그리고 기본 Lambda 로그 권한.
+    - Provider 프레임워크의 역할: 공개 키 함수의 `lambda:InvokeFunction`.
+  - API 역할은 바뀌지 않는다. 풀 권한이 없고, 키 정책도 막는다. 고객 쪽 변경은 없다.
+  - docs/aws-calls.txt의 `kms Decrypt` 줄에 provisioner를, docs/narrow-roles.json의 provisioner에 `kms:Decrypt`를 더했다.
+  - 인프라 테스트가 확인하는 것: behavior의 순서와 설정, 키 정책의 Deny, 복호화 권한이 provisioner 역할에만 있는지, 공개 키 함수가 `kms:GetPublicKey`만 갖는지.
+- **화면**: 보이는 것은 바뀌지 않는다. 연결 시작 요청만 form으로 `/connections/start`에 간다. 비밀번호는 UTF-8 base64url(패딩 없음)로 보낸다. 거절 문구 `password_unreadable`을 한국어, 영어, 일본어로 더했다.
+- **확인**: 배포 뒤 다음을 본다. 비밀번호를 드러내지 않고, 고객에게 보이는 것을 만들지 않는다. 자세한 것은 RUNBOOK의 "새 DB 사용자 비밀번호 키"에 있다.
+  - `aws cloudfront get-distribution-config`: 위 behavior가 `/api/*` 앞에 있고 `FieldLevelEncryptionId`가 붙었는지 본다.
+  - `get-field-level-encryption-config`와 `get-field-level-encryption-profile`: content type, 프로필, `password` 필드, provider ID, 두 Forward 값이 false인지 본다.
+  - `aws kms get-key-policy`: Deny 문장의 `aws:PrincipalArn`이 provisioner 역할인지 본다.
+  - 가장자리 확인(가짜 프로젝트 ID, 토큰 없음, 비밀번호 칸에는 임의 문자열): JSON body는 CloudFront가 막는다(4xx, API 로그에 요청 없음). form은 API까지 가서 401이다.
+  - 함수의 `KNORIA_COMMIT`으로 배포된 커밋을 확인한다.
+- **되돌리기**: 이 커밋 이전 App으로 배포(`rollback-to`).
+  - behavior, FLE 설정·프로필·PublicKey, 배포용 함수가 지워진다. KMS 키는 30일 대기 뒤 지워진다.
+  - 화면과 API는 같은 App 배포라 함께 옛 JSON 경로로 돌아간다.

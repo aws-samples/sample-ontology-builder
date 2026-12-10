@@ -339,6 +339,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/connections/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Connection */
+        post: operations["start_connection_projects__project_id__connections_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/connections": {
         parameters: {
             query?: never;
@@ -349,8 +366,7 @@ export interface paths {
         /** List Connections */
         get: operations["list_connections_projects__project_id__connections_get"];
         put?: never;
-        /** Start Connection */
-        post: operations["start_connection_projects__project_id__connections_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11375,15 +11391,15 @@ export interface components {
                 [key: string]: components["schemas"]["Rule"][];
             };
         };
-        /** NewSecret */
+        /**
+         * NewSecret
+         * @description A new DB user, by its name. Its password is in no JSON body: the start form carries
+         *     it in a field CloudFront encrypts at the edge (field-level encryption), and only the
+         *     provisioner decrypts it; a password said here is not read.
+         */
         NewSecret: {
             /** Username */
             username: string;
-            /**
-             * Password
-             * @default
-             */
-            password: string;
         };
         /** Note */
         Note: {
@@ -14893,6 +14909,23 @@ export interface components {
             ablate: ("documents" | "hierarchy" | "knowledge_search")[];
         };
         /**
+         * StartForm
+         * @description How the screen starts a connection: a form, so that CloudFront encrypts its
+         *     `password` field at the edge (field-level encryption on this path, the stack's
+         *     PasswordFieldEncryption) and only the provisioner reads it. `picked` is the choice as
+         *     JSON (a new user by its name alone); `password` a new user's password as CloudFront
+         *     encrypted it, passed on unread.
+         */
+        StartForm: {
+            /** Picked */
+            picked: string;
+            /**
+             * Password
+             * @default
+             */
+            password: string;
+        };
+        /**
          * Stated
          * @description Words of the question that bound what is counted, as it says them: listed by the
          *     writer, then checked by code against the question (its quote is the question's) and
@@ -17631,6 +17664,41 @@ export interface operations {
             };
         };
     };
+    start_connection_projects__project_id__connections_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["StartForm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedConnection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_connections_projects__project_id__connections_get: {
         parameters: {
             query?: never;
@@ -17649,41 +17717,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ManagedConnection"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    start_connection_projects__project_id__connections_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Picked"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ManagedConnection"];
                 };
             };
             /** @description Validation Error */

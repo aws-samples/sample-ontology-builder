@@ -123,6 +123,8 @@ export default {
     no_secret: 'DB 계정을 골라 주세요.',
     no_database: '데이터베이스 이름을 넣어 주세요.',
     db_not_found: '이 DB를 더 이상 찾을 수 없습니다. 목록을 새로 고쳐 주세요.',
+    password_unreadable:
+      '비밀번호를 읽지 못해 아무것도 만들지 않았습니다. Knoria 화면에서 비밀번호를 다시 입력해 연결해 주세요.',
   },
   progress: {
     title: '연결을 만드는 중',

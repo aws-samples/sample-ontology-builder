@@ -129,6 +129,8 @@ export default {
     no_secret: 'DBアカウントを選んでください。',
     no_database: 'データベース名を入れてください。',
     db_not_found: 'このDBが見つからなくなりました。一覧を更新してください。',
+    password_unreadable:
+      'パスワードを読み取れなかったため、何も作成していません。Knoriaの画面でパスワードを入力し直して接続してください。',
   },
   progress: {
     title: '接続を作成しています',

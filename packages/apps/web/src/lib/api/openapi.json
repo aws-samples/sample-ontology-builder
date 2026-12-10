@@ -1007,13 +1007,13 @@
     }
    }
   },
-  "/projects/{project_id}/connections": {
+  "/projects/{project_id}/connections/start": {
    "post": {
     "tags": [
      "connections"
     ],
     "summary": "Start Connection",
-    "operationId": "start_connection_projects__project_id__connections_post",
+    "operationId": "start_connection_projects__project_id__connections_start_post",
     "parameters": [
      {
       "name": "project_id",
@@ -1028,9 +1028,9 @@
     "requestBody": {
      "required": true,
      "content": {
-      "application/json": {
+      "application/x-www-form-urlencoded": {
        "schema": {
-        "$ref": "#/components/schemas/Picked"
+        "$ref": "#/components/schemas/StartForm"
        }
       }
      }
@@ -1057,7 +1057,9 @@
       }
      }
     }
-   },
+   }
+  },
+  "/projects/{project_id}/connections": {
    "get": {
     "tags": [
      "connections"
@@ -30625,19 +30627,14 @@
       "maxLength": 128,
       "minLength": 1,
       "title": "Username"
-     },
-     "password": {
-      "type": "string",
-      "maxLength": 512,
-      "title": "Password",
-      "default": ""
      }
     },
     "type": "object",
     "required": [
      "username"
     ],
-    "title": "NewSecret"
+    "title": "NewSecret",
+    "description": "A new DB user, by its name. Its password is in no JSON body: the start form carries\nit in a field CloudFront encrypts at the edge (field-level encryption), and only the\nprovisioner decrypts it; a password said here is not read."
    },
    "Note": {
     "properties": {
@@ -38268,6 +38265,30 @@
      "case_ids"
     ],
     "title": "StartEvaluation"
+   },
+   "StartForm": {
+    "properties": {
+     "picked": {
+      "type": "string",
+      "contentMediaType": "application/json",
+      "contentSchema": {
+       "$ref": "#/components/schemas/Picked"
+      },
+      "title": "Picked"
+     },
+     "password": {
+      "type": "string",
+      "maxLength": 16384,
+      "title": "Password",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "picked"
+    ],
+    "title": "StartForm",
+    "description": "How the screen starts a connection: a form, so that CloudFront encrypts its\n`password` field at the edge (field-level encryption on this path, the stack's\nPasswordFieldEncryption) and only the provisioner reads it. `picked` is the choice as\nJSON (a new user by its name alone); `password` a new user's password as CloudFront\nencrypted it, passed on unread."
    },
    "Stated": {
     "properties": {

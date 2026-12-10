@@ -7,6 +7,7 @@ import { Function as Lambda } from 'aws-cdk-lib/aws-lambda';
 import { Secret } from 'aws-cdk-lib/aws-secretsmanager';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { PASSWORD_PATH } from '../constructs/password-field-encryption.js';
 import { PythonFunction, workspaceDependencies } from '../constructs/python-function.js';
 import {
   AppStack,
@@ -1294,6 +1295,83 @@ describe('app', () => {
         TargetOriginId: config.CacheBehaviors[0].TargetOriginId,
       }),
     ]);
+  });
+
+  test("the connection start path is the API's behavior, first, with the password field encrypted", () => {
+    const [distribution] = Object.values(
+      configuredApp.findResources('AWS::CloudFront::Distribution'),
+    );
+    const config = distribution.Properties.DistributionConfig;
+    const [start, api] = config.CacheBehaviors;
+    // Ahead of /api/*: CloudFront takes the first pattern a path matches.
+    expect([start.PathPattern, api.PathPattern]).toEqual([PASSWORD_PATH, '/api/*']);
+    const [configId] = Object.keys(
+      configuredApp.findResources('AWS::CloudFront::FieldLevelEncryptionConfig'),
+    );
+    expect(start.FieldLevelEncryptionId).toEqual({ 'Fn::GetAtt': [configId, 'Id'] });
+    expect(
+      config.CacheBehaviors.filter(
+        (b: { FieldLevelEncryptionId?: unknown }) => b.FieldLevelEncryptionId,
+      ),
+    ).toHaveLength(1);
+    // The API's behavior otherwise: its origin (with the origin secret), policies, headers.
+    const without = (behavior: Record<string, unknown>, ...keys: string[]) =>
+      Object.fromEntries(Object.entries(behavior).filter(([key]) => !keys.includes(key)));
+    expect(without(start, 'PathPattern', 'FieldLevelEncryptionId')).toEqual(
+      without(api, 'PathPattern'),
+    );
+    // What CloudFront asks of a behavior with field-level encryption: HTTPS to the viewer
+    // and to the origin, and every method.
+    expect(start.ViewerProtocolPolicy).toBe('https-only');
+    expect([...start.AllowedMethods].sort()).toEqual(
+      ['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT'].sort(),
+    );
+    const origin = config.Origins.find((o: { Id: string }) => o.Id === start.TargetOriginId);
+    expect(origin.CustomOriginConfig.OriginProtocolPolicy).toBe('https-only');
+    expect(JSON.stringify(origin.DomainName)).toContain('execute-api');
+    // No install ID (the laptop's release path): no connections, nothing to encrypt.
+    expect(app.findResources('AWS::CloudFront::FieldLevelEncryptionConfig')).toEqual({});
+    expect(app.findResources('AWS::CloudFront::FieldLevelEncryptionProfile')).toEqual({});
+  });
+
+  test('the password keys decrypt for the provisioner alone, in their policies and in IAM', () => {
+    const keys = Object.entries(configuredApp.findResources('AWS::KMS::Key')).filter(
+      ([, key]) =>
+        key.Properties.KeySpec === 'RSA_2048' && key.Properties.KeyUsage === 'ENCRYPT_DECRYPT',
+    );
+    expect(keys).toHaveLength(1);
+    const [[keyId, key]] = keys;
+    const [provisioner] = Object.keys(configuredApp.findResources('AWS::IAM::Role')).filter((id) =>
+      id.startsWith('ManagedConnectionsProvisionerServiceRole'),
+    );
+    expect(key.Properties.KeyPolicy.Statement).toContainEqual(
+      expect.objectContaining({
+        Effect: 'Deny',
+        Principal: { AWS: '*' },
+        Action: ['kms:Decrypt', 'kms:ReEncrypt*'],
+        Condition: {
+          ArnNotEquals: { 'aws:PrincipalArn': { 'Fn::GetAtt': [provisioner, 'Arn'] } },
+        },
+      }),
+    );
+    // Nor does IAM grant any other role a decrypt on it, or any action on "*" of KMS's.
+    const granting = Object.values(configuredApp.findResources('AWS::IAM::Policy')).filter((p) =>
+      (p.Properties.PolicyDocument.Statement as { Action: string | string[]; Resource: unknown }[])
+        .filter((s) =>
+          [s.Action].flat().some((a) => a.startsWith('kms:') && a !== 'kms:GetPublicKey'),
+        )
+        .some((s) => JSON.stringify(s.Resource).includes(keyId)),
+    );
+    expect(granting.map((p) => p.Properties.Roles)).toEqual([[{ Ref: provisioner }]]);
+    const [fn] = Object.values(configuredApp.findResources('AWS::Lambda::Function')).filter(
+      (f) => f.Properties.Handler === 'knoria_worker.connection_provisioner.handler',
+    );
+    expect(fn.Properties.Environment.Variables).toMatchObject({
+      KNORIA_PASSWORD_PROVIDER: 'knoria-connections',
+      KNORIA_PASSWORD_KEYS: {
+        'Fn::Join': ['', ['knoria-apne2-conn-password-1=', { 'Fn::GetAtt': [keyId, 'Arn'] }]],
+      },
+    });
   });
 
   test('/answerer/* reaches AgentCore as its own path, read within the heartbeat', () => {

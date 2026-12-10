@@ -88,6 +88,7 @@ def configure(level: int = logging.INFO) -> None:
     handler.setFormatter(JsonLines())
     root.handlers = [handler]
     root.setLevel(level)
-    # Chatty libraries at warning: their requests are not what happened.
-    for name in ("botocore", "boto3", "urllib3"):
+    # Chatty libraries at warning: their requests are not what happened (the Encryption
+    # SDK's info lines say a message's encryption context).
+    for name in ("botocore", "boto3", "urllib3", "aws_encryption_sdk"):
         logging.getLogger(name).setLevel(logging.WARNING)
