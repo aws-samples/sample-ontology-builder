@@ -360,14 +360,16 @@ def _listing_read(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> tuple[s
     )
 
 
-# How deep a formula is read through the formulas its words name (CCS of SNQI of ...).
-_FORMULA_DEPTH = 3
+# How deep a formula's reader is given the formulas its words name (CCS of SNQI of ...):
+# what an answer is read with to this depth (core.query.definitions_read), its composition
+# by code to any (core.query.document_held).
+FORMULA_DEPTH = 3
 
 
 def _formulas(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefinition]:
     """The documents' formulas (DocumentDefinition.named) of the words the question says,
     one per word (a word two documents write otherwise is read with neither), and those
-    their own words name in turn, _FORMULA_DEPTH deep: a figure the document builds of
+    their own words name in turn, FORMULA_DEPTH deep: a figure the document builds of
     another ("CCS = ... x SNQI weight") is read with that one's formula too."""
     said, built_on = _formula_reading(snapshot, question)
     return [*said, *built_on]
@@ -391,7 +393,7 @@ def _formula_reading(
             words.add(word)
     said = len(found)
     canon = canonical(snapshot)
-    for _ in range(_FORMULA_DEPTH):
+    for _ in range(FORMULA_DEPTH):
         meanings = " ".join(d.meaning for d in found)
         more = [
             d

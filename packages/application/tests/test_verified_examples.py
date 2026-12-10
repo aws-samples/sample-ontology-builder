@@ -50,7 +50,8 @@ from core.knowledge.impact import compiled
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.translate import Batch
 from core.query.answer import Answer
-from core.query.definitions_read import read_with
+from core.query.definitions_read import UNVERIFIABLE, read_with
+from core.query.document_held import MOST_PARTS
 from core.query.execution_trace import Trace, annotate, span, tracing
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.linking import Linked, linked
@@ -560,6 +561,41 @@ def test_a_case_kept_before_its_definitions_were_recorded_or_checked_on_none_rea
     assert shown_for(cases, index, "고객 A 재방문율") == []
     assert holds(kept(), Current(snapshot(), None)) == "definitions_unread"
     assert holds(kept(), on()) == ""
+
+
+def test_a_case_read_past_what_code_reads_in_full_then_or_now_is_not_shown():
+    """A formula its question says composed of more parts than code composes (document_held.
+    MOST_PARTS): its answer keeps no definitions as if they were all (definitions_read.
+    UNVERIFIABLE), and its case is never shown, whatever is held now. One kept whole whose
+    question reads so now is not shown either, and holds again once it reads whole."""
+    names = tuple(f"Rate{chr(65 + i // 26)}{chr(97 + i % 26)}" for i in range(MOST_PARTS + 2))
+
+    def parts(n: int) -> list[DocumentDefinition]:
+        return [
+            DocumentDefinition(
+                word=w,
+                meaning=f"{w}: the document's figure",
+                formula=f"{w} = {names[i + 1]} * 2" if i + 1 < n else f"{w} = amount * 2",
+                document_id="doc-3",
+                candidate_id=f"cand-{i}",
+                read_as_words=True,
+            )
+            for i, w in enumerate(names[:n])
+        ]
+
+    asked = f"{names[0]} 알려줘"
+    past = kept(answered(text=asked, documents=parts(MOST_PARTS + 2)))
+    assert past.document_definitions == {UNVERIFIABLE: "part_limit"}
+    assert holds(past, on(definitions=parts(MOST_PARTS + 2))) == "definitions_unverifiable"
+    assert holds(past, on(definitions=parts(3))) == "definitions_unverifiable"
+    whole = kept(answered(text=asked, documents=parts(3), question_id="question-2"))
+    assert len(whole.document_definitions or {}) == 3
+    assert holds(whole, on(definitions=parts(3))) == ""
+    assert holds(whole, on(definitions=parts(MOST_PARTS + 2))) == "definitions_unverifiable"
+    cases = store_with(whole)
+    index, _ = indexed(cases, whole.id)
+    assert shown_for(cases, index, asked, definitions=parts(MOST_PARTS + 2)) == []
+    assert [c.id for c in shown_for(cases, index, asked, definitions=parts(3))] == [whole.id]
 
 
 def test_a_case_s_definitions_are_read_as_its_scope_read_them_never_as_its_reader_s():

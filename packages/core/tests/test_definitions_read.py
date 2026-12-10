@@ -1,11 +1,15 @@
 """The documents' definitions an answer was read with (core.query.definitions_read): those
 of the words its question says, by its word or a metric it is held against, those labelling
-or routing the tables its SQL reads, and those their own words say; each by its key and the
-digest of what it says, where and how it is said apart."""
+or routing the tables its SQL reads, those their own words say, and every one the
+composition of a formula of them reads, to any depth; each by its key and the digest of
+what it says, where and how it is said apart. A change to what the code computes is never
+missed, and a reading past what code reads in full is no reading of a case."""
 
 import sys
 from datetime import date
 from pathlib import Path
+
+import pytest
 
 from core.analysis.athena import QueryResult
 from core.knowledge.document_definitions import (
@@ -16,12 +20,14 @@ from core.knowledge.document_definitions import (
 from core.knowledge.model import Concept, ConceptBinding, MetricKnowledge
 from core.query.answer import answer
 from core.query.definitions_read import (
+    UNVERIFIABLE,
     changes,
     definition_digest,
     definition_key,
     held_digest,
     read_with,
 )
+from core.query.document_held import MOST_PARTS, minted
 from core.query.engines import ReplayEngine
 from core.query.spec import Dimension, Measure, QuerySpec
 
@@ -124,9 +130,10 @@ def test_a_route_rule_of_rows_its_sql_reads_reads_it():
     assert read([route], "합계", 'SELECT 1 FROM "dw"."stores"') == set()
 
 
-def test_what_a_definition_read_says_is_followed_three_deep():
-    """A formula built of another word the document defines, that one of another: each is
-    read, three deep, as definition_choice reads a formula's."""
+def test_what_a_definition_read_says_is_followed_as_deep_as_its_reader_is_given_it():
+    """A meaning built of another word the document defines, that one of another: each is
+    read, three deep, as definition_choice gives a formula's reader its words (FORMULA_DEPTH;
+    a formula's composition by code is read to any depth: the tests below)."""
     chain = [
         defined("위험 점수", "이탈 지수에 0.5를 곱한 값"),
         defined("이탈 지수", "방문 간격 지표를 정규화한 값"),
@@ -232,3 +239,243 @@ def test_an_answer_keeps_the_definitions_its_question_and_sql_were_read_with():
         later=[],
     )
     assert refused.status != "answered" and refused.document_definitions is None
+
+
+# ---- what the code computes a formula with (document_held.composed_of)
+
+FIGURES = snapshot(
+    [table("dw.orders", [column("amt", "double", "measure"), column("qty", "double", "measure")])]
+)
+ON_FIGURES = 'SELECT sum(amt) FROM "dw"."orders"'
+NAMES = (
+    "AlphaScore",
+    "BetaScore",
+    "GammaScore",
+    "DeltaScore",
+    "EpsilonScore",
+    "ZetaScore",
+    "EtaScore",
+    "ThetaScore",
+    "IotaScore",
+)
+
+
+def formula(word: str, written: str, candidate: str) -> DocumentDefinition:
+    """A document's formula, its meaning the formula as written."""
+    return DocumentDefinition(
+        word=word,
+        meaning=written,
+        formula=written,
+        document_id="doc",
+        candidate_id=candidate,
+        read_as_words=True,
+    )
+
+
+def chain(
+    n: int, last: str = "amt * 2", names: tuple[str, ...] = NAMES
+) -> list[DocumentDefinition]:
+    """n formulas, each twice the next one's word, the last `last`."""
+    return [
+        formula(w, f"{w} = {names[i + 1]} * 2" if i + 1 < n else f"{w} = {last}", f"c{i}")
+        for i, w in enumerate(names[:n])
+    ]
+
+
+def written(*formulas: str) -> list[DocumentDefinition]:
+    """A formula for each line as written, its word the line's before "=", in order."""
+    return [formula(f.split(" = ")[0], f, f"c{i}") for i, f in enumerate(formulas)]
+
+
+def figure(definitions: list[DocumentDefinition], word: str = "AlphaScore") -> object:
+    """What the code computes for `word` among `definitions`: the figure it mints, or why
+    it mints none."""
+    root = next(d for d in definitions if d.word == word)
+    found = minted(FIGURES, root, definitions)
+    return found.held.figure if found.held is not None else found.why
+
+
+def reading(
+    before: list[DocumentDefinition],
+    after: list[DocumentDefinition],
+    question: str = "AlphaScore by orders",
+) -> tuple[str, list[str]]:
+    return changes(
+        read_with(FIGURES, before, question, ON_FIGURES),
+        read_with(FIGURES, after, question, ON_FIGURES),
+    )
+
+
+def test_the_review_s_five_formula_composition_changed_at_its_last_multiplier_reads_changed():
+    """2026-12-10 review of 887337b44, its reproduction as written: AlphaScore of BetaScore
+    of GammaScore of DeltaScore of EpsilonScore of amt, the last multiplier 2, then 3. Read
+    three deep, the fifth was never recorded: ('', []) while the figure moved."""
+    known = snapshot([table("dw.orders", [column("amt", "double", "measure")])])
+    words = ["AlphaScore", "BetaScore", "GammaScore", "DeltaScore", "EpsilonScore"]
+
+    def definitions(last: int) -> list[DocumentDefinition]:
+        result = []
+        for i, word in enumerate(words):
+            formula = (
+                f"{word} = {words[i + 1]} * 2" if i + 1 < len(words) else f"{word} = amt * {last}"
+            )
+            result.append(
+                DocumentDefinition(
+                    word=word,
+                    meaning=formula,
+                    formula=formula,
+                    document_id="doc",
+                    candidate_id=f"c{i}",
+                    read_as_words=True,
+                )
+            )
+        return result
+
+    before, after = definitions(2), definitions(3)
+    question, sql = "AlphaScore by orders", "SELECT sum(amt) FROM dw.orders"
+    a = read_with(known, before, question, sql)
+    b = read_with(known, after, question, sql)
+    x = minted(known, before[0], before).held
+    y = minted(known, after[0], after).held
+    assert x is not None and y is not None
+    assert x.figure != y.figure
+    assert sorted(a) == ["doc#c0", "doc#c1", "doc#c2", "doc#c3", "doc#c4"]
+    assert changes(a, b) == ("definition_changed", ["doc#c4"])
+
+
+BRANCHES = [
+    "AlphaScore = BetaScore + GammaScore",
+    "BetaScore = DeltaScore * 2",
+    "DeltaScore = EpsilonScore * 2",
+    "EpsilonScore = ZetaScore * 2",
+    "ZetaScore = amt * 2",
+    "GammaScore = EtaScore * 3",
+    "EtaScore = ThetaScore * 3",
+    "ThetaScore = IotaScore * 3",
+    "IotaScore = qty * 3",
+]
+# Two parts of one part, one five deep.
+DIAMOND = [
+    "AlphaScore = BetaScore + GammaScore",
+    "BetaScore = DeltaScore * 2",
+    "GammaScore = DeltaScore * 3",
+    "DeltaScore = EpsilonScore + 1",
+    "EpsilonScore = ZetaScore * 2",
+    "ZetaScore = amt * 2",
+]
+OTHER = formula("OtherScore", "OtherScore = qty * 2", "c-other")
+SIX = chain(6)
+SCENARIOS = {
+    "direct": (chain(1), chain(1, "amt * 3"), ("definition_changed", ["doc#c0"])),
+    "eight deep": (chain(8), chain(8, "qty * 2"), ("definition_changed", ["doc#c7"])),
+    "a branch four deep": (
+        written(*BRANCHES),
+        written(*BRANCHES[:-1], "IotaScore = qty * 4"),
+        ("definition_changed", ["doc#c8"]),
+    ),
+    "the other branch four deep": (
+        written(*BRANCHES),
+        written(*BRANCHES[:4], "ZetaScore = qty * 2", *BRANCHES[5:]),
+        ("definition_changed", ["doc#c4"]),
+    ),
+    "a part of two parts": (
+        written(*DIAMOND),
+        written(*DIAMOND[:-1], "ZetaScore = amt * 5"),
+        ("definition_changed", ["doc#c5"]),
+    ),
+    "the sixth deleted": (SIX, SIX[:5], ("definition_deleted", ["doc#c5"])),
+    "the sixth replaced by another": (
+        SIX,
+        [*SIX[:5], formula("ZetaScore", "ZetaScore = amt * 7", "c9")],
+        ("definition_deleted", ["doc#c5", "doc#c9"]),
+    ),
+    "a second definition of the sixth's word": (
+        SIX,
+        [*SIX, formula("Zeta Total (ZetaScore)", "ZetaScore = qty", "c9")],
+        ("definition_added", ["doc#c9"]),
+    ),
+    "a cycle made six deep": (
+        SIX,
+        chain(6, "AlphaScore * 2"),
+        ("definition_changed", ["doc#c5"]),
+    ),
+    "a cycle broken": (
+        chain(3, "AlphaScore * 2"),
+        chain(3, "amt * 2"),
+        ("definition_changed", ["doc#c2"]),
+    ),
+    # No needless confirming again: what the figure is not computed with, or where and how
+    # a part of it is said.
+    "an unrelated formula rewritten": (
+        [*SIX, OTHER],
+        [*SIX, OTHER.model_copy(update={"formula": "OtherScore = qty * 3"})],
+        ("", []),
+    ),
+    "the sixth said elsewhere": (
+        SIX,
+        [*SIX[:5], SIX[5].model_copy(update={"citations": ["document:doc#a2/s9"]})],
+        ("", []),
+    ),
+}
+
+
+@pytest.mark.parametrize(("before", "after", "read"), SCENARIOS.values(), ids=list(SCENARIOS))
+def test_a_change_to_what_the_code_computes_is_never_missed_however_deep_it_composes(
+    before, after, read
+):
+    """Each part of a formula, of a part of it, to any depth, on each of its branches: one
+    changed, taken away, replaced, said by a second, read again inside itself or no longer,
+    reads otherwise, as the figure the code computes moves (document_held.minted, the same
+    walk: composed_of). One the figure is not computed with does not."""
+    moved = figure(before) != figure(after)
+    assert reading(before, after) == read
+    assert moved == bool(read[0])
+
+
+def test_a_composition_past_its_limit_is_no_figure_and_no_reading_of_a_case():
+    """More parts than code composes (MOST_PARTS, each part each time it is read): the
+    formula is none (part_limit), and what its answer is read with is kept as unverifiable,
+    never as the parts it got to: no case of it holds, then or now. Within it, whole: a
+    figure too large to compute (EXPRESSION_NODES) is none, every part it read kept."""
+    names = tuple(f"Score{chr(65 + i // 26)}{chr(97 + i % 26)}" for i in range(MOST_PARTS + 2))
+    question = f"{names[0]} by orders"
+
+    def renamed(n: int) -> list[DocumentDefinition]:
+        """n formulas, each the next one's word alone, the last twice amt: 3 nodes."""
+        return [
+            formula(w, f"{w} = {names[i + 1]}" if i + 1 < n else f"{w} = amt * 2", f"c{i}")
+            for i, w in enumerate(names[:n])
+        ]
+
+    whole, past = renamed(MOST_PARTS + 1), renamed(MOST_PARTS + 2)
+    assert not isinstance(figure(whole, names[0]), str)
+    assert figure(past, names[0]) == "part_limit"
+    kept = read_with(FIGURES, whole, question, ON_FIGURES)
+    assert len(kept) == MOST_PARTS + 1
+    unverifiable = read_with(FIGURES, past, question, ON_FIGURES)
+    assert unverifiable == {UNVERIFIABLE: "part_limit"}
+    for then, now in [(unverifiable, unverifiable), (kept, unverifiable), (unverifiable, {})]:
+        assert changes(then, now) == ("definitions_unverifiable", [])
+    # Forty, each twice the next: 81 nodes, no figure, and its reading whole.
+    large = chain(40, names=names)
+    assert figure(large, names[0]) == "figure_too_large"
+    assert reading(large, chain(40, "qty * 2", names=names), question) == (
+        "definition_changed",
+        ["doc#c39"],
+    )
+    # A part two names say is read twice: two words of each level naming both of the next,
+    # eight levels down, are 2 + 4 + ... + 256 parts read.
+    levels = "ABCDEFGHI"
+    lattice = [
+        line
+        for k, level in enumerate(levels[:-1])
+        for line in (
+            f"Node{level}x = Node{levels[k + 1]}x + Node{levels[k + 1]}y",
+            f"Node{level}y = Node{levels[k + 1]}x * Node{levels[k + 1]}y",
+        )
+    ]
+    lattice += ["NodeIx = amt * 2", "NodeIy = qty * 2"]
+    assert figure(written(*lattice), "NodeAx") == "part_limit"
+    assert read_with(FIGURES, written(*lattice), "NodeAx by orders", ON_FIGURES) == {
+        UNVERIFIABLE: "part_limit"
+    }
