@@ -4440,11 +4440,17 @@ export interface components {
             asked: string;
             /**
              * Form
-             * @description value: 행마다 값 하나. list: 사용자가 값들을 배열·목록 하나로 한 칸에 달라고 했을 때. object: 사용자가 이름 붙은 값들을 객체(JSON 등) 하나로 한 칸에 달라고 했을 때
+             * @description value: 행마다 값 하나 ('목록', list라는 말만으로는 행마다 하나씩). joined: 사용자가 값들을 이어 붙인 텍스트 하나로 한 칸에 달라고 했을 때(쉼표로 연결; comma-separated; カンマ区切り; 한 문자열로): 그가 말한 구분자는 separator에. list: 사용자가 값들을 배열(JSON 배열 등) 하나로 한 칸에 달라고 했을 때. object: 사용자가 이름 붙은 값들을 객체(JSON 등) 하나로 한 칸에 달라고 했을 때
              * @default value
              * @enum {string}
              */
-            form: "value" | "list" | "object";
+            form: "value" | "joined" | "list" | "object";
+            /**
+             * Separator
+             * @description joined일 때 사용자가 말한 구분자를 값과 값 사이에 쓰이는 문자 그대로 (예: ',', ';'). 말하지 않았거나 joined가 아니면 비움
+             * @default
+             */
+            separator: string;
             /**
              * Keys
              * @description object일 때 사용자가 말한 키 이름들, 말한 그대로. 말하지 않았으면 비움
@@ -12510,7 +12516,7 @@ export interface components {
             over?: components["schemas"]["InnerQuery"] | null;
             /**
              * Outputs
-             * @description 질문이 결과에 보여 달라고 한 것마다 하나씩, 물은 순서로, 쿼리를 쓰기 전에 적습니다. 질문의 말에 사용자가 준 뜻(terms)이 더 달라고 한 것도, 앞 결과를 이어 묻는 질문이면 앞 결과에서 남길 것도 넣습니다. 질문이 보일 것을 말하지 않았으면 비움. column은 그것을 보이는 dimensions·measures의 label 그대로. 이 스펙의 필드로 보일 수 없는 것(모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움
+             * @description 질문이 결과에 보여 달라고 한 것마다 하나씩, 물은 순서로, 쿼리를 쓰기 전에 적습니다. 질문의 말에 사용자가 준 뜻(terms)이 더 달라고 한 것도, 앞 결과를 이어 묻는 질문이면 앞 결과에서 남길 것도 (앞 결과의 모양 그대로) 넣습니다. 질문이 보일 것을 말하지 않았으면 비움. column은 그것을 보이는 dimensions·measures의 label 그대로. 이 스펙의 필드로 보일 수 없는 것(모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움
              * @default []
              */
             outputs: components["schemas"]["AskedOutput"][];

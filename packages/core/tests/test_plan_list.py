@@ -1,7 +1,9 @@
 """Values joined in one text through the plan compiler (definition table agg.list): each
 group's values of one column, a row's each time and one of none left out, in the order the
 question says or by the value, joined by the separator; a group of no value NULL. Run on
-DuckDB as Trino runs it and held to the interpreter's count."""
+DuckDB as Trino runs it and held to the interpreter's count. The form the question's
+outputs are recorded in (asked_outputs: joined text, a JSON array, a value a row) changes
+none of it."""
 
 import sys
 from datetime import date
@@ -9,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from core.query.asked_outputs import AskedOutput, Form
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.spec import (
     ColumnRef,
@@ -63,11 +66,11 @@ def _joined(**extra) -> Measure:
     )
 
 
-def _answer(spec: QuerySpec) -> list[tuple]:
+def _answer(spec: QuerySpec, rows: dict[str, list[tuple]] = ROWS) -> list[tuple]:
     """The compiled answer on DuckDB, held to the interpreter's."""
     c = compile_plan(SHOP, spec, today_is=T)
-    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, ROWS), c.sql)]
-    assert compare(interpret(SHOP, spec, ROWS), got) is None, got
+    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(SHOP, rows), c.sql)]
+    assert compare(interpret(SHOP, spec, rows), got) is None, got
     return got
 
 
@@ -172,3 +175,39 @@ def test_a_list_s_own_fields_on_another_figure_are_not_read_silently(field):
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(SHOP, _asked(measures=[count]), today_is=T)
     assert refused.value.code == "plan.unplanned"
+
+
+def _recorded(asked: str, form: Form = "value", separator: str = "") -> AskedOutput:
+    return AskedOutput(asked=asked, column="사용자들", form=form, separator=separator)
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        _recorded("users, comma-separated", "joined", separator=", "),
+        _recorded("users separated by semicolons", "joined", separator="; "),
+        _recorded("users as a JSON array", "list"),
+        _recorded("the users"),
+    ],
+)
+def test_the_form_its_writer_records_changes_no_join_s_order_repeats_or_empty_values(recorded):
+    # The join's own fields say its order, its repeats kept and its empty values left out;
+    # what the record says the person asked is checked against them, never compiled.
+    for measure in (_joined(), _joined(separator="; "), _joined(by="amt", descending=True)):
+        plain = _asked(measures=[measure])
+        held = _asked(measures=[measure], outputs=[recorded])
+        assert compile_plan(SHOP, held, today_is=T).sql == compile_plan(SHOP, plain, today_is=T).sql
+        assert _answer(held) == _answer(plain)
+
+
+def test_values_holding_the_separator_a_quote_or_a_backslash_are_joined_as_they_are():
+    """Joined text holds each value as it is, neither quoted nor escaped: the person asked
+    for text; a JSON array is the form that keeps each value's edges (asked_outputs)."""
+    odd = ["a, b", 'c"d', "e\\f", "it's"]
+    orders = [
+        (f"2026070{i}", date(2026, 7, i), None, user, "OK", 1.0)
+        for i, user in enumerate(odd, start=1)
+    ]
+    rows = ROWS | {"dw.orders": orders}
+    assert _answer(_asked(measures=[_joined()]), rows) == [(", ".join(sorted(odd)),)]
+    assert _answer(_asked(measures=[_joined(separator="; ")]), rows) == [("; ".join(sorted(odd)),)]

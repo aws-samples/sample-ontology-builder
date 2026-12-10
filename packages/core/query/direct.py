@@ -75,6 +75,7 @@ from core.query.exact_numbers import exact_numbers
 from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
+from core.query.joined_text import in_sql as joined_in
 from core.query.like_named import sql_misread
 from core.query.log_base import base_notes
 from core.query.notes import Note, note, plain, texts
@@ -915,7 +916,11 @@ def _answer_once(
             # A document's formula the question names, read as a like-named column instead.
             missing += sql_misread(snapshot, question, sql, told)
             names = _output_names(sql)
-            absent = unshown(written.outputs, names) if names is not None else []
+            # An output not there, or one its SQL writes in another form than asked (joined
+            # text as JSON, by another separator; a JSON value as joined text): before it runs.
+            absent = (
+                unshown(written.outputs, names, joined=joined_in(sql)) if names is not None else []
+            )
             lost: list[str] = []
             late: list[Late] = []
             if previous is not None and written.edits_previous:
@@ -1033,7 +1038,13 @@ def _answer_once(
             found, values = shown(
                 snapshot, value_sql, queried, labelled(written.outputs, queried.columns)
             )
-            missed = unshown(written.outputs, found.columns, found.types, found.rows)
+            missed = unshown(
+                written.outputs,
+                found.columns,
+                found.types,
+                found.rows,
+                joined=joined_in(repair_sql),
+            )
             unsent = missed and may_send and not told_sent
             asked.sql, asked.back = (repair_sql, sent_back(missed)) if unsent else ("", "")
         except DataUnavailable as error:

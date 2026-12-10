@@ -118,10 +118,15 @@ PLAIN = snapshot(
 # Repinned 2026-12-09 for direct: a list asked is one JSON array cell (CAST(ARRAY_AGG(...)
 # AS JSON)), an engine's array sent back (asked_outputs: its cell text loses each value's
 # edges).
+# Repinned 2026-12-10 for all three: values asked joined into one text are `joined`, the
+# separator the person names in `separator` as written between values (direct:
+# ARRAY_JOIN, never JSON; intent: a list measure by that separator; sparql: passed on, a
+# GROUP_CONCAT in no set order), an array or a JSON array asked stays `list`, and "list"
+# alone asks for no cell (asked_outputs, joined_text; 2026-12-10 museum_6).
 BEFORE = {
-    intent: "67e702a1267296bbd328f7ed8860d3453fafb3ab3375619b3bc517722dcdd589",
-    sparql: "aab636b9d59873049a60dc4686aab9d95e5384a76587da5aeb5389a203a2615b",
-    direct: "c3b52693e13fab622ae3b69da7e8ad077d42ccc3c2568f4af0795ac61c81df1a",
+    intent: "555a4eb79e8fc6e0341066114fb9c35d7ee01494856bfceb791cd815e63f0430",
+    sparql: "fb9a2599efc4c2f158489f6b1ad09764c910433ba25caf9c023c1b4e05fdb624",
+    direct: "edf69de6c3f1a32089447aa560649acfd1bc42fa45b812b2acb025c6c33179cd",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
