@@ -183,7 +183,11 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-08: a term shown with a definition id may be a formula a document
         # writes, minted by code (core.query.document_held), not only the person's; the rule
         # is sent only where one is held.
-        == "a9fe9f75de83f355bcdc78c20885705a4be67ad391591857af0b91cbd04f79d3"
+        # Repinned 2026-12-10: values asked joined into one text are `joined`, the separator
+        # the person names in `separator` as written between values, shown by a list
+        # measure by that separator; `list` is an array or a JSON array asked (asked_outputs,
+        # joined_text).
+        == "47b6e376305e178c4b03b1fad868521c62a2c1d3f8ff52edfde2250ec672100a"
     )
 
 

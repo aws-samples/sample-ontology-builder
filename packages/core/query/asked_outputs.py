@@ -2,33 +2,51 @@
 
 A path that writes its own query (the model's SQL, the SPARQL Ontop translates) records,
 before the query, each output the question and the person's replies ask for: in their
-words, its form (one value; the values together as one list in a cell; named values as
-one object in a cell), whether the person asked for an id or code itself, and the
-query's output that shows it. The record is the model's reading, kept as fields: what
-the code decides is read from them, never from the question's words.
+words, its form (one value; the values joined into one text, with the separator the
+person names; the values together as one JSON array in a cell; named values as one
+object in a cell), whether the person asked for an id or code itself, and the query's
+output that shows it. The record is the model's reading, kept as fields: what the code
+decides is read from them, never from the question's words.
+
+Joined text and a JSON array are two forms, never one read as the other (2026-12-10,
+BIRD-Interact museum_6: a "comma-separated list" asked, one JSON array cell shown, even a
+single id as ["ART36303"]): joined text is text (not JSON, not the engine's array), its
+values joined by the separator asked, as the path's own query writes it (`JoinedBy`: the
+SQL's array_join, a QuerySpec measure's aggregation list and separator); a JSON array is
+one JSON cell, never joined text nor the engine's array (whose text loses each value's
+edges). A form neither asked is `value`, a value a row, however the question says "list".
 
 What ran is held to the record (`unshown`): an asked output no column shows, or one not
-in the form asked (a list asked, a string of joined values shown), is sent back to the
-writer once, named; still not shown, the answer says so (answer.asked_unshown) and a path
-with another after it passes the question on. The steps that add columns of their own (a
-key's name: key_names, a code's labels: shown_values) add one only beside a column that
-shows an asked thing by its code (`labelled`): never beside an id or code asked as such,
-nor beside a column nothing asked for.
+in the form asked, is sent back to the writer once, named; still not shown, the answer
+says so (answer.asked_unshown) and a path with another after it passes the question on.
+The steps that add columns of their own (a key's name: key_names, a code's labels:
+shown_values) add one only beside a column that shows an asked thing by its code
+(`labelled`): never beside an id or code asked as such, nor beside a column nothing
+asked for.
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Form = Literal["value", "list", "object"]
+Form = Literal["value", "joined", "list", "object"]
 
-# The engine's types (QueryResult.types) an object is held in; a list is one json cell.
-# Athena says a column's type without its element's (array, map, row, json).
+# The engine's types (QueryResult.types) an object is held in, joined text is, and a list
+# is (one json cell). Athena says a column's type without its element's (array, map, row,
+# json) and a text's with its length or none (varchar, char(3)).
 _OBJECT_TYPES = ("map", "row")
+_TEXT_TYPES = ("varchar", "char", "string")
 _JSON = "json"
+
+# What each output of the query a path wrote shows its values as, read off what it wrote
+# (joined_text: the SQL's own expressions, a spec's measures): by its name, casefolded,
+# the separator it joins them into one text by, or None for one it writes otherwise (JSON,
+# an array, a value a row). An output its writing does not tell is not in it: its engine
+# type and values alone are read.
+type JoinedBy = Mapping[str, str | None]
 
 
 class AskedOutput(BaseModel):
@@ -40,8 +58,18 @@ class AskedOutput(BaseModel):
     form: Form = Field(
         default="value",
         description=(
-            "value: 행마다 값 하나. list: 사용자가 값들을 배열·목록 하나로 한 칸에 달라고 "
-            "했을 때. object: 사용자가 이름 붙은 값들을 객체(JSON 등) 하나로 한 칸에 달라고 했을 때"
+            "value: 행마다 값 하나 ('목록', list라는 말만으로는 행마다 하나씩). joined: 사용자가 "
+            "값들을 이어 붙인 텍스트 하나로 한 칸에 달라고 했을 때(쉼표로 연결; comma-separated; "
+            "カンマ区切り; 한 문자열로): 그가 말한 구분자는 separator에. list: 사용자가 값들을 "
+            "배열(JSON 배열 등) 하나로 한 칸에 달라고 했을 때. object: 사용자가 이름 붙은 값들을 "
+            "객체(JSON 등) 하나로 한 칸에 달라고 했을 때"
+        ),
+    )
+    separator: str = Field(
+        default="",
+        description=(
+            "joined일 때 사용자가 말한 구분자를 값과 값 사이에 쓰이는 문자 그대로 (예: ',', "
+            "';'). 말하지 않았거나 joined가 아니면 비움"
         ),
     )
     keys: list[str] = Field(
@@ -75,19 +103,32 @@ class AskedOutput(BaseModel):
 OUTPUTS_FIELD = (
     "질문이 결과에 보여 달라고 한 것마다 하나씩, 물은 순서로, 쿼리를 쓰기 전에 적습니다. "
     "질문의 말에 사용자가 준 뜻(terms)이 더 달라고 한 것도, 앞 결과를 이어 묻는 질문이면 "
-    "앞 결과에서 남길 것도 넣습니다. 질문이 보일 것을 말하지 않았으면 비움"
+    "앞 결과에서 남길 것도 (앞 결과의 모양 그대로) 넣습니다. 질문이 보일 것을 말하지 "
+    "않았으면 비움"
 )
 
-Why = Literal["missing", "form", "keys"]
+Why = Literal["missing", "form", "keys", "separator"]
 
 
 @dataclass(frozen=True)
 class Unshown:
-    """An asked output the result does not show as asked, and why."""
+    """An asked output the result does not show as asked, and why; `by`: the separator
+    the query joins it by instead of the one asked (why separator)."""
 
     output: AskedOutput
     why: Why
     type: str = ""
+    by: str = ""
+
+
+def same_separator(asked: str, written: str) -> bool:
+    """Whether a query joins by the separator asked: the same text, or the same marks
+    with other spaces around them (', ' for ','): the person names a mark, the space
+    beside it is the writing's. Spaces alone are compared as they are; none recorded
+    (empty) holds any."""
+    if asked in ("", written):
+        return True
+    return asked.strip() != "" and asked.strip() == written.strip()
 
 
 def _at(columns: Sequence[str], name: str) -> int | None:
@@ -113,13 +154,34 @@ def _json_list(value: str) -> bool:
         return False
 
 
-def _why(output: AskedOutput, type_: str, values: list[str]) -> Why | None:
+def _unjoined(output: AskedOutput, kind: str, held: list[str], joined: JoinedBy) -> Why | None:
+    """Why the column does not hold the values joined into one text by the separator
+    asked; None when it does, or when neither its type, its values nor its query tell."""
+    if kind and not kind.startswith(_TEXT_TYPES):
+        return "form"  # JSON, the engine's array, a map: never text joined
+    if not kind and held and all(_json_list(v) or _object(v) is not None for v in held):
+        return "form"
+    name = output.column.strip().casefold()
+    if name not in joined:
+        return None
+    by = joined[name]
+    if by is None:
+        return "form"  # its query writes them as JSON or an array, or a value a row
+    return None if same_separator(output.separator, by) else "separator"
+
+
+def _why(output: AskedOutput, type_: str, values: list[str], joined: JoinedBy) -> Why | None:
     """Why the column does not hold `output` in its form; None when it does, or when
-    neither its type nor its values tell (no rows, no type)."""
+    neither its type, its values nor its query tell (no rows, no type, not read)."""
     if output.form == "value":
         return None
     kind = type_.strip().lower()
     held = [v.strip() for v in values]
+    if output.form == "joined":
+        return _unjoined(output, kind, held, joined)
+    if joined.get(output.column.strip().casefold()) is not None:
+        # Its query joins the values into one text where one JSON value was asked.
+        return "form"
     if output.form == "list":
         # One JSON array: an engine's array comes back as its values' text between
         # brackets, unquoted ("[jkennedy, timothyjoyce]"), and a value holding a comma is
@@ -152,13 +214,17 @@ def unshown(
     columns: Sequence[str],
     types: Sequence[str] = (),
     rows: Sequence[Sequence[str | None]] = (),
+    joined: JoinedBy | None = None,
 ) -> list[Unshown]:
     """Each asked output the result does not show as asked: no column of its name, or
-    its column not in its form (by the engine's type, else by its values). One left out
-    for want of what no one gave (left_out) is said apart, not sent back."""
+    its column not in its form (by the engine's type, else by its values, and by what
+    its query joins it by: `joined`, read off the query the path wrote; none given, none
+    read). One left out for want of what no one gave (left_out) is said apart, not sent
+    back."""
     found: list[Unshown] = []
     typed = len(types) == len(columns)
     kept_out = left_out(outputs)
+    read = joined or {}
     for output in outputs:
         if output in kept_out:
             continue
@@ -168,21 +234,31 @@ def unshown(
             continue
         type_ = types[at] if typed else ""
         values = [r[at] for r in rows if at < len(r) and r[at] is not None]
-        why = _why(output, type_, [str(v) for v in values])
+        why = _why(output, type_, [str(v) for v in values], read)
         if why is not None:
-            found.append(Unshown(output, why, type_))
+            by = read.get(output.column.strip().casefold()) if why == "separator" else None
+            found.append(Unshown(output, why, type_, by or ""))
     return found
 
 
 def unwritten_forms(outputs: Sequence[AskedOutput]) -> list[AskedOutput]:
-    """The asked outputs of a form a query that returns plain values alone cannot show
-    (SPARQL 1.1 has no list or object value)."""
+    """The asked outputs of a form a query that returns plain values alone cannot show:
+    SPARQL 1.1 has no list or object value, and its GROUP_CONCAT joins values in no set
+    order (Ontop's array_agg is written with none), never the same text twice."""
     return [o for o in outputs if o.form != "value"]
 
 
 _FORMS = {"list": "목록(JSON 배열) 하나", "object": "객체(JSON) 하나"}
 # How what is sent back begins (a writer's loop tells its own send-back by it).
 UNSHOWN_SAID = "질문이 보여 달라고 한 것을 결과가 물은 대로 보이지 않습니다:"
+
+
+def _form_said(o: AskedOutput) -> str:
+    """The form asked, as the writer is told it: joined text with its separator."""
+    if o.form == "joined":
+        by = f"'{o.separator}'(으)로 " if o.separator else ""
+        return f"값들을 {by}이어 붙인 텍스트 하나로"
+    return f"{_FORMS[o.form]}(으)로"
 
 
 def sent_back(missed: Sequence[Unshown]) -> str:
@@ -198,11 +274,13 @@ def sent_back(missed: Sequence[Unshown]) -> str:
             )
         elif u.why == "keys":
             said = f"출력 '{o.column}'의 객체에 키 {', '.join(o.keys)}이(가) 모두 있지 않습니다"
+        elif u.why == "separator":
+            said = f"{_form_said(o)} 물었는데 출력 '{o.column}'은(는) '{u.by}'(으)로 이었습니다"
         else:
             shown = f" ({u.type})" if u.type else ""
-            said = (
-                f"{_FORMS[o.form]}(으)로 물었는데 출력 '{o.column}'은(는) 그 모양이 아닙니다{shown}"
-            )
+            said = f"{_form_said(o)} 물었는데 출력 '{o.column}'은(는) 그 모양이 아닙니다{shown}"
+            if o.form == "joined":
+                said += ". 물은 것은 JSON이나 배열이 아닌 텍스트입니다"
         lines.append(f"- {o.asked}: {said}")
     return (
         UNSHOWN_SAID

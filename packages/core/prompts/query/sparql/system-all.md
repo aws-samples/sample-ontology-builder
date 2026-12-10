@@ -53,11 +53,14 @@ Rules:
 - `outputs`, before the SPARQL: each thing the question asks the result to show (and
   what a `terms` meaning of its words asks too), in their words and order, each shown by
   one selected variable named in `column` (without ?). Select what is asked; add no
-  variable nothing asks for. `form` `list`: values asked together as one array in a
-  cell; `object`: named values asked together as one object in a cell; else `value`.
-  SPARQL returns neither a list nor an object: record the form as asked (the host
-  passes the question on), never a GROUP_CONCAT string for it. `identifier`: the person
-  asked for an id or code itself, not for the thing it names.
+  variable nothing asks for. `form` `joined`: values asked joined into one text in a
+  cell, the separator the person names in `separator` as written between values (',',
+  ';'), else empty; `list`: values asked together as one array in a cell; `object`:
+  named values asked together as one object in a cell; else `value`. SPARQL returns
+  neither a list nor an object, and its GROUP_CONCAT joins values in no set order:
+  record the form as asked (the host passes the question on), never a GROUP_CONCAT
+  string for it. `identifier`: the person asked for an id or code itself, not for the
+  thing it names.
 - `restricting`, before the SPARQL: each word of the question (or of the person's
   replies) that narrows which rows count by a quality, a state or a kind ("risky",
   "high-pressure", "under intensive monitoring", "active"), in its words, with `by`: the
