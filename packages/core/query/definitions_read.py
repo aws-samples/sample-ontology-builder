@@ -7,8 +7,11 @@ analysed again, a person's edit) with the knowledge's version unchanged, and a c
 compiling to the same SQL proves nothing of them: "고위험" read as a score of 80 or more,
 then of 70, compiles alike from a spec that holds 80. So a case keeps the definitions its
 answer was read with, and is shown only while its question and SQL are read with the same
-ones now: one changed, gone or new, and it is not shown until a person confirms an answer
-again (fails closed; its trace says which).
+ones now: one changed, gone or new, and it is not shown (fails closed; its trace says
+which). Confirming its answer again brings it back to no question: its question is asked
+again, read with the definitions as they are now, and that new answer confirmed is a case
+of its own. What an answer was read with is recorded as it is answered, never after: one
+answered before they were recorded is never given those held now.
 
 Read with (`read_with`), from what the answer carried, never a model's reading:
 - each definition of a word its question says (said_at, by every form a text says it by:
@@ -18,10 +21,19 @@ Read with (`read_with`), from what the answer carried, never a model's reading:
 - each whose code labels name a column of a table its SQL reads, or of a table holding
   that column's concept alike (with_document_labels labels both);
 - each route rule of rows its SQL reads, or read through (route_rules.routes);
-- and, `_DEPTH` deep, each whose word their words say: a formula built on another, a list's
-  figures, the rest of another word.
-The same question, SQL, knowledge and definitions are read alike when the case is kept
-and when it is checked: the read is code's, and both ends read it so.
+- each whose word their words say, as deep as a formula's reader is given them
+  (definition_choice.FORMULA_DEPTH): a formula built on another, a list's figures, the
+  rest of another word;
+- and every definition the composition of a formula of these reads (document_held.
+  composed_of): each a name of it, or of its parts, is looked up as, to any depth, by the
+  very walk that composes the figure the code computes (2026-12-10 review: read three deep
+  while the composition went five, a change to the fifth part's multiplier moved the
+  figure and no reading).
+A reading past what code reads in full (a composition past document_held.MOST_PARTS) is
+kept as one entry, UNVERIFIABLE and why, never as the definitions it got to: no case of it
+holds (definitions_unverifiable), then or now. The same question, SQL, knowledge and
+definitions are read alike when the case is kept and when it is checked: the read is
+code's, and both ends read it so.
 """
 
 import hashlib
@@ -39,16 +51,17 @@ from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
-from core.query.definition_choice import word_forms
+from core.query.definition_choice import FORMULA_DEPTH, word_forms
+from core.query.document_held import composed_of
 from core.query.evaluate import read_only_tables
 
 # What says where a definition was said and how it is shown, never what it says: read
 # again (another analysis's citation, its words prepared in another language, its document
 # renamed, a card's reasons, the case it is registered under), it is the same definition.
 _SAID_BY = frozenset({"citations", "quotes", "i18n", "document_name", "reasons", "case_id"})
-# How deep the words of a definition read are followed to the definitions they say, as a
-# formula is read through the formulas its words name (definition_choice._FORMULA_DEPTH).
-_DEPTH = 3
+# The one entry of a reading past what code reads in full, its value why (module doc). No
+# key of a definition is it: each has its "#" (definition_key).
+UNVERIFIABLE = "unverifiable"
 
 
 def _digest(text: str) -> str:
@@ -109,7 +122,7 @@ def read_with(
     """Of `held`, the documents' definitions a question asked in `snapshot` is read with
     (as for_questions or scoped hold them for its reader: snapshot._document_definitions),
     those `question` and its `sql` are read with (module doc), each key's digest; two of one
-    key, one digest of both."""
+    key, one digest of both. Past what code reads in full: {UNVERIFIABLE: why}."""
     if not held:
         return {}
     names = concept_names(snapshot)
@@ -168,7 +181,7 @@ def read_with(
         else:
             read += [d for d in group if labels_read(d) or routed(d)]
     after = list(read)
-    for _ in range(_DEPTH):
+    for _ in range(FORMULA_DEPTH):
         text = " ".join(_words_of(d) for d in after)
         more = [w for w in by_word if w not in words and text and said(text, by_word[w], False)]
         if not more:
@@ -176,6 +189,10 @@ def read_with(
         after = [d for w in more for d in by_word[w]]
         words.update(more)
         read += after
+    composed = composed_of(snapshot, [d for d in read if d.formula], held)
+    if not composed.whole:
+        return {UNVERIFIABLE: "part_limit"}
+    read += composed.read
     digests: dict[str, set[str]] = defaultdict(set)
     for d in read:
         digests[definition_key(d)].add(definition_digest(d))
@@ -188,8 +205,11 @@ def read_with(
 def changes(then: Mapping[str, str], now: Mapping[str, str]) -> tuple[str, list[str]]:
     """How the definitions read now differ from those read then: a code ("" when they are
     the same: definition_changed, a key's digest another; definition_deleted, a key read
-    then held no more; definition_added, a key read now that was not then, the first of
-    these that is so), and every key that differs, changed first."""
+    then and not now, held no more or no longer reached; definition_added, a key read now
+    that was not then, the first of these that is so), and every key that differs, changed
+    first. Either reading past what code reads in full: definitions_unverifiable, no key."""
+    if UNVERIFIABLE in then or UNVERIFIABLE in now:
+        return "definitions_unverifiable", []
     changed = sorted(k for k in then.keys() & now.keys() if then[k] != now[k])
     gone = sorted(then.keys() - now.keys())
     new = sorted(now.keys() - then.keys())

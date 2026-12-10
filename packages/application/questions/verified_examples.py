@@ -83,7 +83,13 @@ from core.knowledge.forms import Item, question_language
 from core.knowledge.impact import compiled
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.translate import Batch
-from core.query.definitions_read import changes, definition_key, held_digest, read_with
+from core.query.definitions_read import (
+    UNVERIFIABLE,
+    changes,
+    definition_key,
+    held_digest,
+    read_with,
+)
 from core.query.evaluate import read_only_tables
 from core.query.execution_trace import annotate, in_context
 from core.query.firewall import EVERYTHING, DataScope, visible
@@ -614,12 +620,15 @@ def definitions_changed(case: VerifiedQuery, now: Current) -> tuple[str, tuple[s
     were read with ("": they are), and the keys of those that differ: each definition read
     now as it would be for a person of the scope it was answered in (held_in_view, on the
     knowledge within it), compared with those it kept (definitions_read.changes). Kept
-    before they were recorded: definitions_unrecorded; the registry unread:
-    definitions_unread. One back to what it said then reads alike again."""
+    before they were recorded: definitions_unrecorded; read, then or now, past what code
+    reads in full (a formula of more parts than it composes): definitions_unverifiable;
+    the registry unread: definitions_unread. One back to what it said reads alike again."""
     if now.definitions is None:
         return "definitions_unread", ()
     if case.document_definitions is None:
         return "definitions_unrecorded", ()
+    if UNVERIFIABLE in case.document_definitions:
+        return "definitions_unverifiable", ()
     key = (case.project_id, case.id, case.answer_rev, now.knowledge.version)
     keyed = (*key, now.definitions_digest)
     with _HELD_LOCK:
