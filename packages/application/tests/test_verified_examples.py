@@ -1,8 +1,10 @@
 """Confirmed answers kept as cases and the cases a new question is written with
 (application.questions.verified_examples): what a case keeps, its words in each language
-as one case, what is shown to whom, whether it still holds, and that nothing taken away
-or held out comes back, whatever the index still holds."""
+as one case, what is shown to whom, whether it still holds, which the question's model
+reads usable for it, and that nothing taken away or held out comes back, whatever the
+index still holds. The model is a fake answering by the tool asked; synthetic words only."""
 
+import json
 import sys
 import threading
 from datetime import UTC, date, datetime
@@ -24,6 +26,10 @@ from application.questions.verified_examples import (
     Asker,
     Current,
     ExampleIndex,
+    Once,
+    PickedCases,
+    Picking,
+    Reader,
     VerifiedExamples,
     case_id,
     forget_cases,
@@ -45,12 +51,14 @@ from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.translate import Batch
 from core.query.answer import Answer
 from core.query.definitions_read import read_with
-from core.query.execution_trace import Trace, span, tracing
+from core.query.execution_trace import Trace, annotate, span, tracing
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.linking import Linked, linked
 from core.query.notes import Note
+from core.query.relevant_cases import TOOL
 from core.query.spec import Condition, Measure, QuerySpec
 from core.query.worked_examples import conversation_definitions
+from core.stopping import Cancelled
 
 WHEN = datetime(2026, 12, 1, 9, tzinfo=UTC)
 DAY = date(2026, 12, 1)
@@ -177,16 +185,62 @@ def everyone(conversation: dict[str, str] | None = None) -> Asker:
     return Asker(EVERYTHING, relations(snapshot()), conversation or {})
 
 
-def shown_for(
+class CaseReader:
+    """The question's model as it reads the cases listed for it (core.query.relevant_cases):
+    each case's verdict what `verdict` says of it as listed (usable, by default), with a
+    reason; `answer`, its whole answer instead; `fails`, it raises; `wait`, it answers once
+    set. Every request kept."""
+
+    def __init__(self, verdict=lambda case: "usable", answer=None, fails=False, wait=None):
+        self.verdict, self.answer, self.fails, self.wait = verdict, answer, fails, wait
+        self.calls: list[dict] = []
+
+    def converse(self, **request):
+        self.calls.append(request)
+        if self.wait is not None:
+            self.wait.wait(1)
+        if self.fails:
+            raise RuntimeError("model down")
+        if self.answer is not None:
+            return self.answer
+        said = [
+            {"id": c["id"], "why": f"{v}: {c['question']}", "verdict": v}
+            for c in self.listed(request)
+            for v in [self.verdict(c)]
+        ]
+        use = {"toolUse": {"name": TOOL, "input": {"cases": said}}}
+        return {
+            "output": {"message": {"content": [use]}},
+            "usage": {"inputTokens": 900, "cacheReadInputTokens": 300, "outputTokens": 40},
+        }
+
+    @staticmethod
+    def listed(request) -> list[dict]:
+        return json.loads(request["messages"][0]["content"][0]["text"])["cases"]
+
+
+def picked_for(
     cases,
     index,
     question: str,
     asker: Asker | None = None,
     now: KnowledgeSnapshot | None = None,
     definitions=(),
-) -> list[VerifiedQuery]:
+    model=None,
+    found=None,
+    unread=False,
+) -> PickedCases:
+    """What is picked for `question`, read by `model` (every case usable: CaseReader) with
+    the metrics its knowledge search found (`found`); `unread`, with no reader."""
     held = on(now, definitions)
-    return VerifiedExamples(cases, index).picked("p", question, asker or everyone(), lambda: held)
+    reader = Reader(model or CaseReader(), "m", snapshot(), question, found)
+    return VerifiedExamples(cases, index).picked(
+        "p", question, asker or everyone(), lambda: held, None if unread else reader
+    )
+
+
+def shown_for(cases, index, question: str, asker=None, **given) -> list[VerifiedQuery]:
+    return picked_for(cases, index, question, asker, **given).cases
 
 
 # ---- what a case keeps (§1)
@@ -660,9 +714,268 @@ def test_the_question_s_trace_holds_the_cases_found_why_each_was_left_out_and_th
                 shown_for(cases, index, "고객 A 재방문율", now=now)
     said = [s["cases"] for s in trace.payload()["spans"]]
     assert said == [
-        {"found": [kept().id], "reasons": ["shown"], "shown": [kept().id]},
+        {
+            "found": [kept().id],
+            "reasons": ["shown"],
+            "shown": [kept().id],
+            "relevance": {kept().id: {"verdict": "usable", "why": f"usable: {ASKED}"}},
+        },
         {"found": [kept().id], "reasons": ["needs_review"], "shown": []},
     ]
+
+
+# ---- which of them the question's model reads usable for it (relevant_cases)
+
+
+def three_alike() -> tuple[InMemoryVerifiedRepository, ExampleIndex, dict[str, str]]:
+    """Three cases found for a question of the revisit rate (each says it), and each one's
+    id by the customer its question names."""
+    made = {
+        who: kept(answered(text=f"고객 '{who}'의 재방문율", question_id=f"question-{who}"))
+        for who in "ABC"
+    }
+    cases = store_with(*made.values())
+    index, _ = indexed(cases, *(c.id for c in made.values()), languages=("ko",))
+    return cases, index, {who: c.id for who, c in made.items()}
+
+
+def by_customer(**verdicts: str):
+    return lambda case: next(v for who, v in verdicts.items() if f"'{who}'" in case["question"])
+
+
+def test_only_the_cases_read_usable_for_the_question_are_shown_each_other_with_its_verdict():
+    cases, index, ids = three_alike()
+    model = CaseReader(by_customer(A="usable", B="unrelated", C="conflicts"))
+    trace = Trace({"project_id": "p", "question_id": "q"})
+    with tracing(trace), span("search.examples"):
+        picked = picked_for(cases, index, "고객 A 재방문율", model=model)
+    assert [c.id for c in picked.cases] == [ids["A"]]
+    # One request read the three, beside the question; its tokens are the question's.
+    [request] = model.calls
+    assert len(CaseReader.listed(request)) == 3
+    assert picked.tokens == {"input": 900, "cached": 300, "written": 0, "output": 40}
+    [said] = [s["cases"] for s in trace.payload()["spans"]]
+    assert dict(zip(said["found"], said["reasons"], strict=True)) == {
+        ids["A"]: "shown",
+        ids["B"]: "relevance_unrelated",
+        ids["C"]: "relevance_conflicts",
+    }
+    assert said["shown"] == [ids["A"]]
+    # Each one read keeps its verdict and the model's reason, in the trace alone.
+    assert said["relevance"][ids["B"]] == {
+        "verdict": "unrelated",
+        "why": "unrelated: 고객 'B'의 재방문율",
+    }
+
+
+def test_a_case_read_unclear_unanswered_or_with_the_reading_failing_late_or_unread_is_not_shown(
+    monkeypatch, caplog
+):
+    """It fails closed: no verdict of usable, no case."""
+    cases = store_with(kept())
+    index, _ = indexed(cases, kept().id)
+    question = "고객 A 재방문율"
+
+    def reasons(**given) -> list[str]:
+        trace = Trace({"project_id": "p", "question_id": "q"})
+        with tracing(trace), span("search.examples"):
+            assert shown_for(cases, index, question, **given) == []
+        [said] = [s["cases"] for s in trace.payload()["spans"]]
+        return said["reasons"]
+
+    def answering(*blocks) -> CaseReader:
+        return CaseReader(answer={"output": {"message": {"content": list(blocks)}}})
+
+    def use(given, name=TOOL):
+        return {"toolUse": {"name": name, "input": given}}
+
+    usable = {"cases": [{"id": "C0", "why": "same", "verdict": "usable"}]}
+    assert reasons(model=CaseReader(lambda _: "unclear")) == ["relevance_unclear"]
+    # Said nothing of it, said in words, by another tool, twice, or two verdicts of it.
+    assert reasons(model=answering(use({"cases": []}))) == ["relevance_unanswered"]
+    assert reasons(model=answering({"text": "C0 usable"})) == ["relevance_unanswered"]
+    assert reasons(model=answering(use(usable, name="record_query"))) == ["relevance_unanswered"]
+    assert reasons(model=answering(use(usable), use(usable))) == ["relevance_unanswered"]
+    two = {"cases": [*usable["cases"], {"id": "C0", "why": "other", "verdict": "unrelated"}]}
+    assert reasons(model=answering(use(two))) == ["relevance_unanswered"]
+    # The reading failing, or past its time: none, the failure logged without its words.
+    with caplog.at_level("WARNING"):
+        assert reasons(model=CaseReader(fails=True)) == ["relevance_failed"]
+    assert "relevant.read_failed error=RuntimeError" in caplog.text
+    monkeypatch.setattr(verified_examples, "READ_S", 0.01)
+    held = threading.Event()
+    assert reasons(model=CaseReader(wait=held)) == ["relevance_late"]
+    held.set()
+    monkeypatch.undo()
+    # No reader: none read, none shown.
+    assert reasons(unread=True) == ["relevance_unread"]
+    # Read usable, it is.
+    assert [c.id for c in shown_for(cases, index, question, model=answering(use(usable)))] == [
+        kept().id
+    ]
+
+
+def test_a_case_is_read_with_what_it_computes_and_the_code_s_evidence_of_its_metrics():
+    """Listed: its question, what it computes, its spec as written, each metric by id as the
+    knowledge computes it now, and of those the ones the question's knowledge search found
+    (none ran: None) and the ones it names. None found or named is no exclusion: the model
+    reads it as it reads the others (an aggregate of columns names no metric)."""
+    cases = store_with(kept())
+    index, _ = indexed(cases, kept().id)
+    rate = "dw.visits.return_rate"
+
+    def listed(question: str, found=None) -> dict:
+        model = CaseReader()
+        assert shown_for(cases, index, question, model=model, found=found)
+        [request] = model.calls
+        [one] = CaseReader.listed(request)
+        return one
+
+    one = listed("고객 A 재방문율")
+    assert one["id"] == "C0" and one["question"] == ASKED
+    assert one["computes"] == "재방문율; 사용자 = A"
+    assert one["spec"]["measures"] == [{"metric": rate, "label": "재방문율"}]
+    assert "sql" not in one and one["definitions"] == []
+    assert one["metrics"] == {
+        rate: {
+            "label": "재방문율",
+            "computes": "count_distinct(uid)",
+            "table": "dw.visits",
+            "description": "한 번 이상 다시 찾은 사용자의 비율",
+        }
+    }
+    assert one["metric_evidence"] == {"found": None, "named": [rate]}
+    assert listed("고객 A 재방문율", found=frozenset({rate}))["metric_evidence"]["found"] == [rate]
+    other = listed("고객 A 재방문율", found=frozenset({"hr.salaries.total"}))
+    assert other["metric_evidence"] == {"found": [], "named": [rate]}
+    # Asked in other words, its metric named by none of its names: read all the same.
+    assert listed("고객 A가 다시 찾은 비율")["metric_evidence"] == {"found": None, "named": []}
+    # An SQL example alone: its SQL, no metric.
+    alone = kept(answered(engine="direct", spec=None, written=None, question_id="question-2"))
+    sql_cases = store_with(alone)
+    sql_index, _ = indexed(sql_cases, alone.id, languages=("ko",))
+    model = CaseReader()
+    assert [c.id for c in shown_for(sql_cases, sql_index, "고객 A 재방문율", model=model)] == [
+        alone.id
+    ]
+    [one] = CaseReader.listed(model.calls[0])
+    assert one["sql"] == alone.sql and "spec" not in one and one["metrics"] == {}
+
+
+def test_a_case_is_read_with_the_definitions_it_was_read_with_as_they_are_held_now():
+    """The documents' definitions it was read with (by their keys, as the registry holds
+    them now: alike, or it would not hold) and its conversation's (as the question's own
+    conversation holds them alike)."""
+    case = kept(answered(text=LOYAL_ASKED, documents=[LOYAL, SALARY_BAND]))
+    cases = store_with(case)
+    index, _ = indexed(cases, case.id)
+    model = CaseReader()
+    assert shown_for(cases, index, LOYAL_ASKED, model=model, definitions=[LOYAL, SALARY_BAND])
+    [one] = CaseReader.listed(model.calls[0])
+    assert one["definitions"] == [
+        {"word": "충성 고객", "meaning": "방문 10회 이상인 사용자", "source": "document"}
+    ]
+    three = defined("구매 3회 이상", "c1")
+    mine = kept(answered(definitions=three, text="우수 고객의 재방문율", question_id="question-2"))
+    cases = store_with(mine)
+    index, _ = indexed(cases, mine.id)
+    term = TermKnowledge(
+        term="우수 고객", meaning="구매 3회 이상", source="conversation:c3", added_by="bob",
+        added_at=WHEN,
+    )  # fmt: skip
+    asker = Asker(EVERYTHING, relations(snapshot()), defined("구매 3회 이상", "c3"))
+    model = CaseReader()
+    reader = Reader(model, "m", snapshot(terms=[term]), "우수 고객 재방문율")
+    picked = VerifiedExamples(cases, index).picked(
+        "p", "우수 고객 재방문율", asker, lambda: on(), reader
+    )
+    assert [c.id for c in picked.cases] == [mine.id]
+    sent = json.loads(model.calls[0]["messages"][0]["content"][0]["text"])
+    [one] = sent["cases"]
+    assert one["definitions"] == [
+        {"word": "우수 고객", "meaning": "구매 3회 이상", "source": "conversation"}
+    ]
+    # And the question's own definitions in hand, beside the cases.
+    assert {"word": "우수 고객", "meaning": "구매 3회 이상", "source": "conversation"} in sent[
+        "in_hand"
+    ]
+
+
+def test_of_those_read_usable_the_first_most_are_shown_and_only_so_many_are_read(monkeypatch):
+    cases, index, _ = three_alike()
+    trace = Trace({"project_id": "p", "question_id": "q"})
+    reader = Reader(CaseReader(), "m", snapshot(), "고객 A 재방문율")
+    with tracing(trace), span("search.examples"):
+        picked = VerifiedExamples(cases, index).picked(
+            "p", "고객 A 재방문율", everyone(), lambda: on(), reader, most=1
+        )
+    [said] = [s["cases"] for s in trace.payload()["spans"]]
+    assert len(picked.cases) == 1 and said["reasons"].count("shown") == 1
+    assert said["reasons"].count("past_most") == 2
+    # Past the most listed, none is read further; one too long to list is left out unread.
+    monkeypatch.setattr(verified_examples, "MOST_LISTED", 2)
+    model = CaseReader()
+    assert len(shown_for(cases, index, "고객 A 재방문율", model=model)) == 2
+    assert len(CaseReader.listed(model.calls[0])) == 2
+    monkeypatch.setattr(verified_examples, "LISTED_CHARS", 10)
+    model = CaseReader()
+    trace = Trace({"project_id": "p", "question_id": "q"})
+    with tracing(trace), span("search.examples"):
+        assert shown_for(cases, index, "고객 A 재방문율", model=model) == []
+    [said] = [s["cases"] for s in trace.payload()["spans"]]
+    assert said["reasons"] == ["relevance_unlisted"] * 2 and model.calls == []
+
+
+def test_a_question_s_cases_are_picked_once_in_its_trace_whichever_path_reads_them_first():
+    """Picking: none picked before a path reads them or the runner begins them, one pick
+    however many read them, in the question's trace from whichever thread; what it spent
+    once it is done, none while it is read (not waited for); a stop reaches the reader."""
+    picks_made: list[int] = []
+
+    def pick() -> PickedCases:
+        picks_made.append(1)
+        with span("search.examples"):
+            annotate(cases={"found": [kept().id]})
+        return PickedCases([kept()], {"input": 900})
+
+    trace = Trace({"project_id": "p", "question_id": "q"})
+    with tracing(trace):
+        picks = Picking(pick)
+    assert picks.tokens() == {} and picks_made == []
+    picks.begin()
+    picks.begin()
+    assert [c.id for c in picks.get()] == [kept().id] == [c.id for c in picks.get()]
+    assert picks_made == [1] and picks.tokens() == {"input": 900}
+    assert [s["cases"] for s in trace.payload()["spans"]] == [{"found": [kept().id]}]
+    reading = threading.Event()
+    late = Picking(lambda: PickedCases([], {"input": 1}) if reading.wait(5) else PickedCases())
+    late.begin()
+    assert late.tokens() == {}
+    reading.set()
+    assert late.get() == [] and late.tokens() == {"input": 1}
+
+    def stopped() -> PickedCases:
+        raise Cancelled()
+
+    with pytest.raises(Cancelled):
+        Picking(stopped).get()
+    # Once: computed at its first call alone, and known without waiting while it is.
+    entered, done = threading.Event(), threading.Event()
+    computed: list[int] = []
+
+    def value() -> int:
+        entered.set()
+        done.wait(5)
+        computed.append(1)
+        return 7
+
+    once = Once(value)
+    first = threading.Thread(target=once)
+    first.start()
+    assert entered.wait(5) and once.known() is None
+    done.set()
+    first.join(5)
+    assert once() == 7 == once.known() and computed == [1]
 
 
 # ---- the knowledge index's own readers and cleaning

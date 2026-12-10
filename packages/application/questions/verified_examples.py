@@ -27,14 +27,20 @@ SQL it compiled to then, once a knowledge version), may be read by the asker
 (answer_scope.case_readable) and needs no definition of another conversation that this
 one does not hold alike. A document's definitions are rewritten in place, the knowledge's
 version unchanged: one of them changed, gone or new since, and the case is not shown (one
-kept before they were recorded neither, nor any while they cannot be read). A failed
-search, none found, none left: no case, the question written as before. A reading past
-the linking target is written with those of them whose every table its prompt sends in
-full (`on_linked`). The writer is shown a case's spec as its writer wrote it
-(core.query.worked_examples); a later path that writes SQL, its question and SQL. The
+kept before they were recorded neither, nor any while they cannot be read). Found is not
+relevant: of those that pass, the first MOST_LISTED are read in one model request beside
+the question (core.query.relevant_cases), and only those it reads usable for it are shown,
+the first MOST; the reading failing or late, none (it fails closed). A failed search, none
+found, none left: no case, the question written as before. The cases are picked once a
+question (`Picking`), beside its tables' linking past the target, else when its writer
+first reads them: a question answered before (a choice the knowledge decides) picks none.
+A reading past the linking target is written with those of them whose every table its
+prompt sends in full (`on_linked`). The writer is shown a case's spec as its writer wrote
+it (core.query.worked_examples); a later path that writes SQL, its question and SQL. The
 question's trace holds, by their ids, the cases found, why each one not shown was left
-out (by the documents' definitions: which, by their keys), and those each reading was
-written with (a case's id is of its answer: one revision, one id).
+out (by the documents' definitions: which, by their keys; by its reading: its verdict and
+reason), and those each reading was written with (a case's id is of its answer: one
+revision, one id).
 """
 
 import hashlib
@@ -42,7 +48,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -73,16 +79,27 @@ from application.search.search_index import (
     SearchQuery,
 )
 from core.knowledge.document_definitions import DocumentDefinition, held_in_view
-from core.knowledge.forms import Item
+from core.knowledge.forms import Item, question_language
 from core.knowledge.impact import compiled
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.translate import Batch
-from core.query.definitions_read import changes, held_digest, read_with
+from core.query.definitions_read import changes, definition_key, held_digest, read_with
 from core.query.evaluate import read_only_tables
-from core.query.execution_trace import annotate
+from core.query.execution_trace import annotate, in_context
 from core.query.firewall import EVERYTHING, DataScope, visible
+from core.query.held import is_session
+from core.query.relevant_cases import (
+    LISTED_CHARS,
+    MOST_LISTED,
+    Candidate,
+    Reading,
+    in_hand,
+    metric_said,
+    named_metrics,
+    read_relevant,
+)
 from core.query.spec import Condition, QuerySpec
-from core.query.worked_examples import WorkedExample, example
+from core.query.worked_examples import WorkedExample, example, shown
 from core.search.fusion import fuse
 
 log = logging.getLogger(__name__)
@@ -98,6 +115,9 @@ HITS = 20
 NEAR = 0.55
 # A search past this is no help: the question is written without cases.
 SEARCH_S = 3.0
+# A reading of the cases found (relevant_cases) past this neither: none is shown (the
+# 2026-12-10 fixed check's readings took 2.3 s at the median, 3.4 s at the most).
+READ_S = 10.0
 # Past this a case is kept as an SQL example alone (a DynamoDB item holds 400 KB).
 STORED_MOST = 350_000
 # What a confirmed answer says when its request is not met whole: a figure left out, an
@@ -108,6 +128,10 @@ _QUOTED = re.compile(r"'[^'\n]{1,200}'|\"[^\"\n]{1,200}\"|“[^”\n]{1,200}”|
 _MARK = "⟦{}⟧"
 
 _SEARCHES = ThreadPoolExecutor(max_workers=4, thread_name_prefix="verified-examples")
+# A question's picking (Picking) and its reading each wait on a model or the index alone:
+# as many as an evaluation's questions at once, so none waits for another's to start.
+_PICKING = ThreadPoolExecutor(max_workers=16, thread_name_prefix="picking-cases")
+_READINGS = ThreadPoolExecutor(max_workers=16, thread_name_prefix="relevant-cases")
 
 
 def answer_rev(question: Question) -> str:
@@ -525,6 +549,42 @@ class Asker:
 
 
 @dataclass(frozen=True)
+class Reader:
+    """What reads which of the cases found the question can use (core.query.
+    relevant_cases): the question's own model, and what the cases are read against, read
+    only once a case is to be read: the definitions its words have in hand in `snapshot`
+    (the question's knowledge as it is read, relevant_cases.in_hand), the metrics its
+    knowledge search found (`found`, None: none ran) and those it names (`named`)."""
+
+    client: Any
+    model_id: str
+    snapshot: KnowledgeSnapshot
+    question: str
+    found: frozenset[str] | None = None
+
+    @cached_property
+    def in_hand(self) -> list[dict[str, str]]:
+        return in_hand(self.snapshot, self.question)
+
+    @cached_property
+    def named(self) -> frozenset[str]:
+        return named_metrics(self.snapshot, self.question)
+
+    @cached_property
+    def conversation(self) -> dict[str, str]:
+        """Each word its conversation defines (casefolded), as it defines it."""
+        return {t.term.strip().casefold(): t.meaning for t in self.snapshot.terms if is_session(t)}
+
+
+@dataclass(frozen=True)
+class PickedCases:
+    """The cases shown for a question, best first, and the tokens their reading spent."""
+
+    cases: list[VerifiedQuery] = field(default_factory=list)
+    tokens: dict[str, int] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Current:
     """The project as a case is checked on: its whole knowledge as it is now, and its
     documents' definitions as the registry holds them, read on it (document_definitions.
@@ -633,29 +693,34 @@ class VerifiedExamples:
         question: str,
         asker: Asker,
         now: Callable[[], Current],
+        reader: Reader | None,
         *,
         hidden_tables: Iterable[str] = (),
         most: int = MOST,
-    ) -> list[VerifiedQuery]:
+    ) -> PickedCases:
         """The cases shown for `question` (module doc), best first: one selection for every
         path, the QuerySpec's writer shown those with a spec (worked), a later path's SQL
-        writer any (sql_examples). `now`: the project's whole knowledge as it is now and
-        its documents' definitions, read only when a case is found."""
+        writer any (sql_examples). Of those found, the first MOST_LISTED that pass the
+        checks (excluded) are read in one request (core.query.relevant_cases) and the first
+        `most` read usable are shown: none read so, the reading failing or late, or no
+        `reader`, none. `now`: the project's whole knowledge as it is now and its
+        documents' definitions, read only when a case is found."""
         if self.index is None:
-            return []
+            return PickedCases()
         running = _SEARCHES.submit(self.index.found, project_id, question, tuple(hidden_tables))
         try:
             hits = running.result(timeout=SEARCH_S)
         except FutureTimeout:
             log.warning("verified_examples.search_slow project=%s", project_id)
-            return []
-        picked: list[VerifiedQuery] = []
+            return PickedCases()
         reasons: list[str] = []
         # The documents' definitions (their keys) each case left out by them differs in.
         differ: dict[str, list[str]] = {}
+        # Those that pass the checks, each with its place in `reasons`: read for relevance.
+        left: list[tuple[int, VerifiedQuery]] = []
         whole: list[Current] = []
         for found, keys in hits:
-            if len(picked) >= most:
+            if len(left) >= MOST_LISTED:
                 break
             case = self.cases.get(project_id, found)
             if case is None:
@@ -664,11 +729,39 @@ class VerifiedExamples:
             if not whole:
                 whole.append(now())
             why = self.excluded(case, keys, asker, whole[0])
-            reasons.append(why or "shown")
+            reasons.append(why or "relevance_unread")
             if not why:
-                picked.append(case)
+                left.append((len(reasons) - 1, case))
             elif why.startswith("definition_"):
                 differ[case.id] = list(definitions_changed(case, whole[0])[1])
+        picked: list[VerifiedQuery] = []
+        read: dict[str, dict[str, str | None]] = {}
+        tokens: dict[str, int] = {}
+        if left and reader is not None:
+            listed = []
+            for at, case in left:
+                one = candidate(case, whole[0], reader, question)
+                if one.size() > LISTED_CHARS:
+                    reasons[at] = "relevance_unlisted"
+                else:
+                    listed.append((at, case, one))
+            reading = _relevant(project_id, question, reader, [one for _, _, one in listed])
+            if isinstance(reading, str):
+                for at, _, _ in listed:
+                    reasons[at] = reading
+            else:
+                tokens = reading.tokens
+                for (at, case, _), verdict, why in zip(
+                    listed, reading.verdicts, reading.why, strict=True
+                ):
+                    read[case.id] = {"verdict": verdict, "why": why}
+                    if verdict != "usable":
+                        reasons[at] = f"relevance_{verdict or 'unanswered'}"
+                    elif len(picked) < most:
+                        reasons[at] = "shown"
+                        picked.append(case)
+                    else:
+                        reasons[at] = "past_most"
         said: dict[str, Any] = {
             "found": [f for f, _ in hits],
             "reasons": reasons,
@@ -676,10 +769,71 @@ class VerifiedExamples:
             **({"definitions": differ} if differ else {}),
         }
         # The question's trace (its ids and reasons alone, beside the question): what was
-        # found, why each was left out, what was shown.
-        annotate(cases=said)
+        # found, why each was left out, what was shown; and what the reading said of each
+        # it read (the model's words, kept with the question alone, never logged).
+        annotate(cases={**said, **({"relevance": read} if read else {})})
         log.info("verified_examples.picked %s", json.dumps({"project": project_id, **said}))
-        return picked
+        return PickedCases(picked, tokens)
+
+
+def _relevant(
+    project_id: str, question: str, reader: Reader, listed: Sequence[Candidate]
+) -> Reading | str:
+    """The reading of `listed` for `question` (relevant_cases.read_relevant), or why there
+    is none, each listed case's reason then: the reading failing (relevance_failed) or
+    past READ_S (relevance_late). Fails closed: no case is shown without it."""
+    if not listed:
+        return Reading((), ())
+    running = _READINGS.submit(
+        in_context(read_relevant), reader.client, reader.model_id, question, reader.in_hand, listed
+    )
+    try:
+        return running.result(timeout=READ_S)
+    except FutureTimeout:
+        log.warning("relevant.read_late project=%s s=%s", project_id, READ_S)
+        return "relevance_late"
+    except Exception as error:  # a help: the question is written without cases
+        log.warning("relevant.read_failed error=%s", type(error).__name__)
+        return "relevance_failed"
+
+
+def candidate(case: VerifiedQuery, now: Current, reader: Reader, question: str) -> Candidate:
+    """The case as its reading lists it (relevant_cases.Candidate): its question, what it
+    computes in the question's language (`computes`, the knowledge's labels now), its spec
+    as its writer wrote it (worked_examples.shown) or its SQL alone, the metrics its spec
+    computes by id as the knowledge computes them now (metric_said), the definitions it was
+    read with (the documents', by key, as the registry holds them now: alike, or it would
+    not hold; its conversation's, as the question holds them: alike, or it would be
+    excluded), and the code's evidence of its metrics."""
+    spec = case.written or case.spec
+    known = {m.id: m for m in now.knowledge.metrics}
+    ids = dict.fromkeys(m.metric for m in spec.measures if m.metric) if spec else {}
+    metrics = {i: metric_said(known[i]) if i in known else {"label": i} for i in ids}
+    by_key = {definition_key(d): d for d in now.definitions or ()}
+    documents = [by_key[k] for k in sorted(case.document_definitions or {}) if k in by_key]
+    definitions = [
+        {"word": d.word, "meaning": _cut(d.meaning), "source": "document"} for d in documents
+    ] + [
+        {"word": word, "meaning": _cut(reader.conversation[word]), "source": "conversation"}
+        for word in sorted(case.conversation_definitions)
+        if word in reader.conversation
+    ]
+    language = question_language(question, now.knowledge.base_language)
+    return Candidate(
+        question=case.question,
+        computes=computes(now.knowledge, spec, language) if spec else "",
+        spec=shown(case.written) if case.written is not None else None,
+        sql=case.sql if case.written is None else "",
+        metrics=metrics,
+        definitions=definitions,
+        found=None if reader.found is None else [i for i in metrics if i in reader.found],
+        named=[i for i in metrics if i in reader.named],
+    )
+
+
+def _cut(words: str, most: int = 300) -> str:
+    flat = " ".join(words.split())
+    return flat if len(flat) <= most else flat[: most - 1] + "…"
 
 
 def on_linked(cases: Sequence[VerifiedQuery], over: KnowledgeSnapshot) -> list[VerifiedQuery]:
@@ -698,16 +852,16 @@ def on_linked(cases: Sequence[VerifiedQuery], over: KnowledgeSnapshot) -> list[V
 def worked(cases: Sequence[VerifiedQuery], budget: int = SHOWN_CHARS) -> list[WorkedExample]:
     """The cases as the writer is shown them, within `budget` characters: one longer than
     what is left is left out whole."""
-    shown: list[WorkedExample] = []
+    kept: list[WorkedExample] = []
     left = budget
     for case in cases:
         if case.written is None:
             continue
         one = example(case.question, case.written)
         if one.size() <= left:
-            shown.append(one)
+            kept.append(one)
             left -= one.size()
-    return shown
+    return kept
 
 
 def sql_examples(cases: Sequence[VerifiedQuery]) -> list[dict[str, str]]:
@@ -715,14 +869,71 @@ def sql_examples(cases: Sequence[VerifiedQuery]) -> list[dict[str, str]]:
     return [{"question": c.question, "sql": c.sql} for c in cases]
 
 
-_PICKED: ContextVar[tuple[VerifiedQuery, ...]] = ContextVar("verified_cases", default=())
+class Picking:
+    """The cases a question is written with, picked once (VerifiedExamples.picked, by
+    `pick`): begun beside what comes before its writer where that is long (`begin`: the
+    linking of a question past its target), else when a writer first reads them (`get`).
+    A question answered before any writer reads them (a choice the knowledge decides, a
+    reply in words) picks none: no search, no reading. Picked in a thread of its own, in
+    the context it was made in (its trace: one place, whichever path first reads them)."""
+
+    def __init__(self, pick: Callable[[], PickedCases]) -> None:
+        self._pick = in_context(pick)
+        self._lock = Lock()
+        self._begun: Future[PickedCases] | None = None
+
+    def begin(self) -> None:
+        with self._lock:
+            if self._begun is None:
+                self._begun = _PICKING.submit(self._pick)
+
+    def get(self) -> list[VerifiedQuery]:
+        self.begin()
+        assert self._begun is not None
+        return self._begun.result().cases
+
+    def tokens(self) -> dict[str, int]:
+        """What its reading spent, once it is picked; none before, or begun and not yet
+        done (a question answered while it is read: its reading's tokens are not waited
+        for)."""
+        begun = self._begun
+        if begun is None or not begun.done() or begun.exception() is not None:
+            return {}
+        return begun.result().tokens
+
+
+class Once[T]:
+    """`value`, computed at its first call alone (the others wait for it), and read as it
+    is without computing it or waiting for it (`known`: None before it is computed)."""
+
+    def __init__(self, value: Callable[[], T]) -> None:
+        self._value = value
+        self._lock = Lock()
+        self._held: list[T] = []
+
+    def __call__(self) -> T:
+        with self._lock:
+            if not self._held:
+                self._held.append(self._value())
+            return self._held[0]
+
+    def known(self) -> T | None:
+        # Never under the lock: a path past its time may still be computing it.
+        held = self._held
+        return held[0] if held else None
+
+
+_PICKED: ContextVar[Callable[[], Sequence[VerifiedQuery]]] = ContextVar(
+    "verified_cases", default=lambda: ()
+)
 
 
 @contextmanager
-def picking(cases: Sequence[VerifiedQuery]) -> Iterator[None]:
-    """The cases picked for the question answered in this context: the one selection its
-    paths read (the writer's worked examples, a later path's SQL examples)."""
-    token = _PICKED.set(tuple(cases))
+def picking(cases: Callable[[], Sequence[VerifiedQuery]]) -> Iterator[None]:
+    """The cases picked for the question answered in this context, read when a path first
+    reads them: the one selection its paths read (the writer's worked examples, a later
+    path's SQL examples)."""
+    token = _PICKED.set(cases)
     try:
         yield
     finally:
@@ -730,4 +941,4 @@ def picking(cases: Sequence[VerifiedQuery]) -> Iterator[None]:
 
 
 def picked_now() -> tuple[VerifiedQuery, ...]:
-    return _PICKED.get()
+    return tuple(_PICKED.get()())

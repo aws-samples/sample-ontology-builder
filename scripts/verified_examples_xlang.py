@@ -7,8 +7,10 @@ project's knowledge index (the install's S3 Vectors bucket, its Nova embeddings)
 asked in each language in other words than its own (nine pairs of the question's language
 and the case's), and three questions of none of them. For each: the cases the search finds,
 the right one's rank, by words or by meaning (its cosine, and the nearest other case's), and
-the cases shown (VerifiedExamples.picked). Then the same with no translation (each case in
-its own language alone): what meaning alone finds across languages.
+the cases that pass the search and the checks (VerifiedExamples.picked, each read usable
+here: which is relevant is a model's reading, scripts/verified_examples_relevance.py). Then
+the same with no translation (each case in its own language alone): what meaning alone
+finds across languages.
 
 Adds only: two indexes of the scratch project's (knowledge-v1-<scratch>, -<scratch>-mono)
 are written, nothing deleted; nothing else of the install is read but its settings.
@@ -265,7 +267,7 @@ def asked(
     """What the question finds: the cases in order, the wanted one's rank, its best word
     rank and cosine against the nearest other case's, the cases shown and how long."""
     from application.knowledge.knowledge_search import EXAMPLE
-    from application.questions.verified_examples import NEAR, Current
+    from application.questions.verified_examples import NEAR, Current, Reader
     from application.search.search_index import KNOWLEDGE, All, Eq, In, SearchQuery
 
     began = time.monotonic()
@@ -295,7 +297,8 @@ def asked(
     meaning_rank, cosine = best(raw.meaning, True)
     _, other_cosine = best(raw.meaning, False)
     began = time.monotonic()
-    shown = examples.picked(project, question, asker, lambda: Current(snapshot, []))
+    reader = Reader(EveryCase(), "every-case", snapshot, question)
+    shown = examples.picked(project, question, asker, lambda: Current(snapshot, []), reader).cases
     picked_ms = round((time.monotonic() - began) * 1000)
     return {
         "question": question,
@@ -311,6 +314,19 @@ def asked(
         "found_ms": found_ms,
         "picked_ms": picked_ms,
     }
+
+
+class EveryCase:
+    """Reads every case listed for a question usable (core.query.relevant_cases), no model
+    asked: what the search and the checks pass, as this script measures them."""
+
+    def converse(self, **request: Any) -> dict[str, Any]:
+        from core.query.relevant_cases import TOOL
+
+        listed = json.loads(request["messages"][0]["content"][0]["text"])["cases"]
+        said = [{"id": c["id"], "why": "", "verdict": "usable"} for c in listed]
+        use = {"toolUse": {"name": TOOL, "input": {"cases": said}}}
+        return {"output": {"message": {"content": [use]}}, "usage": {}}
 
 
 def run(
