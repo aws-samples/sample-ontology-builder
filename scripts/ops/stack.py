@@ -75,6 +75,10 @@ def add(commands: Commands) -> None:
     indexing.add_argument("--apply", action="store_true", help="index; without, only count")
     indexing.add_argument("--project", help="one project; every project without it")
     indexing.set_defaults(handler=knowledge_index)
+    cases = commands.add_parser("cases-index")
+    cases.add_argument("--apply", action="store_true", help="prepare; without, only count")
+    cases.add_argument("--project", help="one project; every project without it")
+    cases.set_defaults(handler=cases_index)
     texts = commands.add_parser("texts-backfill")
     texts.add_argument("--apply", action="store_true", help="write; without, only count")
     texts.add_argument("--project", help="one project; every project without it")
@@ -833,6 +837,54 @@ def knowledge_index(args: argparse.Namespace) -> None:
             continue
         done = invoke_async(worker, {"action": "knowledge_index", "project_id": project})
         print(line, "->", json.dumps(done))
+
+
+def cases_index(args: argparse.Namespace) -> None:
+    """Each project's confirmed cases whose words or records are not prepared for every
+    language the project offers (a language added, a case kept before records were): a
+    line each. --apply: the operator worker prepares each (verified_prepare), adding its
+    missing words and records only; nothing of another case is touched."""
+    from boto3.dynamodb.conditions import Attr as MetaAttr
+    from knoria_ops import deployed_function, deployed_settings, invoke_async, scan_all
+
+    from adapters.persistence.repository import DynamoProjectRepository
+    from adapters.persistence.search_backends import backend
+    from adapters.persistence.verified_store import DynamoVerifiedRepository
+    from application.projects.repository import knowledge_languages
+
+    settings = deployed_settings()
+    if not (backend(settings) and settings.knowledge_search):
+        sys.exit("The deployed API searches no knowledge index (KNORIA_KNOWLEDGE_SEARCH)")
+    if args.project:
+        projects = [args.project]
+    else:
+        table = boto3.resource("dynamodb").Table(settings.table_name)
+        metas = scan_all(
+            table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
+        )
+        projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    cases = DynamoVerifiedRepository(settings.table_name)
+    owners = DynamoProjectRepository(settings.table_name)
+    worker = deployed_function("OperatorWorker") if args.apply else ""
+    for project in projects:
+        languages = set(knowledge_languages(owners, project))
+        for case in cases.list(project):
+            missing = sorted(languages - set(case.texts))
+            line = (
+                f"{project} {case.id} format={case.format} status={case.status} "
+                f"missing={','.join(missing) or '-'} records={len(case.indexed)}"
+            )
+            if not missing and case.indexed:
+                print(line, "up to date")
+                continue
+            if not args.apply:
+                print(line, "(dry run)")
+                continue
+            done = invoke_async(
+                worker,
+                {"action": "verified_prepare", "project_id": project, "verified_id": case.id},
+            )
+            print(line, "->", json.dumps(done))
 
 
 def backfill_search(

@@ -5,7 +5,7 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
-from adapters.persistence.expansion_store import DynamoExpansionReader
+from adapters.persistence.expansion_store import DynamoExpansionReader, moved
 from adapters.persistence.source_epoch import conflicted
 from application.knowledge.expansion_store import ExpansionConflict, validate_transaction
 
@@ -86,3 +86,4 @@ class DynamoImprovementRepository(DynamoExpansionReader):
             if conflicted(error):
                 raise ExpansionConflict("프로젝트나 개선 기록이 변경되었습니다.") from error
             raise
+        moved(self._table, project)

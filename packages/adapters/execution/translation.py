@@ -38,3 +38,22 @@ def document_translation_starter(function_name: str) -> Callable[..., None]:
             )
 
     return start
+
+
+def case_preparation_starter(function_name: str) -> Callable[[str, str], None]:
+    """Start the preparation of a confirmed case (its words in the project's languages,
+    its search records: application.questions.verified_examples.prepare_case) in the
+    worker named; a deployment naming none starts nothing."""
+
+    def start(project_id: str, verified_id: str) -> None:
+        if function_name:
+            lambdas.start(
+                function_name,
+                {
+                    "action": "verified_prepare",
+                    "project_id": project_id,
+                    "verified_id": verified_id,
+                },
+            )
+
+    return start

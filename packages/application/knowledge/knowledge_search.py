@@ -63,6 +63,10 @@ EMBEDDED = 4000
 # Hits each retrieval gives, and how many of each kind become seeds.
 HITS = 60
 QUOTA = {"metric": 8, "term": 6, "concept": 4, "table": 6, "column": 10}
+# The kind of a confirmed case's records in this index (application/questions/
+# verified_examples.py): no knowledge item, never in the ledger, left out of every read of
+# the knowledge (find, lookup), indexed and deleted by its case alone.
+EXAMPLE = "example"
 # The strongest definition hits (metric, term) whose tables a selection may add;
 # the rest are kept only where their tables are linked already. Over 51 questions of a
 # 231-table project, BM25 links 94 to 158 tables before these; tables added by the 3
@@ -429,7 +433,10 @@ class KnowledgeSearch:
         id): a word of a definition looked for in the knowledge before it is made new
         (concept_definitions.Search). Within what the person may read, as `find`; nothing
         when the search fails (the word is offered as new)."""
-        wanted = tuple(sorted(set(kinds)))
+        # A confirmed case is no item a word may be of.
+        wanted = tuple(sorted(set(kinds) - {EXAMPLE}))
+        if not wanted:
+            return []
         parts: list[Filter] = [Eq("project_id", view.project_id), In("kind", wanted)]
         tables, columns = sorted(set(hidden_tables)), sorted(set(hidden_columns))
         # What the filter may still compare beside the project and the kinds; past it the
@@ -480,9 +487,10 @@ class KnowledgeSearch:
     ) -> Seeds:
         """The items of `view` the question's words and meaning find, at most QUOTA of each
         kind, best first; nothing when the search fails (the question is linked without)."""
-        parts: list[Filter] = [Eq("project_id", view.project_id)]
+        # The knowledge's items alone: a confirmed case's records take no hit of theirs.
+        parts: list[Filter] = [Eq("project_id", view.project_id), Not(In("kind", (EXAMPLE,)))]
         tables, columns = sorted(set(hidden_tables)), sorted(set(hidden_columns))
-        if len(tables) + len(columns) < self.index_records.filter_values:
+        if len(tables) + len(columns) < self.index_records.filter_values - 1:
             if tables:
                 parts.append(Not(In("required_tables", tuple(tables))))
             if columns:

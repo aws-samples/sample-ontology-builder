@@ -26,7 +26,7 @@ from application.knowledge.evaluation_validation import validate_reference
 from application.projects.access import Role, require, require_whole_data
 from application.projects.repository import ProjectRepository
 from application.questions.answer_grounding import presented_source_question
-from application.questions.answer_scope import Relations, within_scope
+from application.questions.answer_scope import Relations, case_readable, relations, within_scope
 from application.questions.conversation_deletion import (
     ConversationDeleted,
     ConversationDeletions,
@@ -52,9 +52,9 @@ from application.questions.question_store import (
     OntopRun,
     Question,
     QuestionRepository,
-    new_id,
     update,
 )
+from application.questions.verified_examples import kept_case
 from application.questions.verified_reference import reference_of, unpaired
 from application.questions.verified_store import VerifiedQuery
 from application.refusals import Refused
@@ -579,10 +579,16 @@ def verify(
     questions: Questions,
     runner: Runner,
 ) -> Question:
-    """An editor confirms an answer is right: its question and SQL become an example that
-    questions alike are answered with, when the model writes their SQL, and a reference
-    case expecting the values it gave (_keep_as_reference). Confirming again an answer
-    whose case was taken away keeps it again."""
+    """An editor confirms an answer is right: it is kept as a case (verified_examples), the
+    computation questions alike are written with, its spec where the QuerySpec computed it,
+    else its SQL; and a reference case expecting the values it gave (_keep_as_reference).
+    The same answer confirmed again, or by two editors at once, is one case: confirming it
+    again keeps the case it was (its reference case kept, if none is), never one checked
+    anew. A case no longer shown (its documents' definitions changed since, or kept before
+    they were recorded; the knowledge computing it otherwise) is not brought back so: the
+    question asked again is read with the knowledge and definitions as they are now, and
+    that new answer confirmed is a case of its own. Its words in the project's languages
+    and its search records are prepared in the worker after."""
     require(projects, project_id, principal.sub, Role.EDITOR)
     question = questions.get(project_id, question_id)
     if question is None:
@@ -594,22 +600,24 @@ def verify(
         _keep_as_reference(request, projects, principal.sub, question)
         return _seen(projects, runner.relations, principal.sub, question)
     try:
-        tables = sorted(read_only_tables(found.sql))
+        read_only_tables(found.sql)
     except NotReadOnly as error:
         raise HTTPException(409, f"예시로 남길 수 없는 SQL입니다: {error}") from error
-    kept = VerifiedQuery(
-        id=new_id("verified"),
-        project_id=project_id,
-        question=question.question,
-        sql=found.sql,
-        tables=tables,
-        engine=found.engine,
-        question_id=question.id,
-        confirmed_by=principal.sub,
-        confirmed_at=datetime.now(UTC),
-        knowledge_version=found.knowledge_version,
+    then = runner.whole_at(project_id, found.knowledge_version)
+    case = kept_case(
+        question,
+        principal.sub,
+        datetime.now(UTC),
+        then,
+        relations(then) if then is not None else runner.relations(project_id),
     )
-    runner.verified.put(kept)
+    kept = runner.verified.create(case)
+    prepare = getattr(request.app.state, "prepare_case", None)
+    if prepare is not None:
+        try:
+            prepare(project_id, kept.id)
+        except Exception:  # kept; its words are prepared by the backfill then
+            log.warning("a confirmed case's preparation did not start", exc_info=True)
     _keep_as_reference(request, projects, principal.sub, question)
     confirmed = update(
         questions,
@@ -640,8 +648,16 @@ def list_verified(
     projects: ProjectRepo,
     runner: Runner,
 ) -> VerifiedList:
+    """The cases the editor may read: each made within a scope theirs covers, its SQL read
+    within it (answer_scope.case_readable), as a case is shown to a writer."""
     require(projects, project_id, principal.sub, Role.EDITOR)
-    examples = runner.verified.list(project_id)
+    scope = projects.scope_of(project_id, principal.sub)
+    names = runner.relations(project_id)
+    examples = [
+        v
+        for v in runner.verified.list(project_id)
+        if case_readable(v.sql, v.answered_within, scope, names)
+    ]
     store = getattr(request.app.state, "evaluations", None)
     _, alone = unpaired(store.cases(project_id) if store else [], examples)
     return VerifiedList(verified=examples, unpaired=alone)
@@ -651,15 +667,30 @@ def list_verified(
 def delete_verified(
     project_id: str,
     verified_id: str,
+    request: Request,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     runner: Runner,
 ) -> None:
-    """An example that no longer holds (the knowledge changed under it) is taken away."""
+    """An example that no longer holds (the knowledge changed under it) is taken away: its
+    case, then its records in every language (a record left behind is no case's: a search
+    reads the case again before showing it)."""
     require(projects, project_id, principal.sub, Role.EDITOR)
-    if runner.verified.get(project_id, verified_id) is None:
+    case = runner.verified.get(project_id, verified_id)
+    if case is None or not case_readable(
+        case.sql,
+        case.answered_within,
+        projects.scope_of(project_id, principal.sub),
+        runner.relations(project_id),
+    ):
         raise HTTPException(404, "예시를 찾을 수 없습니다.")
     runner.verified.delete(project_id, verified_id)
+    index = getattr(request.app.state, "case_index", None)
+    if index is not None and case.indexed:
+        try:
+            index.drop(case.indexed)
+        except Exception:
+            log.warning("a deleted case's records were not dropped", exc_info=True)
 
 
 # The newest questions a report of the ones passed on reads.

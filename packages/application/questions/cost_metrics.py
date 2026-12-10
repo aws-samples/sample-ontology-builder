@@ -24,14 +24,15 @@ _TOKENS = {
 DIMENSIONS = (("Engine", "Model"), ())
 
 
-def spent(tokens: dict[str, int], model_id: str, engine: str) -> None:
+def spent(tokens: dict[str, int], model_id: str, engine: str, *, uses: int = 1) -> None:
     """One use's cost: `tokens` (core.bedrock.tokens_of, or their sum) spent on `model_id`
-    by `engine` (the path that answered, '' none did; or the use: steward, analysis...)."""
+    by `engine` (the path that answered, '' none did; or the use: steward, analysis...).
+    `uses` 0: more of a use said before (a call of a question ending after it was billed)."""
     values: dict[str, float] = {name: tokens.get(kind, 0) for kind, name in _TOKENS.items()}
-    values["Uses"] = 1
+    values["Uses"] = uses
     dollars = usd(tokens, model_id)
     if dollars is None:
-        values["UnpricedUses"] = 1  # its tokens are counted, its cost is not known
+        values["UnpricedUses"] = uses  # its tokens are counted, its cost is not known
     else:
         values["ModelUsd"] = dollars
     say(

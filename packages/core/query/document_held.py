@@ -17,7 +17,11 @@ A name that is no column of the catalog but the word of another of its documents
 ("CQI = CUR \\times credscore", CUR a definition of its own) is that definition's formula,
 read by code in its place (composed): the figure is one tree of columns, checked as any is,
 and a part not minted itself is the whole's reason ("part_" and the part's). A name two
-definitions say, or a definition read again inside itself, is none.
+definitions say, or a definition read again inside itself, is none; so is a composition
+reading more than MOST_PARTS parts (part_limit). What a composition read (`composed_of`:
+each definition a name of it or of a part was looked up as, composed or not, to any depth)
+is what an answer of it was computed with (core.query.definitions_read): read by this one
+walk, the computing and the record of it never part.
 
 A name that is a field of a JSON column ("levratio", or "risk.levratio" as its column and
 path) is that field, as the QuerySpec path reads it (core.knowledge.json_columns): the
@@ -28,13 +32,15 @@ not read, or whose value differs from the formula as written; words after it say
 number it does not (a rule it does not read: "each component is capped at 1.0"); a name
 no column of the catalog is, or that two tables' columns are (which, nobody can tell); a
 column not of numbers; names in more than one table (a figure of one row is of one
-table). Each said with its reason, for the measurement of the definitions (2026-12-08
-audit §12).
+table); a figure of more nodes than one the code computes holds (spec.EXPRESSION_NODES:
+figure_too_large, never an error). Each said with its reason, for the measurement of the
+definitions (2026-12-08 audit §12).
 """
 
 import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 
 from core.knowledge.concept_inference import numeric_columns
 from core.knowledge.document_definitions import DocumentDefinition
@@ -42,9 +48,16 @@ from core.knowledge.json_columns import field_columns
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.written_formula import Node, arithmetic_of, checked, evaluate, numbers_of
 from core.query.held import DOCUMENT_PREFIX, HeldDefinition
-from core.query.spec import ColumnRef, Expression
+from core.query.spec import EXPRESSION_NODES, ColumnRef, Expression
 
 Reason = str
+
+# How many parts one formula's composition reads at most, each time it reads one (a part
+# two of its names say is read twice, as the figure holds it twice): as many as a figure
+# the code computes holds nodes, each part standing where its name stood. Past it, the
+# formula is none (part_limit), and what it read is not all its figure would be computed
+# with.
+MOST_PARTS = EXPRESSION_NODES
 
 
 @dataclass(frozen=True)
@@ -53,6 +66,31 @@ class Minted:
 
     held: HeldDefinition | None
     why: Reason = ""
+
+
+@dataclass
+class _Walk:
+    """One formula's composition as it is read (_tree): what a name may be in the catalog
+    (`by_name`), the definitions a name may be (`others`), the parts composed (`used`, each
+    once, as the figure's words list them), every definition a name was looked up as
+    (`seen`, by identity: composed, or said beside another, or read again inside itself),
+    and how many parts it read."""
+
+    by_name: dict[str, list[tuple[str, str]]]
+    others: Sequence[DocumentDefinition]
+    used: list[DocumentDefinition] = dataclass_field(default_factory=list)
+    seen: dict[int, DocumentDefinition] = dataclass_field(default_factory=dict)
+    parts: int = 0
+
+
+@dataclass(frozen=True)
+class Composed:
+    """What the compositions of some formulas read (composed_of): every definition a name
+    of them or of their parts was looked up as, to any depth, each once; and whether each
+    read all it would be computed with (`whole`: none stopped at MOST_PARTS)."""
+
+    read: tuple[DocumentDefinition, ...]
+    whole: bool
 
 
 def document_id(document: str, word: str) -> str:
@@ -70,8 +108,8 @@ def minted(
     """`d`'s formula as an executable definition on `snapshot` (module doc), or the reason
     it is none. `others`: the documents' definitions a name of it may be (composed)."""
     by_name, numbers = _places(snapshot)
-    used: list[DocumentDefinition] = []
-    node, why = _tree(d, by_name, others, (), used)
+    walk = _Walk(by_name, others)
+    node, why = _tree(walk, d, ())
     if node is None:
         return Minted(None, why)
     bound: dict[str, tuple[str, str]] = {}
@@ -87,6 +125,8 @@ def minted(
     tables = {table for table, _ in bound.values()}
     if len(tables) != 1:
         return Minted(None, "tables_apart" if tables else "no_column")
+    if node.size() > EXPRESSION_NODES:
+        return Minted(None, "figure_too_large")
     figure = _expression(node, bound)
     if not _same_values(node, figure, bound):
         return Minted(None, "value_differs")
@@ -98,10 +138,28 @@ def minted(
             table=next(iter(tables)),
             figure=figure,
             # Composed: each part's formula as written after the whole's.
-            words="; ".join([d.formula, *(u.formula for u in used)]),
+            words="; ".join([d.formula, *(u.formula for u in walk.used)]),
             whole=True,
         )
     )
+
+
+def composed_of(
+    snapshot: KnowledgeSnapshot,
+    formulas: Sequence[DocumentDefinition],
+    others: Sequence[DocumentDefinition],
+) -> Composed:
+    """What the composition of each of `formulas` reads on `snapshot` among `others`, as
+    `minted` reads it (the same walk: _tree), whether it is minted or not."""
+    by_name, _ = _places(snapshot)
+    read: dict[int, DocumentDefinition] = {}
+    whole = True
+    for d in formulas:
+        walk = _Walk(by_name, others)
+        _, why = _tree(walk, d, ())
+        whole = whole and why != "part_limit"
+        read.update(walk.seen)
+    return Composed(tuple(read.values()), whole)
 
 
 def _places(
@@ -132,14 +190,11 @@ def _places(
 
 
 def _tree(
-    d: DocumentDefinition,
-    by_name: dict[str, list[tuple[str, str]]],
-    others: Sequence[DocumentDefinition],
-    within: tuple[str, ...],
-    used: list[DocumentDefinition],
+    walk: _Walk, d: DocumentDefinition, within: tuple[str, ...]
 ) -> tuple[Node | None, Reason]:
     """`d`'s formula read by code, each name no column is but another definition's word
-    replaced by that definition's own tree (composed), or why none."""
+    replaced by that definition's own tree (composed), or why none; each definition a name
+    is looked up as kept in `walk` (seen) before it decides anything."""
     if not d.formula:
         return None, "no_formula"
     node, why = checked(d.formula)
@@ -151,21 +206,25 @@ def _tree(
         return None, "clause_number"
     parts: dict[str, Node] = {}
     for name in node.names():
-        if name.casefold() in by_name:
+        if name.casefold() in walk.by_name:
             continue
-        said = [o for o in others if o.word != d.word and _says(o, name)]
+        said = [o for o in walk.others if o.word != d.word and _says(o, name)]
+        walk.seen.update((id(o), o) for o in said)
         if not said:
             continue
         if len(said) > 1:
             return None, "name_ambiguous"
         if said[0].word in within:
             return None, "part_cycle"
-        part, why = _tree(said[0], by_name, others, (*within, d.word), used)
+        walk.parts += 1
+        if walk.parts > MOST_PARTS:
+            return None, "part_limit"
+        part, why = _tree(walk, said[0], (*within, d.word))
         if part is None:
             return None, why if why.startswith("part_") else f"part_{why}"
         parts[name] = part
-        if said[0] not in used:
-            used.append(said[0])
+        if said[0] not in walk.used:
+            walk.used.append(said[0])
     return (_composed(node, parts) if parts else node), ""
 
 
