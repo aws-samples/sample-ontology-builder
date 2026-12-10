@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { scenePalette } from '../../components/diorama/scene-palette';
+import { toNumber } from '../../lib/format';
 import { internalColumn } from '../../lib/identifier-reference';
 import type { Flight, Place } from '../../components/diorama/atoms';
 import type { AnswerRead } from '../../lib/answer-basis';
@@ -403,22 +404,19 @@ function numericColumn(answer: Answer): number {
   return -1;
 }
 
-function toNumber(v: string | null | undefined): number | null {
-  if (v === null || v === undefined || v === '') return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-}
-
 const hash = (n: number) => {
   const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453;
   return x - Math.floor(x);
 };
 
-/** A value as a reader takes it in at a glance: 182000000 as 1.8억 (182M). */
+/** A value as a reader takes it in at a glance: 182000000 as 1.8억 (182M); a zero, or a
+ * value below zero that rounds to one, as 0, never -0. */
 function compact(v: string | null | undefined): string {
   const n = toNumber(v);
   if (n === null) return v ?? '-';
-  return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(
-    n,
-  );
+  return new Intl.NumberFormat(undefined, {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+    signDisplay: 'negative',
+  }).format(n);
 }
