@@ -2,7 +2,7 @@
 
 What Knoria's deployed parts take from others, by ecosystem. Written by `scripts/gen_third_party_licenses.py`; run it again after a dependency changes.
 
-## Python (70)
+## Python (73)
 
 The functions' and runtimes' packages (`uv export --no-dev`).
 
@@ -12,38 +12,40 @@ The functions' and runtimes' packages (`uv export --no-dev`).
 | annotated-types | 0.8.0 | MIT | https://github.com/annotated-types/annotated-types |
 | anyio | 4.15.1 | MIT | https://anyio.readthedocs.io/en/stable/versionhistory.html |
 | attrs | 26.1.0 | MIT | https://www.attrs.org/en/stable/changelog.html |
-| bedrock-agentcore | 1.1.5 | Apache Software License | https://github.com/aws/bedrock-agentcore-sdk-python |
-| boto3 | 1.43.100 | Apache-2.0 | https://github.com/boto/boto3 |
-| botocore | 1.43.100 | Apache-2.0 | https://github.com/boto/botocore |
-| certifi | 2026.11.20 | Mozilla Public License 2.0 (MPL 2.0) | https://github.com/certifi/python-certifi |
+| bedrock-agentcore | 1.1.5 | Apache Software License; Apache-2.0 | https://github.com/aws/bedrock-agentcore-sdk-python |
+| boto3 | 1.44.15 | Apache-2.0 | https://github.com/boto/boto3 |
+| botocore | 1.44.15 | Apache-2.0 | https://github.com/boto/botocore |
+| certifi | 2026.11.20 | MPL-2.0; Mozilla Public License 2.0 (MPL 2.0) | https://github.com/certifi/python-certifi |
 | cffi | 2.1.1 | MIT-0 | https://cffi.readthedocs.io/en/latest/whatsnew.html |
 | click | 8.5.0 | BSD-3-Clause | https://github.com/pallets/click/ |
 | cramjam | 2.13.0 | MIT | https://github.com/milesgranger/pyrus-cramjam |
 | cryptography | 50.0.1 | Apache-2.0 OR BSD-3-Clause | https://github.com/pyca/cryptography |
-| defusedxml | 0.7.1 | Python Software Foundation License | https://github.com/tiran/defusedxml |
-| docstring_parser | 0.18.0 | MIT License | https://github.com/rr-/docstring_parser |
-| et_xmlfile | 2.0.0 | MIT License | https://foss.heptapod.net/openpyxl/et_xmlfile |
+| defusedxml | 0.7.1 | PSFL; Python Software Foundation License | https://github.com/tiran/defusedxml |
+| docstring_parser | 0.18.0 | MIT; MIT License | https://github.com/rr-/docstring_parser |
+| et_xmlfile | 2.0.0 | MIT; MIT License | https://foss.heptapod.net/openpyxl/et_xmlfile |
 | fastapi | 0.141.1 | MIT | https://github.com/fastapi/fastapi |
-| h11 | 0.16.0 | MIT License | https://github.com/python-hyper/h11 |
+| h11 | 0.16.0 | MIT; MIT License | https://github.com/python-hyper/h11 |
+| html5rdf | 1.2.1 | MIT | https://github.com/RDFLib/html5rdf |
 | httpcore | 1.0.9 | BSD-3-Clause | https://www.encode.io/httpcore/ |
 | httpcore2 | 2.13.1 | BSD-3-Clause | https://github.com/pydantic/httpx2 |
-| httpx | 0.28.1 | BSD License | https://github.com/encode/httpx |
+| httpx | 0.28.1 | BSD License; BSD-3-Clause | https://github.com/encode/httpx |
 | httpx2 | 2.13.1 | BSD-3-Clause | https://github.com/pydantic/httpx2 |
 | idna | 3.20 | BSD-3-Clause | https://github.com/kjd/idna |
 | ijson | 3.5.1 | BSD-3-Clause AND ISC | https://github.com/ICRAR/ijson |
-| jmespath | 1.1.0 | MIT License | https://github.com/jmespath/jmespath.py |
+| jmespath | 1.1.0 | MIT; MIT License | https://github.com/jmespath/jmespath.py |
 | jsonschema | 4.26.0 | MIT | https://github.com/python-jsonschema/jsonschema |
 | jsonschema-specifications | 2025.9.1 | MIT | https://github.com/python-jsonschema/jsonschema-specifications |
 | lxml | 6.1.3 | BSD-3-Clause | https://lxml.de/ |
 | mangum | 0.22.0 | MIT License | https://github.com/Kludex/mangum |
-| mcp | 2.3.0 | MIT License | https://modelcontextprotocol.io |
-| mcp-types | 2.3.0 | MIT License | https://modelcontextprotocol.io |
-| openpyxl | 3.1.5 | MIT License | https://openpyxl.readthedocs.io |
+| mcp | 2.3.0 | MIT; MIT License | https://modelcontextprotocol.io |
+| mcp-types | 2.3.0 | MIT; MIT License | https://modelcontextprotocol.io |
+| openpyxl | 3.1.5 | MIT; MIT License | https://openpyxl.readthedocs.io |
 | opentelemetry-api | 1.45.2 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api |
 | opentelemetry-instrumentation | 0.66b2 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-python-contrib/tree/main/opentelemetry-instrumentation |
 | opentelemetry-instrumentation-threading | 0.66b2 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-python-contrib/instrumentation/opentelemetry-instrumentation-threading |
 | opentelemetry-sdk | 1.45.2 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-sdk |
 | opentelemetry-semantic-conventions | 0.66b2 | Apache-2.0 | https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-semantic-conventions |
+| owlrl | 7.6.2 | W3C-20150513 | https://github.com/RDFLib/OWL-RL |
 | packaging | 26.3 | Apache-2.0 OR BSD-2-Clause | https://github.com/pypa/packaging |
 | pillow | 13.0.0 | MIT-CMU | https://python-pillow.org |
 | pycparser | 3.0 | BSD-3-Clause | https://github.com/eliben/pycparser |
@@ -54,30 +56,31 @@ The functions' and runtimes' packages (`uv export --no-dev`).
 | pyparsing | 3.3.3 | MIT | https://github.com/pyparsing/pyparsing/ |
 | pypdf | 7.1.1 | BSD-3-Clause | https://github.com/py-pdf/pypdf |
 | pypdfium2 | 5.13.0 | BSD-3-Clause, Apache-2.0, dependency licenses | https://github.com/pypdfium2-team/pypdfium2 |
-| python-dateutil | 2.9.0.post0 | Apache Software License; BSD License | https://github.com/dateutil/dateutil |
-| python-docx | 1.2.0 | MIT License | https://github.com/python-openxml/python-docx |
+| pyshacl | 0.40.2 | Apache-2.0 | https://github.com/RDFLib/pySHACL |
+| python-dateutil | 2.9.0post0 | Apache Software License; BSD License; Dual License | https://github.com/dateutil/dateutil |
+| python-docx | 1.2.0 | MIT; MIT License | https://github.com/python-openxml/python-docx |
 | python-dotenv | 1.2.3 | BSD-3-Clause | https://github.com/theskumar/python-dotenv |
 | python-multipart | 0.0.32 | Apache-2.0 | https://github.com/Kludex/python-multipart |
-| python-pptx | 1.0.2 | MIT License | https://github.com/scanny/python-pptx |
-| PyYAML | 6.0.3 | MIT License | https://pyyaml.org/ |
-| rdflib | 7.6.0 | BSD License | https://github.com/RDFLib/rdflib |
+| python-pptx | 1.0.2 | MIT; MIT License | https://github.com/scanny/python-pptx |
+| PyYAML | 6.0.3 | MIT; MIT License | https://pyyaml.org/ |
+| rdflib | 7.6.0 | BSD License; BSD-3-Clause | https://github.com/RDFLib/rdflib |
 | referencing | 0.37.0 | MIT | https://github.com/python-jsonschema/referencing |
 | rpds-py | 2026.6.3 | MIT | https://github.com/crate-py/rpds |
-| s3transfer | 0.19.2 | Apache Software License | https://github.com/boto/s3transfer |
-| six | 1.17.0 | MIT License | https://github.com/benjaminp/six |
+| s3transfer | 0.19.2 | Apache License 2.0; Apache Software License | https://github.com/boto/s3transfer |
+| six | 1.17.0 | MIT; MIT License | https://github.com/benjaminp/six |
 | sqlglot | 30.19.0 | MIT | https://sqlglot.com/ |
 | sse-starlette | 3.4.11 | BSD-3-Clause | https://github.com/sysid/sse-starlette |
 | starlette | 1.7.0 | BSD-3-Clause | https://github.com/Kludex/starlette |
-| strands-agents | 1.65.0 | Apache Software License | https://github.com/strands-agents/harness-sdk |
+| strands-agents | 1.65.0 | Apache Software License; Apache-2.0 | https://github.com/strands-agents/harness-sdk |
 | truststore | 0.10.4 | MIT | https://github.com/sethmlarson/truststore |
 | typing-inspection | 0.4.4 | MIT | https://github.com/pydantic/typing-inspection |
 | typing_extensions | 4.16.0 | PSF-2.0 | https://github.com/python/typing_extensions |
 | urllib3 | 2.8.0 | MIT | https://github.com/urllib3/urllib3/blob/main/CHANGES.rst |
 | uvicorn | 0.53.0 | BSD-3-Clause | https://uvicorn.dev/ |
-| watchdog | 6.0.0 | Apache Software License | https://github.com/gorakhargosh/watchdog |
+| watchdog | 6.0.0 | Apache Software License; Apache-2.0 | https://github.com/gorakhargosh/watchdog |
 | websockets | 17.1 | BSD-3-Clause | https://github.com/python-websockets/websockets |
 | wrapt | 2.4.1 | BSD-2-Clause | https://github.com/GrahamDumpleton/wrapt |
-| xlsxwriter | 3.2.9 | BSD License | https://github.com/jmcnamara/XlsxWriter |
+| xlsxwriter | 3.2.9 | BSD License; BSD-2-Clause | https://github.com/jmcnamara/XlsxWriter |
 
 ## JavaScript (152)
 
@@ -99,8 +102,8 @@ The web app's and the CDK app's (`pnpm licenses list --prod`).
 | @types/mdast | 4.0.4 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/mdast |
 | @types/ms | 2.1.0 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/ms |
 | @types/react | 19.3.0 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react |
-| @types/unist | 3.0.3 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/unist |
 | @types/unist | 2.0.11 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/unist |
+| @types/unist | 3.0.3 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/unist |
 | @ungap/structured-clone | 1.4.0 | ISC | https://github.com/ungap/structured-clone#readme |
 | argparse | 2.0.1 | Python-2.0 | https://github.com/nodeca/argparse#readme |
 | aws-cdk-lib | 2.270.0 | Apache-2.0 | https://github.com/aws/aws-cdk |
@@ -304,8 +307,8 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 | aws-smithy-xml | 0.64.1 | Apache-2.0 | https://github.com/smithy-lang/smithy-rs |
 | aws-types | 1.7.0 | Apache-2.0 | https://github.com/smithy-lang/smithy-rs |
 | backon | 1.6.0 | Apache-2.0 | https://github.com/Xuanwo/backon |
-| base64 | 0.23.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
 | base64 | 0.22.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
+| base64 | 0.23.1 | MIT OR Apache-2.0 | https://github.com/marshallpierce/rust-base64 |
 | base64-simd | 0.8.0 | MIT | https://github.com/Nugine/simd |
 | bigdecimal | 0.4.11 | MIT/Apache-2.0 | https://github.com/akubera/bigdecimal-rs |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | https://github.com/bitflags/bitflags |
@@ -411,8 +414,8 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 | derive_builder | 0.20.2 | MIT OR Apache-2.0 | https://github.com/colin-kiegel/rust-derive-builder |
 | derive_builder_core | 0.20.2 | MIT OR Apache-2.0 | https://github.com/colin-kiegel/rust-derive-builder |
 | derive_builder_macro | 0.20.2 | MIT OR Apache-2.0 | https://github.com/colin-kiegel/rust-derive-builder |
-| digest | 0.11.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | digest | 0.10.7 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
+| digest | 0.11.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | dirs | 6.0.0 | MIT OR Apache-2.0 | https://github.com/soc/dirs-rs |
 | dirs-sys | 0.5.0 | MIT OR Apache-2.0 | https://github.com/dirs-dev/dirs-sys-rs |
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 | https://github.com/yaahc/displaydoc |
@@ -463,18 +466,18 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 | futures-util | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/futures-rs |
 | generator | 0.8.12 | MIT/Apache-2.0 | https://github.com/Xudong-Huang/generator-rs.git |
 | generic-array | 0.14.7 | MIT | https://github.com/fizyk20/generic-array.git |
-| getrandom | 0.2.17 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
-| getrandom | 0.3.4 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | getrandom | 0.4.3 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
+| getrandom | 0.3.4 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
+| getrandom | 0.2.17 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | glob | 0.3.4 | MIT OR Apache-2.0 | https://github.com/rust-lang/glob |
 | gloo-timers | 0.3.0 | MIT OR Apache-2.0 | https://github.com/rustwasm/gloo/tree/master/crates/timers |
 | h2 | 0.4.20 | MIT | https://github.com/hyperium/h2 |
 | half | 2.7.1 | MIT OR Apache-2.0 | https://github.com/VoidStarKat/half-rs |
 | hashbrown | 0.16.1 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
-| hashbrown | 0.12.3 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
+| hashbrown | 0.14.5 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
 | hashbrown | 0.15.5 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
 | hashbrown | 0.17.1 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
-| hashbrown | 0.14.5 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
+| hashbrown | 0.12.3 | MIT OR Apache-2.0 | https://github.com/rust-lang/hashbrown |
 | heck | 0.5.0 | MIT OR Apache-2.0 | https://github.com/withoutboats/heck |
 | hermit-abi | 0.5.3 | MIT OR Apache-2.0 | https://github.com/hermit-os/hermit-rs |
 | hex | 0.4.3 | MIT OR Apache-2.0 | https://github.com/KokaKiwi/rust-hex |
@@ -509,11 +512,11 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 | ident_case | 1.0.1 | MIT/Apache-2.0 | https://github.com/TedDriggs/ident_case |
 | idna | 1.1.0 | MIT OR Apache-2.0 | https://github.com/servo/rust-url/ |
 | idna_adapter | 1.2.2 | Apache-2.0 OR MIT | https://github.com/hsivonen/idna_adapter |
-| indexmap | 1.9.3 | Apache-2.0 OR MIT | https://github.com/bluss/indexmap |
 | indexmap | 2.14.2 | Apache-2.0 OR MIT | https://github.com/indexmap-rs/indexmap |
+| indexmap | 1.9.3 | Apache-2.0 OR MIT | https://github.com/bluss/indexmap |
 | ipnet | 2.12.2 | MIT OR Apache-2.0 | https://github.com/krisprice/ipnet |
-| itertools | 0.13.0 | MIT OR Apache-2.0 | https://github.com/rust-itertools/itertools |
 | itertools | 0.14.0 | MIT OR Apache-2.0 | https://github.com/rust-itertools/itertools |
+| itertools | 0.13.0 | MIT OR Apache-2.0 | https://github.com/rust-itertools/itertools |
 | itertools | 0.15.0 | MIT OR Apache-2.0 | https://github.com/rust-itertools/itertools |
 | itoa | 1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa |
 | jiff | 0.2.46 | Unlicense OR MIT | https://github.com/BurntSushi/jiff |
@@ -599,8 +602,8 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 | munge_macro | 0.4.7 | MIT | https://github.com/djkoloski/munge |
 | murmurhash32 | 0.3.1 | MIT | https://github.com/quickwit-inc/murmurhash32 |
 | ndarray | 0.16.1 | MIT OR Apache-2.0 | https://github.com/rust-ndarray/ndarray |
-| nom | 7.1.3 | MIT | https://github.com/Geal/nom |
 | nom | 8.0.0 | MIT | https://github.com/rust-bakery/nom |
+| nom | 7.1.3 | MIT | https://github.com/Geal/nom |
 | nu-ansi-term | 0.50.3 | MIT | https://github.com/nushell/nu-ansi-term |
 | num-bigint | 0.4.8 | MIT OR Apache-2.0 | https://github.com/rust-num/num-bigint |
 | num-complex | 0.4.6 | MIT OR Apache-2.0 | https://github.com/rust-num/num-complex |
@@ -646,8 +649,8 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 | prost-types | 0.14.6 | Apache-2.0 | https://github.com/tokio-rs/prost |
 | ptr_meta | 0.3.2 | MIT | https://github.com/rkyv/ptr_meta |
 | ptr_meta_derive | 0.3.2 | MIT | https://github.com/rkyv/ptr_meta |
-| quick-xml | 0.37.5 | MIT | https://github.com/tafia/quick-xml |
 | quick-xml | 0.38.4 | MIT | https://github.com/tafia/quick-xml |
+| quick-xml | 0.37.5 | MIT | https://github.com/tafia/quick-xml |
 | quinn | 0.11.12 | MIT OR Apache-2.0 | https://github.com/quinn-rs/quinn |
 | quinn-proto | 0.11.19 | MIT OR Apache-2.0 | https://github.com/quinn-rs/quinn |
 | quinn-udp | 0.5.16 | MIT OR Apache-2.0 | https://github.com/quinn-rs/quinn |
@@ -656,14 +659,14 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 | r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | https://github.com/r-efi/r-efi |
 | radium | 0.7.0 | MIT | https://github.com/bitvecto-rs/radium |
 | rancor | 0.1.3 | MIT | https://github.com/rkyv/rancor |
-| rand | 0.9.5 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
-| rand | 0.8.8 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
 | rand | 0.10.4 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
-| rand_chacha | 0.3.1 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
+| rand | 0.8.8 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
+| rand | 0.9.5 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
 | rand_chacha | 0.9.0 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
+| rand_chacha | 0.3.1 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
+| rand_core | 0.10.1 | MIT OR Apache-2.0 | https://github.com/rust-random/rand_core |
 | rand_core | 0.9.5 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
 | rand_core | 0.6.4 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
-| rand_core | 0.10.1 | MIT OR Apache-2.0 | https://github.com/rust-random/rand_core |
 | rand_distr | 0.4.3 | MIT OR Apache-2.0 | https://github.com/rust-random/rand |
 | rand_distr | 0.5.1 | MIT OR Apache-2.0 | https://github.com/rust-random/rand_distr |
 | rand_pcg | 0.10.2 | MIT OR Apache-2.0 | https://github.com/rust-random/rngs |
@@ -693,8 +696,8 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 | rust-stemmers | 1.2.0 | MIT/BSD-3-Clause | https://github.com/CurrySoftware/rust-stemmers |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT | https://github.com/rust-lang/rustc-hash |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 | https://github.com/djc/rustc-version-rs |
-| rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/rustix |
 | rustix | 0.38.44 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/rustix |
+| rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://github.com/bytecodealliance/rustix |
 | rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls |
 | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | https://github.com/rustls/rustls-native-certs |
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | https://github.com/rustls/pki-types |
@@ -705,8 +708,8 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | https://github.com/dtolnay/ryu |
 | same-file | 1.0.6 | Unlicense/MIT | https://github.com/BurntSushi/same-file |
 | schannel | 0.1.30 | MIT | https://github.com/steffengy/schannel-rs |
-| schemars | 0.9.0 | MIT | https://github.com/GREsau/schemars |
 | schemars | 1.2.3 | MIT | https://github.com/GREsau/schemars |
+| schemars | 0.9.0 | MIT | https://github.com/GREsau/schemars |
 | scoped-tls | 1.0.1 | MIT/Apache-2.0 | https://github.com/alexcrichton/scoped-tls |
 | scopeguard | 1.2.0 | MIT OR Apache-2.0 | https://github.com/bluss/scopeguard |
 | security-framework | 3.7.0 | MIT OR Apache-2.0 | https://github.com/kornelski/rust-security-framework |
@@ -724,8 +727,8 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 | serde_with_macros | 3.24.0 | MIT OR Apache-2.0 | https://github.com/jonasbb/serde_with/ |
 | serde_yaml_ng | 0.10.0 | MIT | https://github.com/acatton/serde-yaml-ng |
 | sha1 | 0.10.7 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
-| sha2 | 0.10.9 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
 | sha2 | 0.11.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
+| sha2 | 0.10.9 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
 | sharded-slab | 0.1.7 | MIT | https://github.com/hawkw/sharded-slab |
 | shlex | 2.0.1 | MIT OR Apache-2.0 | https://github.com/comex/rust-shlex |
 | signal-hook-registry | 1.4.8 | MIT OR Apache-2.0 | https://github.com/vorner/signal-hook |
@@ -747,14 +750,14 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 | std_prelude | 0.2.12 | MIT | https://github.com/vitiral/std_prelude |
 | stfu8 | 0.2.7 | MIT OR Apache-2.0 | https://github.com/vitiral/stfu8 |
 | strsim | 0.11.1 | MIT | https://github.com/rapidfuzz/strsim-rs |
-| strum | 0.26.3 | MIT | https://github.com/Peternator7/strum |
 | strum | 0.28.0 | MIT | https://github.com/Peternator7/strum |
+| strum | 0.26.3 | MIT | https://github.com/Peternator7/strum |
 | strum_macros | 0.28.0 | MIT | https://github.com/Peternator7/strum |
 | strum_macros | 0.26.4 | MIT | https://github.com/Peternator7/strum |
 | subtle | 2.6.1 | BSD-3-Clause | https://github.com/dalek-cryptography/subtle |
+| syn | 1.0.109 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
 | syn | 2.0.119 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
 | syn | 3.0.10 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
-| syn | 1.0.109 | MIT OR Apache-2.0 | https://github.com/dtolnay/syn |
 | sync_wrapper | 1.0.2 | Apache-2.0 | https://github.com/Actyx/sync_wrapper |
 | synstructure | 0.14.0 | MIT | https://github.com/mystor/synstructure |
 | tagptr | 0.2.0 | MIT/Apache-2.0 | https://github.com/oliver-giersch/tagptr.git |
@@ -834,21 +837,21 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 | winapi-i686-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | https://github.com/retep998/winapi-rs |
 | winapi-util | 0.1.11 | Unlicense OR MIT | https://github.com/BurntSushi/winapi-util |
 | winapi-x86_64-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | https://github.com/retep998/winapi-rs |
-| windows-core | 0.100.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-core | 0.62.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-core | 0.100.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-implement | 0.60.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-implement | 0.100.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-interface | 0.100.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-interface | 0.59.3 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
-| windows-link | 0.2.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-link | 0.100.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-link | 0.2.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-result | 0.100.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-result | 0.4.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
-| windows-strings | 0.100.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-strings | 0.5.1 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
-| windows-sys | 0.61.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-strings | 0.100.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-sys | 0.52.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-sys | 0.59.0 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
+| windows-sys | 0.61.2 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows-targets | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows_aarch64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |
 | windows_aarch64_msvc | 0.52.6 | MIT OR Apache-2.0 | https://github.com/microsoft/windows-rs |

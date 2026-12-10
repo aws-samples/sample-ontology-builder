@@ -17,8 +17,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "THIRD-PARTY-LICENSES.md"
-# Metadata that says less than the package's license file.
-PY_LICENSE_OVERRIDES: dict[str, str] = {}
+# Metadata that says less than the package's license file, or holds that file whole.
+PY_LICENSE_OVERRIDES: dict[str, str] = {
+    # Their License field is the license's whole text (21 and 201 lines), which no table
+    # row holds; their classifiers name it: MIT License, and Apache Software License with
+    # the Apache License, Version 2.0 as that text.
+    "html5rdf": "MIT",
+    "pyshacl": "Apache-2.0",
+}
 # Images and files the build takes that no package manager records.
 OTHER = [
     ("Ontop", "packages/apps/ontop/Dockerfile", "Apache-2.0"),
