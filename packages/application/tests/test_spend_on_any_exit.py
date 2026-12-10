@@ -219,3 +219,117 @@ def test_an_error_carrying_a_response_is_counted():
         client.converse(messages=[])
 
     assert spent.tokens == {"input": 7, "cached": 0, "written": 0, "output": 1}
+
+
+def late_world(monkeypatch, release_when_kept: bool):
+    """A question whose answering path begins a model call of its own and does not wait
+    for it (as a reading of its cases past their time is not waited for), the call held in
+    the model until the question is kept (`release_when_kept`; else past the run). The
+    runner, its questions, the question, the tokens it was first kept with (once the watch
+    ends), the watch and the call's release."""
+    import time
+
+    from core.stopping import StoppedClient
+
+    runner, questions, question = world(lambda *_a, **_k: None)
+    began, release = threading.Event(), threading.Event()
+    kept_first: list[dict] = []
+
+    class Held:
+        def __init__(self, model):
+            self.model = model
+
+        def converse(self, **request):
+            began.set()
+            release.wait(5)
+            return self.model.converse(**request)
+
+    def paths(self, project, scope, history=None, today=None, billed=None, stop=None):
+        asking = self.model_client()  # the question's: its stop, its spend
+        held = StoppedClient(Held(asking.client), asking.stopped, asking.spent)
+
+        def answering(*_):
+            threading.Thread(target=lambda: held.converse(messages=[])).start()
+            assert began.wait(5)
+            return PathAnswer(
+                status="answered",
+                sql="SELECT 1",
+                columns=["n"],
+                column_types=["bigint"],
+                rows=[["1"]],
+            )
+
+        return [AnswerPath("direct", answering)]
+
+    def watching():
+        for _ in range(500):
+            stored = questions.get("p", question.id)
+            if stored is not None and stored.status == "answered":
+                kept_first.append(dict(stored.answer.tokens))
+                if release_when_kept:
+                    release.set()
+                return
+            time.sleep(0.01)
+
+    monkeypatch.setattr(QuestionRunner, "later", paths)
+    watch = threading.Thread(target=watching)
+    watch.start()
+    return runner, questions, question, kept_first, watch, release
+
+
+def test_a_call_still_answered_when_its_question_is_kept_is_billed_to_it_once_it_ends(
+    monkeypatch, caplog
+):
+    """The answer is kept without waiting for it; the run then waits for the call and bills
+    what it spent to the question: its answer's tokens, its trace, the cost said (no use
+    counted again: QuestionRunner._billed_late; 2026-12-10 review §5)."""
+    runner, questions, question, kept_first, watch, _ = late_world(monkeypatch, True)
+    with caplog.at_level("INFO"):
+        runner.run({"project_id": "p", "question_id": question.id})
+    watch.join(5)
+
+    stored = questions.get("p", question.id)
+    assert stored.status == "answered"
+    # Kept with the QuerySpec's call alone, then billed the call that ended after.
+    assert kept_first == [SPEC_CALL]
+    assert stored.answer.tokens == {k: 2 * v for k, v in SPEC_CALL.items()}
+    assert "question.late_tokens question=q-1" in caplog.text
+
+
+def test_a_call_past_the_run_s_wait_is_logged_never_counted(monkeypatch, caplog):
+    from application.questions import question_runner
+
+    monkeypatch.setattr(question_runner, "LATE_CALLS_S", 0.05)
+    runner, questions, question, kept_first, watch, release = late_world(monkeypatch, False)
+    with caplog.at_level("INFO"):
+        runner.run({"project_id": "p", "question_id": question.id})
+    watch.join(5)
+    release.set()
+
+    assert questions.get("p", question.id).answer.tokens == SPEC_CALL
+    assert kept_first == [SPEC_CALL]
+    assert "question.calls_unsettled question=q-1" in caplog.text
+    assert "question.late_tokens" not in caplog.text
+
+
+def test_spent_waits_for_the_calls_still_answered():
+    from core.stopping import Spent, StoppedClient
+
+    entered, release = threading.Event(), threading.Event()
+
+    class Model:
+        def converse(self, **_):
+            entered.set()
+            release.wait(5)
+            return {"usage": {"inputTokens": 3, "outputTokens": 1}}
+
+    spent = Spent()
+    client = StoppedClient(Model(), lambda: False, spent)
+    assert spent.idle(0)
+    call = threading.Thread(target=lambda: client.converse(messages=[]))
+    call.start()
+    assert entered.wait(5)
+    assert not spent.idle(0.05) and spent.tokens == {}
+    release.set()
+    assert spent.idle(5) and spent.tokens["input"] == 3
+    call.join(5)

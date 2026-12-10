@@ -67,12 +67,14 @@ from application.questions.scoped_sql import Billed, later_sql
 from application.questions.verified_examples import (
     Asker,
     Current,
+    Deadline,
     ExampleIndex,
     Once,
     PickedCases,
     Picking,
     Reader,
     VerifiedExamples,
+    ending_picks,
     on_linked,
     picked_now,
     picking,
@@ -100,7 +102,7 @@ from core.query.asker import asked_as_person
 from core.query.choices import decision_key
 from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, ReplayEngine, SpecEngine, spec_engine
-from core.query.execution_trace import Trace, fingerprint, span, tracing
+from core.query.execution_trace import Trace, annotate, fingerprint, span, tracing
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.notes import Note
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
@@ -149,6 +151,10 @@ _ROUTE_REFUSED = frozenset({"path.ambiguous", "path.invalid"})
 # their source's revision stays the one they were read at (_definitions_held): a bound for a
 # write whose revision never moved (the process writing it gone between the two).
 DEFINITIONS_KEPT_S = 30.0
+# How long a run waits, once its question is kept, for its model calls still answered (a
+# reading of its cases past their time, verified_examples.Deadline) to bill them to it: a
+# call's own bound and more (adapters/models/bedrock.QUESTION_CONFIG: 120 s, three tries).
+LATE_CALLS_S = 400.0
 
 # What a stopped question says (its error, its answer's message), in the person's words.
 CANCELLED = "질문을 중지했습니다."
@@ -425,13 +431,16 @@ class QuestionRunner(TermLearning, NewestData):
         # The run's start, as the claim wrote it: what answer_metrics times it from.
         begun = claimed.started_at or datetime.now(UTC)
         crashed = False
+        # Every model call the question makes, on every path, counted as it returns (_answer):
+        # one still answered when it is kept is billed to it after (_billed_late).
+        calls = Spent()
         # The scope it is answered within, read once before anything else: its knowledge,
         # its queries and all it says (an answer, or an error) are held to this one. One
         # read again for the error would be a narrower scope's, not what the run read.
         scope: DataScope | None = None
         try:
             scope = self.scopes(question.project_id, question.asked_by)
-            finished = self._answer(question, scope, watch)
+            finished = self._answer(question, scope, watch, calls)
         except Exception as error:
             log.exception("run failed")
             crashed = True
@@ -465,10 +474,18 @@ class QuestionRunner(TermLearning, NewestData):
             if isinstance(said, Answer) and said.model_id
             else self.pick(question.model_id).model_id
         )
+        engine = said.engine if isinstance(said, Answer) and said.status == "answered" else ""
+        # What it is billed as it ends: its answer's tokens, or what it spent beside a failure.
+        billed: dict[str, int] = (
+            said.tokens
+            if isinstance(said, Answer)
+            else finished["spent"].tokens
+            if isinstance(finished.get("spent"), QuestionSpend)
+            else {}
+        )
         if isinstance(said, Answer) and self.operational:
             # Spent whether or not it is kept: said once, by the path that answered, and
             # the model it was answered with.
-            engine = said.engine if said.status == "answered" else ""
             cost_metrics.spent(said.tokens, model_id, engine)
         elif isinstance(finished.get("spent"), QuestionSpend) and self.operational:
             cost_metrics.spent(finished["spent"].tokens, model_id, "")
@@ -488,8 +505,12 @@ class QuestionRunner(TermLearning, NewestData):
                 )
             return {"status": status}
 
+        def late(kept: bool) -> None:
+            self._billed_late(question, calls, billed, model_id, engine, kept=kept)
+
         if not self.project_open(question.project_id):
             log.info("question.project_deleted")  # deleted while it was answered
+            late(kept=False)
             return ended("skipped")
         if (
             finished["status"] == "split"
@@ -505,6 +526,7 @@ class QuestionRunner(TermLearning, NewestData):
             kept = self._finish(question, finished)
         except QuestionChanged:
             self._drop_parts(parts, "question.finish_lost")
+            late(kept=False)
             return ended("lost")  # said by _finish: question.finish_lost
         except Exception as error:
             # An answer that cannot be kept leaves the question failed, not running.
@@ -528,6 +550,7 @@ class QuestionRunner(TermLearning, NewestData):
             parts = []
         if kept is not None:
             finished["status"] = kept.status
+        late(kept=kept is not None)
         # The first parts start now; each part, done, starts the one PARTS_AT_ONCE after it.
         first = parts[:PARTS_AT_ONCE]
         if self.start_part is None and self.parts_together and len(first) > 1:
@@ -544,6 +567,50 @@ class QuestionRunner(TermLearning, NewestData):
             for part in first:
                 self._start_part(part)
         return ended(finished["status"])
+
+    def _billed_late(
+        self,
+        question: Question,
+        spent: Spent,
+        billed: Mapping[str, int],
+        model_id: str,
+        engine: str,
+        *,
+        kept: bool,
+    ) -> None:
+        """What the question's model calls spent past what it was billed as it ended (a
+        reading of its cases still answered when it was: verified_examples.Deadline),
+        waited for LATE_CALLS_S at most once it is kept, then billed to it: in the cost
+        said (no use counted again), in its trace, and, `kept`, on its record (its
+        answer's tokens, else what it spent beside its failure). A call past the wait is
+        logged, its tokens never counted."""
+        if not spent.idle(LATE_CALLS_S):
+            log.warning("question.calls_unsettled question=%s", question.id)
+        late = {
+            kind: count - billed.get(kind, 0)
+            for kind, count in spent.tokens.items()
+            if count > billed.get(kind, 0)
+        }
+        if not late:
+            return
+        annotate(late_tokens=late)
+        log.info("question.late_tokens question=%s %s", question.id, json.dumps(late))
+        if self.operational:
+            cost_metrics.spent(late, model_id, engine, uses=0)
+        if not kept:
+            return
+
+        def more(current: Question) -> Question:
+            if current.answer is not None:
+                return current.model_copy(update={"answer": _with_tokens(current.answer, late)})
+            held = current.spent or QuestionSpend()
+            tokens = {k: held.tokens.get(k, 0) + late.get(k, 0) for k in {*held.tokens, *late}}
+            return current.model_copy(update={"spent": held.model_copy(update={"tokens": tokens})})
+
+        try:
+            update(self.questions, question.project_id, question.id, more)
+        except Exception:
+            log.exception("question.late_tokens_unkept question=%s", question.id)
 
     def _parts(self, question: Question, answer: Answer) -> list[Question]:
         """The questions a split question asks, written before it (each held by the
@@ -675,7 +742,11 @@ class QuestionRunner(TermLearning, NewestData):
         )
 
     def _answer(
-        self, question: Question, scope: DataScope, watch: Watch | None = None
+        self,
+        question: Question,
+        scope: DataScope,
+        watch: Watch | None = None,
+        spent: Spent | None = None,
     ) -> dict[str, Any]:
         """The fields the answer sets, computed for `question`, with the model it names
         (one of the choices; else the default). Stopped by its asker, it is cancelled:
@@ -691,8 +762,8 @@ class QuestionRunner(TermLearning, NewestData):
         stoppable_factory = runner.model_client
         runner = copy(runner)
         # Every model call the question makes, on every path, counted as it returns: what a
-        # question ending without an answer of its own is billed.
-        spent = Spent()
+        # question ending without an answer of its own is billed (the run's, `spent`).
+        spent = spent if spent is not None else Spent()
         runner.model_client = lambda: StoppedClient(stoppable_factory(), stop.requested, spent)
         # Every query the question runs, on every path, billed to its answer.
         billed = Billed()
@@ -1156,6 +1227,7 @@ class QuestionRunner(TermLearning, NewestData):
         engine: SpecEngine | None,
         client: Any,
         searched: Seeds | None = None,
+        deadline: Deadline | None = None,
     ) -> PickedCases:
         """The confirmed cases the question is written with (verified_examples), for the
         person asking in `snapshot` (their view, their conversation's definitions), and what
@@ -1164,7 +1236,8 @@ class QuestionRunner(TermLearning, NewestData):
         definitions as the question is read with them (_definitions_held: the same reading);
         those unread, none holds. Those that pass are read for the question by its own model
         (`client`, core.query.relevant_cases), against the definitions its words have in
-        hand and the metrics its knowledge search found (`searched`; None: none ran)."""
+        hand and the metrics its knowledge search found (`searched`; None: none ran); all by
+        `deadline` (VerifiedExamples.picked)."""
         if isinstance(engine, ReplayEngine) or self.knowledge_search is None:
             return PickedCases()
         from core.query.worked_examples import conversation_definitions
@@ -1189,7 +1262,7 @@ class QuestionRunner(TermLearning, NewestData):
             asker = Asker(scope, names, conversation_definitions(snapshot))
             with span("search.examples"):
                 return VerifiedExamples(self.verified, index).picked(
-                    project_id, text, asker, now, reader, hidden_tables=tables
+                    project_id, text, asker, now, reader, hidden_tables=tables, deadline=deadline
                 )
         except Exception as error:  # a help: the question is written without cases
             log.warning("verified_examples.failed error=%s", type(error).__name__)
@@ -1385,6 +1458,7 @@ class QuestionRunner(TermLearning, NewestData):
         scope = self.scopes(project_id, user)
         return measure(snapshot, request, self.sql_runner(project_id, snapshot, scope))
 
+    @ending_picks
     def ask(
         self,
         project_id: str,
@@ -1467,11 +1541,13 @@ class QuestionRunner(TermLearning, NewestData):
         # What its knowledge search found, past the target alone (none ran: none), which
         # the confirmed cases are read against.
         searched: list[Seeds | None] = []
-        # The confirmed cases it is written with, picked once (Picking): past the target
-        # beside its tables' linking, else at its writer's first request; none when it is
-        # answered before.
+        # The confirmed cases it is written with, picked once (Picking) as soon as what they
+        # are read against is in hand: at once within the target (nothing is searched
+        # before its writer), past it once its knowledge search has found its metrics,
+        # beside its tables' linking. None for a question past the target its knowledge
+        # decides before any model call.
         picks = Picking(
-            lambda: self.cases(
+            lambda deadline: self.cases(
                 project_id,
                 text,
                 snapshot,
@@ -1479,7 +1555,9 @@ class QuestionRunner(TermLearning, NewestData):
                 engine,
                 client,
                 searched[0] if searched else None,
-            )
+                deadline=deadline,
+            ),
+            stopped,
         )
 
         def asked(over: KnowledgeSnapshot) -> Answer:
@@ -1564,13 +1642,18 @@ class QuestionRunner(TermLearning, NewestData):
         # model call, the tables' linking too (answer.early_choice, answer.early_missing).
         # Past the target the model also picks the tables (linking.link `pick`).
         past_target = linking.needed(snapshot)
+        straight = replay_selected or not (self.select_always or past_target)
+        if straight:
+            # Its cases are picked now, beside what is read before its writer's first
+            # request (a question its knowledge decides first spends that pick, unread).
+            picks.begin()
         if (
-            replay_selected
-            or not (self.select_always or past_target)
+            straight
             or early_choice(snapshot, text, chosen) is not None
             or early_missing(snapshot, text) is not None
         ):
-            # What reading its cases spent is its too (none picked, none spent).
+            # What reading its cases spent is its too, once it is read (none picked, none
+            # spent; one still being read when it is answered is not waited for).
             return unmeasured(_with_tokens(asked(snapshot), picks.tokens()))
         # Past the target the prompt is the question's tables in full (linking.py): the
         # person's view is what is linked, so no table they may not see is named. A

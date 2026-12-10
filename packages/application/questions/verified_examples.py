@@ -29,13 +29,20 @@ one does not hold alike. A document's definitions are rewritten in place, the kn
 version unchanged: one of them changed, gone or new since, and the case is not shown (one
 kept before they were recorded neither, nor any while they cannot be read): its question
 asked again, read with them as they are now, and that new answer confirmed is a case of
-its own, never the old one given the definitions held now. Found is not
-relevant: of those that pass, the first MOST_LISTED are read in one model request beside
-the question (core.query.relevant_cases), and only those it reads usable for it are shown,
-the first MOST; the reading failing or late, none (it fails closed). A failed search, none
-found, none left: no case, the question written as before. The cases are picked once a
-question (`Picking`), beside its tables' linking past the target, else when its writer
-first reads them: a question answered before (a choice the knowledge decides) picks none.
+its own, never the old one given the definitions held now. Found is not relevant: of
+those that pass, the first MOST_LISTED are read in one model request beside the question
+(core.query.relevant_cases), and only those it reads usable for it are shown, the first
+MOST; the reading failing or late, none (it fails closed). A failed search, none found,
+none left: no case, the question written as before. The cases are picked once a question
+(`Picking`), as soon as what they are read against is in hand: at once within the
+linking target, past it once the knowledge search has found the question's metrics,
+beside its tables' linking; a question past the target its knowledge decides first (a
+choice, a refusal) picks none. The whole pick is held to one time (`Deadline`, PICK_S
+from its picking begun): its search, the waits in its queues, the read of the knowledge
+and definitions its cases are checked on, and their reading. A step not begun by then,
+or once its question is stopped or answered, is never begun; a pick or a reading ending
+past it is never read, none shown. A reading still running when its question is answered
+is billed to it once it ends (QuestionRunner._run waits for it after the answer is kept).
 A reading past the linking target is written with those of them whose every table its
 prompt sends in full (`on_linked`). The writer is shown a case's spec as its writer wrote
 it (core.query.worked_examples); a later path that writes SQL, its question and SQL. The
@@ -49,15 +56,16 @@ import hashlib
 import json
 import logging
 import re
+import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
-from functools import cached_property
-from threading import Lock
+from functools import cached_property, wraps
+from threading import Event, Lock
 from typing import Any
 
 from application.knowledge.knowledge_search import EXAMPLE, Embedding, Record
@@ -93,7 +101,7 @@ from core.query.definitions_read import (
     read_with,
 )
 from core.query.evaluate import read_only_tables
-from core.query.execution_trace import annotate, in_context
+from core.query.execution_trace import annotate, in_context, span
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.held import is_session
 from core.query.relevant_cases import (
@@ -121,11 +129,12 @@ HITS = 20
 # A record found by meaning alone is a case's only this near (cosine): the nearest is
 # always some record. As knowledge_search.LOOKUP_NEAR, measured on Nova.
 NEAR = 0.55
-# A search past this is no help: the question is written without cases.
+# A question's cases picked past this from their picking begun are none (Deadline): their
+# search, the waits in its queues, the read of what they are checked on and their reading,
+# all within it (the 2026-12-10 fixed check: a reading 2.2 s at the median, 5.6 s at most).
+PICK_S = 10.0
+# A search past this, within it, is no help: the question is written without cases.
 SEARCH_S = 3.0
-# A reading of the cases found (relevant_cases) past this neither: none is shown (the
-# 2026-12-10 fixed check's readings took 2.3 s at the median, 3.4 s at the most).
-READ_S = 10.0
 # Past this a case is kept as an SQL example alone (a DynamoDB item holds 400 KB).
 STORED_MOST = 350_000
 # What a confirmed answer says when its request is not met whole: a figure left out, an
@@ -593,6 +602,65 @@ class PickedCases:
     tokens: dict[str, int] = field(default_factory=dict)
 
 
+class Deadline:
+    """The time a question's cases are picked by (`at`, on time.monotonic: PICK_S from
+    their picking begun), one for all its steps. Past it (`passed`) none of them is read;
+    past it, its question stopped (`stopped`, read as each step begins) or its question
+    answered (`end`), none of them begins (`over`)."""
+
+    def __init__(self, seconds: float, stopped: Callable[[], bool] | None = None) -> None:
+        self.at = time.monotonic() + seconds
+        self._stopped = stopped
+        self._ended = Event()
+
+    def left(self) -> float:
+        return max(0.0, self.at - time.monotonic())
+
+    def passed(self) -> bool:
+        return time.monotonic() >= self.at
+
+    def end(self) -> None:
+        self._ended.set()
+
+    def over(self) -> bool:
+        if self.passed() or self._ended.is_set():
+            return True
+        try:
+            return self._stopped is not None and self._stopped()
+        except Exception:  # unread: not stopped (StoppedClient reads it before any call)
+            log.warning("verified_examples.stop_unread")
+            return False
+
+
+class _Unbegun(Exception):
+    """A step of a pick reached once its deadline was over: never begun."""
+
+
+def _begun_by[**Args, Result](
+    deadline: Deadline, step: Callable[Args, Result]
+) -> Callable[Args, Result]:
+    """`step`, begun only while `deadline` is not over: one waiting in a full queue past its
+    time, or for a question stopped or answered meanwhile, never runs (_Unbegun)."""
+
+    def run(*args: Args.args, **kwargs: Args.kwargs) -> Result:
+        if deadline.over():
+            raise _Unbegun()
+        return step(*args, **kwargs)
+
+    return run
+
+
+def _by[Result](deadline: Deadline, running: Future[Result], most: float | None = None) -> Result:
+    """What `running` gives, waited for until `deadline` (`most` seconds, if sooner): past it
+    FutureTimeout, and `running` taken off its queue if it has not begun."""
+    left = deadline.left() if most is None else min(most, deadline.left())
+    try:
+        return running.result(timeout=left)
+    except FutureTimeout:
+        running.cancel()
+        raise
+
+
 @dataclass(frozen=True)
 class Current:
     """The project as a case is checked on: its whole knowledge as it is now, and its
@@ -709,6 +777,7 @@ class VerifiedExamples:
         *,
         hidden_tables: Iterable[str] = (),
         most: int = MOST,
+        deadline: Deadline | None = None,
     ) -> PickedCases:
         """The cases shown for `question` (module doc), best first: one selection for every
         path, the QuerySpec's writer shown those with a spec (worked), a later path's SQL
@@ -716,14 +785,22 @@ class VerifiedExamples:
         checks (excluded) are read in one request (core.query.relevant_cases) and the first
         `most` read usable are shown: none read so, the reading failing or late, or no
         `reader`, none. `now`: the project's whole knowledge as it is now and its
-        documents' definitions, read only when a case is found."""
+        documents' definitions, read only when a case is found. All by `deadline` (PICK_S
+        from now, if none): its search (SEARCH_S at most), the read of `now`, the reading;
+        one past it ends the pick with none shown, the steps after it never begun."""
         if self.index is None:
             return PickedCases()
-        running = _SEARCHES.submit(self.index.found, project_id, question, tuple(hidden_tables))
+        deadline = deadline or Deadline(PICK_S)
+        searching = _begun_by(deadline, self.index.found)
         try:
-            hits = running.result(timeout=SEARCH_S)
-        except FutureTimeout:
+            hits = _by(
+                deadline,
+                _SEARCHES.submit(searching, project_id, question, tuple(hidden_tables)),
+                SEARCH_S,
+            )
+        except FutureTimeout, _Unbegun:
             log.warning("verified_examples.search_slow project=%s", project_id)
+            annotate(cases={"found": [], "reasons": [], "shown": [], "late": "search"})
             return PickedCases()
         reasons: list[str] = []
         # The documents' definitions (their keys) each case left out by them differs in.
@@ -749,7 +826,14 @@ class VerifiedExamples:
         picked: list[VerifiedQuery] = []
         read: dict[str, dict[str, str | None]] = {}
         tokens: dict[str, int] = {}
-        if left and reader is not None:
+        late = ""
+        if left and reader is not None and deadline.passed():
+            # Its time spent on the search and the read of what they are checked on: their
+            # reading never begins.
+            late = "read"
+            for at, _ in left:
+                reasons[at] = "pick_late"
+        elif left and reader is not None:
             listed = []
             for at, case in left:
                 one = candidate(case, whole[0], reader, question)
@@ -757,7 +841,9 @@ class VerifiedExamples:
                     reasons[at] = "relevance_unlisted"
                 else:
                     listed.append((at, case, one))
-            reading = _relevant(project_id, question, reader, [one for _, _, one in listed])
+            reading = _relevant(
+                project_id, question, reader, [one for _, _, one in listed], deadline
+            )
             if isinstance(reading, str):
                 for at, _, _ in listed:
                     reasons[at] = reading
@@ -774,11 +860,16 @@ class VerifiedExamples:
                         picked.append(case)
                     else:
                         reasons[at] = "past_most"
+        if picked and deadline.passed():
+            # Read in time, picked past it: none of them is read either.
+            late, picked = "pick", []
+            reasons = ["pick_late" if r == "shown" else r for r in reasons]
         said: dict[str, Any] = {
             "found": [f for f, _ in hits],
             "reasons": reasons,
             "shown": [c.id for c in picked],
             **({"definitions": differ} if differ else {}),
+            **({"late": late} if late else {}),
         }
         # The question's trace (its ids and reasons alone, beside the question): what was
         # found, why each was left out, what was shown; and what the reading said of each
@@ -789,20 +880,27 @@ class VerifiedExamples:
 
 
 def _relevant(
-    project_id: str, question: str, reader: Reader, listed: Sequence[Candidate]
+    project_id: str,
+    question: str,
+    reader: Reader,
+    listed: Sequence[Candidate],
+    deadline: Deadline,
 ) -> Reading | str:
     """The reading of `listed` for `question` (relevant_cases.read_relevant), or why there
-    is none, each listed case's reason then: the reading failing (relevance_failed) or
-    past READ_S (relevance_late). Fails closed: no case is shown without it."""
+    is none, each listed case's reason then: the reading failing (relevance_failed), or not
+    done by `deadline` (relevance_late: never begun past it, or still running, its answer
+    never read; what it spends is its question's, StoppedClient's Spent). Fails closed: no
+    case is shown without it."""
     if not listed:
         return Reading((), ())
+    reading = _begun_by(deadline, in_context(read_relevant))
     running = _READINGS.submit(
-        in_context(read_relevant), reader.client, reader.model_id, question, reader.in_hand, listed
+        reading, reader.client, reader.model_id, question, reader.in_hand, listed
     )
     try:
-        return running.result(timeout=READ_S)
-    except FutureTimeout:
-        log.warning("relevant.read_late project=%s s=%s", project_id, READ_S)
+        return _by(deadline, running)
+    except FutureTimeout, _Unbegun:
+        log.warning("relevant.read_late project=%s s=%s", project_id, PICK_S)
         return "relevance_late"
     except Exception as error:  # a help: the question is written without cases
         log.warning("relevant.read_failed error=%s", type(error).__name__)
@@ -883,35 +981,98 @@ def sql_examples(cases: Sequence[VerifiedQuery]) -> list[dict[str, str]]:
 
 class Picking:
     """The cases a question is written with, picked once (VerifiedExamples.picked, by
-    `pick`): begun beside what comes before its writer where that is long (`begin`: the
-    linking of a question past its target), else when a writer first reads them (`get`).
-    A question answered before any writer reads them (a choice the knowledge decides, a
-    reply in words) picks none: no search, no reading. Picked in a thread of its own, in
-    the context it was made in (its trace: one place, whichever path first reads them)."""
+    `pick`, given its Deadline): begun as soon as what they are read against is in hand
+    (`begin`, by the question runner: within the linking target at once, past it beside
+    the linking), else when a writer first reads them (`get`); one never begun nor read
+    picks none (no search, no reading). Picked in a thread of its own, in the context it
+    was made in (its trace: one place, whichever path first reads them), by its deadline
+    (PICK_S from `begin`): waited for until then at most, none once a reader gave up on it
+    (nor any picked past it: VerifiedExamples.picked), no step of it begun once its
+    question is stopped (`stopped`) or answered (`end`, by ending_picks). Its first
+    reader's wait is in the trace (span cases.wait)."""
 
-    def __init__(self, pick: Callable[[], PickedCases]) -> None:
-        self._pick = in_context(pick)
+    def __init__(
+        self, pick: Callable[[Deadline], PickedCases], stopped: Callable[[], bool] | None = None
+    ) -> None:
+        def picked(deadline: Deadline) -> PickedCases:
+            if deadline.over():
+                # Its time spent waiting in its queue, or its question stopped or answered.
+                annotate(cases={"found": [], "reasons": [], "shown": [], "late": "unbegun"})
+                return PickedCases()
+            return pick(deadline)
+
+        self._pick = in_context(picked)
+        self._stopped = stopped
+        made = _MADE.get()
+        if made is not None:
+            made.append(self)
         self._lock = Lock()
         self._begun: Future[PickedCases] | None = None
+        self._deadline: Deadline | None = None
+        self._read = False
+        self._late = False
 
     def begin(self) -> None:
         with self._lock:
             if self._begun is None:
-                self._begun = _PICKING.submit(self._pick)
+                self._deadline = Deadline(PICK_S, self._stopped)
+                self._begun = _PICKING.submit(self._pick, self._deadline)
 
     def get(self) -> list[VerifiedQuery]:
         self.begin()
-        assert self._begun is not None
-        return self._begun.result().cases
+        begun, deadline = self._begun, self._deadline
+        assert begun is not None and deadline is not None
+        with self._lock:
+            first, self._read = not self._read, True
+        if self._late or begun.cancelled():
+            return []
+        with span("cases.wait") if first else nullcontext({}) as waited:
+            waited["waited"] = not begun.done()
+            try:
+                return _by(deadline, begun).cases
+            except FutureTimeout, CancelledError:
+                self._late = waited["late"] = True
+                log.warning("verified_examples.pick_late s=%s", PICK_S)
+                return []
+
+    def end(self) -> None:
+        """Its question answered: none of its steps not begun yet begins."""
+        with self._lock:
+            if self._deadline is not None:
+                self._deadline.end()
 
     def tokens(self) -> dict[str, int]:
         """What its reading spent, once it is picked; none before, or begun and not yet
-        done (a question answered while it is read: its reading's tokens are not waited
-        for)."""
+        done (a question answered while it is read: its reading's tokens are billed to it
+        by its run, once it ends: QuestionRunner._run)."""
         begun = self._begun
-        if begun is None or not begun.done() or begun.exception() is not None:
+        if begun is None or not begun.done() or begun.cancelled():
+            return {}
+        if begun.exception() is not None:
             return {}
         return begun.result().tokens
+
+
+# The pickings made while a question is asked (ending_picks), each ended once it returns.
+_MADE: ContextVar[list[Picking] | None] = ContextVar("pickings_made", default=None)
+
+
+def ending_picks[**Args, Result](ask: Callable[Args, Result]) -> Callable[Args, Result]:
+    """`ask`, every Picking made while it runs ended once it returns or raises (Picking.
+    end): no step of a pick not begun by then begins, its cases read by none."""
+
+    @wraps(ask)
+    def asking(*args: Args.args, **kwargs: Args.kwargs) -> Result:
+        made: list[Picking] = []
+        token = _MADE.set(made)
+        try:
+            return ask(*args, **kwargs)
+        finally:
+            _MADE.reset(token)
+            for picking in made:
+                picking.end()
+
+    return asking
 
 
 class Once[T]:

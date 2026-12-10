@@ -7,6 +7,7 @@ index still holds. The model is a fake answering by the tool asked; synthetic wo
 import json
 import sys
 import threading
+import time
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from application.questions.question_store import AnsweredScope, Question
 from application.questions.verified_examples import (
     Asker,
     Current,
+    Deadline,
     ExampleIndex,
     Once,
     PickedCases,
@@ -32,6 +34,7 @@ from application.questions.verified_examples import (
     Reader,
     VerifiedExamples,
     case_id,
+    ending_picks,
     forget_cases,
     holds,
     kept_case,
@@ -59,7 +62,7 @@ from core.query.notes import Note
 from core.query.relevant_cases import TOOL
 from core.query.spec import Condition, Measure, QuerySpec
 from core.query.worked_examples import conversation_definitions
-from core.stopping import Cancelled
+from core.stopping import Cancelled, Spent, StoppedClient
 
 WHEN = datetime(2026, 12, 1, 9, tzinfo=UTC)
 DAY = date(2026, 12, 1)
@@ -230,13 +233,20 @@ def picked_for(
     model=None,
     found=None,
     unread=False,
+    deadline: Deadline | None = None,
 ) -> PickedCases:
     """What is picked for `question`, read by `model` (every case usable: CaseReader) with
-    the metrics its knowledge search found (`found`); `unread`, with no reader."""
+    the metrics its knowledge search found (`found`); `unread`, with no reader; by
+    `deadline` (none: PICK_S from now)."""
     held = on(now, definitions)
     reader = Reader(model or CaseReader(), "m", snapshot(), question, found)
     return VerifiedExamples(cases, index).picked(
-        "p", question, asker or everyone(), lambda: held, None if unread else reader
+        "p",
+        question,
+        asker or everyone(),
+        lambda: held,
+        None if unread else reader,
+        deadline=deadline,
     )
 
 
@@ -1002,11 +1012,9 @@ def test_a_case_read_unclear_unanswered_or_with_the_reading_failing_late_or_unre
     with caplog.at_level("WARNING"):
         assert reasons(model=CaseReader(fails=True)) == ["relevance_failed"]
     assert "relevant.read_failed error=RuntimeError" in caplog.text
-    monkeypatch.setattr(verified_examples, "READ_S", 0.01)
     held = threading.Event()
-    assert reasons(model=CaseReader(wait=held)) == ["relevance_late"]
+    assert reasons(model=CaseReader(wait=held), deadline=Deadline(0.05)) == ["relevance_late"]
     held.set()
-    monkeypatch.undo()
     # No reader: none read, none shown.
     assert reasons(unread=True) == ["relevance_unread"]
     # Read usable, it is.
@@ -1132,7 +1140,7 @@ def test_a_question_s_cases_are_picked_once_in_its_trace_whichever_path_reads_th
     once it is done, none while it is read (not waited for); a stop reaches the reader."""
     picks_made: list[int] = []
 
-    def pick() -> PickedCases:
+    def pick(deadline: Deadline) -> PickedCases:
         picks_made.append(1)
         with span("search.examples"):
             annotate(cases={"found": [kept().id]})
@@ -1148,13 +1156,13 @@ def test_a_question_s_cases_are_picked_once_in_its_trace_whichever_path_reads_th
     assert picks_made == [1] and picks.tokens() == {"input": 900}
     assert [s["cases"] for s in trace.payload()["spans"]] == [{"found": [kept().id]}]
     reading = threading.Event()
-    late = Picking(lambda: PickedCases([], {"input": 1}) if reading.wait(5) else PickedCases())
+    late = Picking(lambda _: PickedCases([], {"input": 1}) if reading.wait(5) else PickedCases())
     late.begin()
     assert late.tokens() == {}
     reading.set()
     assert late.get() == [] and late.tokens() == {"input": 1}
 
-    def stopped() -> PickedCases:
+    def stopped(_: Deadline) -> PickedCases:
         raise Cancelled()
 
     with pytest.raises(Cancelled):
@@ -1176,6 +1184,330 @@ def test_a_question_s_cases_are_picked_once_in_its_trace_whichever_path_reads_th
     done.set()
     first.join(5)
     assert once() == 7 == once.known() and computed == [1]
+
+
+def runner_picking(monkeypatch, past: bool, decided: bool = False):
+    """A question runner asking a question (QuestionRunner.ask), its stand-ins: the pick
+    (`cases`) gives the kept case, saying when it began and with what the knowledge
+    search found; past the target (`past`) the knowledge search finds `seeds` and the
+    tables' linking waits for the pick to have begun; the question's reading (`answer`)
+    waits likewise before its writer and a later path read the cases (`decided`: the
+    knowledge decides it first, nothing read)."""
+    import application.questions.question_runner as module
+    from application.questions.question_runner import QuestionRunner
+    from application.questions.verified_examples import picked_now
+    from core.query.worked_examples import payload
+
+    runner = QuestionRunner(
+        questions=None, knowledge=None, artifacts=None, sources=None, model_id="m",
+        models=("m",), model_client=lambda: None, query_factory=lambda *_: None,
+    )  # fmt: skip
+    runner._kept_newest = lambda *_: {}
+    runner._measure_on_demand = lambda *_: None
+    runner.sql_runner = lambda *_: None
+    began = threading.Event()
+    picks: list[object] = []
+    seeds = object()
+    seen: list[tuple[dict, list[str]]] = []
+
+    def cases(project_id, text, snapshot, scope, engine, client, searched=None, deadline=None):
+        picks.append(searched)
+        began.set()
+        return PickedCases([kept()], {"input": 900})
+
+    def link(text, snapshot, client, model_id, **options):
+        assert began.wait(5), "the pick had not begun beside the tables' linking"
+        return Linked(tables=frozenset({"dw.visits"}), tier0=[], most=1)
+
+    def answer(text, over, **options):
+        if not decided:
+            assert began.wait(5), "the pick had not begun before the question was read"
+            seen.append((payload(), [c.id for c in picked_now()]))
+        return Answer(question=text, status="answered", knowledge_version=over.version)
+
+    runner.cases = cases
+    runner._searched = lambda *_: seeds
+    monkeypatch.setattr(module.linking, "needed", lambda *_: past)
+    monkeypatch.setattr(module.linking, "link", link)
+    monkeypatch.setattr(module, "early_choice", lambda *_: "asked" if decided else None)
+    monkeypatch.setattr(module, "early_missing", lambda *_: None)
+    monkeypatch.setattr(module, "answer", answer)
+    return runner, picks, seen, seeds
+
+
+@pytest.mark.parametrize("past", [False, True])
+def test_the_runner_picks_a_question_s_cases_once_as_soon_as_their_inputs_exist(monkeypatch, past):
+    """Within the linking target at once (no knowledge search runs before its writer), past
+    it once the knowledge search found its metrics and beside its tables' linking: begun
+    before anything reads them, picked once however many read them, and what its writer
+    and a later path read is that one pick, its reading's tokens the question's."""
+    runner, picks, seen, seeds = runner_picking(monkeypatch, past)
+    found = runner.ask("p", "고객 A 재방문율", snapshot())
+    assert picks == [seeds if past else None]
+    [(shown, sql)] = seen
+    assert [e["question"] for e in shown["worked_examples"]["examples"]] == [ASKED]
+    assert sql == [kept().id]
+    assert found.tokens.get("input", 0) >= 900
+
+
+def test_a_question_past_the_target_its_knowledge_decides_first_picks_no_case(monkeypatch):
+    runner, picks, seen, _ = runner_picking(monkeypatch, past=True, decided=True)
+    runner.ask("p", "고객 A 재방문율", snapshot())
+    assert picks == [] and seen == []
+
+
+# ---- one time for the whole pick (verified_examples.Deadline), however its steps wait
+
+
+def held_busy(pool) -> threading.Event:
+    """Every worker of `pool` busy (each begun) until the event returned is set."""
+    release, begun = threading.Event(), threading.Semaphore(0)
+
+    def hold() -> None:
+        begun.release()
+        release.wait(10)
+
+    for _ in range(pool._max_workers):
+        pool.submit(hold)
+    for _ in range(pool._max_workers):
+        assert begun.acquire(timeout=5)
+    return release
+
+
+def watched_pick(cases, index, searched: list[str], model, now=None, stopped=None):
+    """The pick of ASKED as the question runner makes it (Picking of VerifiedExamples.
+    picked, in its trace's span), its index searches kept in `searched`."""
+
+    def counted(name, query):
+        searched.append(name)
+        return index.index_records.search(name, query)
+
+    watched = ExampleIndex(SearchIndex(search=counted), embed_of([]))
+    reader = Reader(model, "m", snapshot(), ASKED, None)
+
+    def pick(deadline: Deadline) -> PickedCases:
+        with span("search.examples"):
+            return VerifiedExamples(cases, watched).picked(
+                "p", ASKED, everyone(), now or (lambda: on()), reader, deadline=deadline
+            )
+
+    return Picking(pick, stopped)
+
+
+@pytest.mark.parametrize("queue", ["_PICKING", "_SEARCHES", "_READINGS"])
+def test_no_step_of_a_pick_waiting_past_its_time_in_a_full_queue_ever_runs(monkeypatch, queue):
+    """Every worker of its queue busy (other questions' picks, searches or readings): its
+    writer waits for its cases until the pick's time at most and is written without them,
+    and the step that waited never runs once a worker is free: no search, no model call
+    (2026-12-10 review §5). A pick begun and never read, its time past before a worker
+    took it, never runs either."""
+    monkeypatch.setattr(verified_examples, "PICK_S", 0.3)
+    cases = store_with(kept())
+    index, _ = indexed(cases, kept().id)
+    searched: list[str] = []
+    model = CaseReader()
+    pool = getattr(verified_examples, queue)
+    release = held_busy(pool)
+    trace = Trace({"project_id": "p", "question_id": "q"})
+    try:
+        with tracing(trace):
+            picks = watched_pick(cases, index, searched, model)
+            unread = watched_pick(cases, index, searched, model)
+            began = time.monotonic()
+            assert picks.get() == []
+            assert time.monotonic() - began < 2
+            unread.begin()
+            time.sleep(0.4)
+    finally:
+        release.set()
+    pool.submit(lambda: None).result(5)  # what waited before it is taken (or skipped)
+    assert unread.get() == []
+    if queue != "_READINGS":
+        assert searched == []
+    assert model.calls == []
+    [wait] = [s for s in trace.payload()["spans"] if s["kind"] == "cases.wait"]
+    assert wait["waited"] is True
+    if queue == "_PICKING":
+        assert wait["late"] is True
+
+
+def test_a_slow_read_of_what_its_cases_are_checked_on_leaves_none_and_begins_no_reading(
+    monkeypatch,
+):
+    """The project's knowledge and definitions its cases are checked on read past the pick's
+    time: its writer is given none at that time, not once the read ends, and their reading
+    never begins (pick_late)."""
+    monkeypatch.setattr(verified_examples, "PICK_S", 0.2)
+    cases = store_with(kept())
+    index, _ = indexed(cases, kept().id)
+    model = CaseReader()
+    read = threading.Event()
+
+    def slow() -> Current:
+        time.sleep(0.5)
+        read.set()
+        return on()
+
+    trace = Trace({"project_id": "p", "question_id": "q"})
+    with tracing(trace):
+        picks = watched_pick(cases, index, [], model, now=slow)
+        assert picks.get() == [] and not read.is_set()
+    assert read.wait(5)
+    assert picks._begun is not None and picks._begun.result(5).cases == []
+    assert model.calls == []
+    [said] = [s["cases"] for s in trace.payload()["spans"] if "cases" in s]
+    assert said["reasons"] == ["pick_late"] and said["late"] == "read"
+
+
+def test_a_reading_past_the_pick_s_time_is_never_read_and_what_it_spends_is_the_question_s():
+    """The model answering the reading of its cases past the pick's time: none is shown,
+    its answer never read once it comes; what it spends is counted as the question's model
+    calls are (core.stopping.Spent, through the question's StoppedClient), the call still
+    being answered while it runs (the run waits for it once its question is kept:
+    QuestionRunner._billed_late)."""
+    cases = store_with(kept())
+    index, _ = indexed(cases, kept().id)
+    spent = Spent()
+    slow = CaseReader(wait=threading.Event())  # answers after 1 s
+    found = picked_for(
+        cases, index, ASKED, model=StoppedClient(slow, lambda: False, spent), deadline=Deadline(0.2)
+    )
+    assert found.cases == [] and found.tokens == {}
+    assert not spent.idle(0)
+    assert spent.idle(5)
+    assert spent.tokens["input"] == 900 and len(slow.calls) == 1
+
+
+def test_a_question_stopped_begins_no_step_of_its_pick_and_stops_its_reader():
+    """Its stop read as each step of its pick begins (Deadline.over): stopped before its
+    search, none runs; stopped while it is searched, its reading never begins; its reader's
+    model stopped as it is called (StoppedClient), the stop reaches its writer."""
+    cases = store_with(kept())
+    index, _ = indexed(cases, kept().id)
+    searched: list[str] = []
+    model = CaseReader()
+    stopped = [True]
+    picks = watched_pick(cases, index, searched, model, stopped=lambda: stopped[0])
+    assert picks.get() == [] and searched == [] and model.calls == []
+
+    stopped[0] = False
+
+    def stopping() -> Current:
+        stopped[0] = True
+        return on()
+
+    picks = watched_pick(cases, index, searched, model, now=stopping, stopped=lambda: stopped[0])
+    assert picks.get() == [] and set(searched) == {KNOWLEDGE} and model.calls == []
+
+    refused = StoppedClient(model, lambda: True)
+    with pytest.raises(Cancelled):
+        watched_pick(cases, index, [], refused).get()
+    assert model.calls == []
+
+
+def test_a_question_answered_begins_no_step_of_its_pick_not_begun_by_then():
+    """ask (ending_picks) ends each pick it made as it returns: a pick still waiting for
+    its search to begin never searches, never reads."""
+    cases = store_with(kept())
+    index, _ = indexed(cases, kept().id)
+    searched: list[str] = []
+    model = CaseReader()
+    go = threading.Event()
+
+    def counted(name, query):
+        searched.append(name)
+        return index.index_records.search(name, query)
+
+    watched = ExampleIndex(SearchIndex(search=counted), embed_of([]))
+    reader = Reader(model, "m", snapshot(), ASKED, None)
+
+    def waiting(deadline: Deadline) -> PickedCases:
+        go.wait(5)
+        return VerifiedExamples(cases, watched).picked(
+            "p", ASKED, everyone(), lambda: on(), reader, deadline=deadline
+        )
+
+    @ending_picks
+    def asking() -> Picking:
+        picks = Picking(waiting)
+        picks.begin()
+        return picks
+
+    picks = asking()
+    go.set()
+    assert picks._begun is not None and picks._begun.result(5).cases == []
+    assert searched == [] and model.calls == []
+
+
+def test_a_question_s_cases_are_picked_on_it_as_its_run_reads_it_never_before(monkeypatch):
+    """Begun at once within the linking target, the pick reads the question as its run
+    reads it (QuestionRunner._answered, then ask): its person's view of the knowledge and
+    their scope, the words their conversation defined and the reply it answers; never the
+    bare knowledge (2026-12-10 review §5)."""
+    import application.questions.question_runner as module
+    from application.analysis.analysis import Stop
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+    from application.projects.source_store import InMemorySourceRepository
+    from application.questions.question_runner import QuestionRunner
+    from application.questions.question_store import InMemoryQuestionRepository, TermAnswer
+    from application.questions.scoped_sql import Billed
+
+    artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    publish_version(artifacts, versions, snapshot(), origin="t", applied="automatic", replaces=None)
+    questions = InMemoryQuestionRepository()
+    reply = Question(
+        id="reply",
+        project_id="p",
+        conversation_id="c1",
+        question=ASKED,
+        asked_by="alice",
+        asked_at=WHEN,
+        status="running",
+        term_answer=TermAnswer(question_id="first", text="재방문은 7일 안에 다시 온 방문"),
+    )
+    questions.put(reply)
+    runner = QuestionRunner(
+        questions, versions, artifacts, InMemorySourceRepository(), "m",
+        model_client=lambda: None, query_factory=lambda *_: None,
+    )  # fmt: skip
+
+    def said(word: str, meaning: str) -> TermKnowledge:
+        return TermKnowledge(
+            term=word, meaning=meaning, source="conversation:c1", added_by="alice", added_at=WHEN
+        )
+
+    told, taught = said("방문", "로그인한 날"), said("재방문", "7일 안에 다시 온 방문")
+
+    def with_term(shot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeSnapshot:
+        return shot.model_copy(update={"terms": [*shot.terms, term]})
+
+    runner._told = lambda question, shot, turns, own: (with_term(shot, told), [told])
+    runner._learn = lambda question, shot, answered: (with_term(shot, taught), taught, [taught])
+    runner.learn = lambda *_: None
+    runner.later = lambda *_a, **_k: []
+    runner._kept_newest = lambda *_: {}
+    runner._measure_on_demand = lambda *_: None
+    runner.sql_runner = lambda *_: None
+    began = threading.Event()
+    seen: list[tuple[set[str], DataScope, list[str]]] = []
+
+    def cases(project_id, text, shot, scope, engine, client, searched=None, deadline=None):
+        seen.append(({t.term for t in shot.terms}, scope, [t.id for t in shot.tables]))
+        began.set()
+        return PickedCases()
+
+    def answer(text, over, **options):
+        assert began.wait(5), "the pick had not begun before its writer"
+        return Answer(question=text, status="answered", knowledge_version=over.version)
+
+    runner.cases = cases
+    monkeypatch.setattr(module.linking, "needed", lambda *_: False)
+    monkeypatch.setattr(module, "answer", answer)
+    scope = DataScope(tables=frozenset({"dw.visits"}))
+    runner._answered(reply, scope, None, Stop("p", reply.id, lambda: False), Billed())
+    [(terms, read_in, tables)] = seen
+    assert {"방문", "재방문"} <= terms
+    assert read_in == scope and tables == ["dw.visits"]
 
 
 # ---- the knowledge index's own readers and cleaning
