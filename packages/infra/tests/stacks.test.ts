@@ -408,6 +408,59 @@ describe('app', () => {
     );
   });
 
+  test("the alarms topic is published to over TLS only, by this account's alarms", () => {
+    const [[topic]] = Object.entries(
+      app.findResources('AWS::SNS::Topic', {
+        Properties: { DisplayName: 'Knoria alarms' },
+      }),
+    );
+    // The topic's one policy, in place of SNS's default (any principal acting for the account).
+    const policies = Object.values(app.findResources('AWS::SNS::TopicPolicy')).filter(
+      (p) => JSON.stringify(p.Properties.Topics) === JSON.stringify([{ Ref: topic }]),
+    );
+    expect(policies).toHaveLength(1);
+    const statements = policies[0].Properties.PolicyDocument.Statement;
+    expect(statements).toHaveLength(2);
+    expect(statements).toContainEqual({
+      Sid: 'AllowPublishThroughSSLOnly',
+      Effect: 'Deny',
+      Principal: '*',
+      Action: 'sns:Publish',
+      Resource: { Ref: topic },
+      Condition: { Bool: { 'aws:SecureTransport': 'false' } },
+    });
+    const allow = statements.find((s: { Effect: string }) => s.Effect === 'Allow');
+    expect(allow).toMatchObject({
+      Principal: { Service: 'cloudwatch.amazonaws.com' },
+      Action: 'sns:Publish',
+      Resource: { Ref: topic },
+      Condition: { StringEquals: { 'aws:SourceAccount': '123456789012' } },
+    });
+    expect(JSON.stringify(allow.Condition.ArnLike['aws:SourceArn'])).toMatch(
+      /:cloudwatch:ap-northeast-2:123456789012:alarm:\*/,
+    );
+  });
+
+  test('every App queue is reached over TLS only', () => {
+    for (const template of [app, configuredApp]) {
+      const policies = Object.values(template.findResources('AWS::SQS::QueuePolicy'));
+      const queues = Object.keys(template.findResources('AWS::SQS::Queue'));
+      expect(queues.filter((id) => id.includes('AuditFailures'))).toHaveLength(1);
+      for (const queue of queues) {
+        const statements = policies
+          .filter((p) => JSON.stringify(p.Properties.Queues) === JSON.stringify([{ Ref: queue }]))
+          .flatMap((p) => p.Properties.PolicyDocument.Statement);
+        expect(statements).toContainEqual({
+          Effect: 'Deny',
+          Principal: { AWS: '*' },
+          Action: 'sqs:*',
+          Resource: { 'Fn::GetAtt': [queue, 'Arn'] },
+          Condition: { Bool: { 'aws:SecureTransport': 'false' } },
+        });
+      }
+    }
+  });
+
   test('the site bucket and CloudFront log to the access logs bucket', () => {
     app.hasResourceProperties('AWS::S3::Bucket', {
       LoggingConfiguration: {
