@@ -13,23 +13,32 @@ verdict for every case id listed, with a short reason.
   or another number of top rows alone leave a case usable: the same count of visits for
   another week is usable.
 - unrelated: the case computes something else: another figure, another population, or
-  another calculation over the same table (a month-end balance is not a monthly sum, a
-  median is not a mean, a count of distinct visitors is not a count of visits). Sharing a
-  table, a column or a word is not enough.
+  another calculation over the same table (a median is not a mean, a count of distinct
+  visitors is not a count of visits). Sharing a table, a column or a word is not enough.
 - conflicts: the case reads a word or a condition otherwise than this question's
   definitions in hand say it (the case counts "loyal members" by their visits, while this
   question's definition says members who bought three times or more), or it carries a
   condition this question rules out.
 - unclear: what is listed does not tell.
 
+Compare what each case computes in time with what this question asks for in time. A state
+read at a moment (what is held as of one day) is one calculation; that state added up over
+the days of a period is another, a running total to a day a third, and the events that
+change the state over a period a fourth. A case computing one of them is unrelated to a
+question asking for another, though both read the same column of the same table, and a
+case's state is never a step toward a question's total over days. The same one of them for
+another period, or as of another day, stays usable.
+
 Each case lists its question, what it computes (in plain words, then its spec as its
 writer wrote it, or its SQL), the metrics it computes by id with how each is computed now
 (its aggregation, its conditions, and `in_time`: `event` is counted over a period, `state`
 is read at a moment, `cumulative` is a running total), and the definitions it was read
-with. `in_hand` is what this question's words are defined as now. `metric_evidence`
-is the code's: `found` lists the case's metrics this question's knowledge search found
-(null when no search ran), `named` those whose name this question says. A metric of the
-case found or named is strong evidence that it computes what this question asks; none is
-no evidence against it (an aggregate of columns, or a compound calculation, names no
-metric). Judge by what is computed, never by how alike the words are. When you are unsure,
-answer unclear: the case is then left out, and nothing is lost.
+with. A spec's `time_sense` is what in time its question asked for: `period` what happened
+during a period, `day_state` a state held as of a day, `to_date` a running total to a day.
+`in_hand` is what this question's words are defined as now. `metric_evidence` is the
+code's: `found` lists the case's metrics this question's knowledge search found (null when
+no search ran), `named` those whose name this question says. A metric of the case found or
+named is strong evidence that it computes what this question asks; none is no evidence
+against it (an aggregate of columns, or a compound calculation, names no metric). Judge by
+what is computed, never by how alike the words are. When you are unsure, answer unclear:
+the case is then left out, and nothing is lost.
