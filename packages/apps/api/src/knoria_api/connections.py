@@ -1,6 +1,9 @@
 """Managed JDBC connections (way B): the DBs of the account Knoria is installed in, the
 checklist of connecting one, starting it, following it, removing one never saved.
 
+A new DB user's password comes only in the start form's field CloudFront encrypts at the
+edge: this API passes it on as it came, and only the provisioner decrypts it.
+
 Who: finding the DBs, planning and starting take the project's owner over all its data
 (it lists the account's DBs, makes infrastructure, and may change a DB's group with their
 consent); following one, any editor. A connection is a source once saved (sources.py,
@@ -9,8 +12,8 @@ consent); following one, any editor. A connection is a source once saved (source
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from pydantic import BaseModel, Field, Json
 
 from application.projects.access import Role, require, require_whole_data
 from application.projects.connection_service import ConnectionRefused, ConnectionService, Picked
@@ -42,6 +45,17 @@ class PlanOut(BaseModel):
     availability_zone: str
     checks: list[Check]
     changes: list[Change]
+
+
+class StartForm(BaseModel):
+    """How the screen starts a connection: a form, so that CloudFront encrypts its
+    `password` field at the edge (field-level encryption on this path, the stack's
+    PasswordFieldEncryption) and only the provisioner reads it. `picked` is the choice as
+    JSON (a new user by its name alone); `password` a new user's password as CloudFront
+    encrypted it, passed on unread."""
+
+    picked: Json[Picked]
+    password: str = Field(default="", max_length=16_384, repr=False)
 
 
 class Refused(BaseModel):
@@ -86,17 +100,17 @@ def plan_connection(
     )
 
 
-@router.post("", status_code=202)
+@router.post("/start", status_code=202)
 def start_connection(
     project_id: str,
-    body: Picked,
+    form: Annotated[StartForm, Form()],
     principal: CurrentPrincipal,
     projects: ProjectRepo,
     service: Service,
 ) -> ManagedConnection:
     require_whole_data(projects, project_id, principal.sub, Role.OWNER)
     try:
-        return service.start(project_id, principal.sub, body)
+        return service.start(project_id, principal.sub, form.picked, form.password)
     except ConnectionRefused as error:
         raise _refused(error) from error
 

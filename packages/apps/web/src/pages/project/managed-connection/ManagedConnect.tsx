@@ -24,7 +24,8 @@ function picked(db: FoundDatabase, account: Account): Picked {
     identifier: db.identifier,
     database: account.database,
     secret_arn: account.secretArn,
-    new_secret: account.newSecret,
+    // By its name: the password is sent only to start, apart (Checklist).
+    new_secret: account.newSecret && { username: account.newSecret.username },
     consents: [],
   };
 }
@@ -116,6 +117,7 @@ export function ManagedConnect({
           projectId={projectId}
           db={stage.db}
           picked={picked(stage.db, stage.account)}
+          password={stage.account.newSecret?.password ?? ''}
           onStarted={(connection) =>
             setStage({
               at: 'progress',

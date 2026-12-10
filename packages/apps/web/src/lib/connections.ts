@@ -16,15 +16,29 @@ export type ConnectionPlan = Schemas['PlanOut'];
 export type ManagedConnection = Schemas['ManagedConnection'];
 export type ConnectionStep = Schemas['application__projects__managed_connections__Step'];
 
-/** What the person chose: the DB, its database, the account it is read with, and consents. */
+/** What the person chose: the DB, its database, the account it is read with (a new DB
+ * user by its name: its password goes only in the start form's encrypted field), and
+ * consents. */
 export type Picked = {
   kind: FoundDatabase['kind'];
   identifier: string;
   database: string;
   secret_arn: string;
-  new_secret: { username: string; password: string } | null;
+  new_secret: { username: string } | null;
   consents: Change[];
 };
+
+/**
+ * A new DB user's password as the start form carries it: its UTF-8 bytes base64url
+ * encoded, unpadded. CloudFront encrypts the field at the edge (field-level encryption),
+ * and this alphabet is one no form encoding changes, so what it encrypts is the same
+ * whether it reads the field escaped or not (knoria_worker.connection_password reads it).
+ */
+export function passwordField(password: string): string {
+  let bytes = '';
+  for (const byte of new TextEncoder().encode(password)) bytes += String.fromCharCode(byte);
+  return btoa(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
 
 const base = (projectId: string) => `/projects/${encodeURIComponent(projectId)}/connections`;
 
@@ -37,11 +51,20 @@ export const connectionsApi = {
       method: 'POST',
       body: JSON.stringify(picked),
     }),
-  /** Started without waiting: the record is followed with `get`. */
-  start: (projectId: string, picked: Picked) =>
-    request<ManagedConnection>(base(projectId), {
+  /**
+   * Started without waiting: the record is followed with `get`. A form, not JSON: its
+   * `password` field (a new DB user's) is encrypted by CloudFront on this path alone and
+   * read only by the provisioner. The content type exactly as CloudFront's configuration
+   * names it.
+   */
+  start: (projectId: string, picked: Picked, password = '') =>
+    request<ManagedConnection>(`${base(projectId)}/start`, {
       method: 'POST',
-      body: JSON.stringify(picked),
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        picked: JSON.stringify(picked),
+        ...(picked.new_secret ? { password: passwordField(password) } : {}),
+      }).toString(),
     }),
   list: (projectId: string) => request<ManagedConnection[]>(base(projectId)),
   get: (projectId: string, connectionId: string) =>
