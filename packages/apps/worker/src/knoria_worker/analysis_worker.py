@@ -719,6 +719,51 @@ def _knowledge_index(event: dict[str, Any]) -> dict[str, Any]:
     return {"version": active.version, **search.index(snapshot)}
 
 
+def _cases() -> tuple[Any, Any]:
+    """The confirmed cases and their records in the knowledge index (verified_examples)."""
+    from adapters.persistence.verified_store import DynamoVerifiedRepository
+    from application.questions.verified_examples import ExampleIndex
+
+    search = _knowledge_search()
+    return (
+        DynamoVerifiedRepository(get_settings().table_name),
+        ExampleIndex(search.index_records, search.embed),
+    )
+
+
+def _verified_prepare(event: dict[str, Any]) -> dict[str, Any]:
+    """A confirmed case's words in the project's languages, its records put
+    (verified_examples.prepare_case): started when an editor confirms an answer."""
+    from application.questions.verified_examples import prepare_case
+
+    settings = get_settings()
+    if not (settings.knowledge_search and search_backend(settings)):
+        return {"skipped": "knowledge_search.off"}
+    project_id = str(event["project_id"])
+    active = _knowledge().active(project_id)
+    if active is None:
+        return {"skipped": "no active knowledge"}
+    cases, index = _cases()
+    return prepare_case(
+        cases,
+        index,
+        project_id,
+        str(event["verified_id"]),
+        load_snapshot(_knowledge_search().artifacts, active),
+        knowledge_languages(DynamoProjectRepository(settings.table_name), project_id),
+        # The analysis's model: customer words go to Claude alone (the stack's check).
+        translate_with_bedrock(settings.llm_model_id),
+    )
+
+
+def _forget_cases(project_id: str) -> int:
+    """Every record of the project's confirmed cases, with its knowledge's (erased)."""
+    from application.questions.verified_examples import forget_cases
+
+    cases, index = _cases()
+    return forget_cases(cases, index, project_id)
+
+
 def _runner_at(project_id: str, version: int | None) -> QuestionRunner:
     """The question runner over knowledge `version`; None, or the active one: as users'
     questions are answered. Another is read only: nothing it answers is kept as a
@@ -936,7 +981,9 @@ def _eraser() -> ProjectEraser:
         else None,
         drop_vectors=lambda documents: sum(_document_search().forget(d) for d in documents),
         drop_knowledge_records=lambda project: (
-            _knowledge_search().forget(project) if search_backend(get_settings()) else 0
+            _knowledge_search().forget(project) + _forget_cases(project)
+            if search_backend(get_settings())
+            else 0
         ),
         drop_graphs=(
             graph_dropper(settings.graph_loader_function_name)
@@ -1695,6 +1742,7 @@ ACTIONS = {
     "link_document": lambda: _link_document,
     "documents_before_tables": lambda: _documents_before_tables,
     "knowledge_index": lambda: _knowledge_index,
+    "verified_prepare": lambda: _verified_prepare,
 }
 
 

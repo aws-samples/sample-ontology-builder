@@ -44,7 +44,7 @@ def test_what_is_written_while_the_worker_answers_survives_its_answer(app, monke
     questions = runner.questions
     questions.put(asked())
 
-    def answering(question, scope, watch=None):
+    def answering(question, scope, watch=None, spent=None):
         # Written by someone else while the answer is computed.
         update(questions, "p", "question-1", lambda q: q.model_copy(update={"remembered": [0]}))
         return {"status": "answered", "answer": answer(), "error": ""}
@@ -67,7 +67,11 @@ def test_an_answer_that_keeps_meeting_writes_is_said_lost_not_dropped(app, monke
     monkeypatch.setattr(
         runner,
         "_answer",
-        lambda q, scope, watch=None: {"status": "answered", "answer": answer(), "error": ""},
+        lambda q, scope, watch=None, spent=None: {
+            "status": "answered",
+            "answer": answer(),
+            "error": "",
+        },
     )
     put = questions.put
     tries = []
@@ -123,7 +127,7 @@ def test_a_step_shown_while_the_answer_runs_takes_nothing_written_meanwhile(app,
     questions.put(asked())
     seen = {}
 
-    def answering(question, scope, watch=None):
+    def answering(question, scope, watch=None, spent=None):
         update(questions, "p", "question-1", lambda q: q.model_copy(update={"remembered": [1]}))
         # The path shown after it: its stage and step alone.
         from application.questions import question_runner

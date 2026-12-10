@@ -286,7 +286,8 @@ def test_what_the_project_learned_from_it_is_kept_and_said(app, client, project_
     assert app.state.questions.get(project_id, taught.id) is None
     # The example and the case keep working, and the questions they name are still
     # there, taken out of the deleted conversation (no write of theirs fails on it).
-    assert app.state.question_runner.verified.get(project_id, "verified-1") == example
+    still = app.state.question_runner.verified.get(project_id, "verified-1")
+    assert still == example.model_copy(update={"revision": still.revision})
     assert app.state.evaluations.case(project_id, "case-1") is not None
     for kept in (confirmed, referenced):
         found = app.state.questions.get(project_id, kept.id)

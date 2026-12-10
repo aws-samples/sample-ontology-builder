@@ -964,12 +964,64 @@ def test_the_questions_passed_on_are_gathered_by_the_shape_the_spec_could_not_sa
     )
 
 
+def cases_read(model, verdict="usable"):
+    """The fake model reading every confirmed case listed for a question `verdict`
+    (core.query.relevant_cases), whatever else it answers; that reading is none of
+    `model.questions`. Its usage is its own (1000 tokens in, every other call 1)."""
+    import json
+
+    from core.query.relevant_cases import TOOL
+
+    plain = model.converse
+
+    def converse(**request):
+        if request.get("toolConfig", {}).get("toolChoice", {}).get("tool", {}).get("name") != TOOL:
+            return plain(**request)
+        model.read.append(request)
+        listed = json.loads(request["messages"][-1]["content"][0]["text"])["cases"]
+        said = [{"id": c["id"], "why": "the same count", "verdict": verdict} for c in listed]
+        use = {"toolUse": {"name": TOOL, "input": {"cases": said}}}
+        return {
+            "output": {"message": {"content": [use]}},
+            "usage": {"inputTokens": 1000, "outputTokens": 1},
+        }
+
+    model.read = []
+    model.converse = converse
+
+
+def searched_cases(app):
+    """The knowledge index in memory, as deployed: the question runner searches it, and a
+    confirmed case is prepared at once (the worker's verified_prepare, run inline) in the
+    project's language. One meaning for the questions about repurchases, one for others."""
+    from application.artifacts import InMemoryArtifactStore
+    from application.knowledge.knowledge_search import KnowledgeSearch
+    from application.questions.verified_examples import ExampleIndex, prepare_case
+    from application.search.search_index import InMemorySearchIndex
+
+    def embed(text: str, purpose: str) -> list[float]:
+        return [1.0, 0.0] if "재구매" in text else [0.0, 1.0]
+
+    memory = InMemorySearchIndex(2)
+    runner = app.state.question_runner
+    runner.knowledge_search = KnowledgeSearch(
+        InMemoryArtifactStore(), memory.index(), embed, "nova-test"
+    )
+    app.state.case_index = ExampleIndex(memory.index(), embed)
+    app.state.prepare_case = lambda project, case: prepare_case(
+        runner.verified, app.state.case_index, project, case, runner._whole(project), ("ko",), None
+    )
+    return memory
+
+
 def test_an_answer_an_editor_confirms_becomes_an_example_for_questions_alike(
     app, client, project_id, as_user, model, source_queries
 ):
+    from application.search.search_index import KNOWLEDGE
     from core.analysis.athena import QueryResult
 
     connected(client, project_id, as_user)
+    memory = searched_cases(app)
     table = ROWS_METRIC.rsplit(".", 1)[0]
     sql = f'SELECT count(*) AS "건수" FROM {table}'
     by_tool(
@@ -994,17 +1046,171 @@ def test_an_answer_an_editor_confirms_becomes_an_example_for_questions_alike(
         "direct",
     )
 
-    # A question alike is written with it as an example; one unlike is not.
+    # A question alike is written with it as an example, once the question's model reads
+    # it usable for it; one unlike is not. A later path's SQL answered it: its SQL is the
+    # example, no spec shown to the QuerySpec's writer.
+    cases_read(model)
     ask(client, project_id, as_user("alice"), "게임별 재구매 플레이어 비율 알려줘")
     assert '"examples"' in model.questions[-1] and "재구매" in model.questions[-1]
+    assert not any('"worked_examples"' in q for q in model.questions)
+    assert len(model.read) == 1
     ask(client, project_id, as_user("alice"), "전혀 다른 물음")
     assert '"examples"' not in model.questions[-1]
+    # Read as another calculation, it is not shown.
+    cases_read(model, "unrelated")
+    ask(client, project_id, as_user("alice"), "게임별 재구매 플레이어 비율 알려줘")
+    assert model.read and '"examples"' not in model.questions[-1]
 
+    # Taken away: the case, then its records.
+    assert memory.items[KNOWLEDGE]
     client.delete(f"/projects/{project_id}/verified/{kept['id']}", headers=as_user("alice"))
     assert (
         client.get(f"/projects/{project_id}/verified", headers=as_user("alice")).json()["verified"]
         == []
     )
+    assert memory.items[KNOWLEDGE] == {}
+    ask(client, project_id, as_user("alice"), "게임별 재구매 플레이어 비율 알려줘")
+    assert '"examples"' not in model.questions[-1]
+
+
+def test_a_confirmed_queryspec_answer_is_shown_to_a_question_alike_s_writer_as_its_spec(
+    app, client, project_id, as_user, model, source_queries
+):
+    import json
+
+    from core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    searched_cases(app)
+    model.converse = model.answering
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    first = ask(client, project_id, as_user("alice"), "재구매 건수").json()
+    assert first["answer"]["engine"] == "queryspec"
+    client.post(f"/projects/{project_id}/questions/{first['id']}/verify", headers=as_user("alice"))
+    [kept] = app.state.question_runner.verified.list(project_id)
+    assert kept.spec is not None and kept.written is not None and kept.compiled_sql
+    # The documents' definitions it was read with, recorded and kept (none defines its words).
+    assert kept.document_definitions == {}
+    # Never served: the spec, how it compiled, its words and records.
+    [listed] = client.get(f"/projects/{project_id}/verified", headers=as_user("alice")).json()[
+        "verified"
+    ]
+    assert not {"spec", "written", "compiled_sql", "texts", "indexed"} & listed.keys()
+
+    model.questions.clear()
+    cases_read(model)
+    asked = ask(client, project_id, as_user("alice"), "재구매 건수 알려줘").json()
+    [shown] = [json.loads(q) for q in model.questions if '"worked_examples"' in q]
+    # Its reading is billed with the question.
+    assert len(model.read) == 1 and asked["answer"]["tokens"]["input"] >= 1000
+    [one] = shown["worked_examples"]["examples"]
+    assert one["question"] == "재구매 건수" and one["spec"]["measures"][0]["label"] == "건수"
+    assert "sql" not in json.dumps(one)
+
+    # The documents' definitions unread: no case holds, the question is written without.
+    def unread(project: str):
+        raise RuntimeError("registry down")
+
+    runner = app.state.question_runner
+    runner.definitions, runner._definitions_read = unread, {}
+    model.questions.clear()
+    ask(client, project_id, as_user("alice"), "재구매 건수 알려줘")
+    assert model.questions and not any('"worked_examples"' in q for q in model.questions)
+
+
+def test_a_reading_of_its_cases_past_the_pick_s_time_is_never_read_and_billed_to_it(
+    app, client, project_id, as_user, model, source_queries, monkeypatch, caplog
+):
+    """The model reading a question's confirmed cases answers past the pick's time
+    (verified_examples.PICK_S): its writer is written without them, never waiting for
+    the reading, and what the reading spent is the question's once it ends, kept on its
+    answer (QuestionRunner._billed_late; 2026-12-10 review §5)."""
+    import time
+
+    from application.questions import verified_examples
+    from core.analysis.athena import QueryResult
+    from core.query.relevant_cases import TOOL
+
+    connected(client, project_id, as_user)
+    searched_cases(app)
+    model.converse = model.answering
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    first = ask(client, project_id, as_user("alice"), "재구매 건수").json()
+    client.post(f"/projects/{project_id}/questions/{first['id']}/verify", headers=as_user("alice"))
+    cases_read(model)
+    reading = model.converse
+
+    def slow(**request):
+        if request.get("toolConfig", {}).get("toolChoice", {}).get("tool", {}).get("name") == TOOL:
+            time.sleep(0.6)
+        return reading(**request)
+
+    model.converse = slow
+    monkeypatch.setattr(verified_examples, "PICK_S", 0.2)
+    model.questions.clear()
+    with caplog.at_level("INFO"):
+        asked = ask(client, project_id, as_user("alice"), "재구매 건수 알려줘").json()
+    assert model.questions and not any('"worked_examples"' in q for q in model.questions)
+    # The reading ended after the answer was kept, and was waited for: its 1000 tokens in.
+    assert len(model.read) == 1
+    stored = app.state.question_runner.questions.get(project_id, asked["id"])
+    assert stored is not None and stored.answer is not None
+    assert stored.answer.tokens["input"] >= 1000
+    assert f"question.late_tokens question={asked['id']}" in caplog.text
+
+
+def test_an_answer_kept_before_its_definitions_were_recorded_holds_once_asked_again(
+    app, client, project_id, as_user, model, source_queries
+):
+    """An answer stored before it kept the documents' definitions it was read with: its case
+    keeps none and is shown to no question, and confirming it again changes nothing (never
+    given the definitions held now). Its question asked again is read with the definitions
+    as they are now, and that new answer confirmed is a case of its own, shown to a question
+    alike (2026-12-10 review §4)."""
+    import json
+
+    from application.questions.question_store import update
+    from core.analysis.athena import QueryResult
+
+    connected(client, project_id, as_user)
+    searched_cases(app)
+    model.converse = model.answering
+    model.spec = {"answerable": True, "measures": [{"metric": ROWS_METRIC, "label": "건수"}]}
+    source_queries.result = QueryResult(["건수"], [["3"]], 0)
+    runner = app.state.question_runner
+    first = ask(client, project_id, as_user("alice"), "재구매 건수").json()
+
+    def unrecorded(q):
+        assert q.answer is not None
+        return q.model_copy(
+            update={"answer": q.answer.model_copy(update={"document_definitions": None})}
+        )
+
+    update(runner.questions, project_id, first["id"], unrecorded)
+    verify = f"/projects/{project_id}/questions/{first['id']}/verify"
+    client.post(verify, headers=as_user("alice"))
+    client.post(verify, headers=as_user("alice"))
+    [legacy] = runner.verified.list(project_id)
+    assert legacy.document_definitions is None
+    cases_read(model)
+    model.questions.clear()
+    ask(client, project_id, as_user("alice"), "재구매 건수 알려줘")
+    assert model.questions and not any('"worked_examples"' in q for q in model.questions)
+
+    again = ask(client, project_id, as_user("alice"), "재구매 건수").json()
+    confirmed = client.post(
+        f"/projects/{project_id}/questions/{again['id']}/verify", headers=as_user("alice")
+    ).json()
+    cases = {c.id: c for c in runner.verified.list(project_id)}
+    assert set(cases) == {legacy.id, confirmed["verified_id"]}
+    assert cases[confirmed["verified_id"]].document_definitions == {}
+    assert cases[legacy.id].document_definitions is None
+    model.questions.clear()
+    ask(client, project_id, as_user("alice"), "재구매 건수 알려줘")
+    [shown] = [json.loads(q) for q in model.questions if '"worked_examples"' in q]
+    assert [e["question"] for e in shown["worked_examples"]["examples"]] == ["재구매 건수"]
 
 
 def test_a_confirmed_answer_is_kept_as_a_reference_case_expecting_the_values_it_gave(

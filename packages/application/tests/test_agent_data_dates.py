@@ -82,11 +82,18 @@ def test_completed_tool_results_keep_verified_date_explanations_after_call_clean
 
 
 def test_a_projects_document_definitions_are_read_once_for_a_questions_reads():
+    """Once while their source's revision stays the one they were read at (question_runner.
+    _definitions_held), again once it moves."""
     from application.questions.question_runner import QuestionRunner
 
     read = []
+    revision = [1]
     runner = QuestionRunner.__new__(QuestionRunner)
     runner.definitions = lambda project: read.append(project) or []
+    runner.definitions_revision = lambda _project: revision[0]
     runner._definitions_read = {}
     assert runner._definitions("p") == [] and runner._definitions("p") == []
     assert read == ["p"]
+    revision[0] = 2
+    assert runner._definitions("p") == [] and runner._definitions("p") == []
+    assert read == ["p", "p"]

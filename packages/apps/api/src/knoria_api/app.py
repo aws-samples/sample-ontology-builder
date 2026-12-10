@@ -20,7 +20,7 @@ from adapters.execution.project_deletion import LambdaEraseStarter
 from adapters.execution.republish import PublicationStarter
 from adapters.execution.source_catalog import WorkerAthenaGlueConnector
 from adapters.execution.table_samples import worker_samples
-from adapters.execution.translation import translation_starter
+from adapters.execution.translation import case_preparation_starter, translation_starter
 from adapters.mcp_management import McpManagement
 from adapters.mcp_management_admission import DynamoManagementAdmission, MemoryManagementAdmission
 from adapters.models.analysis import interpret_with_bedrock
@@ -82,7 +82,7 @@ from application.knowledge.chat_store import InMemoryChatRepository
 from application.knowledge.column_types import ColumnTypes
 from application.knowledge.display_texts import TextPreparer
 from application.knowledge.document_definitions import pending as pending_definitions
-from application.knowledge.document_definitions import usable_documents
+from application.knowledge.document_definitions import pending_revision, usable_documents
 from application.knowledge.evaluation_import_service import Registration
 from application.knowledge.evaluation_import_store import InMemoryImportRepository
 from application.knowledge.evaluation_store import InMemoryEvaluationRepository
@@ -130,6 +130,7 @@ from application.questions.question_store import (
     InMemoryConversationRepository,
     InMemoryQuestionRepository,
 )
+from application.questions.verified_examples import ExampleIndex
 from application.questions.verified_store import InMemoryVerifiedRepository
 from application.refusals import Refused
 from application.search.search_index import InMemorySearchIndex
@@ -604,6 +605,7 @@ def create_app(
         project_id,
         usable=usable_documents(app.state.documents, app.state.expansion_records),
     )
+    runner.definitions_revision = pending_revision(app.state.expansion_records, app.state.knowledge)
     # The API learns a confirmed term itself; questions are answered in the worker.
     from application.questions.answer_wording import AnswerTranslator
 
@@ -669,6 +671,17 @@ def create_app(
     # The gap queue groups questions alike by these (gap_queue): Nova, as documents are.
     app.state.question_embeddings = DocumentEmbeddings(
         settings.document_embedding_model, settings.document_embedding_region, interactive=True
+    )
+    # A confirmed case's records (verified_examples): written by the worker after it is
+    # kept (prepare_case, started here), deleted here with the case.
+    app.state.case_index = ExampleIndex(
+        searched if searched is not None else InMemorySearchIndex(DIMENSIONS).index(),
+        app.state.question_embeddings,
+    )
+    app.state.prepare_case = (
+        case_preparation_starter(settings.source_function_name)
+        if settings.source_function_name and settings.knowledge_search
+        else None
     )
     app.state.document_search = DocumentSearch(
         app.state.documents,

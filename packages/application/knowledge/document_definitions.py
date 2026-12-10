@@ -1165,6 +1165,16 @@ def pending(
     return found
 
 
+def pending_revision(records: ExpansionRepository, knowledge: Any) -> Callable[[str], object]:
+    """What moves whenever `pending` may read otherwise, read as it is now in any process
+    (QuestionRunner.definitions_revision): the registry's revision (each write of its rows:
+    a definition registered, rewritten or pruned, a card or candidate decided, an extraction
+    blocked) and the evidence's (`knowledge.source_revision`: a document withdrawn, as it
+    is deleted). A document's analysis begun again is neither until it registers what it
+    reads: its definitions are those it registered last until then."""
+    return lambda project: (records.revision(project), knowledge.source_revision(project))
+
+
 def unread_documents(records: ExpansionRepository, project: str) -> list[str]:
     """The documents, by id, holding a definition kept unread (register: no knowledge was
     there to read it on, its document analysed before any table's knowledge was
