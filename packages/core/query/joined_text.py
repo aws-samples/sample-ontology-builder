@@ -3,13 +3,16 @@ what it wrote (asked_outputs.JoinedBy): the separator, or None for one written o
 
 The model's SQL is read by its expressions (`in_sql`): an output that is a join of values
 (array_join, listagg, concat_ws) whose separator is written as a text is joined by that
-text; one written as JSON or as an array (a cast to JSON, an array, a map or a row;
-json_format; array_agg and the array functions over it; ARRAY[...]; a map) is not joined.
-What leaves the values as they are around it is looked through (a cast to text, a
-COALESCE's first value, TRIM, parentheses), and an output selected as it is from a CTE or
-a subquery is read there, under its name. An output the SQL does not tell so (a stored
-column, a text computed otherwise, a separator not written out) is left out: nothing is
-claimed of it, the engine's type of it alone is read.
+text: a string, CHR of a code point (a Trino string reads no backslash escape, so a tab
+is CHR(9), a line break CHR(10)), or those concatenated (|| or CONCAT). One written as
+JSON or as an array (a cast to JSON, an array, a map or a row; json_format; array_agg and
+the array functions over it; ARRAY[...]; a map) is not joined. What leaves the values as
+they are around it is looked through (a cast to text, a COALESCE's first value, TRIM,
+parentheses), and an output selected as it is from a CTE or a subquery is read there,
+under its name. An output the SQL does not tell so (a stored column, a text computed
+otherwise, a separator not written out) is left out: nothing is claimed of it, the
+engine's type of it alone is read. Only the separator is read: how the values themselves
+are written (quoted, escaped, as CSV would) is not.
 
 A QuerySpec is read by its fields (`in_spec`): a measure with aggregation list joins its
 values by its separator (plan/lower_figures._joined); every other measure and every
@@ -113,10 +116,32 @@ def _looked_through(node: exp.Expr) -> exp.Expr:
 
 
 def _written(separator: exp.Expr | None) -> _Read:
-    """A join's separator, when it is written as a text."""
-    if isinstance(separator, exp.Literal) and separator.is_string:
-        return True, separator.this
-    return _UNTOLD
+    """A join's separator, when it is written as a text (`_text`)."""
+    text = _text(separator)
+    return _UNTOLD if text is None else (True, text)
+
+
+def _text(node: exp.Expr | None) -> str | None:
+    """The text an expression writes out: a string, CHR of one code point, or those
+    concatenated; None for any other (a column, a function of one)."""
+    if isinstance(node, exp.Literal):
+        return node.this if node.is_string else None
+    if isinstance(node, exp.Chr):
+        [code, *more] = node.expressions or [None]
+        if more or not isinstance(code, exp.Literal) or not code.is_int:
+            return None
+        try:
+            return chr(int(code.this))
+        except ValueError, OverflowError:
+            return None
+    if isinstance(node, exp.DPipe):
+        parts = [node.this, node.expression]
+    elif isinstance(node, exp.Concat) and not isinstance(node, exp.ConcatWs):
+        parts = list(node.expressions)
+    else:
+        return None
+    texts = [_text(part) for part in parts]
+    return None if any(t is None for t in texts) else "".join(t or "" for t in texts)
 
 
 def _selected(scope: Scope, column: exp.Column) -> tuple[Scope, exp.Expr] | None:

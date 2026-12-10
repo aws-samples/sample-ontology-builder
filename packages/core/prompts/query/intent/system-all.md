@@ -280,12 +280,13 @@ never force a question into fields that do not mean it.
   written the same on every row) all the same, its `column` empty: the host passes the
   question on to a path that writes its own query. `form` `joined`: values asked joined
   into one text in a cell ("comma-separated", "쉼표로 연결", "カンマ区切り", "as one
-  string"), the separator the person names in `separator` as written between values
-  (',', ';'), else empty, shown by a measure with aggregation `list` by that separator
-  (its own default when none is named); `list` or `object`: values asked together as one
-  array (a JSON array) or one object in a cell (no field here shows either); else
+  string"), the characters between them in `separator` (below), shown by a measure with
+  aggregation `list` whose `separator` is the same characters (its own default, ', ',
+  when the output's is empty and not exact); `list` or `object`: values asked together
+  as one array (a JSON array) or one object in a cell (no field here shows either); else
   `value`. `identifier`: the person asked for an id or code itself, not for the thing it
   names.
+{{> query/semantics/separator}}
 - The first n within each group is `top_per_group` on the group's dimension; rows after
   the first n are `offset`.
 - A number broken into ranges is a dimension on that column with `bins`, the edges

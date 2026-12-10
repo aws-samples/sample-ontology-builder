@@ -2,11 +2,11 @@
 
 A path that writes its own query (the model's SQL, the SPARQL Ontop translates) records,
 before the query, each output the question and the person's replies ask for: in their
-words, its form (one value; the values joined into one text, with the separator the
-person names; the values together as one JSON array in a cell; named values as one
-object in a cell), whether the person asked for an id or code itself, and the query's
-output that shows it. The record is the model's reading, kept as fields: what the code
-decides is read from them, never from the question's words.
+words, its form (one value; the values joined into one text, with the characters between
+them; the values together as one JSON array in a cell; named values as one object in a
+cell), whether the person asked for an id or code itself, and the query's output that
+shows it. The record is the model's reading, kept as fields: what the code decides is
+read from them, never from the question's words.
 
 Joined text and a JSON array are two forms, never one read as the other (2026-12-10,
 BIRD-Interact museum_6: a "comma-separated list" asked, one JSON array cell shown, even a
@@ -15,6 +15,21 @@ values joined by the separator asked, as the path's own query writes it (`Joined
 SQL's array_join, a QuerySpec measure's aggregation list and separator); a JSON array is
 one JSON cell, never joined text nor the engine's array (whose text loses each value's
 edges). A form neither asked is `value`, a value a row, however the question says "list".
+
+The separator is recorded as the characters between two values and whether the person
+fixed them (`separator_exact`), and held so (`joins_as_asked`; the 2026-12-10 decision
+after BIRD-Interact lf1/lf2). A mark named alone ("comma-separated") is recorded as
+running text writes it, the mark and one space after it (', '), and held as that mark
+with at most one ASCII space before it and one after: a tab or a line break is never its
+spacing but another separator. Characters the person fixes (quoted, no spaces, a tab, a
+line break) are held exactly, as is a separator of whitespace alone whoever recorded it;
+nothing between the values is the empty separator, fixed. None named is empty and not
+fixed (as a record stored before the field reads): any join holds it, and each path
+writes ', ', the QuerySpec's list measure's own default. Joined text is the values as
+they are with the separator between them, none quoted or escaped: text asked as CSV is
+recorded by its comma, exactly, and its values joined as they are; CSV's quoting of a
+value holding a comma, a quote or a line break is neither written nor checked (only the
+separator is read, joined_text).
 
 What ran is held to the record (`unshown`): an asked output no column shows, or one not
 in the form asked, is sent back to the writer once, named; still not shown, the answer
@@ -60,7 +75,7 @@ class AskedOutput(BaseModel):
         description=(
             "value: 행마다 값 하나 ('목록', list라는 말만으로는 행마다 하나씩). joined: 사용자가 "
             "값들을 이어 붙인 텍스트 하나로 한 칸에 달라고 했을 때(쉼표로 연결; comma-separated; "
-            "カンマ区切り; 한 문자열로): 그가 말한 구분자는 separator에. list: 사용자가 값들을 "
+            "カンマ区切り; 한 문자열로): 값과 값 사이의 문자는 separator에. list: 사용자가 값들을 "
             "배열(JSON 배열 등) 하나로 한 칸에 달라고 했을 때. object: 사용자가 이름 붙은 값들을 "
             "객체(JSON 등) 하나로 한 칸에 달라고 했을 때"
         ),
@@ -68,8 +83,19 @@ class AskedOutput(BaseModel):
     separator: str = Field(
         default="",
         description=(
-            "joined일 때 사용자가 말한 구분자를 값과 값 사이에 쓰이는 문자 그대로 (예: ',', "
-            "';'). 말하지 않았거나 joined가 아니면 비움"
+            "joined일 때 값과 값 사이에 쓸 문자 그대로 (부호의 이름이 아니라 그 문자). 부호만 "
+            "말했으면(쉼표로 연결; comma-separated; カンマ区切り) 글에서 쓰는 대로 부호와 그 뒤 "
+            "공백 하나 (', ', '; '). 사용자가 문자를 정했으면 그 문자 그대로: 따옴표로 준 문자, "
+            "공백 없이(','), 탭, 줄바꿈, 구분자 없이(비움). CSV는 그 쉼표(',')만: 값을 CSV처럼 "
+            "따옴표로 감싸거나 이스케이프하지 않는다. 구분자를 말하지 않았거나 joined가 아니면 비움"
+        ),
+    )
+    separator_exact: bool = Field(
+        default=False,
+        description=(
+            "joined일 때 사용자가 값 사이의 문자를 정했으면 true (따옴표로 준 문자, 공백 없이, "
+            "탭, 줄바꿈, 구분자 없이, CSV): 그 문자 그대로만 맞음. 부호만 말했거나 구분자를 "
+            "말하지 않았으면 false: 부호 앞뒤 공백 하나까지는 같은 구분자"
         ),
     )
     keys: list[str] = Field(
@@ -121,14 +147,26 @@ class Unshown:
     by: str = ""
 
 
-def same_separator(asked: str, written: str) -> bool:
-    """Whether a query joins by the separator asked: the same text, or the same marks
-    with other spaces around them (', ' for ','): the person names a mark, the space
-    beside it is the writing's. Spaces alone are compared as they are; none recorded
-    (empty) holds any."""
-    if asked in ("", written):
+# How a mark named alone may be spaced where a query writes it: at most one ASCII space
+# before it and one after (',', ', ', ' , ' for a comma). A tab or a line break is never a
+# mark's spacing but a separator of its own.
+_SPACE = " "
+
+
+def joins_as_asked(output: AskedOutput, written: str) -> bool:
+    """Whether a query joining `output`'s values by `written` joins them as asked:
+    exactly by the characters asked where the person fixed them (`separator_exact`:
+    quoted, no spaces, a tab, a line break, nothing between) or where they are whitespace
+    alone (no mark to space); by the mark asked (`separator`, its ASCII spaces aside) with
+    at most one ASCII space before it and one after where the person named the mark
+    alone; by any where they named none (empty, not fixed)."""
+    asked = output.separator
+    mark = asked.strip(_SPACE)
+    if output.separator_exact or (asked and not mark.strip()):
+        return written == asked
+    if not asked:
         return True
-    return asked.strip() != "" and asked.strip() == written.strip()
+    return written.removeprefix(_SPACE).removesuffix(_SPACE) == mark
 
 
 def _at(columns: Sequence[str], name: str) -> int | None:
@@ -167,7 +205,7 @@ def _unjoined(output: AskedOutput, kind: str, held: list[str], joined: JoinedBy)
     by = joined[name]
     if by is None:
         return "form"  # its query writes them as JSON or an array, or a value a row
-    return None if same_separator(output.separator, by) else "separator"
+    return None if joins_as_asked(output, by) else "separator"
 
 
 def _why(output: AskedOutput, type_: str, values: list[str], joined: JoinedBy) -> Why | None:
@@ -253,12 +291,21 @@ _FORMS = {"list": "목록(JSON 배열) 하나", "object": "객체(JSON) 하나"}
 UNSHOWN_SAID = "질문이 보여 달라고 한 것을 결과가 물은 대로 보이지 않습니다:"
 
 
+def _joined_by(separator: str) -> str:
+    """A separator as the writer is told it: quoted as Python writes a string (a tab or a
+    line break seen as one), or none."""
+    return f"{separator!r}(으)로" if separator else "구분자 없이"
+
+
 def _form_said(o: AskedOutput) -> str:
-    """The form asked, as the writer is told it: joined text with its separator."""
-    if o.form == "joined":
-        by = f"'{o.separator}'(으)로 " if o.separator else ""
-        return f"값들을 {by}이어 붙인 텍스트 하나로"
-    return f"{_FORMS[o.form]}(으)로"
+    """The form asked, as the writer is told it: joined text by the characters asked
+    between its values, said exact where the person fixed them, or by none named."""
+    if o.form != "joined":
+        return f"{_FORMS[o.form]}(으)로"
+    if not o.separator and not o.separator_exact:
+        return "값들을 이어 붙인 텍스트 하나로"
+    exactly = "정확히 " if o.separator_exact and o.separator else ""
+    return f"값들을 {exactly}{_joined_by(o.separator)} 이어 붙인 텍스트 하나로"
 
 
 def sent_back(missed: Sequence[Unshown]) -> str:
@@ -275,7 +322,7 @@ def sent_back(missed: Sequence[Unshown]) -> str:
         elif u.why == "keys":
             said = f"출력 '{o.column}'의 객체에 키 {', '.join(o.keys)}이(가) 모두 있지 않습니다"
         elif u.why == "separator":
-            said = f"{_form_said(o)} 물었는데 출력 '{o.column}'은(는) '{u.by}'(으)로 이었습니다"
+            said = f"{_form_said(o)} 물었는데 출력 '{o.column}'은(는) {_joined_by(u.by)} 이었습니다"
         else:
             shown = f" ({u.type})" if u.type else ""
             said = f"{_form_said(o)} 물었는데 출력 '{o.column}'은(는) 그 모양이 아닙니다{shown}"

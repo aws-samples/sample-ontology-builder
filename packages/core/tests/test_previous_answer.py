@@ -532,6 +532,18 @@ JOINED = PreviousAnswer(
     sql=_listing(f"ARRAY_JOIN({IDS}, ', ')"),
     columns=("Region", "Orders"),
 )
+UNSPACED = PreviousAnswer(
+    question="Each region's order IDs joined by commas without spaces",
+    engine="direct",
+    sql=_listing(f"ARRAY_JOIN({IDS}, ',')"),
+    columns=("Region", "Orders"),
+)
+TABBED = PreviousAnswer(
+    question="Each region's order IDs, tab-separated",
+    engine="direct",
+    sql=_listing(f"ARRAY_JOIN({IDS}, CHR(9))"),
+    columns=("Region", "Orders"),
+)
 BY_NOTHING = PreviousAnswer(
     question="Each region's order IDs run together",
     engine="direct",
@@ -549,10 +561,16 @@ AS_JSON = PreviousAnswer(
 @pytest.mark.parametrize(
     ("previous", "orders", "lost"),
     [
-        # Joined by the same separator (the spaces beside its mark aside): kept.
+        # Joined by the same characters: kept.
         (JOINED, f"ARRAY_JOIN({IDS}, ', ')", []),
-        (JOINED, f"ARRAY_JOIN({IDS}, ',')", []),
-        # By another separator, or as JSON or an array: the form it showed is lost.
+        (UNSPACED, f"ARRAY_JOIN({IDS}, ',')", []),
+        (TABBED, f"ARRAY_JOIN({IDS}, CHR(9))", []),
+        # By other characters, a mark spaced otherwise too (the characters the person saw,
+        # whether they fixed them or named the mark alone: no stored answer says which), or
+        # as JSON or an array: the form it showed is lost.
+        (JOINED, f"ARRAY_JOIN({IDS}, ',')", ["'Orders' as text joined by ', '"]),
+        (UNSPACED, f"ARRAY_JOIN({IDS}, ', ')", ["'Orders' as text joined by ','"]),
+        (TABBED, f"ARRAY_JOIN({IDS}, ' ')", ["'Orders' as text joined by '\\t'"]),
         (JOINED, f"ARRAY_JOIN({IDS}, '; ')", ["'Orders' as text joined by ', '"]),
         (JOINED, f"CAST({IDS} AS JSON)", ["'Orders' as text joined by ', '"]),
         (JOINED, IDS, ["'Orders' as text joined by ', '"]),
@@ -575,6 +593,9 @@ def test_a_form_the_edit_lists_as_changed_or_keeps_where_it_computes_it_is_no_lo
     other = _listing(f"ARRAY_JOIN({IDS}, '; ')")
     changed = [Change(part="columns", previous='"Orders"', now="joined by '; '")]
     assert unkept(JOINED, other, changed, CATALOG) == []
+    unspaced = _listing(f"ARRAY_JOIN({IDS}, ',')")
+    respaced = [Change(part="columns", previous='"Orders"', now="joined by ','")]
+    assert unkept(JOINED, unspaced, respaced, CATALOG) == []
     in_cte = (
         f"WITH per AS (SELECT o.region, ARRAY_JOIN({IDS}, ', ') AS ids FROM db.orders o "
         'GROUP BY 1) SELECT p.region AS "Region", p.ids AS "Orders" FROM per p'

@@ -4440,17 +4440,23 @@ export interface components {
             asked: string;
             /**
              * Form
-             * @description value: 행마다 값 하나 ('목록', list라는 말만으로는 행마다 하나씩). joined: 사용자가 값들을 이어 붙인 텍스트 하나로 한 칸에 달라고 했을 때(쉼표로 연결; comma-separated; カンマ区切り; 한 문자열로): 그가 말한 구분자는 separator에. list: 사용자가 값들을 배열(JSON 배열 등) 하나로 한 칸에 달라고 했을 때. object: 사용자가 이름 붙은 값들을 객체(JSON 등) 하나로 한 칸에 달라고 했을 때
+             * @description value: 행마다 값 하나 ('목록', list라는 말만으로는 행마다 하나씩). joined: 사용자가 값들을 이어 붙인 텍스트 하나로 한 칸에 달라고 했을 때(쉼표로 연결; comma-separated; カンマ区切り; 한 문자열로): 값과 값 사이의 문자는 separator에. list: 사용자가 값들을 배열(JSON 배열 등) 하나로 한 칸에 달라고 했을 때. object: 사용자가 이름 붙은 값들을 객체(JSON 등) 하나로 한 칸에 달라고 했을 때
              * @default value
              * @enum {string}
              */
             form: "value" | "joined" | "list" | "object";
             /**
              * Separator
-             * @description joined일 때 사용자가 말한 구분자를 값과 값 사이에 쓰이는 문자 그대로 (예: ',', ';'). 말하지 않았거나 joined가 아니면 비움
+             * @description joined일 때 값과 값 사이에 쓸 문자 그대로 (부호의 이름이 아니라 그 문자). 부호만 말했으면(쉼표로 연결; comma-separated; カンマ区切り) 글에서 쓰는 대로 부호와 그 뒤 공백 하나 (', ', '; '). 사용자가 문자를 정했으면 그 문자 그대로: 따옴표로 준 문자, 공백 없이(','), 탭, 줄바꿈, 구분자 없이(비움). CSV는 그 쉼표(',')만: 값을 CSV처럼 따옴표로 감싸거나 이스케이프하지 않는다. 구분자를 말하지 않았거나 joined가 아니면 비움
              * @default
              */
             separator: string;
+            /**
+             * Separator Exact
+             * @description joined일 때 사용자가 값 사이의 문자를 정했으면 true (따옴표로 준 문자, 공백 없이, 탭, 줄바꿈, 구분자 없이, CSV): 그 문자 그대로만 맞음. 부호만 말했거나 구분자를 말하지 않았으면 false: 부호 앞뒤 공백 하나까지는 같은 구분자
+             * @default false
+             */
+            separator_exact: boolean;
             /**
              * Keys
              * @description object일 때 사용자가 말한 키 이름들, 말한 그대로. 말하지 않았으면 비움
