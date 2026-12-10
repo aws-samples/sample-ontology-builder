@@ -668,8 +668,9 @@ def stored_json(question: Question) -> str:
     its served body leaves out: its run's lease, its progress (read by a route of its
     own), the scope its answer was made within and the one its comparison was asked
     within, its answer's plan_crash record (operators read the crash: knoria_ops
-    fallthroughs), the spec as its writer wrote it and its conversation's definitions in
-    hand (a confirmed answer's reuse, verified_examples). A question as one reader is
+    fallthroughs), the spec as its writer wrote it, its conversation's definitions in
+    hand and the documents' it was read with (a confirmed answer's reuse,
+    verified_examples). A question as one reader is
     served it (answer_scope.within_scope: withheld, or with some of it left out) is never
     written (unwithheld): it is not the question, only what that reader may see of it."""
     unwithheld(question)
@@ -677,6 +678,7 @@ def stored_json(question: Question) -> str:
     crash = question.answer.plan_crash if question.answer is not None else None
     written = question.answer.written if question.answer is not None else None
     defined = question.answer.conversation_definitions if question.answer is not None else {}
+    documented = question.answer.document_definitions if question.answer is not None else None
     compared = question.ontop.compared_within if question.ontop is not None else None
     taught = {
         name: added.held
@@ -690,6 +692,7 @@ def stored_json(question: Question) -> str:
         crash is None
         and written is None
         and not defined
+        and documented is None
         and question.lease is None
         and question.answered_within is None
         and compared is None
@@ -707,6 +710,8 @@ def stored_json(question: Question) -> str:
         data["answer"]["written"] = json.loads(written.model_dump_json())
     if defined:
         data["answer"]["conversation_definitions"] = dict(defined)
+    if documented is not None:
+        data["answer"]["document_definitions"] = dict(documented)
     if compared is not None:
         data["ontop"]["compared_within"] = json.loads(compared.model_dump_json())
     if question.lease is not None:

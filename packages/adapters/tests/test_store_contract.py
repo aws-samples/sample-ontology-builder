@@ -439,7 +439,7 @@ def test_a_case_created_twice_is_the_first_kept_with_what_is_never_served(kind):
         confirmed_by="alice",
         confirmed_at=later(1),
         knowledge_version=1,
-        format=1,
+        format=2,
         answer_rev="r1",
         reference_day=date(2026, 12, 1),
         spec=spec,
@@ -447,6 +447,7 @@ def test_a_case_created_twice_is_the_first_kept_with_what_is_never_served(kind):
         compiled_sql="SELECT 1",
         read_tables=["t"],
         conversation_definitions={"우수 고객": "abc"},
+        document_definitions={"doc-1#c-1": "d1"},
         answered_within=AnsweredScope(tables=["t"]),
         texts={"en": CaseTexts(question="revenue", computes="sum of amount", basis="b")},
         indexed=["p#example#k"],
@@ -459,7 +460,9 @@ def test_a_case_created_twice_is_the_first_kept_with_what_is_never_served(kind):
     assert verified.create(again) == kept
     assert verified.get("p", "verified-a") == kept
     shown = verified.get("p", "verified-a").model_dump()
-    assert not {"spec", "answered_within", "texts", "revision"} & shown.keys()
+    assert not {"spec", "answered_within", "texts", "revision", "document_definitions"} & (
+        shown.keys()
+    )
 
 
 def test_a_case_is_written_over_only_as_it_was_read(kind):

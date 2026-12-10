@@ -66,6 +66,7 @@ from application.questions.question_terms import TermLearning, answered_words
 from application.questions.scoped_sql import Billed, later_sql
 from application.questions.verified_examples import (
     Asker,
+    Current,
     ExampleIndex,
     VerifiedExamples,
     on_linked,
@@ -82,9 +83,8 @@ from application.questions.verified_store import (
 from application.refusals import Refused
 from core.knowledge.document_definitions import (
     DocumentDefinition,
-    for_questions,
+    held_in_view,
     read_unread,
-    scoped,
 )
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
@@ -1146,21 +1146,26 @@ class QuestionRunner(TermLearning, NewestData):
     ) -> list[VerifiedQuery]:
         """The confirmed cases the question is written with (verified_examples), for the
         person asking in `snapshot` (their view, their conversation's definitions): none
-        for a replay, which writes nothing, or without the knowledge index."""
+        for a replay, which writes nothing, or without the knowledge index. Each is checked
+        on the project's whole knowledge and the documents' definitions as the question is
+        read with them (_definitions_held: the same reading); those unread, none holds."""
         if isinstance(engine, ReplayEngine) or self.knowledge_search is None:
             return []
         from core.query.worked_examples import conversation_definitions
 
-        whole: list[KnowledgeSnapshot] = []
+        whole: list[Current] = []
 
-        def now() -> KnowledgeSnapshot:
+        def now() -> Current:
             if not whole:
                 found = self._whole(project_id)
-                whole.append(found if found is not None else snapshot)
+                knowledge = found if found is not None else snapshot
+                held = self._definitions_held(project_id) if self.definitions is not None else []
+                definitions = None if held is None else read_unread(knowledge, held)
+                whole.append(Current(knowledge, definitions))
             return whole[0]
 
         index = ExampleIndex(self.knowledge_search.index_records, self.knowledge_search.embed)
-        asker = Asker(scope, lazily(now), conversation_definitions(snapshot))
+        asker = Asker(scope, lazily(lambda: now().knowledge), conversation_definitions(snapshot))
         tables, _ = snapshot._hidden or (frozenset(), frozenset())
         try:
             with span("search.examples"):
@@ -1209,16 +1214,11 @@ class QuestionRunner(TermLearning, NewestData):
             # One its document's analysis had no knowledge to read on (the document analysed
             # before the tables) read on the whole knowledge, as had the tables come first.
             held = read_unread(whole, self._definitions(project_id))
-            if within == EVERYTHING:
-                # Held against the knowledge as it is now (a metric since changed asks
-                # nothing), and those adopted as terms: their code labels and route rules
-                # still read.
-                snapshot._document_definitions = for_questions(snapshot, held)
-            else:
-                # A person of a scope reads those of what their view holds alone (scoped):
-                # one reading a table or column kept from them is no definition of theirs.
-                snapshot, held = scoped(snapshot, held)
-                snapshot._document_definitions = held
+            # Held against the knowledge as it is now (a metric since changed asks nothing),
+            # and those adopted as terms; a person of a scope reads those of what their view
+            # holds alone (held_in_view). A confirmed case is checked on the same reading.
+            snapshot, found = held_in_view(snapshot, held, whole=within == EVERYTHING)
+            snapshot._document_definitions = found
         if snapshot.source_context:
             snapshot._source_context = runtime_view(
                 snapshot, load_revisions(self.artifacts, snapshot), whole=within == EVERYTHING
@@ -1310,6 +1310,12 @@ class QuestionRunner(TermLearning, NewestData):
     def _definitions(self, project_id: str) -> list[DocumentDefinition]:
         """The pending definitions; none when they cannot be read (the question is
         answered as it was before them, and the miss is logged)."""
+        found = self._definitions_held(project_id)
+        return [] if found is None else found
+
+    def _definitions_held(self, project_id: str) -> list[DocumentDefinition] | None:
+        """The pending definitions, read again once they are DEFINITIONS_KEPT_S old; None
+        when they cannot be read (logged): no confirmed case holds then (cases)."""
         assert self.definitions is not None
         kept = self._definitions_read.get(project_id)
         if kept is not None and time.monotonic() - kept[0] < DEFINITIONS_KEPT_S:
@@ -1320,7 +1326,7 @@ class QuestionRunner(TermLearning, NewestData):
             return found
         except Exception:
             log.exception("question.document_definitions_unread project=%s", project_id)
-            return []
+            return None
 
     def measure(self, project_id: str, user: str, request: MeasureInput) -> Check:
         """A steward's measurement over the knowledge its person sees."""

@@ -525,6 +525,21 @@ def test_a_plan_crash_record_is_stored_with_its_answer_and_never_served(repo, ro
     assert "plan_crash" not in served["answer"] and "check.py" not in json.dumps(served)
 
 
+@pytest.mark.parametrize("rows", [[["a"]], wide(10_000)])
+def test_the_documents_definitions_an_answer_was_read_with_are_stored_and_never_served(repo, rows):
+    """Answer.document_definitions (core.query.definitions_read) is read back from the store,
+    inline or from a body in S3, none read ({}) apart from none recorded (None: an answer
+    stored before they were); an answer as served has none."""
+    for n, read in enumerate(({"doc-1#c-1": "d1"}, {}, None)):
+        question = answered(rows, question_id=f"question-{n}")
+        question = question.model_copy(
+            update={"answer": question.answer.model_copy(update={"document_definitions": read})}
+        )
+        repo.put(question)
+        assert repo.get("p", f"question-{n}").answer.document_definitions == read
+        assert "document_definitions" not in question.model_dump(mode="json")["answer"]
+
+
 @pytest.mark.parametrize(
     ("code", "reasons", "attempts"),
     [
