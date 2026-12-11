@@ -8,6 +8,8 @@ from functools import wraps
 from threading import RLock
 from typing import Any
 
+from pydantic import BaseModel, ValidationError
+
 from application.knowledge.expansion_basis import (
     matches_current,
     metric_decision_needed,
@@ -19,7 +21,7 @@ from application.knowledge.identifier_store import IdentifierRepository
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
 from application.knowledge.metric_readings import MetricReadings, locators
 from core.documents.model import Document, DocumentAnalysis
-from core.knowledge.edit import ConceptAdd, MetricAdd, MetricDefinition, RelationTypeAdd, TermAdd
+from core.knowledge.edit import ConceptAdd, MetricAdd, RelationTypeAdd, TermAdd
 from core.knowledge.held_edits import HeldEdit, held_edits, may_hold
 from core.knowledge.identifier_references import remap_references
 from core.knowledge.proposal_identity import fingerprint, source_family
@@ -38,6 +40,26 @@ DECISION_RESERVE_S = 20.0
 # Input versions kept: each a whole snapshot (hundreds of MB on a large source); the worker
 # reads the active one and the one it publishes (more came to 2047 of 2048 MB).
 INPUTS_KEPT = 2
+
+
+def _read[T: BaseModel](model: type[T], fields: dict[str, Any], project: str) -> T | None:
+    """An analysis's concept or metric as its change's schema reads it (ConceptAdd,
+    MetricAdd); one it refuses is left out, the rest of the source registered, where
+    listing the source's changes ended on it: a name the analysis wrote that its slug
+    (assemble._slug) leaves no identifier of (empty for a name in Korean alone, begun with
+    a digit, one letter) fails the pattern those names keep. Said by the change's kind and
+    its fields' schema paths alone, never what was written in them."""
+    try:
+        return model.model_validate(fields)
+    except ValidationError as error:
+        paths = {".".join(str(p) for p in e["loc"] if isinstance(p, str)) for e in error.errors()}
+        log.warning(
+            "expansion.change_unread kind=%s fields=%s",
+            model.model_fields["kind"].default,
+            ",".join(sorted(p or "change" for p in paths)),
+            extra={"project": project, "error_type": type(error).__name__},
+        )
+        return None
 
 
 def observe_document(intake, document, analysis, comparer=None):
@@ -308,23 +330,25 @@ class ExpansionIntake:
             snapshot = remap_references(snapshot, mapping)
         sources = {t.id: t.source_id for t in snapshot.tables}
         sources |= {alias: sources.get(t, "") for alias, t in snapshot.table_aliases.items()}
-        changes: list[tuple[str, Any, dict[str, str], DecisionNeed | None]] = [
-            (
-                f"concept:{concept.name}",
-                ConceptAdd(
-                    name=concept.name,
-                    label=concept.label,
-                    description=concept.description,
-                    synonyms=concept.synonyms,
-                    source=f"analysis:{run_id}",
-                ),
-                {},
-                None,
+        changes: list[tuple[str, Any, dict[str, str], DecisionNeed | None]] = []
+        for concept in snapshot.concepts:
+            if concept.source.startswith(("document:", "collection:", "asset:")) or not any(
+                sources.get(binding.table) == source_id for binding in concept.bindings
+            ):
+                continue
+            added = _read(
+                ConceptAdd,
+                {
+                    "name": concept.name,
+                    "label": concept.label,
+                    "description": concept.description,
+                    "synonyms": concept.synonyms,
+                    "source": f"analysis:{run_id}",
+                },
+                snapshot.project_id,
             )
-            for concept in snapshot.concepts
-            if not concept.source.startswith(("document:", "collection:", "asset:"))
-            and any(sources.get(binding.table) == source_id for binding in concept.bindings)
-        ]
+            if added is not None:
+                changes.append((f"concept:{concept.name}", added, {}, None))
         # What this run read of each metric (metric_readings): kept beside the version,
         # which a run reading every metric as published does not replace.
         kept = MetricReadings(self.registry.records).of_source(snapshot.project_id, source_id)
@@ -344,31 +368,28 @@ class ExpansionIntake:
             metric = metric.proposed or metric
             if sources.get(metric.table) != source_id:
                 continue
-            changes.append(
-                (
-                    f"metric:{metric.id}",
-                    MetricAdd(
-                        table=metric.table,
-                        name=metric.name,
-                        definition=MetricDefinition.model_validate(
-                            metric.model_dump(
-                                include={
-                                    "label",
-                                    "description",
-                                    "synonyms",
-                                    "aggregation",
-                                    "target_column",
-                                    "filters",
-                                    "time_column",
-                                    "divide_by",
-                                }
-                            )
-                        ),
+            added = _read(
+                MetricAdd,
+                {
+                    "table": metric.table,
+                    "name": metric.name,
+                    "definition": metric.model_dump(
+                        include={
+                            "label",
+                            "description",
+                            "synonyms",
+                            "aggregation",
+                            "target_column",
+                            "filters",
+                            "time_column",
+                            "divide_by",
+                        }
                     ),
-                    {"table": metric.table},
-                    None,
-                )
+                },
+                snapshot.project_id,
             )
+            if added is not None:
+                changes.append((f"metric:{metric.id}", added, {"table": metric.table}, None))
         changes += self._default_filter_gaps(snapshot, source_id)
         registered = []
         worded: list[tuple[str, dict[str, Any]]] = []
