@@ -286,6 +286,24 @@ def test_each_beside_probe_meets_the_rows_its_null_safe_twin_meets():
         assert any(y is None for _, y in new) == (empty != "groups"), case
 
 
+def test_the_beside_probes_are_bound_to_their_recording():
+    """Recorded from Athena on 2026-12-11 (the KNORIA_ATHENA=1 run of 7eb9cf87c), one query
+    a probe: every beside probe, its SQL the one asked (the digest of each probe's, in the
+    order of the recording, a line each), on literal VALUES alone, nothing scanned."""
+    batch = next(
+        item for item in RECORDED["additional_recordings"] if item["id"] == "beside-hash-2026-12-11"
+    )
+    probes = [PROBES[name] for name in batch["probes"]]
+    sql = "\n".join(p["sql"] for p in probes)
+    assert hashlib.sha256(sql.encode()).hexdigest() == batch["sql_sha256"]
+    assert batch["literal_values_only"] and batch["data_scanned_bytes"] == 0
+    assert batch["query_executions"] == len(probes)
+    assert sorted(batch["probes"]) == sorted(beside_probes())
+    for probe in probes:
+        assert probe["recording"] == batch["id"]
+        assert not list(sqlglot.parse_one(probe["sql"], read="trino").find_all(exp.Table))
+
+
 @pytest.mark.parametrize("name", sorted(n for n in PROBES if n.endswith(".input_double")))
 def test_decimal_average_input_conversion_keeps_the_native_double_result(name):
     probe = PROBES[name]
