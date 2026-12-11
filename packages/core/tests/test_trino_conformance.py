@@ -16,7 +16,7 @@ import math
 import os
 import re
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
 
@@ -213,6 +213,12 @@ BESIDE_ROWS: dict[str, tuple[tuple[str, ...], str, str, str]] = {
         "(NULL, 10), ('1970-01-01 00:00:00', 20), ('2026-07-01 10:00:00.123', 30)",
         "",
     ),
+    "time": (
+        ("TIME",),
+        "(1, NULL), (2, '00:00:00'), (3, '10:00:00.123'), (4, NULL), (5, '10:00:00.124')",
+        "(NULL, 10), ('00:00:00', 20), ('10:00:00.123', 30)",
+        "",
+    ),
     "boolean": (
         ("BOOLEAN",),
         "(1, NULL), (2, 'false'), (3, 'true'), (4, NULL), (5, 'false')",
@@ -292,22 +298,37 @@ def test_each_beside_probe_meets_the_rows_its_null_safe_twin_meets():
         assert any(y is None for _, y in new) == (empty != "groups"), case
 
 
+MET_RECORDING = "met-null-key-2026-12-11"
+
+
+def _bound(ids: tuple[str, ...], prefix: str) -> list[str]:
+    """The probes named `prefix`... that the recordings `ids` hold, each recording bound to
+    the probes it asked: their SQL the one asked (the digest of each probe's, in the order
+    of the recording, a line each), one query a probe, literal VALUES alone, nothing
+    scanned."""
+    held = []
+    for batch in RECORDED["additional_recordings"]:
+        if batch["id"] not in ids:
+            continue
+        probes = [PROBES[name] for name in batch["probes"]]
+        sql = "\n".join(p["sql"] for p in probes)
+        assert hashlib.sha256(sql.encode()).hexdigest() == batch["sql_sha256"]
+        assert batch["literal_values_only"] and batch["data_scanned_bytes"] == 0
+        assert batch["query_executions"] == len(probes)
+        for probe in probes:
+            assert probe["recording"] == batch["id"]
+            assert not list(sqlglot.parse_one(probe["sql"], read="trino").find_all(exp.Table))
+        held += [name for name in batch["probes"] if name.startswith(prefix)]
+    return held
+
+
 def test_the_beside_probes_are_bound_to_their_recording():
-    """Recorded from Athena on 2026-12-11 (the KNORIA_ATHENA=1 run of 7eb9cf87c), one query
-    a probe: every beside probe, its SQL the one asked (the digest of each probe's, in the
-    order of the recording, a line each), on literal VALUES alone, nothing scanned."""
-    batch = next(
-        item for item in RECORDED["additional_recordings"] if item["id"] == "beside-hash-2026-12-11"
-    )
-    probes = [PROBES[name] for name in batch["probes"]]
-    sql = "\n".join(p["sql"] for p in probes)
-    assert hashlib.sha256(sql.encode()).hexdigest() == batch["sql_sha256"]
-    assert batch["literal_values_only"] and batch["data_scanned_bytes"] == 0
-    assert batch["query_executions"] == len(probes)
-    assert sorted(batch["probes"]) == sorted(beside_probes())
-    for probe in probes:
-        assert probe["recording"] == batch["id"]
-        assert not list(sqlglot.parse_one(probe["sql"], read="trino").find_all(exp.Table))
+    """Recorded from Athena on 2026-12-11: the beside probes of each key type but TIME by the
+    KNORIA_ATHENA=1 run of 7eb9cf87c (beside-hash-2026-12-11), TIME's (of a zero of its own
+    since) with the met probes; a probe new since awaits its record."""
+    held = _bound(("beside-hash-2026-12-11", MET_RECORDING), "beside")
+    waiting = [name for name in AWAITING if name.startswith("beside")]
+    assert sorted(held + waiting) == sorted(beside_probes())
 
 
 # The groups of the parts of a drill-across met on their keys (D12: each figure's rows
@@ -363,6 +384,14 @@ MET_ROWS: dict[str, tuple[tuple[str, ...], tuple[str, ...], str]] = {
         (
             "(1, NULL), (2, '1970-01-01 00:00:00')",
             "(10, '1970-01-01 00:00:00'), (20, '2026-07-01 10:00:00.123')",
+        ),
+        "as defined",
+    ),
+    "time": (
+        ("TIME",),
+        (
+            "(1, NULL), (2, '00:00:00'), (3, '10:00:00.123')",
+            "(10, NULL), (20, '00:00:00'), (30, '10:00:00.124')",
         ),
         "as defined",
     ),
@@ -461,6 +490,8 @@ def _met_key(text: str, kind: str) -> object:
         return date.fromisoformat(text)
     if kind == "TIMESTAMP":
         return datetime.fromisoformat(text)
+    if kind == "TIME":
+        return time.fromisoformat(text)
     if kind == "BOOLEAN":
         return text == "true"
     return text
@@ -532,6 +563,14 @@ def test_each_met_probe_meets_the_groups_the_definition_meets():
         rows = met_defined(case)
         assert any(None not in r for r in rows) and any(None in r for r in rows), case
         assert len(rows[0]) == len(parts), case
+
+
+def test_the_met_probes_are_bound_to_their_recording():
+    """Recorded from Athena on 2026-12-11 (met-null-key-2026-12-11, the KNORIA_ATHENA=1 run
+    of the commit that wrote them), one query a probe; a probe new since awaits its record."""
+    held = _bound((MET_RECORDING,), "met")
+    waiting = [name for name in AWAITING if name.startswith("met")]
+    assert sorted(held + waiting) == sorted(met_probes())
 
 
 @pytest.mark.parametrize("name", sorted(n for n in PROBES if n.endswith(".input_double")))

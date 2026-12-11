@@ -1221,6 +1221,8 @@ def _zero(sql_type: str) -> exp.Expr | None:
         return exp.false()
     if sql_type in ("DATE", "TIMESTAMP"):
         return cast(string("1970-01-01"), sql_type)
+    if sql_type == "TIME":
+        return cast(string("00:00:00"), sql_type)
     return None
 
 

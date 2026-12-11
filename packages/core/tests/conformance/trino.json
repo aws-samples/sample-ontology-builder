@@ -2553,6 +2553,114 @@
     "error": true
    },
    "not_reached": "Trino casts no ARRAY to VARCHAR (TYPE_MISMATCH), DuckDB writes it as text: the compilers wrote this cast until 2026-12-11 and write none since (met.array: IS NOT DISTINCT FROM alone)"
+  },
+  {
+   "name": "met.time",
+   "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS TIME) AS k0 FROM (VALUES (1, NULL), (2, '00:00:00'), (3, '10:00:00.123')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS TIME) AS k0 FROM (VALUES (10, NULL), (20, '00:00:00'), (30, '10:00:00.124')) AS v(i, k0)) AS p1 ON COALESCE(p0.\"k0\", CAST('00:00:00' AS TIME)) = COALESCE(p1.\"k0\", CAST('00:00:00' AS TIME)) AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" ORDER BY i0, i1",
+   "awaiting": "the compilers' join (lower_nodes._met, same_keys), a TIME key: NULL, 00:00:00 (its zero), a millisecond apart",
+   "defined": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      null
+     ],
+     [
+      null,
+      "30"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "met_sentinel.time",
+   "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS TIME) AS k0 FROM (VALUES (1, NULL), (2, '00:00:00'), (3, '10:00:00.123')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS TIME) AS k0 FROM (VALUES (10, NULL), (20, '00:00:00'), (30, '10:00:00.124')) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1",
+   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), a TIME key: NULL, 00:00:00 (its zero), a millisecond apart",
+   "defined": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      null
+     ],
+     [
+      null,
+      "30"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "beside.time",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS TIME) AS k0 FROM (VALUES (1, NULL), (2, '00:00:00'), (3, '10:00:00.123'), (4, NULL), (5, '10:00:00.124')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS TIME) AS k0, y FROM (VALUES (NULL, 10), ('00:00:00', 20), ('10:00:00.123', 30)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", CAST('00:00:00' AS TIME)) = COALESCE(r.\"k0\", CAST('00:00:00' AS TIME)) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "awaiting": "the compilers' join (lower_nodes.same_keys), a TIME key: NULL, 00:00:00 (its zero), a millisecond apart",
+   "defined": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "10"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   }
+  },
+  {
+   "name": "beside_null_safe.time",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS TIME) AS k0 FROM (VALUES (1, NULL), (2, '00:00:00'), (3, '10:00:00.123'), (4, NULL), (5, '10:00:00.124')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS TIME) AS k0, y FROM (VALUES (NULL, 10), ('00:00:00', 20), ('10:00:00.123', 30)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "awaiting": "IS NOT DISTINCT FROM alone (the form replaced), a TIME key: NULL, 00:00:00 (its zero), a millisecond apart",
+   "defined": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "10"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   }
   }
  ],
  "additional_recordings": [
