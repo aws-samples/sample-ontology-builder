@@ -4,21 +4,36 @@ line of typecheck/refused_plans.py marked `# refused: <code>` is an error of tha
 and no other line is."""
 
 import re
+import subprocess
+import sys
 from pathlib import Path
-
-from mypy import api
 
 ROOT = Path(__file__).parents[3]
 REFUSED = Path(__file__).parent / "typecheck" / "refused_plans.py"
 
 
 def _mypy(*args: str) -> list[str]:
-    # Plain text whatever the shell forces (FORCE_COLOR): the lines are read below.
-    out, err, _ = api.run(
-        ["--config-file", str(ROOT / "pyproject.toml"), "--no-color-output", *args]
+    # In a process of its own. Run in the suite's process (mypy.api.run), mypy's build stayed
+    # in memory once it returned: test-core-b's process held about 695 MB more from this
+    # test to its end, near half of its 1.4 GB peak (2026-12-11), and on CI's small runner
+    # the job stalled for minutes past half its tests and often died there with no test
+    # failed. Plain text whatever the shell forces (FORCE_COLOR): the lines are read below.
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mypy",
+            "--config-file",
+            str(ROOT / "pyproject.toml"),
+            "--no-color-output",
+            *args,
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
     )
-    assert not err, err
-    return out.splitlines()
+    assert not done.stderr, done.stderr
+    return done.stdout.splitlines()
 
 
 def test_the_plan_compiler_type_checks_strictly():
