@@ -13,6 +13,7 @@ from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
 from adapters.persistence.question_admission import DynamoBookStore
+from adapters.persistence.source_epoch import transaction_conflict
 from application.artifacts import ArtifactStore
 from application.questions.admission import MAX_RUNNING_QUESTIONS, QuestionAdmission
 from application.questions.question_store import (
@@ -39,21 +40,6 @@ RUNS_AS = {
 
 # A short conflict on the shared conversation record must not abandon a claim.
 TRANSACTION_TRIES = 6
-
-
-def _transaction_conflict(error: ClientError) -> bool:
-    code = error.response.get("Error", {}).get("Code")
-    if code == "TransactionConflictException":
-        return True
-    details = error.response.get("CancellationReasons") or []
-    if not isinstance(details, list) or any(not isinstance(reason, dict) for reason in details):
-        return False
-    reasons = [reason.get("Code") for reason in details]
-    return (
-        code == "TransactionCanceledException"
-        and "TransactionConflict" in reasons
-        and all(reason in {"None", "TransactionConflict"} for reason in reasons)
-    )
 
 
 def _log_transaction_failure(error: ClientError, attempts: int) -> None:
@@ -169,7 +155,7 @@ class DynamoQuestionRepository:
                 self._dynamo.meta.client.transact_write_items(TransactItems=writes)
                 return
             except ClientError as error:
-                if not _transaction_conflict(error) or attempt + 1 == TRANSACTION_TRIES:
+                if not transaction_conflict(error) or attempt + 1 == TRANSACTION_TRIES:
                     _log_transaction_failure(error, attempt + 1)
                     raise
                 time.sleep(random.uniform(0.05, 0.2) * (attempt + 1))
