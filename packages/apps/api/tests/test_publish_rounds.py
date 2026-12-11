@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from pydantic import BaseModel
 
 from application.analysis.analysis import Pipeline
 from application.analysis.analysis_store import AnalysisRun
@@ -483,6 +484,42 @@ def test_a_step_failing_after_the_version_is_tried_again_then_deferred_never_the
     assert "publish.step_failed" in caplog.text
     assert len(expansion.calls) == (2 if times == 1 else PUBLISH_ROUNDS)
     assert ("publish.deferred" in caplog.text) == (times > 1)
+
+
+class Receipt(BaseModel):
+    concepts: list[str]
+
+
+# A concept's name the store kept: kept out of the line that raises.
+KEPT = {"concepts": "Conservation Budget Crisis"}
+
+
+class Unreadable(Expansion):
+    """A registration reading a receipt that does not validate: its error's own message
+    quotes the name it holds (`input_value=...`)."""
+
+    def register_analysis(self, snapshot, run_id, source_id, remaining_s=lambda: math.inf):
+        self.calls.append(snapshot.version)
+        Receipt.model_validate(KEPT)
+
+
+def test_a_step_failing_on_a_record_that_does_not_validate_says_its_fields_never_their_values(
+    app, client, as_user, monkeypatch, caplog
+):
+    pipeline = app.state.analysis_starter._pipeline
+    monkeypatch.setattr(pipeline, "expansion", Unreadable())
+    run = only_run(app, connected(client, as_user, "unreadable"))
+    assert run.status == "succeeded" and run.knowledge_version == 1
+    failed = [
+        json.loads(r.getMessage().removeprefix("publish.step_failed "))
+        for r in caplog.records
+        if r.getMessage().startswith("publish.step_failed ")
+    ]
+    assert failed and {f["step"] for f in failed} == {"expansion"}
+    assert {f["error"] for f in failed} == {
+        "ValidationError: 1 validation error: concepts [type=list_type]"
+    }
+    assert "Conservation Budget Crisis" not in caplog.text
 
 
 def test_a_republish_changing_nothing_registers_the_version_stored_not_the_next_number(
