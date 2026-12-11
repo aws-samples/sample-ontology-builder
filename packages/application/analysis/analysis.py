@@ -1280,7 +1280,9 @@ class Pipeline:
         except Exception as error:
             log.warning(
                 "publish.readings_unstaged %s",
-                json.dumps({"run": run.id, "error": f"{type(error).__name__}: {error}"[:300]}),
+                json.dumps(
+                    {"run": run.id, "error": f"{type(error).__name__}: {error_text(error)}"[:300]}
+                ),
             )
             return None
 
