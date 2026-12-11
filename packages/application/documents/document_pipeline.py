@@ -119,6 +119,7 @@ from core.source_context.model import PARSER_VERSION as SCHEMA_PARSER_VERSION
 from core.source_context.model import Material, MaterialRef, Purpose
 from core.source_context.workbook import read_workbook
 from core.untrusted import BLOCK
+from core.validation_errors import error_text
 from core.web.structured import CODE_TIERS, read_structured
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -1551,7 +1552,7 @@ class DocumentPipeline:
                     {
                         "project": project_id,
                         "document": document_id,
-                        "error": f"{type(error).__name__}: {error}"[:300],
+                        "error": f"{type(error).__name__}: {error_text(error)}"[:300],
                     }
                 ),
             )

@@ -7,6 +7,7 @@ the translator is a fake that counts what it is asked."""
 from datetime import UTC, datetime
 
 import pytest
+from pydantic import BaseModel
 
 from application.artifacts import InMemoryArtifactStore
 from application.documents.analysis_texts import prepared, same_meaning
@@ -715,3 +716,52 @@ def test_a_graph_written_again_with_its_words_reads_the_knowledge_its_analysis_w
     pipeline._read_on = lambda project, version: asked.append(version) or read_on(project, version)
     pipeline.prepare_texts(PROJECT, "doc-policy")
     assert len(loaded) == 1 and asked == [analysis().knowledge_version]
+
+
+class Definition(BaseModel):
+    synonyms: list[str]
+
+
+# A definition the registry kept, its synonyms one text the document wrote. ASCII: the line
+# is JSON written in ASCII, where a word in Korean is escaped, never found as written.
+KEPT = {"synonyms": "Active Vendor Policy"}
+
+
+class Unreadable:
+    """A registration reading a definition that does not validate: its error's own message
+    quotes the words it holds (`input_value=...`)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, bool]] = []
+
+    def document(self, document, analysis, comparer=None, *, again=False):
+        self.calls.append((document.id, again))
+        Definition.model_validate(KEPT)
+
+
+def test_registering_again_on_a_record_that_does_not_validate_says_its_fields_never_their_values(
+    caplog,
+):
+    """A document's definitions registered again on the active knowledge
+    (DocumentPipeline.register_again): a registration that fails is said by where and how
+    each check failed."""
+    import json
+
+    _, _, pipeline, _, _ = stored_document()
+    expansion = Unreadable()
+    pipeline.expansion = expansion
+    assert pipeline.register_again(PROJECT, "doc-policy") is False
+    assert expansion.calls == [("doc-policy", True)]
+    failed = [
+        json.loads(r.getMessage().removeprefix("document.registered_again_failed "))
+        for r in caplog.records
+        if r.getMessage().startswith("document.registered_again_failed ")
+    ]
+    assert failed == [
+        {
+            "project": PROJECT,
+            "document": "doc-policy",
+            "error": "ValidationError: 1 validation error: synonyms [type=list_type]",
+        }
+    ]
+    assert "Active Vendor Policy" not in caplog.text
