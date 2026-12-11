@@ -1007,6 +1007,930 @@
    },
    "recording": "exact-numbers-2026-12-04",
    "not_reached": "SQL a model or Ontop wrote divides exact numbers in DOUBLE where the quotient is a value (query/exact_numbers.py); the plan compiler gives every division a DOUBLE operand"
+  },
+  {
+   "name": "beside.varchar",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (1, NULL), (2, ''), (3, '∅'), (4, 'a'), (5, NULL), (6, 'a'), (7, 'b')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS VARCHAR) AS k0, y FROM (VALUES (NULL, 10), ('', 20), ('∅', 30), ('a', 40), ('z', 50)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", '') = COALESCE(r.\"k0\", '') AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      "10"
+     ],
+     [
+      "6",
+      "40"
+     ],
+     [
+      "7",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.varchar",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (1, NULL), (2, ''), (3, '∅'), (4, 'a'), (5, NULL), (6, 'a'), (7, 'b')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS VARCHAR) AS k0, y FROM (VALUES (NULL, 10), ('', 20), ('∅', 30), ('a', 40), ('z', 50)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      "10"
+     ],
+     [
+      "6",
+      "40"
+     ],
+     [
+      "7",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.bigint",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS BIGINT) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '1'), (4, '-1'), (5, NULL), (6, '0'), (7, '9223372036854775807'), (8, '5')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS BIGINT) AS k0, y FROM (VALUES ('0', 20), (NULL, 10), ('1', 30), ('-1', 40), ('9223372036854775807', 50), ('6', 60)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", CAST(0 AS BIGINT)) = COALESCE(r.\"k0\", CAST(0 AS BIGINT)) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      "10"
+     ],
+     [
+      "6",
+      "20"
+     ],
+     [
+      "7",
+      "50"
+     ],
+     [
+      "8",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.bigint",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS BIGINT) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '1'), (4, '-1'), (5, NULL), (6, '0'), (7, '9223372036854775807'), (8, '5')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS BIGINT) AS k0, y FROM (VALUES ('0', 20), (NULL, 10), ('1', 30), ('-1', 40), ('9223372036854775807', 50), ('6', 60)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      "10"
+     ],
+     [
+      "6",
+      "20"
+     ],
+     [
+      "7",
+      "50"
+     ],
+     [
+      "8",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.integer",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS INTEGER) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '1'), (4, '-1'), (5, '2')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS INTEGER) AS k0, y FROM (VALUES (NULL, 10), ('0', 20), ('1', 30), ('-1', 40)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", CAST(0 AS INTEGER)) = COALESCE(r.\"k0\", CAST(0 AS INTEGER)) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.integer",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS INTEGER) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '1'), (4, '-1'), (5, '2')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS INTEGER) AS k0, y FROM (VALUES (NULL, 10), ('0', 20), ('1', 30), ('-1', 40)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.smallint",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS SMALLINT) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '1'), (4, '-1'), (5, '2')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS SMALLINT) AS k0, y FROM (VALUES (NULL, 10), ('0', 20), ('1', 30), ('-1', 40)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", CAST(0 AS SMALLINT)) = COALESCE(r.\"k0\", CAST(0 AS SMALLINT)) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.smallint",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS SMALLINT) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '1'), (4, '-1'), (5, '2')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS SMALLINT) AS k0, y FROM (VALUES (NULL, 10), ('0', 20), ('1', 30), ('-1', 40)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.tinyint",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS TINYINT) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '1'), (4, '-1'), (5, '2')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS TINYINT) AS k0, y FROM (VALUES (NULL, 10), ('0', 20), ('1', 30), ('-1', 40)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", CAST(0 AS TINYINT)) = COALESCE(r.\"k0\", CAST(0 AS TINYINT)) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.tinyint",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS TINYINT) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '1'), (4, '-1'), (5, '2')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS TINYINT) AS k0, y FROM (VALUES (NULL, 10), ('0', 20), ('1', 30), ('-1', 40)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.decimal",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS DECIMAL(10, 2)) AS k0 FROM (VALUES (1, NULL), (2, '0.00'), (3, '1.50'), (4, '-1.25'), (5, '1.5'), (6, '-0.00'), (7, '2')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS DECIMAL(10, 2)) AS k0, y FROM (VALUES (NULL, 10), ('0', 20), ('1.5', 30), ('-1.25', 40)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", CAST(0 AS DECIMAL(10, 2))) = COALESCE(r.\"k0\", CAST(0 AS DECIMAL(10, 2))) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      "30"
+     ],
+     [
+      "6",
+      "20"
+     ],
+     [
+      "7",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.decimal",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS DECIMAL(10, 2)) AS k0 FROM (VALUES (1, NULL), (2, '0.00'), (3, '1.50'), (4, '-1.25'), (5, '1.5'), (6, '-0.00'), (7, '2')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS DECIMAL(10, 2)) AS k0, y FROM (VALUES (NULL, 10), ('0', 20), ('1.5', 30), ('-1.25', 40)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      "30"
+     ],
+     [
+      "6",
+      "20"
+     ],
+     [
+      "7",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.decimal_wide",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS DECIMAL(38, 2)) AS k0 FROM (VALUES (1, NULL), (2, '99999999999999999999999999999999999.99'), (3, '-99999999999999999999999999999999999.99'), (4, '0.01')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS DECIMAL(38, 2)) AS k0, y FROM (VALUES (NULL, 10), ('99999999999999999999999999999999999.99', 20), ('-99999999999999999999999999999999999.99', 30), ('0', 40)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", CAST(0 AS DECIMAL(38, 2))) = COALESCE(r.\"k0\", CAST(0 AS DECIMAL(38, 2))) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.decimal_wide",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS DECIMAL(38, 2)) AS k0 FROM (VALUES (1, NULL), (2, '99999999999999999999999999999999999.99'), (3, '-99999999999999999999999999999999999.99'), (4, '0.01')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS DECIMAL(38, 2)) AS k0, y FROM (VALUES (NULL, 10), ('99999999999999999999999999999999999.99', 20), ('-99999999999999999999999999999999999.99', 30), ('0', 40)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.double",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS DOUBLE) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '-0'), (4, 'NaN'), (5, 'Infinity'), (6, '-Infinity'), (7, '1.5'), (8, 'NaN'), (9, '2.5')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS DOUBLE) AS k0, y FROM (VALUES (NULL, 10), ('-0', 20), ('NaN', 30), ('Infinity', 40), ('-Infinity', 50), ('1.5', 60), ('9', 90)) AS w(k0, y)) AS r ON COALESCE(CASE WHEN NOT IS_NAN(l.\"k0\") THEN l.\"k0\" END, CAST(0 AS DOUBLE)) = COALESCE(CASE WHEN NOT IS_NAN(r.\"k0\") THEN r.\"k0\" END, CAST(0 AS DOUBLE)) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "20"
+     ],
+     [
+      "4",
+      "30"
+     ],
+     [
+      "5",
+      "40"
+     ],
+     [
+      "6",
+      "50"
+     ],
+     [
+      "7",
+      "60"
+     ],
+     [
+      "8",
+      "30"
+     ],
+     [
+      "9",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.double",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS DOUBLE) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '-0'), (4, 'NaN'), (5, 'Infinity'), (6, '-Infinity'), (7, '1.5'), (8, 'NaN'), (9, '2.5')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS DOUBLE) AS k0, y FROM (VALUES (NULL, 10), ('-0', 20), ('NaN', 30), ('Infinity', 40), ('-Infinity', 50), ('1.5', 60), ('9', 90)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "20"
+     ],
+     [
+      "4",
+      "30"
+     ],
+     [
+      "5",
+      "40"
+     ],
+     [
+      "6",
+      "50"
+     ],
+     [
+      "7",
+      "60"
+     ],
+     [
+      "8",
+      "30"
+     ],
+     [
+      "9",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.real",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS REAL) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '-0'), (4, 'NaN'), (5, 'Infinity'), (6, '-Infinity'), (7, '1.5'), (8, 'NaN'), (9, '2.5')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS REAL) AS k0, y FROM (VALUES (NULL, 10), ('0', 20), ('NaN', 30), ('Infinity', 40), ('-Infinity', 50), ('1.5', 60), ('9', 90)) AS w(k0, y)) AS r ON COALESCE(CASE WHEN NOT IS_NAN(l.\"k0\") THEN l.\"k0\" END, CAST(0 AS REAL)) = COALESCE(CASE WHEN NOT IS_NAN(r.\"k0\") THEN r.\"k0\" END, CAST(0 AS REAL)) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "20"
+     ],
+     [
+      "4",
+      "30"
+     ],
+     [
+      "5",
+      "40"
+     ],
+     [
+      "6",
+      "50"
+     ],
+     [
+      "7",
+      "60"
+     ],
+     [
+      "8",
+      "30"
+     ],
+     [
+      "9",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.real",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS REAL) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '-0'), (4, 'NaN'), (5, 'Infinity'), (6, '-Infinity'), (7, '1.5'), (8, 'NaN'), (9, '2.5')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS REAL) AS k0, y FROM (VALUES (NULL, 10), ('0', 20), ('NaN', 30), ('Infinity', 40), ('-Infinity', 50), ('1.5', 60), ('9', 90)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "20"
+     ],
+     [
+      "4",
+      "30"
+     ],
+     [
+      "5",
+      "40"
+     ],
+     [
+      "6",
+      "50"
+     ],
+     [
+      "7",
+      "60"
+     ],
+     [
+      "8",
+      "30"
+     ],
+     [
+      "9",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.date",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS DATE) AS k0 FROM (VALUES (1, NULL), (2, '1970-01-01'), (3, '2026-07-01'), (4, NULL), (5, '2026-07-02')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS DATE) AS k0, y FROM (VALUES (NULL, 10), ('1970-01-01', 20), ('2026-07-01', 30)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", CAST('1970-01-01' AS DATE)) = COALESCE(r.\"k0\", CAST('1970-01-01' AS DATE)) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "10"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.date",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS DATE) AS k0 FROM (VALUES (1, NULL), (2, '1970-01-01'), (3, '2026-07-01'), (4, NULL), (5, '2026-07-02')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS DATE) AS k0, y FROM (VALUES (NULL, 10), ('1970-01-01', 20), ('2026-07-01', 30)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "10"
+     ],
+     [
+      "5",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.timestamp",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS TIMESTAMP) AS k0 FROM (VALUES (1, NULL), (2, '1970-01-01 00:00:00'), (3, '2026-07-01 10:00:00.123'), (4, '2026-07-01 10:00:00.124')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS TIMESTAMP) AS k0, y FROM (VALUES (NULL, 10), ('1970-01-01 00:00:00', 20), ('2026-07-01 10:00:00.123', 30)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", CAST('1970-01-01' AS TIMESTAMP)) = COALESCE(r.\"k0\", CAST('1970-01-01' AS TIMESTAMP)) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.timestamp",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS TIMESTAMP) AS k0 FROM (VALUES (1, NULL), (2, '1970-01-01 00:00:00'), (3, '2026-07-01 10:00:00.123'), (4, '2026-07-01 10:00:00.124')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS TIMESTAMP) AS k0, y FROM (VALUES (NULL, 10), ('1970-01-01 00:00:00', 20), ('2026-07-01 10:00:00.123', 30)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.boolean",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS BOOLEAN) AS k0 FROM (VALUES (1, NULL), (2, 'false'), (3, 'true'), (4, NULL), (5, 'false')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS BOOLEAN) AS k0, y FROM (VALUES (NULL, 10), ('false', 20)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", FALSE) = COALESCE(r.\"k0\", FALSE) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      null
+     ],
+     [
+      "4",
+      "10"
+     ],
+     [
+      "5",
+      "20"
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.boolean",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS BOOLEAN) AS k0 FROM (VALUES (1, NULL), (2, 'false'), (3, 'true'), (4, NULL), (5, 'false')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS BOOLEAN) AS k0, y FROM (VALUES (NULL, 10), ('false', 20)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      null
+     ],
+     [
+      "4",
+      "10"
+     ],
+     [
+      "5",
+      "20"
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.composite",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0, CAST(k1 AS BIGINT) AS k1 FROM (VALUES (1, NULL, '0'), (2, '', NULL), (3, NULL, NULL), (4, '', '0'), (5, 'a', NULL), (6, NULL, '0'), (7, '∅', '0')) AS v(i, k0, k1)) AS l LEFT JOIN (SELECT CAST(k0 AS VARCHAR) AS k0, CAST(k1 AS BIGINT) AS k1, y FROM (VALUES (NULL, '0', 10), ('', NULL, 20), (NULL, NULL, 30), ('', '0', 40), ('a', '1', 50), ('∅', NULL, 60)) AS w(k0, k1, y)) AS r ON COALESCE(l.\"k0\", '') = COALESCE(r.\"k0\", '') AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" AND COALESCE(l.\"k1\", CAST(0 AS BIGINT)) = COALESCE(r.\"k1\", CAST(0 AS BIGINT)) AND l.\"k1\" IS NOT DISTINCT FROM r.\"k1\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      null
+     ],
+     [
+      "6",
+      "10"
+     ],
+     [
+      "7",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.composite",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0, CAST(k1 AS BIGINT) AS k1 FROM (VALUES (1, NULL, '0'), (2, '', NULL), (3, NULL, NULL), (4, '', '0'), (5, 'a', NULL), (6, NULL, '0'), (7, '∅', '0')) AS v(i, k0, k1)) AS l LEFT JOIN (SELECT CAST(k0 AS VARCHAR) AS k0, CAST(k1 AS BIGINT) AS k1, y FROM (VALUES (NULL, '0', 10), ('', NULL, 20), (NULL, NULL, 30), ('', '0', 40), ('a', '1', 50), ('∅', NULL, 60)) AS w(k0, k1, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" AND l.\"k1\" IS NOT DISTINCT FROM r.\"k1\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      "10"
+     ],
+     [
+      "2",
+      "20"
+     ],
+     [
+      "3",
+      "30"
+     ],
+     [
+      "4",
+      "40"
+     ],
+     [
+      "5",
+      null
+     ],
+     [
+      "6",
+      "10"
+     ],
+     [
+      "7",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.no_figures",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (1, NULL), (2, 'a')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS VARCHAR) AS k0, y FROM (VALUES ('a', 10)) AS w(k0, y) WHERE y < 0) AS r ON COALESCE(l.\"k0\", '') = COALESCE(r.\"k0\", '') AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      null
+     ],
+     [
+      "2",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.no_figures",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (1, NULL), (2, 'a')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS VARCHAR) AS k0, y FROM (VALUES ('a', 10)) AS w(k0, y) WHERE y < 0) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": [
+     [
+      "1",
+      null
+     ],
+     [
+      "2",
+      null
+     ]
+    ]
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside.no_groups",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (1, 'a')) AS v(i, k0) WHERE i < 0) AS l LEFT JOIN (SELECT CAST(k0 AS VARCHAR) AS k0, y FROM (VALUES (NULL, 10), ('a', 20)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", '') = COALESCE(r.\"k0\", '') AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": []
+   },
+   "recording": "beside-hash-2026-12-11"
+  },
+  {
+   "name": "beside_null_safe.no_groups",
+   "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (1, 'a')) AS v(i, k0) WHERE i < 0) AS l LEFT JOIN (SELECT CAST(k0 AS VARCHAR) AS k0, y FROM (VALUES (NULL, 10), ('a', 20)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
+   "trino": {
+    "rows": []
+   },
+   "recording": "beside-hash-2026-12-11"
   }
  ],
  "additional_recordings": [
@@ -1061,6 +1985,49 @@
     "round.double_as_decimal.too_many_digits",
     "round.double_as_decimal.null",
     "div.decimal_keeps_scale"
+   ]
+  },
+  {
+   "id": "beside-hash-2026-12-11",
+   "recorded_at_utc": "2026-12-11T12:38:22.717000+00:00",
+   "commit": "7eb9cf87c2891f82aeffc3fa40b0cfa6f6adf74b",
+   "engine": "Athena engine version 3",
+   "workgroup": "knoria-apne2",
+   "query_executions": 30,
+   "data_scanned_bytes": 0,
+   "literal_values_only": true,
+   "sql_sha256": "1e9a83b2384f072d2c944cbec746f5348ba7635f2a76cbdbbcc2586964fcdde3",
+   "probes": [
+    "beside.varchar",
+    "beside_null_safe.varchar",
+    "beside.bigint",
+    "beside_null_safe.bigint",
+    "beside.integer",
+    "beside_null_safe.integer",
+    "beside.smallint",
+    "beside_null_safe.smallint",
+    "beside.tinyint",
+    "beside_null_safe.tinyint",
+    "beside.decimal",
+    "beside_null_safe.decimal",
+    "beside.decimal_wide",
+    "beside_null_safe.decimal_wide",
+    "beside.double",
+    "beside_null_safe.double",
+    "beside.real",
+    "beside_null_safe.real",
+    "beside.date",
+    "beside_null_safe.date",
+    "beside.timestamp",
+    "beside_null_safe.timestamp",
+    "beside.boolean",
+    "beside_null_safe.boolean",
+    "beside.composite",
+    "beside_null_safe.composite",
+    "beside.no_figures",
+    "beside_null_safe.no_figures",
+    "beside.no_groups",
+    "beside_null_safe.no_groups"
    ]
   }
  ]
