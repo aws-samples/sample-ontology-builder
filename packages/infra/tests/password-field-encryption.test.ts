@@ -96,7 +96,9 @@ test('a key generation: a KMS RSA 2048 key, its public half read at deploy into 
   });
   // No key material in the template: the public half is read at deploy, the private never.
   expect(JSON.stringify(resources)).not.toMatch(/BEGIN (RSA )?(PUBLIC|PRIVATE) KEY/);
-});
+  // A stack synthesized whole: seconds alone, past vitest's 5 s default on CI's shared
+  // runner (this file's first took 9.8 s there, 2026-12-11), as stacks.test.ts's synthesis is.
+}, 60_000);
 
 test('only the provisioner decrypts: each key denies it to every other principal, whatever IAM grants them', () => {
   const { of, fn, roleOf, grants } = made();
@@ -133,7 +135,7 @@ test('only the provisioner decrypts: each key denies it to every other principal
       'Fn::Join': ['', ['knoria-apne2-conn-password-1=', { 'Fn::GetAtt': [keyId, 'Arn'] }]],
     },
   });
-});
+}, 60_000);
 
 test('replacing a key: both generations kept, CloudFront encrypts with the active one, the provisioner reads both', () => {
   const { of, fn, roleOf } = made(['1', '2'], '2');
@@ -165,7 +167,7 @@ test('replacing a key: both generations kept, CloudFront encrypts with the activ
         ArnNotEquals: { 'aws:PrincipalArn': { 'Fn::GetAtt': [provisioner, 'Arn'] } },
       }),
     );
-});
+}, 60_000);
 
 test('the active generation must be one kept, each a plain name', () => {
   expect(() => made(['1'], '2')).toThrow(/active generation/);
