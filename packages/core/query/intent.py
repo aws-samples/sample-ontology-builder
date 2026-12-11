@@ -32,6 +32,7 @@ from core.query.spec_edit import SpecEdit, edit_of
 from core.query.trim import Fitted, fit
 from core.sources.catalog import labels_shown
 from core.untrusted import BLOCK
+from core.validation_errors import field_path
 
 # Rules about what a catalog may show (lifecycle, code sets) are each sent only when it
 # shows it: a rule about what no column shows is one more thing to read wrongly.
@@ -474,23 +475,9 @@ class IntentError(ValueError):
         self.retry = InvalidSpec(raw, (diagnostic or message)[:MAX_DIAGNOSTIC])
 
 
-def _field_path(location: tuple[str | int, ...]) -> str:
-    # Validation paths are schema fields and list positions, not values. Do not echo
-    # arbitrary text supplied as an object key or a union discriminator.
-    return (
-        ".".join(
-            str(part)
-            if isinstance(part, int) or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", part)
-            else "<field>"
-            for part in location[:16]
-        )
-        or "(root)"
-    )
-
-
 def _validation_diagnostic(error: ValidationError) -> str:
     issues = error.errors(include_input=False, include_context=False, include_url=False)
-    lines = [f"- {_field_path(issue['loc'])}: {issue['type']}" for issue in issues[:8]]
+    lines = [f"- {field_path(issue['loc'])}: {issue['type']}" for issue in issues[:8]]
     return (
         "record_query input validation failed. Correct these fields using its schema:\n"
         + "\n".join(lines)
@@ -867,6 +854,6 @@ def written(
             )
             raise IntentError(message, raw=raw, code=REQUIRED, diagnostic=diagnostic) from error
         # Which fields, never the values the model wrote in them (its raw output).
-        fields = sorted({_field_path(e["loc"]) for e in error.errors()})
+        fields = sorted({field_path(e["loc"]) for e in error.errors()})
         said = f"해석 결과가 형식에 맞지 않습니다(필드: {', '.join(fields[:5])})."
         raise IntentError(said, raw=raw, diagnostic=diagnostic) from error
