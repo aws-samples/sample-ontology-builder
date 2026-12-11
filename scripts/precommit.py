@@ -42,8 +42,12 @@ ROOT = Path(__file__).resolve().parents[1]
 # The run and deploy entry points (web, api, answerer, steward, mcp, ocr, ontop).
 APPS = "packages/apps"
 # The binary files a commit may hold: each one path (no folder, no pattern) and why it
-# is binary (a web icon, a font); none so far.
-BINARY_ALLOWED: dict[str, str] = {}
+# is binary (a web icon, a font).
+BINARY_ALLOWED: dict[str, str] = {
+    "docs/architecture/architecture.png": (
+        "the architecture diagram's image, exported from knoria-architecture-dark.drawio"
+    ),
+}
 _PACKED = (".gz", ".tgz", ".zip", ".bz2", ".xz", ".zst", ".7z", ".tar", ".jar", ".whl", ".pkl")
 
 
