@@ -269,13 +269,29 @@ def test_running_draft_is_withheld_by_both_turn_routes_after_scope_narrows(
 
 
 def test_a_queued_text_update_is_checked_again_after_scope_is_narrowed(
-    app, client, as_user, connected, enabled
+    app, client, as_user, connected, enabled, monkeypatch
 ):
+    save = enabled.save
+
+    def stored_without_draft(turn, **kwargs):
+        # The runner saves the draft (in a thread) before it queues the update, and in
+        # realtime that save's own notice may wake the observer while the scope is still
+        # wide: it reads the stored draft, checks it then and may show it, as the person
+        # could read it then. The stored turn keeps no draft here, so only the queued
+        # update (changed()) carries the text.
+        draft, turn.draft = turn.draft, ""
+        try:
+            save(turn, **kwargs)
+        finally:
+            turn.draft = draft
+
+    monkeypatch.setattr(enabled, "save", stored_without_draft)
+
     class Narrowed(Model):
         async def stream(self, model_id, messages, tools, output_tokens, on_text):
             await on_text("queued-private-figure")
-            # No yield between publishing and narrowing: the observer receives this
-            # queued update only after the scope changed.
+            # No yield between queueing and narrowing: the observer takes this queued
+            # update only after the scope changed.
             app.state.projects.set_scope(connected, "alice", DataScope(tables=frozenset()))
             return ModelReply([{"text": "queued-private-figure"}])
 
