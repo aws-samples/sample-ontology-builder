@@ -78,6 +78,21 @@ def test_a_text_date_bounded_with_typed_dates_goes_back_once_and_is_taken_fixed(
     assert "문자로 쓰인 날짜" in model.sent[1][-1]["content"][0]["text"]
 
 
+def test_an_answer_with_a_not_exists_list_is_checked_and_taken_at_once():
+    """rdflib keeps a FILTER (NOT) EXISTS's pattern as parsed: one subject's `;` list is one
+    run of its terms (s p1 o1 s p2 o2). Each check reads it as its triples, and an answer
+    with nothing wrong is taken at once; read as one triple, it raised in the first check
+    and ended the path (BIRD-Interact robot_7 and cybermarket_7, flb1, 2026-12-12)."""
+    listed = (
+        f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {DAY} ?d ; {AMOUNT} ?a . "
+        f'FILTER(?d >= "2026-07-01" && ?d < "2026-08-01") '
+        f'FILTER NOT EXISTS {{ ?r {DAY} "2026-07-04" ; {AMOUNT} ?z }} }}'
+    )
+    model = Model({"answerable": True, "sparql": listed})
+    written = _ask(model)
+    assert written.answerable and written.sparql == listed and len(model.sent) == 1
+
+
 def test_the_same_wrong_twice_is_refused_by_its_code_with_what_was_wrong():
     model = Model({"answerable": True, "sparql": TYPED}, {"answerable": True, "sparql": TYPED})
     written = _ask(model)

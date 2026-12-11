@@ -156,6 +156,19 @@ def test_a_sum_bound_first_is_read_through_its_bind():
     assert len(repeated_values(KNOWN, bound)) == 1
 
 
+def test_a_list_in_a_bound_exists_is_read_as_its_triples_written_one_per_line():
+    """rdflib keeps an EXISTS's pattern as parsed: one subject's `;` list is one run of its
+    terms (s p1 o1 s p2 o2). The group's patterns read a BIND's EXISTS (a FILTER's they do
+    not): its list read as its triples, the site's own values, said as without it."""
+    phase, dist = c("d.sites", "phase"), c("d.sites", "dist")
+    lines = f"BIND(EXISTS {{ ?s {phase} ?ph . ?s {dist} ?x }} AS ?f)"
+    listed = lines.replace(f"?ph . ?s {dist}", f"?ph ; {dist}")
+    [said] = repeated_values(KNOWN, OVER_PINGS)
+    for exists in (listed, lines):
+        sparql = OVER_PINGS.replace("} GROUP BY", f"{exists} }} GROUP BY")
+        assert repeated_values(KNOWN, sparql) == [said]
+
+
 def test_unreadable_sparql_is_said_so():
     with pytest.raises(Unreadable):
         repeated_values(KNOWN, "SELECT WHERE {")
