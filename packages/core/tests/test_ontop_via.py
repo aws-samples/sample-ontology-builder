@@ -105,6 +105,18 @@ def test_an_aggregate_of_what_the_join_reaches_is_refused_grouping_by_it_is_not(
     assert aggregates_through_unmapped(SNAPSHOT, BY_NAME) == []
 
 
+def test_a_not_exists_list_is_read_as_its_triples_written_one_per_line():
+    """rdflib keeps a FILTER (NOT) EXISTS's pattern as parsed: one subject's `;` list is one
+    run of its terms (s p1 o1 s p2 o2), read as its triples."""
+    lines = (
+        f"SELECT (COUNT(DISTINCT ?m) AS ?n) WHERE {{ ?r {TO_MARKET} ?m "
+        f"FILTER NOT EXISTS {{ ?r {AMT} ?a . ?r {TO_MARKET} ?m }} }}"
+    )
+    listed = lines.replace(" . ?r ", " ; ")
+    assert aggregates_through_unmapped(SNAPSHOT, listed) == ["meta.codes"]
+    assert aggregates_through_unmapped(SNAPSHOT, lines) == ["meta.codes"]
+
+
 def test_ontops_sql_through_the_join_expands_to_its_group_alone():
     rel = f'"{relation_schema(SNAPSHOT)}"'
     sql = (

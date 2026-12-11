@@ -108,6 +108,27 @@ def test_a_count_by_a_parent_s_value_counts_the_rows_either_condition_keeps():
     assert _graph(sparql) == [("east", 2)]
 
 
+def test_a_not_exists_list_is_read_and_the_rewrite_kept_as_with_its_triples_one_per_line():
+    """rdflib keeps a FILTER (NOT) EXISTS's pattern as parsed: one subject's `;` list is one
+    run of its terms. Read as its triples, the rewrite's days are asked and it is kept, as
+    with the triples one per line; read as one triple, the asking raised and the SPARQL
+    was kept as written, the case without a note left out."""
+    lines = (
+        f"SELECT ?id ?note WHERE {{ ?c {ID} ?id ; {NOTE} ?note . "
+        f"FILTER NOT EXISTS {{ ?c {STATE} ?st . ?c {SCORE} ?sc }} }}"
+    )
+    listed = lines.replace(f"?st . ?c {SCORE}", f"?st ; {SCORE}")
+    rewritten = made_optional(SNAPSHOT, listed)
+    assert f"OPTIONAL {{ ?c {NOTE} ?note }}" in rewritten
+    assert rewritten == made_optional(SNAPSHOT, lines).replace(
+        f"?st . ?c {SCORE}", f"?st ; {SCORE}"
+    )
+    by_hand = _sql("SELECT case_id, note FROM w.cases WHERE state IS NULL OR score IS NULL")
+    assert by_hand == [("c3", "third"), ("c5", None)]
+    assert _graph(listed) == [("c3", "third")]
+    assert _graph(rewritten) == by_hand
+
+
 def test_a_value_made_of_a_column_and_only_shown_is_empty_where_the_column_is():
     sparql = f"SELECT ?id ?b WHERE {{ ?c {ID} ?id ; {SCORE} ?sc . BIND(?sc * 2 AS ?b) }}"
     rewritten = made_optional(SNAPSHOT, sparql)

@@ -234,7 +234,7 @@ def sparql_conditions(snapshot: KnowledgeSnapshot, sparql: str) -> list[Kept]:
     """The conditions of the SPARQL: each triple whose object is a literal, and each
     comparison of a FILTER, read by the columns its variables are bound to; [] when it does
     not parse (its own check says so)."""
-    from core.query.sparql import _nodes, _variables, parse
+    from core.query.sparql import _nodes, _triple_patterns, _variables, parse
 
     try:
         algebra = parse(sparql).algebra
@@ -249,7 +249,7 @@ def sparql_conditions(snapshot: KnowledgeSnapshot, sparql: str) -> list[Kept]:
     found: list[Kept] = []
     for node in _nodes(algebra):
         if node.name in ("BGP", "TriplesBlock"):
-            for _, p, o in node["triples"]:
+            for _, p, o in _triple_patterns(node):
                 if p in columns and isinstance(o, Variable):
                     bound[o] = columns[p]
                 elif p in columns and isinstance(o, Literal):
