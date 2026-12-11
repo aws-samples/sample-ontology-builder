@@ -2616,15 +2616,20 @@ for (const width of [1440, 390, 320]) {
         relationships: [],
         period: '2026-11-06 ~ 2026-11-12',
       };
-      // The criteria come in above the stage: the stage glides down with their height,
-      // never jumps a frame (it fell 116px at once before, 2026-11-21).
+      // The criteria come in above the stage: their block grows to its content's height and
+      // the stage glides down with it, never jumps a frame (it fell 116px at once before,
+      // 2026-11-21). The block's height in every frame, until it stands at its content's.
       await workspace.evaluate((node) => {
-        const tops: number[] = [];
-        (window as unknown as { stageTops: number[] }).stageTops = tops;
-        const started = performance.now();
+        const glide = { heights: [] as number[], done: false };
+        (window as unknown as { criteriaGlide: typeof glide }).criteriaGlide = glide;
         const sample = () => {
-          tops.push(node.getBoundingClientRect().top);
-          if (performance.now() - started < 2500) requestAnimationFrame(sample);
+          const block = node.closest('.agent-exchange')!.querySelector('.agent-workspace-context');
+          if (block) {
+            const height = block.getBoundingClientRect().height;
+            glide.heights.push(height);
+            glide.done = height > 0 && Math.abs(height - block.scrollHeight) <= 1;
+          }
+          if (!glide.done) requestAnimationFrame(sample);
         };
         requestAnimationFrame(sample);
       });
@@ -2679,12 +2684,19 @@ for (const width of [1440, 390, 320]) {
         }).toPass();
       }
       await page.screenshot({ path: info.outputPath('query.png'), animations: 'disabled' });
-      const tops = await page.evaluate(
-        () => (window as unknown as { stageTops: number[] }).stageTops,
+      const glide = await page.evaluate(
+        () =>
+          (window as unknown as { criteriaGlide: { heights: number[]; done: boolean } })
+            .criteriaGlide,
       );
-      const steps = tops.slice(1).map((top, i) => Math.abs(top - tops[i]));
-      expect(Math.max(...tops) - Math.min(...tops)).toBeGreaterThan(20); // the criteria came
-      expect(Math.max(...steps)).toBeLessThan(60);
+      expect(glide.done).toBe(true);
+      const full = glide.heights.at(-1)!;
+      expect(full).toBeGreaterThan(20); // the criteria came
+      // Some frame shows the block between none and its full height, however far apart the
+      // frames come: on CI's shared runner one late frame takes it most of the way at the
+      // glide's start (a move of 60 to 100px between two frames, so a bound on that failed
+      // there from 2026-12-02). Taking its whole height at once shows none.
+      expect(glide.heights.some((height) => height > 1 && height < full - 1)).toBe(true);
       const empty = {
         ...c.child,
         question: c.root.question,
