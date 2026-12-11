@@ -567,7 +567,8 @@ def test_each_met_probe_meets_the_groups_the_definition_meets():
 
 def test_the_met_probes_are_bound_to_their_recording():
     """Recorded from Athena on 2026-12-11 (met-null-key-2026-12-11, the KNORIA_ATHENA=1 run
-    of the commit that wrote them), one query a probe; a probe new since awaits its record."""
+    of d6c3769c8, the TIME beside probes with them), one query a probe; a probe new since
+    awaits its record."""
     held = _bound((MET_RECORDING,), "met")
     waiting = [name for name in AWAITING if name.startswith("met")]
     assert sorted(held + waiting) == sorted(met_probes())
