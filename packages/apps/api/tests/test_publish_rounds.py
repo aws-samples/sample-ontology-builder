@@ -22,6 +22,7 @@ from application.analysis.round_reads import (
     publish_reads_key,
 )
 from application.artifacts import ArtifactNotFound, InMemoryArtifactStore
+from application.knowledge.metric_readings import MetricReadings
 from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 
 CONFIG = {
@@ -517,6 +518,34 @@ def test_a_step_failing_on_a_record_that_does_not_validate_says_its_fields_never
     ]
     assert failed and {f["step"] for f in failed} == {"expansion"}
     assert {f["error"] for f in failed} == {
+        "ValidationError: 1 validation error: concepts [type=list_type]"
+    }
+    assert "Conservation Budget Crisis" not in caplog.text
+
+
+class Unstaged(MetricReadings):
+    """The run's readings, whose staging reads a record that does not validate: its
+    error's own message quotes the name it holds (`input_value=...`)."""
+
+    def stage(self, *args, **kwargs):
+        Receipt.model_validate(KEPT)
+
+
+def test_staging_readings_on_a_record_that_does_not_validate_says_its_fields_never_their_values(
+    app, client, as_user, monkeypatch, caplog
+):
+    """Readings the store refuses to stage are said, never the run's failure
+    (Pipeline._stage_readings): by where and how each check failed."""
+    pipeline = app.state.analysis_starter._pipeline
+    monkeypatch.setattr(pipeline, "readings", Unstaged(pipeline.readings.records))
+    run = only_run(app, connected(client, as_user, "unstaged"))
+    assert run.status == "succeeded" and run.knowledge_version == 1
+    unstaged = [
+        json.loads(r.getMessage().removeprefix("publish.readings_unstaged "))
+        for r in caplog.records
+        if r.getMessage().startswith("publish.readings_unstaged ")
+    ]
+    assert unstaged and {u["error"] for u in unstaged} == {
         "ValidationError: 1 validation error: concepts [type=list_type]"
     }
     assert "Conservation Budget Crisis" not in caplog.text
