@@ -94,7 +94,7 @@ for (const width of [1440, 390]) {
       await page.goto(`/projects/${id}`);
       await openReview();
       await page.getByRole('button', { name: /값 없음 표기 묶음 검토/ }).click();
-      const dialog = page.getByRole('dialog', { name: '값 없음 표기 — 근거별 검토' });
+      const dialog = page.getByRole('dialog', { name: '값 없음 표기: 근거별 검토' });
       await expect(dialog.getByRole('checkbox')).toHaveCount(30);
       await dialog.getByRole('button', { name: '이 묶음 선택' }).click();
       await dialog.getByRole('checkbox').first().uncheck();
