@@ -1,5 +1,9 @@
 import json
 import logging
+import sys
+
+import pytest
+from pydantic import BaseModel, ValidationError, field_validator
 
 from adapters.execution.logs import JsonLines
 
@@ -26,6 +30,111 @@ def test_a_log_is_one_json_line_with_what_happened(caplog):
         )
     said = json.loads(JsonLines().format(failed))
     assert said["error"] == "ValueError: no such table" and "Traceback" in said["trace"]
+
+
+class Draft(BaseModel):
+    synonyms: list[str]
+    name: str
+    counts: dict[str, int]
+
+    @field_validator("name")
+    @classmethod
+    def _free(cls, name: str) -> str:
+        raise ValueError(f"{name} is taken")
+
+
+# What the model wrote (BIRD-Interact museum_4's synonyms, written as one text): kept out of
+# the lines that raise, whose source a traceback quotes.
+WRITTEN = {
+    "synonyms": "Conservation Budget Crisis",
+    "name": "Budget Crisis Fund",
+    "counts": {"Crisis Room 7": "seven hundred"},
+}
+TEXTS = ("Conservation Budget Crisis", "Budget Crisis Fund", "Crisis Room 7", "seven hundred")
+FAILURES = (
+    "3 validation errors: synonyms [type=list_type]; name [type=value_error]; "
+    "counts.<field> [type=int_parsing]"
+)
+
+
+def logged() -> dict:
+    """The JSON line of `log.exception("run failed")` in the handler running it."""
+    record = logging.LogRecord(
+        "knoria", logging.ERROR, __file__, 1, "run failed", None, sys.exc_info()
+    )
+    return json.loads(JsonLines().format(record))
+
+
+def test_a_validation_error_is_logged_by_its_fields_and_kinds_never_what_was_written():
+    """Its message quotes each input (`input_value=...`, a validator's words): a term's
+    synonyms, a key the model wrote. Said by where and how each check failed, the trace
+    keeping its frames."""
+    try:
+        Draft.model_validate(WRITTEN)
+    except ValidationError:
+        line = logged()
+    assert not [text for text in TEXTS if text in line["error"] + line["trace"]]
+    assert line["error"] == f"ValidationError: {FAILURES}"
+    assert line["trace"].startswith("Traceback (most recent call last):\n")
+    assert "Draft.model_validate(WRITTEN)" in line["trace"]
+    assert line["trace"].endswith(f"pydantic_core._pydantic_core.ValidationError: {FAILURES}\n")
+
+
+def validated_then_unheld() -> None:
+    # A ValidationError pydantic raises while another is handled carries no context (it is
+    # shown alone): the context here is another error, raised while handling one, no `from`.
+    try:
+        Draft.model_validate(WRITTEN)
+    except ValidationError:
+        raise LookupError("no draft held")  # noqa: B904
+
+
+def validated_for_a_run() -> None:
+    try:
+        Draft.model_validate(WRITTEN)
+    except ValidationError as invalid:
+        raise RuntimeError("the draft was not read") from invalid
+
+
+def validated_in_a_group() -> None:
+    try:
+        Draft.model_validate(WRITTEN)
+    except ValidationError as invalid:
+        raise ExceptionGroup("drafts", [invalid]) from None
+
+
+@pytest.mark.parametrize(
+    ("raised", "error", "chained"),
+    [
+        (
+            validated_then_unheld,
+            "LookupError: no draft held",
+            "During handling of the above exception, another exception occurred:",
+        ),
+        (
+            validated_for_a_run,
+            "RuntimeError: the draft was not read",
+            "The above exception was the direct cause of the following exception:",
+        ),
+        (
+            validated_in_a_group,
+            "ExceptionGroup: drafts (1 sub-exception)",
+            "Exception Group Traceback (most recent call last):",
+        ),
+    ],
+    ids=["context", "cause", "group"],
+)
+def test_a_validation_error_a_traceback_chains_or_groups_is_said_without_what_was_written(
+    raised, error, chained
+):
+    try:
+        raised()
+    except Exception:
+        line = logged()
+    assert not [text for text in TEXTS if text in line["error"] + line["trace"]]
+    assert line["error"] == error and chained in line["trace"]
+    assert line["trace"].count(f"pydantic_core._pydantic_core.ValidationError: {FAILURES}") == 1
+    assert "Draft.model_validate(WRITTEN)" in line["trace"]
 
 
 def test_each_request_is_logged_by_its_route_not_its_ids(client, as_user, caplog):
