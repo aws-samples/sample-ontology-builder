@@ -1159,8 +1159,8 @@ def _placed(value: exp.Expr, among: tuple[str, ...]) -> exp.Expr:
 
 def _beside(ctx: _Lowering, node: Beside) -> _Rel:
     """Each row of the relation below with the figures of `other` whose keys are its own
-    (IS NOT DISTINCT FROM: a group of no value meets the figures of no value), or of every
-    row when there are no keys (one row, beside each)."""
+    (not distinct, same_keys: a group of no value meets the figures of no value), or of
+    every row when there are no keys (one row, beside each)."""
     below = _relation(ctx, node.input)
     other = _part(ctx, node.other)
     left, rows = _over(ctx, below)
@@ -1168,8 +1168,64 @@ def _beside(ctx: _Lowering, node: Beside) -> _Rel:
     items = [*_named(below.columns, left), *(aliased(col(right, f), f) for f in node.figures)]
     query = exp.Select(expressions=items).from_(rows)
     if node.on:
-        on = all_of([exp.NullSafeEQ(this=col(left, k), expression=col(right, k)) for k in node.on])
+        # Each key in the type it is written in (I14): the groups' and these figures' alike.
+        types = {o.name: o.sql_type for o in node.other.outputs}
+        on = same_keys(left, right, [(k, types[k]) for k in node.on])
         query = query.join(figures, on=on, join_type="LEFT")
     else:
         query = query.join(figures, join_type="CROSS")
     return _Rel(query, (*below.columns, *node.figures), below.ctes)
+
+
+_FLOATS = ("REAL", "DOUBLE")
+_NUMBERS = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", *_FLOATS)
+
+
+def same_keys(left: str, right: str, keys: list[tuple[str, str]]) -> exp.Expr:
+    """The rows `left` joined to the rows `right` on each key (its name, the SQL type a
+    group key is written in: single._key_outputs) not distinct from theirs: a key of no
+    value meets a key of no value. Trino hashes a join on its equalities alone; on IS NOT
+    DISTINCT FROM alone it compares every pair of rows (Athena, a LEFT JOIN of 1e5 rows a
+    side: 172 s, on this condition 0.6 s). So beside each IS NOT DISTINCT FROM, an
+    equality of the two keys, each of no value put at a value of its type, a NaN there
+    too (NaN = NaN is false on Trino, true on DuckDB): true of every two keys not
+    distinct, it hashes every pair met, and IS NOT DISTINCT FROM keeps of them the very
+    pairs it alone keeps (a key of no value, never the value it is put at). A key of a
+    type of no such value here (an ARRAY, whose `=` is NULL of a NULL element) is met by
+    IS NOT DISTINCT FROM alone."""
+    met: list[exp.Expr] = []
+    for name, sql_type in keys:
+        mine, theirs = col(left, name), col(right, name)
+        zero = _zero(sql_type)
+        if zero is not None:
+            met.append(
+                exp.EQ(
+                    this=_at_zero(mine, sql_type, zero),
+                    expression=_at_zero(theirs, sql_type, zero),
+                )
+            )
+        met.append(exp.NullSafeEQ(this=mine, expression=theirs))
+    on = all_of(met)
+    assert on is not None
+    return on
+
+
+def _zero(sql_type: str) -> exp.Expr | None:
+    """The value of the type a key of no value stands at (same_keys): any of the type
+    would do, the IS NOT DISTINCT FROM beside telling the two apart."""
+    if sql_type in _NUMBERS or sql_type.startswith("DECIMAL"):
+        return cast(number(0), sql_type)
+    if sql_type == "VARCHAR":
+        return string("")
+    if sql_type == "BOOLEAN":
+        return exp.false()
+    if sql_type in ("DATE", "TIMESTAMP"):
+        return cast(string("1970-01-01"), sql_type)
+    return None
+
+
+def _at_zero(key: exp.Expr, sql_type: str, zero: exp.Expr) -> exp.Expr:
+    """A key, of no value at `zero`; a REAL's or a DOUBLE's NaN at it too."""
+    if sql_type in _FLOATS:
+        key = exp.Case(ifs=[exp.If(this=exp.not_(exp.IsNan(this=key.copy())), true=key.copy())])
+    return exp.Coalesce(this=key.copy(), expressions=[zero.copy()])
