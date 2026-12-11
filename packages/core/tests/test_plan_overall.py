@@ -9,7 +9,7 @@ import math
 import sys
 from collections import Counter
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
 
@@ -397,6 +397,7 @@ KEY_ZEROS = {
     "float": ("CAST(0 AS REAL)", True),
     "date": ("CAST('1970-01-01' AS DATE)", False),
     "timestamp": ("CAST('1970-01-01' AS TIMESTAMP)", False),
+    "time": ("CAST('00:00:00' AS TIME)", False),
     "boolean": ("FALSE", False),
 }
 # Of each, the sites rows are of: of no value, the zero, others (a DOUBLE's and a REAL's
@@ -413,6 +414,7 @@ SITES = {
     "float": [None, 0.0, -0.0, NAN, INF, -INF, 1.5],
     "date": [None, date(1970, 1, 1), date(2026, 7, 1)],
     "timestamp": [None, datetime(1970, 1, 1), datetime(2026, 7, 1, 10, 0, 0, 123000)],
+    "time": [None, time(0, 0), time(10, 0, 0, 123000), time(10, 0, 0, 124000)],
     "boolean": [None, False, True],
 }
 TAKEN = {**JULY, "column": {"table": "lab.readings", "column": "taken_on"}}
