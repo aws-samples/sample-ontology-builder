@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import threading
 
 import pytest
@@ -309,14 +310,6 @@ def test_compose_parser_refuses_a_flag_not_a_boolean_twice_or_another_key(raw):
 @pytest.mark.parametrize(
     "raw",
     [
-        '{"sections":[]}',
-        '{"sections":[{"text":"answer"}]}',
-        '{"sections":[{"references":["doc-1"]}]}',
-        '{"sections":[{"text":"answer","references":[]}]}',
-        '{"sections":[{"text":"answer","references":"doc-1"}]}',
-        '{"sections":[{"text":"answer","references":[1]}]}',
-        '{"sections":[{"text":"answer","references":[{"id":"doc-1"}]}]}',
-        '{"sections":[{"text":"answer","references":["doc-1"],"secret":"private"}]}',
         '{"sections":[{"text":"first","text":"replacement","references":["doc-1"]}]}',
         '{"sections":[{"text":"answer","references":["doc-1",]}]}',
         '{"sections":[{"text":"bad\\escape","references":["doc-1"]}]}',
@@ -336,19 +329,82 @@ def test_compose_parser_refuses_malformed_or_repaired_answers(raw):
         parser.answer()
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        compose_json(section("x" * 6001)),
-        compose_json(*[section("x" * 5500) for _ in range(3)]),
-        compose_json(*[section() for _ in range(13)]),
-        compose_json(section(references=[f"doc-{i}" for i in range(21)])),
-        '{"sections":[{"text":"' + "가" * 54_000,
-    ],
-)
-def test_compose_parser_bounds_sections_text_references_and_input_bytes(raw):
+def test_compose_parser_bounds_its_input_bytes():
     with pytest.raises(ValueError):
-        ComposedSections().take(raw)
+        ComposedSections().take('{"sections":[{"text":"' + "가" * 54_000)
+
+
+# Answers the schema refuses (AnswerPiece, GroundedAnswer and resolve's display budget):
+# each written whole, the sections released before the refused one, the fields said.
+REFUSED_BY_ITS_SCHEMA = [
+    ('{"sections":[]}', 0, "sections"),
+    ('{"procedure_asked":true}', 0, "sections"),
+    ('{"sections":[{"text":"answer"}]}', 0, "references"),
+    ('{"sections":[{"references":["doc-1"]}]}', 0, "text"),
+    ('{"sections":[{"text":"","references":["doc-1"]}]}', 0, "text"),
+    ('{"sections":[{"text":"answer","references":[]}]}', 0, "references"),
+    ('{"sections":[{"text":"answer","references":"doc-1"}]}', 0, "references"),
+    ('{"sections":[{"text":"answer","references":[1]}]}', 0, "references"),
+    ('{"sections":[{"text":"answer","references":[{"id":"doc-1"}]}]}', 0, "references"),
+    ('{"sections":[{"text":"answer","references":["doc-1"],"secret":"private"}]}', 0, "extra"),
+    ('{"sections":[{"text":1,"references":["doc-1"],"secret":"private"}]}', 0, "extra,text"),
+    (compose_json(section("x" * 6001)), 0, "text"),
+    (compose_json(section(references=[f"doc-{i}" for i in range(21)])), 0, "references"),
+    (compose_json(section(), section("x" * 6001)), 1, "text"),
+    (compose_json(*[section("x" * 5500) for _ in range(3)]), 2, "text"),
+    (compose_json(*[section() for _ in range(13)]), 12, "sections"),
+]
+
+
+def read_turn():
+    """A turn that read the documents the sections cite (answer_grounding.references)."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        graph_references={},
+        source_revisions={f"doc-{i}": {"analysis_version": 1} for i in range(21)},
+        calls=[],
+        question_ids=[],
+        knowledge_version=1,
+    )
+
+
+@pytest.mark.parametrize(("raw", "released", "fields"), REFUSED_BY_ITS_SCHEMA)
+@pytest.mark.parametrize("width", [1, 7, 100_000])
+def test_an_answer_its_schema_refuses_is_given_back_whole_for_the_host_to_refuse(
+    raw, released, fields, width, caplog
+):
+    from application.questions.answer_grounding import resolve
+
+    parser = ComposedSections()
+    emitted = []
+    with caplog.at_level(logging.WARNING, logger="adapters.models.agent_streaming"):
+        for start in range(0, len(raw), width):
+            emitted.extend(parser.take(raw[start : start + width]))
+        written = parser.answer()
+    # The sections before it stand; none after it is released.
+    assert emitted == json.loads(raw).get("sections", [])[:released]
+    # As written, never repaired: the host refuses it as it refuses it unstreamed.
+    assert written == json.loads(raw)
+    with pytest.raises(ValueError):
+        resolve(read_turn(), written)
+    assert caplog.messages == [f"compose.section_unread index={released} fields={fields}"]
+
+
+def test_what_the_schema_refused_is_said_in_the_trace_by_its_fields_names_alone(caplog):
+    from core.query.execution_trace import Trace, tracing
+
+    secret = "PRIVATE_DOCUMENT_PHRASE"
+    trace = Trace({"question_id": "q", "turn_id": "t"})
+    written = '{"sections":[{"text":"' + secret + '","references":[{"secret":"' + secret + '"}]}]}'
+    with tracing(trace), caplog.at_level(logging.WARNING):
+        parser = ComposedSections()
+        assert parser.take(written) == []
+        assert parser.answer() == json.loads(written)
+    (span,) = [s for s in trace.spans if s["kind"] == "compose.section"]
+    assert span["status"] == "failed" and span["error_type"] == "ValidationError"
+    assert (span["index"], span["unread"]) == (0, ["references"])
+    assert secret not in json.dumps(trace.spans) and secret not in caplog.text
 
 
 def test_compose_parser_callback_values_cannot_mutate_the_final_answer():
@@ -454,6 +510,44 @@ def test_compose_uses_asked_as_chosen_call_when_schema_has_no_strict_form():
     assert request["toolConfig"]["toolChoice"] == {"auto": {}}
     assert "outputConfig" not in request
     assert "compose_answer" in request["system"][-1]["text"]
+
+
+@pytest.mark.parametrize("structured", [True, False])
+def test_compose_gives_back_a_section_its_schema_refuses_in_the_call_as_written(structured):
+    # A text past 6,000 characters (a bound structured output does not hold): the section
+    # before it is released, none from it on, and the call is the answer as written, for
+    # compose_answer's execution to refuse as it refuses the answer composed unstreamed.
+    first, refused, after = section(), section("x" * 6001), section("이후 단락")
+    written = compose_json(first, refused, after)
+    tool = compose_tool()
+    if structured:
+        events = [delta(0, text=written[:30]), delta(0, text=written[30:])]
+        stop = "end_turn"
+    else:
+        tool["toolSpec"]["inputSchema"]["json"]["additionalProperties"] = {"type": "string"}
+        events = [
+            tool_start(index=0),
+            delta(0, toolUse={"input": written[:30]}),
+            delta(0, toolUse={"input": written[30:]}),
+        ]
+        stop = "tool_use"
+    events += [
+        {"contentBlockStop": {"contentBlockIndex": 0}},
+        {"messageStop": {"stopReason": stop}},
+        {"metadata": {"usage": {"inputTokens": 10, "outputTokens": 2000}}},
+    ]
+    emitted = []
+
+    async def published(piece):
+        emitted.append(piece)
+
+    client = ComposeClient(events)
+    reply = compose(client, published, tools=[tool])
+    assert emitted == [first]
+    (call,) = [block["toolUse"] for block in reply.content if "toolUse" in block]
+    assert call["name"] == "compose_answer" and call["input"] == json.loads(written)
+    assert reply.stop == "tool_use" and reply.output_tokens == 2000
+    assert len(client.requests) == 1 and client.source.closed
 
 
 @pytest.mark.parametrize("structured", [True, False])
@@ -577,8 +671,10 @@ def test_chosen_composition_refuses_additional_tools_without_another_public_sect
 
 def test_composition_parser_errors_do_not_echo_private_input():
     secret = "PRIVATE_DOCUMENT_PHRASE"
+    # A key written twice: refused, never one of them kept (a section the schema refuses
+    # raises nothing: test_what_the_schema_refused_is_said_in_the_trace_...).
     malformed = (
-        '{"sections":[{"text":"' + secret + '","references":[{"secret":"' + secret + '"}]}]}'
+        '{"sections":[{"text":"' + secret + '","text":"' + secret + '","references":["d"]}]}'
     )
     with pytest.raises(ValueError) as failure:
         ComposedSections().take(malformed)
