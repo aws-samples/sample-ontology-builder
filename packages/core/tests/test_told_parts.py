@@ -447,3 +447,116 @@ def test_a_number_with_a_unit_or_particle_of_another_script_is_read():
     assert numbers("2倍") == [2.0]
     assert numbers("1,000원") == [1000.0]
     assert numbers("q3 값과 x2, v1.2") == []
+
+
+# A reply telling how to order the rows it classes, and the part the writer lists for it
+# as the SQL writes it: an order, no value of a row (BIRD-Interact polar_3).
+SORTED = Told(
+    "reliability classification",
+    "High when LSSR >= 0.8, Moderate when 0.6 <= LSSR < 0.8, Low otherwise. "
+    "Sort by LSSR from highest to lowest.",
+)
+CLASSED = (
+    "SELECT code, lssr AS score, CASE WHEN lssr >= 0.8 THEN 'High' WHEN lssr >= 0.6 "
+    "THEN 'Moderate' ELSE 'Low' END AS c FROM t"
+)
+SORT = "Sort by LSSR from highest to lowest."
+SENT = [("part", "DESC")]
+
+
+def _sort_unheld(sql: str, value: str = "DESC", output: str = "") -> list[tuple[str, str]]:
+    part = ToldPart(quote=SORT, applied=True, values=[value], output=output)
+    return [(u.kind, u.missing) for u in unheld([Told("order", SORT)], [part], sql)]
+
+
+def test_an_order_a_part_lists_is_held_by_the_order_the_sql_writes_for_its_output():
+    # Listed as the SQL writes it (DESC), naming no output: held by the rows' order.
+    sql = f"{CLASSED} ORDER BY lssr DESC, code"
+    assert unheld([SORTED], [ToldPart(quote=SORT, applied=True, values=["DESC"])], sql) == []
+    assert unheld([SORTED], [ToldPart(quote=SORT, applied=True)], sql) == []
+    # Its output by its name, its position or its expression (case, quote marks, a table
+    # alias aside), its nulls placed either way it did not say (polar_3: DESC NULLS LAST).
+    for key in ("score", '"SCORE"', "2", "lssr", "t.lssr", "(lssr)"):
+        sql = f"{CLASSED} ORDER BY {key} DESC NULLS LAST, code ASC"
+        assert _sort_unheld(sql, output="score") == [], key
+    # A set operation's ORDER BY orders its rows.
+    assert _sort_unheld(f"{CLASSED} UNION ALL {CLASSED} ORDER BY score DESC", output="score") == []
+
+
+def test_an_order_told_that_the_sql_does_not_write_or_writes_the_other_way_is_unheld():
+    assert _sort_unheld(f"{CLASSED} ORDER BY score DESC", output="score") == []
+    assert _sort_unheld(CLASSED) == SENT
+    assert _sort_unheld(f"{CLASSED} ORDER BY lssr") == SENT
+    # Its output named: ordered the other way, or not at all, beside another key ordered so.
+    assert _sort_unheld(f"{CLASSED} ORDER BY lssr ASC, code DESC", output="score") == SENT
+    assert _sort_unheld(f"{CLASSED} ORDER BY code DESC", output="score") == SENT
+    # Naming none, it names no key: a key of the rows ordered so holds it.
+    assert _sort_unheld(f"{CLASSED} ORDER BY lssr ASC, code DESC") == []
+
+
+def test_an_ascending_order_is_held_by_an_ascending_key_written_or_by_sql_s_default():
+    for key in ("lssr", "lssr ASC", "score ASC NULLS LAST"):
+        assert _sort_unheld(f"{CLASSED} ORDER BY {key}", value="ASC", output="score") == [], key
+    assert _sort_unheld(f"{CLASSED} ORDER BY lssr DESC", value="asc") == [("part", "asc")]
+
+
+def test_where_the_nulls_go_is_held_only_where_the_part_says_it_as_the_sql_runs():
+    # Said with no place for the nulls: held wherever the SQL puts them.
+    assert _sort_unheld(f"{CLASSED} ORDER BY lssr DESC NULLS FIRST", output="score") == []
+    # Said with it: where they go as the SQL runs, Trino's last when it writes none.
+    for value, key in (
+        ("DESC NULLS FIRST", "lssr DESC NULLS FIRST"),
+        ("DESC NULLS LAST", "lssr DESC"),
+        ("NULLS LAST", "lssr"),
+    ):
+        assert _sort_unheld(f"{CLASSED} ORDER BY {key}", value=value, output="score") == []
+    for value, key in (("DESC NULLS FIRST", "lssr DESC"), ("nulls first", "lssr NULLS LAST")):
+        sql = f"{CLASSED} ORDER BY {key}"
+        assert _sort_unheld(sql, value=value, output="score") == [("part", value)]
+
+
+def test_a_window_s_or_an_aggregate_s_order_holds_the_order_of_the_figure_it_computes():
+    ranked = "SELECT code, RANK() OVER (ORDER BY lssr DESC) AS place FROM t ORDER BY place"
+    assert _sort_unheld(ranked, output="place") == []
+    listed = "SELECT ARRAY_AGG(code ORDER BY lssr DESC) AS codes FROM t"
+    assert _sort_unheld(listed, output="codes") == []
+    # It orders no rows of the answer: no part naming no output, nor another output, by it.
+    assert _sort_unheld(ranked) == SENT
+    assert _sort_unheld(f"{ranked}, code", output="code") == SENT
+
+
+def test_a_subquery_s_order_holds_only_when_it_cuts_the_rows_it_keeps():
+    inner = "SELECT code, lssr AS score FROM t ORDER BY lssr DESC"
+    assert _sort_unheld(f"SELECT * FROM ({inner} LIMIT 10) AS s") == []
+    sql = f"SELECT s.code, s.score FROM ({inner} FETCH FIRST 10 ROWS ONLY) AS s"
+    assert _sort_unheld(sql, output="score") == []
+    # One cutting none orders nothing the answer keeps (Trino drops it).
+    assert _sort_unheld(f"SELECT * FROM ({inner}) AS s") == SENT
+    assert _sort_unheld(f"WITH s AS ({inner}) SELECT code, score FROM s", output="score") == SENT
+
+
+def test_a_value_of_a_row_that_spells_an_order_is_held_only_as_written():
+    kept = Told(
+        "flagged",
+        "Keep the rows whose status is 'DESC'. Sort them by LSSR from highest to lowest.",
+    )
+    status = ToldPart(
+        quote="Keep the rows whose status is 'DESC'.",
+        applied=True,
+        values=["DESC"],
+        columns=["status"],
+    )
+    order = ToldPart(
+        quote="Sort them by LSSR from highest to lowest.", applied=True, values=["DESC"]
+    )
+    held = "SELECT code FROM t WHERE status = 'DESC' ORDER BY lssr DESC"
+    assert unheld([kept], [status, order], held) == []
+    # The status left out beside an ORDER BY ... DESC: the value missing, the order held.
+    lost = unheld([kept], [status, order], "SELECT code FROM t ORDER BY status DESC, lssr DESC")
+    assert [(u.words, u.missing) for u in lost] == [(status.quote, "DESC")]
+    # A value the writer itself writes between quote marks is a text too.
+    said = Told("flagged", "Keep the rows whose status is DESC.")
+    text = ToldPart(quote=said.words, applied=True, values=["'DESC'"], columns=["status"])
+    assert unheld([said], [text], "SELECT code FROM t WHERE status = 'DESC'") == []
+    ordered = unheld([said], [text], "SELECT code FROM t ORDER BY status DESC")
+    assert [u.missing for u in ordered] == ["'DESC'"]
