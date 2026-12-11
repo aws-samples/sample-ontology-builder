@@ -45,11 +45,14 @@ test('every Athena connection offers current or external AWS accounts', async ({
   await page.goto(`/projects/${id}`);
   await page.getByRole('button', { name: '데이터베이스 연결', exact: true }).click();
   const dialog = page.getByRole('dialog');
+  // A relational DB opens on the DBs Knoria finds where its install makes connections
+  // (ManagedConnect); this API makes none (discovery answers 404), so it opens on the
+  // catalog made by hand, as the other connectors do.
   for (const [method, field, value] of [
     ['AWS Glue Data Catalog', '', ''],
     ['S3 Tables', 'S3 테이블 버킷', 'our-lake'],
-    ['JDBC', 'Athena 카탈로그', 'postgres'],
-    ['커스텀 커넥터', 'Athena 카탈로그', 'custom'],
+    ['관계형 DB', 'Athena 카탈로그', 'postgres'],
+    ['기타 Athena 커넥터', 'Athena 카탈로그', 'custom'],
   ]) {
     await dialog.getByRole('button', { name: new RegExp(method!) }).click();
     await expect(dialog.getByRole('button', { name: /현재 AWS 계정/ })).toBeVisible();
