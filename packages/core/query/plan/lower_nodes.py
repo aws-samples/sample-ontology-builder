@@ -755,8 +755,6 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
 
 
 PRESENT = "present"
-# Stands for no value when the groups of two parts are joined: NULL meets NULL.
-_MISSING = "∅"
 
 
 def _axis_grain(meet: Meet) -> str | None:
@@ -772,11 +770,20 @@ def _axis_grain(meet: Meet) -> str | None:
 
 def _met(ctx: _Lowering, meet: Meet) -> _Rel:
     """The parts FULL OUTER JOINed on the whole grain (each marked, so a group a part
-    lacks is told from its figure unknown), each part's figures where it has no row by
-    §2.3's rule, then the ratios of two parts' figures."""
+    lacks is told from its figure unknown), a part's group meeting the group of the parts
+    before whose keys are not distinct from its own (same_keys: no value meets no value,
+    and only it), each part's figures where it has no row by §2.3's rule, then the ratios
+    of two parts' figures."""
     rels = [_relation(ctx, p) for p in meet.parts]
     marked = [_extended(ctx, r, [(PRESENT, number(1))]) for r in rels]
     aliases = [ctx.names("p") for _ in rels]
+    # Each key in the type the parts write it in (one: derived._across refuses parts whose
+    # keys differ in it).
+    types = {
+        o.name: o.sql_type
+        for p in meet.parts
+        for o in (p.question if isinstance(p, Combine) else p).outputs
+    }
 
     def key(name: str, upto: int) -> exp.Expr:
         values = [col(a, name) for a in aliases[:upto]]
@@ -784,19 +791,11 @@ def _met(ctx: _Lowering, meet: Meet) -> _Rel:
             values[0] if len(values) == 1 else exp.Coalesce(this=values[0], expressions=values[1:])
         )
 
-    def joined(value: exp.Expr) -> exp.Expr:
-        return exp.Coalesce(this=cast(value, "VARCHAR"), expressions=[string(_MISSING)])
-
     source = exp.Select().from_(subquery(marked[0].query, aliases[0]))
     for k in range(1, len(marked)):
         part = subquery(marked[k].query, aliases[k])
         if meet.on:
-            on = all_of(
-                [
-                    exp.EQ(this=joined(key(n, k)), expression=joined(col(aliases[k], n)))
-                    for n in meet.on
-                ]
-            )
+            on = same_keys([(key(n, k), col(aliases[k], n), types[n]) for n in meet.on])
             source = source.join(exp.Join(this=part, on=on, side="FULL", kind="OUTER"))
         else:
             source = source.join(part, join_type="CROSS")
@@ -1170,7 +1169,7 @@ def _beside(ctx: _Lowering, node: Beside) -> _Rel:
     if node.on:
         # Each key in the type it is written in (I14): the groups' and these figures' alike.
         types = {o.name: o.sql_type for o in node.other.outputs}
-        on = same_keys(left, right, [(k, types[k]) for k in node.on])
+        on = same_keys([(col(left, k), col(right, k), types[k]) for k in node.on])
         query = query.join(figures, on=on, join_type="LEFT")
     else:
         query = query.join(figures, join_type="CROSS")
@@ -1181,10 +1180,10 @@ _FLOATS = ("REAL", "DOUBLE")
 _NUMBERS = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", *_FLOATS)
 
 
-def same_keys(left: str, right: str, keys: list[tuple[str, str]]) -> exp.Expr:
-    """The rows `left` joined to the rows `right` on each key (its name, the SQL type a
-    group key is written in: single._key_outputs) not distinct from theirs: a key of no
-    value meets a key of no value. Trino hashes a join on its equalities alone; on IS NOT
+def same_keys(keys: list[tuple[exp.Expr, exp.Expr, str]]) -> exp.Expr:
+    """Two rows met on each key (one row's, the other's, the SQL type a group key is
+    written in: single._key_outputs) not distinct from the other: a key of no value meets
+    a key of no value, and only it. Trino hashes a join on its equalities alone; on IS NOT
     DISTINCT FROM alone it compares every pair of rows (Athena, a LEFT JOIN of 1e5 rows a
     side: 172 s, on this condition 0.6 s). So beside each IS NOT DISTINCT FROM, an
     equality of the two keys, each of no value put at a value of its type, a NaN there
@@ -1192,10 +1191,11 @@ def same_keys(left: str, right: str, keys: list[tuple[str, str]]) -> exp.Expr:
     distinct, it hashes every pair met, and IS NOT DISTINCT FROM keeps of them the very
     pairs it alone keeps (a key of no value, never the value it is put at). A key of a
     type of no such value here (an ARRAY, whose `=` is NULL of a NULL element) is met by
-    IS NOT DISTINCT FROM alone."""
+    IS NOT DISTINCT FROM alone. A FULL OUTER JOIN (_met) Trino plans alike, IS NOT
+    DISTINCT FROM the filter beside the hashed equality, a row it keeps no pair of
+    written once, met by none."""
     met: list[exp.Expr] = []
-    for name, sql_type in keys:
-        mine, theirs = col(left, name), col(right, name)
+    for mine, theirs, sql_type in keys:
         zero = _zero(sql_type)
         if zero is not None:
             met.append(
@@ -1221,6 +1221,8 @@ def _zero(sql_type: str) -> exp.Expr | None:
         return exp.false()
     if sql_type in ("DATE", "TIMESTAMP"):
         return cast(string("1970-01-01"), sql_type)
+    if sql_type == "TIME":
+        return cast(string("00:00:00"), sql_type)
     return None
 
 

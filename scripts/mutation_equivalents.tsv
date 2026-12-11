@@ -138,9 +138,6 @@ C	lower_rows	_last_day	alias = q.names("l")	alias = q.names(None)	alias prefix: 
 C	lower_nodes	_met	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names("K")	alias prefix: Names makes each alias unique whatever its prefix
 C	lower_nodes	_met	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names("XXkXX")	alias prefix: Names makes each alias unique whatever its prefix
 C	lower_nodes	_met	alias = taken[day.table.id] = ctx.names("k")	alias = taken[day.table.id] = ctx.names(None)	alias prefix: Names makes each alias unique whatever its prefix
-C	lower_nodes	_met	aliases = [ctx.names("p") for _ in rels]	aliases = [ctx.names("P") for _ in rels]	alias prefix: Names makes each alias unique whatever its prefix
-C	lower_nodes	_met	aliases = [ctx.names("p") for _ in rels]	aliases = [ctx.names("XXpXX") for _ in rels]	alias prefix: Names makes each alias unique whatever its prefix
-C	lower_nodes	_met	aliases = [ctx.names("p") for _ in rels]	aliases = [ctx.names(None) for _ in rels]	alias prefix: Names makes each alias unique whatever its prefix
 C	lower_nodes	_rows	q.base = q.names("q")	q.base = q.names("Q")	alias prefix: Names makes each alias unique whatever its prefix
 C	lower_nodes	_rows	q.base = q.names("q")	q.base = q.names("XXqXX")	alias prefix: Names makes each alias unique whatever its prefix
 C	lower_nodes	_rows	q.base = q.names("q")	q.base = q.names(None)	alias prefix: Names makes each alias unique whatever its prefix
