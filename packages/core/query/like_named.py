@@ -13,7 +13,8 @@ those same words. What is checked is structure, never a list of words:
   the question says at least two of its word's tokens (all of a one-token form: its
   abbreviation), as linking tokenizes them;
 - the answer reads a column whose name, label or synonyms say a token the question and
-  the figure's word share: the like-named column read for it;
+  the figure's word share: the like-named column read for it (of a spec's, never a key,
+  the catalog's identifier: counted or shown as the row's label, it reads no figure);
 - it reads that column apart from the formula: none of the formula's columns anywhere
   (the column no term of it), or, the column a term of the formula itself ("TSS = (1 -
   TempDevCount/100) x ... x TempStabIdx"), at a place (an output, a condition) reading
@@ -199,7 +200,7 @@ def sql_misread(
 def spec_misread(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec) -> list[Unheld]:
     """The documents' formulas the question names that the spec's figures read as a
     like-named column: its measures' columns, its metrics' and its dimensions' (a figure
-    shown per row), its own and inner (module docstring)."""
+    shown per row), its own and inner, a key among them none (module docstring)."""
     if not spec.answerable or not question.strip():
         return []
     queries: list[QuerySpec | InnerQuery] = [spec, *([spec.over] if spec.over else [])]
@@ -238,4 +239,10 @@ def spec_misread(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec) ->
         others = own - {column}
         return bool(others) if column in own else not others & names
 
-    return _misread(snapshot, question, read, [], apart)
+    # A key (the catalog's identifier) reads no figure: counted, it counts the records;
+    # shown, it labels the row. Its name or label may say the figure's words (BIRD-Interact
+    # cross_db_2: a count of vendortrace, "Vendor trace ID", for "vendor risk level") with
+    # no stored figure read in place of the formula, so it is no like-named column; it stays
+    # among `names`, the columns `apart` finds read.
+    figures = [c for c in read if c.role != "identifier"]
+    return _misread(snapshot, question, figures, [], apart)
