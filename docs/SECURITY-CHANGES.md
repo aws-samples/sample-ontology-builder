@@ -278,3 +278,11 @@
 - **되돌리기**: 이 커밋 이전 App으로 배포(`rollback-to`).
   - behavior, FLE 설정·프로필·PublicKey, 배포용 함수가 지워진다. KMS 키는 30일 대기 뒤 지워진다.
   - 화면과 API는 같은 App 배포라 함께 옛 JSON 경로로 돌아간다.
+
+### 2026-12-11 — Ontop 이미지의 Java 런타임을 Amazon Corretto 21로
+
+- **바뀐 것**: Ontop 이미지가 Eclipse Temurin 21(Docker Hub, Ubuntu 22.04) 대신 Amazon Corretto 21 headless(public ECR, Amazon Linux 2023)를 쓴다. digest로 고정한다(`packages/apps/ontop/Dockerfile`). 이제 Docker Hub에서 받는 기본 이미지는 없다.
+- **함께 바뀐 것**: AWS CLI가 Ubuntu 패키지의 v1에서 Amazon Linux의 v2(2.38.0)로 바뀐다. router가 쓰는 `aws dynamodb get-item --query --output text`와 `aws s3 cp --only-show-errors`는 v2에서도 같다. router는 Python 3.10 이상의 문법을 쓰는데 Amazon Linux의 python3은 3.9라서, router는 python3.12로 돈다(`entrypoint.sh`). 이미지는 469MB에서 755MB로 커진다(arm64, 로컬 빌드).
+- **라이선스**: Corretto도 OpenJDK 배포판이라 GPL-2.0 + Classpath 예외다. 수정 없이 런타임으로 실행만 한다(`THIRD-PARTY-LICENSES.md`).
+- **확인**: 두 이미지를 같은 지식 파일로 로컬에서 띄워 SPARQL 세 개의 SQL을 비교했다. 둘은 바이트까지 같았다. 하나는 Ontop이 붙이는 별칭 번호만 달랐는데, 같은 이미지를 다시 시작해도 바뀌는 번호다(Corretto는 다시 시작한 Temurin과 같은 SQL을 냈다). 노출(포트, 경로, 보안 그룹)과 권한은 바뀌지 않는다.
+- **배포**: 다음 App 배포에서 Ontop 태스크가 새 이미지로 바뀐다. 배포 뒤 Ontop 준비(`/ontop/prepare`)와 한 질문의 Ontop 경로를 본다.

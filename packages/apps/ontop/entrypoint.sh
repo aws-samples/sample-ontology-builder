@@ -5,7 +5,7 @@
 # /ontop/reformulate is not served (404).
 set -euo pipefail
 if [[ -n "${KNORIA_TABLE_NAME:-}" ]]; then
-  exec python3 /opt/ontop/router.py
+  exec python3.12 /opt/ontop/router.py
 fi
 # Athena engine 3 is Trino. The driver never connects; the factories make the SQL Athena's.
 cat > /knowledge/ontop.properties <<PROPERTIES

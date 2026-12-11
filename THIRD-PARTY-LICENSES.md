@@ -890,4 +890,4 @@ The search service (`packages/search_service`, `cargo metadata`), every crate it
 |---|---|---|
 | Ontop | `packages/apps/ontop/Dockerfile` | Apache-2.0 |
 | Trino JDBC driver | `packages/apps/ontop/Dockerfile` | Apache-2.0 |
-| Eclipse Temurin (the Ontop image's Java runtime) | `packages/apps/ontop/Dockerfile` | GPL-2.0 WITH Classpath-exception-2.0 (run unmodified as the runtime) |
+| Amazon Corretto 21 (the Ontop image's Java runtime) | `packages/apps/ontop/Dockerfile` | GPL-2.0 WITH Classpath-exception-2.0 (run unmodified as the runtime) |
