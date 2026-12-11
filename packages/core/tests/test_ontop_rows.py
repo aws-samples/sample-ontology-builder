@@ -326,6 +326,12 @@ PREFIX = str(column_property(SNAPSHOT, "dw.sales", "amt")).rsplit("/", 1)[0] + "
         (f"PREFIX c: <{PREFIX}> SELECT (SUM(?a) AS ?s) WHERE {{ ?r c:amt ?a }}", ["획득량"]),
         # ; and , lists.
         (f'SELECT (SUM(?a) AS ?s) WHERE {{ ?r {DT} "{DAY}" ; {AMT} ?a , ?b }}', ["획득량"]),
+        # And inside NOT EXISTS, where the parser keeps each list as one run of terms.
+        (
+            f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {AMT} ?a "
+            f'FILTER NOT EXISTS {{ ?r {DT} "{DAY}" ; {AMT} ?b , ?c }} }}',
+            ["획득량"],
+        ),
         ("SELECT (SUM(xsd:decimal(?a)) AS ?s) WHERE { ?r " + AMT + " ?a }", ["획득량"]),
         # An expression over the figure: it is still what is summed.
         (f"SELECT (SUM(?a * 2) AS ?s) WHERE {{ ?r {AMT} ?a }}", ["획득량"]),
@@ -362,6 +368,13 @@ def test_a_synonym_alone_is_no_namesake_and_unreadable_sparql_fails_closed():
         unmapped_namesakes(SHARED, f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {AMT}/{AMT} ?a }}")
     with pytest.raises(Unreadable):
         unmapped_namesakes(SHARED, "SELECT (SUM(?v) AS ?s) WHERE { ?r ?p ?v }")
+    # A path second in a NOT EXISTS's ; list, read there as it is alone.
+    with pytest.raises(Unreadable):
+        unmapped_namesakes(
+            SHARED,
+            f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {AMT} ?a "
+            f"FILTER NOT EXISTS {{ ?r {DT} ?d ; {AMT}/{AMT} ?b }} }}",
+        )
 
 
 def test_sparql_is_parsed_one_at_a_time_across_threads():

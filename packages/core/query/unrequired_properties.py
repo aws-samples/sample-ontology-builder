@@ -33,7 +33,7 @@ from rdflib.term import Identifier
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.ontop_rows import mapped_joins, mapped_tables
 from core.knowledge.rdf import column_property, join_property, table_class
-from core.query.sparql import _nodes, _variables, asked_periods, parse
+from core.query.sparql import _nodes, _triple_patterns, _variables, asked_periods, parse
 
 Triple = tuple[Variable, URIRef, Variable]
 
@@ -85,8 +85,7 @@ def _triples(algebra: Any) -> Iterator[tuple[Any, Any, Any]]:
     """Every triple pattern of the query, a FILTER's EXISTS's too."""
     for node in _nodes(algebra):
         if node.name in ("BGP", "TriplesBlock"):
-            for triple in node["triples"]:
-                yield tuple(triple)
+            yield from _triple_patterns(node)
 
 
 def unrequired(snapshot: KnowledgeSnapshot, sparql: str) -> list[Triple]:

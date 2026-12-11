@@ -59,6 +59,8 @@ def test_a_fixed_value_and_an_in_list_bound_it():
         f'{{ {READ} FILTER(?d >= "2026-07-28") }} UNION {{ {READ} }}',
         f'?r {AMT} ?a . MINUS {{ ?r {DT} ?d FILTER(?d >= "2026-07-28") }}',
         f'?r {AMT} ?a . FILTER NOT EXISTS {{ ?r {DT} ?d FILTER(?d >= "2026-07-28") }}',
+        # Days in a NOT EXISTS's ; and , list, one run of the subject's terms to the parser.
+        f'?r {AMT} ?a . FILTER NOT EXISTS {{ ?r {AMT} ?b ; {DT} "2026-07-28" , "2026-07-29" }}',
         f'?r {AMT} ?a . {{ SELECT ?r WHERE {{ ?r {DT} ?d FILTER(?d >= "2026-07-28") }} }}',
         READ,
     ],
