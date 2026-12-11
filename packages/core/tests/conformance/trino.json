@@ -1935,8 +1935,7 @@
   {
    "name": "met.varchar",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (1, NULL), (2, '∅'), (3, ''), (4, 'a')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (10, NULL), (20, '∅'), (30, 'b')) AS v(i, k0)) AS p1 ON COALESCE(p0.\"k0\", '') = COALESCE(p1.\"k0\", '') AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" ORDER BY i0, i1",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), a VARCHAR key: NULL in both parts, '∅' in both, '' (its zero) and two keys each in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -1959,13 +1958,13 @@
       "30"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.varchar",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (1, NULL), (2, '∅'), (3, ''), (4, 'a')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (10, NULL), (20, '∅'), (30, 'b')) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), a VARCHAR key: NULL in both parts, '∅' in both, '' (its zero) and two keys each in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -1996,13 +1995,13 @@
       "30"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met.varchar_apart",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (1, NULL), (2, 'a')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (10, ''), (20, 'a')) AS v(i, k0)) AS p1 ON COALESCE(p0.\"k0\", '') = COALESCE(p1.\"k0\", '') AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" ORDER BY i0, i1",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), a VARCHAR key: NULL in one part, '' (its zero) in the other, one bucket of the hash, met by none; 'a' met",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2017,13 +2016,13 @@
       "10"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.varchar_apart",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (1, NULL), (2, 'a')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (10, ''), (20, 'a')) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), a VARCHAR key: NULL in one part, '' (its zero) in the other, one bucket of the hash, met by none; 'a' met",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2038,13 +2037,13 @@
       "10"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met.double",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS DOUBLE) AS k0 FROM (VALUES (1, NULL), (2, 'NaN'), (3, '-0'), (4, '1.5'), (5, 'Infinity')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS DOUBLE) AS k0 FROM (VALUES (10, NULL), (20, 'NaN'), (30, '0'), (40, '2.5'), (50, '-Infinity')) AS v(i, k0)) AS p1 ON COALESCE(CASE WHEN NOT IS_NAN(p0.\"k0\") THEN p0.\"k0\" END, CAST(0 AS DOUBLE)) = COALESCE(CASE WHEN NOT IS_NAN(p1.\"k0\") THEN p1.\"k0\" END, CAST(0 AS DOUBLE)) AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" ORDER BY i0, i1",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), a DOUBLE key: NULL, NaN, -0 with 0, an infinity and a number each in one part",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2075,13 +2074,13 @@
       "50"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.double",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS DOUBLE) AS k0 FROM (VALUES (1, NULL), (2, 'NaN'), (3, '-0'), (4, '1.5'), (5, 'Infinity')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS DOUBLE) AS k0 FROM (VALUES (10, NULL), (20, 'NaN'), (30, '0'), (40, '2.5'), (50, '-Infinity')) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), a DOUBLE key: NULL, NaN, -0 with 0, an infinity and a number each in one part",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2116,13 +2115,13 @@
       "50"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met.real",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS REAL) AS k0 FROM (VALUES (1, NULL), (2, 'NaN'), (3, '0'), (4, 'Infinity')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS REAL) AS k0 FROM (VALUES (10, NULL), (20, 'NaN'), (30, '-0'), (40, '-Infinity')) AS v(i, k0)) AS p1 ON COALESCE(CASE WHEN NOT IS_NAN(p0.\"k0\") THEN p0.\"k0\" END, CAST(0 AS REAL)) = COALESCE(CASE WHEN NOT IS_NAN(p1.\"k0\") THEN p1.\"k0\" END, CAST(0 AS REAL)) AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" ORDER BY i0, i1",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), a REAL key: NULL, NaN, 0 with -0, an infinity each in one part",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2145,13 +2144,13 @@
       "40"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.real",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS REAL) AS k0 FROM (VALUES (1, NULL), (2, 'NaN'), (3, '0'), (4, 'Infinity')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS REAL) AS k0 FROM (VALUES (10, NULL), (20, 'NaN'), (30, '-0'), (40, '-Infinity')) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), a REAL key: NULL, NaN, 0 with -0, an infinity each in one part",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2178,13 +2177,13 @@
       "40"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met.bigint",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS BIGINT) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '9223372036854775807')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS BIGINT) AS k0 FROM (VALUES (10, NULL), (20, '0'), (30, '-1')) AS v(i, k0)) AS p1 ON COALESCE(p0.\"k0\", CAST(0 AS BIGINT)) = COALESCE(p1.\"k0\", CAST(0 AS BIGINT)) AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" ORDER BY i0, i1",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), a BIGINT key: NULL and 0 (its zero) in both parts, the largest and -1 each in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2203,13 +2202,13 @@
       "30"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.bigint",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS BIGINT) AS k0 FROM (VALUES (1, NULL), (2, '0'), (3, '9223372036854775807')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS BIGINT) AS k0 FROM (VALUES (10, NULL), (20, '0'), (30, '-1')) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), a BIGINT key: NULL and 0 (its zero) in both parts, the largest and -1 each in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2228,13 +2227,13 @@
       "30"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met.decimal",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS DECIMAL(10, 2)) AS k0 FROM (VALUES (1, NULL), (2, '0.00'), (3, '1.50'), (4, '-1.25')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS DECIMAL(10, 2)) AS k0 FROM (VALUES (10, NULL), (20, '0'), (30, '1.5')) AS v(i, k0)) AS p1 ON COALESCE(p0.\"k0\", CAST(0 AS DECIMAL(10, 2))) = COALESCE(p1.\"k0\", CAST(0 AS DECIMAL(10, 2))) AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" ORDER BY i0, i1",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), a DECIMAL(10, 2) key: NULL and 0.00 (its zero) in both parts, 1.50 written 1.5 in the other, -1.25 in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2253,13 +2252,13 @@
       null
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.decimal",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS DECIMAL(10, 2)) AS k0 FROM (VALUES (1, NULL), (2, '0.00'), (3, '1.50'), (4, '-1.25')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS DECIMAL(10, 2)) AS k0 FROM (VALUES (10, NULL), (20, '0'), (30, '1.5')) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), a DECIMAL(10, 2) key: NULL and 0.00 (its zero) in both parts, 1.50 written 1.5 in the other, -1.25 in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2278,13 +2277,13 @@
       null
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met.date",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS DATE) AS k0 FROM (VALUES (1, NULL), (2, '1970-01-01')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS DATE) AS k0 FROM (VALUES (10, NULL), (20, '1970-01-01'), (30, '2026-07-01')) AS v(i, k0)) AS p1 ON COALESCE(p0.\"k0\", CAST('1970-01-01' AS DATE)) = COALESCE(p1.\"k0\", CAST('1970-01-01' AS DATE)) AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" ORDER BY i0, i1",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), a DATE key: NULL and 1970-01-01 (its zero) in both parts, one date in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2299,13 +2298,13 @@
       "30"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.date",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS DATE) AS k0 FROM (VALUES (1, NULL), (2, '1970-01-01')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS DATE) AS k0 FROM (VALUES (10, NULL), (20, '1970-01-01'), (30, '2026-07-01')) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), a DATE key: NULL and 1970-01-01 (its zero) in both parts, one date in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2320,13 +2319,13 @@
       "30"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met.timestamp",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS TIMESTAMP) AS k0 FROM (VALUES (1, NULL), (2, '1970-01-01 00:00:00')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS TIMESTAMP) AS k0 FROM (VALUES (10, '1970-01-01 00:00:00'), (20, '2026-07-01 10:00:00.123')) AS v(i, k0)) AS p1 ON COALESCE(p0.\"k0\", CAST('1970-01-01' AS TIMESTAMP)) = COALESCE(p1.\"k0\", CAST('1970-01-01' AS TIMESTAMP)) AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" ORDER BY i0, i1",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), a TIMESTAMP key: NULL in one part, 1970-01-01 00:00:00 (its zero) in both, one in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2341,13 +2340,13 @@
       "20"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.timestamp",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS TIMESTAMP) AS k0 FROM (VALUES (1, NULL), (2, '1970-01-01 00:00:00')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS TIMESTAMP) AS k0 FROM (VALUES (10, '1970-01-01 00:00:00'), (20, '2026-07-01 10:00:00.123')) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), a TIMESTAMP key: NULL in one part, 1970-01-01 00:00:00 (its zero) in both, one in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2362,13 +2361,13 @@
       "20"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met.boolean",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS BOOLEAN) AS k0 FROM (VALUES (1, NULL), (2, 'false')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS BOOLEAN) AS k0 FROM (VALUES (10, 'false'), (20, 'true')) AS v(i, k0)) AS p1 ON COALESCE(p0.\"k0\", FALSE) = COALESCE(p1.\"k0\", FALSE) AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" ORDER BY i0, i1",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), a BOOLEAN key: NULL in one part, FALSE (its zero) in both, TRUE in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2383,13 +2382,13 @@
       "20"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.boolean",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS BOOLEAN) AS k0 FROM (VALUES (1, NULL), (2, 'false')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS BOOLEAN) AS k0 FROM (VALUES (10, 'false'), (20, 'true')) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), a BOOLEAN key: NULL in one part, FALSE (its zero) in both, TRUE in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2404,13 +2403,13 @@
       "20"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met.composite",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0, CAST(k1 AS BIGINT) AS k1 FROM (VALUES (1, NULL, '0'), (2, '', NULL), (3, NULL, NULL), (4, '∅', '0')) AS v(i, k0, k1)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS VARCHAR) AS k0, CAST(k1 AS BIGINT) AS k1 FROM (VALUES (10, NULL, '0'), (20, '', '0'), (30, NULL, NULL), (40, '∅', NULL)) AS v(i, k0, k1)) AS p1 ON COALESCE(p0.\"k0\", '') = COALESCE(p1.\"k0\", '') AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" AND COALESCE(p0.\"k1\", CAST(0 AS BIGINT)) = COALESCE(p1.\"k1\", CAST(0 AS BIGINT)) AND p0.\"k1\" IS NOT DISTINCT FROM p1.\"k1\" ORDER BY i0, i1",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), a VARCHAR and a BIGINT key, either NULL or its zero, both, '∅' with 0 and with NULL",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2437,13 +2436,13 @@
       "40"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.composite",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0, CAST(k1 AS BIGINT) AS k1 FROM (VALUES (1, NULL, '0'), (2, '', NULL), (3, NULL, NULL), (4, '∅', '0')) AS v(i, k0, k1)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS VARCHAR) AS k0, CAST(k1 AS BIGINT) AS k1 FROM (VALUES (10, NULL, '0'), (20, '', '0'), (30, NULL, NULL), (40, '∅', NULL)) AS v(i, k0, k1)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') AND COALESCE(CAST(p0.\"k1\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k1\" AS VARCHAR), '∅') ORDER BY i0, i1",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), a VARCHAR and a BIGINT key, either NULL or its zero, both, '∅' with 0 and with NULL",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2470,13 +2469,13 @@
       "20"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met.three",
    "sql": "SELECT p0.i AS i0, p1.i AS i1, p2.i AS i2 FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (1, NULL), (2, 'x')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (10, '∅'), (20, 'x')) AS v(i, k0)) AS p1 ON COALESCE(p0.\"k0\", '') = COALESCE(p1.\"k0\", '') AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" FULL OUTER JOIN (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (100, NULL), (200, '∅'), (300, 'x')) AS v(i, k0)) AS p2 ON COALESCE(COALESCE(p0.\"k0\", p1.\"k0\"), '') = COALESCE(p2.\"k0\", '') AND COALESCE(p0.\"k0\", p1.\"k0\") IS NOT DISTINCT FROM p2.\"k0\" ORDER BY i0, i1, i2",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), three parts, the third met on the key of the first two's group: NULL, '∅', 'x' in all three",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2494,13 +2493,13 @@
       "200"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.three",
    "sql": "SELECT p0.i AS i0, p1.i AS i1, p2.i AS i2 FROM (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (1, NULL), (2, 'x')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (10, '∅'), (20, 'x')) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') FULL OUTER JOIN (SELECT i, CAST(k0 AS VARCHAR) AS k0 FROM (VALUES (100, NULL), (200, '∅'), (300, 'x')) AS v(i, k0)) AS p2 ON COALESCE(CAST(COALESCE(p0.\"k0\", p1.\"k0\") AS VARCHAR), '∅') = COALESCE(CAST(p2.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1, i2",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), three parts, the third met on the key of the first two's group: NULL, '∅', 'x' in all three",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2518,13 +2517,13 @@
       "300"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met.array",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS ARRAY(VARCHAR)) AS k0 FROM (VALUES (1, NULL), (2, ARRAY['a']), (3, ARRAY[NULL])) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS ARRAY(VARCHAR)) AS k0 FROM (VALUES (10, NULL), (20, ARRAY['a']), (30, ARRAY[NULL]), (40, ARRAY['b'])) AS v(i, k0)) AS p1 ON p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" ORDER BY i0, i1",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), an ARRAY(VARCHAR) key: NULL, ['a'] and [NULL] in both parts, ['b'] in one",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2543,22 +2542,22 @@
       "40"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.array",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS ARRAY(VARCHAR)) AS k0 FROM (VALUES (1, NULL), (2, ARRAY['a']), (3, ARRAY[NULL])) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS ARRAY(VARCHAR)) AS k0 FROM (VALUES (10, NULL), (20, ARRAY['a']), (30, ARRAY[NULL]), (40, ARRAY['b'])) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), an ARRAY(VARCHAR) key: NULL, ['a'] and [NULL] in both parts, ['b'] in one",
-   "defined": {
+   "trino": {
     "error": true
    },
+   "recording": "met-null-key-2026-12-11",
    "not_reached": "Trino casts no ARRAY to VARCHAR (TYPE_MISMATCH), DuckDB writes it as text: the compilers wrote this cast until 2026-12-11 and write none since (met.array: IS NOT DISTINCT FROM alone)"
   },
   {
    "name": "met.time",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS TIME) AS k0 FROM (VALUES (1, NULL), (2, '00:00:00'), (3, '10:00:00.123')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS TIME) AS k0 FROM (VALUES (10, NULL), (20, '00:00:00'), (30, '10:00:00.124')) AS v(i, k0)) AS p1 ON COALESCE(p0.\"k0\", CAST('00:00:00' AS TIME)) = COALESCE(p1.\"k0\", CAST('00:00:00' AS TIME)) AND p0.\"k0\" IS NOT DISTINCT FROM p1.\"k0\" ORDER BY i0, i1",
-   "awaiting": "the compilers' join (lower_nodes._met, same_keys), a TIME key: NULL, 00:00:00 (its zero), a millisecond apart",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2577,13 +2576,13 @@
       "30"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "met_sentinel.time",
    "sql": "SELECT p0.i AS i0, p1.i AS i1 FROM (SELECT i, CAST(k0 AS TIME) AS k0 FROM (VALUES (1, NULL), (2, '00:00:00'), (3, '10:00:00.123')) AS v(i, k0)) AS p0 FULL OUTER JOIN (SELECT i, CAST(k0 AS TIME) AS k0 FROM (VALUES (10, NULL), (20, '00:00:00'), (30, '10:00:00.124')) AS v(i, k0)) AS p1 ON COALESCE(CAST(p0.\"k0\" AS VARCHAR), '∅') = COALESCE(CAST(p1.\"k0\" AS VARCHAR), '∅') ORDER BY i0, i1",
-   "awaiting": "the join replaced on 2026-12-11 (each key's text, no value written '∅'), a TIME key: NULL, 00:00:00 (its zero), a millisecond apart",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2602,13 +2601,13 @@
       "30"
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "beside.time",
    "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS TIME) AS k0 FROM (VALUES (1, NULL), (2, '00:00:00'), (3, '10:00:00.123'), (4, NULL), (5, '10:00:00.124')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS TIME) AS k0, y FROM (VALUES (NULL, 10), ('00:00:00', 20), ('10:00:00.123', 30)) AS w(k0, y)) AS r ON COALESCE(l.\"k0\", CAST('00:00:00' AS TIME)) = COALESCE(r.\"k0\", CAST('00:00:00' AS TIME)) AND l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
-   "awaiting": "the compilers' join (lower_nodes.same_keys), a TIME key: NULL, 00:00:00 (its zero), a millisecond apart",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2631,13 +2630,13 @@
       null
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   },
   {
    "name": "beside_null_safe.time",
    "sql": "SELECT l.i, r.y FROM (SELECT i, CAST(k0 AS TIME) AS k0 FROM (VALUES (1, NULL), (2, '00:00:00'), (3, '10:00:00.123'), (4, NULL), (5, '10:00:00.124')) AS v(i, k0)) AS l LEFT JOIN (SELECT CAST(k0 AS TIME) AS k0, y FROM (VALUES (NULL, 10), ('00:00:00', 20), ('10:00:00.123', 30)) AS w(k0, y)) AS r ON l.\"k0\" IS NOT DISTINCT FROM r.\"k0\" ORDER BY l.i, r.y",
-   "awaiting": "IS NOT DISTINCT FROM alone (the form replaced), a TIME key: NULL, 00:00:00 (its zero), a millisecond apart",
-   "defined": {
+   "trino": {
     "rows": [
      [
       "1",
@@ -2660,7 +2659,8 @@
       null
      ]
     ]
-   }
+   },
+   "recording": "met-null-key-2026-12-11"
   }
  ],
  "additional_recordings": [
@@ -2758,6 +2758,47 @@
     "beside_null_safe.no_figures",
     "beside.no_groups",
     "beside_null_safe.no_groups"
+   ]
+  },
+  {
+   "id": "met-null-key-2026-12-11",
+   "recorded_at_utc": "2026-12-11T15:26:41.837543+00:00",
+   "commit": "d6c3769c8b85a0d3695fcb9a565c71ec5ad77d7c",
+   "engine": "Athena engine version 3",
+   "workgroup": "knoria-apne2",
+   "query_executions": 28,
+   "data_scanned_bytes": 0,
+   "literal_values_only": true,
+   "sql_sha256": "5dfd0557a5ab0127f7d842c86c976b30cf98192970f496a3567503d15da8c26a",
+   "probes": [
+    "met.varchar",
+    "met_sentinel.varchar",
+    "met.varchar_apart",
+    "met_sentinel.varchar_apart",
+    "met.double",
+    "met_sentinel.double",
+    "met.real",
+    "met_sentinel.real",
+    "met.bigint",
+    "met_sentinel.bigint",
+    "met.decimal",
+    "met_sentinel.decimal",
+    "met.date",
+    "met_sentinel.date",
+    "met.timestamp",
+    "met_sentinel.timestamp",
+    "met.boolean",
+    "met_sentinel.boolean",
+    "met.composite",
+    "met_sentinel.composite",
+    "met.three",
+    "met_sentinel.three",
+    "met.array",
+    "met_sentinel.array",
+    "met.time",
+    "met_sentinel.time",
+    "beside.time",
+    "beside_null_safe.time"
    ]
   }
  ]
