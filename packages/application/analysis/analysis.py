@@ -128,6 +128,7 @@ from core.sources.catalog import Catalog, Table
 from core.sources.value_definitions import defined_code
 from core.sources.value_definitions import defined_values as source_values
 from core.stopping import Stopped
+from core.validation_errors import error_text
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
@@ -1396,7 +1397,7 @@ class Pipeline:
                         {
                             "run": run.id,
                             "step": name,
-                            "error": f"{type(error).__name__}: {error}"[:300],
+                            "error": f"{type(error).__name__}: {error_text(error)}"[:300],
                         }
                     ),
                 )
