@@ -1,15 +1,17 @@
 """Turn a user's answer to a question back into a term of the project's knowledge."""
 
 import json
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from core.bedrock import READING_ANSWER_TOKENS, SHORT_ANSWER_TOKENS
 from core.knowledge.model import MODEL, Assumption, KnowledgeSnapshot, TermKnowledge, TermRef
 from core.prompts import text
 from core.query.context import converse_within
+from core.query.execution_trace import start_span
 from core.query.held import HeldDefinition, held_id, held_in, with_references
 from core.query.intent import fitted_catalog
 from core.query.plan.held import minted
@@ -24,6 +26,8 @@ from core.query.spec import (
 )
 from core.query.told_parts import beside, numbers
 from core.untrusted import BLOCK
+
+log = logging.getLogger(__name__)
 
 
 def ground(refs: list[TermRef], snapshot: KnowledgeSnapshot) -> list[TermRef]:
@@ -110,16 +114,35 @@ def held_rule() -> str:
 _STRUCTURE = ("table", "figure", "condition")
 
 
-def _draft(kind: type[TermDraft], given: Any) -> TermDraft:
-    """The model's draft read as `kind`: a structure that does not validate is dropped (no
-    definition held), its meaning kept as any reply's."""
+def _draft(kind: type[TermDraft], given: Any, said: str) -> TermDraft:
+    """The model's draft read as `kind`, each field of it that does not validate left out,
+    never the run ended for it (BIRD-Interact museum_4, 2026-12-11: synonyms written as one
+    text, no list, failed the run with no answer): a structure, no definition held (as of a
+    reply asked none); refers, synonyms or agreed, as if not written (agreed so, the
+    proposals offered are read as ones they took none of, never applied as their
+    assumption); a meaning, the reply's own `said` (as of a reply the model wrote no draft
+    of). The reply reaches the answer only as the term it is read into, in its own words
+    (with_words, told_parts.reply_of): it is read into one whatever its draft. What was
+    left out is logged by its fields' names and kept in the run's trace (a failed span
+    `terms.draft`)."""
+    record, finish = start_span("terms.draft", draft=kind.__name__)
+    fields = given if isinstance(given, dict) else {}
     try:
-        return kind.model_validate(given, context=MODEL)
-    except ValidationError:
-        if kind is TermDraft or not isinstance(given, dict):
-            raise
-        rest = {k: v for k, v in given.items() if k not in _STRUCTURE}
-        return TermDraft.model_validate(rest, context=MODEL)
+        draft = kind.model_validate(fields, context=MODEL)
+    except ValidationError as error:
+        unread = sorted({str(e["loc"][0]) for e in error.errors() if e["loc"]})
+        rest = {k: v for k, v in fields.items() if k not in unread}
+        if set(unread) & set(_STRUCTURE):
+            kind, rest = TermDraft, {k: v for k, v in rest.items() if k not in _STRUCTURE}
+        if "meaning" in unread:
+            rest["meaning"] = said
+        draft = kind.model_validate(rest, context=MODEL)
+        record["unread"] = unread
+        log.warning("terms.draft_unread draft=%s fields=%s", record["draft"], ",".join(unread))
+        finish(error)
+        return draft
+    finish(None)
+    return draft
 
 
 class TermDraft(BaseModel):
@@ -135,6 +158,13 @@ class TermDraft(BaseModel):
             "했으면 비움"
         ),
     )
+
+    @field_validator("synonyms", mode="before")
+    @classmethod
+    def _one_name(cls, value: Any) -> Any:
+        """A name written alone, not in a list, is one synonym, never split: a name may hold
+        a comma (BIRD-Interact museum_4: 'Conservation Budget Crisis')."""
+        return [value] if isinstance(value, str) else value
 
 
 class HeldDraft(TermDraft):
@@ -233,7 +263,7 @@ def term_from_text(
     )
     blocks = response["output"]["message"]["content"]
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
-    draft = _draft(draft_type, tool["input"]) if tool else TermDraft(meaning=text)
+    draft = _draft(draft_type, tool["input"], text) if tool else TermDraft(meaning=text)
     held = (
         minted(
             snapshot,
