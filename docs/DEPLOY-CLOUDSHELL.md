@@ -357,9 +357,9 @@ Retain된 리소스는 그 설치 스택의 리소스 목록으로 찾고, 스�
   알려 준다).
 - **`install ID <ID> is the install in <리전>'s`**: 그 ID의 worker 역할과 edge 스택은 다른 리전
   설치의 것이다. 다른 ID를 고른다.
-- **`toomanyrequests` 이미지 pull**: Ontop 이미지(`eclipse-temurin`)는 Docker Hub에서 받는다.
-  CodeBuild의 공유 IP가 익명 한도에 걸리면 잠시 뒤 다시 배포한다. 다른 이미지는 public ECR과
-  ghcr.io다.
+- **`toomanyrequests` 이미지 pull**: 기본 이미지는 모두 public ECR(Ontop은 Amazon Corretto)과
+  ghcr.io에서 받는다. Docker Hub에서 받는 이미지는 없다. CodeBuild의 공유 IP가 익명 한도에
+  걸리면 잠시 뒤 다시 배포한다.
 - **`Your account must be verified before you can add new CloudFront resources`**: 새 계정의
   CloudFront 확인. AWS Support에 열고, 풀린 뒤 다시 배포한다(이미 만든 스택은 갱신만 한다).
 - **bootstrap 버전이 낮다**(`requires bootstrap stack version`): 계정에 이미 있던 bootstrap이
