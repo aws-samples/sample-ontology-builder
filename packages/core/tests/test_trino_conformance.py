@@ -12,9 +12,12 @@ too and prints the answer to record as its `trino`. Athena's answers come from A
 
 import hashlib
 import json
+import math
 import os
+import re
 import sys
-from datetime import date
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
@@ -253,9 +256,12 @@ def beside_probes() -> dict[str, str]:
     def null_safe(keys: list[tuple[str, str]]) -> exp.Expr | None:
         return all_of([exp.NullSafeEQ(this=col("l", k), expression=col("r", k)) for k, _ in keys])
 
+    def joined(keys: list[tuple[str, str]]) -> exp.Expr:
+        return same_keys([(col("l", k), col("r", k), t) for k, t in keys])
+
     probes = {}
     for case in BESIDE_ROWS:
-        probes[f"beside.{case}"] = _beside_probe(case, lambda keys: same_keys("l", "r", keys))
+        probes[f"beside.{case}"] = _beside_probe(case, joined)
         probes[f"beside_null_safe.{case}"] = _beside_probe(case, null_safe)
     return probes
 
@@ -302,6 +308,230 @@ def test_the_beside_probes_are_bound_to_their_recording():
     for probe in probes:
         assert probe["recording"] == batch["id"]
         assert not list(sqlglot.parse_one(probe["sql"], read="trino").find_all(exp.Table))
+
+
+# The groups of the parts of a drill-across met on their keys (D12: each figure's rows
+# grouped on their own, the groups met; a group of no value meets the group of no value of
+# another part, no other): FULL OUTER JOINed as the compilers join them (lower_nodes._met,
+# same_keys: met.*) and as they did until 2026-12-11, on each key's text, no value written
+# '∅' (met_sentinel.*), over the same groups. Of each case: its keys' types, each part's
+# groups (an id, each key; a key once in a part, as a part is grouped by them; an ARRAY's
+# written in its type) and how the old join met them: as defined, crossed (no value and
+# '∅' one text, each met by both), split (-0 and 0 written apart) or failed (Trino casts no
+# ARRAY to text).
+MET_ROWS: dict[str, tuple[tuple[str, ...], tuple[str, ...], str]] = {
+    "varchar": (
+        ("VARCHAR",),
+        ("(1, NULL), (2, '∅'), (3, ''), (4, 'a')", "(10, NULL), (20, '∅'), (30, 'b')"),
+        "crossed",
+    ),
+    # No value and the zero it is put at, a part's each: one bucket of the hash, met by none.
+    "varchar_apart": (("VARCHAR",), ("(1, NULL), (2, 'a')", "(10, ''), (20, 'a')"), "as defined"),
+    "double": (
+        ("DOUBLE",),
+        (
+            "(1, NULL), (2, 'NaN'), (3, '-0'), (4, '1.5'), (5, 'Infinity')",
+            "(10, NULL), (20, 'NaN'), (30, '0'), (40, '2.5'), (50, '-Infinity')",
+        ),
+        "split",
+    ),
+    "real": (
+        ("REAL",),
+        (
+            "(1, NULL), (2, 'NaN'), (3, '0'), (4, 'Infinity')",
+            "(10, NULL), (20, 'NaN'), (30, '-0'), (40, '-Infinity')",
+        ),
+        "split",
+    ),
+    "bigint": (
+        ("BIGINT",),
+        ("(1, NULL), (2, '0'), (3, '9223372036854775807')", "(10, NULL), (20, '0'), (30, '-1')"),
+        "as defined",
+    ),
+    "decimal": (
+        ("DECIMAL(10, 2)",),
+        ("(1, NULL), (2, '0.00'), (3, '1.50'), (4, '-1.25')", "(10, NULL), (20, '0'), (30, '1.5')"),
+        "as defined",
+    ),
+    "date": (
+        ("DATE",),
+        ("(1, NULL), (2, '1970-01-01')", "(10, NULL), (20, '1970-01-01'), (30, '2026-07-01')"),
+        "as defined",
+    ),
+    "timestamp": (
+        ("TIMESTAMP",),
+        (
+            "(1, NULL), (2, '1970-01-01 00:00:00')",
+            "(10, '1970-01-01 00:00:00'), (20, '2026-07-01 10:00:00.123')",
+        ),
+        "as defined",
+    ),
+    "boolean": (
+        ("BOOLEAN",),
+        ("(1, NULL), (2, 'false')", "(10, 'false'), (20, 'true')"),
+        "as defined",
+    ),
+    "composite": (
+        ("VARCHAR", "BIGINT"),
+        (
+            "(1, NULL, '0'), (2, '', NULL), (3, NULL, NULL), (4, '∅', '0')",
+            "(10, NULL, '0'), (20, '', '0'), (30, NULL, NULL), (40, '∅', NULL)",
+        ),
+        "crossed",
+    ),
+    # The third part met on the key of the first two's group (the first's, else the second's).
+    "three": (
+        ("VARCHAR",),
+        ("(1, NULL), (2, 'x')", "(10, '∅'), (20, 'x')", "(100, NULL), (200, '∅'), (300, 'x')"),
+        "crossed",
+    ),
+    "array": (
+        ("ARRAY(VARCHAR)",),
+        (
+            "(1, NULL), (2, ARRAY['a']), (3, ARRAY[NULL])",
+            "(10, NULL), (20, ARRAY['a']), (30, ARRAY[NULL]), (40, ARRAY['b'])",
+        ),
+        "failed",
+    ),
+}
+
+
+def _met_probe(case: str, on) -> str:
+    """A case's parts FULL OUTER JOINed `on` their keys (each key's two sides and type), each
+    part after those before it on the key their group holds (the first's, else the next's,
+    as _met writes it): the id of each part's group met, ordered."""
+    from core.sqltree import column as col
+
+    types, parts, _ = MET_ROWS[case]
+    keys = [f"k{n}" for n in range(len(types))]
+    typed = ", ".join(f"CAST({k} AS {t}) AS {k}" for k, t in zip(keys, types, strict=True))
+    aliases = [f"p{n}" for n in range(len(parts))]
+
+    def part(n: int) -> str:
+        return f"(SELECT i, {typed} FROM (VALUES {parts[n]}) AS v(i, {', '.join(keys)})) AS p{n}"
+
+    def held(key: str, upto: int) -> exp.Expr:
+        values = [col(a, key) for a in aliases[:upto]]
+        return values[0] if upto == 1 else exp.Coalesce(this=values[0], expressions=values[1:])
+
+    sql = f"SELECT {', '.join(f'p{n}.i AS i{n}' for n in range(len(parts)))} FROM {part(0)}"
+    for n in range(1, len(parts)):
+        sides = [(held(k, n), col(aliases[n], k), t) for k, t in zip(keys, types, strict=True)]
+        sql += f" FULL OUTER JOIN {part(n)} ON {on(sides).sql('trino')}"
+    return sql + " ORDER BY " + ", ".join(f"i{n}" for n in range(len(parts)))
+
+
+def met_probes() -> dict[str, str]:
+    """Every met probe's SQL by its name: the parts joined as the compilers join them
+    (met.*) and on each key's text, no value written '∅' (met_sentinel.*)."""
+    from core.query.plan.lower_nodes import same_keys
+    from core.sqltree import all_of, cast, string
+
+    def text(key: exp.Expr) -> exp.Expr:
+        return exp.Coalesce(this=cast(key, "VARCHAR"), expressions=[string("∅")])
+
+    def sentinel(sides: list[tuple[exp.Expr, exp.Expr, str]]) -> exp.Expr | None:
+        return all_of(
+            [exp.EQ(this=text(mine), expression=text(theirs)) for mine, theirs, _ in sides]
+        )
+
+    probes = {}
+    for case in MET_ROWS:
+        probes[f"met.{case}"] = _met_probe(case, same_keys)
+        probes[f"met_sentinel.{case}"] = _met_probe(case, sentinel)
+    return probes
+
+
+def _met_key(text: str, kind: str) -> object:
+    """A key as a case's VALUES write it, read in its type: NaN, an infinity and -0 a float,
+    a DECIMAL its number, an ARRAY its elements."""
+    if text == "NULL":
+        return None
+    if kind.startswith("ARRAY"):
+        return tuple(None if e == "NULL" else e[1:-1] for e in re.findall(r"NULL|'[^']*'", text))
+    if text.startswith("'"):
+        text = text[1:-1]
+    if kind in ("DOUBLE", "REAL"):
+        return float(text)
+    if kind.startswith("DECIMAL"):
+        return Decimal(text)
+    if kind in ("BIGINT", "INTEGER"):
+        return int(text)
+    if kind == "DATE":
+        return date.fromisoformat(text)
+    if kind == "TIMESTAMP":
+        return datetime.fromisoformat(text)
+    if kind == "BOOLEAN":
+        return text == "true"
+    return text
+
+
+def _met_groups(literal: str, types: tuple[str, ...]) -> list[tuple[int, list]]:
+    """A part's groups from its VALUES: each its id and its keys."""
+    found = []
+    for inner in re.findall(r"\(([^()]*)\)", literal):
+        items = re.findall(r"NULL|ARRAY\[[^\]]*\]|'[^']*'|-?\d+", inner)
+        found.append(
+            (int(items[0]), [_met_key(t, k) for t, k in zip(items[1:], types, strict=True)])
+        )
+    return found
+
+
+def _not_distinct(a: object, b: object) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    if isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):
+        return True
+    return a == b
+
+
+def met_defined(case: str) -> list[list]:
+    """The groups of a case's parts met as D12 meets them: a part's group with the group of
+    the parts before whose every key is not distinct from its own (NULL only NULL, a NaN a
+    NaN, -0 0), at most one (a key once in a part); each part's id of the group met."""
+    types, parts, _ = MET_ROWS[case]
+    met: list[tuple[list, list]] = []  # each group met so far: its parts' ids, its keys
+    for n, literal in enumerate(parts):
+        groups, taken = _met_groups(literal, types), set()
+        out = []
+        for ids, keys in met:
+            found = [g for g in groups if all(map(_not_distinct, keys, g[1], strict=True))]
+            assert len(found) <= 1, case
+            taken |= {g[0] for g in found}
+            out.append(([*ids, found[0][0] if found else None], keys))
+        out += [([None] * n + [i], keys) for i, keys in groups if i not in taken]
+        met = out
+    rows = sorted((ids for ids, _ in met), key=lambda r: [(i is None, i or 0) for i in r])
+    return [[None if i is None else str(i) for i in r] for r in rows]
+
+
+def test_the_met_probes_ask_the_join_the_compilers_write():
+    """D12: each met probe is the compilers' own FULL OUTER JOIN of a drill-across's parts
+    (lower_nodes._met, same_keys: met.*), a key of each type a group key is written in, NULL
+    beside its type's zero ('', 0, 1970-01-01, FALSE) and '∅', a NaN, both infinities and
+    both zeros of a REAL and a DOUBLE, a DECIMAL written in two scales, two keys partly NULL,
+    three parts, an ARRAY; and the join it replaced on 2026-12-11 (met_sentinel.*)."""
+    written = {name: p["sql"] for name, p in PROBES.items() if name.startswith("met")}
+    assert written == met_probes()
+    assert len(written) == 2 * len(MET_ROWS)
+
+
+def test_each_met_probe_meets_the_groups_the_definition_meets():
+    """On Athena (its recorded answers), the parts' groups met as the compilers join them
+    are those D12 meets, each once; the old join's are too where it met them as defined,
+    and not where it crossed no value with '∅' or split -0 from 0; on an ARRAY it failed."""
+    for case, (_, parts, old) in MET_ROWS.items():
+        new, before = (PROBES[f"{form}.{case}"] for form in ("met", "met_sentinel"))
+        assert _expected(new.get("trino") or new["defined"]) == {"rows": _answer(met_defined(case))}
+        said = _expected(before.get("trino") or before["defined"])
+        if old == "failed":
+            assert said == {"error": True}, case
+            continue
+        assert (said["rows"] == _answer(met_defined(case))) == (old == "as defined"), case
+        # Not vacuous: a group met by all the parts, and one met by none.
+        rows = met_defined(case)
+        assert any(None not in r for r in rows) and any(None in r for r in rows), case
+        assert len(rows[0]) == len(parts), case
 
 
 @pytest.mark.parametrize("name", sorted(n for n in PROBES if n.endswith(".input_double")))
