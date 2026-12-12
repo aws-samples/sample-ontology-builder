@@ -19,6 +19,7 @@ the figure down or keeps rows by; one alone left is answered.
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 from core.knowledge.labels import labelled, table_label
@@ -32,6 +33,7 @@ from core.knowledge.model import (
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked, listed
+from core.query.choices import decision_key
 from core.query.spec import (
     Clarification,
     Measure,
@@ -466,6 +468,86 @@ def asks_service(asking: Clarification) -> bool:
     return bool(refs) and all(r.table and not r.column and not r.values for r in refs)
 
 
+# The option clicked on the immediately preceding question. It can resolve only the
+# same choice, issued again from the current visible knowledge below.
+metric_reply: ContextVar[tuple[Clarification, Option] | None] = ContextVar(
+    "metric_reply", default=None
+)
+
+
+def answered_namesake(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> QuerySpec:
+    """A writer can repeat the stored choice itself, before the host visits its metric gate."""
+    picked = metric_reply.get()
+    if (
+        picked is None
+        or spec.answerable
+        or spec.clarify is None
+        or not _same_metric_choice(picked[0], spec.clarify)
+        or spec.parts
+        or spec.unsupported
+        or spec.refused_for
+        or spec.lacks
+        or spec.chat
+    ):
+        return spec
+    proposed = spec.model_copy(update={"answerable": True, "clarify": None})
+    # Rebuild the host's decision without consuming the reply. A model can repeat
+    # the old question verbatim even after the underlying alternatives have changed.
+    with metric_reply.set(None):
+        _, asking, _ = namesake_choice(snapshot, proposed, question)
+    return proposed if asking is not None and _picked_measure(snapshot, proposed, asking) else spec
+
+
+def _same_metric_choice(first: Clarification, current: Clarification) -> bool:
+    # Keep the identity of the question as well as its possible calculations.
+    return (
+        first.kind == current.kind == "choice"
+        and first.term == current.term
+        and first.reads_as == current.reads_as
+        and not (
+            first.also
+            or current.also
+            or first.unit
+            or current.unit
+            or first.outside
+            or current.outside
+        )
+        and (key := decision_key(first)) is not None
+        and key == decision_key(current)
+    )
+
+
+def _picked_measure(snapshot: KnowledgeSnapshot, spec: QuerySpec, asking: Clarification) -> bool:
+    reply = metric_reply.get()
+    if reply is None or len(spec.measures) != 1 or not _same_metric_choice(reply[0], asking):
+        return False
+    measure = spec.measures[0]
+    if asking.reads_as != "stored" or spec.over is not None:
+        return False
+    if not measure.metric or measure.model_dump(
+        exclude_defaults=True, exclude={"metric", "label", "decimals"}
+    ):
+        return False
+    # The writer must already be computing the metric the user picked. Its word or
+    # its target column alone cannot distinguish an average from a maximum.
+    metric = next(
+        (m for m in snapshot.metrics if m.id == measure.metric and m.status == "valid"), None
+    )
+    if metric is None or metric.filters or metric.divide_by or not metric.target_column:
+        return False
+    selected = reply[1]
+    expected = metric_option(snapshot, asking.term, metric)
+    return (
+        selected in asking.options
+        and selected == expected
+        and bool(selected.refers)
+        and all(
+            ref.table == metric.table and ref.column == metric.target_column and not ref.values
+            for ref in selected.refers
+        )
+    )
+
+
 def namesake_choice(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None
 ) -> tuple[QuerySpec, Clarification | None, str | None]:
@@ -543,6 +625,8 @@ def namesake_choice(
             question=asked("metric", word=word, options=", ".join(o.label for o in options)),
             options=options,
         )
+        if _picked_measure(snapshot, spec, asking):
+            continue
         return spec.model_copy(update={"answerable": False, "clarify": asking}), asking, None
     return spec, None, None
 

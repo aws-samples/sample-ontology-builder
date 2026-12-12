@@ -12,7 +12,7 @@ from core.knowledge.semantics import _norm
 from core.query.alike_tables import EACH
 from core.query.previous_answer import PreviousAnswer
 from core.query.relative_days import YEAR_PICKED, picked_year
-from core.query.spec import Clarification
+from core.query.spec import Clarification, Option
 from core.query.terms import term_from_option
 
 log = logging.getLogger(__name__)
@@ -70,6 +70,40 @@ def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | N
             frozenset(t.id for t in found.read.tables) if found.read is not None else frozenset()
         ),
     )
+
+
+def metric_reply_of(
+    turns: list[Question], question: Question, snapshot: KnowledgeSnapshot
+) -> tuple[Clarification, Option] | None:
+    """The option this user clicked, on their own still-visible question and knowledge version."""
+    reply = question.term_answer
+    if reply is None or reply.option is None:
+        return None
+    previous = next((turn for turn in turns if turn.id == reply.question_id), None)
+    if (
+        previous is None
+        or previous.withheld
+        or previous.cancel_requested
+        or previous.asked_by != question.asked_by
+        or previous.project_id != question.project_id
+        or previous.conversation_id != question.conversation_id
+        or previous.question != question.question
+        or previous.answer is None
+        or previous.answer.status != "needs_clarification"
+        or previous.answer.engine != "queryspec"
+        or previous.answer.knowledge_version != snapshot.version
+        or previous.answer.spec is None
+        or previous.answer.spec.answerable
+    ):
+        return None
+    asked = previous.answer.clarification
+    written = previous.answer.spec.clarify
+    if asked is None or written is None or not 0 <= reply.option < len(asked.options):
+        return None
+    selected = asked.options[reply.option]
+    # Document suggestions can be prepended to the displayed list. A user has
+    # selected a metric only if the exact option also belongs to the saved spec.
+    return (written, selected) if selected in written.options else None
 
 
 def chosen_of(turns: list[Question], question: Question) -> list[str]:

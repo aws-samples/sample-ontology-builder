@@ -75,6 +75,7 @@ from core.query.key_names import named_keys
 from core.query.like_named import spec_misread
 from core.query.meant_definitions import meant_asked
 from core.query.metric_choice import (
+    answered_namesake,
     asks_service,
     metric_asked,
     metric_choice,
@@ -2260,6 +2261,9 @@ def _what_it_asks(
     question are marked in `deferred` (_metric_asks). `narrow`: the catalog the spec was
     written over is narrower than a later path reads (_narrow), so its refusal for want of
     something goes on (SPEC_NARROW)."""
+    if (resolved_metric := answered_namesake(snapshot, spec, question)) is not spec:
+        spec = resolved_metric
+        result.spec = spec
     if not spec.answerable and spec.chat.strip() and not spec.clarify:
         # Not a question about the data (a greeting): replied to, no path after tries.
         return spec, (

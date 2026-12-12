@@ -989,3 +989,89 @@ def test_a_draft_of_suggested_terms_only_passes_confirmation(app, client, as_use
     assert {s.casefold() for s in joined["synonyms"]} == {"de", "de/df"}
     confirmed = call(client, as_user, "post", path + "/confirm", version=view["draft"]["version"])
     assert confirmed["draft"]["phase"] == "confirmed"
+
+
+@pytest.mark.parametrize("already_analyzed", [False, True])
+def test_text_glossary_fields_reach_only_their_own_columns(
+    app, client, as_user, project, already_analyzed
+):
+    from core.analysis.interpret import ColumnMeaning
+
+    analysis = app.state.analysis_starter._pipeline
+    interpret = analysis.interpret_fn
+
+    def with_identifiers(table, *args, **kwargs):
+        result = interpret(table, *args, **kwargs)
+        meaning = ColumnMeaning(
+            column="guid", label="Account", description="Account identifier", role="identifier"
+        )
+        assert "Identifies" in table.columns[0].description
+        result.interpretation.columns = [meaning]
+        return result
+
+    analysis.interpret_fn = with_identifiers
+    root = f"/projects/{project}"
+    pipeline = app.state.document_starter._pipeline
+    pipeline.page_fn = lambda _segment, _image: PageAnalysis(summary="Account fields")
+    empty = {"summary": "Account fields", "entities": [], "relations": [], "statements": []}
+    pipeline.invoke = lambda _body: {
+        "output": {"message": {"content": [{"toolUse": {"input": empty}}]}}
+    }
+    words = (
+        "sales_txn.guid: Label: 'Paying account'. Identifies the customer of this transaction.\n"
+        "user_mst.guid: Label: 'Registered account'. Identifies the member at registration."
+    )
+    [ticket] = call(client, as_user, "post", root + "/documents", files=["accounts.txt"])["uploads"]
+    doc = ticket["document"]
+    app.state.document_files.write(
+        original_key(app.state.documents.get(project, doc["id"])), words.encode(), doc["media_type"]
+    )
+    complete = root + f"/documents/{doc['id']}/complete"
+    if already_analyzed:
+        assert call(client, as_user, "post", complete)["status"] == "analyzed"
+    view = call(
+        client,
+        as_user,
+        "post",
+        root + "/source-context",
+        request_id="glossary",
+        materials=[{"document_id": doc["id"], "purpose": "glossary"}],
+    )
+    if not already_analyzed:
+        assert call(client, as_user, "post", complete)["status"] == "analyzed"
+    path = root + "/source-context/" + view["draft"]["id"]
+    view = client.get(path, headers=as_user("alice")).json()
+    call(
+        client,
+        as_user,
+        "post",
+        root + "/sources",
+        name="Sales",
+        config=CONFIG,
+        context_draft_id=view["draft"]["id"],
+    )
+    view = client.get(path, headers=as_user("alice")).json()
+    assert view["accepted"] == 2
+    approved = call(client, as_user, "post", path + "/confirm", version=view["draft"]["version"])
+    done = call(client, as_user, "post", path + "/analyze", version=approved["draft"]["version"])
+    assert done["analysis"]["status"] == "succeeded"
+    snapshot = client.get(root + "/knowledge/pages", headers=as_user("alice")).json()["data"][
+        "snapshot"
+    ]
+    from core.knowledge.model import STORED, KnowledgeSnapshot
+
+    shot = KnowledgeSnapshot.model_validate(snapshot, context=STORED)
+    tabs = {t.name: t.id for t in shot.tables}
+    offered = {t["id"]: t["columns"] for t in intent.catalog(shot)["tables"]}
+    for name, label, other in (
+        ("sales_txn", "Paying account", "Registered account"),
+        ("user_mst", "Registered account", "Paying account"),
+    ):
+        cols = offered[tabs[name]]
+        key = next(col for col in cols if col["name"] == "guid")
+        assert label in key["synonyms"] and label in key["description"]
+        assert other not in key["description"]
+    visible = app.state.question_runner.snapshot(
+        project, "alice", DataScope(denied_columns=frozenset({tabs["sales_txn"] + ".guid"}))
+    )
+    assert "Paying account" not in str(intent.catalog(visible))

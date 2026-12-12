@@ -680,6 +680,9 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                     "key_columns": table.key_columns if keyed else [],
                     "key_verified": table.key_verified and keyed,
                     "unique_sets": [s for s in table.unique_sets if not denied & set(s)],
+                    "counted_not_unique": [
+                        s for s in table.counted_not_unique if not denied & set(s)
+                    ],
                     "names": {
                         k: n for k, n in table.names.items() if k not in denied and n not in denied
                     },

@@ -34,6 +34,7 @@ from application.questions.conversation_state import (
     chosen_of,
     defined_in_conversation,
     history_of,
+    metric_reply_of,
     previous_of,
     with_documents,
 )
@@ -104,6 +105,7 @@ from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, ReplayEngine, SpecEngine, spec_engine
 from core.query.execution_trace import Trace, annotate, fingerprint, span, tracing
 from core.query.firewall import EVERYTHING, DataScope, visible
+from core.query.metric_choice import metric_reply
 from core.query.notes import Note
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
 from core.query.previous_answer import following, preferred, previous_answer
@@ -978,6 +980,7 @@ class QuestionRunner(TermLearning, NewestData):
                 self.later(question.project_id, scope, earlier, billed=billed, stop=stop)
             )
             with (
+                metric_reply.set(metric_reply_of(turns, question, snapshot)),
                 following(previous),
                 reusing(reuse),
                 selected_scope(question.question, chosen),

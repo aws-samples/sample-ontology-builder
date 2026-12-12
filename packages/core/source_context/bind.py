@@ -42,6 +42,7 @@ from core.source_context.model import (
     TermChoice,
     stable_id,
 )
+from core.source_context.qualified_fields import qualified_collection_id
 
 
 def normalized(text: str) -> str:
@@ -228,6 +229,17 @@ def bind_matched(
                     )
                 )
             for dataset, targets, structural in found:
+                if collection.id == qualified_collection_id(collection.name):
+                    # A person may select a workbook collection for another dataset. A
+                    # literal text heading still names only the table.column it spells.
+                    targets = [
+                        t
+                        for t in targets
+                        if t.column
+                        and t.table.rsplit(".", 1)[-1].casefold() == collection.name.casefold()
+                        and t.column.casefold() == claim.physical_name.casefold()
+                    ]
+                    structural = False
                 if collection.id in services and len(found) > 1 and why:
                     status, reason = "ambiguous", why
                 elif structural:
