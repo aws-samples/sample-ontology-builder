@@ -264,7 +264,7 @@ def _expression(node: Node, bound: dict[str, tuple[str, str]]) -> Expression:
 def _value(e: Expression, values: dict[tuple[str, str], float]) -> float | None:
     if e.sqrt is not None:
         x = _value(e.sqrt, values)
-        return None if x is None or x < 0 else math.sqrt(x)
+        return math.sqrt(x) if x is not None and x >= 0 else None
     if e.number is not None:
         return e.number
     if e.column is not None:

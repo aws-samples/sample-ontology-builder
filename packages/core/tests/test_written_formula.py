@@ -315,5 +315,6 @@ def test_nested_native_square_root_and_fraction_are_independently_checked():
     assert result.names() == ["mass", "area", "count"]
     assert evaluate(result, {"mass": 36, "area": 4, "count": 9}) == 2.0
     assert evaluate(result, {"mass": -4, "area": 1, "count": 9}) is None
+    assert evaluate(result, {"mass": float("nan"), "area": 1, "count": 9}) is None
     assert checked(r"X = \sqrt[3]{mass}")[0] is None
     assert checked(r"X = \sqrt{mass")[0] is None

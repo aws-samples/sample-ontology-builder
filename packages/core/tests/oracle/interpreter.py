@@ -1929,7 +1929,7 @@ def _row_value(data: Data, table: str, row: dict, e: contract.Expression) -> Any
         return int(value) if kind == "integer" else Decimal(value)
     if e.sqrt is not None:
         child = _row_value(data, table, row, e.sqrt)
-        return None if child is None or child < 0 else math.sqrt(child)
+        return math.sqrt(child) if child is not None and child >= 0 else None
     assert e.left is not None and e.right is not None
     a, b = _row_value(data, table, row, e.left), _row_value(data, table, row, e.right)
     if a is None or b is None:
