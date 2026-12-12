@@ -92,6 +92,12 @@ def test_a_different_or_compared_typeset_expression_is_no_definition(line):
     assert written_formula(["Mass-flow ratio (MFR)"], line) is None
 
 
+def test_a_unit_in_parentheses_does_not_make_an_unrelated_equation_the_metrics():
+    line = r"$\text{MS} = gains / losses$"
+    assert written_formula(["Response time (MS)"], line) is None
+    assert written_formula(["Response time (MS)", "MS"], line)
+
+
 def test_the_denominator_keeps_its_group():
     [vas] = read_formula(written_formula(["Volatility-Adjusted Spread"], DOCUMENT) or "")
     assert vas.names() == ["Spread Percentage", "volmeter"]

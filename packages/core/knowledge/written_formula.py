@@ -130,7 +130,13 @@ def written_formula(forms: list[str], text: str) -> str | None:
         # A short name printed in the definition's title, e.g. "Mass-flow ratio (MFR)".
         alias = _ABBREVIATION.search(form.strip())
         if alias:
-            abbreviations.add(alias[1])
+            # A unit or reference system in parentheses is not necessarily a second
+            # name. When it wasn't independently supplied as a synonym, the letters
+            # must also agree with the title ("Response time (MS)" is not named MS).
+            parts = re.findall(r"[^\W_]+", form[: alias.start()], flags=re.UNICODE)
+            initials = "".join(part[0] for part in parts)
+            if initials.casefold() == alias[1].casefold():
+                abbreviations.add(alias[1])
     found: set[str] = set()
     for form in set(names) | abbreviations:
         literal = re.escape(form)
