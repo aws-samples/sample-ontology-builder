@@ -39,6 +39,59 @@ def test_the_formula_is_the_line_after_the_word_kept_as_written():
     assert written_formula(["Spread"], "Bid-Spread = 2") is None
 
 
+def test_analysis_and_rereading_recover_a_typeset_definition_from_its_own_segment():
+    from core.documents.extract import Extraction, validate, with_written_formulas
+    from core.documents.model import Segment
+
+    line = r"\text{MFR} = \frac{\text{mass}}{\text{flow} \times 10}$, where flow is per hour."
+    segment = Segment(
+        index=7,
+        kind="section",
+        title="",
+        text="Mass-flow ratio (MFR)\nThe ratio for the pump.\n$" + line,
+    )
+    parsed = Extraction.model_validate(
+        {
+            "summary": "",
+            "statements": [
+                {
+                    "kind": "metric",
+                    "term": "Mass-flow ratio (MFR)",
+                    "text": "The measured ratio.",
+                    "quote": "The ratio for the pump.",
+                }
+            ],
+        }
+    )
+    [metric] = validate(parsed, [segment], set(), set(), "b-").statements
+    assert metric.formula == line
+    assert metric.evidence.segment == 7
+    [reread] = with_written_formulas(
+        [metric.model_copy(update={"formula": ""})], lambda i: segment if i == 7 else None
+    )
+    assert reread.formula == line
+    [node] = read_formula(reread.formula)
+    assert evaluate(node, {"mass": 60, "flow": 3}) == 2
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        r"\text{Flow Rate} = 4",
+        r"\text{MFR_previous} = 4",
+        r"\text{AMFR} = 4",
+        r"\text{MFR} == 4",
+        r"\text{MFR}" "\n" "= 4",
+        r"\frac{\text{MFR}}{flow} = 4",
+        r"$x + \text{MFR} = 4$",
+        r"$Z = x$ if MFR = 4",
+        r"$\text{MFR} = 4$" "\n" r"$\text{MFR} = 5$",
+    ],
+)
+def test_a_different_or_compared_typeset_expression_is_no_definition(line):
+    assert written_formula(["Mass-flow ratio (MFR)"], line) is None
+
+
 def test_the_denominator_keeps_its_group():
     [vas] = read_formula(written_formula(["Volatility-Adjusted Spread"], DOCUMENT) or "")
     assert vas.names() == ["Spread Percentage", "volmeter"]

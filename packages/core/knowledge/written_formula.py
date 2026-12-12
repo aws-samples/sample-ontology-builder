@@ -108,6 +108,9 @@ def evaluate(node: Node, values: dict[str, float]) -> float | None:
 # A clause the document writes after the formula, of its words ("where X is ..."): not the
 # formula's arithmetic, kept as written beside it.
 _WHERE = re.compile(r",?\s*(?:\\text\{\s*)?(?:where|wobei|où|여기서|단,)\b", re.IGNORECASE)
+_ABBREVIATION = re.compile(r"\s+\(([A-Z][A-Z0-9_]{1,15})\)$")
+# The start of a written equation: its own line, a field's value, or a math delimiter.
+_EQUATION_START = r"(?:^|[:\uff1a]|\${1,2}|\\\[|\\\()[ \t]*"
 
 
 def written_formula(forms: list[str], text: str) -> str | None:
@@ -115,14 +118,30 @@ def written_formula(forms: list[str], text: str) -> str | None:
     Spread = \\frac{...}{...}, \\text{where ...}"): the rest of the line after the word and
     "=", as written, its clause of words too; None where no line writes one. The word is
     matched whole (no letter or digit beside it), its case aside."""
-    for form in sorted({f for f in forms if f.strip()}, key=len, reverse=True):
-        pattern = re.compile(
-            r"(?<![\w\\-])" + re.escape(form.strip()) + r"\s*=\s*(?!=)([^\n]+)", re.IGNORECASE
+    names = sorted({f.strip() for f in forms if f.strip()}, key=lambda f: (-len(f), f))
+    for form in names:
+        direct = re.search(
+            rf"(?<![\w\\-]){re.escape(form)}[ \t]*=(?!=)[ \t]*([^\r\n]+)", text, re.IGNORECASE
         )
-        found = pattern.search(text)
-        if found is not None and found.group(1).strip():
-            return f"{form.strip()} = {found.group(1).strip()}"
-    return None
+        if direct and direct[1].strip():
+            return f"{form} = {direct[1].strip()}"
+    abbreviations: set[str] = set()
+    for form in names:
+        # A short name printed in the definition's title, e.g. "Mass-flow ratio (MFR)".
+        alias = _ABBREVIATION.search(form.strip())
+        if alias:
+            abbreviations.add(alias[1])
+    found: set[str] = set()
+    for form in set(names) | abbreviations:
+        literal = re.escape(form)
+        # A typesetting command is part of the written left-hand side. Keep the matched
+        # spelling and the right-hand side from the same line, including any qualifier.
+        wrapped = rf"\\(?:text|mathrm|textit|textbf|operatorname)\{{[ \t]*{literal}[ \t]*\}}"
+        lhs = rf"(?:{wrapped}|{literal})" if form in abbreviations else wrapped
+        pattern = rf"{_EQUATION_START}({lhs}[ \t]*=(?!=)[ \t]*(\S[^\r\n]*))"
+        for match in re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE):
+            found.add(match[1].strip())
+    return found.pop() if len(found) == 1 else None
 
 
 def arithmetic_of(formula: str) -> list[str]:
