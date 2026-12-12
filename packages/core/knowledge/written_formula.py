@@ -90,7 +90,7 @@ def evaluate(node: Node, values: dict[str, float]) -> float | None:
     """Its value for each name's; None where it divides by 0 (a row of no value)."""
     if node.sqrt is not None:
         x = evaluate(node.sqrt, values)
-        return None if x is None or x < 0 else math.sqrt(x)
+        return math.sqrt(x) if x is not None and x >= 0 else None
     if node.number is not None:
         return node.number
     if node.name is not None:
