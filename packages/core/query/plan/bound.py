@@ -206,6 +206,11 @@ class BoundArithmetic:
 
 
 @dataclass(frozen=True)
+class BoundSquareRoot:
+    value: BoundExpression
+
+
+@dataclass(frozen=True)
 class BoundCase:
     """A number chosen by ordered conditions on the row (definition table expression.case): the
     first branch whose condition holds gives its number, none `otherwise` (None: NULL)."""
@@ -217,7 +222,9 @@ class BoundCase:
 # A number on each row (definition table measure.expression): a numeric column (its own, or
 # one it reaches N:1), a number, a mapped column, two of them combined, or one of several
 # chosen by conditions on the row (expression.case).
-BoundExpression = BoundColumn | BoundNumber | BoundMapped | BoundArithmetic | BoundCase
+BoundExpression = (
+    BoundColumn | BoundNumber | BoundMapped | BoundArithmetic | BoundCase | BoundSquareRoot
+)
 
 
 @dataclass(frozen=True)

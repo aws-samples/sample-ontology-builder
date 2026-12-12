@@ -8745,8 +8745,8 @@ export interface components {
         /**
          * Expression
          * @description A number computed on each row (definition table measure.expression): a column, a
-         *     number, a column's values read as numbers (`mapped`), or two expressions combined by
-         *     `op`. Exactly one of them.
+         *     number, a column's values read as numbers (`mapped`), a square root, or two expressions
+         *     combined by `op`. Exactly one of them.
          */
         Expression: {
             /** @description 수 컬럼 하나 (측정값 테이블, 또는 N:1 조인으로 닿는 테이블) */
@@ -8765,6 +8765,8 @@ export interface components {
             op?: ("+" | "-" | "*" | "/") | null;
             left?: components["schemas"]["Expression"] | null;
             right?: components["schemas"]["Expression"] | null;
+            /** @description 행마다 이 식의 제곱근. 음수이거나 값이 없으면 NULL. */
+            sqrt?: components["schemas"]["Expression"] | null;
             /** @description 조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 맞는 조건의 then, 맞는 것이 없으면 otherwise(없으면 그 행은 값이 없다) */
             case?: components["schemas"]["Case"] | null;
         };

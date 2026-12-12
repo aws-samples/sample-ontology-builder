@@ -10,6 +10,7 @@ from core.knowledge.written_formula import (
     Node,
     agrees,
     arithmetic_of,
+    checked,
     evaluate,
     formula_said,
     grouped,
@@ -153,7 +154,7 @@ def test_the_forms_the_documents_write_their_arithmetic_in(arithmetic, values, e
 @pytest.mark.parametrize(
     "arithmetic",
     [
-        "\\frac{SQS \\times \\sqrt{CoverPct}}{SpanMin}",  # a root
+        "\\frac{SQS \\times \\sqrt[3]{CoverPct}}{SpanMin}",  # a cube root
         "MCR \\times \\left(1 + \\exp\\left(-GeomDeltaMm\\right)\\right)",  # an exponential
         "\\text{RES} \\times \\begin{cases} 2 & \\text{if a} \\\\ 1 \\end{cases}",  # a case
         "\\frac{|entryquote - stopquote|}{2}",  # an absolute value
@@ -305,3 +306,14 @@ def test_the_order_is_written_with_each_group_in_brackets():
     assert slip is not None
     assert grouped(slip) == "(dealcount / [bidunits or askunits]) * spreadband"
     assert grouped(parse("-a + 2^{-1}") or Node()) == "(-1 * a) + 0.5"
+
+
+def test_nested_native_square_root_and_fraction_are_independently_checked():
+    f = r"X = \frac{2 \sqrt{\frac{mass}{area}}}{\sqrt{count}}"
+    result, why = checked(f)
+    assert result is not None and not why
+    assert result.names() == ["mass", "area", "count"]
+    assert evaluate(result, {"mass": 36, "area": 4, "count": 9}) == 2.0
+    assert evaluate(result, {"mass": -4, "area": 1, "count": 9}) is None
+    assert checked(r"X = \sqrt[3]{mass}")[0] is None
+    assert checked(r"X = \sqrt{mass")[0] is None

@@ -30,6 +30,7 @@ from core.query.plan.bound import (
     BoundMeasure,
     BoundPredicate,
     BoundSpec,
+    BoundSquareRoot,
     BoundTable,
     BoundTree,
 )
@@ -50,6 +51,8 @@ def _columns(node: object) -> Iterator[BoundColumn]:
         yield node
     elif isinstance(node, BoundMapped | BoundPredicate):
         yield node.column
+    elif isinstance(node, BoundSquareRoot):
+        yield from _columns(node.value)
     elif isinstance(node, BoundArithmetic | BoundCompared):
         yield from _columns(node.left)
         yield from _columns(node.right)

@@ -31,6 +31,7 @@ from core.query.plan.bound import (
     BoundPeriod,
     BoundPredicate,
     BoundSpec,
+    BoundSquareRoot,
     BoundTable,
     BoundTopShare,
     BoundTree,
@@ -377,6 +378,8 @@ def formula_text(e: BoundExpression, top: bool = True, cases: list[BoundCase] | 
         branches = [f"{_condition_text(c)} -> {formula_text(x)}" for c, x in e.branches]
         otherwise = formula_text(e.otherwise) if e.otherwise is not None else "null"
         return f"case({'; '.join([*branches, f'else {otherwise}'])})"
+    if isinstance(e, BoundSquareRoot):
+        return f"sqrt({formula_text(e.value, True, cases)})"
     assert isinstance(e, BoundArithmetic)
     left, right = formula_text(e.left, False, cases), formula_text(e.right, False, cases)
     text = f"{left} {e.op} {right}"

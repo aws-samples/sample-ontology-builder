@@ -28,6 +28,7 @@ from core.query.plan.bound import (
     BoundMapped,
     BoundNumber,
     BoundPredicate,
+    BoundSquareRoot,
     BoundTree,
 )
 from core.query.plan.errors import ResolveError
@@ -80,6 +81,10 @@ def bound_expression(
                 column_label=column.label,
             )
         return column
+    if e.sqrt is not None:
+        return BoundSquareRoot(
+            bound_expression(snapshot, counted, e.sqrt, measure, f"{field}.sqrt")
+        )
     if e.number is not None:
         return BoundNumber(exact(e.number))
     if e.mapped is not None:
@@ -318,6 +323,8 @@ def columns_of(e: BoundExpression) -> Iterator[BoundColumn]:
         yield e
     elif isinstance(e, BoundMapped):
         yield e.column
+    elif isinstance(e, BoundSquareRoot):
+        yield from columns_of(e.value)
     elif isinstance(e, BoundArithmetic):
         yield from columns_of(e.left)
         yield from columns_of(e.right)
@@ -332,7 +339,9 @@ def columns_of(e: BoundExpression) -> Iterator[BoundColumn]:
 def _inside(e: BoundExpression) -> Iterator[BoundExpression]:
     """The expressions directly inside one: an operation's two; a case's numbers and those
     its conditions compare."""
-    if isinstance(e, BoundArithmetic):
+    if isinstance(e, BoundSquareRoot):
+        yield e.value
+    elif isinstance(e, BoundArithmetic):
         yield from (e.left, e.right)
     elif isinstance(e, BoundCase):
         for when, then in e.branches:
@@ -400,6 +409,9 @@ def kind_of(e: BoundExpression, measure: str) -> tuple[Kind, int]:
         if any(digits_of(v) > MOST_SCALE for v in values):
             raise ResolveError("expression.too_precise", measure=measure, scale=str(MOST_SCALE))
         return numbers_kind(values)
+    if isinstance(e, BoundSquareRoot):
+        kind_of(e.value, measure)
+        return "double", 0
     if isinstance(e, BoundCase):
         return case_kind(e, measure)
     if e.op == "/":
