@@ -33,6 +33,7 @@ from core.source_context.model import (
     NameRelation,
     TableOrigin,
 )
+from core.source_context.qualified_fields import qualified_collection_id
 
 NAME_POINTS: dict[NameRelation, float] = {
     "exact": 1.0,
@@ -443,6 +444,11 @@ class Matcher:
                         for path in aliases(claim, flat):
                             for depth in range(1, len(path) + 1):
                                 index[path[:depth]].add(id)
+        self.qualified = {
+            id: c.name.casefold()
+            for id, c in self.collections.items()
+            if id == qualified_collection_id(c.name)
+        }
         self.names = {id: ("".join(_words(c.name)), _tags(c)) for id, c in self.collections.items()}
         self.services = {t for _, tags in self.names.values() for t in tags}
 
@@ -455,7 +461,12 @@ class Matcher:
         upload = "".join(_words(dataset.origin.service))
         found = []
         for id, (own, tags) in self.names.items():
-            kind, span = relation(name, own, tags)
+            if id in self.qualified:
+                if dataset.root_table.rsplit(".", 1)[-1].casefold() != self.qualified[id]:
+                    continue
+                kind, span = "exact", (0, len(name.text))
+            else:
+                kind, span = relation(name, own, tags)
             if kind == "none" and id not in overlapping:
                 continue
             fields = _fields(self.claims[id], physical, prefixes, self.common, flat)

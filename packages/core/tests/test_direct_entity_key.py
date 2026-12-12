@@ -42,3 +42,19 @@ def test_a_key_not_counted_unique_and_no_repeat_counted_are_not_shown():
     unverified = MACHINES.model_copy(update={"key_verified": False, "counted_not_unique": []})
     [entry] = catalog(snapshot([unverified]))["tables"]
     assert "key" not in entry and "not_unique" not in entry
+
+
+def test_negative_key_evidence_follows_the_same_column_scope_as_verified_keys():
+    from core.query.firewall import DataScope, visible
+
+    machines = MACHINES.model_copy(
+        update={
+            "counted_not_unique": [["model"], ["machine_code"], ["machine_code", "model"]],
+        }
+    )
+    scope = DataScope(denied_columns=frozenset({"dw.machines.machine_code"}))
+    scoped = visible(snapshot([machines]), scope)
+    assert scoped.tables[0].counted_not_unique == [["model"]]
+    [entry] = catalog(scoped)["tables"]
+    assert entry["not_unique"] == [["model"]]
+    assert entry["key"] == ["machine_ref"]

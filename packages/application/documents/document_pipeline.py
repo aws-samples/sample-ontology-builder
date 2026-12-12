@@ -117,6 +117,11 @@ from core.outside_errors import answered
 from core.source_context.materials import with_statements
 from core.source_context.model import PARSER_VERSION as SCHEMA_PARSER_VERSION
 from core.source_context.model import Material, MaterialRef, Purpose
+from core.source_context.qualified_fields import (
+    TEXT_DICTIONARIES,
+    material_parser,
+    with_qualified_fields,
+)
 from core.source_context.workbook import read_workbook
 from core.untrusted import BLOCK
 from core.validation_errors import error_text
@@ -510,6 +515,7 @@ class DocumentPipeline:
             ref = MaterialRef(
                 document_id=document.id,
                 purpose=cast(Purpose, purpose),
+                parser_version=material_parser(media_type),
                 analysis_version=version,
                 file_version=document.file_version,
                 sha256=hashlib.sha256(original).hexdigest(),
@@ -524,6 +530,8 @@ class DocumentPipeline:
             else:
                 material = Material(ref=ref)
                 prepared = prepare(document.name, media_type, native, image_sink=image_sink)
+                if media_type in TEXT_DICTIONARIES:
+                    material = with_qualified_fields(material, prepared)
         else:
             from core.documents.bundle_reading import read_bundle_document
 
