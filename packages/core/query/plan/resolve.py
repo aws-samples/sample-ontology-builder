@@ -145,7 +145,7 @@ def _trees(spec: QuerySpec) -> list[SpecPath]:
 def _cased(e: Expression) -> bool:
     if e.case is not None:
         return True
-    return any(_cased(x) for x in (e.left, e.right) if x is not None)
+    return any(_cased(x) for x in (e.left, e.right, e.sqrt) if x is not None)
 
 
 def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:

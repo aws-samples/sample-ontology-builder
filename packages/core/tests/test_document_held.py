@@ -81,7 +81,7 @@ def test_a_formula_of_one_table_s_columns_is_minted_as_written():
     ("formula", "why"),
     [
         ("", "no_formula"),
-        ("X = \\sqrt{biddepth}", "unread"),
+        ("X = \\exp{biddepth}", "unread"),
         # Spread Percentage is a definition the document hides, not a column.
         (VAS.formula, "name_unbound"),
         ("X = note / 2", "name_ambiguous"),
@@ -226,7 +226,7 @@ def test_a_name_that_is_another_definition_s_word_is_its_formula_composed():
     ("others", "why"),
     [
         # A part the reader cannot mint is the whole's reason, said as the part's.
-        ([_doc("Total Book Depth (TBD)", "TBD = \\sqrt{biddepth}")], "part_unread"),
+        ([_doc("Total Book Depth (TBD)", "TBD = \\exp{biddepth}")], "part_unread"),
         ([_doc("Total Book Depth (TBD)", "")], "part_no_formula"),
         # A part of another table's columns: the whole is of two tables.
         ([_doc("Total Book Depth (TBD)", "TBD = volmeter")], "tables_apart"),
@@ -344,3 +344,12 @@ def test_a_last_key_two_fields_or_a_column_end_with_is_neither():
     held = minted(shadowed, _doc("X", "X = levratio * 2")).held
     assert held is not None and held.figure is not None and held.figure.left is not None
     assert held.figure.left.column is not None and held.figure.left.column.column == "levratio"
+
+
+def test_native_square_root_is_preserved_when_composed_into_another_definition():
+    root = _doc("Root Depth (RD)", r"RD = \sqrt{biddepth}")
+    total = _doc("Normalized Depth", r"Normalized Depth = RD / askdepth")
+    got = minted(KNOWN, total, [root])
+    assert got.held is not None
+    assert got.held.figure.left.sqrt.column.column == "biddepth"
+    assert got.held.figure.right.column.column == "askdepth"

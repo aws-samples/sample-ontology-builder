@@ -24505,6 +24505,17 @@
        }
       ]
      },
+     "sqrt": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Expression"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "행마다 이 식의 제곱근. 음수이거나 값이 없으면 NULL."
+     },
      "case": {
       "anyOf": [
        {
@@ -24520,7 +24531,7 @@
     "additionalProperties": false,
     "type": "object",
     "title": "Expression",
-    "description": "A number computed on each row (definition table measure.expression): a column, a\nnumber, a column's values read as numbers (`mapped`), or two expressions combined by\n`op`. Exactly one of them."
+    "description": "A number computed on each row (definition table measure.expression): a column, a\nnumber, a column's values read as numbers (`mapped`), a square root, or two expressions\ncombined by `op`. Exactly one of them."
    },
    "Fallthrough": {
     "properties": {

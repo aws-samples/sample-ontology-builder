@@ -38,6 +38,7 @@ definitions (2026-12-08 audit §12).
 """
 
 import hashlib
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
@@ -240,12 +241,15 @@ def _composed(node: Node, parts: dict[str, Node]) -> Node:
         return parts.get(node.name, node)
     return replace(
         node,
+        sqrt=_composed(node.sqrt, parts) if node.sqrt is not None else None,
         left=_composed(node.left, parts) if node.left is not None else None,
         right=_composed(node.right, parts) if node.right is not None else None,
     )
 
 
 def _expression(node: Node, bound: dict[str, tuple[str, str]]) -> Expression:
+    if node.sqrt is not None:
+        return Expression(sqrt=_expression(node.sqrt, bound))
     if node.number is not None:
         return Expression(number=node.number)
     if node.name is not None:
@@ -258,6 +262,9 @@ def _expression(node: Node, bound: dict[str, tuple[str, str]]) -> Expression:
 
 
 def _value(e: Expression, values: dict[tuple[str, str], float]) -> float | None:
+    if e.sqrt is not None:
+        x = _value(e.sqrt, values)
+        return None if x is None or x < 0 else math.sqrt(x)
     if e.number is not None:
         return e.number
     if e.column is not None:

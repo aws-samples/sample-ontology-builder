@@ -470,8 +470,8 @@ ExpressionOp = Literal["+", "-", "*", "/"]
 
 class Expression(BaseModel):
     """A number computed on each row (definition table measure.expression): a column, a
-    number, a column's values read as numbers (`mapped`), or two expressions combined by
-    `op`. Exactly one of them."""
+    number, a column's values read as numbers (`mapped`), a square root, or two expressions
+    combined by `op`. Exactly one of them."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -486,6 +486,11 @@ class Expression(BaseModel):
     )
     left: Expression | None = None
     right: Expression | None = None
+    sqrt: Expression | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="행마다 이 식의 제곱근. 음수이거나 값이 없으면 NULL.",
+    )
     case: Case | None = Field(
         default=None,
         description="조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 "
@@ -504,12 +509,20 @@ class Expression(BaseModel):
     def _one_node(self) -> Self:
         kinds = [
             x is not None
-            for x in (self.column, self.number, self.mapped, self.op, self.case, self.definition)
+            for x in (
+                self.column,
+                self.number,
+                self.mapped,
+                self.op,
+                self.case,
+                self.sqrt,
+                self.definition,
+            )
         ]
         if sum(kinds) != 1:
             raise PydanticCustomError(
                 "expression_node",
-                "an expression node is one of column, number, mapped, op, case, definition",
+                "an expression node is one of column, number, mapped, op, case, sqrt, definition",
             )
         if (self.op is not None) != (self.left is not None and self.right is not None) or (
             self.op is None and (self.left is not None or self.right is not None)
@@ -523,7 +536,7 @@ class Expression(BaseModel):
 
     def size(self) -> int:
         """Its nodes, a case's branches' and the numbers its conditions compare too."""
-        inside = [e for e in (self.left, self.right) if e is not None]
+        inside = [e for e in (self.left, self.right, self.sqrt) if e is not None]
         if self.case is not None:
             inside += [b.then for b in self.case.branches]
             inside += [self.case.otherwise] if self.case.otherwise is not None else []
@@ -543,7 +556,7 @@ class Expression(BaseModel):
                 found += condition_columns(b.when)
                 found += b.then.columns()
             return found + (self.case.otherwise.columns() if self.case.otherwise else [])
-        return [c for e in (self.left, self.right) if e is not None for c in e.columns()]
+        return [c for e in (self.left, self.right, self.sqrt) if e is not None for c in e.columns()]
 
 
 # The most branches a case or a set of labels holds.

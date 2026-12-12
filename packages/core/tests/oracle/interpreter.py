@@ -1192,7 +1192,7 @@ def _expression_reads(e: contract.Expression) -> Iterator[tuple[str, tuple[str, 
             yield from _expression_reads(b.then)
         if e.case.otherwise is not None:
             yield from _expression_reads(e.case.otherwise)
-    for x in (e.left, e.right):
+    for x in (e.left, e.right, e.sqrt):
         if x is not None:
             yield from _expression_reads(x)
 
@@ -1245,6 +1245,7 @@ def _cases(e: contract.Expression | None) -> Iterator[contract.Case]:
         for b in e.case.branches:
             yield from _cases(b.then)
         yield from _cases(e.case.otherwise)
+    yield from _cases(e.sqrt)
     yield from _cases(e.left)
     yield from _cases(e.right)
 
@@ -1839,6 +1840,9 @@ def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[st
         if all(k == "integer" for k, _ in kinds):
             return "integer", 0
         return "decimal", max(s for _, s in kinds)
+    if e.sqrt is not None:
+        _expression_type(data, table, e.sqrt)
+        return "double", 0
     assert e.left is not None and e.right is not None
     left, right = _expression_type(data, table, e.left), _expression_type(data, table, e.right)
     if e.op == "/" or "double" in (left[0], right[0]):
@@ -1923,6 +1927,9 @@ def _row_value(data: Data, table: str, row: dict, e: contract.Expression) -> Any
         if kind == "double":
             return float(value)
         return int(value) if kind == "integer" else Decimal(value)
+    if e.sqrt is not None:
+        child = _row_value(data, table, row, e.sqrt)
+        return None if child is None or child < 0 else math.sqrt(child)
     assert e.left is not None and e.right is not None
     a, b = _row_value(data, table, row, e.left), _row_value(data, table, row, e.right)
     if a is None or b is None:
@@ -5347,7 +5354,7 @@ def _expression_columns(e: contract.Expression) -> Iterator[tuple[str, str, list
         if e.case.otherwise is not None:
             yield from _expression_columns(e.case.otherwise)
     else:
-        for side in (e.left, e.right):
+        for side in (e.left, e.right, e.sqrt):
             if side is not None:
                 yield from _expression_columns(side)
 

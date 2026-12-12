@@ -405,6 +405,8 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
         return ("definition", x.definition)
     if x.column is not None:
         return ("column", x.column.table, x.column.column, tuple(x.column.via))
+    if x.sqrt is not None:
+        return ("sqrt", canonical(x.sqrt))
     if x.number is not None:
         return ("number", exact(x.number))
     if x.mapped is not None:

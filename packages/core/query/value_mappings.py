@@ -244,6 +244,7 @@ def spec_mappings(spec: QuerySpec) -> list[Mapping]:
             yield Mapping(m.column, m.table, pairs, m.otherwise)
         yield from walk(node.left)
         yield from walk(node.right)
+        yield from walk(node.sqrt)
 
     measures = [*spec.measures, *(spec.over.measures if spec.over else ())]
     return [found for m in measures for found in walk(m.expression)]

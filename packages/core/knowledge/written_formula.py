@@ -13,9 +13,10 @@ What it reads (LaTeX or plain text): numbers (a power of a number written out: 1
 10^{-2}), names (\\text{X}, an escaped \\_, words and spaces between operators), + - and a
 leading minus, * \\times \\cdot and the multiplication signs, / and the division sign,
 \\frac{a}{b}, grouping by ( ) [ ] { } and \\left( \\right), a name or a group raised to -1
-(1/x), 2 or 3 (x·x, x·x·x), and "\\times 100\\%" as the number of percent it says. What it
-reads as no formula: anything else (a root, an exponential, |x|, a case, a comparison;
-"a or b" between names is one name no column holds), any other percent ("\\times 10\\%" is a
+(1/x), 2 or 3 (x·x, x·x·x), a square root written \\sqrt{...}, and "\\times 100\\%" as the number
+of percent it says. Other syntax is unread, including indexed roots, exponentials,
+absolute values, cases and comparisons. A phrase between operators ("a or b") reads
+as one name. The reader also refuses any other percent ("\\times 10\\%" is a
 tenth to one reader and ten to another), a name before a group ("COUNT(x)" is a function,
 "Spread Percentage (SP)" an aside: neither is a product), a comma inside a number other
 than a thousand's (1,000 is read as the languages a project is read in write it; "0,5" is
@@ -43,27 +44,28 @@ MOST_DEPTH = 16
 
 @dataclass(frozen=True)
 class Node:
-    """One node of a formula: a number, a name, or two nodes joined by `op`."""
+    """One node of a formula: a number, a name, a square root or two nodes joined by `op`."""
 
     op: Op | None = None
     left: Node | None = None
     right: Node | None = None
     number: float | None = None
     name: str | None = None
+    sqrt: Node | None = None
 
     def names(self) -> list[str]:
         """The names it is written of, in order, each once."""
         if self.name is not None:
             return [self.name]
         found: list[str] = []
-        for side in (self.left, self.right):
+        for side in (self.left, self.right, self.sqrt):
             for n in side.names() if side is not None else ():
                 if n not in found:
                     found.append(n)
         return found
 
     def size(self) -> int:
-        return 1 + sum(s.size() for s in (self.left, self.right) if s is not None)
+        return 1 + sum(s.size() for s in (self.left, self.right, self.sqrt) if s is not None)
 
 
 def grouped(node: Node) -> str:
@@ -71,6 +73,8 @@ def grouped(node: Node) -> str:
     left to a reader ("[Spread Percentage] / (volmeter * 0.1)"). A name of more than one
     word in square brackets: one name as written ("[bidunits or askunits]"). A number with
     every digit it is written with (1.609344, never the six of `g`: 1.60934)."""
+    if node.sqrt is not None:
+        return f"sqrt({grouped(node.sqrt)})"
     if node.number is not None:
         return f"{node.number:.15g}"
     if node.name is not None:
@@ -84,6 +88,9 @@ def grouped(node: Node) -> str:
 
 def evaluate(node: Node, values: dict[str, float]) -> float | None:
     """Its value for each name's; None where it divides by 0 (a row of no value)."""
+    if node.sqrt is not None:
+        x = evaluate(node.sqrt, values)
+        return None if x is None or x < 0 else math.sqrt(x)
     if node.number is not None:
         return node.number
     if node.name is not None:
@@ -205,6 +212,10 @@ class Unread(ValueError):
     """Words the formula reader does not read as arithmetic."""
 
 
+class OutsideDomain(ArithmeticError):
+    """A row on which the explicitly requested arithmetic has no defined result."""
+
+
 _TIMES = ("\\times", "\\cdot", "\u00d7", "\u00b7", "\u2219", "\u22c5", "*")
 _DIVIDE = ("÷", "/")
 _OPENS = {"(": ")", "[": "]", "{": "}"}
@@ -250,8 +261,8 @@ def _tokens(text: str) -> list[str]:
         c = text[i]
         if c.isspace():
             i += 1
-        elif text.startswith("\\frac", i):
-            tokens.append("\\frac")
+        elif text.startswith(("\\frac", "\\sqrt"), i):
+            tokens.append(text[i : i + 5])
             i += 5
         elif c == "\\":
             raise Unread(text[i : i + 12])
@@ -298,7 +309,7 @@ class _Reader:
             if found in ("*", "/"):
                 self.take()
                 node = Node(op=found, left=node, right=self.unary())  # type: ignore[arg-type]
-            elif found is not None and (found in _OPENS or found == "\\frac"):
+            elif found is not None and (found in _OPENS or found in ("\\frac", "\\sqrt")):
                 # Written side by side ("2(a+b)", "x \frac{a}{b}"): a product.
                 node = Node(op="*", left=node, right=self.unary())
             else:
@@ -355,6 +366,8 @@ class _Reader:
 
     def atom(self) -> Node:
         found = self.take()
+        if found == "\\sqrt":
+            return Node(sqrt=self.group("{"))
         if found == "\\frac":
             top = self.group("{")
             bottom = self.group("{")
@@ -426,11 +439,12 @@ def _as_python(arithmetic: str, names: list[str]) -> str:
         out = re.sub(r"(?<![\w.])" + re.escape(name) + r"(?![\w])", f" v{i} ", out)
     # A fraction written beside what is before it is a product ("x \\frac{a}{b}"), as the
     # reader reads it: a fraction is no function's call.
-    out = re.sub(r"(v\d+|\d|[)}\]])\s*\\frac", r"\1*\\frac", out)
-    while "\\frac" in out:
+    out = re.sub(r"(v\d+|\d|[)}\]])\s*(\\(?:frac|sqrt))", r"\1*\2", out)
+    while "\\frac" in out or "\\sqrt" in out:
         replaced = re.sub(r"\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r"((\1)/(\2))", out)
+        replaced = re.sub(r"\\sqrt\s*\{([^{}]*)\}", r"sqrt(\1)", replaced)
         if replaced == out:
-            raise Unread("frac")
+            raise Unread("unmatched formula group")
         out = replaced
     out = out.replace("{", "(").replace("}", ")").replace("[", "(").replace("]", ")")
     out = out.replace("^", "**")
@@ -464,6 +478,17 @@ def _python_value(node: ast.expr, variables: dict[str, float]) -> float:
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub | ast.UAdd):
         value = _python_value(node.operand, variables)
         return -value if isinstance(node.op, ast.USub) else value
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "sqrt"
+        and len(node.args) == 1
+        and not node.keywords
+    ):
+        value = _python_value(node.args[0], variables)
+        if value < 0:
+            raise OutsideDomain
+        return math.sqrt(value)
     if isinstance(node, ast.BinOp) and type(node.op) in _BINARY:
         left, right = (_python_value(n, variables) for n in (node.left, node.right))
         return _BINARY[type(node.op)](left, right)
@@ -485,7 +510,7 @@ def agrees(arithmetic: str, node: Node, samples: int = 5) -> bool:
         expected: float | None
         try:
             expected = _python_value(python, variables)
-        except ZeroDivisionError:
+        except ZeroDivisionError, OutsideDomain:
             expected = None
         except Unread, ArithmeticError, ValueError:
             # Not arithmetic to Python (a call), or past a float (math.pow's overflow, or
