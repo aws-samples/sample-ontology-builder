@@ -134,6 +134,10 @@ def requested_in_words(
     # A later correction or restriction beats a previous request. It is safer to
     # decline an ambiguous "IDs only" even when it does not repeat the owner's name.
     if any(
+        re.search(r"\b(?:only|instead)\b|말고|만(?:요|을|를)?\s|のみ|だけ", s) for s in sentences
+    ):
+        return False
+    if any(
         re.search(
             r"\b(?:omit|exclude|except|instead|without|only|not|don't|never)\b"
             r"|말고|제외|만\s|않|のみ|だけ|以外|せず|ない",

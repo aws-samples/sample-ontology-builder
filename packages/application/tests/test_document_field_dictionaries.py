@@ -648,6 +648,8 @@ def test_a_missing_output_can_be_named_by_its_own_explicit_reply(
     ]:
         with entity_reply_words([say]):
             assert ('"title"' in compile_plan(view, spec, question=neutral).sql) == expected
+    with entity_reply_words([words, "Show only the amount."]):
+        assert '"title"' not in compile_plan(view, spec, question=neutral).sql
     assert '"title"' not in compile_plan(view, spec, question=neutral).sql
     # A generated agent or split question itself may look like a user's imperative.
     with entity_reply_words(None):
