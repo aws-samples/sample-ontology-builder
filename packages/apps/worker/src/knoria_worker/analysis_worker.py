@@ -83,6 +83,7 @@ from application.documents.document_translation import ROUNDS as DOCUMENT_TRANSL
 from application.documents.document_translation import DocumentTranslation
 from application.documents.documents_before_tables import ROUNDS as DOCUMENTS_BEFORE_TABLES_ROUNDS
 from application.documents.documents_before_tables import DocumentsBeforeTables
+from application.documents.field_dictionaries import backfill_after_promotion
 from application.documents.web_sources import WebSources, tier_readings
 from application.install_names import install_names
 from application.knowledge.candidate_texts import CandidateTexts
@@ -1229,6 +1230,7 @@ def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
     except DecisionRefused as error:
         return {"refused": str(error)}
     graph_loader(get_settings().graph_loader_function_name)(project_id, promoted.version)
+    backfill_after_promotion(runner.artifacts, promoted, _start_field_dictionaries)
     # A candidate holds the forms of the version it was made from: what it adds is written.
     _start_translation(project_id)
     return {"version": promoted.version, **promoted.decisions[-1].model_dump(mode="json")}
