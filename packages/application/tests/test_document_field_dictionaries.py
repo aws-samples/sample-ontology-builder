@@ -431,3 +431,93 @@ def test_missing_new_edition_receipt_backfills_without_replacing_existing_json_e
     forget(records, doc)
     assert not records.page(PROJECT, "DOCUMENT_FIELD_GLOSSARY#", 1)[0]
     assert not records.page(PROJECT, "DOCUMENT_FIELD_DICTIONARY#", 1)[0]
+
+
+@pytest.mark.parametrize(
+    ("grain", "key_words", "title_words", "localized_title"),
+    [
+        (
+            "one lantern",
+            "Primary key for the lantern.",
+            "Display name printed on this lantern.",
+            "Lantern display name",
+        ),
+        ("기기 한 대", "이 기기의 기본 키입니다.", "해당 기기의 표시 이름입니다.", "기기명"),
+        ("写真1枚", "この写真の主キー。", "この写真のタイトルです。", "タイトル"),
+    ],
+)
+def test_owner_statements_ground_labels_across_locales_and_revoke_on_replacement(
+    resources, grain, key_words, title_words, localized_title
+):
+    snap = name_snapshot()
+    snap.tables[0].grain = grain
+    snap.tables[0].columns[1].label = localized_title
+    words = f"registry.id: {key_words}\nregistry.title: {title_words}"
+    add(resources, words)
+    result = read(resources, shot=snap)[0]
+    assert result.tables[0].names == {"id": "title"} and len(field_sources(result)) == 2
+    add(resources, words.replace(title_words, "A measurement."), version=2)
+    assert not read(resources, shot=snap)[0].tables[0].names
+
+
+@pytest.mark.parametrize(
+    ("grain", "source", "title"),
+    [
+        ("one lantern", "Name printed on the shipping address.", "Lantern name"),
+        ("one lantern", "Display name printed on this lantern group.", "Lantern name"),
+        ("one lantern", "Distance from the name printed on this lantern.", "Lantern name"),
+        (
+            "one lantern",
+            "Display name printed on this lantern. This is not its own name.",
+            "Lantern name",
+        ),
+        ("기기 한 대", "해당 기기의 보관자 이름이다.", "기기명"),
+        ("기기 한 대", "해당 기기 그룹의 표시 이름이다.", "기기명"),
+        ("기기 한 대", "해당 기기의 표시 이름이 아니다.", "기기명"),
+        ("기기 한 대", "해당 기기의 측정값이다.", "기기명"),
+        ("写真1枚", "この写真の分類の表示名。", "タイトル"),
+        ("写真1枚", "この写真の保管担当者の名前。", "タイトル"),
+        ("写真1枚", "この写真の表示名ではない。", "タイトル"),
+        ("写真1枚", "この写真の露出測定値。", "タイトル"),
+        (
+            "one lantern",
+            "Display name printed on this lantern. A label for the keeper.",
+            "Lantern name",
+        ),
+        ("기기 한 대", "해당 기기의 표시 이름이다. 소유자의 별칭이다.", "기기명"),
+        ("写真1枚", "この写真の表示名。担当者のための識別子。", "タイトル"),
+    ],
+)
+def test_an_unrelated_name_does_not_bind_to_the_row_even_when_its_translated_label_agrees(
+    resources, grain, source, title
+):
+    snap = name_snapshot()
+    snap.tables[0].grain = grain
+    snap.tables[0].columns[1].label = title
+    add(resources, f"registry.id: Primary key of each row.\nregistry.title: {source}")
+    assert not read(resources, shot=snap)[0].tables[0].names
+
+
+def test_a_project_without_a_declaration_for_its_proposed_name_checks_only_the_hint(
+    resources, monkeypatch
+):
+    from application.documents.field_dictionaries import _NAME_HINT
+
+    add(
+        resources,
+        "registry.title: A distance.\nother.thing: Display name printed on this wheel.",
+    )
+    paged = []
+    records = resources[2]
+    original = records.page
+
+    def record(project, prefix, *args):
+        paged.append(prefix)
+        return original(project, prefix, *args)
+
+    monkeypatch.setattr(records, "page", record)
+    monkeypatch.setattr(
+        resources[0], "list", lambda *args, **kwargs: pytest.fail("read all documents")
+    )
+    assert not read(resources, shot=name_snapshot())[0].tables[0].names
+    assert paged == [_NAME_HINT]
