@@ -1,5 +1,5 @@
 import i18n from '../i18n';
-import { measureReadings } from './answer-values';
+import { measureReadings, returnedRole } from './answer-values';
 import { compactKo, fullKo, toNumber, type Reading } from './format';
 import type { KnowledgeSnapshot } from './knowledge';
 import type { Answer } from './questions';
@@ -56,7 +56,9 @@ export function answerColumns(
   const dimensionOf = (label: string) => spec?.dimensions.find((d) => d.label === label);
   return answer.columns.map((label, index) => {
     const told = engineTypes[index];
-    if (spec && index >= firstMeasure) {
+    const role = returnedRole(answer, index);
+    const measure = role && role !== 'unknown' ? role === 'measure' : index >= firstMeasure;
+    if (spec && measure) {
       return {
         kind: 'measure',
         numeric: told ? engineNumber(told) : true,
