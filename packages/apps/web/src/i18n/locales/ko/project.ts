@@ -761,6 +761,8 @@ export default {
     review: '검토',
     questionTab: '대상 {{number}}',
     reviewTitle: '조회 대상 검토',
+    scrollMore: '다음 대상 보기',
+    scrollTop: '맨 위로',
     choice: '이 대상의 조회 여부',
     include: '포함',
     includeHint: '조회 시작 후 이 대상을 확인합니다.',

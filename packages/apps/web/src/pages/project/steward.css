@@ -266,8 +266,13 @@
 
 .steward-proposal-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.steward-proposal-actions > button {
+  white-space: nowrap;
 }
 
 /* The waiting change sets a proposal applies with it, or takes the place of */

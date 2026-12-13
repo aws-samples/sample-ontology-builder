@@ -295,7 +295,7 @@ export default {
     open: 'Open {{name}}',
     metricsTitle: 'Compared with metrics',
     metricsLead:
-      'This document’s definitions beside the data’s metrics of the same word, compared when the document was analysed.',
+      'This document’s definitions beside the data’s metrics of the same word, compared when the document was analyzed.',
     status: { adopted: 'Adopted', rejected: 'Rejected', separate: 'Kept apart' },
     verdict: {
       different: 'Defined differently',
@@ -454,7 +454,7 @@ export default {
       failed: 'Upload or analysis start failed',
     },
     title: 'Add documents',
-    hint: 'Uploaded documents go on being analysed in the list; you can close this window.',
+    hint: 'Uploaded documents go on being analyzed in the list; you can close this window.',
   },
   web: {
     title: 'Website',

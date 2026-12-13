@@ -765,6 +765,8 @@ export default {
     review: '確認',
     questionTab: '対象 {{number}}',
     reviewTitle: '照会対象の確認',
+    scrollMore: '続きを見る',
+    scrollTop: '先頭に戻る',
     choice: 'この対象を照会するか',
     include: '含める',
     includeHint: '照会開始後にこの対象を確認します。',
