@@ -35,6 +35,31 @@ def history_of(turns: list[Question], question: Question) -> list[dict[str, str]
     ][-4:]
 
 
+def entity_replies(
+    turns: list[Question], question: Question, chain: list[tuple[Question, Question]]
+) -> list[str]:
+    """Free-text answers from this person's current chain with both turns still visible."""
+    if question.parent_id or question.agent_turn_id:
+        return []
+    available = {turn.id for turn in turns if not turn.withheld}
+    return [
+        answer.text
+        for holder, original in chain
+        if (answer := holder.term_answer) is not None
+        and answer.text
+        and answer.option is None
+        and holder.id in available
+        and original.id in available
+        and holder.asked_by == original.asked_by == question.asked_by
+        and holder.project_id == original.project_id == question.project_id
+        and holder.conversation_id == original.conversation_id == question.conversation_id
+        and not holder.parent_id
+        and not holder.agent_turn_id
+        and not original.parent_id
+        and not original.agent_turn_id
+    ]
+
+
 def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | None:
     """The answer `question` is read on (core.query.previous_answer): the last of its
     asker's turns before it answered with SQL, a turn of their own (no agent's, no part
@@ -59,11 +84,26 @@ def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | N
     last = max(answered, key=lambda q: q.asked_at)
     found = last.answer
     assert found is not None
+    named_dimensions: set[tuple[str, str, str]] = set()
+    if found.engine == "queryspec" and found.spec and found.column_schema:
+        schema = found.column_schema.columns
+        dims = found.spec.dimensions
+        if len(schema) == len(found.columns):
+            for role in schema:
+                if role.role != "dimension_label" or role.of is None:
+                    continue
+                label = found.columns[role.of]
+                matching = [d for d in dims if d.label == label]
+                if len(matching) == 1 and found.columns.count(label) == 1:
+                    dim = matching[0]
+                    if dim.column and not dim.via:
+                        named_dimensions.add((dim.table, dim.column, label))
     return PreviousAnswer(
         question=last.question,
         engine=found.engine,
         sql=found.sql,
         columns=tuple(found.columns),
+        named_dimensions=frozenset(named_dimensions),
         spec=found.spec if found.engine == "queryspec" else None,
         sparql=found.source if found.engine == "ontop" else "",
         tables=(

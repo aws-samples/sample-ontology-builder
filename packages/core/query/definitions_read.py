@@ -122,6 +122,8 @@ def field_sources(snapshot: KnowledgeSnapshot | None) -> dict[str, str]:
         return {}
     words_by_source: dict[str, list[tuple[str, str, str, str]]] = defaultdict(list)
     for table in snapshot.tables:
+        for column_name, (text, citation, key) in table._name_declarations.items():
+            words_by_source[citation].append((table.id, column_name, key, text))
         for column in table.columns:
             for path, (words, citation) in column._field_descriptions.items():
                 if citation.startswith("document:"):

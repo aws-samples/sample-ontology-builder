@@ -15253,6 +15253,10 @@ export interface components {
             names: {
                 [key: string]: string;
             };
+            /** Repeated Names */
+            repeated_names?: {
+                [key: string]: string;
+            };
             /**
              * Partition Lag
              * @default {}

@@ -19,12 +19,16 @@ from core.documents.model import Document, Segment
 from core.documents.prepare import Prepared, prepare
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.firewall import EVERYTHING, DataScope
+from core.source_context.display_names import declaration as name_declaration
 from core.source_context.field_descriptions import SourceWords
 from core.source_context.model import Material, MaterialRef
 from core.source_context.qualified_fields import TEXT_DICTIONARIES, with_qualified_fields
 
 log = logging.getLogger(__name__)
 PREFIX = "DOCUMENT_FIELD_DICTIONARY#"
+_GLOSSARY = "DOCUMENT_FIELD_GLOSSARY#"
+_NAME_HINT = "DOCUMENT_FIELD_NAME_HINT#"
+_NAME_INDEX = 2
 _BY_DOCUMENT = "DOCUMENT_FIELD_LOCATOR#"
 _COMPLETE = "DOCUMENT_FIELD_READING#"
 
@@ -69,7 +73,7 @@ def backfill(
             return {"indexed": indexed, "skipped": skipped, "more": True, "after": last}
         version = doc.analysis_version
         assert version is not None
-        if str(version) in receipts.get(doc.id, {}):
+        if receipts.get(doc.id, {}).get(str(version), {}).get("display_names") == _NAME_INDEX:
             skipped += 1
         else:
             store.prepare_claims(doc)
@@ -86,9 +90,9 @@ def backfill(
     return {"indexed": indexed, "skipped": skipped, "more": False, "after": last}
 
 
-def _prefix(table: str, column: str) -> str:
+def _prefix(table: str, column: str, base: str = PREFIX) -> str:
     name = json.dumps([table.casefold(), column.casefold()], ensure_ascii=False).encode()
-    return PREFIX + hashlib.sha256(name).hexdigest() + "#"
+    return base + hashlib.sha256(name).hexdigest() + "#"
 
 
 def _pages(records: ExpansionRepository, project: str, prefix: str) -> list[Row]:
@@ -128,7 +132,7 @@ def _declarations(
             "end": c.citation.end,
         }
         for c in claims.claims
-        if c.citation.quote in raw and field_dictionary(c.description) is not None
+        if c.citation.quote in raw
     ]
 
 
@@ -144,13 +148,16 @@ def publish(
     project = document.project_id
     head = _COMPLETE + document.id
     previous = records.get(project, head)
-    if previous and str(version) in previous.data["editions"]:
+    if (
+        previous
+        and previous.data["editions"].get(str(version), {}).get("display_names") == _NAME_INDEX
+    ):
         return
     # One row per physical parent per edition. Contradictory or duplicate
     # declarations have an explicit negative entry; they are never resolved by
     # insertion order or by truncating a potentially long document.
     declarations: dict[str, dict[str, Any] | None] = {}
-    if any(s.origin == "native" and "{" in s.text for s in segments):
+    if any(s.origin == "native" and (":" in s.text or "\uff1a" in s.text) for s in segments):
         if not (document.file_version or document.sha256):
             return
         original = files.read(original_key(document), document.file_version)
@@ -162,8 +169,15 @@ def publish(
         except UnicodeDecodeError:
             return
         for entry in entries:
-            prefix = _prefix(entry["table"], entry["column"])
-            declarations[prefix] = entry if prefix not in declarations else None
+            bases = [_GLOSSARY]
+            role = name_declaration(entry["words"])
+            if role is not None and role[0] == "name":
+                bases.append(_NAME_HINT)
+            if field_dictionary(entry["words"]) is not None:
+                bases.append(PREFIX)
+            for base in bases:
+                prefix = _prefix(entry["table"], entry["column"], base)
+                declarations[prefix] = entry if prefix not in declarations else None
     identity = {
         "document": document.id,
         "version": version,
@@ -187,9 +201,11 @@ def publish(
     for _ in range(4):
         previous = records.get(project, head)
         editions = dict(previous.data["editions"]) if previous else {}
-        if str(version) in editions or (len(editions) >= 2 and version < min(map(int, editions))):
+        if editions.get(str(version), {}).get("display_names") == _NAME_INDEX or (
+            len(editions) >= 2 and version < min(map(int, editions))
+        ):
             return
-        editions[str(version)] = identity
+        editions[str(version)] = {**identity, "display_names": _NAME_INDEX}
         kept = sorted(editions, key=int, reverse=True)[:2]
         try:
             records.transact(
@@ -214,7 +230,7 @@ def forget(records: ExpansionRepository, document: Document) -> None:
             expected: dict[str, int | None] = {}
             for locator in rows:
                 key = locator.data["key"]
-                if not key.startswith(PREFIX) or not key.endswith(
+                if not key.startswith((PREFIX, _GLOSSARY, _NAME_HINT)) or not key.endswith(
                     "#" + document.id + "#" + locator.key.removeprefix(prefix).split("#", 1)[0]
                 ):
                     raise ExpansionConflict("Field dictionary locator is invalid")
@@ -262,7 +278,13 @@ class FieldDictionaries:
             for name, n in Counter(c.name.casefold() for c in t.columns).items()
             if n > 1
         }
-        parents = {
+        name_fields = {
+            (t.id, c)
+            for t in visible.tables
+            if t.source_id not in whole.source_context
+            for c in t.repeated_names.keys() | t.repeated_names.values()
+        }
+        fields = {
             (t.name.casefold(), c.name.casefold()): (t.id, c.name)
             for t in visible.tables
             for c in t.columns
@@ -270,10 +292,34 @@ class FieldDictionaries:
             and c.json_fields
             and (t.id, c.name.casefold()) not in ambiguous
         }
-        if not parents:
+        names_needed = {
+            (t.name.casefold(), c.name.casefold()): (t.id, c.name)
+            for t in visible.tables
+            for c in t.columns
+            if names[t.name.casefold()] == 1
+            and (t.id, c.name) in name_fields
+            and (t.id, c.name.casefold()) not in ambiguous
+        }
+        if not fields and not names_needed:
             return {}
         try:
-            return self._read(visible.project_id, user, scope, parents)
+            # Index scalar declarations separately; thousands of unrelated plaintext
+            # definitions must not make an ordinary JSON dictionary lookup slower.
+            result = self._read(visible.project_id, user, scope, fields, PREFIX) if fields else {}
+            if names_needed:
+                hinted = {
+                    _prefix(t.name, c, _NAME_HINT)
+                    for t in visible.tables
+                    for c in t.repeated_names.values()
+                    if names_needed.get((t.name.casefold(), c.casefold())) == (t.id, c)
+                }
+                # This read can only suppress a candidate. Authorizing a name still
+                # requires active complete editions, current access and no conflict.
+                page, more = self.records.page(visible.project_id, _NAME_HINT, 100)
+                if not more and not any(r.key.rsplit("#", 2)[0] + "#" in hinted for r in page):
+                    return result
+                result.update(self._read(visible.project_id, user, scope, names_needed, _GLOSSARY))
+            return result
         except Exception as error:
             # An unavailable or incomplete reading cannot exclude a competing source.
             log.warning("question.field_dictionaries_unavailable type=%s", type(error).__name__)
@@ -285,6 +331,7 @@ class FieldDictionaries:
         user: str | None,
         scope: DataScope,
         parents: dict[tuple[str, str], tuple[str, str]],
+        base: str,
     ) -> dict[tuple[str, str], set[SourceWords]]:
         # No user is supplied only by the existing stored-answer guard, after it
         # checked full DataScope. That caller receives digests, never the words.
@@ -294,15 +341,15 @@ class FieldDictionaries:
         # An empty or small project needs one strongly consistent read regardless
         # of how many JSON parents the source profiles. Never infer the absence
         # of a later conflict from a truncated project page.
-        first, more = self.records.page(project, PREFIX, 100)
+        first, more = self.records.page(project, base, 100)
         if not first and more is None:
             return {}
-        prefixes = {_prefix(*place): place for place in parents}
+        prefixes = {_prefix(*place, base): place for place in parents}
         indexed: dict[tuple[str, str], list[Row]] = {}
         if more is None:
             for item in first:
-                digest, _, _ = item.key.removeprefix(PREFIX).partition("#")
-                prefix = PREFIX + digest + "#"
+                digest, _, _ = item.key.removeprefix(base).partition("#")
+                prefix = base + digest + "#"
                 if place := prefixes.get(prefix):
                     indexed.setdefault(place, []).append(item)
         else:
@@ -342,6 +389,24 @@ class FieldDictionaries:
             and self.records.get(project, "SOURCE_UNIT_BLOCK#" + unit(d)) is None
         }
         completed = {id: self.records.get(project, _COMPLETE + id) for id in eligible}
+        if base == _GLOSSARY:
+            # An older edition's old index omitted plaintext declarations. It could
+            # contradict another document, even when its prefix currently has no rows.
+            complete = {
+                r.key.removeprefix(_COMPLETE): r.data["editions"]
+                for r in _pages(self.records, project, _COMPLETE)
+            }
+            documents = self.documents.list(project)
+            if any(
+                d.status == "analyzed"
+                and d.media_type in TEXT_DICTIONARIES
+                and not d.claims_withheld
+                and not d.failed_batches
+                and complete.get(d.id, {}).get(str(d.analysis_version), {}).get("display_names")
+                != _NAME_INDEX
+                for d in documents
+            ):
+                return {}
         found: dict[tuple[str, str], set[SourceWords]] = {}
         for place, rows in indexed.items():
             sources: set[SourceWords] = set()

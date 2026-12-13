@@ -259,3 +259,407 @@ def test_each_batch_reads_once_and_a_new_batch_can_see_a_changed_edition():
     first = batch_reads(names)
     assert first.field_sources() == first.field_sources() == {"edition": "1"}
     assert batch_reads(names).field_sources() == {"edition": "2"}
+
+
+def name_snapshot():
+    from core.knowledge.model import ColumnKnowledge
+
+    snap = known()
+    table = snap.tables[0]
+    table.role = "dimension"
+    table.grain = "one station"
+    table.key_columns = ["id"]
+    table.key_verified = True
+    table.repeated_names = {"id": "title"}
+    table.columns = [
+        table.columns[0],
+        ColumnKnowledge(name="title", type="string", label="Station name", role="attribute"),
+    ]
+    return snap
+
+
+_STATION_KEY = "registry.id: Primary key identifying one station."
+_STATION_TITLE = "registry.title: Display name for the station."
+
+
+def test_native_name_needs_its_own_requested_output_in_both_sql_paths(resources):
+    from core.analysis.athena import QueryResult
+    from core.query.answer import Answer
+    from core.query.asked_outputs import AskedOutput
+    from core.query.key_names import named_keys
+    from core.query.plan import compile_plan
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    add(resources, _STATION_KEY + "\n" + _STATION_TITLE)
+    view, _ = read(resources, shot=name_snapshot())
+    station = AskedOutput(asked="associated station", column="Station")
+    count = AskedOutput(asked="station count", column="Count")
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table=TABLE, column="id", label="Station")],
+        measures=[Measure(table=TABLE, aggregation="count", label="Count")],
+    )
+    table = view.table(TABLE)
+    sql = 'SELECT r."id" AS "Station", COUNT(*) AS "Count" FROM '
+    sql += f'"{table.database}"."{table.name}" AS r GROUP BY r."id"'
+    answer = Answer(
+        question="Which stations?",
+        status="answered",
+        engine="direct",
+        knowledge_version=view.version,
+        sql=sql,
+        columns=["Station", "Count"],
+        rows=[["a1", "2"], ["b2", "7"]],
+    )
+    reads = []
+
+    def names(table_id, sql):
+        reads.append((table_id, sql))
+        return QueryResult(
+            columns=["id", "title"], rows=[["a1", "Central"], ["b2", "Central"]], scanned_bytes=0
+        )
+
+    id_only = station.model_copy(update={"identifier": True, "asked": "station ID"})
+    for outputs in (
+        [count],
+        [id_only, count],
+        [station, id_only, count],
+        [station.model_copy(update={"form": "list"}), count],
+        [station.model_copy(update={"asked": " "}), count],
+        [station, count],
+    ):
+        spec.outputs = outputs
+        answer._outputs = tuple(outputs)
+        wants_name = outputs == [station, count]
+        assert ('"title"' in compile_plan(view, spec, question=answer.question).sql) == wants_name
+        reads.clear()
+        found = named_keys(view, answer, names)
+        assert len(reads) == int(wants_name)
+        assert found.rows == (
+            [["a1", "Central", "2"], ["b2", "Central", "7"]] if wants_name else answer.rows
+        )
+
+
+def test_live_display_names_keep_both_citations_and_lose_them_when_access_changes(resources):
+    from core.query.asked_outputs import AskedOutput
+    from core.query.plan import compile_plan
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    snap = name_snapshot()
+    add(resources, _STATION_KEY + "\n" + _STATION_TITLE)
+    view, _ = read(resources, shot=snap)
+    assert snap.tables[0].names == {}
+    assert view.tables[0].names == {"id": "title"}
+    proofs = field_sources(view)
+    assert len(proofs) == 2 and all(k.startswith("document:guide#analysis-1/") for k in proofs)
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table=TABLE, column="id", label="Station")],
+        measures=[Measure(table=TABLE, aggregation="count", label="Count")],
+        outputs=[AskedOutput(asked="station", column="Station")],
+    )
+    assert '"title"' in compile_plan(view, spec, question="Count by station").sql
+    spec.outputs = [
+        AskedOutput(asked="station ID", column="Station", identifier=True),
+        AskedOutput(asked="count", column="Count"),
+    ]
+    assert '"title"' not in compile_plan(view, spec, question="Give station ID and count only").sql
+    spec.outputs = []
+    assert '"title"' not in compile_plan(view, spec, question="IDs").sql
+    for scope in [SCOPE, DataScope(denied_columns=frozenset({f"{TABLE}.title"}))]:
+        limited = visible(view, scope)
+        assert limited.tables[0].names == {} and limited.tables[0].repeated_names == {}
+        assert field_sources(limited) == {}
+    assert not read(resources, user="viewer", scope=SCOPE, shot=snap)[0].tables[0].names
+    stored = answered('SELECT COUNT(*) FROM "db"."registry"', document_definitions=proofs)
+    names = QuestionReads(lambda name: name, lambda: field_sources(read(resources, shot=snap)[0]))
+    assert within_scope(stored, EVERYTHING, names).answer is not None
+    add(resources, _STATION_KEY + "\nregistry.title: A station status code.", version=2)
+    assert not read(resources, shot=snap)[0].tables[0].names
+    assert within_scope(stored, EVERYTHING, names).withheld == "source.access"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Name for the station category.",
+        "A status label.",
+        "Contains an example name for the station.",
+        "Not a name for the station.",
+        "Primary key of the status.",
+        "Name for the responsible company.",
+        "Name for the station if it is active.",
+        "Name for the station, except archived rows.",
+    ],
+)
+def test_an_attribute_or_qualified_statement_is_not_an_entity_title(resources, words):
+    add(resources, _STATION_KEY + "\nregistry.title: " + words)
+    assert not read(resources, shot=name_snapshot())[0].tables[0].names
+
+
+@pytest.mark.parametrize(
+    "modification",
+    [
+        "unverified",
+        "key-changed",
+        "temporal",
+        "composite",
+        "no-name-of",
+        "declined",
+        "pinned-source",
+        "editor",
+        "hidden",
+        "code",
+        "blocked",
+        "incomplete",
+        "other-doc",
+        "duplicate-physical",
+        "different-role",
+    ],
+)
+def test_name_requires_confirmed_key_role_and_current_unique_source(resources, modification):
+    from core.knowledge.model import ColumnKnowledge
+
+    snap = name_snapshot()
+    t = snap.tables[0]
+    add(resources, _STATION_KEY + "\n" + _STATION_TITLE)
+    edits = []
+    if modification == "unverified":
+        t.key_verified = False
+    elif modification == "key-changed":
+        t.unverified = {"key": "count unavailable"}
+    elif modification == "temporal":
+        t.temporal_partition_keys = ["asof"]
+    elif modification == "composite":
+        t.key_columns.append("revision")
+    elif modification == "no-name-of":
+        t.repeated_names = {}
+    elif modification == "declined":
+        t.counted_not_unique = [["id"]]
+    elif modification == "pinned-source":
+        snap.source_context[t.source_id] = "explicit"
+    elif modification == "editor":
+        edits = [
+            {
+                "kind": "column.update",
+                "table": t.id,
+                "column": "title",
+                "description": "Other purpose",
+            }
+        ]
+    elif modification == "hidden":
+        t.columns = t.columns[:1]
+    elif modification == "code":
+        t.columns[1].role = "code"
+    elif modification == "different-role":
+        t.columns[1].label = "Provider name"
+    elif modification == "blocked":
+        resources[2].transact(
+            PROJECT, {"SOURCE_BLOCK#guide": None}, {"SOURCE_BLOCK#guide": {"reason": "blocked"}}
+        )
+    elif modification == "incomplete":
+        add(resources, _STATION_KEY + "\nregistry.title: Station class.", id="conflict", skip=True)
+    elif modification == "other-doc":
+        add(resources, "registry.title: An assigned category.\n", id="conflict")
+    elif modification == "duplicate-physical":
+        t.columns.append(
+            ColumnKnowledge(name="TITLE", type="string", label="Station name", role="attribute")
+        )
+    assert not read(resources, shot=snap, edits=edits)[0].tables[0].names
+
+
+def test_missing_new_edition_receipt_backfills_without_replacing_existing_json_entries(resources):
+    _, files, records, _, _ = resources
+    doc, text = add(
+        resources,
+        _STATION_KEY
+        + "\n"
+        + _STATION_TITLE
+        + '\nregistry.assigned_at: {"fields_meaning": {"level": "Cup"}}',
+    )
+    key = "DOCUMENT_FIELD_READING#guide"
+    row = records.get(PROJECT, key)
+    entry = dict(row.data["editions"]["1"])
+    entry.pop("display_names")
+    records.transact(PROJECT, {key: row.revision}, {key: {"editions": {"1": entry}}})
+    assert not read(resources, shot=name_snapshot())[0].tables[0].names
+    publish(records, files, doc, 1, prepare(doc.name, doc.media_type, text.encode()).segments)
+    assert read(resources, shot=name_snapshot())[0].tables[0].names == {"id": "title"}
+    assert read(resources)[1]["description"] == "Cup"
+    forget(records, doc)
+    assert not records.page(PROJECT, "DOCUMENT_FIELD_GLOSSARY#", 1)[0]
+    assert not records.page(PROJECT, "DOCUMENT_FIELD_DICTIONARY#", 1)[0]
+
+
+@pytest.mark.parametrize(
+    ("grain", "key_words", "title_words", "localized_title"),
+    [
+        (
+            "one lantern",
+            "Primary key for the lantern.",
+            "Display name printed on this lantern.",
+            "Lantern display name",
+        ),
+        ("기기 한 대", "이 기기의 기본 키입니다.", "해당 기기의 표시 이름입니다.", "기기명"),
+        ("写真1枚", "この写真の主キー。", "この写真のタイトルです。", "タイトル"),
+    ],
+)
+def test_owner_statements_ground_labels_across_locales_and_revoke_on_replacement(
+    resources, grain, key_words, title_words, localized_title
+):
+    snap = name_snapshot()
+    snap.tables[0].grain = grain
+    snap.tables[0].columns[1].label = localized_title
+    words = f"registry.id: {key_words}\nregistry.title: {title_words}"
+    add(resources, words)
+    result = read(resources, shot=snap)[0]
+    assert result.tables[0].names == {"id": "title"} and len(field_sources(result)) == 2
+    add(resources, words.replace(title_words, "A measurement."), version=2)
+    assert not read(resources, shot=snap)[0].tables[0].names
+
+
+@pytest.mark.parametrize(
+    ("grain", "source", "title"),
+    [
+        ("one lantern", "Name printed on the shipping address.", "Lantern name"),
+        ("one lantern", "Display name printed on this lantern group.", "Lantern name"),
+        ("one lantern", "Distance from the name printed on this lantern.", "Lantern name"),
+        (
+            "one lantern",
+            "Display name printed on this lantern. This is not its own name.",
+            "Lantern name",
+        ),
+        ("기기 한 대", "해당 기기의 보관자 이름이다.", "기기명"),
+        ("기기 한 대", "해당 기기 그룹의 표시 이름이다.", "기기명"),
+        ("기기 한 대", "해당 기기의 표시 이름이 아니다.", "기기명"),
+        ("기기 한 대", "해당 기기의 측정값이다.", "기기명"),
+        ("写真1枚", "この写真の分類の表示名。", "タイトル"),
+        ("写真1枚", "この写真の保管担当者の名前。", "タイトル"),
+        ("写真1枚", "この写真の表示名ではない。", "タイトル"),
+        ("写真1枚", "この写真の露出測定値。", "タイトル"),
+        (
+            "one lantern",
+            "Display name printed on this lantern. A label for the keeper.",
+            "Lantern name",
+        ),
+        ("기기 한 대", "해당 기기의 표시 이름이다. 소유자의 별칭이다.", "기기명"),
+        ("写真1枚", "この写真の表示名。担当者のための識別子。", "タイトル"),
+    ],
+)
+def test_an_unrelated_name_does_not_bind_to_the_row_even_when_its_translated_label_agrees(
+    resources, grain, source, title
+):
+    snap = name_snapshot()
+    snap.tables[0].grain = grain
+    snap.tables[0].columns[1].label = title
+    add(resources, f"registry.id: Primary key of each row.\nregistry.title: {source}")
+    assert not read(resources, shot=snap)[0].tables[0].names
+
+
+def test_a_project_without_a_declaration_for_its_proposed_name_checks_only_the_hint(
+    resources, monkeypatch
+):
+    from application.documents.field_dictionaries import _NAME_HINT
+
+    add(
+        resources,
+        "registry.title: A distance.\nother.thing: Display name printed on this wheel.",
+    )
+    paged = []
+    records = resources[2]
+    original = records.page
+
+    def record(project, prefix, *args):
+        paged.append(prefix)
+        return original(project, prefix, *args)
+
+    monkeypatch.setattr(records, "page", record)
+    monkeypatch.setattr(
+        resources[0], "list", lambda *args, **kwargs: pytest.fail("read all documents")
+    )
+    assert not read(resources, shot=name_snapshot())[0].tables[0].names
+    assert paged == [_NAME_HINT]
+
+
+@pytest.mark.parametrize(
+    ("grain", "key", "title", "field_label", "dimension", "words", "unrelated"),
+    [
+        (
+            "one lantern",
+            "Primary key for a lantern.",
+            "Display name printed on this lantern.",
+            "Lantern display name",
+            "Associated lantern",
+            "I'd like to see each lot's code, associated lantern and burn time, "
+            "sorted by burn time.",
+            "Show only the maker's address and burn time.",
+        ),
+        (
+            "기기 한 대",
+            "이 기기의 기본 키입니다.",
+            "해당 기기의 표시 이름입니다.",
+            "기기명",
+            "관련 기기",
+            "수량과 관련 기기를 보여 주세요.",
+            "관련 기기는 제외하고 수량만 보여 주세요.",
+        ),
+        (
+            "写真1枚",
+            "この写真の主キー。",
+            "この写真のタイトルです。",
+            "タイトル",
+            "関連写真",
+            "枚数と関連写真を表示してください。",
+            "関連写真以外の枚数だけを表示してください。",
+        ),
+    ],
+)
+def test_a_missing_output_can_be_named_by_its_own_explicit_reply(
+    resources, grain, key, title, field_label, dimension, words, unrelated
+):
+    from core.query.asked_outputs import AskedOutput
+    from core.query.plan import compile_plan
+    from core.query.requested_entity import entity_reply_words
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    snap = name_snapshot()
+    snap.tables[0].grain = grain
+    snap.tables[0].columns[1].label = field_label
+    add(resources, f"registry.id: {key}\nregistry.title: {title}")
+    view, _ = read(resources, shot=snap)
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table=TABLE, column="id", label=dimension)],
+        measures=[Measure(table=TABLE, aggregation="count", label="Amount")],
+        outputs=[AskedOutput(asked="amount", column="Amount")],
+    )
+    neutral = "Show details."
+    for say, expected in [
+        (words, True),
+        (unrelated, False),
+        ("Show the category name and the amount.", False),
+        ("Show the receiving company or the person's name.", False),
+        ("Show a count grouped by " + dimension, False),
+        ("Show the amount only when " + dimension + " matches.", False),
+        ("Show the count and " + dimension + " ID.", False),
+        ("Show a comparison of A, " + dimension + " and B.", False),
+        ("Here is an example. Show " + dimension + ".", False),
+        ("Use the following words as an example:\nShow " + dimension + ".", False),
+    ]:
+        with entity_reply_words([say]):
+            assert ('"title"' in compile_plan(view, spec, question=neutral).sql) == expected
+    with entity_reply_words([words, "Show only the amount."]):
+        assert '"title"' not in compile_plan(view, spec, question=neutral).sql
+    assert '"title"' not in compile_plan(view, spec, question=neutral).sql
+    # A generated agent or split question itself may look like a user's imperative.
+    with entity_reply_words(None):
+        assert '"title"' not in compile_plan(view, spec, question=words).sql
+    with entity_reply_words([words]):
+        spec.outputs.append(AskedOutput(asked="explicit key", column=dimension, identifier=True))
+        assert '"title"' not in compile_plan(view, spec, question=neutral).sql
+        spec.outputs.pop()
+        spec.dimensions[0].label = "Company address"
+        assert '"title"' not in compile_plan(view, spec, question="Show company address.").sql
+        spec.dimensions[0].label = dimension
+        spec.measures[0].label = dimension
+        assert '"title"' not in compile_plan(view, spec, question=neutral).sql

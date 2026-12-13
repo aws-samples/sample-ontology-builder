@@ -687,8 +687,11 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                         s for s in table.counted_not_unique if not denied & set(s)
                     ],
                     "names": {
-                        k: n for k, n in table.names.items() if k not in denied and n not in denied
+                        k: n
+                        for k, n in table.names.items()
+                        if k not in denied and n not in denied and n not in table._name_declarations
                     },
+                    "repeated_names": {},
                     "partition_lag": {
                         k: lag for k, lag in table.partition_lag.items() if k not in denied
                     },
@@ -699,6 +702,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                 }
             )
         )
+        tables[-1]._name_declarations = {}
     located = {t.id for t in tables if t.geo is not None}
     joins = [
         j
