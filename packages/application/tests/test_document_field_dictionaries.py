@@ -282,6 +282,64 @@ _STATION_KEY = "registry.id: Primary key identifying one station."
 _STATION_TITLE = "registry.title: Display name for the station."
 
 
+def test_native_name_needs_its_own_requested_output_in_both_sql_paths(resources):
+    from core.analysis.athena import QueryResult
+    from core.query.answer import Answer
+    from core.query.asked_outputs import AskedOutput
+    from core.query.key_names import named_keys
+    from core.query.plan import compile_plan
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    add(resources, _STATION_KEY + "\n" + _STATION_TITLE)
+    view, _ = read(resources, shot=name_snapshot())
+    station = AskedOutput(asked="associated station", column="Station")
+    count = AskedOutput(asked="station count", column="Count")
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table=TABLE, column="id", label="Station")],
+        measures=[Measure(table=TABLE, aggregation="count", label="Count")],
+    )
+    table = view.table(TABLE)
+    sql = 'SELECT r."id" AS "Station", COUNT(*) AS "Count" FROM '
+    sql += f'"{table.database}"."{table.name}" AS r GROUP BY r."id"'
+    answer = Answer(
+        question="Which stations?",
+        status="answered",
+        engine="direct",
+        knowledge_version=view.version,
+        sql=sql,
+        columns=["Station", "Count"],
+        rows=[["a1", "2"], ["b2", "7"]],
+    )
+    reads = []
+
+    def names(table_id, sql):
+        reads.append((table_id, sql))
+        return QueryResult(
+            columns=["id", "title"], rows=[["a1", "Central"], ["b2", "Central"]], scanned_bytes=0
+        )
+
+    id_only = station.model_copy(update={"identifier": True, "asked": "station ID"})
+    for outputs in (
+        [count],
+        [id_only, count],
+        [station, id_only, count],
+        [station.model_copy(update={"form": "list"}), count],
+        [station.model_copy(update={"asked": " "}), count],
+        [station, count],
+    ):
+        spec.outputs = outputs
+        answer._outputs = tuple(outputs)
+        wants_name = outputs == [station, count]
+        assert ('"title"' in compile_plan(view, spec, question=answer.question).sql) == wants_name
+        reads.clear()
+        found = named_keys(view, answer, names)
+        assert len(reads) == int(wants_name)
+        assert found.rows == (
+            [["a1", "Central", "2"], ["b2", "Central", "7"]] if wants_name else answer.rows
+        )
+
+
 def test_live_display_names_keep_both_citations_and_lose_them_when_access_changes(resources):
     from core.query.asked_outputs import AskedOutput
     from core.query.plan import compile_plan

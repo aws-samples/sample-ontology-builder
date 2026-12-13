@@ -28,7 +28,7 @@ from sqlglot.optimizer.scope import build_scope
 
 from core.analysis.profile import ident, literal
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.asked_outputs import labelled
+from core.query.asked_outputs import labelled, requests_entity
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema
 from core.query.notes import note
 from core.query.sql_reads import _origin
@@ -107,7 +107,8 @@ def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., 
         return answer
     shown = {o for o in origins if o is not None}
     # The columns a name may go beside: an asked thing's (None: nothing was recorded).
-    beside = labelled(getattr(answer, "_outputs", ()), answer.columns)
+    outputs = getattr(answer, "_outputs", ())
+    beside = labelled(outputs, answer.columns)
     columns, types = list(answer.columns), list(answer.column_types)
     schema = read_schema(answer.columns, answer.column_schema)
     rows = [list(r) for r in answer.rows]
@@ -118,9 +119,11 @@ def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., 
         if beside is not None and index not in beside:
             continue
         named = name_of(snapshot, *origin) if origin is not None else None
-        if named is not None and beside is None:
+        if named is not None:
             owner = next(t for t in snapshot.tables if t.id == named[0])
-            if named[2] in owner._name_declarations:
+            if named[2] in owner._name_declarations and not requests_entity(
+                outputs, answer.columns, index
+            ):
                 continue
         if named is None or (named[0], named[2]) in shown:
             continue

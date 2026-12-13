@@ -30,6 +30,7 @@ from core.knowledge.sql import (
     rule_only,
 )
 from core.knowledge.time_sense import record_keeping
+from core.query.asked_outputs import requests_entity
 from core.query.asked_words import READER
 from core.query.plan.bound import (
     Additivity,
@@ -731,13 +732,10 @@ def _dimension(
         if (
             name is not None
             and name.name in name.table.knowledge._name_declarations
-            and (
-                not spec.outputs
-                or all(o.identifier for o in spec.outputs)
-                or any(
-                    o.identifier and o.column.strip().casefold() == d.label.strip().casefold()
-                    for o in spec.outputs
-                )
+            and not requests_entity(
+                spec.outputs,
+                [d.label for d in spec.dimensions] + [m.label for m in spec.measures],
+                i,
             )
         ):
             name = None

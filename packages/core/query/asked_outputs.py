@@ -349,3 +349,14 @@ def labelled(outputs: Sequence[AskedOutput], columns: Sequence[str]) -> set[int]
     if not outputs:
         return None
     return {at for o in outputs if not o.identifier and (at := _at(columns, o.column)) is not None}
+
+
+def requests_entity(outputs: Sequence[AskedOutput], columns: Sequence[str], index: int) -> bool:
+    """A single unambiguous output asks for the entity shown at this column."""
+    matches = [output for output in outputs if _at(columns, output.column) == index]
+    return (
+        len(matches) == 1
+        and bool(matches[0].asked.strip())
+        and matches[0].form == "value"
+        and not matches[0].identifier
+    )
