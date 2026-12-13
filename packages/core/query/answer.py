@@ -5634,7 +5634,19 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         if update.get("status", given.status) == "answered" and sql:
             held = getattr(snapshot, "_document_definitions", None) or []
             update["document_definitions"] = read_with(snapshot, held, question, sql)
-        return _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
+        from core.query.display_outputs import requested
+
+        found = _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
+        if found.spec is None or not found.spec.outputs or not (found.spec.sort or found.spec.top):
+            return found
+        words = [
+            person_words() or "",
+            *(str(t.get("question", "")) for t in options.get("history") or ()),
+        ]
+        words.extend(
+            told_parts.reply_of(str(a.get("meaning", ""))) for a in options.get("answered") or ()
+        )
+        return requested(found, words)
 
     if given.clarification is not None:
         update["clarification"] = _clarification_checked(given.clarification, checked)
