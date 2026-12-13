@@ -149,6 +149,11 @@ def _walk(value: Any, at: str = "") -> Iterator[tuple[str, BaseModel]]:
             yield from _walk(item, f"{at}[{i}]")
 
 
+def unique_expression(spec: QuerySpec, expression: Expression) -> bool:
+    """A row expression occurs only once across the full spec, including filters and outputs."""
+    return sum(isinstance(node, Expression) and node == expression for _, node in _walk(spec)) == 1
+
+
 def _rewritten(value: Any, f: Rewrite, at: str = "", tree: bool = False) -> Any:
     """`value` with each node `f` rewrites (a holder first: what it returns is not walked
     into), the rest as it is; the same object where nothing changed."""
