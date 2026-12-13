@@ -23,12 +23,20 @@ source_columns leaves the fields out): SQL naming a field as a column is refused
 
 from sqlglot import exp
 
+from core.analysis.interpret import ColumnRole
 from core.analysis.json_text import FIELD_VALUES, JsonField, field_expr
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.sqltree import column as col
 
-_KINDS = {"text": ("string", "dimension"), "boolean": ("string", "dimension")}
-_NUMBER = ("double", "measure")
+_KINDS: dict[str, tuple[str, ColumnRole]] = {
+    "text": ("string", "dimension"),
+    "boolean": ("string", "dimension"),
+}
+_NUMBER: tuple[str, ColumnRole] = ("double", "measure")
+
+
+class FieldColumn(ColumnKnowledge):
+    """A scalar projected into a question's in-memory catalog."""
 
 
 def field_name(source: ColumnKnowledge, field: JsonField) -> str:
@@ -51,22 +59,28 @@ def field_column(source: ColumnKnowledge, field: JsonField) -> ColumnKnowledge:
     label = source.label or source.name
     positions = any(isinstance(s, int) for s in field.path)
     counted = " (a list's positions counted from 0)" if positions else ""
-    return ColumnKnowledge(
+    words, origin = source._field_descriptions.get(field.name, ("", ""))
+    return FieldColumn(
         name=field_name(source, field),
         type=type_,
         label=f"{label}: {field.name}",
-        source_description=f"JSON field {field.name} of {source.name}{counted}",
+        description=words,
+        source_description=f"JSON field {field.name} of {source.name}{counted}"
+        + (f" ({origin})" if origin else ""),
         role=role,
         values=list(field.values) if listed else [],
     )
 
 
 def _named(table: TableKnowledge) -> dict[str, list[tuple[ColumnKnowledge, JsonField]]]:
-    """Every field of `table`'s JSON columns by its name (lists too)."""
+    """Profiled paths by their query name, excluding names owned by physical columns."""
+    physical = set(own_columns(table))
     found: dict[str, list[tuple[ColumnKnowledge, JsonField]]] = {}
     for source in table.columns:
         for field in source.json_fields:
-            found.setdefault(field_name(source, field), []).append((source, field))
+            name = field_name(source, field)
+            if name not in physical:
+                found.setdefault(name, []).append((source, field))
     return found
 
 
@@ -101,8 +115,7 @@ def field_names(table: TableKnowledge) -> set[str]:
 def own_columns(table: TableKnowledge) -> list[str]:
     """The names of the columns `table` holds in its source, in order: its field columns
     left out (SQL reading every column by name reads these)."""
-    fields = field_names(table)
-    return [c.name for c in table.columns if c.name not in fields]
+    return [c.name for c in table.columns if not isinstance(c, FieldColumn)]
 
 
 def with_field_columns(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:

@@ -117,6 +117,7 @@ from core.query.spec_running import hearing_plans, hearing_specs
 from core.query.table_pick_cache import TablePickCache
 from core.query.worked_examples import WorkedExample, showing
 from core.response_language import ResponseLanguage, ResponseLanguageClient
+from core.source_context.field_descriptions import with_field_descriptions
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
 from core.stopping import Cancelled, Spent, StoppedClient
@@ -1314,10 +1315,10 @@ class QuestionRunner(TermLearning, NewestData):
             # holds alone (held_in_view). A confirmed case is checked on the same reading.
             snapshot, found = held_in_view(snapshot, held, whole=within == EVERYTHING)
             snapshot._document_definitions = found
+        revisions = load_revisions(self.artifacts, snapshot) if snapshot.source_context else []
+        snapshot = with_field_descriptions(snapshot, revisions, whole.edits)
         if snapshot.source_context:
-            snapshot._source_context = runtime_view(
-                snapshot, load_revisions(self.artifacts, snapshot), whole=within == EVERYTHING
-            )
+            snapshot._source_context = runtime_view(snapshot, revisions, whole=within == EVERYTHING)
         return snapshot
 
     def _linked_view(

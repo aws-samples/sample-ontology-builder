@@ -174,3 +174,25 @@ def test_a_physical_heading_never_labels_a_similarly_named_table():
     forced, _ = bind_matched("s", "capture", [mat], files, origins, chosen)
     assert all(t.table == "example.billing" for b in forced.bindings for t in b.targets)
     assert sum(b.status == "unavailable" for b in forced.bindings) == len(cols)
+
+
+def test_a_long_structured_column_dictionary_keeps_its_complete_native_citation():
+    import json
+
+    word = "Observed while the device is running. " * 10
+    full = json.dumps({"fields_meaning": {f"reading{i}": word for i in range(4)}})
+    note = "Table.note: " + "A" * 1200
+    broken = "Table.broken: " + full[:-1]
+    prepared = prepare(
+        "guide.txt", "text/plain", f"Table.properties: {full}\n{note}\n{broken}".encode()
+    )
+    result = with_qualified_fields(
+        Material(ref=MaterialRef(document_id="fields", purpose="guide", analysis_version=2)),
+        prepared,
+    )
+    [item] = result.claims
+    assert item.description == full
+    cite = item.citation
+    assert (
+        prepared.segments[cite.segment].text[cite.start : cite.end] == f"Table.properties: {full}"
+    )
