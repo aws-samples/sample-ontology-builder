@@ -45,6 +45,7 @@ LARGE_QUESTION = "q-20260920-000002"
 LARGE_ROWS = 6_000
 # A question the plan compiler answered, on the answer path as a question is answered.
 PLAN_QUESTION = "q-20260920-000003"
+ROOT_QUESTION = "q-rollback-row-square-root"
 AGENT_TURN = "q-20260920-000004"
 AGENT_CHOICE = "q-20260920-000005"
 CONVERSATION = "conv-rollback"
@@ -998,6 +999,48 @@ def _write() -> dict[str, Any]:
         )
     )
     planned = _plan_answered()
+    from core.analysis.athena import QueryResult
+    from core.query.answer import answer as query_answer
+    from core.query.engines import ReplayEngine
+    from core.query.spec import ColumnRef, Expression, Measure, QuerySpec
+
+    root_spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table="game.payments",
+                aggregation="avg",
+                label="Mean square root of amount",
+                expression=Expression(
+                    sqrt=Expression(column=ColumnRef(table="game.payments", column="amount"))
+                ),
+            )
+        ],
+    )
+    rooted = query_answer(
+        "Show the mean of the square root of each payment amount.",
+        _snapshot(),
+        client=None,
+        model_id="rollback",
+        today=AT.date(),
+        engine=ReplayEngine(root_spec),
+        run_sql=lambda *_: QueryResult(
+            columns=["m0"], rows=[["3.0"]], scanned_bytes=100, types=("double",)
+        ),
+    )
+    assert rooted.status == "answered" and "SQRT(" in rooted.sql.upper()
+    questions.put(
+        Question(
+            id=ROOT_QUESTION,
+            project_id=PROJECT,
+            question=rooted.question,
+            asked_by=USER,
+            asked_at=AT + timedelta(minutes=3),
+            status="answered",
+            stage="queryspec",
+            answer=rooted,
+        )
+    )
     questions.put(
         Question(
             id=PLAN_QUESTION,
@@ -2949,6 +2992,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         got = repo.get(PROJECT, QUESTION)
         assert got is not None and got.answer is not None
         assert [q.id for q in repo.list(PROJECT, 50)] == [
+            ROOT_QUESTION,
             AGENT_CHOICE,
             AGENT_TURN,
             PLAN_QUESTION,
@@ -3019,6 +3063,21 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
             + (f"; codes this release lacks: {', '.join(unknown)}" if unknown else "")
             + lost
         )
+
+    def square_root_question() -> str:
+        from core.query.plan import compile_plan
+
+        repo = questions()
+        got = repo.get(PROJECT, ROOT_QUESTION)
+        assert got is not None and got.answer is not None and got.answer.spec is not None
+        assert got.answer.rows == [["3.0"]] and "SQRT(" in got.answer.sql.upper()
+        spec = got.answer.spec
+        assert "SQRT(" in compile_plan(_snapshot(), spec, today_is=AT.date()).sql.upper()
+        copy = got.model_copy(update={"project_id": f"{PROJECT}-back", "conversation_id": ""})
+        repo.put(copy)
+        again = repo.get(copy.project_id, copy.id)
+        assert again and again.answer and again.answer.spec == spec
+        return "native operation, stored rows and executable spec preserved on write-back"
 
     def note_words() -> str:
         got = questions().get(PROJECT, QUESTION)
@@ -3628,6 +3687,7 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ("question", question),
         ("question kept in S3", large_question),
         ("question the plan answered", plan_answered),
+        ("stored square-root question and replay", square_root_question),
         ("agent turn + result refs", agent_turn),
         ("question notes (words)", note_words),
         ("conversation", conversation),
