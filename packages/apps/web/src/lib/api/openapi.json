@@ -18290,6 +18290,16 @@
       "title": "Json Fields",
       "default": []
      },
+     "json_sample": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JsonSample"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "json_beyond_keys_read": {
       "type": "boolean",
       "title": "Json Beyond Keys Read",
@@ -24780,6 +24790,16 @@
       "title": "Json Fields",
       "default": []
      },
+     "json_sample": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JsonSample"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "json_beyond_keys_read": {
       "type": "boolean",
       "title": "Json Beyond Keys Read",
@@ -27427,6 +27447,30 @@
      "prepared_prefix"
     ],
     "title": "JsonImport"
+   },
+   "JsonSample": {
+    "properties": {
+     "nonempty_text_rows": {
+      "type": "integer",
+      "title": "Nonempty Text Rows"
+     },
+     "rows_starting_with_object_brace": {
+      "type": "integer",
+      "title": "Rows Starting With Object Brace"
+     },
+     "full_values_examined": {
+      "type": "integer",
+      "title": "Full Values Examined"
+     }
+    },
+    "type": "object",
+    "required": [
+     "nonempty_text_rows",
+     "rows_starting_with_object_brace",
+     "full_values_examined"
+    ],
+    "title": "JsonSample",
+    "description": "Counts from the separate JSON sample before and after limiting full values."
    },
    "JsonSelection": {
     "properties": {

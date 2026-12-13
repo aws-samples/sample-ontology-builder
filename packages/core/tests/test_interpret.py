@@ -74,6 +74,8 @@ def test_nonempty_json_objects_are_visible_when_no_whole_value_fit_the_scalar_pr
     facts = column["profile"]
     assert facts["short_values"]["non_null"] == 0
     assert facts["values_up_to_characters"] == MAX_VALUE_LENGTH
+    assert "nonempty_text_rows" not in facts["json_sample"]  # Older saved profile.
+    assert facts["json_sample"]["full_values_limit"] == 40
     assert {"path": "session.duration", "kind": "number", "objects_seen": 2} in (
         facts["observed_json_fields"]
     )

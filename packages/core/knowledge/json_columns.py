@@ -21,6 +21,7 @@ Only the knowledge's own columns are what a query may name in SQL (firewall.
 source_columns leaves the fields out): SQL naming a field as a column is refused.
 """
 
+from pydantic import PrivateAttr
 from sqlglot import exp
 
 from core.analysis.interpret import ColumnRole
@@ -37,6 +38,8 @@ _NUMBER: tuple[str, ColumnRole] = ("double", "measure")
 
 class FieldColumn(ColumnKnowledge):
     """A scalar projected into a question's in-memory catalog."""
+
+    _document_citation: str = PrivateAttr(default="")
 
 
 def field_name(source: ColumnKnowledge, field: JsonField) -> str:
@@ -60,7 +63,7 @@ def field_column(source: ColumnKnowledge, field: JsonField) -> ColumnKnowledge:
     positions = any(isinstance(s, int) for s in field.path)
     counted = " (a list's positions counted from 0)" if positions else ""
     words, origin = source._field_descriptions.get(field.name, ("", ""))
-    return FieldColumn(
+    column = FieldColumn(
         name=field_name(source, field),
         type=type_,
         label=f"{label}: {field.name}",
@@ -70,6 +73,9 @@ def field_column(source: ColumnKnowledge, field: JsonField) -> ColumnKnowledge:
         role=role,
         values=list(field.values) if listed else [],
     )
+    if origin.startswith("document:"):
+        column._document_citation = origin
+    return column
 
 
 def _named(table: TableKnowledge) -> dict[str, list[tuple[ColumnKnowledge, JsonField]]]:

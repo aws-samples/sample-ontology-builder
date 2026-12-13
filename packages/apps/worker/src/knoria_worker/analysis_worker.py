@@ -231,6 +231,7 @@ def _analysis() -> Pipeline:
         ),
         translations=_start_translation,
         documents_before_tables=_documents_after_publish,
+        document_field_backfill=_start_field_dictionaries,
         context_for_run=lambda run: _context().for_run(run),
         context_current=lambda run, revision: _context().current(run, revision),
         progress=DynamoProgressRepository(settings.table_name),
@@ -323,6 +324,33 @@ def _start_documents_before_tables(project_id: str, round_: int = 0, after: str 
                 **({"after": after} if after else {}),
             },
         )
+
+
+def _start_field_dictionaries(project_id: str, after: str = "", document_id: str = "") -> None:
+    function = get_settings().question_function_name or os.environ.get(
+        "AWS_LAMBDA_FUNCTION_NAME", ""
+    )
+    if function:
+        start(
+            function,
+            {
+                "action": "document_field_dictionaries",
+                "project_id": project_id,
+                "after": after,
+                "document_id": document_id,
+            },
+        )
+
+
+def _field_dictionaries(event: dict[str, Any], remaining: Callable[[], float]) -> dict[str, Any]:
+    from application.documents.field_dictionaries import backfill
+
+    project = event["project_id"]
+    after, document_id = str(event.get("after", "")), str(event.get("document_id", ""))
+    result = backfill(_source_knowledge(), project, remaining, after=after, document_id=document_id)
+    if result["more"] and result["after"] != after:
+        _start_field_dictionaries(project, result["after"], document_id)
+    return result
 
 
 def _documents_after_publish(project_id: str) -> None:
@@ -735,6 +763,7 @@ def _verified_prepare(event: dict[str, Any]) -> dict[str, Any]:
     """A confirmed case's words in the project's languages, its records put
     (verified_examples.prepare_case): started when an editor confirms an answer."""
     from application.questions.verified_examples import prepare_case
+    from core.query.definitions_read import field_sources
 
     settings = get_settings()
     if not (settings.knowledge_search and search_backend(settings)):
@@ -753,6 +782,7 @@ def _verified_prepare(event: dict[str, Any]) -> dict[str, Any]:
         knowledge_languages(DynamoProjectRepository(settings.table_name), project_id),
         # The analysis's model: customer words go to Claude alone (the stack's check).
         translate_with_bedrock(settings.llm_model_id),
+        current_fields=lambda user: field_sources(_questions().snapshot(project_id, user)),
     )
 
 
@@ -1741,6 +1771,7 @@ ACTIONS = {
     "translate_documents": lambda: _translate_documents,
     "link_document": lambda: _link_document,
     "documents_before_tables": lambda: _documents_before_tables,
+    "document_field_dictionaries": lambda: _field_dictionaries,
     "knowledge_index": lambda: _knowledge_index,
     "verified_prepare": lambda: _verified_prepare,
 }
@@ -1758,6 +1789,7 @@ _TIMED = {
     "translate",
     "translate_documents",
     "documents_before_tables",
+    "document_field_dictionaries",
 }
 
 

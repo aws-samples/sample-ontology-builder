@@ -131,6 +131,8 @@ def publish(
         # Own a separate value: appending late evidence must not mutate this preview
         # through the in-memory repository, nor may a reader mutate the final answer.
         copied = Answer.model_validate(answer.model_dump(mode="python"))
+        if answer.document_definitions is not None:
+            copied.document_definitions = dict(answer.document_definitions)
         preview = PendingCalculation(
             id=preview_id,
             revision=current.rev + 1,

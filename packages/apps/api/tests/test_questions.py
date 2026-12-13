@@ -2744,3 +2744,56 @@ def test_a_source_not_reached_is_said_in_its_own_words_and_no_later_path_tries(
 @pytest.fixture
 def client(reviewed_client):
     return reviewed_client
+
+
+def test_native_source_confirmation_and_listing_follow_the_current_edition(
+    app, client, project_id, as_user, model, source_queries, monkeypatch
+):
+    from application.questions.answer_scope import QuestionReads
+    from application.questions.question_store import update
+    from core.analysis.athena import QueryResult
+    from core.query.firewall import DataScope
+
+    connected(client, project_id, as_user)
+    table = ROWS_METRIC.rsplit(".", 1)[0]
+    sql = f'SELECT count(*) AS "rows" FROM {table}'
+    by_tool(
+        model,
+        record_query={"answerable": False, "reason": "not a spec", "unsupported": "shape"},
+        record_sql={"answerable": True, "sql": sql},
+    )
+    source_queries.result = QueryResult(["rows"], [["52"]], 0)
+    q = ask(client, project_id, as_user("alice"), "show row count").json()
+    path = f"/projects/{project_id}"
+    check = f"{path}/questions/{q['id']}/verify"
+    cite = "document:handbook#analysis-1/segment-0@0-30"
+    current = {cite: "v1"}
+    runner = app.state.question_runner
+    update(
+        runner.questions,
+        project_id,
+        q["id"],
+        lambda v: v.model_copy(
+            update={"answer": v.answer.model_copy(update={"document_definitions": dict(current)})}
+        ),
+    )
+    original = runner.relations
+    monkeypatch.setattr(
+        runner, "relations", lambda p: QuestionReads(original(p), lambda: dict(current))
+    )
+    headers = as_user("alice")
+    current.clear()
+    assert client.post(check, headers=headers).status_code == 403
+    assert not runner.verified.list(project_id)
+    current[cite] = "v1"
+    app.state.projects.add_member(project_id, "sally", Role.EDITOR)
+    app.state.projects.set_scope(project_id, "sally", DataScope(tables=frozenset({table})))
+    assert client.post(check, headers=as_user("sally")).status_code == 403
+    assert client.post(check, headers=headers).status_code == 200
+    [example] = client.get(path + "/verified", headers=headers).json()["verified"]
+    assert not app.state.evaluations.cases(project_id)
+    assert not client.get(path + "/verified", headers=as_user("sally")).json()["verified"]
+    current[cite] = "replaced"
+    assert not client.get(path + "/verified", headers=headers).json()["verified"]
+    assert client.post(check, headers=headers).status_code == 403
+    assert client.delete(path + "/verified/" + example["id"], headers=headers).status_code == 404

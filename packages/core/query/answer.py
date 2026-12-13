@@ -1211,6 +1211,9 @@ def _spec_path(
     # Whether a reading was sent back for a formula the question says that it does not
     # compute (the formula gate, _what_it_asks): once, in the readings' own turns.
     formula_sent = False
+    from core.query import measurement_source
+
+    source_review = measurement_source.SourceReview()
     # The restricting words sent back to be kept by what is given or asked (_sent_word_asked).
     sent_words: list[str] = []
     for attempt in itertools.count():
@@ -1336,6 +1339,18 @@ def _spec_path(
                         "reason": asked_sentence("mapping_unsaid", options="", word=word),
                     }
                 )
+        if not authored.replayed and state.via_repair is None:
+            from core.query.membership_intent import protected as has_membership
+
+            # A selected relationship or membership stays with its original population.
+            if not chooses_a_role(spec, state.snapshot) and not has_membership(spec):
+                cases = measurement_source.review(state.snapshot, spec, question, chosen=chosen)
+                if cases:
+                    spec, asking, usage = source_review.bind(spec, cases, client, model_id)
+                    result.tokens = _added(result.tokens, usage)
+                    if asking is not None:
+                        result.spec = spec
+                        return _asked_back(result, state.snapshot, asking)
         state = replace(state, written=spec)
         # Kept with the answer this reading gives (a reading doubted keeps its own copy).
         result.written = spec

@@ -22,6 +22,11 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "Which figure do you mean by '{word}'? {options}",
         "ja": "「{word}」はどの指標で見ますか? {options}",
     },
+    "measurement_source": {
+        "ko": "'{word}'을 계산할 때 어느 기록에서 측정한 값을 쓸까요?",
+        "en": "Which observation should supply the values for '{word}'?",
+        "ja": "「{word}」の計算にはどの記録で測定した値を使いますか?",
+    },
     "threshold": {
         "ko": "'{word}'은(는) 어느 기준으로 볼까요? {options}",
         "en": "Which threshold do you mean for '{word}'? {options}",
