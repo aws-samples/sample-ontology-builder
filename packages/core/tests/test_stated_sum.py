@@ -81,6 +81,11 @@ def test_explicit_sum_divided_before_subtracting_from_the_offset(text):
         REPLY.replace("with that sum divided by", "all divided by"),
         REPLY.replace("with that sum divided by", "with the entire difference divided by"),
         REPLY.replace("below 7", "above 7"),
+        REPLY.replace("is below 7", "is not below 7"),
+        REPLY.replace("is below 7", "is below -7"),
+        REPLY.replace("Its reserve", "If the floor is closed, its reserve"),
+        REPLY.replace("Its reserve", "Unless rejected, its reserve"),
+        REPLY.replace("is below 7", "is below 7 when the shift closes"),
         REPLY.replace("below 7", "below 8"),
         REPLY.replace("16 minus", "15 minus"),
         REPLY.replace("by 4", "by 3"),
@@ -128,3 +133,26 @@ def test_a_second_place_computing_the_same_figure_is_kept_consistent():
     assert stated_sum(VIEW, with_score, REPLY) is with_score
     repeated = spec.model_copy(update={"filters": [*spec.filters, *spec.filters]})
     assert stated_sum(VIEW, repeated, REPLY) is repeated
+
+
+@pytest.mark.parametrize("path", [(), ("left",), ("right",), ("left", "left"), ("left", "right")])
+def test_a_bound_definition_protects_its_arithmetic_and_references(path):
+    spec = _spec()
+    expr = spec.filters[0].any_of[0].compared.expression
+    for part in path:
+        expr = getattr(expr, part)
+    expr.held = "session:prior@bound"
+    assert stated_sum(VIEW, spec, REPLY) is spec
+
+
+def test_a_document_condition_and_a_current_expression_reference_are_preserved():
+    spec = _spec()
+    pred = spec.filters[0].any_of[0]
+    kept = pred.compared.expression.left.right
+    from core.query.spec import Expression
+
+    pred.compared.expression.left.right = Expression(definition="from-project")
+    assert stated_sum(VIEW, spec, REPLY) is spec
+    pred.compared.expression.left.right = kept
+    pred.held = "document:from-project@fingerprint"
+    assert stated_sum(VIEW, spec, REPLY) is spec

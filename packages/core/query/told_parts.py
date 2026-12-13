@@ -387,8 +387,8 @@ def _read(sql: str) -> _Read:
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
     except sqlglot.errors.ParseError:
-        texts = frozenset(t.replace("''", "'") for t in _SQL_TEXT.findall(sql))
-        return _Read(frozenset(numbers(sql)), texts, frozenset(), frozenset())
+        quoted_texts = frozenset(t.replace("''", "'") for t in _SQL_TEXT.findall(sql))
+        return _Read(frozenset(numbers(sql)), quoted_texts, frozenset(), frozenset())
     found: set[float] = set()
     texts: set[str] = set()
     for literal in tree.find_all(exp.Literal):
@@ -926,12 +926,19 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
         return []
     definitions, written, metrics = held_to
     held = set(numbers(json.dumps([written, metrics], ensure_ascii=False)))
-    return [
-        Unheld("number", told.term, _piece(told.words, n), f"{n:g}")
-        for told in definitions
-        for n in stated(told.words)
-        if n not in held and n not in numbers(told.term)
-    ]
+    from core.query.measurement_windows import held_windows, numerical_operand
+
+    missing = []
+    for told in definitions:
+        required, durations = held_windows(snapshot, spec, told.words)
+        for n in stated(required):
+            if n in durations:
+                satisfied = numerical_operand([written, metrics], n, required, spec)
+            else:
+                satisfied = n in held or n in numbers(told.term)
+            if not satisfied:
+                missing.append(Unheld("number", told.term, _piece(told.words, n), f"{n:g}"))
+    return missing
 
 
 def spec_quotes_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
