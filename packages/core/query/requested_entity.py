@@ -28,12 +28,14 @@ _UNSAFE = re.compile(
     r"|以外|のみ|だけ|せず|ない|場合|で絞|で並べ"
 )
 # All replies are the question's asker and scope; the application selects that chain.
-_reply_words: ContextVar[tuple[str, ...]] = ContextVar("requested_entity_reply_words", default=())
+_reply_words: ContextVar[tuple[str, ...] | None] = ContextVar(
+    "requested_entity_reply_words", default=()
+)
 
 
 @contextmanager
-def entity_reply_words(words: Sequence[str]) -> Iterator[None]:
-    token = _reply_words.set(tuple(words))
+def entity_reply_words(words: Sequence[str] | None) -> Iterator[None]:
+    token = _reply_words.set(tuple(words) if words is not None else None)
     try:
         yield
     finally:
@@ -80,7 +82,10 @@ def requested_in_words(
     label = columns[index].strip().casefold()
     if not label or sum(c.strip().casefold() == label for c in columns) != 1:
         return False
-    words = [question or "", *_reply_words.get()]
+    replies = _reply_words.get()
+    if replies is None:
+        return False
+    words = [question or "", *replies]
     if any(len(text) > 12000 for text in words):
         return False
     # Preserve an existing conflicting ID, structured output, ambiguity or empty claim.
