@@ -470,8 +470,8 @@ ExpressionOp = Literal["+", "-", "*", "/"]
 
 class Expression(BaseModel):
     """A number computed on each row (definition table measure.expression): a column, a
-    number, a column's values read as numbers (`mapped`), a square root, or two expressions
-    combined by `op`. Exactly one of them."""
+    number, a column's values read as numbers (`mapped`), or two expressions combined by
+    `op`. Exactly one of them."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -506,7 +506,11 @@ class Expression(BaseModel):
     held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
-    def _one_node(self) -> Self:
+    def _one_node(self, info: ValidationInfo) -> Self:
+        if self.sqrt is not None and info.context and info.context.get("allow_row_sqrt") is False:
+            raise PydanticCustomError(
+                "unavailable_operation", "square root is not in this writer's tool"
+            )
         kinds = [
             x is not None
             for x in (

@@ -8745,8 +8745,8 @@ export interface components {
         /**
          * Expression
          * @description A number computed on each row (definition table measure.expression): a column, a
-         *     number, a column's values read as numbers (`mapped`), a square root, or two expressions
-         *     combined by `op`. Exactly one of them.
+         *     number, a column's values read as numbers (`mapped`), or two expressions combined by
+         *     `op`. Exactly one of them.
          */
         Expression: {
             /** @description 수 컬럼 하나 (측정값 테이블, 또는 N:1 조인으로 닿는 테이블) */
