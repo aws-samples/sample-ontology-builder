@@ -362,13 +362,34 @@ def code_set_list(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
     }
 
 
+_ROOT_TERM = r"(?:square[- ]roots?\b|sqrt\b|√|제곱근|平方根)"
 _SQUARE_ROOT = re.compile(r"√|\\sqrt\b|\bsqrt\s*\(|\bsquare[- ]roots?\s+of\b|제곱근|平方根", re.I)
 _NO_ROOT = re.compile(
-    r"\b(?:without|avoid|omit|exclude) (?:the |a |taking |using )*(?:square[- ]root|sqrt)|"
-    r"\b(?:do not|don't|never) (?:use|take|apply|compute) (?:a |the )?(?:square[- ]root|sqrt)|"
-    r"제곱근(?:을|은)?\s*(?:빼|제외|사용하지)|平方根(?:を|は)?(?:使わ|除)",
+    rf"\b(?:without|avoid|omit|exclude|instead of|rather than|not)\s+"
+    rf"(?:(?:the|a|taking|using|its)\s+)*{_ROOT_TERM}"
+    rf"|\b(?:do not|don['\u2019]t|never) (?:use|take|apply|compute) "
+    rf"(?:(?:a|the|its) )*{_ROOT_TERM}"
+    r"|제곱근(?:을|은|이|으로)?\s*(?:빼|제외|사용하지|말고|대신|아니라|쓰지)"
+    r"|平方根(?:を|は)?\s*(?:使わ|除|ではなく|でなく|の代わりに|を使わ)",
     re.I,
 )
+_EXAMPLE = re.compile(
+    r"^\s*(?:(?:the\s+)?(?:previous\s+)?example\b|for example\b|e\.g\."
+    r"|(?:이전\s*)?예(?:시|를 들어)|(?:前の)?例(?:では|として)|例えば)",
+    re.I,
+)
+
+
+def _root_reading(words: str) -> str:
+    # Drop quoted hypothetical commands, while keeping a quoted name available
+    # for the project's ordinary formula lookup.
+    words = re.sub(
+        r'"[^"]*"|“[^”]*”|「[^」]*」|『[^』]*』',
+        lambda m: "" if _SQUARE_ROOT.search(m[0]) else m[0],
+        words,
+    )
+    clauses = re.split(r"(?<=[.!?。;])\s*|\n+", words)
+    return " ".join(c for c in clauses if not _EXAMPLE.match(c))
 
 
 def square_root_for(
@@ -379,7 +400,10 @@ def square_root_for(
     from core.query.previous_answer import previous_answer
     from core.query.told_parts import reply_of
 
-    readings = [question, *(reply_of(a.get("meaning", "")) for a in answered or [])]
+    readings = [
+        _root_reading(text)
+        for text in [question, *(reply_of(a.get("meaning", "")) for a in answered or [])]
+    ]
     for words in reversed(readings):
         if _NO_ROOT.search(words):
             return False

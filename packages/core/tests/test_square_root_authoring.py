@@ -32,6 +32,44 @@ def test_only_the_current_question_or_actual_reply_exposes_the_op(engine):
     assert not request_has_root(engine, "Compute energy without taking the square root.")
 
 
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Sum bid depth instead of the square root of bid depth.",
+        "The previous example mentions the square root of bid depth. Sum bid depth only.",
+        'The note says "take the square root of bid depth." Sum bid depth only.',
+        "biddepth의 제곱근 말고 biddepth의 합계를 내 주세요.",
+        "biddepthの平方根ではなくbiddepthを合計してください。",
+    ],
+)
+def test_current_requested_arithmetic_overrides_an_earlier_root(words):
+    from core.query.intent import IntentError
+
+    prior = "Compute the square root of bid depth."
+    writer = Model(
+        QuerySpec.model_validate(
+            {
+                "answerable": True,
+                "measures": [
+                    {
+                        "table": "c.books",
+                        "label": "Bid depth",
+                        "aggregation": "sum",
+                        "expression": {
+                            "sqrt": {"column": {"table": "c.books", "column": "biddepth"}}
+                        },
+                    }
+                ],
+            }
+        )
+    )
+    assert not request_has_root("llm", words)
+    if "example" not in words and "note" not in words:
+        assert not request_has_root("llm", prior, [{"meaning": words}])
+    with pytest.raises(IntentError):
+        spec_engine("llm", client=writer, model_id="fixed").author(SpecRequest(words, KNOWN, TODAY))
+
+
 def test_document_name_and_its_formula_must_both_be_current_and_unambiguous():
     shot = KNOWN.model_copy()
     root = _doc("Depth Figure", r"Depth Figure = \sqrt{biddepth}")
