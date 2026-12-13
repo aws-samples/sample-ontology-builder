@@ -78,7 +78,13 @@ def _stated(text: str) -> _Sum | None:
         if not formula or not i:
             continue
         subject = formula["subject"]
-        comparison = _COMPARE.search(sentences[i - 1])
+        tested = sentences[i - 1]
+        if re.search(
+            r"\b(?:not|never|if|when|unless|without|except|excluding|but|whereas|although|provided)\b",
+            tested,
+        ):
+            continue
+        comparison = _COMPARE.search(tested)
         if not comparison:
             continue
         name = comparison["name"].removeprefix("its ").removeprefix("the ")
@@ -147,11 +153,13 @@ def _compared(c: NumbersCompared, stated: _Sum, aliases: Aliases) -> NumbersComp
         or written.held
         or written.op != "/"
         or not divisor
+        or divisor.held
         or divisor.number != stated.divisor
         or not numerator
         or numerator.held
         or numerator.op != "-"
         or not numerator.left
+        or numerator.left.held
         or numerator.left.number != stated.offset
         or not numerator.right
         or numerator.right.op != "+"
