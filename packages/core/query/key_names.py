@@ -118,6 +118,10 @@ def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., 
         if beside is not None and index not in beside:
             continue
         named = name_of(snapshot, *origin) if origin is not None else None
+        if named is not None and beside is None:
+            owner = next(t for t in snapshot.tables if t.id == named[0])
+            if named[2] in owner._name_declarations:
+                continue
         if named is None or (named[0], named[2]) in shown:
             continue
         keys = sorted({str(r[index]) for r in rows if index < len(r) and r[index] is not None})

@@ -592,3 +592,78 @@ def test_a_time_an_identifier_or_a_measure_is_never_a_keys_name():
     # A text label beside them is the name.
     shown = {"touched": "time", "txn_ref": "identifier", "member_title": "attribute"}
     assert names(stamps, receipt, title, roles=shown) == {"member_id": "member_title"}
+
+
+def test_a_repeated_title_is_only_a_profiled_proposal_for_its_grain_key():
+    from core.analysis.interpret import ColumnMeaning, TableInterpretation
+    from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
+    from core.knowledge.assemble import repeated_names
+
+    label = ColumnProfile(
+        name="title",
+        type="string",
+        non_null=40,
+        distinct=3,
+        values_complete=True,
+        values=[
+            ValueCount(value=s, count=n)
+            for s, n in (("Paper Lamp", 12), ("Prism Lamp", 14), ("Lamp no. 8", 14))
+        ],
+    )
+    key = label.model_copy(update={"name": "ident", "distinct": 40, "values_complete": False})
+    profile = TableProfile(
+        database="db",
+        table="items",
+        status="profiled",
+        sample_rows=40,
+        partition_rows=40,
+        columns=[key, label],
+    )
+    field = ColumnMeaning(
+        column="title", label="Item name", description="", role="attribute", name_of="ident"
+    )
+    read = TableInterpretation(
+        label="Items",
+        description="",
+        role="dimension",
+        grain="one item",
+        grain_columns=["ident"],
+        concepts=[],
+        columns=[field],
+    )
+    assert repeated_names(profile, read, frozenset()) == {"ident": "title"}
+    for role in ("identifier", "time", "measure", "code"):
+        assert not repeated_names(
+            profile,
+            read.model_copy(update={"columns": [field.model_copy(update={"role": role})]}),
+            frozenset(),
+        )
+    for p in (
+        label.model_copy(update={"non_null": 39}),
+        label.model_copy(update={"distinct": 1}),
+        label.model_copy(update={"type": "bigint"}),
+        label.model_copy(update={"values": [ValueCount(value="   ", count=2)]}),
+    ):
+        assert not repeated_names(
+            profile.model_copy(update={"columns": [key, p]}), read, frozenset()
+        )
+    other_key = key.model_copy(update={"distinct": 10})
+    assert not repeated_names(
+        profile.model_copy(update={"columns": [other_key, label]}), read, frozenset()
+    )
+    assert not repeated_names(profile, read, frozenset({"title"}))
+    assert not repeated_names(
+        profile, read.model_copy(update={"grain_columns": ["ident", "rev"]}), frozenset()
+    )
+    assert not repeated_names(
+        profile,
+        read.model_copy(
+            update={"columns": [field, field.model_copy(update={"column": "other_title"})]}
+        ),
+        frozenset(),
+    )
+    assert not repeated_names(
+        profile,
+        read.model_copy(update={"columns": [field.model_copy(update={"name_of": "other_id"})]}),
+        frozenset(),
+    )

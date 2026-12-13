@@ -354,6 +354,40 @@ def join_keys(relationships: list[Relationship]) -> dict[str, frozenset[str]]:
     return {table: frozenset(columns) for table, columns in found.items()}
 
 
+def repeated_names(
+    profile: TableProfile | None, meaning: TableInterpretation | None, joined: frozenset[str]
+) -> dict[str, str]:
+    """Keep a measured name_of proposal separately from the names available to a query."""
+    if (
+        not profile
+        or profile.status != "profiled"
+        or not meaning
+        or len(meaning.grain_columns) != 1
+    ):
+        return {}
+    key = meaning.grain_columns[0]
+    candidates = [c for c in meaning.columns if c.name_of == key]
+    if len(candidates) != 1:
+        return {}
+    name = candidates[0]
+    if name.role not in {"attribute", "dimension"} or name.column in joined or name.column == key:
+        return {}
+    columns = {c.name: c for c in profile.columns}
+    identity, label = columns.get(key), columns.get(name.column)
+    if (
+        not identity
+        or not label
+        or identity.distinct != profile.sample_rows
+        or label.non_null != profile.sample_rows
+        or not 1 < label.distinct < identity.distinct * 0.8
+        or not label.type.lower().startswith(("string", "varchar", "char", "text"))
+        or any(not v.value.strip() for v in [*label.values, *label.frequent])
+    ):
+        return {}
+    readable = label_column(profile.model_copy(update={"columns": [label]}), key, set())
+    return {key: name.column} if readable == name.column else {}
+
+
 # Column roles a key is read in: an identifier, a code.
 _KEY_ROLES = frozenset({"identifier", "code"})
 
@@ -622,6 +656,7 @@ def assemble(
                     meaning,
                     keys_of.get(table_id, frozenset()),
                 ),
+                repeated_names=repeated_names(profile, meaning, keys_of.get(table_id, frozenset())),
             )
         )
         if not meaning:

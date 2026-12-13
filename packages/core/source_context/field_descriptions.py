@@ -6,6 +6,7 @@ from typing import Any
 
 from core.analysis.field_dictionary import field_descriptions
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
+from core.source_context.display_names import with_document_names
 from core.source_context.model import Revision
 from core.source_context.project import description, located_context
 
@@ -26,6 +27,7 @@ def with_field_descriptions(
     model-generated description has no source authority. A source binding contributes
     its own words and citation only when it matches the currently published description.
     """
+    snapshot = with_document_names(snapshot, edits, ordinary)
     parents = {
         (table.id, column.name): (table.source_id, column)
         for table in snapshot.tables

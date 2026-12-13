@@ -38900,6 +38900,13 @@
       "title": "Names",
       "default": {}
      },
+     "repeated_names": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Repeated Names"
+     },
      "partition_lag": {
       "additionalProperties": {
        "$ref": "#/components/schemas/PartitionLag"
