@@ -29,7 +29,7 @@ export default {
       'Say what you want to learn, so colleagues see what this project is for. You can change it later.',
     languages: 'Knowledge languages',
     languagesHint:
-      'The languages the analysis writes names, descriptions and synonyms in. The meaning is analysed once; the other languages are translations of the same knowledge. Each person picks their own screen language.',
+      'The languages the analysis writes names, descriptions and synonyms in. The meaning is analyzed once; the other languages are translations of the same knowledge. Each person picks their own screen language.',
     languageRequired: 'Select at least one language.',
     languageAll: 'All (Korean, English, Japanese)',
     languageKo: 'Korean',
@@ -42,7 +42,7 @@ export default {
       connect: {
         title: 'Connect data',
         caption:
-          'Connect Glue, S3 Tables, a relational database or CSV; its tables are analysed into knowledge',
+          'Connect Glue, S3 Tables, a relational database or CSV; its tables are analyzed into knowledge',
       },
       documents: {
         title: 'Upload documents',

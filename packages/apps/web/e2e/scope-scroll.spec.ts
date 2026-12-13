@@ -1,10 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { expectChoiceThreadScroll } from './choice-scroll';
 import { showcase } from './showcase';
 
-test('a fitting three-item review lets the conversation scroll and contains overflow after resizing', async ({
-  page,
-}, info) => {
+async function openScopeReview(page: Page, targets: string[]) {
   const project = 'three-item-review-scroll';
   const date = '2026-11-02T03:00:00Z';
   const blank = {
@@ -53,11 +51,7 @@ test('a fitting three-item review lets the conversation scroll and contains over
         .repeat(8),
     },
   };
-  const parts = [
-    '지난달 접수한 주문의 목록과 고객별 주문 금액을 확인해 주세요.',
-    '지난달 반품을 접수한 주문의 목록과 반품 사유를 확인해 주세요.',
-    '반품 이력이 없는 주문도 포함하여 전체 주문과 반품 금액을 비교해 주세요.',
-  ].map((question, index) => ({ index, question }));
+  const parts = targets.map((question, index) => ({ index, question }));
   const pending = {
     ...base,
     id: 'three-item-selection',
@@ -74,7 +68,7 @@ test('a fitting three-item review lets the conversation scroll and contains over
         question: '조회할 항목을 선택하세요.',
         options: [],
       },
-      scope_selection: { id: 'c'.repeat(64), parts, max_selected: 3 },
+      scope_selection: { id: 'c'.repeat(64), parts, max_selected: parts.length },
     },
   };
   const errors: string[] = [];
@@ -140,10 +134,21 @@ test('a fitting three-item review lets the conversation scroll and contains over
     return route.fulfill({ status: 418, json: { detail: 'This review has not been submitted' } });
   });
 
-  const desktop = { width: 1440, height: 1000 };
-  await page.setViewportSize(desktop);
   await page.goto(`/projects/${project}?conversation=c1`);
   const card = page.locator('.conversation-choices .scope-selection');
+  return { card, parts, writes, errors };
+}
+
+test('a fitting three-item review lets the conversation scroll and contains overflow after resizing', async ({
+  page,
+}, info) => {
+  const desktop = { width: 1440, height: 1000 };
+  await page.setViewportSize(desktop);
+  const { card, parts, writes, errors } = await openScopeReview(page, [
+    '지난달 접수한 주문의 목록과 고객별 주문 금액을 확인해 주세요.',
+    '지난달 반품을 접수한 주문의 목록과 반품 사유를 확인해 주세요.',
+    '반품 이력이 없는 주문도 포함하여 전체 주문과 반품 금액을 비교해 주세요.',
+  ]);
   const panel = card.getByRole('tabpanel');
   const thread = page.locator('.question-thread');
   const footer = card.locator('.scope-selection-footer');
@@ -167,6 +172,8 @@ test('a fitting three-item review lets the conversation scroll and contains over
       .poll(() => panel.evaluate((node) => node.scrollHeight - node.clientHeight))
       .toBe(0);
     await expect(panel).toHaveCSS('overscroll-behavior-y', 'auto');
+    await expect(card.getByRole('button', { name: '다음 대상 보기' })).toHaveCount(0);
+    await expect(card.getByRole('button', { name: '맨 위로' })).toHaveCount(0);
     await expect.poll(() => thread.evaluate((node) => node.scrollTop)).toBeGreaterThan(120);
     const before = await thread.evaluate((node) => node.scrollTop);
     const footerBefore = (await footer.boundingBox())!.y;
@@ -208,6 +215,19 @@ test('a fitting three-item review lets the conversation scroll and contains over
     .poll(() => panel.evaluate((node) => node.scrollHeight - node.clientHeight))
     .toBeGreaterThan(1);
   await expect(panel).toHaveCSS('overscroll-behavior-y', 'contain');
+  const scrollMore = card.getByRole('button', { name: '다음 대상 보기' });
+  await scrollMore.focus();
+  const toTop = card.getByRole('button', { name: '맨 위로' });
+  for (let i = 0; i < 6 && !(await toTop.count()); i++) {
+    const previous = await panel.evaluate((el) => el.scrollTop);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => panel.evaluate((el) => el.scrollTop)).toBeGreaterThan(previous);
+  }
+  await expect(card.getByRole('button', { name: '맨 위로' })).toBeFocused();
+  await expect(panel.getByRole('listitem').last()).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Enter');
+  await expect(scrollMore).toBeFocused();
+  await expect.poll(() => panel.evaluate((node) => node.scrollTop)).toBe(0);
   await expectChoiceThreadScroll(page, card, mobile);
 
   // The same review becomes nonoverflowing again without changing its active tab.
@@ -216,4 +236,31 @@ test('a fitting three-item review lets the conversation scroll and contains over
   await page.screenshot({ path: info.outputPath('three-item-review-scroll.png') });
   expect(writes).toEqual([]);
   expect(errors).toEqual([]);
+});
+
+test('six English query targets are reachable from the overflowing review', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('knoria.language', 'en'));
+  await page.setViewportSize({ width: 1440, height: 960 });
+  const { card, writes } = await openScopeReview(page, [
+    'Revenue by channel last month',
+    'Orders by channel last month',
+    'Buyers by channel last month',
+    'Average order amount by channel last month',
+    'Returns by reason last month',
+    'Visitors by device last month',
+  ]);
+  await card.getByRole('tab', { name: 'Review', exact: true }).click();
+  const panel = card.getByRole('tabpanel');
+  const targets = panel.getByRole('button');
+  await expect(targets).toHaveCount(6);
+  const more = card.getByRole('button', { name: 'More targets' });
+  await expect(more).toBeVisible();
+  await panel.focus();
+  for (let i = 0; i < 6; i++) {
+    await page.keyboard.press('Tab');
+    await expect(targets.nth(i)).toBeFocused();
+  }
+  await expect(targets.last()).toBeInViewport({ ratio: 1 });
+  await expect(card.getByRole('button', { name: 'Back to top' })).toBeVisible();
+  expect(writes).toEqual([]);
 });
