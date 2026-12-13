@@ -235,3 +235,29 @@ def test_only_the_askers_visible_free_reply_can_name_an_output():
     choice = now.model_copy(update={"term_answer": reply.model_copy(update={"option": 0})})
     assert not entity_replies([prior, choice], choice, [(choice, prior)])
     assert not entity_replies([now], now, [(now, prior)])
+
+
+def test_an_additive_follow_up_uses_visible_output_corrections_in_order():
+    from application.questions.question_store import TermAnswer
+
+    original = turn(1, question="Show the associated station.", status="needs_clarification")
+    restricted = answered(
+        2,
+        "SELECT 1",
+        question=original.question,
+        term_answer=TermAnswer(question_id=original.id, text="Return only the station ID."),
+    )
+    intermediate = answered(3, "SELECT 1", question="Also show counts.")
+    followup = turn(4, question="Also show active days.")
+    context = previous_of([original, restricted, intermediate, followup], followup)
+    assert context and context.display_words == (
+        original.question,
+        "Return only the station ID.",
+        intermediate.question,
+    )
+    different = turn(5, question="Which station has the greatest capacity?")
+    context = previous_of([original, restricted, intermediate, different], different)
+    assert context and not context.display_words
+    withheld = original.model_copy(update={"withheld": "source.access"})
+    context = previous_of([withheld, restricted, intermediate, followup], followup)
+    assert context and "Return only the station ID." not in context.display_words

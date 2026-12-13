@@ -663,3 +663,147 @@ def test_a_missing_output_can_be_named_by_its_own_explicit_reply(
         spec.dimensions[0].label = dimension
         spec.measures[0].label = dimension
         assert '"title"' not in compile_plan(view, spec, question=neutral).sql
+
+
+@pytest.mark.parametrize(
+    ("question", "replies", "permitted"),
+    [
+        ("Show the station.", [], True),
+        ("Please show the station ID and count.", [], False),
+        ("Show the station.", ["For the station, return only its ID."], False),
+        ("Show the station.", ["Don't show station names."], False),
+        ("Show the station.", ["Omit the station name.", "Also show the count."], False),
+        ("Show the station.", ["Show station IDs only.", "Also show the station name."], True),
+        ("Show only station ID and name.", [], True),
+        ("Show the station.", ["Return the station ID instead of the station name."], False),
+        ("Show the station.", ["I don't need the station's name, just its ID."], False),
+        ("Show the station.", ["Don't include the name of the associated station."], False),
+        ("Show the station.", ["Show the station ID and not the station name."], False),
+        ("Show the station.", ["The station ID is sufficient. Leave the name out."], False),
+        ("Show station ID and station name only.", [], True),
+        ("Show the station.", ["Show the supplier ID only."], True),
+        ("Show the station.", ["Only the supplier code.", "Also include the count."], True),
+        ("Show station ID only.", ["Exclude supplier names."], False),
+        ("I'd need to see the registration ID, station ID, accuracy and ratio.", [], False),
+        ("Show the station.", ["Do not show station names. For example, give its ID."], False),
+        ("Show the station.", ['For example, say "do not show station names".'], True),
+        ("Show the station name.", None, False),
+    ],
+)
+def test_a_users_output_constraint_precedes_the_writer_across_sql_paths(
+    resources, question, replies, permitted
+):
+    from core.analysis.athena import QueryResult
+    from core.query.answer import Answer
+    from core.query.asked_outputs import AskedOutput
+    from core.query.key_names import named_keys
+    from core.query.plan import compile_plan
+    from core.query.requested_entity import entity_reply_words
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    add(resources, _STATION_KEY + "\n" + _STATION_TITLE)
+    view, _ = read(resources, shot=name_snapshot())
+    output = AskedOutput(asked="associated station", column="Station")
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table=TABLE, column="id", label="Station")],
+        measures=[Measure(table=TABLE, aggregation="count", label="Count")],
+        outputs=[output],
+    )
+    t = view.table(TABLE)
+    sql = 'SELECT r."id" AS "Station", COUNT(*) AS "Count" FROM '
+    sql += f'"{t.database}"."{t.name}" AS r GROUP BY r."id"'
+
+    def lookup(table_id, statement):
+        assert permitted
+        return QueryResult(
+            columns=["id", "name"], rows=[["a1", "Central"], ["a2", "Central"]], scanned_bytes=0
+        )
+
+    # These are writer-supplied display fields and query text. The caller anchors the actual
+    # person's wording, so a rewritten query cannot change the person's restrictions.
+    with entity_reply_words(replies, question=question):
+        assert ('"title"' in compile_plan(view, spec, question="Inner query.").sql) == permitted
+        for engine in ("direct", "ontop"):
+            ans = Answer(
+                question="Inner query.",
+                status="answered",
+                engine=engine,
+                knowledge_version=view.version,
+                sql=sql,
+                columns=["Station", "Count"],
+                rows=[["a1", "2"], ["a2", "7"]],
+            )
+            ans._outputs = (output,)
+            shown = named_keys(view, ans, lookup)
+            assert shown.rows == (
+                [["a1", "Central", "2"], ["a2", "Central", "7"]] if permitted else ans.rows
+            )
+
+
+def test_additive_follow_up_carries_its_base_output_limit(resources):
+    from core.query.asked_outputs import AskedOutput
+    from core.query.plan import compile_plan
+    from core.query.previous_answer import PreviousAnswer, following
+    from core.query.requested_entity import entity_reply_words
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    add(resources, _STATION_KEY + "\n" + _STATION_TITLE)
+    view, _ = read(resources, shot=name_snapshot())
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table=TABLE, column="id", label="Station")],
+        measures=[Measure(table=TABLE, aggregation="count", label="Count")],
+        outputs=[AskedOutput(asked="associated station", column="Station")],
+    )
+    earlier = PreviousAnswer(
+        question="Show the stations.",
+        engine="queryspec",
+        sql="SELECT 1",
+        display_words=("Show the stations.", "Return only the station ID."),
+    )
+    with following(earlier), entity_reply_words([]):
+        assert '"title"' not in compile_plan(view, spec, question="Also show the count.").sql
+        assert '"title"' in compile_plan(view, spec, question="Also show the station name.").sql
+        assert (
+            '"title"' in compile_plan(view, spec, question="Which stations use this service?").sql
+        )
+
+
+@pytest.mark.parametrize(
+    ("grain", "label", "declared", "question"),
+    [
+        (
+            "역 한 곳",
+            "역 이름",
+            "registry.title: 해당 역의 표시 이름입니다.",
+            "역 ID만 보여 주세요.",
+        ),
+        (
+            "駅1箇所",
+            "駅名",
+            "registry.title: この駅の表示名です。",
+            "駅のIDだけを表示してください。",
+        ),
+    ],
+)
+def test_localized_explicit_key_scope_preserves_the_two_original_ids(
+    resources, grain, label, declared, question
+):
+    from core.query.asked_outputs import AskedOutput
+    from core.query.plan import compile_plan
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    snap = name_snapshot()
+    snap.tables[0].grain = grain
+    snap.tables[0].columns[1].label = label
+    add(resources, _STATION_KEY + "\n" + declared)
+    view, _ = read(resources, shot=snap)
+    assert view.tables[0].names == {"id": "title"}
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table=TABLE, column="id", label="X")],
+        measures=[Measure(table=TABLE, aggregation="count", label="N")],
+        outputs=[AskedOutput(asked="X", column="X")],
+    )
+    assert '"title"' not in compile_plan(view, spec, question=question).sql

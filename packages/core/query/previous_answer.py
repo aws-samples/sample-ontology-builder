@@ -82,6 +82,8 @@ class PreviousAnswer:
     tables: frozenset[str] = frozenset()
     # Exact scalar dimension columns whose names were shown by the previous rendered answer.
     named_dimensions: frozenset[tuple[str, str, str]] = frozenset()
+    # Visible user wording for display limits retained by a purely additive follow-up.
+    display_words: tuple[str, ...] = ()
 
 
 _previous: ContextVar[PreviousAnswer | None] = ContextVar("previous_answer", default=None)

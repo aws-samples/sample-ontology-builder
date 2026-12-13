@@ -31,6 +31,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query.asked_outputs import labelled, requests_entity
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema
 from core.query.notes import note
+from core.query.requested_entity import document_name_permitted
 from core.query.sql_reads import _origin
 
 # The keys an answer's names are read for, at most: an answer shows no more rows.
@@ -121,8 +122,9 @@ def named_keys(snapshot: KnowledgeSnapshot, answer: Any, run_sql: Callable[..., 
         named = name_of(snapshot, *origin) if origin is not None else None
         if named is not None:
             owner = next(t for t in snapshot.tables if t.id == named[0])
-            if named[2] in owner._name_declarations and not requests_entity(
-                outputs, answer.columns, index
+            if named[2] in owner._name_declarations and (
+                not requests_entity(outputs, answer.columns, index)
+                or not document_name_permitted(owner, named[2], answer.question, answer.columns)
             ):
                 continue
         if named is None or (named[0], named[2]) in shown:

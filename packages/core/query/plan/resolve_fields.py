@@ -107,7 +107,7 @@ from core.query.plan.resolve_tables import (
     table_rules,
 )
 from core.query.plan.row_pick import picked_rows
-from core.query.requested_entity import requested_in_words
+from core.query.requested_entity import document_name_permitted, requested_in_words
 from core.query.spec import (
     RANK_OPS,
     Between,
@@ -733,7 +733,11 @@ def _dimension(
         name = _name_beside(snapshot, d, column, grouped)
         if name is not None and name.name in name.table.knowledge._name_declarations:
             output_labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
-            if not requests_entity(spec.outputs, output_labels, i):
+            if not document_name_permitted(
+                name.table.knowledge, name.name, question, output_labels
+            ):
+                name = None
+            elif not requests_entity(spec.outputs, output_labels, i):
                 # The source evidence grants the row's name; a duplicated child role
                 # still cannot identify which row the user's output words referred to.
                 competing = any(
