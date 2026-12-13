@@ -6,32 +6,121 @@ from typing import Any
 
 from core.knowledge.model import KnowledgeSnapshot
 
-# Accept a field's directly stated purpose, never a word occurring in an example,
-# a negation, or a description of a different attribute (e.g. "class name").
+# An entire assertion about the row owner can establish its name. An incidental
+# occurrence of 'name', including a name of its keeper or class, establishes none.
 _QUALIFIED = re.compile(r"""(?:full name:\s*['"][^'"]{1,120}['"]\.\s*explanation:\s*)?(.+)""", re.I)
-_IDENTITY = re.compile(r"primary key\b", re.I)
-_NAME = re.compile(
-    r"(?:(?:a|the)\s+)?(?:descriptive\s+|display\s+)?(?:name or label|label or name|name|label)"
-    r"\s+(?:for|of)\s+(?:this |the |each |an? )?([a-z][a-z -]{0,80}?)(?=\s*\(|[.,]|$)",
+_EN_OWNER = r"[a-z][a-z -]{0,60}"
+_KO_OWNER = r"[가-힣]{1,20}(?: [가-힣]{1,20}){0,2}"
+_JA_OWNER = r"[一-龯々ァ-ヶーぁ-ん]{1,32}"
+_TITLES = (
+    re.compile(
+        r"(?:a |the )?(?:descriptive |display )?(?:name or label|label or name|name|label|title) "
+        rf"(?:for|of|printed on) (?:this |the |each |an? )?(?P<owner>{_EN_OWNER})",
+        re.I,
+    ),
+    re.compile(
+        rf"(?:해당|이|각) (?P<owner>{_KO_OWNER})의 "
+        r"(?:표시 ?이름|표시명|이름|명칭|(?:책 )?제목)(?:이다|입니다)?"
+    ),
+    re.compile(
+        rf"(?:この|当該|各)(?P<owner>{_JA_OWNER})の(?:表示名|名称|名前|タイトル|書名)(?:です|である)?"
+    ),
+)
+_GRAINS = (
+    re.compile(rf"one (?P<owner>{_EN_OWNER})", re.I),
+    re.compile(rf"(?P<owner>{_KO_OWNER}) (?:하나|한 (?:건|개|명|편|장|권|대|곳))"),
+    re.compile(rf"(?P<owner>{_JA_OWNER})[ 　]?1(?:着|件|個|名|台|冊|点|枚|箇所)"),
+    re.compile(rf"1つの(?P<owner>{_JA_OWNER})"),
+)
+_NEGATED = re.compile(
+    r"\b(?:not|never|foreign|except|unless|only if|candidate|proposed)\b"
+    r"|아니|않[은는]|아닌|제외|가칭|ではな|でな[いく]|未確定|を除",
     re.I,
 )
 
 
 def declaration(words: str) -> tuple[str, str] | None:
-    matched = _QUALIFIED.fullmatch(words.strip())
-    if not matched:
+    if _NEGATED.search(words) or not (clean := _QUALIFIED.fullmatch(words.strip())):
         return None
-    sentence = matched[1]
-    if re.search(r"\b(not|never|foreign|except|unless|only if|candidate|proposed)\b", words, re.I):
+    sentence = clean[1].strip()
+    # Strip complete examples before splitting sentences; "e.g." is not a sentence boundary.
+    sentence = re.sub(r"\s*\((?:e\.g\.,?|for example[: ]+)\s[^()]*\)", "", sentence, flags=re.I)
+    parts = [s.strip() for s in re.split(r"\.(?:\s+|$)|。", sentence) if s.strip()]
+    if not parts:
         return None
-    if _IDENTITY.match(sentence):
+    if any(not _ancillary(s) for s in parts[1:]):
+        return None
+    first = parts[0]
+    if re.match(r"primary key\b", first, re.I):
         return "key", ""
-    title = _NAME.match(sentence)
-    if not title or (
-        title.end() < len(sentence) and sentence[title.end() :].lstrip()[:1] not in {"(", "."}
+    if re.fullmatch(
+        rf"(?:해당 |이 |각 )?{_KO_OWNER}의 (?:기본 ?키|고유 식별자)(?:이다|입니다)?", first
+    ) or re.fullmatch(
+        rf"(?:この|当該|各){_JA_OWNER}の(?:主キー|一意の識別子)(?:です|である)?", first
     ):
-        return None
-    return "name", title[1].strip().casefold()
+        return "key", ""
+    for pattern in _TITLES:
+        if match := pattern.fullmatch(first):
+            return "name", match["owner"].strip().casefold()
+    return None
+
+
+def _ancillary(sentence: str) -> bool:
+    return bool(
+        re.fullmatch(r"(?:data type|example): [^:]{1,120}", sentence, re.I)
+        or re.fullmatch(
+            r"(?:several|multiple|different) [a-z -]+ (?:may|can) share (?:this|the same) name",
+            sentence,
+            re.I,
+        )
+        or re.fullmatch(
+            r"(?:서로 )?다른 [가-힣 ]+(?:이|가) 같은 (?:제목|이름|표시명)(?:을|를) 쓸 수 있다",
+            sentence,
+        )
+        or re.fullmatch(r"同じ(?:名前|表示名|タイトル)の[一-龯々ァ-ヶーぁ-ん]+が複数ある", sentence)
+    )
+
+
+def _row_entity(grain: str, declared: str) -> str:
+    for pattern in _GRAINS:
+        if match := pattern.fullmatch(grain.strip().casefold()):
+            entity = match["owner"]
+            if declared == entity or (pattern is _GRAINS[0] and declared.endswith(" " + entity)):
+                return entity
+    return ""
+
+
+def _name_label(label: str, entity: str, owner: str) -> bool:
+    # An independent consistency check against a wrong name_of. A localized label
+    # can never establish the binding without its named owner in the source.
+    meanings = {
+        "표시명",
+        "표시 이름",
+        "책 제목",
+        "제목",
+        "명칭",
+        "表示名",
+        "名称",
+        "名前",
+        "タイトル",
+        "書名",
+    }
+    for name in (entity, owner):
+        meanings.update(
+            f"{name} {role}"
+            for role in (
+                "name",
+                "label",
+                "display name",
+                "title",
+                "표시 이름",
+                "이름",
+                "제목",
+                "명칭",
+            )
+        )
+        meanings.update(f"{name}{role}" for role in ("명", "名", "名称", "表示名", "タイトル"))
+    return label.strip().casefold() in meanings
 
 
 def with_document_names(
@@ -109,18 +198,10 @@ def with_document_names(
             or key_source.partition("/segment-")[0] != name_source.partition("/segment-")[0]
         ):
             continue
-        # Both the stated role and row grain have to name this very entity. The
-        # title's last word may qualify it (e.g. dark market, city market).
-        entity = re.fullmatch(r"one ([a-z][a-z -]{0,60})", table.grain.strip().casefold())
-        if not entity or not (role[1] == entity[1] or role[1].endswith(" " + entity[1])):
-            continue
-        expected_labels = {
-            f"{entity[1]} name",
-            f"{entity[1]} label",
-            f"{role[1]} name",
-            f"{role[1]} label",
-        }
-        if columns[label].label.strip().casefold() not in expected_labels:
+        # The analyzed ownership proposal plus a literal declaration for the same
+        # row grain is required independently of how the UI localizes column labels.
+        entity = _row_entity(table.grain, role[1])
+        if not entity or not _name_label(columns[label].label, entity, role[1]):
             continue
         changed = table.model_copy(update={"names": {**table.names, key: label}})
         changed._name_declarations = {

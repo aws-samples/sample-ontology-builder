@@ -19,6 +19,7 @@ from core.documents.model import Document, Segment
 from core.documents.prepare import Prepared, prepare
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.firewall import EVERYTHING, DataScope
+from core.source_context.display_names import declaration as name_declaration
 from core.source_context.field_descriptions import SourceWords
 from core.source_context.model import Material, MaterialRef
 from core.source_context.qualified_fields import TEXT_DICTIONARIES, with_qualified_fields
@@ -26,6 +27,8 @@ from core.source_context.qualified_fields import TEXT_DICTIONARIES, with_qualifi
 log = logging.getLogger(__name__)
 PREFIX = "DOCUMENT_FIELD_DICTIONARY#"
 _GLOSSARY = "DOCUMENT_FIELD_GLOSSARY#"
+_NAME_HINT = "DOCUMENT_FIELD_NAME_HINT#"
+_NAME_INDEX = 2
 _BY_DOCUMENT = "DOCUMENT_FIELD_LOCATOR#"
 _COMPLETE = "DOCUMENT_FIELD_READING#"
 
@@ -70,7 +73,7 @@ def backfill(
             return {"indexed": indexed, "skipped": skipped, "more": True, "after": last}
         version = doc.analysis_version
         assert version is not None
-        if receipts.get(doc.id, {}).get(str(version), {}).get("display_names"):
+        if receipts.get(doc.id, {}).get(str(version), {}).get("display_names") == _NAME_INDEX:
             skipped += 1
         else:
             store.prepare_claims(doc)
@@ -145,7 +148,10 @@ def publish(
     project = document.project_id
     head = _COMPLETE + document.id
     previous = records.get(project, head)
-    if previous and previous.data["editions"].get(str(version), {}).get("display_names"):
+    if (
+        previous
+        and previous.data["editions"].get(str(version), {}).get("display_names") == _NAME_INDEX
+    ):
         return
     # One row per physical parent per edition. Contradictory or duplicate
     # declarations have an explicit negative entry; they are never resolved by
@@ -164,6 +170,9 @@ def publish(
             return
         for entry in entries:
             bases = [_GLOSSARY]
+            role = name_declaration(entry["words"])
+            if role is not None and role[0] == "name":
+                bases.append(_NAME_HINT)
             if field_dictionary(entry["words"]) is not None:
                 bases.append(PREFIX)
             for base in bases:
@@ -192,11 +201,11 @@ def publish(
     for _ in range(4):
         previous = records.get(project, head)
         editions = dict(previous.data["editions"]) if previous else {}
-        if editions.get(str(version), {}).get("display_names") or (
+        if editions.get(str(version), {}).get("display_names") == _NAME_INDEX or (
             len(editions) >= 2 and version < min(map(int, editions))
         ):
             return
-        editions[str(version)] = {**identity, "display_names": True}
+        editions[str(version)] = {**identity, "display_names": _NAME_INDEX}
         kept = sorted(editions, key=int, reverse=True)[:2]
         try:
             records.transact(
@@ -221,7 +230,7 @@ def forget(records: ExpansionRepository, document: Document) -> None:
             expected: dict[str, int | None] = {}
             for locator in rows:
                 key = locator.data["key"]
-                if not key.startswith((PREFIX, _GLOSSARY)) or not key.endswith(
+                if not key.startswith((PREFIX, _GLOSSARY, _NAME_HINT)) or not key.endswith(
                     "#" + document.id + "#" + locator.key.removeprefix(prefix).split("#", 1)[0]
                 ):
                     raise ExpansionConflict("Field dictionary locator is invalid")
@@ -298,6 +307,17 @@ class FieldDictionaries:
             # definitions must not make an ordinary JSON dictionary lookup slower.
             result = self._read(visible.project_id, user, scope, fields, PREFIX) if fields else {}
             if names_needed:
+                hinted = {
+                    _prefix(t.name, c, _NAME_HINT)
+                    for t in visible.tables
+                    for c in t.repeated_names.values()
+                    if names_needed.get((t.name.casefold(), c.casefold())) == (t.id, c)
+                }
+                # This read can only suppress a candidate. Authorizing a name still
+                # requires active complete editions, current access and no conflict.
+                page, more = self.records.page(visible.project_id, _NAME_HINT, 100)
+                if not more and not any(r.key.rsplit("#", 2)[0] + "#" in hinted for r in page):
+                    return result
                 result.update(self._read(visible.project_id, user, scope, names_needed, _GLOSSARY))
             return result
         except Exception as error:
@@ -382,7 +402,8 @@ class FieldDictionaries:
                 and d.media_type in TEXT_DICTIONARIES
                 and not d.claims_withheld
                 and not d.failed_batches
-                and not complete.get(d.id, {}).get(str(d.analysis_version), {}).get("display_names")
+                and complete.get(d.id, {}).get(str(d.analysis_version), {}).get("display_names")
+                != _NAME_INDEX
                 for d in documents
             ):
                 return {}
