@@ -26,7 +26,15 @@ from application.knowledge.evaluation_validation import validate_reference
 from application.projects.access import Role, require, require_whole_data
 from application.projects.repository import ProjectRepository
 from application.questions.answer_grounding import presented_source_question
-from application.questions.answer_scope import Relations, case_readable, relations, within_scope
+from application.questions.answer_scope import (
+    Relations,
+    batch_reads,
+    case_readable,
+    field_receipts,
+    fields_readable,
+    relations,
+    within_scope,
+)
 from application.questions.conversation_deletion import (
     ConversationDeleted,
     ConversationDeletions,
@@ -265,7 +273,8 @@ def conversation_questions(
     # One coherent scope for this response, revalidated after presentation below.
     # Neither permission state nor relation names are reused by a later request.
     scope = projects.scope_of(project_id, principal.sub)
-    names = runner.relations(project_id)
+    project_relations = runner.relations(project_id)
+    names = batch_reads(project_relations)
 
     def presented(question: Question) -> Question:
         source = presentation(question, principal.sub) if presentation else question
@@ -305,9 +314,18 @@ def conversation_questions(
     # to the whole response, including rows presented before that change.
     require(projects, project_id, principal.sub, Role.VIEWER)
     latest_scope = projects.scope_of(project_id, principal.sub)
+    # Any document could have changed during population reads. Recheck once for
+    # every source-guarded result in the batch, using a fresh request-local view.
+    latest_names = batch_reads(project_relations)
     annotated = [
-        within_scope(question, latest_scope, names)
-        if latest_scope != scope or (presentation and question.source_access_guard)
+        within_scope(question, latest_scope, latest_names)
+        if latest_scope != scope
+        or (presentation and question.source_access_guard)
+        or (question.answer and field_receipts(question.answer.document_definitions))
+        or (
+            question.calculation_preview
+            and field_receipts(question.calculation_preview.answer.document_definitions)
+        )
         else question
         for question in annotated
     ]
@@ -537,6 +555,10 @@ def _keep_as_reference(
     (verified_reference), unless one made from this question is kept already. A member
     kept to part of the data confirms the example alone: a case names and runs every
     table it reads, which only those who read all the data see (require_whole_data)."""
+    # Expected values in a registered evaluation have no live document-edition
+    # guard. Keep the source-dependent confirmation in its guarded example alone.
+    if question.answer and field_receipts(question.answer.document_definitions):
+        return
     store = getattr(request.app.state, "evaluations", None)
     if store is None:
         return
@@ -596,6 +618,12 @@ def verify(
     found = question.answer
     if question.status != "answered" or found is None or not found.sql:
         raise HTTPException(409, "SQL로 답한 질문만 예시로 남깁니다.")
+    if field_receipts(found.document_definitions) and not fields_readable(
+        found.document_definitions,
+        projects.scope_of(project_id, principal.sub),
+        runner.relations(project_id),
+    ):
+        raise HTTPException(403, _NARROWED)
     if question.verified_id:
         _keep_as_reference(request, projects, principal.sub, question)
         return _seen(projects, runner.relations, principal.sub, question)
@@ -652,11 +680,12 @@ def list_verified(
     within it (answer_scope.case_readable), as a case is shown to a writer."""
     require(projects, project_id, principal.sub, Role.EDITOR)
     scope = projects.scope_of(project_id, principal.sub)
-    names = runner.relations(project_id)
+    names = batch_reads(runner.relations(project_id))
     examples = [
         v
         for v in runner.verified.list(project_id)
-        if case_readable(v.sql, v.answered_within, scope, names)
+        if fields_readable(v.document_definitions, scope, names)
+        and case_readable(v.sql, v.answered_within, scope, names)
     ]
     store = getattr(request.app.state, "evaluations", None)
     _, alone = unpaired(store.cases(project_id) if store else [], examples)
@@ -677,11 +706,12 @@ def delete_verified(
     reads the case again before showing it)."""
     require(projects, project_id, principal.sub, Role.EDITOR)
     case = runner.verified.get(project_id, verified_id)
-    if case is None or not case_readable(
-        case.sql,
-        case.answered_within,
-        projects.scope_of(project_id, principal.sub),
-        runner.relations(project_id),
+    scope = projects.scope_of(project_id, principal.sub)
+    names = runner.relations(project_id)
+    if (
+        case is None
+        or not fields_readable(case.document_definitions, scope, names)
+        or not case_readable(case.sql, case.answered_within, scope, names)
     ):
         raise HTTPException(404, "예시를 찾을 수 없습니다.")
     runner.verified.delete(project_id, verified_id)
@@ -709,8 +739,14 @@ def fallthroughs(
     """The questions the QuerySpec passed on, gathered by why. Editors: it shows other
     members' questions. `merge`: shape names that mean one shape gathered by the model."""
     require(projects, project_id, principal.sub, Role.EDITOR)
+    scope = projects.scope_of(project_id, principal.sub)
+    names = runner.relations(project_id)
     return report(
-        questions.list(project_id, _REPORTED),
+        [
+            q
+            for q in questions.list(project_id, _REPORTED)
+            if not q.answer or fields_readable(q.answer.document_definitions, scope, names)
+        ],
         merge=(lambda shapes: merge_shapes(shapes, runner.model_client(), runner.model_id))
         if merge
         else None,

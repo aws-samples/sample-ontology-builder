@@ -277,3 +277,28 @@ def test_legacy_scope_metadata_is_not_rehydrated_after_access_redaction(offer):
     reread = Question.model_validate_json(hidden.model_dump_json())
     assert reread.withheld and reread.answer is None
     assert "Saved legacy query" not in reread.model_dump_json()
+
+
+def test_split_selection_keeps_the_ordinary_document_edition_it_inherited(app, offer, monkeypatch):
+    from application.questions.answer_scope import QuestionReads, within_scope
+
+    receipts = {"document:guide#analysis-2/segment-0@0-30": "current"}
+    runner = app.state.question_runner
+    original = runner.relations
+    monkeypatch.setattr(
+        runner, "relations", lambda p: QuestionReads(original(p), lambda: dict(receipts))
+    )
+    offer.answer.document_definitions = {**receipts, "unrelated#definition": "fixture"}
+    app.state.questions.put(offer)
+    accepted = reply_to(app, offer, [0, 1])
+    finished = runner._selected_scopes(
+        accepted,
+        runner.snapshot(offer.project_id, "alice"),
+        EVERYTHING,
+        SimpleNamespace(requested=lambda: False),
+    )
+    assert finished["answer"].document_definitions == receipts
+    result = accepted.model_copy(update=finished)
+    assert within_scope(result, EVERYTHING, runner.relations(offer.project_id)).answer is not None
+    receipts.clear()
+    assert within_scope(result, EVERYTHING, runner.relations(offer.project_id)).answer is None

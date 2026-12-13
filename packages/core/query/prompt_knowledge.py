@@ -3,6 +3,7 @@
 from collections import defaultdict, deque
 from collections.abc import Iterable
 
+from core.knowledge.json_columns import FieldColumn
 from core.knowledge.model import (
     ColumnKnowledge,
     KnowledgeSnapshot,
@@ -23,12 +24,18 @@ def description_shown(
     snapshot: KnowledgeSnapshot, table: TableKnowledge, column: ColumnKnowledge
 ) -> dict[str, str]:
     """A column's description as the answer prompts (intent.catalog, direct.catalog)
-    show it: every column's on a source an approved context describes; elsewhere a code
-    column's (its role a code, or its values labelled or of a code list), which says
-    what its codes are beside their labels. Not a scope rule: a reader is shown only the
-    columns they may see (firewall.visible), descriptions with them."""
+    show it: every column's on a source an approved context describes, a JSON field's
+    explicit dictionary entry, and a code column's (its role a code, or its values
+    labelled or of a code list). The reader sees only their columns (firewall.visible)."""
     coded = column.role == "code" or bool(column.value_labels) or bool(column.code_domain)
-    if column.description and (table.source_id in snapshot.source_context or coded):
+    if column.description and (
+        table.source_id in snapshot.source_context or coded or isinstance(column, FieldColumn)
+    ):
+        if isinstance(column, FieldColumn) and column._document_citation:
+            return {
+                "description": column.description[:SHOWN_DESCRIPTION],
+                "source_document": column._document_citation,
+            }
         return {"description": column.description[:SHOWN_DESCRIPTION]}
     return {}
 

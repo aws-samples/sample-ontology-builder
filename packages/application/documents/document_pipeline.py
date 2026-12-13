@@ -1215,6 +1215,8 @@ class DocumentPipeline:
             self.files.put_json(
                 material_key(document.project_id, material.ref), material.model_dump_json()
             )
+        if self.source_knowledge is not None:
+            self.source_knowledge.index_field_dictionaries(document, version, segments)
         self._publish_compatibility_content(document, segments)
         graph = self._write_graph(document, analysis, snapshot)
         evidence_index = (

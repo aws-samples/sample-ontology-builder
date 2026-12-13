@@ -789,6 +789,26 @@ def test_a_definitions_source_unread_or_of_no_revision_is_read_anew_each_questio
 # ---- taken away, and late jobs
 
 
+def test_withdrawn_raw_document_field_stops_a_case_before_translation_and_indexing():
+    case = kept().model_copy(
+        update={"document_definitions": {"document:guide#analysis-1/segment-0@0-99": "receipt"}}
+    )
+    cases = store_with(case)
+    memory = InMemorySearchIndex(DIM)
+    index = ExampleIndex(memory.index(), embed_of([]))
+    done = prepare_case(
+        cases,
+        index,
+        "p",
+        case.id,
+        snapshot(),
+        ("ko", "en"),
+        translator()[0],
+        current_fields=lambda user: {},
+    )
+    assert done == {"skipped": "document_changed"} and not cases.get("p", case.id).indexed
+
+
 def test_a_late_preparation_never_brings_back_a_case_taken_away():
     cases = store_with(kept())
     memory = InMemorySearchIndex(DIM)

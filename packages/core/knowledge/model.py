@@ -146,6 +146,9 @@ class ValueLabel(Persisted):
 
 
 class ColumnKnowledge(Persisted):
+    # Measured JSON fields whose descriptions come from this question's pinned source
+    # revision, catalog or published edit. Never persisted or shared between questions.
+    _field_descriptions: dict[str, tuple[str, str]] = PrivateAttr(default_factory=dict)
     name: str
     type: str
     label: str = ""

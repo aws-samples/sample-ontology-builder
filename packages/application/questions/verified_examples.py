@@ -97,6 +97,8 @@ from core.query.definitions_read import (
     UNVERIFIABLE,
     changes,
     definition_key,
+    field_sources,
+    field_sources_current,
     held_digest,
     read_with,
 )
@@ -392,6 +394,8 @@ def prepare_case(
     snapshot: KnowledgeSnapshot,
     languages: Sequence[str],
     translated: Translate | None,
+    *,
+    current_fields: Callable[[str], Mapping[str, str]] | None = None,
 ) -> dict[str, Any]:
     """A kept case's words prepared and its records put (the worker's job after it is
     kept, and the backfill's), the records of its words before dropped. Its records'
@@ -405,13 +409,28 @@ def prepare_case(
     case = cases.get(project_id, verified_id)
     if case is None or case.status != "usable":
         return {"skipped": case.status if case else "gone"}
+    guarded = any(k.startswith("document:") for k in case.document_definitions or ())
+
+    def current() -> bool:
+        return not guarded or field_sources_current(
+            case.document_definitions,
+            current_fields(case.confirmed_by) if current_fields else field_sources(snapshot),
+        )
+
+    if not current():
+        return {"skipped": "document_changed"}
     asked_in = question_language(case.question, snapshot.base_language)
     ready = prepared(case, snapshot, languages, translated, asked_in)
+    if not current():
+        return {"skipped": "document_changed"}
     keys = index.keys(ready)
     listed = cases.replace(ready.model_copy(update={"indexed": sorted({*case.indexed, *keys})}))
     if listed is None:
         return {"skipped": "changed"}
     index.put(ready)
+    if not current():
+        index.drop(set(keys))
+        return {"skipped": "document_changed"}
     if cases.replace(listed.model_copy(update={"indexed": keys})) is None:
         now = cases.get(project_id, verified_id)
         index.drop(set(keys) - set(now.indexed if now else ()))
@@ -673,7 +692,11 @@ class Current:
 
     @cached_property
     def definitions_digest(self) -> str:
-        return held_digest(self.definitions or ())
+        held = held_digest(self.definitions or ())
+        sources = field_sources(self.knowledge)
+        if not sources:
+            return held
+        return held + hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()[:16]
 
 
 # Whether a case's question and SQL are read with the documents' definitions they were

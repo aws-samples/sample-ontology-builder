@@ -335,6 +335,9 @@ class Pipeline:
     # documents analysed before any table's knowledge was published are registered again
     # on it (application.documents.documents_before_tables); none given, none are.
     documents_before_tables: Callable[[str], None] | None = None
+    # Index published native dictionaries predating the field reader. This needs
+    # only the original publication; an unchanged table analysis can perform it.
+    document_field_backfill: Callable[[str], None] | None = None
     # Separate, optional observation records. Older runs and workers need none.
     progress: ProgressRepository | None = None
     identifiers: IdentifierRepository | None = None
@@ -1363,6 +1366,13 @@ class Pipeline:
             return left
 
         def documents() -> int:
+            if (
+                self.document_field_backfill is not None
+                and not marker["candidate"]
+                and current()
+                and any(c.json_fields for t in published().tables for c in t.columns)
+            ):
+                self.document_field_backfill(run.project_id)
             if (
                 self.documents_before_tables is not None
                 and not marker["candidate"]

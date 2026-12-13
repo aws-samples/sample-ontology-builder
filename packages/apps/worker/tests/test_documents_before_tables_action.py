@@ -10,6 +10,27 @@ from application.documents.documents_before_tables import ROUNDS, DocumentsRound
 from knoria_worker import analysis_worker
 
 
+def test_native_field_backfill_worker_resumes_only_the_same_project_and_document(monkeypatch):
+    from application.documents import field_dictionaries
+
+    calls = []
+
+    def backfill(store, project, remaining, *, after, document_id):
+        calls.append((store, project, after, document_id))
+        return {"indexed": 2, "skipped": 1, "more": True, "after": "doc-b"}
+
+    monkeypatch.setattr(analysis_worker, "project_open", lambda project: project == "p")
+    monkeypatch.setattr(analysis_worker, "_source_knowledge", lambda: "store")
+    monkeypatch.setattr(field_dictionaries, "backfill", backfill)
+    monkeypatch.setattr(
+        analysis_worker, "_start_field_dictionaries", lambda *args: calls.append(args)
+    )
+    result = analysis_worker._handle(
+        {"action": "document_field_dictionaries", "project_id": "p", "after": "doc-a"}, None
+    )
+    assert result["more"] and calls == [("store", "p", "doc-a", ""), ("p", "doc-b", "")]
+
+
 class Job:
     def __init__(self, more: bool) -> None:
         self.more = more

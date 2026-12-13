@@ -519,6 +519,10 @@ def promote_candidate(
             409, "그 사이 지식이 바뀌었습니다. 버전 목록을 다시 확인하세요."
         ) from error
     request.app.state.published(project_id, promoted.version)
+    if promoted.origin.startswith("analysis-"):
+        snapshot = load_snapshot(artifacts, promoted)
+        if any(c.json_fields for t in snapshot.tables for c in t.columns):
+            request.app.state.backfill_document_fields(project_id)
     return promoted
 
 
