@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { scenePalette } from '../../components/diorama/scene-palette';
+import { returnedRole } from '../../lib/answer-values';
 import { toNumber } from '../../lib/format';
 import { internalColumn } from '../../lib/identifier-reference';
 import type { Flight, Place } from '../../components/diorama/atoms';
@@ -398,6 +399,8 @@ export function answerModel(
 /** The answer's column its bars stand for: the last one whose values are numbers. */
 function numericColumn(answer: Answer): number {
   for (let c = answer.columns.length - 1; c >= 0; c--) {
+    const role = returnedRole(answer, c);
+    if (role && role !== 'unknown' && role !== 'measure') continue;
     const values = answer.rows.map((r) => r[c]).filter((v) => v !== null && v !== '');
     if (values.length && values.every((v) => toNumber(v) !== null)) return c;
   }
