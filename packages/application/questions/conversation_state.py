@@ -60,6 +60,41 @@ def entity_replies(
     ]
 
 
+def _previous_display_words(
+    turns: list[Question], answered: list[Question], question: Question
+) -> tuple[str, ...]:
+    """Visible words of the answer being extended, including its own clarification replies."""
+    from core.query.requested_entity import adding_outputs
+
+    if not adding_outputs(question.question):
+        return ()
+    visible = {
+        t.id: t
+        for t in turns
+        if not t.withheld
+        and t.asked_by == question.asked_by
+        and t.project_id == question.project_id
+        and t.conversation_id == question.conversation_id
+        and not t.agent_turn_id
+        and not t.parent_id
+    }
+    exchanges = []
+    for last in sorted(answered, key=lambda t: t.asked_at, reverse=True):
+        if last.id not in visible:
+            continue
+        chain = []
+        current = last
+        while current.term_answer and (asked := visible.get(current.term_answer.question_id)):
+            if asked.asked_at >= current.asked_at:
+                break
+            chain.append((current, asked))
+            current = asked
+        exchanges.append([last.question, *entity_replies(turns, last, list(reversed(chain)))])
+        if not adding_outputs(last.question):
+            break
+    return tuple(word for exchange in reversed(exchanges) for word in exchange)
+
+
 def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | None:
     """The answer `question` is read on (core.query.previous_answer): the last of its
     asker's turns before it answered with SQL, a turn of their own (no agent's, no part
@@ -104,6 +139,7 @@ def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | N
         sql=found.sql,
         columns=tuple(found.columns),
         named_dimensions=frozenset(named_dimensions),
+        display_words=_previous_display_words(turns, answered, question),
         spec=found.spec if found.engine == "queryspec" else None,
         sparql=found.source if found.engine == "ontop" else "",
         tables=(
