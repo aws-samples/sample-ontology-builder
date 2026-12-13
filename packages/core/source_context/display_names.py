@@ -81,7 +81,7 @@ def _ancillary(sentence: str) -> bool:
     )
 
 
-def _row_entity(grain: str, declared: str) -> str:
+def row_entity(grain: str, declared: str) -> str:
     for pattern in _GRAINS:
         if match := pattern.fullmatch(grain.strip().casefold()):
             entity = match["owner"]
@@ -200,7 +200,7 @@ def with_document_names(
             continue
         # The analyzed ownership proposal plus a literal declaration for the same
         # row grain is required independently of how the UI localizes column labels.
-        entity = _row_entity(table.grain, role[1])
+        entity = row_entity(table.grain, role[1])
         if not entity or not _name_label(columns[label].label, entity, role[1]):
             continue
         changed = table.model_copy(update={"names": {**table.names, key: label}})

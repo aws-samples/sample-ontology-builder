@@ -39,6 +39,7 @@ from application.questions.calculation_reuse import CalculationReuse, reusing
 from application.questions.conversation_state import (
     chosen_of,
     defined_in_conversation,
+    entity_replies,
     history_of,
     metric_reply_of,
     previous_of,
@@ -116,6 +117,7 @@ from core.query.metric_choice import metric_reply
 from core.query.notes import Note
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
 from core.query.previous_answer import following, preferred, previous_answer
+from core.query.requested_entity import entity_reply_words
 from core.query.scope_selection import scope_selection, selected_parts
 from core.query.seeds import Seeds
 from core.query.service_choice import asked_by_person
@@ -957,6 +959,7 @@ class QuestionRunner(TermLearning, NewestData):
         snapshot = with_documents(snapshot, question.question)
 
         chain = self._replies(question, snapshot) if question.term_answer else []
+        entity_words = entity_replies(turns, question, chain)
         logical_task = question.agent_turn_id or (
             chain[0][1].id if chain else question.parent_id or question.id
         )
@@ -1011,6 +1014,7 @@ class QuestionRunner(TermLearning, NewestData):
             with (
                 metric_reply.set(metric_reply_of(turns, question, snapshot)),
                 following(previous),
+                entity_reply_words(entity_words),
                 reusing(reuse),
                 selected_scope(question.question, chosen),
                 asked_by_person(question.person_words),
