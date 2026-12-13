@@ -703,6 +703,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             )
         )
         tables[-1]._name_declarations = {}
+        tables[-1]._display_references = {}
     located = {t.id for t in tables if t.geo is not None}
     joins = [
         j

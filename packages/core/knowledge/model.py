@@ -424,6 +424,9 @@ class TableKnowledge(Persisted):
     # ordinary document must independently name the entity before a question uses one.
     repeated_names: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v)
     _name_declarations: dict[str, tuple[str, str, str]] = PrivateAttr(default_factory=dict)
+    # A visible ordinary document declares which row a displayed foreign key refers to.
+    # column -> (join id, row entity, literal declaration, edition and segment).
+    _display_references: dict[str, tuple[str, str, str, str]] = PrivateAttr(default_factory=dict)
     # A date column -> its measured distance from the dated partition (analysis/lag.py).
     partition_lag: dict[str, PartitionLag] = {}
     # The code values of other tables its rows are of, as measured for its family (tables
