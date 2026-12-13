@@ -404,6 +404,29 @@ def test_a_declared_measured_reference_resolves_only_a_literal_display_request(r
             ),
         )
         assert unasked(unverified, spec, None) == [guessed]
+    # A destination's active-row condition limits its matches. It still describes
+    # a second possible role for an unspecified "associated station".
+    active = ("active", "yes")
+    guarded_parent = target.model_copy(
+        update={"columns": [*target.columns, ColumnKnowledge(name="active", type="string")]}
+    )
+    guarded = other_edge.model_copy(
+        update={
+            "parent_conditions": [active],
+            "verification": other_edge.verification.model_copy(
+                update={"signature": signature(other_pairs, [active])}
+            ),
+        }
+    )
+    census = other_snapshot.model_copy(
+        update={
+            "tables": [other_snapshot.tables[0], guarded_parent],
+            "joins": [edge, guarded],
+        }
+    )
+    ambiguous, _ = read(resources, shot=census)
+    with entity_reply_words([], question="Show sensor ID and associated station."):
+        assert unasked(ambiguous, spec, None) == [guessed]
     with entity_reply_words([], question="Could the associated station filter change the result?"):
         assert unasked(view, spec, None) == [guessed]
     with entity_reply_words(
