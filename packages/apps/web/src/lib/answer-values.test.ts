@@ -208,3 +208,10 @@ test("the server's reading of a share is kept whichever path answered", () => {
   } as unknown as Answer;
   expect(measureReadings(direct, snapshot)).toEqual(['percent']);
 });
+
+test('a projected grouping key keeps its dimension role when an internal order measure is absent', () => {
+  const displayed = answer([{ label: 'Items' }, { label: 'Sort by label' }], [['001', '2']]);
+  displayed.columns = ['Item label', 'Items'];
+  displayed.column_schema = { version: 1, columns: [{ role: 'dimension' }, { role: 'measure' }] };
+  expect(measureReadings(displayed)).toEqual([null, 'number']);
+});

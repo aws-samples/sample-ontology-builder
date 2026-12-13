@@ -5,6 +5,8 @@ import { isCondition, type Answer, type Measure } from './questions';
 /** The measure an answer's column shows: by its label, else by its place after the dimensions. */
 function measureAt(answer: Answer, index: number): Measure | undefined {
   const measures = answer.spec?.measures ?? [];
+  const role = answer.column_schema?.columns[index]?.role;
+  if (role && role !== 'unknown' && role !== 'measure') return undefined;
   const named = measures.find((m) => m.label === answer.columns[index]);
   if (named) return named;
   const first = answer.columns.length - measures.length;
