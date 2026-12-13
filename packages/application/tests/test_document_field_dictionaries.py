@@ -579,3 +579,82 @@ def test_a_project_without_a_declaration_for_its_proposed_name_checks_only_the_h
     )
     assert not read(resources, shot=name_snapshot())[0].tables[0].names
     assert paged == [_NAME_HINT]
+
+
+@pytest.mark.parametrize(
+    ("grain", "key", "title", "field_label", "dimension", "words", "unrelated"),
+    [
+        (
+            "one lantern",
+            "Primary key for a lantern.",
+            "Display name printed on this lantern.",
+            "Lantern display name",
+            "Associated lantern",
+            "I'd like to see each lot's code, associated lantern and burn time, "
+            "sorted by burn time.",
+            "Show only the maker's address and burn time.",
+        ),
+        (
+            "기기 한 대",
+            "이 기기의 기본 키입니다.",
+            "해당 기기의 표시 이름입니다.",
+            "기기명",
+            "관련 기기",
+            "수량과 관련 기기를 보여 주세요.",
+            "관련 기기는 제외하고 수량만 보여 주세요.",
+        ),
+        (
+            "写真1枚",
+            "この写真の主キー。",
+            "この写真のタイトルです。",
+            "タイトル",
+            "関連写真",
+            "枚数と関連写真を表示してください。",
+            "関連写真以外の枚数だけを表示してください。",
+        ),
+    ],
+)
+def test_a_missing_output_can_be_named_by_its_own_explicit_reply(
+    resources, grain, key, title, field_label, dimension, words, unrelated
+):
+    from core.query.asked_outputs import AskedOutput
+    from core.query.plan import compile_plan
+    from core.query.requested_entity import entity_reply_words
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    snap = name_snapshot()
+    snap.tables[0].grain = grain
+    snap.tables[0].columns[1].label = field_label
+    add(resources, f"registry.id: {key}\nregistry.title: {title}")
+    view, _ = read(resources, shot=snap)
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table=TABLE, column="id", label=dimension)],
+        measures=[Measure(table=TABLE, aggregation="count", label="Amount")],
+        outputs=[AskedOutput(asked="amount", column="Amount")],
+    )
+    neutral = "Show details."
+    for say, expected in [
+        (words, True),
+        (unrelated, False),
+        ("Show the category name and the amount.", False),
+        ("Show the receiving company or the person's name.", False),
+        ("Show a count grouped by " + dimension, False),
+        ("Show the amount only when " + dimension + " matches.", False),
+        ("Show the count and " + dimension + " ID.", False),
+        ("Show a comparison of A, " + dimension + " and B.", False),
+        ("Here is an example. Show " + dimension + ".", False),
+        ("Use the following words as an example:\nShow " + dimension + ".", False),
+    ]:
+        with entity_reply_words([say]):
+            assert ('"title"' in compile_plan(view, spec, question=neutral).sql) == expected
+    assert '"title"' not in compile_plan(view, spec, question=neutral).sql
+    with entity_reply_words([words]):
+        spec.outputs.append(AskedOutput(asked="explicit key", column=dimension, identifier=True))
+        assert '"title"' not in compile_plan(view, spec, question=neutral).sql
+        spec.outputs.pop()
+        spec.dimensions[0].label = "Company address"
+        assert '"title"' not in compile_plan(view, spec, question="Show company address.").sql
+        spec.dimensions[0].label = dimension
+        spec.measures[0].label = dimension
+        assert '"title"' not in compile_plan(view, spec, question=neutral).sql

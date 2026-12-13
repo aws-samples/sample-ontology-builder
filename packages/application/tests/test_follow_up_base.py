@@ -213,3 +213,25 @@ def test_the_words_told_in_a_turn_before_it_are_passed_on_as_told_earlier(monkey
     [options] = calls
     assert {w["term"] for w in options["answered"]} == {"FSI", "SSF"}
     assert options["told_earlier"] == ["FSI"]
+
+
+def test_only_the_askers_visible_free_reply_can_name_an_output():
+    from application.questions.conversation_state import entity_replies
+    from application.questions.question_store import TermAnswer
+
+    prior = turn(1)
+    reply = TermAnswer(question_id=prior.id, text="Show the associated station.")
+    now = turn(2, term_answer=reply)
+    assert entity_replies([prior, now], now, [(now, prior)]) == [reply.text]
+    for invalid in [
+        prior.model_copy(update={"asked_by": "bob"}),
+        prior.model_copy(update={"conversation_id": "other"}),
+        prior.model_copy(update={"project_id": "other"}),
+        prior.model_copy(update={"withheld": "source.access"}),
+        prior.model_copy(update={"agent_turn_id": "robot"}),
+        prior.model_copy(update={"parent_id": "part"}),
+    ]:
+        assert not entity_replies([invalid, now], now, [(now, invalid)])
+    choice = now.model_copy(update={"term_answer": reply.model_copy(update={"option": 0})})
+    assert not entity_replies([prior, choice], choice, [(choice, prior)])
+    assert not entity_replies([now], now, [(now, prior)])
