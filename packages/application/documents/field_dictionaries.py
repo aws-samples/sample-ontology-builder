@@ -8,10 +8,12 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
+from application.artifacts import ArtifactStore
 from application.documents.collection_store import VisibleDocuments
 from application.documents.document_store import load_segment, original_key
 from application.documents.source_knowledge import unit
 from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository, Row
+from application.knowledge.knowledge_store import KnowledgeVersion, load_snapshot
 from application.projects.document_access import DocumentAccess
 from core.analysis.field_dictionary import field_dictionary
 from core.documents.markdown import code_lines
@@ -31,6 +33,20 @@ _NAME_HINT = "DOCUMENT_FIELD_NAME_HINT#"
 _NAME_INDEX = 2
 _BY_DOCUMENT = "DOCUMENT_FIELD_LOCATOR#"
 _COMPLETE = "DOCUMENT_FIELD_READING#"
+
+
+def needs_document_fields(snapshot: KnowledgeSnapshot) -> bool:
+    """A published analysis can use ordinary documents for JSON fields or repeated names."""
+    return any(t.repeated_names or any(c.json_fields for c in t.columns) for t in snapshot.tables)
+
+
+def backfill_after_promotion(
+    artifacts: ArtifactStore, version: KnowledgeVersion, start: Callable[[str], None]
+) -> None:
+    if version.origin.startswith("analysis-") and needs_document_fields(
+        load_snapshot(artifacts, version)
+    ):
+        start(version.project_id)
 
 
 def backfill(

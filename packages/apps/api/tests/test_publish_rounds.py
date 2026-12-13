@@ -627,12 +627,16 @@ def test_a_version_made_active_starts_the_documents_read_before_the_tables(
     table's knowledge was are registered again on it (documents_before_tables). A held
     candidate is not active; a publish changing nothing has no new knowledge to read on."""
     from application.analysis.publish_measures import PublishMeasures, publish_measures_key
+    from application.knowledge.knowledge_store import load_snapshot
+    from core.knowledge.model import ColumnKnowledge
 
     pipeline = app.state.analysis_starter._pipeline
     project = connected(client, as_user, "documents-before-tables")
     run = only_run(app, project)
     asked: list[str] = []
     monkeypatch.setattr(pipeline, "documents_before_tables", asked.append)
+    indexed: list[str] = []
+    monkeypatch.setattr(pipeline, "document_field_backfill", indexed.append)
     monkeypatch.setattr(pipeline, "expansion", Expansion())
     measures = PublishMeasures(
         app.state.artifacts, publish_measures_key(run), resumed=False, round_=0
@@ -645,8 +649,16 @@ def test_a_version_made_active_starts_the_documents_read_before_the_tables(
         "done": ["supersede", "readings", "translations", "expansion"],
         "deferred": [],
     }
-    pipeline._after_publish(run, measures, lambda: math.inf)
+    snapshot = load_snapshot(app.state.artifacts, app.state.knowledge.active(project))
+    assert not any(c.json_fields for t in snapshot.tables for c in t.columns)
+    table = snapshot.tables[0]
+    table.columns.append(
+        ColumnKnowledge(name="title", type="string", label="Title", role="attribute")
+    )
+    table.repeated_names = {"guid": "title"}
+    pipeline._after_publish(run, measures, lambda: math.inf, snapshot)
     assert asked == [project] * len(started)
+    assert indexed == ([] if candidate else [project])
     assert measures.published["done"][-1] == "documents"
 
 

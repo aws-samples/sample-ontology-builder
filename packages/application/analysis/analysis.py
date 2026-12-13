@@ -42,6 +42,7 @@ from application.analysis.round_reads import (
     publish_reads_key,
 )
 from application.artifacts import ArtifactStore
+from application.documents.field_dictionaries import needs_document_fields
 from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.identifier_store import IdentifierRepository
 from application.knowledge.knowledge_store import (
@@ -1370,7 +1371,7 @@ class Pipeline:
                 self.document_field_backfill is not None
                 and not marker["candidate"]
                 and current()
-                and any(c.json_fields for t in published().tables for c in t.columns)
+                and needs_document_fields(published())
             ):
                 self.document_field_backfill(run.project_id)
             if (
