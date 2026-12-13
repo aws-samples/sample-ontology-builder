@@ -19,7 +19,7 @@ from sqlglot.tokens import TokenType
 
 from core.analysis.athena import QueryFailed
 from core.knowledge.identifiers import binding_key
-from core.knowledge.json_columns import own_columns
+from core.knowledge.json_columns import field_name, own_columns
 from core.knowledge.model import (
     DefinitionStructure,
     KnowledgeSnapshot,
@@ -649,6 +649,9 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             c.model_copy(
                 update={
                     "code_domain": c.code_domain if c.code_domain in domain_ids else None,
+                    # A denied physical name can also spell a JSON path. Dropping the
+                    # physical column must not expose a different operand under its name.
+                    "json_fields": [f for f in c.json_fields if field_name(c, f) not in denied],
                     "value_decisions": [
                         decision.model_copy(
                             update={
