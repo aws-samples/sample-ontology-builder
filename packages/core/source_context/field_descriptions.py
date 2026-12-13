@@ -1,7 +1,7 @@
 """Bind a physical column's structured dictionary to its profiled JSON paths."""
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from core.analysis.field_dictionary import field_descriptions
@@ -9,9 +9,15 @@ from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.source_context.model import Revision
 from core.source_context.project import description, located_context
 
+type SourceWords = tuple[str, str]
+
 
 def with_field_descriptions(
-    snapshot: KnowledgeSnapshot, revisions: Sequence[Revision], edits: Sequence[dict[str, Any]]
+    snapshot: KnowledgeSnapshot,
+    revisions: Sequence[Revision],
+    edits: Sequence[dict[str, Any]],
+    *,
+    ordinary: Mapping[tuple[str, str], set[SourceWords]] | None = None,
 ) -> KnowledgeSnapshot:
     """Read the effective dictionary on visible physical columns at the question's version.
 
@@ -29,6 +35,7 @@ def with_field_descriptions(
     if not parents:
         return snapshot
     documents: dict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)
+    reviewed: set[tuple[str, str]] = set()
     for revision in revisions:
         if (
             revision.project_id != snapshot.project_id
@@ -43,7 +50,7 @@ def with_field_descriptions(
             if dataset.source_id == revision.source_id
         }
         for binding in context.bindings:
-            if not binding.accepted or binding.status != "exact" or binding.claim.kind != "field":
+            if binding.claim.kind != "field":
                 continue
             for target in binding.targets:
                 place = target.table, target.column or ""
@@ -52,8 +59,14 @@ def with_field_descriptions(
                     parent
                     and parent[0] == revision.source_id
                     and target.table in owned.get(target.dataset, ())
-                    and (words := description(binding.claim))
                 ):
+                    reviewed.add(place)
+                    if not (
+                        binding.accepted
+                        and binding.status == "exact"
+                        and (words := description(binding.claim))
+                    ):
+                        continue
                     cite = binding.claim.citation
                     origin = (
                         f"source-context:{revision.id}/{binding.id}, "
@@ -78,6 +91,15 @@ def with_field_descriptions(
                 declared, origin = min(claims)
                 if declared == column.description:
                     words = declared
+        elif (
+            ordinary
+            and place not in reviewed
+            and place not in edited
+            and words.strip().casefold() in {"", column.name.casefold()}
+            and (sources := ordinary.get(place))
+            and len({text for text, _ in sources}) == 1
+        ):
+            words, origin = min(sources)
         meanings = field_descriptions(words, column.json_fields)
         if meanings or column._field_descriptions:
             copy = column.model_copy()

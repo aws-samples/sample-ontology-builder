@@ -31,6 +31,11 @@ def description_shown(
     if column.description and (
         table.source_id in snapshot.source_context or coded or isinstance(column, FieldColumn)
     ):
+        if isinstance(column, FieldColumn) and column._document_citation:
+            return {
+                "description": column.description[:SHOWN_DESCRIPTION],
+                "source_document": column._document_citation,
+            }
         return {"description": column.description[:SHOWN_DESCRIPTION]}
     return {}
 

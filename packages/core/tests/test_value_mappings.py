@@ -788,6 +788,31 @@ def test_a_mapping_moving_a_pair_given_writes_every_number_given_and_is_unsource
     assert unsourced([turned], torn) == []
 
 
+def test_unspaced_japanese_points_are_evidence_only_for_their_exact_grade_pairs():
+    grade = Mapping("grade", "", (("Fine", 3.0), ("Fair", 1.0)))
+    given = "出荷検査時の各梱包を使い、Fineを3点、Fairを1点として数えてください。"
+    assert not unsourced([grade], [given])
+    assert not unsourced([grade], ["Fineは3点、Fairは1点。"])
+    assert not unsourced([grade], ["Score Fine as 3 and Fair as 1."])
+    assert not unsourced([grade], ["Fine은 3점, Fair는 1점."])
+    for words in (
+        "FineをA3B、FairをA1B。",
+        "Fineを第3位、Fairを第1位。",
+        "Fineを3%、Fairを1%。",
+        "Fineを3点検、Fairを1点検。",
+        "FineとFairの所得は年3万から年1万。",
+        "Fineを3点ではなく、Fairを1点ではなく計算する。",
+        "Fineを3点としない。Fairを1点としない。",
+        "Fineを3点、Fairを1点として採点しない。",
+    ):
+        assert unsourced([grade], [words])
+    assert unsourced([Mapping("grade", "", (("Fine", 1.0), ("Fair", 3.0)))], [given])
+    assert unsourced([Mapping("grade", "", (*grade.pairs, ("Other", 3.0)))], [given])
+    assert unsourced([Mapping("grade", "", grade.pairs, otherwise=3.0)], [given])
+    # Conflicting evidence does not establish either score.
+    assert unsourced([grade], [given, "Fineを1点、Fairを3点。"])
+
+
 def test_spec_a_mapping_given_in_the_question_with_its_pairs_moved_is_sent_back():
     asked = f"{ASKED}, counting A as 1, B as 2, C as 3 and D as 4"
     found, model = _by_spec(asked, _mapped_spec(GRADED), _mapped_spec(REVERSED))

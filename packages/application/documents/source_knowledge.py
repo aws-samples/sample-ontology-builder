@@ -263,9 +263,17 @@ class SourceKnowledgeStore:
         raise ExpansionConflict("Source graph changed while publishing")
 
     def _project(self, document, analysis, segments):
+        self.index_field_dictionaries(document, analysis.version, segments)
         projection = getattr(self, "project_projection", None)
         if projection is not None:
             projection(document, analysis, segments)
+
+    def index_field_dictionaries(
+        self, document: Document, version: int, segments: list[Segment]
+    ) -> None:
+        from application.documents.field_dictionaries import publish
+
+        publish(self.records, self.files, document, version, segments)
 
     def prepare_claims(self, document):
         """Preserve legacy rejection scope before another derived index reads it."""
@@ -357,6 +365,9 @@ class SourceKnowledgeStore:
             self.reindex(document)
 
     def remove(self, document):
+        from application.documents.field_dictionaries import forget
+
+        forget(self.records, document)
         key = PREFIX + unit(document)
         for attempt in range(12):
             old = self.records.get(document.project_id, key)

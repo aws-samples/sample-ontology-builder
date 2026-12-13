@@ -25,6 +25,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from core.analysis.json_text import JSON_SAMPLE_ROWS, JSON_VALUES_PER_COLUMN
 from core.analysis.link_relationships import Relationship
 from core.analysis.metric_validity import counted_apart, mixed_operations, quoted
 from core.analysis.profile import MAX_VALUE_LENGTH, ColumnProfile, TableProfile, no_value_marker
@@ -326,7 +327,7 @@ def _value_summary(
     if profile.json_fields:
         # The scalar profile counts only short values. A count of zero is common for
         # nonempty JSON objects; their independent sample read measured these paths.
-        fields = []
+        fields: list[dict[str, str | int]] = []
         for field in profile.json_fields:
             if len(fields) >= min(limit, remaining_paths):
                 break
@@ -337,6 +338,12 @@ def _value_summary(
         return {
             "values_up_to_characters": MAX_VALUE_LENGTH,
             "short_values": summary,
+            "json_sample": {
+                "row_limit": JSON_SAMPLE_ROWS,
+                "full_values_limit": JSON_VALUES_PER_COLUMN,
+                "field_counts_within": "full values examined for paths",
+                **(profile.json_sample.model_dump() if profile.json_sample else {}),
+            },
             "observed_json_fields": fields,
             **({"omitted_json_fields": omitted} if omitted else {}),
         }

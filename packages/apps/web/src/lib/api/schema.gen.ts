@@ -5759,6 +5759,7 @@ export interface components {
              * @default []
              */
             json_fields: components["schemas"]["JsonField"][];
+            json_sample?: components["schemas"]["JsonSample"] | null;
             /**
              * Json Beyond Keys Read
              * @default false
@@ -8938,6 +8939,7 @@ export interface components {
              * @default []
              */
             json_fields: components["schemas"]["JsonField"][];
+            json_sample?: components["schemas"]["JsonSample"] | null;
             /**
              * Json Beyond Keys Read
              * @default false
@@ -9945,6 +9947,18 @@ export interface components {
             manifest_key: string;
             /** Prepared Prefix */
             prepared_prefix: string;
+        };
+        /**
+         * JsonSample
+         * @description Counts from the separate JSON sample before and after limiting full values.
+         */
+        JsonSample: {
+            /** Nonempty Text Rows */
+            nonempty_text_rows: number;
+            /** Rows Starting With Object Brace */
+            rows_starting_with_object_brace: number;
+            /** Full Values Examined */
+            full_values_examined: number;
         };
         /** JsonSelection */
         JsonSelection: {
