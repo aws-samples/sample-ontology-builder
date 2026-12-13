@@ -259,3 +259,175 @@ def test_each_batch_reads_once_and_a_new_batch_can_see_a_changed_edition():
     first = batch_reads(names)
     assert first.field_sources() == first.field_sources() == {"edition": "1"}
     assert batch_reads(names).field_sources() == {"edition": "2"}
+
+
+def name_snapshot():
+    from core.knowledge.model import ColumnKnowledge
+
+    snap = known()
+    table = snap.tables[0]
+    table.role = "dimension"
+    table.grain = "one station"
+    table.key_columns = ["id"]
+    table.key_verified = True
+    table.repeated_names = {"id": "title"}
+    table.columns = [
+        table.columns[0],
+        ColumnKnowledge(name="title", type="string", label="Station name", role="attribute"),
+    ]
+    return snap
+
+
+_STATION_KEY = "registry.id: Primary key identifying one station."
+_STATION_TITLE = "registry.title: Display name for the station."
+
+
+def test_live_display_names_keep_both_citations_and_lose_them_when_access_changes(resources):
+    from core.query.asked_outputs import AskedOutput
+    from core.query.plan import compile_plan
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    snap = name_snapshot()
+    add(resources, _STATION_KEY + "\n" + _STATION_TITLE)
+    view, _ = read(resources, shot=snap)
+    assert snap.tables[0].names == {}
+    assert view.tables[0].names == {"id": "title"}
+    proofs = field_sources(view)
+    assert len(proofs) == 2 and all(k.startswith("document:guide#analysis-1/") for k in proofs)
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table=TABLE, column="id", label="Station")],
+        measures=[Measure(table=TABLE, aggregation="count", label="Count")],
+        outputs=[AskedOutput(asked="station", column="Station")],
+    )
+    assert '"title"' in compile_plan(view, spec, question="Count by station").sql
+    spec.outputs = [
+        AskedOutput(asked="station ID", column="Station", identifier=True),
+        AskedOutput(asked="count", column="Count"),
+    ]
+    assert '"title"' not in compile_plan(view, spec, question="Give station ID and count only").sql
+    spec.outputs = []
+    assert '"title"' not in compile_plan(view, spec, question="IDs").sql
+    for scope in [SCOPE, DataScope(denied_columns=frozenset({f"{TABLE}.title"}))]:
+        limited = visible(view, scope)
+        assert limited.tables[0].names == {} and limited.tables[0].repeated_names == {}
+        assert field_sources(limited) == {}
+    assert not read(resources, user="viewer", scope=SCOPE, shot=snap)[0].tables[0].names
+    stored = answered('SELECT COUNT(*) FROM "db"."registry"', document_definitions=proofs)
+    names = QuestionReads(lambda name: name, lambda: field_sources(read(resources, shot=snap)[0]))
+    assert within_scope(stored, EVERYTHING, names).answer is not None
+    add(resources, _STATION_KEY + "\nregistry.title: A station status code.", version=2)
+    assert not read(resources, shot=snap)[0].tables[0].names
+    assert within_scope(stored, EVERYTHING, names).withheld == "source.access"
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Name for the station category.",
+        "A status label.",
+        "Contains an example name for the station.",
+        "Not a name for the station.",
+        "Primary key of the status.",
+        "Name for the responsible company.",
+        "Name for the station if it is active.",
+        "Name for the station, except archived rows.",
+    ],
+)
+def test_an_attribute_or_qualified_statement_is_not_an_entity_title(resources, words):
+    add(resources, _STATION_KEY + "\nregistry.title: " + words)
+    assert not read(resources, shot=name_snapshot())[0].tables[0].names
+
+
+@pytest.mark.parametrize(
+    "modification",
+    [
+        "unverified",
+        "key-changed",
+        "temporal",
+        "composite",
+        "no-name-of",
+        "declined",
+        "pinned-source",
+        "editor",
+        "hidden",
+        "code",
+        "blocked",
+        "incomplete",
+        "other-doc",
+        "duplicate-physical",
+        "different-role",
+    ],
+)
+def test_name_requires_confirmed_key_role_and_current_unique_source(resources, modification):
+    from core.knowledge.model import ColumnKnowledge
+
+    snap = name_snapshot()
+    t = snap.tables[0]
+    add(resources, _STATION_KEY + "\n" + _STATION_TITLE)
+    edits = []
+    if modification == "unverified":
+        t.key_verified = False
+    elif modification == "key-changed":
+        t.unverified = {"key": "count unavailable"}
+    elif modification == "temporal":
+        t.temporal_partition_keys = ["asof"]
+    elif modification == "composite":
+        t.key_columns.append("revision")
+    elif modification == "no-name-of":
+        t.repeated_names = {}
+    elif modification == "declined":
+        t.counted_not_unique = [["id"]]
+    elif modification == "pinned-source":
+        snap.source_context[t.source_id] = "explicit"
+    elif modification == "editor":
+        edits = [
+            {
+                "kind": "column.update",
+                "table": t.id,
+                "column": "title",
+                "description": "Other purpose",
+            }
+        ]
+    elif modification == "hidden":
+        t.columns = t.columns[:1]
+    elif modification == "code":
+        t.columns[1].role = "code"
+    elif modification == "different-role":
+        t.columns[1].label = "Provider name"
+    elif modification == "blocked":
+        resources[2].transact(
+            PROJECT, {"SOURCE_BLOCK#guide": None}, {"SOURCE_BLOCK#guide": {"reason": "blocked"}}
+        )
+    elif modification == "incomplete":
+        add(resources, _STATION_KEY + "\nregistry.title: Station class.", id="conflict", skip=True)
+    elif modification == "other-doc":
+        add(resources, "registry.title: An assigned category.\n", id="conflict")
+    elif modification == "duplicate-physical":
+        t.columns.append(
+            ColumnKnowledge(name="TITLE", type="string", label="Station name", role="attribute")
+        )
+    assert not read(resources, shot=snap, edits=edits)[0].tables[0].names
+
+
+def test_missing_new_edition_receipt_backfills_without_replacing_existing_json_entries(resources):
+    _, files, records, _, _ = resources
+    doc, text = add(
+        resources,
+        _STATION_KEY
+        + "\n"
+        + _STATION_TITLE
+        + '\nregistry.assigned_at: {"fields_meaning": {"level": "Cup"}}',
+    )
+    key = "DOCUMENT_FIELD_READING#guide"
+    row = records.get(PROJECT, key)
+    entry = dict(row.data["editions"]["1"])
+    entry.pop("display_names")
+    records.transact(PROJECT, {key: row.revision}, {key: {"editions": {"1": entry}}})
+    assert not read(resources, shot=name_snapshot())[0].tables[0].names
+    publish(records, files, doc, 1, prepare(doc.name, doc.media_type, text.encode()).segments)
+    assert read(resources, shot=name_snapshot())[0].tables[0].names == {"id": "title"}
+    assert read(resources)[1]["description"] == "Cup"
+    forget(records, doc)
+    assert not records.page(PROJECT, "DOCUMENT_FIELD_GLOSSARY#", 1)[0]
+    assert not records.page(PROJECT, "DOCUMENT_FIELD_DICTIONARY#", 1)[0]

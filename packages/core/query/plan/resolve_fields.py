@@ -728,6 +728,19 @@ def _dimension(
             x.column for x in spec.dimensions if x.table == d.table and x.column and x.via == d.via
         }
         name = _name_beside(snapshot, d, column, grouped)
+        if (
+            name is not None
+            and name.name in name.table.knowledge._name_declarations
+            and (
+                not spec.outputs
+                or all(o.identifier for o in spec.outputs)
+                or any(
+                    o.identifier and o.column.strip().casefold() == d.label.strip().casefold()
+                    for o in spec.outputs
+                )
+            )
+        ):
+            name = None
     return BoundDimension(i, d.label, column, None, False, source, name=name, code_domain=domain)
 
 
