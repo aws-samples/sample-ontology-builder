@@ -353,6 +353,31 @@ def test_a_declared_measured_reference_resolves_only_a_literal_display_request(r
     )
     view, _ = read(resources, shot=snap)
     assert len(field_sources(view)) == 3
+    competing_column = row.columns[1].model_copy(update={"name": "return_station_ref"})
+    other_pairs = [("return_station_ref", key)]
+    other_edge = edge.model_copy(
+        update={
+            "id": "return-station",
+            "pairs": other_pairs,
+            "verification": proof.model_copy(
+                update={
+                    "signature": signature(other_pairs, []),
+                    "child_types": {"return_station_ref": kind},
+                }
+            ),
+        }
+    )
+    other_snapshot = snap.model_copy(
+        update={
+            "tables": [
+                row.model_copy(update={"columns": [*row.columns, competing_column]}),
+                target,
+            ],
+            "joins": [edge, other_edge],
+        }
+    )
+    alternate, _ = read(resources, shot=other_snapshot)
+    assert not alternate.table(row.id)._display_references
     with entity_reply_words(
         ["Show sensor ID, associated station and temperature."],
         question="Give the sensor readings.",

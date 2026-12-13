@@ -311,7 +311,24 @@ def _with_declared_references(
     if not references:
         return snapshot
     for ident, sources in references.items():
-        copy = tables[ident].model_copy()
-        copy._display_references = sources
+        # "The associated station" does not select between origin and destination
+        # stations. Count other visible, measured routes even without a document
+        # for their own FK column, so an incomplete glossary cannot resolve the role.
+        source_table = tables[ident]
+        eligible = {}
+        for col, declaration_ in sources.items():
+            join_id, owner, _, _ = declaration_
+            routes = {
+                edge.id
+                for edge in snapshot.joins
+                if edge.child_table == ident
+                and not edge.parent_conditions
+                and (dest := tables.get(edge.parent_table)) is not None
+                and row_entity(dest.grain, owner) == owner
+            }
+            if routes == {join_id}:
+                eligible[col] = declaration_
+        copy = source_table.model_copy()
+        copy._display_references = eligible
         tables[ident] = copy
     return snapshot.model_copy(update={"tables": list(tables.values())})
