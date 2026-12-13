@@ -79,7 +79,11 @@ async function deleted(request: APIRequestContext, id: string) {
 const NAME = 'e2e answer';
 
 /** A new project whose knowledge, conversation and answers are the given ones. */
-async function projectWith(page: Page, question: ReturnType<typeof answered>) {
+async function projectWith(
+  page: Page,
+  question: ReturnType<typeof answered>,
+  language: 'ko' | 'en' = 'ko',
+) {
   await page.route('**/api/projects/*/knowledge/pages', (route) =>
     route.fulfill(
       knowledgePage({
@@ -123,9 +127,10 @@ async function projectWith(page: Page, question: ReturnType<typeof answered>) {
   expect(created.ok()).toBe(true);
   const { id } = await created.json();
   made.push(id);
+  await page.addInitScript((lang) => localStorage.setItem('knoria.language', lang), language);
   await page.goto(`/projects/${id}`);
 
-  const box = page.getByLabel('질문', { exact: true });
+  const box = page.getByLabel(language === 'en' ? 'Question' : '질문', { exact: true });
   await box.fill(question.question);
   await box.press('Enter');
 }
@@ -297,7 +302,7 @@ test("a steward's proposal the engine refuses says why, and stays to be applied"
   let impactBlocked = true;
   await page.route('**/api/projects/*/knowledge/impact', (route) =>
     impactBlocked
-      ? route.fulfill({ status: 422, json: { detail: '이 제안의 영향을 계산할 수 없습니다.' } })
+      ? route.fulfill({ status: 422, json: { detail: 'Could not calculate the proposal impact.' } })
       : route.fulfill({
           json: {
             base_version: 3,
@@ -333,29 +338,51 @@ test("a steward's proposal the engine refuses says why, and stays to be applied"
   await projectWith(
     page,
     answered({ spec: null, engine: 'direct', columns: ['value'], rows: [['1']] }),
+    'en',
   );
 
   await page.getByRole('button', { name: 'Knoria AI' }).first().click();
   const steward = page.getByRole('complementary', { name: 'Knoria AI' });
-  const box = steward.getByLabel('Knoria AI에게');
+  const box = steward.getByLabel('To Knoria AI');
   await box.fill('add paid');
   await box.press('Enter');
-  const apply = steward.getByRole('button', { name: '적용하기 (v4)' });
-  await expect(steward.getByRole('alert')).toContainText('이 제안의 영향을 계산할 수 없습니다.');
+  const apply = steward.getByRole('button', { name: 'Apply (v4)' });
+  await expect(steward.getByRole('alert')).toContainText(
+    'Could not calculate the proposal impact.',
+  );
   await expect(apply).toBeDisabled();
+  // A narrow dock wraps whole proposal actions; their labels stay on a single line.
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 360, height: 760 });
+  const actions = steward.locator('.steward-proposal-actions');
+  await expect(actions.getByRole('button', { name: 'Send for review' })).toBeVisible();
+  for (const button of await actions.getByRole('button').all()) {
+    const lines = await button.evaluate((el) => {
+      const text = [...el.childNodes].find((n) => n.nodeType === Node.TEXT_NODE);
+      if (!text) return 0;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return range.getClientRects().length;
+    });
+    expect(lines, await button.textContent()).toBe(1);
+  }
+  expect(await actions.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.setViewportSize(viewport);
   impactBlocked = false;
-  await steward.getByRole('button', { name: '영향 다시 확인' }).click();
+  await steward.getByRole('button', { name: 'Check impact again' }).click();
   await steward
-    .getByRole('checkbox', { name: '확인한 범위와 미검증 항목을 이해하고 이 변경을 반영합니다.' })
+    .getByRole('checkbox', {
+      name: 'I understand the checked scope and unchecked items and want to apply this change.',
+    })
     .check();
   await expect(apply).toBeEnabled();
   await apply.click();
   await expect(steward.getByRole('alert')).toHaveText(
-    "원천에서 확인되지 않는 지표가 있어 적용하지 않았습니다. db.items.paid: state에 없는 값 'paid'",
+    "Not applied: some metrics do not compute on the source. db.items.paid: state에 없는 값 'paid'",
   );
   // Not decided: the proposal is still there to apply once its metric computes.
   await expect(apply).toBeEnabled();
-  await expect(steward.getByText('지식 v4로 적용했습니다')).toHaveCount(0);
+  await expect(steward.getByText('Applied as knowledge v4')).toHaveCount(0);
 });
 
 test('the desk writes keys as they came, and its CSV is one no spreadsheet runs', async ({

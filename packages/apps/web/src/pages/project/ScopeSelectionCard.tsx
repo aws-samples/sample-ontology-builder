@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, Check, HelpCircle, Minus } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, Check, HelpCircle, Minus } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '../../components/Button';
@@ -80,6 +80,7 @@ export function ScopeSelectionCard({
   const { sent, retry, begin } = useChoiceSubmission(question.status, busy, failed);
   const includeButton = useRef<HTMLButtonElement>(null);
   const skipButton = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const current = tabs.includes(active) ? active : 'review';
   const at = tabs.indexOf(current);
   const part = selection.parts.find((item) => `part-${item.index}` === current);
@@ -178,6 +179,7 @@ export function ScopeSelectionCard({
         />
         <div
           key={current}
+          ref={panel}
           className="scope-selection-panel"
           id={panelId(id, current)}
           role="tabpanel"
@@ -272,6 +274,31 @@ export function ScopeSelectionCard({
           )}
         </div>
         <footer className="scope-selection-footer">
+          {reviewing && (
+            <button
+              type="button"
+              className="scope-selection-scroll"
+              aria-controls={panelId(id, current)}
+              onClick={() => {
+                const body = panel.current;
+                if (body) {
+                  body.scrollTo({
+                    top: body.hasAttribute('data-choice-below')
+                      ? body.scrollTop + body.clientHeight
+                      : 0,
+                  });
+                }
+              }}
+            >
+              <ArrowDown aria-hidden="true" size={16} />
+              <span className="visually-hidden scope-selection-scroll-more">
+                {t('scopeSelection.scrollMore')}
+              </span>
+              <span className="visually-hidden scope-selection-scroll-top">
+                {t('scopeSelection.scrollTop')}
+              </span>
+            </button>
+          )}
           <div className="scope-selection-shortcuts">
             {allAllowed && (
               <button
