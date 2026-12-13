@@ -30,6 +30,7 @@ from core.knowledge.sql import (
     rule_only,
 )
 from core.knowledge.time_sense import record_keeping
+from core.query.asked_outputs import requests_entity
 from core.query.asked_words import READER
 from core.query.plan.bound import (
     Additivity,
@@ -106,6 +107,7 @@ from core.query.plan.resolve_tables import (
     table_rules,
 )
 from core.query.plan.row_pick import picked_rows
+from core.query.requested_entity import requested_in_words
 from core.query.spec import (
     RANK_OPS,
     Between,
@@ -663,6 +665,7 @@ def _dimension(
     i: int,
     d: Dimension,
     reading: Reading | None = None,
+    question: str | None = None,
 ) -> BoundDimension:
     if d.rows_in is not None:
         if d.via:
@@ -728,6 +731,19 @@ def _dimension(
             x.column for x in spec.dimensions if x.table == d.table and x.column and x.via == d.via
         }
         name = _name_beside(snapshot, d, column, grouped)
+        if name is not None and name.name in name.table.knowledge._name_declarations:
+            output_labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
+            if not requests_entity(spec.outputs, output_labels, i):
+                # The source evidence grants the row's name; a duplicated child role
+                # still cannot identify which row the user's output words referred to.
+                competing = any(
+                    other.table == d.table and other.column == d.column and n != i
+                    for n, other in enumerate(spec.dimensions)
+                )
+                if competing or not requested_in_words(
+                    spec.outputs, output_labels, i, name.table.knowledge, name.name, question, d
+                ):
+                    name = None
     return BoundDimension(i, d.label, column, None, False, source, name=name, code_domain=domain)
 
 
@@ -937,7 +953,7 @@ def _one(
     dimensions = tuple(
         _period_dimension(snapshot, during, i, d)
         if during is not None and d.table == during.rows.other.id
-        else _dimension(snapshot, spec, base, i, d, reading)
+        else _dimension(snapshot, spec, base, i, d, reading, question)
         for i, d in enumerate(spec.dimensions)
     )
     # A name the answer shows as a breakdown of its own (an artifact's name asked beside

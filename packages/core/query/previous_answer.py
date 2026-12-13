@@ -80,6 +80,8 @@ class PreviousAnswer:
     spec: QuerySpec | None = None
     sparql: str = ""
     tables: frozenset[str] = frozenset()
+    # Exact scalar dimension columns whose names were shown by the previous rendered answer.
+    named_dimensions: frozenset[tuple[str, str, str]] = frozenset()
 
 
 _previous: ContextVar[PreviousAnswer | None] = ContextVar("previous_answer", default=None)
