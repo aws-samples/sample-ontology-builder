@@ -133,14 +133,12 @@ def _display_fields(owner: str, role: str) -> re.Pattern[str]:
 def _qualified_display(sentence: str, owner: str) -> str:
     display = sentence.replace("\x00", " ")
     for role, mark in ((_NAME, _TITLE), (_ID, _KEY)):
-        display = _display_fields(owner, role).sub(
-            lambda m, mark=mark: (m["context"] or "") + mark, display
-        )
+        display = _display_fields(owner, role).sub(r"\g<context>" + mark, display)
     # The item after a conjunction can share the first item's owner.
     for first, second, field in ((_KEY, _TITLE, _NAME), (_TITLE, _KEY, _ID)):
         display = re.sub(
             re.escape(first) + rf"(\s*(?:and |와|과|と)\s*)(?:its |the |그 |その)?{field}(?![a-z])",
-            lambda m, first=first, second=second: first + m[1] + second,
+            first + r"\g<1>" + second,
             display,
         )
     return display
@@ -292,3 +290,32 @@ def requested_in_words(
         and question
         and adding_outputs(question)
     )
+
+
+def stated_relationship(term: str, target: str) -> bool:
+    """The user's own enumerated output explicitly asks for this related row."""
+    replies = _reply_words.get()
+    original = _person_question.get()
+    forms = {
+        f"associated {target}",
+        f"related {target}",
+        f"관련 {target}",
+        f"연관 {target}",
+        f"関連{target}",
+    }
+    if replies is None or not original or term not in forms:
+        return False
+    words = [original, *replies]
+    if any(len(s) > 12000 for s in words):
+        return False
+    sentences = _person_sentences(words)
+    for i, sentence in enumerate(sentences):
+        if term in _items(sentence):
+            return not any(
+                re.search(
+                    r"\b(?:instead|actually|correction|not|don't|omit|except|exclude)\b|말고|대신|아닌|대상만|ではなく|除外|訂正",
+                    later,
+                )
+                for later in sentences[i + 1 :]
+            )
+    return False

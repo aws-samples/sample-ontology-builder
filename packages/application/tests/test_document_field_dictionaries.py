@@ -282,6 +282,117 @@ _STATION_KEY = "registry.id: Primary key identifying one station."
 _STATION_TITLE = "registry.title: Display name for the station."
 
 
+def test_a_declared_measured_reference_resolves_only_a_literal_display_request(resources):
+    from core.knowledge.model import ColumnKnowledge, JoinKnowledge
+    from core.query.asked_outputs import AskedOutput
+    from core.query.assumed_words import unasked
+    from core.query.definitions_read import field_sources
+    from core.query.join_contract import JoinVerification, signature
+    from core.query.requested_entity import entity_reply_words
+    from core.query.spec import AssumedTerm, Condition, Dimension, QuerySpec
+
+    snap = name_snapshot()
+    target = snap.tables[0]
+    key = target.key_columns[0]
+    kind = target.columns[0].type
+    fk = "station_ref"
+    row = target.model_copy(
+        update=dict(
+            id="dw.sensor",
+            name="sensor",
+            grain="one sensor",
+            repeated_names={},
+            columns=[
+                target.columns[0].model_copy(),
+                ColumnKnowledge(name=fk, type=kind, role="identifier"),
+            ],
+        )
+    )
+    pairs = [(fk, key)]
+    proof = JoinVerification(
+        project_id=snap.project_id,
+        source_id=row.source_id,
+        signature=signature(pairs, []),
+        measured_at=NOW,
+        child_sampled=False,
+        child_types={fk: kind},
+        parent_types={key: kind},
+    )
+    edge = JoinKnowledge(
+        id="station-of-sensor",
+        child_table=row.id,
+        parent_table=target.id,
+        pairs=pairs,
+        cardinality="N:1",
+        inner_safe=False,
+        parent_unique=True,
+        verification=proof,
+    )
+    snap = snap.model_copy(update={"tables": [row, target], "joins": [edge]})
+    text = "\n".join(
+        (
+            _STATION_KEY,
+            _STATION_TITLE,
+            "sensor.station_ref: FK referencing registry(id) "
+            "linking this sensor to a specific station.",
+        )
+    )
+    add(resources, text)
+    words = "associated station"
+    guessed = AssumedTerm.model_validate(
+        dict(term=words, meaning="The sensor's station.", refers=[dict(table=row.id, column=fk)])
+    )
+    spec = QuerySpec(
+        answerable=True,
+        assumed_terms=[guessed],
+        dimensions=[
+            Dimension(table=row.id, column=key, label="Sensor ID"),
+            Dimension(table=row.id, column=fk, label="Station"),
+        ],
+        outputs=[AskedOutput(asked=words, column="Station")],
+    )
+    view, _ = read(resources, shot=snap)
+    assert len(field_sources(view)) == 3
+    with entity_reply_words(
+        ["Show sensor ID, associated station and temperature."],
+        question="Give the sensor readings.",
+    ):
+        assert unasked(view, spec, None) == []
+        restricted, _ = read(
+            resources, scope=DataScope(tables=frozenset({row.id, target.id})), shot=snap
+        )
+        assert unasked(restricted, spec, None) == [guessed]
+        assert unasked(
+            view,
+            spec.model_copy(
+                update={"filters": [Condition(table=row.id, column=fk, op="=", value="hidden")]}
+            ),
+            None,
+        ) == [guessed]
+        assert unasked(view, spec.model_copy(update={"dimensions": spec.dimensions[1:]}), None) == [
+            guessed
+        ]
+        unverified, _ = read(
+            resources,
+            shot=snap.model_copy(
+                update={"joins": [edge.model_copy(update={"verification": None})]}
+            ),
+        )
+        assert unasked(unverified, spec, None) == [guessed]
+    with entity_reply_words([], question="Could the associated station filter change the result?"):
+        assert unasked(view, spec, None) == [guessed]
+    with entity_reply_words(
+        ["Show sensor ID and associated station.", "Actually, omit the associated station."],
+        question="Give the readings.",
+    ):
+        assert unasked(view, spec, None) == [guessed]
+    with entity_reply_words(None, question="Show the associated station."):
+        assert unasked(view, spec, None) == [guessed]
+    add(resources, text.replace("registry(id)", "other_registry(id)"), id="conflict")
+    conflicting, _ = read(resources, shot=snap)
+    assert not conflicting.table(row.id)._display_references
+
+
 def test_native_name_needs_its_own_requested_output_in_both_sql_paths(resources):
     from core.analysis.athena import QueryResult
     from core.query.answer import Answer

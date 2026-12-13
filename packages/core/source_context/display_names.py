@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.join_contract import VERSION, comparison_supported, signature
 
 # An entire assertion about the row owner can establish its name. An incidental
 # occurrence of 'name', including a name of its keeper or class, establishes none.
@@ -131,9 +132,11 @@ def with_document_names(
     if not ordinary or not any(t.repeated_names for t in snapshot.tables):
         return snapshot
     edited = {
-        (snapshot.table_aliases.get(e.get("table"), e.get("table")), e.get("column"))
+        (snapshot.table_aliases.get(table, table), column)
         for e in edits
         if e.get("kind") == "column.update"
+        and isinstance(table := e.get("table"), str)
+        and isinstance(column := e.get("column"), str)
     }
     join_columns = {
         place
@@ -209,8 +212,106 @@ def with_document_names(
             label: (name_words, name_source, key),
         }
         tables[-1] = changed
-    return (
+    named = (
         snapshot.model_copy(update={"tables": tables})
         if any(a is not b for a, b in zip(snapshot.tables, tables, strict=True))
         else snapshot
     )
+    return _with_declared_references(named, ordinary, edited)
+
+
+_REFERENCE = re.compile(
+    r"(?:FK|Foreign key) referencing (?P<table>\w+)\((?P<key>\w+)\) "
+    rf"linking this (?P<child>{_EN_OWNER}) to (?:a specific|one) (?P<parent>{_EN_OWNER})\.?",
+    re.I,
+)
+
+
+def _with_declared_references(
+    snapshot: KnowledgeSnapshot,
+    ordinary: Mapping[tuple[str, str], set[tuple[str, str]]],
+    edited: set[tuple[str, str]],
+) -> KnowledgeSnapshot:
+    tables = {t.id: t for t in snapshot.tables}
+    references: dict[str, dict[str, tuple[str, str, str, str]]] = {}
+    for j in snapshot.joins:
+        child, parent = tables.get(j.child_table), tables.get(j.parent_table)
+        proof = j.verification
+        if (
+            not child
+            or not parent
+            or not parent._name_declarations
+            or not proof
+            or j.child_table == j.parent_table
+            or len(j.pairs) != 1
+            or j.parent_conditions
+            or j.parent_unique is not True
+            or j.parent_repeats
+            or j.aligned_on
+            or child.temporal_partition_keys
+            or parent.temporal_partition_keys
+            or child.source_id in snapshot.source_context
+            or child.source_id != parent.source_id
+            or child.key_columns in child.counted_not_unique
+            or not child.key_verified
+            or f"join:{j.id}" in child.unverified
+            or "key" in child.unverified
+            or proof.contract != VERSION
+            or not proof.parent_complete
+            or proof.child_sampled
+            or proof.child_scope
+            or proof.parent_scope
+            or proof.parent_partition
+            or proof.aligned_days
+            or proof.project_id != snapshot.project_id
+            or proof.source_id != child.source_id
+            or proof.signature != signature(j.pairs, j.parent_conditions)
+        ):
+            continue
+        [(col, key)] = j.pairs
+        declarations = ordinary.get((child.id, col), set())
+        title = parent.names.get(key)
+        if (
+            len(declarations) != 1
+            or not title
+            or title not in parent._name_declarations
+            or (child.id, col) in edited
+        ):
+            continue
+        column = next((c for c in child.columns if c.name == col), None)
+        other = next((c for c in parent.columns if c.name == key), None)
+        if (
+            not column
+            or not other
+            or column.role != "identifier"
+            or column.code_domain
+            or column.value_labels
+            or column.source_description.strip().casefold() not in {"", col.casefold()}
+            or proof.child_types.get(col) != column.type
+            or proof.parent_types.get(key) != other.type
+            or not comparison_supported(column.type, other.type)
+        ):
+            continue
+        [(words, origin)] = declarations
+        text, name_source, _ = parent._name_declarations[title]
+        role = declaration(text)
+        match = _REFERENCE.fullmatch(words.strip())
+        if (
+            not match
+            or not role
+            or role[0] != "name"
+            or origin.partition("/segment-")[0] != name_source.partition("/segment-")[0]
+            or (match["table"].casefold(), match["key"].casefold())
+            != (parent.name.casefold(), key.casefold())
+            or row_entity(child.grain, match["child"].casefold()) != match["child"].casefold()
+            or row_entity(parent.grain, role[1]) != match["parent"].casefold()
+        ):
+            continue
+        references.setdefault(child.id, {})[col] = (j.id, match["parent"].casefold(), words, origin)
+    if not references:
+        return snapshot
+    for ident, sources in references.items():
+        copy = tables[ident].model_copy()
+        copy._display_references = sources
+        tables[ident] = copy
+    return snapshot.model_copy(update={"tables": list(tables.values())})

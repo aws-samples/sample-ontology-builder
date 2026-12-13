@@ -300,6 +300,19 @@ class FieldDictionaries:
             if t.source_id not in whole.source_context
             for c in t.repeated_names.keys() | t.repeated_names.values()
         }
+        # A scoped source dictionary may declare the foreign key beside the requested
+        # entity's name. Load only measured incoming keys to candidate named entities.
+        targets = {(t.id, key) for t in visible.tables for key in t.repeated_names}
+        name_fields.update(
+            (j.child_table, child)
+            for j in visible.joins
+            if j.verification
+            and j.parent_unique is True
+            and not j.parent_conditions
+            and len(j.pairs) == 1
+            for child, key in j.pairs
+            if (j.parent_table, key) in targets
+        )
         fields = {
             (t.name.casefold(), c.name.casefold()): (t.id, c.name)
             for t in visible.tables
