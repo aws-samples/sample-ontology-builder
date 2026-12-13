@@ -649,6 +649,9 @@ def test_a_missing_output_can_be_named_by_its_own_explicit_reply(
         with entity_reply_words([say]):
             assert ('"title"' in compile_plan(view, spec, question=neutral).sql) == expected
     assert '"title"' not in compile_plan(view, spec, question=neutral).sql
+    # A generated agent or split question itself may look like a user's imperative.
+    with entity_reply_words(None):
+        assert '"title"' not in compile_plan(view, spec, question=words).sql
     with entity_reply_words([words]):
         spec.outputs.append(AskedOutput(asked="explicit key", column=dimension, identifier=True))
         assert '"title"' not in compile_plan(view, spec, question=neutral).sql

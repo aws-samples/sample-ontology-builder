@@ -1014,7 +1014,9 @@ class QuestionRunner(TermLearning, NewestData):
             with (
                 metric_reply.set(metric_reply_of(turns, question, snapshot)),
                 following(previous),
-                entity_reply_words(entity_words),
+                entity_reply_words(
+                    None if question.agent_turn_id or question.parent_id else entity_words
+                ),
                 reusing(reuse),
                 selected_scope(question.question, chosen),
                 asked_by_person(question.person_words),
