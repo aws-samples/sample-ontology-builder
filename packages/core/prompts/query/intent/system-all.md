@@ -185,8 +185,7 @@ never force a question into fields that do not mean it.
   the question, a term, a document or the person gives over columns) is a measure with
   `expression` and no `column`: a tree of `column`, `number`, `mapped` (a column's values
   each read as the number the formula gives it, `otherwise` the rest) and `op` (+ - * /)
-  with `left` and `right`, or `sqrt` containing the expression whose square root is taken.
-  A square root of a negative or missing value gives no value for that row. Aggregate by sum, avg, min or max. One value per subject is a
+  with `left` and `right`, aggregated by sum, avg, min or max. One value per subject is a
   dimension on its key and max. Its columns are the measure table's or a table it meets
   N:1 (`via`); a mapped value is one the catalog lists for its column, as it is written.
   Write the formula whole, every column it names; a number no one gave is asked back.

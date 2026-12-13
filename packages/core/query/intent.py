@@ -362,7 +362,60 @@ def code_set_list(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
     }
 
 
-def fitted_catalog(snapshot: KnowledgeSnapshot, *, membership: bool = False) -> Fitted:
+_SQUARE_ROOT = re.compile(r"√|\\sqrt\b|\bsqrt\s*\(|\bsquare[- ]roots?\s+of\b|제곱근|平方根", re.I)
+_NO_ROOT = re.compile(
+    r"\b(?:without|avoid|omit|exclude) (?:the |a |taking |using )*(?:square[- ]root|sqrt)|"
+    r"\b(?:do not|don't|never) (?:use|take|apply|compute) (?:a |the )?(?:square[- ]root|sqrt)|"
+    r"제곱근(?:을|은)?\s*(?:빼|제외|사용하지)|平方根(?:を|は)?(?:使わ|除)",
+    re.I,
+)
+
+
+def square_root_for(
+    snapshot: KnowledgeSnapshot, question: str, answered: list[dict[str, str]] | None
+) -> bool:
+    """Expose the operation for the current formula or an edit of a result using it."""
+    from core.query.definition_choice import formulas_of
+    from core.query.previous_answer import previous_answer
+    from core.query.told_parts import reply_of
+
+    readings = [question, *(reply_of(a.get("meaning", "")) for a in answered or [])]
+    for words in reversed(readings):
+        if _NO_ROOT.search(words):
+            return False
+        if _SQUARE_ROOT.search(words):
+            return True
+    if snapshot._document_definitions:
+        for words in readings:
+            for candidate in formulas_of(snapshot, words):
+                if candidate.formula and _SQUARE_ROOT.search(candidate.formula):
+                    from core.knowledge.document_definitions import canonical
+
+                    canon = canonical(snapshot)
+                    alternatives = {
+                        (d.formula or "").strip()
+                        for d in snapshot._document_definitions
+                        if canon(d.word) == canon(candidate.word)
+                    }
+                    if alternatives == {candidate.formula.strip()}:
+                        return True
+    previous = previous_answer()
+    return bool(
+        previous
+        and previous.spec
+        and re.match(
+            r"(?:now restrict|from that list|keep only|also (?:show|include|add))\b"
+            r"|(?:그중|이어서|そのうち)",
+            question.strip(),
+            re.I,
+        )
+        and '"sqrt":{' in previous.spec.model_dump_json(exclude_defaults=True)
+    )
+
+
+def fitted_catalog(
+    snapshot: KnowledgeSnapshot, *, membership: bool = False, square_root: bool = False
+) -> Fitted:
     """The CATALOG block the model is sent: cut toward the target when past it (trim.py)."""
     from core.query.membership_authoring import annotate, rules
 
@@ -379,12 +432,17 @@ def fitted_catalog(snapshot: KnowledgeSnapshot, *, membership: bool = False) -> 
         system_for(snapshot)
         + BLOCK["text"]
         + (rules() if membership else "")
-        + json.dumps(tool_spec(snapshot, membership=membership), ensure_ascii=False),
+        + json.dumps(
+            tool_spec(snapshot, membership=membership, square_root=square_root), ensure_ascii=False
+        ),
     )
 
 
 def tool_spec(
-    snapshot: KnowledgeSnapshot | None = None, *, membership: bool = False
+    snapshot: KnowledgeSnapshot | None = None,
+    *,
+    membership: bool = False,
+    square_root: bool = False,
 ) -> dict[str, Any]:
     from core.query.membership_authoring import schema as membership_schema
 
@@ -393,6 +451,8 @@ def tool_spec(
     # API readers need the server's relationship-choice metadata; the model cannot
     # author it and must not see it as part of the record_query tool's contract.
     definitions = schema.get("$defs", {})
+    if not square_root:
+        definitions["Expression"]["properties"].pop("sqrt", None)
     option = definitions.get("Option", {})
     option.get("properties", {}).pop("join_path", None)
     if "required" in option:
@@ -708,12 +768,15 @@ def written(
     # The catalog is the same for every question on this version: cache it.
     from core.query.membership_authoring import rules
 
+    square_root = square_root_for(snapshot, question, answered)
     system = [
         {"text": system_for(snapshot)},
         BLOCK,
         *([{"text": rules()}] if membership else []),
         *compact_catalog_blocks(
-            (fitted or fitted_catalog(snapshot, membership=membership)).blocks()
+            (
+                fitted or fitted_catalog(snapshot, membership=membership, square_root=square_root)
+            ).blocks()
         ),
     ]
     from core.query.previous_answer import edits_elsewhere, previous_answer, with_edit_fields
@@ -751,7 +814,11 @@ def written(
         system=names.minted(system),
         messages=names.minted(messages),
         toolConfig={
-            "tools": [with_edit_fields(tool_spec(snapshot, membership=membership), edit_fields)],
+            "tools": [
+                with_edit_fields(
+                    tool_spec(snapshot, membership=membership, square_root=square_root), edit_fields
+                )
+            ],
             "toolChoice": {"tool": {"name": "record_query"}},
         },
         # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
@@ -802,7 +869,9 @@ def written(
             diagnostic="record_query input validation failed:\n- records_from.table: missing",
         )
     try:
-        context = {**MODEL, "membership": True} if membership else MODEL
+        context = {**MODEL, "allow_row_sqrt": square_root}
+        if membership:
+            context["membership"] = True
         spec = QuerySpec.model_validate(answer, context=context, extra="forbid")
         if (
             snapshot.identifier_format == "scoped-v1"

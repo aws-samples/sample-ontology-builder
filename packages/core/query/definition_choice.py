@@ -366,7 +366,7 @@ def _listing_read(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> tuple[s
 FORMULA_DEPTH = 3
 
 
-def _formulas(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefinition]:
+def formulas_of(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefinition]:
     """The documents' formulas (DocumentDefinition.named) of the words the question says,
     one per word (a word two documents write otherwise is read with neither), and those
     their own words name in turn, FORMULA_DEPTH deep: a figure the document builds of
@@ -438,7 +438,7 @@ def document_terms(snapshot: KnowledgeSnapshot, question: str) -> list[TermKnowl
                 snapshot, d, added_by="document", at=datetime.now(UTC), said="자료 기준(미승인)"
             )
         )
-    for d in _formulas(snapshot, question):
+    for d in formulas_of(snapshot, question):
         name = d.document_name or d.document_id
         terms.append(
             TermKnowledge(
@@ -477,7 +477,7 @@ def with_document_held(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeS
     formula is not minted for is its words as before."""
     from core.query.document_held import minted
 
-    by_word = {d.word: d for d in _formulas(snapshot, question)}
+    by_word = {d.word: d for d in formulas_of(snapshot, question)}
     if not by_word:
         return snapshot
     # A name of a formula may be another definition's word (document_held: composed).
@@ -866,7 +866,7 @@ def used_definition_notes(snapshot: KnowledgeSnapshot, question: str) -> list[No
         for d in [
             *_usable(snapshot, question),
             *_listings(snapshot, question),
-            *_formulas(snapshot, question),
+            *formulas_of(snapshot, question),
         ]
     ]
 
