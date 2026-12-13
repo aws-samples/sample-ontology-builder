@@ -322,7 +322,6 @@ def _with_declared_references(
                 edge.id
                 for edge in snapshot.joins
                 if edge.child_table == ident
-                and not edge.parent_conditions
                 and (dest := tables.get(edge.parent_table)) is not None
                 and row_entity(dest.grain, owner) == owner
             }
