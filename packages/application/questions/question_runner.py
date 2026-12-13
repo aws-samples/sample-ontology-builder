@@ -28,7 +28,13 @@ from application.knowledge.knowledge_store import (
 from application.projects.source_context_objects import load_revisions
 from application.projects.source_store import SourceRepository
 from application.questions import answer_metrics, cost_metrics
-from application.questions.answer_scope import Relations, lazily, within_scope
+from application.questions.answer_scope import (
+    QuestionReads,
+    Relations,
+    field_receipts,
+    lazily,
+    within_scope,
+)
 from application.questions.calculation_reuse import CalculationReuse, reusing
 from application.questions.conversation_state import (
     chosen_of,
@@ -101,6 +107,7 @@ from core.query.alike_tables import selected_scope
 from core.query.answer import MOST_PARTS, Answer, answer, early_choice, early_missing
 from core.query.asker import asked_as_person
 from core.query.choices import decision_key
+from core.query.definitions_read import field_sources
 from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, ReplayEngine, SpecEngine, spec_engine
 from core.query.execution_trace import Trace, annotate, fingerprint, span, tracing
@@ -117,6 +124,7 @@ from core.query.spec_running import hearing_plans, hearing_specs
 from core.query.table_pick_cache import TablePickCache
 from core.query.worked_examples import WorkedExample, showing
 from core.response_language import ResponseLanguage, ResponseLanguageClient
+from core.source_context.field_descriptions import SourceWords, with_field_descriptions
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
 from core.stopping import Cancelled, Spent, StoppedClient
@@ -242,6 +250,13 @@ class QuestionRunner(TermLearning, NewestData):
     # (application/knowledge/document_definitions.pending): a whole-data reader's
     # question saying one is asked which it means. None here: none read.
     definitions: Callable[[str], list[DocumentDefinition]] | None = None
+    field_dictionaries: (
+        Callable[
+            [KnowledgeSnapshot, KnowledgeSnapshot, str | None, DataScope],
+            dict[tuple[str, str], set[SourceWords]],
+        ]
+        | None
+    ) = None
     # What moves whenever `definitions` may read otherwise, read as it is now in any process
     # (document_definitions.pending_revision); None: none to read, and they are read anew
     # each time a question reads them.
@@ -888,11 +903,19 @@ class QuestionRunner(TermLearning, NewestData):
             return self._selected_scopes(question, snapshot, scope, stop)
         # The turns before it as its person may see them now (answer_scope): an answer
         # that read data their scope no longer covers says nothing to the model.
-        names = self.relations(question.project_id)
+        current_sources = field_sources(snapshot)
+        names = QuestionReads(self.relations(question.project_id), lambda: current_sources)
         turns = [
             within_scope(q, scope, names)
             for q in self.questions.in_conversation(question.project_id, question.conversation_id)
         ]
+        if question.term_answer and any(
+            t.id == question.term_answer.question_id and t.withheld == "source.access"
+            for t in turns
+        ):
+            raise Refused(
+                409, "답변에 사용한 자료의 버전이나 판단이 바뀌었습니다. 다시 질문해 주세요."
+            )
         from application.questions.join_selection import selected_spec
 
         selected_relationship = selected_spec(question, turns, snapshot)
@@ -933,7 +956,7 @@ class QuestionRunner(TermLearning, NewestData):
         # its code labels on the columns nothing else labels (with_documents).
         snapshot = with_documents(snapshot, question.question)
 
-        chain = self._replies(question) if question.term_answer else []
+        chain = self._replies(question, snapshot) if question.term_answer else []
         logical_task = question.agent_turn_id or (
             chain[0][1].id if chain else question.parent_id or question.id
         )
@@ -944,7 +967,13 @@ class QuestionRunner(TermLearning, NewestData):
                 question.asked_by,
                 logical_task,
                 fingerprint(AnsweredScope.of(scope).model_dump()),
-                fingerprint([snapshot.model_dump(mode="json"), str(question.reference_day)]),
+                fingerprint(
+                    [
+                        snapshot.model_dump(mode="json"),
+                        str(question.reference_day),
+                        *([current_sources] if current_sources else []),
+                    ]
+                ),
                 authorized=lambda: (
                     not stop.requested()
                     and self.project_open(question.project_id)
@@ -1029,7 +1058,7 @@ class QuestionRunner(TermLearning, NewestData):
             # Not when the model's SQL already read it (a refusal with no route to ask goes
             # on to the later paths in the cascade itself: answer.ROUTE_UNWRITTEN).
             and not any(f.engine == "direct" for f in result.fallthrough)
-            and _route_told_in_words(self._replies(question))
+            and _route_told_in_words(self._replies(question, snapshot))
         ):
             # A relationship asked back and answered in the person's own words, then refused
             # by the QuerySpec as a relationship it cannot write (its own route ambiguous or
@@ -1050,7 +1079,7 @@ class QuestionRunner(TermLearning, NewestData):
             from core.query.asked_words import asked
 
             repeated = decision_key(result.clarification)
-            for reply, original in self._replies(question):
+            for reply, original in self._replies(question, snapshot):
                 # Named apart from `previous`, the answer shown before it, which asking()
                 # reads when it runs (2026-12-06 s2u/s2v: rebound to the question asked back,
                 # the follow-up read it as that answer and crashed on its tables).
@@ -1094,6 +1123,12 @@ class QuestionRunner(TermLearning, NewestData):
                     }
                 )
                 break
+        # The final SQL, refusal or clarification may all have read these raw field
+        # descriptions. A stored answer, reply or preview rechecks its source edition.
+        if sources := field_sources(snapshot):
+            result = result.model_copy(
+                update={"document_definitions": {**(result.document_definitions or {}), **sources}}
+            )
         # The question as the spec read it (its words, the instances it picked), whichever
         # path wrote the SQL: what the documents say is most wanted where the paths differ.
         # Documents describe every table: a member kept to part of the data is not shown them.
@@ -1191,6 +1226,7 @@ class QuestionRunner(TermLearning, NewestData):
             ),
             knowledge_version=snapshot.version,
             model_id=self.model_id,
+            document_definitions=field_receipts(original.answer.document_definitions) or None,
         )
         return {
             "status": result.status,
@@ -1205,7 +1241,24 @@ class QuestionRunner(TermLearning, NewestData):
         """How the project's whole knowledge, the version questions are answered on, names
         the tables a stored answer's SQL read (answer_scope.within_scope): read when a
         relation is first asked, as its reader may see none of it."""
-        return lazily(lambda: self._whole(project_id))
+        names = lazily(lambda: self._whole(project_id))
+        if self.field_dictionaries is None:
+            return names
+
+        def sources() -> dict[str, str]:
+            try:
+                whole = self._whole(project_id)
+                if whole is None or self.field_dictionaries is None:
+                    return {}
+                revisions = load_revisions(self.artifacts, whole) if whole.source_context else []
+                ordinary = self.field_dictionaries(whole, whole, None, EVERYTHING)
+                view = with_field_descriptions(whole, revisions, whole.edits, ordinary=ordinary)
+                return field_sources(view)
+            except Exception as error:
+                log.warning("question.field_sources_unavailable type=%s", type(error).__name__)
+                return {}
+
+        return QuestionReads(names, sources)
 
     def _whole(self, project_id: str) -> KnowledgeSnapshot | None:
         """The project's whole knowledge, the version questions are answered on."""
@@ -1251,6 +1304,8 @@ class QuestionRunner(TermLearning, NewestData):
             if not whole:
                 found = self._whole(project_id)
                 knowledge = found if found is not None else snapshot
+                if scope == EVERYTHING and field_sources(snapshot):
+                    knowledge = snapshot
                 held = self._definitions_held(project_id) if self.definitions is not None else []
                 definitions = None if held is None else read_unread(knowledge, held)
                 whole.append(Current(knowledge, definitions))
@@ -1314,10 +1369,15 @@ class QuestionRunner(TermLearning, NewestData):
             # holds alone (held_in_view). A confirmed case is checked on the same reading.
             snapshot, found = held_in_view(snapshot, held, whole=within == EVERYTHING)
             snapshot._document_definitions = found
+        revisions = load_revisions(self.artifacts, snapshot) if snapshot.source_context else []
+        ordinary = (
+            self.field_dictionaries(whole, snapshot, user, within)
+            if self.field_dictionaries is not None and user is not None
+            else None
+        )
+        snapshot = with_field_descriptions(snapshot, revisions, whole.edits, ordinary=ordinary)
         if snapshot.source_context:
-            snapshot._source_context = runtime_view(
-                snapshot, load_revisions(self.artifacts, snapshot), whole=within == EVERYTHING
-            )
+            snapshot._source_context = runtime_view(snapshot, revisions, whole=within == EVERYTHING)
         return snapshot
 
     def _linked_view(

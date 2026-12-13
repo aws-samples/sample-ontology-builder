@@ -722,6 +722,9 @@ def stored_json(question: Question) -> str:
         data["progress"] = [step.model_dump(mode="json") for step in question.progress]
     if question.pending_calculation is not None:
         data["pending_calculation"] = question.pending_calculation.model_dump(mode="json")
+        preview_sources = question.pending_calculation.answer.document_definitions
+        if preview_sources is not None:
+            data["pending_calculation"]["answer"]["document_definitions"] = dict(preview_sources)
     return json.dumps(data, ensure_ascii=False)
 
 

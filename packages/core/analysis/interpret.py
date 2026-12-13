@@ -25,9 +25,10 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
 
+from core.analysis.json_text import JSON_SAMPLE_ROWS, JSON_VALUES_PER_COLUMN
 from core.analysis.link_relationships import Relationship
 from core.analysis.metric_validity import counted_apart, mixed_operations, quoted
-from core.analysis.profile import ColumnProfile, TableProfile, no_value_marker
+from core.analysis.profile import MAX_VALUE_LENGTH, ColumnProfile, TableProfile, no_value_marker
 from core.analysis.unseen import unseen_values
 from core.bedrock import LONG_OUTPUT_TOKENS
 from core.languages import LANGUAGE_NAMES
@@ -297,7 +298,14 @@ def system_for(language: str) -> str:
     )
 
 
-def _value_summary(profile: ColumnProfile, limit: int) -> dict[str, Any]:
+# Each path is kept whole and fits one listed value. The cap bounds all JSON columns
+# together, so a table with many long or deeply nested objects still fits the prompt.
+_TABLE_PATH_LIMIT = 60
+
+
+def _value_summary(
+    profile: ColumnProfile, limit: int, remaining_paths: int = _TABLE_PATH_LIMIT
+) -> dict[str, Any]:
     values = [v.value for v in profile.values[:limit]]
     summary: dict[str, Any] = {
         "non_null": profile.non_null,
@@ -316,6 +324,29 @@ def _value_summary(profile: ColumnProfile, limit: int) -> dict[str, Any]:
             "share": round(marker.count / profile.non_null, 3),
             "meaning_status": "unresolved",
         }
+    if profile.json_fields:
+        # The scalar profile counts only short values. A count of zero is common for
+        # nonempty JSON objects; their independent sample read measured these paths.
+        fields: list[dict[str, str | int]] = []
+        for field in profile.json_fields:
+            if len(fields) >= min(limit, remaining_paths):
+                break
+            path = field.name
+            if len(path) <= MAX_VALUE_LENGTH:
+                fields.append({"path": path, "kind": field.kind, "objects_seen": field.seen})
+        omitted = len(profile.json_fields) - len(fields)
+        return {
+            "values_up_to_characters": MAX_VALUE_LENGTH,
+            "short_values": summary,
+            "json_sample": {
+                "row_limit": JSON_SAMPLE_ROWS,
+                "full_values_limit": JSON_VALUES_PER_COLUMN,
+                "field_counts_within": "full values examined for paths",
+                **(profile.json_sample.model_dump() if profile.json_sample else {}),
+            },
+            "observed_json_fields": fields,
+            **({"omitted_json_fields": omitted} if omitted else {}),
+        }
     return summary
 
 
@@ -328,6 +359,7 @@ def evidence(
     """What the model is allowed to know about the table, as compact JSON."""
     profiles = {c.name: c for c in profile.columns}
     columns = []
+    remaining_paths = _TABLE_PATH_LIMIT
     for column in [*table.columns, *table.partition_keys]:
         item: dict[str, Any] = {"name": column.name, "type": column.type}
         if column.description:
@@ -339,7 +371,8 @@ def evidence(
         if column in table.partition_keys:
             item["partition_key"] = True
         if column.name in profiles:
-            item["profile"] = _value_summary(profiles[column.name], 12)
+            item["profile"] = summary = _value_summary(profiles[column.name], 12, remaining_paths)
+            remaining_paths -= len(summary.get("observed_json_fields", []))
         elif column.name in profile.unreadable_columns:
             item["profile"] = "unreadable"
         columns.append(item)

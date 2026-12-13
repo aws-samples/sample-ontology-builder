@@ -116,6 +116,29 @@ def _words_of(d: DocumentDefinition) -> str:
     return " ".join(w for w in [d.meaning, d.formula, d.complement_of, *members] if w)
 
 
+def field_sources(snapshot: KnowledgeSnapshot | None) -> dict[str, str]:
+    """Immutable native declarations an answer's catalog exposed, with their scoped paths."""
+    if snapshot is None:
+        return {}
+    words_by_source: dict[str, list[tuple[str, str, str, str]]] = defaultdict(list)
+    for table in snapshot.tables:
+        for column in table.columns:
+            for path, (words, citation) in column._field_descriptions.items():
+                if citation.startswith("document:"):
+                    words_by_source[citation].append((table.id, column.name, path, words))
+    return {
+        cite: _digest(json.dumps(sorted(items), ensure_ascii=False))
+        for cite, items in words_by_source.items()
+    }
+
+
+def field_sources_current(recorded: Mapping[str, str] | None, current: Mapping[str, str]) -> bool:
+    """Each native dictionary reading previously exposed must still be available."""
+    return all(
+        current.get(k) == v for k, v in (recorded or {}).items() if k.startswith("document:")
+    )
+
+
 def read_with(
     snapshot: KnowledgeSnapshot, held: Sequence[DocumentDefinition], question: str, sql: str
 ) -> dict[str, str]:
@@ -123,8 +146,9 @@ def read_with(
     (as for_questions or scoped hold them for its reader: snapshot._document_definitions),
     those `question` and its `sql` are read with (module doc), each key's digest; two of one
     key, one digest of both. Past what code reads in full: {UNVERIFIABLE: why}."""
+    sources = field_sources(snapshot)
     if not held:
-        return {}
+        return sources
     names = concept_names(snapshot)
     canon = canonical(snapshot)
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
@@ -197,8 +221,11 @@ def read_with(
     for d in read:
         digests[definition_key(d)].add(definition_digest(d))
     return {
-        key: next(iter(found)) if len(found) == 1 else _digest("|".join(sorted(found)))
-        for key, found in digests.items()
+        **sources,
+        **{
+            key: next(iter(found)) if len(found) == 1 else _digest("|".join(sorted(found)))
+            for key, found in digests.items()
+        },
     }
 
 

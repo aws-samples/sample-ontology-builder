@@ -201,7 +201,7 @@ def with_words(meaning: str, said: str) -> str:
     only include signals with a bandwidth ratio under 0.001 and a drift under 1" was read
     as the categories alone, and the answer counted every signal of another class)."""
     meaning, said = meaning.strip(), " ".join(said.split())
-    if not said or " ".join(meaning.split()).casefold().find(said.casefold()) >= 0:
+    if not said or " ".join(meaning.split()) == said:
         return meaning
     return beside(meaning, said)
 

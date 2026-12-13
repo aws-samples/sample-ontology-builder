@@ -31,6 +31,7 @@ from core.analysis.profile import (
     VALUES_PER_COLUMN,
     ColumnProfile,
     FieldProfile,
+    JsonSample,
     PartitionPin,
     ScanMeter,
     TableProfile,
@@ -240,6 +241,7 @@ def profile_json_fields(
                     values_complete=False,
                     values=[],
                     json_fields=fields,
+                    json_sample=JsonSample.from_read(found[name]) if fields else None,
                     json_beyond_keys_read=True,
                 )
             )
@@ -343,8 +345,15 @@ def _read_json(
     columns = []
     for column in result.columns:
         fields = json_fields(*found[column.name]) if column.name in found else []
-        known = {"json_fields": fields, "json_beyond_keys_read": True}
-        columns.append(column.model_copy(update=known) if fields else column)
+        if fields:
+            column = column.model_copy(
+                update={
+                    "json_fields": fields,
+                    "json_sample": JsonSample.from_read(found[column.name]),
+                    "json_beyond_keys_read": True,
+                }
+            )
+        columns.append(column)
     return result.model_copy(update={"columns": columns})
 
 

@@ -763,6 +763,26 @@ def create_app(
     # on the knowledge a table analysis publishes: the worker's job (documents_before_
     # tables), here when the analysis and the documents both run in this process.
     analysis_pipeline = getattr(app.state.analysis_starter, "_pipeline", None)
+    if settings.question_function_name:
+        from adapters.execution.lambdas import start as invoke_worker
+
+        def backfill_fields(project: str) -> None:
+            invoke_worker(
+                settings.question_function_name,
+                {
+                    "action": "document_field_dictionaries",
+                    "project_id": project,
+                },
+            )
+    else:
+        from application.documents.field_dictionaries import backfill as backfill_document_fields
+
+        def backfill_fields(project: str) -> None:
+            backfill_document_fields(app.state.source_knowledge, project)
+
+    app.state.backfill_document_fields = backfill_fields
+    if analysis_pipeline is not None:
+        analysis_pipeline.document_field_backfill = backfill_fields
     if (
         analysis_pipeline is not None
         and inline_pipeline is not None
@@ -781,6 +801,11 @@ def create_app(
     from adapters.persistence.project_graph_runtime import attach as attach_project_graph
 
     attach_project_graph(app, settings)
+    from application.documents.field_dictionaries import FieldDictionaries
+
+    runner.field_dictionaries = FieldDictionaries(
+        app.state.expansion_records, app.state.document_reads, app.state.document_access
+    )
 
     # A deleted project is erased in the worker, which reaches every store it wrote to.
     app.state.project_eraser = (
