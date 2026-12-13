@@ -5640,8 +5640,8 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         if found.spec is None or not found.spec.outputs or not (found.spec.sort or found.spec.top):
             return found
         words = [
-            person_words() or "",
             *(str(t.get("question", "")) for t in options.get("history") or ()),
+            person_words() or found.question,
         ]
         words.extend(
             told_parts.reply_of(str(a.get("meaning", ""))) for a in options.get("answered") or ()

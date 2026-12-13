@@ -7,6 +7,7 @@ ordering for SQL reuse. Unknown output shapes retain their original presentation
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -16,7 +17,7 @@ from sqlglot.errors import SqlglotError
 
 from core.query.column_schema import project_schema
 from core.query.spec import QuerySpec
-from core.query.words import is_word_of
+from core.query.words import bounded
 
 if TYPE_CHECKING:
     from core.query.answer import Answer
@@ -139,6 +140,62 @@ def _visible_sql(sql: str, names: list[str], keep: list[int]) -> exp.Select | No
     return shown
 
 
+_HIDE_BEFORE = re.compile(
+    r"\b(?:do not|don['\u2019]t|never)\s+(?:show|include|return|display|list|output)"
+    r"|\b(?:omit|hide|exclude|without (?:showing|displaying|returning))"
+    r"|\b(?:only\s+)?(?:for|to)\s+(?:sorting|ordering|sort|order)\s+(?:use|by)",
+    re.I,
+)
+_EXAMPLE_CLAUSE = re.compile(r"^\s*(?:for example|(?:the )?example|예시|예를 들어|例えば)", re.I)
+_SORT = re.compile(
+    r"\b(?:order(?:ed)?|sort(?:ed)?|rank(?:ed)?)\s+(?:only\s+)?by\s+(?:the\s+)?$", re.I
+)
+_HIDE_AFTER = re.compile(
+    r"^\s*(?:(?:은|는|을|를)?\s*(?:표시|출력|포함)하지\s*(?:말|마)|(?:은|는|을|를)?\s*정렬에만"
+    r"|(?:は|を)?\s*(?:表示|出力)しない|(?:は|を)?\s*並べ替え(?:のみに|にだけ))",
+    re.I,
+)
+
+
+def _separately_requested(label: str, words: Sequence[str]) -> bool:
+    # The latest explicit presentation instruction about the label governs. A
+    # mention naming the key used for sorting asks only for its effect on the rows.
+    target = re.compile(re.escape(label), re.I)
+    for text in reversed(words):
+        for clause in reversed(re.split(r"[.!?。;\n]+|,\s*(?:but|then)\s+|\bbut\b", text)):
+            if _EXAMPLE_CLAUSE.match(clause):
+                continue
+            for hit in reversed(list(target.finditer(clause))):
+                before, after = clause[: hit.start()], clause[hit.end() :]
+                explicit_show = bool(
+                    re.match(
+                        r"^(?:은|는|을|를)?\s*(?:표시|보여|출력)|^(?:は|を|も)?\s*(?:表示|出力)",
+                        after,
+                    )
+                )
+                negative_tail = bool(_HIDE_AFTER.match(after))
+                if bounded(label) and (
+                    (before and before[-1].isalnum())
+                    or (after and after[0].isalnum() and not (explicit_show or negative_tail))
+                ):
+                    continue
+                if negative_tail or any(
+                    re.fullmatch(
+                        r"\s*(?:the\s+|a\s+|its\s+|column\s+|field\s+)*", before[m.end() :], re.I
+                    )
+                    for m in _HIDE_BEFORE.finditer(before)
+                ):
+                    return False
+                if _SORT.search(before) or re.match(
+                    r"^\s+(?:only (?:for|to) (?:sort|order)|for (?:sorting|ordering) only)",
+                    after,
+                    re.I,
+                ):
+                    continue
+                return True
+    return False
+
+
 def requested(answer: Answer, words: Sequence[str] = ()) -> Answer:
     if (
         answer.engine != "queryspec"
@@ -153,7 +210,7 @@ def requested(answer: Answer, words: Sequence[str] = ()) -> Answer:
         return answer
     # Even an incomplete model reading cannot suppress a separately named result.
     # Read only user-authored words here; a label proposing a sort on its own is no request.
-    if any(is_word_of(answer.columns[omitted], text) for text in (answer.question, *words)):
+    if _separately_requested(answer.columns[omitted], words or (answer.question,)):
         return answer
     schema = answer.column_schema
     roles = ["dimension"] * len(spec.dimensions) + ["measure"] * len(spec.measures)

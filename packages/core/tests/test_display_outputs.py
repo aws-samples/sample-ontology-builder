@@ -93,6 +93,50 @@ def test_complete_output_contract_keeps_one_sort_key_in_the_query_and_exposes_on
     assert found.written.measures[1].column == "station"
 
 
+@pytest.mark.parametrize(
+    "restriction",
+    [
+        "Do not show the ordering reference.",
+        "Use ordering reference only to sort.",
+        "Sort by ordering reference.",
+        "ordering reference는 표시하지 마세요.",
+        "ordering referenceは表示しないでください。",
+    ],
+)
+def test_sort_or_excluded_label_is_not_an_extra_output(restriction):
+    original = "Report Station, Batch and Measured only."
+    result, _, db = get(authored(), question=original + " " + restriction)
+    assert result.columns == ["Station", "Batch", "Measured"]
+    assert len(db.sql(to_duckdb(result.sql)).columns) == len(result.rows[0]) == 3
+    changed, _, _ = get(
+        authored(),
+        question=original + " Also show the ordering reference.",
+        answered=[{"term": "outputs", "meaning": restriction}],
+    )
+    if restriction in ("Sort by ordering reference.", "Use ordering reference only to sort."):
+        assert changed.columns[-1] == "ordering reference"
+    else:
+        assert changed.columns == result.columns
+    restored, _, _ = get(
+        authored(),
+        question=original + " " + restriction,
+        answered=[{"term": "outputs", "meaning": "Now also show the ordering reference."}],
+    )
+    assert restored.columns[-1] == "ordering reference"
+
+
+def test_sorting_does_not_cancel_the_separate_display_and_quoted_examples_do_not_add_it():
+    found, _, _ = get(
+        authored(), question="Show the ordering reference, sorted by ordering reference."
+    )
+    assert found.columns[-1] == "ordering reference"
+    example, _, _ = get(
+        authored(),
+        question='Report Station, Batch and Measured. For example, "show the ordering reference".',
+    )
+    assert len(example.columns) == 3
+
+
 def test_an_explicit_request_for_the_second_dimension_reading_survives_writer_omission():
     found, _, _ = get(
         authored(), question="Report Station, Batch, Measured and ordering reference."
