@@ -1,0 +1,25 @@
+/* Tables beside long inline code (paths, identifiers, model IDs).
+   rehype-table-cells.mjs gives each cell a smallest width, counted on its content,
+   and long code may wrap, so the width of a table is spread over its columns. */
+.sl-markdown-content :is(th, td) {
+  box-sizing: content-box;
+}
+.sl-markdown-content :is(th, td) code {
+  overflow-wrap: anywhere;
+}
+
+/* Korean breaks lines between words, not inside one. */
+:lang(ko) .sl-markdown-content {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* The badge row at the top of the overview: badges side by side in one centered row, as on
+   GitHub (Starlight shows every image of a page as a block of its own). */
+.sl-markdown-content p[align='center'] {
+  text-align: center;
+}
+.sl-markdown-content p[align='center'] img {
+  display: inline-block;
+  margin: 0.15rem 0.1rem;
+}

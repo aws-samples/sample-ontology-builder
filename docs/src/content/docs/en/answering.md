@@ -1,0 +1,370 @@
+---
+title: "Question Answering"
+description: "What happens between a question and its answer: answer paths, asking back, split questions, limits, and what an answer carries"
+---
+
+## Overview
+
+Knoria answers a natural-language question by turning it into SQL and running it, and code checks that SQL before it runs. A question is admitted against a per-user limit (how many questions one user may have running at once), recorded, and handed to a worker, which makes the answer. The worker tries up to three **answer paths**, the ways a question becomes SQL, in a fixed order. The first is the QuerySpec path: the model writes the question down in a fixed form (a QuerySpec), and code makes the SQL. The second is the Ontop path: the model writes a query in SPARQL, the query language of ontologies, and Ontop turns it into SQL. It is used only where the Ontop stack is deployed. The third is SQL the model writes itself. Every path reads the same project knowledge (the project's ontology), cut to what the asker may see, and every path's SQL passes the same SQL firewall (the check of whether a query may run) before it reaches the warehouse.
+
+A stored answer keeps its rows together with how they were made: the SQL, the notes that say how each figure was counted, the tables and rules that were read, the paths tried before the one that answered, and the knowledge version it was computed on.
+
+This page follows a question from intake to its stored answer. The first path has a page of its own: [QuerySpec Compiler](./queryspec.md).
+
+---
+
+## Answer Paths
+
+```
+Question (status running)
+  ↓
+Knowledge for the question (the asker's view, the tables it is about, the conversation)
+  ↓
+1. QuerySpec   model fills a QuerySpec → compiler writes SQL → firewall → run → review
+  ├─ answered                 → answer
+  ├─ a word or a choice open  → needs_clarification (asks back)
+  ├─ final refusal            → not_answerable, no later path
+  └─ passed on                → the later paths start together and are read in order
+       ↓
+2. Ontop       model writes SPARQL → Ontop turns it into SQL → firewall → run → review
+  ├─ answered with rows       → answer
+  └─ passed on
+       ↓
+3. SQL         model writes SQL → firewall → run → review
+  ├─ answered with rows       → answer
+  └─ no path answered         → the QuerySpec refusal, or a doubted answer shown with its doubt
+```
+
+| Path | `engine` | Who writes the SQL | Tried |
+|------|----------|--------------------|-------|
+| QuerySpec | `queryspec` | The model fills a `QuerySpec` (the fixed form a question is written down in) through a tool call; the plan compiler (the code that plans a query from the QuerySpec and turns the plan into SQL) writes the SQL | Always first |
+| Ontop | `ontop` | The model writes a query in SPARQL; the Ontop translator turns it into SQL over the project's mapping (which records what each table and column is in the ontology) | Only where the Ontop stack is deployed, after the QuerySpec path passes the question on |
+| SQL | `direct` | The model writes the SQL over the same knowledge, rules and metric definitions | Last |
+
+A later path (the Ontop path and the SQL path) reads only the question and the knowledge, never what an earlier path said, so the later paths are started together and read in order. A relative period such as "last week" that the QuerySpec path already resolved to dates is passed to them as a fact.
+
+### When a Question Moves to the Next Path
+
+Each path that does not answer leaves a fall-through record, which says which path did not answer and why (`engine`, `kind`, `reason`, `code`). Its `kind`, and for some refusals its `code`, decides whether the next path is tried.
+
+| How the QuerySpec path ended | `kind` | Next path tried |
+|------------------------------|--------|-----------|
+| The model wrote in the spec (the QuerySpec it filled) that the calculation is a shape a QuerySpec cannot express | `shape` | Yes |
+| The compiler refused the spec, and also the spec written when the question was read again | `compile` (with the refusal `code`) | Yes, except `path.ambiguous` and `path.invalid`, which ask back which relationship to use |
+| Which relationship to use is unclear, and there is no option to offer | `spec.route_unwritten` | Yes |
+| The query failed to run | `run` | Yes |
+| The reading left out part of the question or of the person's replies | `sent_back` | Yes |
+| Rows came back with every figure empty | `empty` | Yes |
+| The review read the SQL as another calculation than asked | `doubted` | Yes |
+| The compiler crashed on the spec (code `plan.crash`), or the path failed on a mistake of its own | `compile`, `crash` | Yes |
+| The knowledge lacks what the question needs | `not_answerable` | No, with two exceptions where the next path is tried. One: the model wrote the spec over a narrowed part of the catalog, not the whole of it (`spec.narrow_view`). The catalog is the list of the knowledge's tables, columns, metrics, joins and terms that the model is shown. Two: code cannot confirm that what the spec names as missing is absent from the catalog, which includes a spec that names nothing (`spec.absence_unverified`) |
+| The spec uses a construct only the plan compiler reads (listed below the table) | `plan_refused` | No |
+| The question uses a concept a person defined. The later paths do not read that definition | `definition_held` | No. The question ends `not_answerable` with the refusal code `defined.paths` |
+| The scan estimate is over the limit, or the query was stopped at the scan cap | `cost.estimate`, `cost.cap` | No |
+| The source cannot be reached | `source.unreachable` | No |
+| A join the question needs was measured to match no rows. That is a fact of the data, which no other path changes | `data` | No |
+| A record list (an answer that lists records and computes no figure) does not declare its base table, the table whose records it lists, or an answer that is not a record list declares one, also in the spec written when the question was read again | `records.source_required` | No |
+
+The constructs only the plan compiler reads (the plan-only constructs) are these: a membership classification (subjects broken down by what they belong to), a relationship path named with `via` when it is one of several between two tables, a window (a condition that counts only the rows dated within some days of an anchor date) whose anchor is picked by a condition on a joined table, a code set (a named set of codes that go together), and an `entries` reading (one that counts only the subjects that newly took the value that day). A later path would read them another way. So a spec that uses one goes to no later path even when the QuerySpec path does not answer it, and that outcome is final.
+
+A later path starts only within 480 seconds, counted from the moment the worker has loaded the knowledge and read its data clock (the newest day the tables hold), so one more model call still fits in the worker's 900 second timeout. Past it no later path is started, and the fall-through record says `question.out_of_time`.
+
+### What a Later Path's Answer Must Pass
+
+An answer from Ontop or the SQL path is passed on, not served, when:
+
+- a default filter of the knowledge (a condition applied when the question names no value for it) is missing from its SQL (`scope.default_filter_unapplied`);
+- the question lists records, and its SQL is not proved to read them from the base table the spec declared (`records.population_unverified`);
+- an Ontop answer's SPARQL compares no two variables though the question asks for a figure that relates rows to each other (a running total, a rank, the top n in each group), or answers a breakdown in one row (`sparql.construct_missing`);
+- its SQL holds the period to another date column than the one stated to it (`period.column_differs`), while another path is left to try;
+- the result does not show what the question asked to be shown (`answer.asked_unshown`), while another path is left to try;
+- the result is empty or the run failed;
+- the review doubts it.
+
+Not every answer passed on is dropped. A doubted answer is kept and used as a last resort when no other path answers, and so is one passed on for its period column or for what it does not show. An empty result whose SQL holds the default filter is served when no path after it finds rows.
+
+Where the Ontop stack is deployed, each translation has a time limit (`KNORIA_ONTOP_TIMEOUT_S`, 25 seconds by default). When a translation fails on Ontop's side (a server error, a timeout, a failed connection) and not because of the question, the rest of that turn skips the Ontop path (`KNORIA_ONTOP_SKIP_AFTER_ERROR`, on by default; code `ontop.skipped`). A turn here is everything that runs to answer one request: an agent's turn, a split question with its parts, or the questions chained by replies.
+
+---
+
+## Intake and Admission
+
+### Fields of a Question
+
+A question goes through the same intake, whichever way it is asked: the web app, the API, or the MCP tool `ask` (see [MCP](./mcp.md)). The user who asks needs at least the Viewer role, and the project needs an active knowledge version (the version now in use, which questions read).
+
+| Field | Meaning |
+|-------|---------|
+| `question` | The text as written, 1 to 10,000 characters after trimming. Past the limit the request is refused, never cut |
+| `conversation_id` | The conversation it continues. Without one a conversation is created, titled with the question's first 60 characters |
+| `model_id` | One of the listed models. None, or one not listed, means the default |
+| `response_language` | `ko`, `en` or `ja`: the language of the answer's words |
+| `status` | The question's state: `running`, `answered`, `needs_clarification` (asked back, waiting for a reply), `clarified` (asked back and replied to), `not_answerable`, `failed`, `chat` (not about the data, replied to in words), `split` (split into several questions), `cancelled` (stopped) |
+| `stage`, `step`, `tried` | While it runs: the path trying now, its step, and the paths tried before it |
+| `term_answer` | On a question recorded again after a reply to a question back: the reply, which is the option or text, `remember`, or the parts chosen in a scope selection |
+| `parts`, `parent_id` | A split question's part IDs, and a part's original question |
+
+The intake returns the question as `running`. A question that is not about the data (a greeting) ends with status `chat` and a reply in words.
+
+| `step` | Meaning | Web label |
+|--------|---------|-----------|
+| `prepare` | The knowledge and the conversation are loaded | Preparing project knowledge |
+| `search` | The question's tables and knowledge items are selected | Finding relevant knowledge |
+| `interpret` | The model reads the question into a `QuerySpec` | Prepare the query criteria |
+| `retry` | A reading failed a check, and the question is read again | Recheck the query criteria |
+| `data_clock` | Before a plan runs, the newest data of the tables it reads is measured | Checking data reference dates |
+| `query` | The SQL runs | Query data |
+| `review` | The result is checked against the question | Check query results |
+| `evidence` | The answer waits for its document evidence, and the checked calculation is shown as a preview meanwhile | Checking document evidence |
+
+### Admission
+
+Admission checks how many questions the user already has running before a new one is taken. Each user may run a set number at once, and each running question takes one slot.
+
+| Item | Value |
+|------|-------|
+| Questions a user may have running at once (slots) | 2 (`KNORIA_MAX_RUNNING_QUESTIONS`, 1 to 100) |
+| What the limit counts | One user's questions, across projects and every way a person asks (the web app, the API, MCP) |
+| Over the limit | The request is refused with HTTP 429 and nothing is recorded |
+| Split parts | Take no slot of their own: they run under their original question's slot |
+| Intake hold | 90 seconds: a slot reserved for a question that was never written is reclaimed after it |
+
+The decision is one conditional write of the user's slot book (the record of the slots that user holds), which succeeds only if no other request changed the book in between. So two requests at the same moment cannot both take the last slot. Finished questions leave the book at the next admission.
+
+### Workers
+
+A worker is the Lambda function that takes an admitted question and makes its answer. One of three workers serves a question, depending on where it came from.
+
+| Lambda | Serves | Settings |
+|--------|--------|----------|
+| `AnalysisWorker` | Questions asked through the API, and every part of a split question. The web chat also asks through the API unless it asks the answerer runtime (next row) | 15 minute timeout, 4,096 MB, no retry |
+| `ChatQuestionWorker` | Questions the web chat asks of the answerer runtime (the AgentCore runtime that runs answerer, the web chat's agent; see [Agents](./agent.md)). It asks this way with answer streaming (`KNORIA_ANSWER_STREAM`) or the agent chat (`KNORIA_AGENT_CHAT`). `deploy.sh` sets both switches to `1` (on) unless another value is given (see [Deployment](./deployment.md#default-settings)) | 15 minute timeout, 2,048 MB, reserved concurrency 20, no retry |
+| `McpQuestionWorker` | Questions from the remote MCP endpoint | 15 minute timeout, 2,048 MB, reserved concurrency 4, no retry |
+
+The two question workers (`ChatQuestionWorker` and `McpQuestionWorker`) accept only an event made of exactly three fields, `action: "ask"`, `project_id` and `question_id`, so the other actions of `AnalysisWorker` cannot be reached through them.
+
+An async invoke of a worker is never retried, because a retried question would run its query twice. A run claims its question with a lease, a mark that the question is taken for a set time (the worker timeout plus one minute). A second delivery of the same event returns `held` and makes no model call and no query. A question still `running` past the lease's deadline is read as `failed` with `job.deadline_passed`.
+
+---
+
+## What the Model Is Shown
+
+### Knowledge for the Question
+
+The worker reads the project's active knowledge version and reduces it to the asker's view: tables and columns outside their data scope are removed, with every join, metric and term built on them. Then what belongs to this question alone is added: the asker's own taught terms that still await review, and definitions found in documents. For a person who may read all of the data, rules that documents state about the selected tables are added from the knowledge graph (the project's ontology and what its analyzed documents state, written as a graph).
+
+| Setting | Default | Effect |
+|---------|---------|--------|
+| `KNORIA_KNOWLEDGE_SELECTION` | `all` | Whether the model is sent a selection of the knowledge. `all`: every question is sent the part of the knowledge selected for it. `large`: a selection is sent only when the whole catalog is past 200,000 estimated tokens, and a smaller catalog is sent whole |
+| `KNORIA_KNOWLEDGE_SEARCH` | On | Searches the knowledge index for the knowledge items that relate to the question, within 3 seconds; past it the tables are selected without the search results |
+| `KNORIA_KNOWLEDGE_LINKING` | `wide` | How much of the selected tables is sent. `wide`: every column, of the selected tables and of the tables joined through. `lean`: on a question whose tables the model picked, only the model's pick and the tables found by an approved name or by the knowledge search are sent whole; the other tables (those only joined through, for example) are sent by their keys and the columns that match the question's words |
+
+The tables for a question are selected as follows. First come the tables named by words of the question that the knowledge approves (the names and synonyms of its metrics, terms and concepts). To these are added the tables the knowledge search found and the 8 best tables by BM25 (a score of how well words match), and, when the catalog is past 200,000 estimated tokens, the model's own pick of tables. The selected tables are sent in full with the tables they join to; the other tables are sent as one line each. When a reading fails because the selected tables lack what it needs, the selection is made once more with twice as many tables. How knowledge items are indexed and ranked is described in [Search](./search.md).
+
+### The Conversation
+
+The model also reads the last four questions of the conversation that were answered, clarified or replied to in words, each as the question and a summary of its answer. Earlier questions pass the same scope check as a stored answer that is shown again: an answer that read data the asker's scope no longer covers is not passed to the model. Where the knowledge search is on, up to three answers an editor confirmed for similar questions are shown as worked examples: the confirmed answer's `QuerySpec` to the QuerySpec path, its question and SQL to a path that writes SQL.
+
+### The Data's Own "Today"
+
+A question may name a period relative to today, such as "last week", but the data may not run up to today. So Knoria measures the newest day the data holds, and uses it beside today's date when it reads a period.
+
+- The request tells the model `today` and `data_until`, the newest day any table holds
+- Each table's newest data is measured at most once an hour; a failed measurement is tried again after 5 minutes
+- The model names a relative period by its kind (`last_week`, `last_n_days`); code finds its days on the calendar from the day the question was asked, in the `Asia/Seoul` zone
+- A period wholly outside the data is `not_answerable` with `period.no_data` or `period.no_data_before`, never a blank figure or 0
+- A relative period that lies wholly after the newest data is counted once more when the answer is a single figure, this time back from the data's newest day in place of today, and the answer says so (`period.counted_to_data`)
+
+For example, when the data ends on 14 February 2006 and "last week" is asked long after, the answer reads: "Counted for last week (2006-02-06~2006-02-12), back from the data's newest payment date, 2006-02-14." The first reading, counted from today, stays in the answer as a fall-through record of kind `period.data_clock`.
+
+---
+
+## Asking Back
+
+Asking back is a question put to the person before an answer is given, when the answer depends on something only they can decide. The question then ends as `needs_clarification`, and what is asked is in its `clarification`.
+
+| Case | What is offered |
+|------|-----------------|
+| A word the knowledge does not know (**Unknown word**) | Candidate meanings grounded in the catalog (the model is told to give 2 to 4), or none when nothing grounds one |
+| A value left open (**Value left open**): which subject, which period or which item | The candidates |
+| Several relationships between two tables (`path.ambiguous`) | The join routes to pick from, which the server finds among the knowledge's joins |
+| No path could answer for want of a word's meaning | The word, with up to 4 options |
+| More independent calculations than are split automatically (4) | A scope selection (next section) |
+
+![A question asked back, with its options, a reply in the person's own words and the checkbox that keeps the meaning in the knowledge](../assets/clarification.png)
+
+A reply (`POST .../questions/{id}/reply`, or the MCP tool `reply`) takes one of these forms:
+
+| Reply | Fields |
+|-------|--------|
+| Pick an option | `option` (its index) |
+| Answer in words | `text` (up to 10,000 characters) |
+| Keep the meaning | `remember: true` beside `option` or `text` |
+| Confirm a scope selection | `scope_selection_id` and `selected_parts`, with no `option`, `text` or `remember` |
+
+The question asked back becomes `clarified`, and the same question is recorded again as a new `running` question that carries the reply. It takes a slot like any question. A clarification that comes back unchanged after it was answered is not asked a second time. If the reply was in the person's own words, the question is read once more by the SQL path alone, which is given those words. If that does not settle it, or if the reply picked an option, the question ends as `not_answerable`.
+
+:::note
+A reply with `remember` does not change the knowledge at once. It creates a pending change set (a group of changes to apply to the knowledge) titled "Term learned in a conversation: ..." that an editor decides in knowledge review (see [Knowledge](./knowledge.md)). Until it is applied, only the questions of the person who taught the term read it. A reply that agrees to one of Knoria's own proposals (for example a number for each grade) is that conversation's assumption and is never proposed as a knowledge change, and a relationship picked in a reply applies to that one question.
+:::
+
+---
+
+## Split Questions and Scope Selection
+
+When one question asks for two or more independent calculations, Knoria splits it into one part per calculation and answers each part on its own (a split question). When there are many parts, it first asks the person to confirm which parts to query: that is a scope selection. This feature is behind the deploy switch `KNORIA_SPLIT_QUESTIONS`, which `deploy.sh` sets to `1` (on) on every run unless its `--env-file` sets another value (see [Deployment](./deployment.md#default-settings)).
+
+| Case | Switch on | Switch off |
+|------|-----------|------------|
+| 2 to 4 independent calculations | Status `split`: each part is asked as a question of its own | `not_answerable`; the message names the parts |
+| 5 to 16 parts, or a part that would split again | `needs_clarification` with a `scope_selection` to confirm | `not_answerable` |
+| More than 16 parts | Asks the person to narrow the question | `not_answerable` |
+
+A part is a stored question with `parent_id` set. It reads the same day, conversation and scope as its original question, runs as its own worker invocation, and may ask back on its own. At most 2 parts run at once; the next starts when one ends.
+
+A scope selection is a saved list of the proposed queries with an ID. The web app shows it as the card **Confirm what to query**, where the person sets each target to **Include** or **Skip** and sends the choice with **Query selected targets**. The server runs only the saved texts of the chosen indices, and refuses the reply when the knowledge changed since the selection was offered (a version that only adds translations does not count), or when the person's scope no longer covers the scope it was offered within.
+
+![The Confirm what to query card on its Review tab: four of six targets included, two skipped, and Query selected targets](../assets/scope-selection.png)
+
+---
+
+## What an Answer Carries
+
+| Field | Content |
+|-------|---------|
+| `status`, `engine`, `model_id`, `knowledge_version` | How the question ended, the path that wrote the SQL, the model used, and the knowledge version the answer was computed on |
+| `columns`, `column_types`, `rows`, `total_rows` | The result's columns and rows, each column's type as the query engine reported it, and the full row count when the rows were cut |
+| `sql`, `sql_pretty`, `source` | The SQL shown to the person (the query that ran, without the rules the person may not see), the same SQL laid out for reading, and the SPARQL when the Ontop path answered |
+| `spec`, `reason_shown` | The `QuerySpec` the answer was made from, and how it read the question, in the person's words |
+| `notes` | The notes on how it was computed: codes with values, which the screen shows as sentences in the reader's language |
+| `read` | What the answering SQL read |
+| `column_schema`, `column_readings` | Each column's role, and whether it reads as a percentage or a number |
+| `fallthrough` | The fall-through records: the paths that did not answer, and why |
+| `evidence` | What the project's documents state about what the answer computes |
+| `clarification`, `scope_selection`, `parts` | A question back, a scope selection, or the parts of a split question |
+| `refusal`, `message` | A refusal's code with its values, and the words shown |
+| `elapsed_ms`, `tokens`, `scanned_bytes`, `billed_bytes` | Time, model tokens, and bytes scanned and billed |
+
+![Two answers in a conversation, a chart and a single figure, each with View details](../assets/main-screen.png)
+
+### Notes and Assumptions
+
+A note is a short statement of how an answer was computed. It is stored as a code with values, not as a sentence, and the screen shows it as a sentence in the reader's language. For example, `period.relative` says which days a relative period was counted over, and `rows.excluded` reads "Rows where active = 0 are left out of every figure." Two notes are shown beside the figures, not only in the notes list: `told.assumed`, a proposal the person agreed to for this conversation, and `answer.figure_left_out`, a figure the question asked that was not computed. Words the answer read in a particular way are listed as `spec.assumed_terms`; the person can propose one as knowledge with **Yes, propose as knowledge**.
+
+### What Was Read
+
+`read` lists what the answering SQL read: the tables, the join columns, the rules that left rows out, the partition ranges, the question's own conditions, and the numerator and denominator of each ratio. It is read off the SQL shown to the person, so a rule they may not see is counted as hidden and not named. For an answer from SQL a model wrote, `rules` is `null`: not recorded, which is not the same as none applied.
+
+### Column Roles
+
+`column_schema` gives each output column one role. The role comes from the plan that produced the result, never from header text or cell values.
+
+| Role | Meaning |
+|------|---------|
+| `dimension` | A column the result is broken down by |
+| `dimension_label`, `dimension_kind` | A column that holds the display name or the kind of another dimension column (`of` is that column's index) |
+| `measure` | A computed figure |
+| `unknown` | A column whose role the path could not confirm: all columns of model-written SQL, and results of the Ontop path in a shape its analysis does not cover |
+
+### Review and Confirmation
+
+Every answer a path gives is read once more by a second model call, the review, which compares what the SQL computes with the question. It names the kind of a difference (`condition_missing`, `condition_extra`, `figure`, `breakdown`, `period`, `ranks`, `other`) or lets the answer stand, and a review call that itself fails never blocks an answer. When the QuerySpec path's answer is doubted, the spec is written again once with the doubt stated, and if that answer is doubted too the question is passed on. When no other path answers, the doubted answer is served with its doubt, except for the first three kinds of the list (a condition of the question missing from the SQL, a condition in the SQL that the question does not have, another figure or unit), for which the answer is refused with a `review.*` code. An extra condition leads to a refusal only when it is certain that it is not a rule the answer applied.
+
+An editor can confirm an answer that has SQL with **This is right · keep as a confirmed answer**. The confirmed answer becomes a worked example shown to the model for similar questions and, when the editor may read all of the data, a reference question (a question that answers are checked against) in [Evaluation](./evaluation.md).
+
+### Document Evidence
+
+`evidence` holds what the project's documents state about what the answer computes. Each item has the document, a kind (`definition`, `rule`, `metric`, `fact`), the text, a quote, and the segment the quote is in (a part of a document, such as a page or a slide). It is read from the knowledge graph (see [Knowledge Graph](./graph.md)) by the graph reader Lambda. The read begins when the SQL starts to run, and the answer waits up to 35 seconds for it. A read that fails or runs late leaves the note `documents.evidence_partial`. Evidence is read only for a person who may read all of the data, because a document may describe any table.
+
+---
+
+## Result Limits and Ordering
+
+| Item | Value |
+|------|-------|
+| Rows shown | 1,000 |
+| Rows read | 1,001: one more, so the answer knows it was cut |
+| `top.n` (how many rows a top n keeps) | 1 to 1,000 |
+| `top_per_group.n` (how many rows a top n in each group keeps) | 1 to 100 |
+| Notes on a cut result | `answer.truncated`, or `answer.truncated_newest` when the newest rows are the ones kept, with `answer.rows_counted` when the full row count was taken or `answer.rows_uncounted` when it was not |
+
+The QuerySpec path orders rows in the plan:
+
+1. A sort the question asks (`sort`) is the shown order.
+2. With `top`, the first n by the ranked measure are kept.
+3. Otherwise a result with a time bucket is shown in time order, and when cut it keeps the newest buckets.
+4. Otherwise bins and labels keep their defined order, and other rows are ordered by the first measure, highest first (by a ratio or difference made of two measures, when the answer has one).
+
+Every order ends in the whole set of group columns, so equal figures never make the rows differ from one run to the next.
+
+The later paths keep an `ORDER BY`, `LIMIT` or `OFFSET` their SQL states. A simple grouped result with no order gets a default. One grouped by a time bucket is shown in time order and, when it is cut, keeps its newest buckets. Any other is ordered by the first aggregate descending, then the group columns ascending, NULLs last. A result with more rows than the 1,000 shown, whose order cannot be proved to be fixed, is not served as an answer: the SQL path is asked once to add a deterministic order, and the Ontop path passes the question on with `result.order_unproved`.
+
+---
+
+## Stopping a Question
+
+A running question can be stopped before it answers. This feature is behind the deploy switch `KNORIA_STOP_QUESTIONS`, which `deploy.sh` sets to `1` (on) like the switch for split questions. While it is off a stop request is refused with HTTP 409 and the composer shows no stop button.
+
+1. The asker, or an owner of the project, selects the stop button, labelled **Stop answering** (`POST .../questions/{id}/cancel`).
+2. `cancel_requested` is written on the question, only while it is `running`.
+3. The worker checks it before each path, each model call and each query. A query running at that moment is stopped in Athena.
+4. The question ends as `cancelled`. Its answer keeps only the tokens spent and the bytes billed.
+
+A stop request for a question that already ended returns the question as it is.
+
+---
+
+## Models
+
+| Model ID | Composer label | Shown as |
+|----------|----------------|----------|
+| `global.anthropic.claude-sonnet-5-5` | Claude Sonnet 5.5 | Default · balanced |
+| `global.anthropic.claude-opus-5-5` | Claude Opus 5.5 | Deeper · slower |
+| `global.anthropic.claude-haiku-5-5` | Claude Haiku 5.5 | Faster · lighter |
+
+The default model is set by `KNORIA_LLM_MODEL_ID`, and the list of models to pick from by `KNORIA_QUESTION_MODELS`. Only Claude model IDs are accepted: a question's model calls carry the customer's schema, samples and words, so a setting that names another family fails validation. Model calls use a 10 second connect timeout, a 120 second read timeout, and at most 3 attempts.
+
+### Forced Tool Calls
+
+Each path needs one answer of a known shape from the model. So its request forces a tool call: the model must call the named tool and answer in that tool's schema, for example `record_query` for the `QuerySpec` and `record_review` for the review. Claude Sonnet 5.5 and Opus 5.5 refuse a forced tool choice, so Knoria sends such a request one of two ways. The choice depends on the tool's schema, not on the model:
+
+| Way | Used when | How |
+|-----|-----------|-----|
+| Structured output | The tool's schema has a strict form within the limits (at most 24 optional and 16 union-typed properties) | The schema is sent as `outputConfig.textFormat` with type `json_schema`; the JSON answer the model returns is read back as the tool call |
+| Chosen call | No strict form exists or it is too large, as for `record_query` | The tool choice is left to the model (`auto`), and the last line of the system prompt tells it to call the tool once |
+
+Constraints that structured output cannot hold (numeric bounds, string lengths, `minItems` above 1) move into the field descriptions, and the path's own validation still enforces them. If Bedrock rejects a strict schema as a grammar that is too large, the request is sent again as a chosen call.
+
+---
+
+## SQL Firewall and Member Scope
+
+The SQL firewall is the check a query passes just before it runs. Whatever wrote the SQL, it runs only if it is one read-only query over tables the knowledge holds, all in one source, that reads no table or column the asker is kept from. A member's data scope (the tables, columns and rows an owner lets a Viewer member see) also narrows the knowledge the model is shown, and an exclusion rule (a rule that leaves rows with a certain value out of every figure) that reads data a member may not see is applied without being named: see [Security](./security.md#member-scopes-and-the-two-walls).
+
+---
+
+## Scan Limits
+
+The data that a question's queries may scan is limited, and the limit is checked twice: by an estimate before a query runs, and by watching the bytes scanned while it runs.
+
+| Check | When | Limit | Result |
+|-------|------|-------|--------|
+| Estimate | Before the QuerySpec path's SQL runs | 20 GiB | `not_answerable` with `cost.estimate`, or `cost.estimate_fits`, which says how many days fit |
+| Cap | While any question query runs | 20 GiB by default (`KNORIA_QUESTION_SCAN_LIMIT_BYTES`) | The query is stopped. On the QuerySpec path the question ends `not_answerable` with `cost.cap`; a later path's stopped query counts as a failed run |
+
+The estimate multiplies the partitions the SQL keeps of each table by the bytes per partition of the columns it reads. It refuses only on reads that the analysis measured and validated against real scans; an unmeasured read refuses nothing. The cap is enforced by reading the bytes Athena reports while the query runs, and the bytes of a stopped query are still billed and recorded in `billed_bytes`. Both refusals of the QuerySpec path are final: no later path tries.
+
+---
+
+## Stored Answers When a Scope Narrows
+
+A member's answer was computed within the scope they had when they asked. An owner may narrow that scope later, so every read of a stored question for a person is checked against that person's scope as it is now.
+
+| The reader's scope now covers | What is served |
+|-------------------------------|----------------|
+| All of the data | The question as stored |
+| What the SQL read, and the scope the answer was made within | The answer, without document evidence and without the SQL of a passed-on path that reads outside the scope |
+| What the SQL read, but not the wider scope it was made within | The computed parts only: rows, SQL, computed notes, column roles. Not the model's words, the question back, the parts of a split question or the fall-through records |
+| Less than the SQL read | The question text alone, with `withheld: "access.narrowed"` |
+
+The check re-reads the stored SQL: each table must be one the knowledge names, and each table and column must be within the reader's scope. A reader kept to some rows is shown an answer's rows only when the answer was made within the rows that reader may see. For example, an answer made over store 3's rows is not shown to a reader who sees only store 4, and an answer made over every row is not shown to a reader who sees only store 3. A copy served with fields removed is never written back to the store. For a withheld answer the web app shows: "The data you may see changed after this was answered, so its answer is not shown. Ask a project owner if you need it."

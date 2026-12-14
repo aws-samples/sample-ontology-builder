@@ -93,8 +93,8 @@ AgentCore 세션이 종료된 뒤 `1`로 활성화한다. 기본값은 `0`이며
 - 모델 프롬프트·SQL 규칙은 변경하지 않았다. 실제 완료 시간에는 질문 전용 worker의
   대기 시간이 포함되므로 배포 후 throttle·queue·첫 응답·완료 시간을 확인한다.
   MCP 질문 worker의 동시성 4·900초 제한은 유지한다. 기본 챗봇 질문 worker는 20이다
-  (사용자당 실행 질문 2개, 동시에 묻는 10명). 스택의 예약 동시성 합은 83이므로 계정의
-  Lambda 동시성 한도가 183 이상이어야 한다(기본 1,000, `aws lambda get-account-settings`).
+  (사용자당 실행 질문 2개, 동시에 묻는 10명). 스택의 예약 동시성 합은 100이므로 계정의
+  Lambda 동시성 한도가 200 이상이어야 한다(기본 1,000, `aws lambda get-account-settings`).
   `ChatQuestionsThrottles`나 `ChatQuestionsDropped`가 울리면 동시성을 올리고 합을 다시 본다.
 
 ## answerer 권한 축소 (기본 챗봇 MCP 전환의 다음 릴리스, 완료)
@@ -206,7 +206,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 모델 호출을 새로 더하면 `scripts/model_smoke.py`의 `paths()`에 그 경로(요청과 답의 검증)를 함께 더한다. 경로가 닿지 않는 호출 위치가 있으면 model-smoke가 "model call sites no path reached"로 배포를 막는다(2026-11-20, 고치기 채우기와 빈틈 요약).
 
-질문에 쓸 모델은 `questionModels`(infra main.ts)와 `application.settings.QUESTION_MODELS`가 같은 목록이다(test_question_models). Claude만 둔다. 넣기 전에 `env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/model_smoke.py --model <id>`로 질문 경로의 요청(intent, sparql, direct, linking, review, terms, shapes)이 모두 받아지는지 본다: 강제 tool_choice를 받지 않는 모델(Sonnet 5.5, Opus 5.5)은 답하지 못한다. 목록을 바꾸면 워커와 answerer 역할의 InvokeModel 대상이 바뀌므로 cdk diff에 IAM 변경으로 보인다.
+질문에 쓸 모델은 `questionModels`(infra main.ts)와 `application.settings.QUESTION_MODELS`가 같은 목록이다(test_question_models). Claude만 둔다. 넣기 전에 `env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/model_smoke.py --model <id>`로 질문 경로의 요청(intent, sparql, direct, linking, review, terms, shapes)이 모두 받아지는지 본다. Sonnet 5.5와 Opus 5.5는 강제 tool_choice를 거절하므로 클라이언트가 그 요청을 구조화 출력이나 모델이 고르는 도구 호출로 바꿔 보낸다(`packages/adapters/models/forced_tool.py`). 목록을 바꾸면 워커와 answerer 역할의 InvokeModel 대상이 바뀌므로 cdk diff에 IAM 변경으로 보인다.
 
 ## 기다리는 변경 묶음의 색인 (pending-index 배포)
 
