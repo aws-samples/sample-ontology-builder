@@ -97,6 +97,32 @@ def test_unbound_or_conflicting_example_is_not_a_display_request(words):
     assert not _asked([words], {"booking date"}, "Booking month", {"reservations"})
 
 
+@pytest.mark.parametrize(
+    ("statement", "matches"),
+    [
+        (
+            "(2) Yes, use the booking date for the month, shown as YYYY-MM (for example 2032-08).",
+            True,
+        ),
+        ("Display each month as YYYY-MM (for instance, «2018-11»).", True),
+        ("The booking month must be written as year-month (like '2041-02').", True),
+        ("Format the month as YYYY-MM (for example 2041-13).", False),
+        ("Format the month as YYYY-MM (for example 0000-12).", False),
+        ("Format the month as YYYY-MM (for example 2041-02-01).", False),
+        ("Format the month as YYYY-MM (not 2041-02).", False),
+        ("Format the month as YYYY-MM (for example 2041-02, except in winter).", False),
+        ("Format the month as YYYY-MM (for example 2041-02/03).", False),
+        ("Format the month as YYYY-MM (for example 2041-02) but print the day.", False),
+        ("Use the arrival date for the month, shown as year-month (for example 2041-02).", False),
+        ("Show the booking reference as YYYY-MM (for example 2041-02).", False),
+        ("The catalogue shows months (for example 2041-02).", False),
+        ("Filter by booking date (for example 2041-02).", False),
+    ],
+)
+def test_parenthesized_display_examples_reference_only_the_requested_month(statement, matches):
+    assert _asked([statement], {"Booking date"}, "Booking month") is matches
+
+
 def test_example_display_retracted_later_but_separate_month_predicate_is_irrelevant():
     words = "Each month should be displayed like 2033-02."
     assert not _asked([words, "Don't display it that way."], {"booking date"}, "Month")

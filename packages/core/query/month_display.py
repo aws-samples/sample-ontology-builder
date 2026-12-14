@@ -28,6 +28,8 @@ _FORMAT_WORD = re.compile(rf"(?<![a-z0-9_]){_FORMAT}(?![a-z0-9_/-]|\.(?:dd|\d))"
 # A complete illustrated calendar month, never a year zero, a date or an open range.
 _SAMPLE = r"(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])"
 _EXAMPLE = rf"""(?:{_SAMPLE}|"{_SAMPLE}"|'{_SAMPLE}'|“{_SAMPLE}”|«{_SAMPLE}»|「{_SAMPLE}」)"""
+# A parenthesized illustration qualifies a requested format, not a filter on time.
+_PAREN_EXAMPLE = rf"\(\s*(?:for example|for instance|like)\s*,?\s+{_EXAMPLE}\s*\)"
 _MONTH_TOKEN = re.compile(rf"(?<![A-Za-z0-9_/-]){_SAMPLE}(?![A-Za-z0-9_/-]|[.]\d)")
 _PROJECTED = "SUBSTR(CAST("
 _REVISION = re.compile(
@@ -86,7 +88,8 @@ def _asked(words: Sequence[str], names: set[str], label: str, owners: Collection
     )
     command = re.compile(
         rf"(?:(?:{source},? {style}|{target}) as {_FORMAT}"
-        rf"(?: instead|, like {_EXAMPLE})?|(?:{source},? {style}|{target}) like {_EXAMPLE})"
+        rf"(?: instead|, like {_EXAMPLE}| {_PAREN_EXAMPLE})?|"
+        rf"(?:{source},? {style}|{target}) like {_EXAMPLE})"
         rf"|(?:(?:월|연월|{re.escape(label.casefold())})(?:은|을|는|를)\s*)?"
         rf"yyyy-mm(?:\s*형식)?(?:으)?로\s*(?:표시|출력)(?:해\s*주세요|하세요)?"
         rf"|(?:각\s*)?(?:월|연월|{re.escape(label.casefold())})(?:은|을|는|를)\s*"
