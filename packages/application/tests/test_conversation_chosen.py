@@ -138,8 +138,13 @@ def test_only_the_last_visible_direct_answers_own_words_apply_to_a_row_only_foll
     old = turn("other", 1).model_copy(update={"question": "Unrelated leaderboard"})
     previous = turn("q1", 2, reply=TermAnswer(question_id=original.id, text=precision))
     previous.question = question
-    previous.answer = Answer(question=question, knowledge_version=1, engine="direct",
-                             status="answered", sql="SELECT rating FROM fleet.scores")
+    previous.answer = Answer(
+        question=question,
+        knowledge_version=1,
+        engine="direct",
+        status="answered",
+        sql="SELECT rating FROM fleet.scores",
+    )
     follow = turn("follow", 3)
     follow.question = "Restrict the report to the north region."
     before = previous_of([original, old, previous], follow)
