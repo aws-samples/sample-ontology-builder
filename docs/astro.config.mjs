@@ -10,6 +10,8 @@ const label = (en, ko, ja) => ({ label: en, translations: { ko, ja } });
 
 // https://astro.build/config
 export default defineConfig({
+  site: 'https://aws-samples.github.io',
+  base: '/sample-ontology-builder',
   // One pipeline for Markdown and MDX pages alike: the link rewrite and the table cell widths.
   markdown: {
     processor: unified({ remarkPlugins: [remarkMdLinks], rehypePlugins: [rehypeTableCells] }),
@@ -17,6 +19,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'Knoria',
+      disable404Route: true,
       logo: { src: './src/content/docs/assets/logo.svg', alt: 'Knoria' },
       favicon: '/favicon.svg',
       customCss: ['./src/styles/site.css'],
