@@ -55,7 +55,7 @@ from application.questions import cost_metrics
 from application.questions.evidence import partial_note
 from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
-from application.questions.question_store import InMemoryQuestionRepository
+from application.questions.question_store import InMemoryQuestionRepository, Question
 from application.questions.scoped_sql import Billed
 from application.questions.verified_store import VerifiedQuery, VerifiedRepository
 from core.analysis.athena import QueryResult
@@ -69,7 +69,6 @@ from core.query.computed_terms import answered_word, formula_asked
 from core.query.evaluate import read_only_tables
 from core.query.execution_trace import annotate, span
 from core.query.firewall import EVERYTHING, DataScope
-from core.query.path import Path
 from core.query.terms import term_from_text
 from core.stopping import Cancelled
 
@@ -155,18 +154,8 @@ class CaseRunner(QuestionRunner):
         record_actual(answer)
         return answer
 
-    def later(
-        self,
-        project_id: str,
-        scope: DataScope,
-        history: list[dict[str, str]] | None = None,
-        today: date | None = None,
-        billed: Billed | None = None,
-        stop: Any = None,
-    ) -> list[Path]:
-        return super().later(
-            project_id, scope, history, today or self.case_pins.today, billed, stop
-        )
+    def _reference_day(self, question: Question | None = None) -> date:
+        return self.case_pins.today
 
 
 @dataclass

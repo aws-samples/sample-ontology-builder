@@ -9,9 +9,11 @@ import pytest
 import sqlglot
 
 from application.artifacts import InMemoryArtifactStore
+from application.knowledge.evaluation_runner import CaseRunner
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, KnowledgeVersion
 from application.projects.repository import InMemoryProjectRepository, Project
 from application.projects.source_store import CsvConfig, InMemorySourceRepository, Source
+from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import (
     InMemoryQuestionRepository,
@@ -94,10 +96,12 @@ class Model:
 
     def __init__(self, route):
         self.route, self.calls = route, []
+        self.request_days = []
 
     def converse(self, **request):
         tool = request["toolConfig"]["toolChoice"]["tool"]["name"]
         self.calls.append(tool)
+        self.request_days.append(json.loads(request["messages"][0]["content"][0]["text"])["today"])
         if tool == "record_query":
             value = (
                 SPEC.model_dump(mode="json")
@@ -218,7 +222,7 @@ def runtime():
 
             return run
 
-        def run_route(route):
+        def run_route(route, *, reference_day=date(2026, 3, 1), asked_at=None, pins=None):
             model = Model(route)
             native = (
                 f'SELECT COUNT(*) AS n FROM "{relation_schema(KNOWN)}".'
@@ -241,19 +245,21 @@ def runtime():
                 review=False,
                 operational=False,
             )
+            if pins is not None:
+                runner = CaseRunner.of(runner, KNOWN, pins, changed=False)
             question = Question(
                 id=route,
                 project_id=KNOWN.project_id,
                 conversation_id="conversation",
                 question="지역별 매출" if route in {"queryspec", "direct"} else "판매 건수",
                 asked_by="member",
-                asked_at=now,
-                reference_day=date(2026, 3, 1),
+                asked_at=asked_at or now,
+                reference_day=reference_day,
                 status="running",
             )
-            questions.put(question)
+            runner.questions.put(question)
             result = runner.run({"project_id": KNOWN.project_id, "question_id": route})
-            saved = questions.get(KNOWN.project_id, route)
+            saved = runner.questions.get(KNOWN.project_id, route)
             assert result["status"] == "answered", (saved.answer, queries, model.calls)
             assert saved.lease is None and saved.pending_calculation is None
             restored = Question.model_validate_json(stored_json(saved))
@@ -268,14 +274,30 @@ def runtime():
                 read_store,
                 runner,
             )
-            return saved, restored, json.loads(public.model_dump_json()), queries, model.calls
+            return saved, restored, json.loads(public.model_dump_json()), queries, model
 
         yield run_route
 
 
+@pytest.mark.parametrize("route", ["direct", "ontop"])
+def test_every_writer_uses_the_questions_seoul_day_when_it_has_no_reference_day(runtime, route):
+    _, _, _, _, model = runtime(
+        route, reference_day=None, asked_at=datetime(2026, 2, 28, 15, 1, tzinfo=UTC)
+    )
+    assert set(model.request_days) == {"2026-03-01"}
+
+
+@pytest.mark.parametrize("route", ["direct", "ontop"])
+def test_evaluation_pins_override_the_questions_day_for_every_writer(runtime, route):
+    _, _, _, _, model = runtime(route, pins=Pins(today=date(2026, 2, 10)))
+    assert set(model.request_days) == {"2026-02-10"}
+
+
 @pytest.mark.parametrize("route", ["queryspec", "direct", "ontop", "recount"])
 def test_roles_follow_the_actual_path_through_storage_and_public_api(runtime, route):
-    saved, restored, public, queries, calls = runtime(route)
+    saved, restored, public, queries, model = runtime(route)
+    calls = model.calls
+    assert set(model.request_days) == {"2026-03-01"}
     final = public["answer"]
     assert saved.status == restored.status == public["status"] == "answered"
     assert saved.answer.column_schema is not None
