@@ -1,0 +1,259 @@
+"""A monthly bucket's presentation follows the current request, leaving the calculation intact."""
+
+import pytest
+from test_held_answer import NoModel, Writes
+from test_query_semantics import TODAY, column, loaded, snapshot, table
+from trino_duckdb import to_duckdb
+
+from core.analysis.athena import QueryResult
+from core.query.answer import answer
+from core.query.firewall import DataScope, visible
+from core.query.month_display import (
+    _asked,
+    _format_sql,
+    _source_names,
+    displayed,
+    stored_projection,
+)
+from core.query.requested_entity import entity_reply_words
+from core.query.shown_values import NO_VALUE
+from core.query.spec import QuerySpec
+
+SITE = "studio.bookings"
+SOURCE = column("booked_at", "date", "time", label="Booking date")
+VIEW = snapshot([table(SITE, [SOURCE, column("fee", "bigint", "measure")])])
+ASK = "List the fees by booking month."
+SPEC = QuerySpec.model_validate(
+    dict(
+        answerable=True,
+        dimensions=[
+            dict(table=SITE, column="booked_at", label="Booking month", time_grain="month")
+        ],
+        measures=[dict(table=SITE, column="fee", label="Fees", aggregation="sum")],
+        outputs=[
+            dict(asked="booking month", column="Booking month"),
+            dict(asked="fees", column="Fees"),
+        ],
+        sort=dict(by="measure", measure=0, descending=True),
+    )
+)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Format the month as YYYY-MM.",
+        "Show the month as year-month instead.",
+        "For the month, use the booking date, shown as year-month. Keep the top 3.",
+        "월을 YYYY-MM로 표시해 주세요.",
+        "YYYY-MM 형식으로 출력하세요.",
+        "月をYYYY-MM形式で表示してください。",
+        "YYYY-MM形式で表示",
+    ],
+)
+def test_explicit_output_is_separate_from_the_date_used_to_group(words):
+    assert _asked([words], {"Booking date"}, "Booking month")
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "By month I mean the calendar month of the booking date, written like «2031-09».",
+        "For the month use the booking date, displayed like '2012-02'.",
+        "The booking month must be formatted as year-month, like 2050-11.",
+        "Each month should be displayed like 2027-01.",
+        "Return the booking month like “2015-12”.",
+        "각 월을 2031-09처럼 표시해 주세요.",
+        "연월은 \u20182031-09\u2019처럼 출력하세요.",
+        "各月を「2018-04」のように表示してください。",
+    ],
+)
+def test_affirmative_month_format_exemplars(words):
+    assert _asked([words], {"booking date"}, "Booking month")
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "By month I mean the calendar month of the arrival date, written like 2019-02.",
+        "By month I mean the year and month of the other team's booking date, shown like 2019-02.",
+        "Each month starting from 2019-02 should be shown.",
+        "The note says “Each month should be displayed like 2019-02.”",
+        "For the month use the booking date, written like 2019-02-01.",
+        "For the month use the booking date, written like 2019-13.",
+        "Show the booking month like 0000-03.",
+        "Show the booking month like 2019-03 to 2019-08.",
+        "Show the booking month like 2019-03, but include the day.",
+        "Don't show the month like 2019-03. Each month should be shown as year-month.",
+        "Print each transaction code like 2019-03.",
+        "The bins are tagged 2019-03. Sort the months in order.",
+        "2019-02처럼 표시해 주세요.",
+        "월은 2019-02처럼 표시하지 마세요.",
+        "2019-02のように表示してください。",
+        "年月を2019-02のように表示しないでください。",
+    ],
+)
+def test_unbound_or_conflicting_example_is_not_a_display_request(words):
+    assert not _asked([words], {"booking date"}, "Booking month", {"reservations"})
+
+
+def test_example_display_retracted_later_but_separate_month_predicate_is_irrelevant():
+    words = "Each month should be displayed like 2033-02."
+    assert not _asked([words, "Don't display it that way."], {"booking date"}, "Month")
+    assert not _asked([words, "Actually, do not use that month format."], {"booking date"}, "Month")
+    assert not _asked(
+        [words, "For this output, not 2033-02, but 02/2033."], {"booking date"}, "Month"
+    )
+    assert not _asked([words, "Use 02/2033 instead of 2033-02."], {"booking date"}, "Month")
+    assert not _asked([words, "전체 날짜로 표시해 주세요."], {"booking date"}, "Month")
+    assert not _asked([words, "日まで表示してください。"], {"booking date"}, "Month")
+    assert _asked([words, "Include bookings from 2033-04."], {"booking date"}, "Month")
+
+
+@pytest.mark.parametrize("bucket", ["year and month", "calendar month", "month"])
+def test_owner_and_column_of_a_month_are_both_bound_to_visible_catalog(bucket):
+    bookings = VIEW.tables[0].model_copy(update={"label": "Reservations and Billing"})
+    room = table("studio.rooms", [column("booked_at", "date", "time", label="Booking date")])
+    other = room.model_copy(update={"label": "Rooms"})
+    fields, owners = _source_names(SPEC, snapshot([bookings, other]))
+
+    def statement(owner):
+        return (
+            f"By month I mean the {bucket} of the {owner}'s booking date, "
+            "written as year-month, like 2025-02."
+        )
+
+    assert _asked([statement("billing")], fields, "Month", owners)
+    assert not _asked([statement("rooms")], fields, "Month", owners)
+    overlap = other.model_copy(update={"label": "Credit and Billing"})
+    fields, owners = _source_names(SPEC, snapshot([bookings, overlap]))
+    assert not _asked([statement("billing")], fields, "Month", owners)
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "List the fees grouped by month.",
+        "The month is stored as YYYY-MM.",
+        "For the month, use the arrival date, shown as year-month.",
+        "Do not show the month as YYYY-MM.",
+        "Example: show the month as YYYY-MM.",
+        "The manual says “Show the month as YYYY-MM.”",
+        "Show the month as YYYY-MM-DD.",
+        "Show the month as YYYY-MM.DD.",
+        "Show the month as YYYY-MM.23.",
+        "Show the month as YYYY-MM. Actually, use the full date.",
+        "Show the registration ID as YYYY-MM.",
+        "월을 YYYY-MM로 표시하지 마세요.",
+        "月をYYYY-MM形式で表示しないでください。",
+    ],
+)
+def test_storage_hints_examples_other_fields_and_conflicts_do_not_request_month_format(words):
+    assert not _asked([words], {"Booking date"}, "Booking month")
+
+
+@pytest.mark.parametrize(
+    "revision",
+    [
+        "Use full dates instead.",
+        "Actually, forget the format.",
+        "No, show it as MM/YY.",
+        "Actually, give only the month number.",
+        "정정할게요. 일자까지 보여주세요.",
+        "やはり日付全体を表示してください。",
+    ],
+)
+def test_a_later_correction_is_not_an_affirmation_of_the_previous_format(revision):
+    assert not _asked(["Show the month as YYYY-MM.", revision], {"Booking date"}, "Month")
+    assert _asked(["Show the month as YYYY-MM.", "Keep the top 3."], {"Booking date"}, "Month")
+
+
+def test_sql_reexecution_matches_table_and_retains_the_month_axis():
+    db = loaded(
+        VIEW, {SITE: [("2025-01-12", 12), ("2025-01-22", 7), ("2024-12-15", 53), (None, 4)]}
+    )
+
+    def run(_table, sql, *_args):
+        data = db.execute(to_duckdb(sql))
+        return QueryResult(
+            [col[0] for col in data.description],
+            [[str(c) if c is not None else None for c in row] for row in data.fetchall()],
+            0,
+            types=tuple(str(col[1]) for col in data.description),
+        )
+
+    def ask(meaning):
+        return answer(
+            ASK,
+            VIEW,
+            client=NoModel(),
+            model_id="local",
+            engine=Writes([SPEC]),
+            run_sql=run,
+            today=TODAY,
+            answered=[dict(term="output month", meaning=meaning)],
+            response_language="en",
+        )
+
+    try:
+        raw = ask("Group the fees by month.")
+        shown = ask("Show the month as YYYY-MM.")
+        assert raw.status == shown.status == "answered"
+        assert shown.rows == [["2024-12", "53"], ["2025-01", "19"], [NO_VALUE, "4"]]
+        assert shown.column_types[0] == "varchar" and shown.column_types[1:] == raw.column_types[1:]
+        assert shown.spec == raw.spec and shown.column_schema == raw.column_schema
+        assert shown.written is None and stored_projection(shown)
+        assert not stored_projection(raw.model_copy(update={"written": None}))
+        replay = run(SITE, shown.sql)
+        assert replay.rows == [["2024-12", "53"], ["2025-01", "19"], [None, "4"]]
+        assert run(SITE, raw.sql).rows[1][0] == "2025-01-01"
+        assert (
+            displayed(
+                raw,
+                visible(VIEW, DataScope(denied_columns=frozenset({SITE + ".booked_at"}))),
+                "Show the month as YYYY-MM.",
+            )
+            is raw
+        )
+        for chain in (None, []):
+            with entity_reply_words(chain, question=ASK):
+                assert displayed(raw, VIEW, "Show the month as YYYY-MM.") is raw
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "SELECT * FROM ventes ORDER BY 1",
+        "SELECT * FROM (SELECT day AS d0, visits AS m0 FROM visites) AS x JOIN extra ON true",
+        "SELECT * FROM (SELECT day AS d0, visits AS d0 FROM visites) AS x ORDER BY 1",
+        "SELECT * FROM (SELECT day AS d0, visits AS m0, price AS m1 FROM visites) AS x ORDER BY 1",
+        "SELECT * FROM (SELECT * FROM visites) AS x ORDER BY 1",
+        "SELECT * FROM (SELECT day AS d0, visits AS m0 FROM visites) AS x (other, d0) ORDER BY 1",
+    ],
+)
+def test_star_projection_rejects_unproven_result_shapes(query):
+    assert _format_sql(query, 2) is None
+
+
+def test_rank_membership_and_chronological_order_remain_on_the_original_columns():
+    import duckdb
+
+    with duckdb.connect() as db:
+        db.execute("CREATE TABLE visits(day DATE,n INT)")
+        db.execute(
+            "INSERT INTO visits VALUES ('2029-11-01',60),('2029-12-01',15),"
+            "('2030-01-01',82),('2030-02-01',11)"
+        )
+        query = (
+            "SELECT * FROM (SELECT day AS d0, n AS m0 FROM visits "
+            "ORDER BY 2 DESC, 1 ASC LIMIT 2) AS chosen ORDER BY 1 ASC"
+        )
+        formatted = _format_sql(query, 2)
+        assert formatted is not None
+        assert db.execute(formatted.sql(dialect="duckdb")).fetchall() == [
+            ("2029-11", 60),
+            ("2030-01", 82),
+        ]
+        assert db.execute(query).fetchall()[0][0].isoformat() == "2029-11-01"

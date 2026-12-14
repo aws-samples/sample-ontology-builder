@@ -75,9 +75,10 @@ export function answerColumns(
   });
 }
 
-/** A date as its grain says it: a month as "2026년 7월", a day as "7월 3일". */
+/** Keep a returned YYYY-MM label; localize full dates according to their grain. */
 export function timeText(value: string | null, grain: string | null | undefined): string {
   if (!value) return '';
+  if (grain === 'month' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value)) return value;
   const [y, m, d] = value.slice(0, 10).split('-');
   if (grain === 'month') return i18n.t('project:answer.month', { y, m: Number(m) });
   if (grain === 'year') return i18n.t('project:answer.year', { y });

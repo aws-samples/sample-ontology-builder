@@ -134,6 +134,7 @@ def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | N
                     if dim.column and not dim.via:
                         named_dimensions.add((dim.table, dim.column, label))
     from core.query.exact_numbers import narrowing_ranked_report
+    from core.query.month_display import stored_projection
 
     return PreviousAnswer(
         question=last.question,
@@ -145,7 +146,7 @@ def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | N
         rank_words=_previous_display_words(turns, [last], question, immediate=True)
         if found.engine == "direct" and narrowing_ranked_report(question.question)
         else (),
-        spec=found.spec if found.engine == "queryspec" else None,
+        spec=found.spec if found.engine == "queryspec" and not stored_projection(found) else None,
         sparql=found.source if found.engine == "ontop" else "",
         tables=(
             frozenset(t.id for t in found.read.tables) if found.read is not None else frozenset()
