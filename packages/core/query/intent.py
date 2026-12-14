@@ -438,7 +438,11 @@ def square_root_for(
 
 
 def fitted_catalog(
-    snapshot: KnowledgeSnapshot, *, membership: bool = False, square_root: bool = False
+    snapshot: KnowledgeSnapshot,
+    *,
+    membership: bool = False,
+    square_root: bool = False,
+    period_order: bool = False,
 ) -> Fitted:
     """The CATALOG block the model is sent: cut toward the target when past it (trim.py)."""
     from core.query.membership_authoring import annotate, rules
@@ -457,7 +461,10 @@ def fitted_catalog(
         + BLOCK["text"]
         + (rules() if membership else "")
         + json.dumps(
-            tool_spec(snapshot, membership=membership, square_root=square_root), ensure_ascii=False
+            tool_spec(
+                snapshot, membership=membership, square_root=square_root, period_order=period_order
+            ),
+            ensure_ascii=False,
         ),
     )
 
@@ -467,11 +474,14 @@ def tool_spec(
     *,
     membership: bool = False,
     square_root: bool = False,
+    period_order: bool = False,
 ) -> dict[str, Any]:
     from core.query.membership_authoring import schema as membership_schema
 
     schema = membership_schema() if membership else QuerySpec.model_json_schema()
     schema.pop("title", None)
+    if not period_order:
+        schema["properties"].pop("newest_period_first", None)
     # API readers need the server's relationship-choice metadata; the model cannot
     # author it and must not see it as part of the record_query tool's contract.
     definitions = schema.get("$defs", {})
@@ -791,7 +801,9 @@ def written(
     when there was no spec before."""
     # The catalog is the same for every question on this version: cache it.
     from core.query.membership_authoring import rules
+    from core.query.period_order import newest_grain
 
+    period_grain = newest_grain(question)
     square_root = square_root_for(snapshot, question, answered)
     system = [
         {"text": system_for(snapshot)},
@@ -799,7 +811,13 @@ def written(
         *([{"text": rules()}] if membership else []),
         *compact_catalog_blocks(
             (
-                fitted or fitted_catalog(snapshot, membership=membership, square_root=square_root)
+                fitted
+                or fitted_catalog(
+                    snapshot,
+                    membership=membership,
+                    square_root=square_root,
+                    period_order=bool(period_grain),
+                )
             ).blocks()
         ),
     ]
@@ -840,7 +858,13 @@ def written(
         toolConfig={
             "tools": [
                 with_edit_fields(
-                    tool_spec(snapshot, membership=membership, square_root=square_root), edit_fields
+                    tool_spec(
+                        snapshot,
+                        membership=membership,
+                        square_root=square_root,
+                        period_order=bool(period_grain),
+                    ),
+                    edit_fields,
                 )
             ],
             "toolChoice": {"tool": {"name": "record_query"}},
@@ -897,6 +921,12 @@ def written(
         if membership:
             context["membership"] = True
         spec = QuerySpec.model_validate(answer, context=context, extra="forbid")
+        if spec.newest_period_first and (
+            period_grain is None
+            or len(spec.dimensions) != 1
+            or spec.dimensions[0].time_grain != period_grain
+        ):
+            raise IntentError("newest_period_first requires the requested calendar dimension.")
         if (
             snapshot.identifier_format == "scoped-v1"
             and canonical_tables(spec, snapshot.table_aliases) != spec

@@ -120,6 +120,8 @@ def _said_period(spec: QuerySpec) -> str:
 
 def _order(spec: QuerySpec) -> Hashable:
     """The measure its rows are ranked by and which way: its sort's, else its top's."""
+    if spec.newest_period_first:
+        return ("calendar", "newest_first")
     if spec.sort is not None:
         return (_ranked(spec, spec.sort.measure), spec.sort.lowest)
     if spec.top is not None:

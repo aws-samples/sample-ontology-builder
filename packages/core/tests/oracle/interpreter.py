@@ -5625,6 +5625,7 @@ def _cut(
             rows = sorted(rows, key=lambda r: within_place(answer, r.values))
     elif t_i is not None:
         answer.order, answer.time_key = "time", t_i
+        answer.descending = spec.newest_period_first
     elif binned is not None and not (spec.top or spec.offset) and spec.top_per_group is None:
         answer.order, answer.time_key = "bins", binned  # D21: in the ranges' order
         labels = dims[binned].dim.labels

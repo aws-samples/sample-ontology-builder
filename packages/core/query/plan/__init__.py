@@ -253,6 +253,23 @@ def compile_plan(
             # requested population to the child. The direct path may express it.
             raise Unsupported("plan.unplanned", field="records_from") from error
         raise
+    if spec.newest_period_first:
+        if (
+            len(bound.dimensions) != 1
+            or not bound.dimensions[0].grain
+            or not spec.measures
+            or spec.sort
+            or spec.top
+            or spec.offset
+            or spec.top_per_group
+            or bound.inner
+            or bound.parts
+            or bound.steps
+            or bound.during
+            or bound.membership
+        ):
+            raise Unsupported("plan.unplanned", field="newest_period_first")
+        bound = replace(bound, newest_period_first=True)
     if sense_read:
         bound = _read_with(bound, frozenset(sense_read))
     if bound.membership is not None:

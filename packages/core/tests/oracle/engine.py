@@ -275,7 +275,7 @@ def _ordered(expected: Answer, actual: list[tuple]) -> str | None:
     k = expected.keys
     if expected.order == "time" and expected.time_key is not None:
         seen = [r[expected.time_key] for r in actual if r[expected.time_key] is not None]
-        if any(a > b for a, b in itertools.pairwise(seen)):
+        if seen != sorted(seen, reverse=expected.descending):
             return "order: not in time order"
     by = k + expected.ranked  # the measure the order is by (definition table order.asked)
     if expected.order == "rank" and by < len(expected.labels):
