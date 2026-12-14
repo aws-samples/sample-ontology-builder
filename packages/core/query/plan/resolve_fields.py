@@ -8,7 +8,7 @@ on, else the time bucket of its table, else a snapshot's day, else the table's o
 a dated partition is the meaning of a period only when the table has no other date.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any, Literal
@@ -30,6 +30,7 @@ from core.knowledge.sql import (
     rule_only,
 )
 from core.knowledge.time_sense import record_keeping
+from core.query.asked_outputs import requests_entity
 from core.query.asked_words import READER
 from core.query.plan.bound import (
     Additivity,
@@ -106,6 +107,7 @@ from core.query.plan.resolve_tables import (
     table_rules,
 )
 from core.query.plan.row_pick import picked_rows
+from core.query.requested_entity import document_name_permitted, requested_in_words
 from core.query.spec import (
     RANK_OPS,
     Between,
@@ -477,6 +479,18 @@ def _measure(
         if not m.by or target is None:
             raise ResolveError("measure.by", measure=m.label, aggregation=agg)
         by = bound_column(table, m.by)
+    if agg == "list":
+        # Each row's value joined in one text (definition table agg.list): a column's value,
+        # in the order said, else its own.
+        if target is None:
+            raise ResolveError("measure.needs_column", measure=m.label, aggregation=agg)
+        if not listed(target.type):
+            raise Unsupported("plan.unplanned", field=f"{source}.column")
+        by = bound_column(table, m.by) if m.by else None
+    elif m.descending or m.separator != ", ":
+        # A list's own fields on another figure: nothing reads them (I1).
+        field = "descending" if m.descending else "separator"
+        raise Unsupported("plan.unplanned", field=f"{source}.{field}")
     written = [
         (j, c, bound)
         for j, w in enumerate(conditions)
@@ -543,6 +557,8 @@ def _measure(
         else additivity(table, agg, column, divided is not None),
         gap=gap,
         by=by,
+        descending=agg == "list" and m.descending,
+        separator=m.separator,
         between=between,
         window=window,
         expression=expression,
@@ -649,6 +665,7 @@ def _dimension(
     i: int,
     d: Dimension,
     reading: Reading | None = None,
+    question: str | None = None,
 ) -> BoundDimension:
     if d.rows_in is not None:
         if d.via:
@@ -686,7 +703,16 @@ def _dimension(
         if not _is_time(known):
             raise ResolveError("time.not_time", column=column.name, column_label=column.label)
         return BoundDimension(
-            i, d.label, column, d.time_grain, d.table == counted, source, fill=d.fill
+            i,
+            d.label,
+            column,
+            d.time_grain,
+            d.table == counted,
+            source,
+            fill=d.fill,
+            # The buckets of rows alone, as GROUP BY keeps them, unless the question asks
+            # for every one (fill): 2026-12-08 user ruling, news_7.
+            observed=not d.fill,
         )
     if d.fill:
         raise ResolveError("fill.no_time", dimension=d.label)
@@ -705,6 +731,23 @@ def _dimension(
             x.column for x in spec.dimensions if x.table == d.table and x.column and x.via == d.via
         }
         name = _name_beside(snapshot, d, column, grouped)
+        if name is not None and name.name in name.table.knowledge._name_declarations:
+            output_labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
+            if not document_name_permitted(
+                name.table.knowledge, name.name, question, output_labels
+            ):
+                name = None
+            elif not requests_entity(spec.outputs, output_labels, i):
+                # The source evidence grants the row's name; a duplicated child role
+                # still cannot identify which row the user's output words referred to.
+                competing = any(
+                    other.table == d.table and other.column == d.column and n != i
+                    for n, other in enumerate(spec.dimensions)
+                )
+                if competing or not requested_in_words(
+                    spec.outputs, output_labels, i, name.table.knowledge, name.name, question, d
+                ):
+                    name = None
     return BoundDimension(i, d.label, column, None, False, source, name=name, code_domain=domain)
 
 
@@ -904,7 +947,9 @@ def _one(
         )
         for f in figures
     )
-    derived = _derived(spec, {m.index: figure_kind(m) for m in measures})
+    kinds = {m.index: figure_kind(m) for m in measures}
+    derived = _derived(spec, kinds)
+    _decimals_of_numbers(spec, {f.index: f.measure for f in figures}, kinds)
     counted = [_table(snapshot, t) for t in counted_ids]
     base = counted_ids[0]
     paths = filter_paths if filter_paths is not None else range(len(spec.filters))
@@ -912,7 +957,7 @@ def _one(
     dimensions = tuple(
         _period_dimension(snapshot, during, i, d)
         if during is not None and d.table == during.rows.other.id
-        else _dimension(snapshot, spec, base, i, d, reading)
+        else _dimension(snapshot, spec, base, i, d, reading, question)
         for i, d in enumerate(spec.dimensions)
     )
     # A name the answer shows as a breakdown of its own (an artifact's name asked beside
@@ -1615,6 +1660,25 @@ def _derived(spec: QuerySpec, kinds: dict[int, str] | None = None) -> tuple[Boun
     return tuple(found)
 
 
+def _decimals_of_numbers(
+    spec: QuerySpec, figures: Mapping[int, Measure], kinds: Mapping[int, str]
+) -> None:
+    """Definition table measure.decimals: the places a figure is shown in are a number's; a
+    text's, a day's or a time's value is shown as it is. `figures`: the base figures bound
+    here, by their places in the whole spec, `kinds` their figure_kind. A figure made of
+    others is a number, but the bucket before, which is its own's kind: `spec`'s, by those
+    places (a part of a drill-across has none, the whole reads them: resolve._met)."""
+    for i, m in figures.items():
+        if m.decimals is not None and kinds[i] != "number":
+            raise ResolveError("decimals.not_number", measure=m.label, kind=kinds[i])
+    for m in spec.measures:
+        if m.decimals is None or m.derive is None or m.derive.op != "previous":
+            continue
+        kind = kinds.get(m.derive.of, "number")
+        if kind != "number":
+            raise ResolveError("decimals.not_number", measure=m.label, kind=kind)
+
+
 # The kinds of figure a place is taken by: a number's size or a time's order (a text or a
 # truth has no place among others the question could mean).
 _PLACED_KINDS = ("number", "date", "timestamp")
@@ -1730,8 +1794,24 @@ def _top_per_group(spec: QuerySpec) -> BoundTopPerGroup | None:
     return BoundTopPerGroup(dimension=top.dimension, n=top.n, measure=top.measure)
 
 
+def listed(kind: str) -> bool:
+    """A column type whose values a list joins as each engine writes them alike: text, whole
+    numbers, days and true/false (a fraction's, a decimal's or a time's text is the
+    engine's own: Trino writes 1.5E0, a decimal's scale and a time's milliseconds)."""
+    base = kind.lower().split("(")[0].strip()
+    return base.startswith(("varchar", "char")) or base in _LISTED
+
+
+_LISTED = frozenset(
+    {"string", "text", "tinyint", "smallint", "int", "integer", "bigint", "date", "boolean"}
+)
+
+
 def figure_kind(m: BoundMeasure) -> str:
-    """`number`, or the type of the row's value a first, last, minimum or maximum picks."""
+    """`number`, the type of the row's value a first, last, minimum or maximum picks, or
+    `list`: values joined, which compare with nothing."""
+    if m.agg == "list":
+        return "list"
     plain = m.divided_by is None and m.gap is None and m.between is None
     if plain and m.agg in ("min", "max", "first", "last") and m.target is not None:
         return "number" if is_number(m.target.type) else m.target.type.lower()

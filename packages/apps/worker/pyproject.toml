@@ -4,6 +4,9 @@ version = "0.1.0"
 description = "Knoria's worker Lambdas: analysis, CSV import, documents, questions, evaluations, the graph loader and reader, the Ontop translator"
 requires-python = ">=3.14"
 dependencies = [
+    # The provisioner reads the field CloudFront encrypted (field_encryption.py): its message
+    # format is the AWS Encryption SDK's, parsed by the SDK, never by hand.
+    "aws-encryption-sdk>=4.0.7",
     "boto3>=1.44.15",
     "knoria-adapters",
     "knoria-application",

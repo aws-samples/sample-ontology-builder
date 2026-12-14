@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, test, vi } from 'vitest';
+import i18n from '../../i18n';
 import { sending } from '../../lib/questions';
 import { ConversationProgress } from './ConversationProgress';
 import { QuestionComposer } from './QuestionComposer';
@@ -57,6 +58,23 @@ test('one actual choice shows its action without promising a group of results', 
   expect(screen.getByRole('status')).toHaveTextContent('선택을 기다리고 있습니다');
   expect(screen.getByRole('button', { name: '선택하기' })).toBeVisible();
   expect(screen.queryByText('모든 항목의 처리가 끝나면 결과를 함께 표시합니다.')).toBeNull();
+});
+
+test('the English choice count agrees with the number of pending items', async () => {
+  await i18n.changeLanguage('en');
+  try {
+    const { rerender } = render(<ConversationProgress onViewAnswer={vi.fn()} progress={base} />);
+    expect(screen.getByRole('status')).toHaveTextContent('1 needs your choice');
+    rerender(
+      <ConversationProgress
+        onViewAnswer={vi.fn()}
+        progress={{ ...base, pending: [choice, { ...choice, id: 'second-choice' }] }}
+      />,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('2 need your choice');
+  } finally {
+    await i18n.changeLanguage('ko');
+  }
 });
 
 test('waiting choices withhold completed results and have no working animation', () => {

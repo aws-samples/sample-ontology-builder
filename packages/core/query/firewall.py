@@ -19,7 +19,7 @@ from sqlglot.tokens import TokenType
 
 from core.analysis.athena import QueryFailed
 from core.knowledge.identifiers import binding_key
-from core.knowledge.json_columns import own_columns
+from core.knowledge.json_columns import field_name, own_columns
 from core.knowledge.model import (
     DefinitionStructure,
     KnowledgeSnapshot,
@@ -649,6 +649,9 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             c.model_copy(
                 update={
                     "code_domain": c.code_domain if c.code_domain in domain_ids else None,
+                    # A denied physical name can also spell a JSON path. Dropping the
+                    # physical column must not expose a different operand under its name.
+                    "json_fields": [f for f in c.json_fields if field_name(c, f) not in denied],
                     "value_decisions": [
                         decision.model_copy(
                             update={
@@ -680,9 +683,15 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                     "key_columns": table.key_columns if keyed else [],
                     "key_verified": table.key_verified and keyed,
                     "unique_sets": [s for s in table.unique_sets if not denied & set(s)],
+                    "counted_not_unique": [
+                        s for s in table.counted_not_unique if not denied & set(s)
+                    ],
                     "names": {
-                        k: n for k, n in table.names.items() if k not in denied and n not in denied
+                        k: n
+                        for k, n in table.names.items()
+                        if k not in denied and n not in denied and n not in table._name_declarations
                     },
+                    "repeated_names": {},
                     "partition_lag": {
                         k: lag for k, lag in table.partition_lag.items() if k not in denied
                     },
@@ -693,6 +702,8 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                 }
             )
         )
+        tables[-1]._name_declarations = {}
+        tables[-1]._display_references = {}
     located = {t.id for t in tables if t.geo is not None}
     joins = [
         j

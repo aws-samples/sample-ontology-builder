@@ -15,6 +15,7 @@ from test_query_semantics import column, snapshot, table
 from core.knowledge.semantics import shows_dynamics
 from core.prompts import text
 from core.query import direct, intent, sparql
+from core.query.asked_outputs import AskedOutput
 
 PLAIN = snapshot(
     [
@@ -115,13 +116,29 @@ PLAIN = snapshot(
 # written, counted before compare and top; a rank of each row is no longer passed on.
 # Repinned 2026-12-07 for intent: an identifier asked where the catalog holds more than one
 # the words could mean, none singled out, is asked back with those columns, never picked.
+# Repinned 2026-12-09 for direct: a list asked is one JSON array cell (CAST(ARRAY_AGG(...)
+# AS JSON)), an engine's array sent back (asked_outputs: its cell text loses each value's
+# edges).
+# Repinned 2026-12-10 for all three: values asked joined into one text are `joined`, the
+# separator the person names in `separator` as written between values (direct:
+# ARRAY_JOIN, never JSON; intent: a list measure by that separator; sparql: passed on, a
+# GROUP_CONCAT in no set order), an array or a JSON array asked stays `list`, and "list"
+# alone asks for no cell (asked_outputs, joined_text; 2026-12-10 museum_6).
+# Repinned 2026-12-10 for all three: the separator said in one shared passage
+# (query/semantics/separator), the characters between values with `separator_exact`: a
+# mark named alone as running text writes it (', '), held with at most one space on
+# either side; characters fixed (quoted, no spaces, a tab, a line break, none between)
+# exactly; none named, the default ', '; CSV's quoting neither written nor checked
+# (asked_outputs.joins_as_asked; the decision after BIRD-Interact lf1/lf2). Direct's
+# tab and line break as CHR(9) and CHR(10).
 BEFORE = {
-    intent: "67e702a1267296bbd328f7ed8860d3453fafb3ab3375619b3bc517722dcdd589",
-    sparql: "aab636b9d59873049a60dc4686aab9d95e5384a76587da5aeb5389a203a2615b",
-    direct: "7678f24ff8215b2953a57f9b2742cb5a295ecbd3bff423811d09afd9dcff2e5c",
+    intent: "32e774ee11597912eb1b56393583d5c06f8d4383d72353fffaefbbf18c31e93c",
+    sparql: "2fae89e6cc7837cd0f04d7a7722e2de0e1b61feb7d14ff56ae876ebbf9a0a2ba",
+    direct: "60ebb7eed1d08515650383e0cc749de64082dae493e2d795293db1be006d9bc3",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
+SEPARATOR = text("query/semantics/separator")
 
 
 def rule(path, name):
@@ -152,6 +169,23 @@ def test_a_catalog_listing_a_code_set_brings_its_rule_alone(path):
     sent = path.system_for(CODED)
     assert rule(path, "code-sets") in sent
     assert (STICKY in sent) == shows_dynamics(CODED)
+
+
+@pytest.mark.parametrize("path", PATHS, ids=lambda p: p.__name__.rsplit(".", 1)[-1])
+def test_each_writer_is_told_the_separator_in_the_same_words(path):
+    # One passage (query/semantics/separator), whatever the catalog shows: the
+    # characters between values, a mark named alone as running text writes it, those
+    # the person fixes exactly (the 2026-12-10 decision after lf1/lf2).
+    assert SEPARATOR in path.system()
+
+
+def test_a_mark_named_alone_is_exemplified_as_running_text_writes_it():
+    # "(',', ';')" given as the separators moved the writers from ', ' to the bare mark
+    # (2026-12-10, BIRD-Interact lf1/lf2): the passage and the schema show the mark with
+    # the space after it, the bare comma only where no spaces are asked.
+    described = AskedOutput.model_fields["separator"].description or ""
+    for said in (SEPARATOR, described):
+        assert "(', ', '; ')" in said and "(',', ';')" not in said
 
 
 def test_every_rule_shown_is_every_rule_written():

@@ -486,6 +486,11 @@ class Expression(BaseModel):
     )
     left: Expression | None = None
     right: Expression | None = None
+    sqrt: Expression | None = Field(
+        default=None,
+        exclude_if=_unset,
+        description="행마다 이 식의 제곱근. 음수이거나 값이 없으면 NULL.",
+    )
     case: Case | None = Field(
         default=None,
         description="조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 "
@@ -501,15 +506,27 @@ class Expression(BaseModel):
     held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
 
     @model_validator(mode="after")
-    def _one_node(self) -> Self:
+    def _one_node(self, info: ValidationInfo) -> Self:
+        if self.sqrt is not None and info.context and info.context.get("allow_row_sqrt") is False:
+            raise PydanticCustomError(
+                "unavailable_operation", "square root is not in this writer's tool"
+            )
         kinds = [
             x is not None
-            for x in (self.column, self.number, self.mapped, self.op, self.case, self.definition)
+            for x in (
+                self.column,
+                self.number,
+                self.mapped,
+                self.op,
+                self.case,
+                self.sqrt,
+                self.definition,
+            )
         ]
         if sum(kinds) != 1:
             raise PydanticCustomError(
                 "expression_node",
-                "an expression node is one of column, number, mapped, op, case, definition",
+                "an expression node is one of column, number, mapped, op, case, sqrt, definition",
             )
         if (self.op is not None) != (self.left is not None and self.right is not None) or (
             self.op is None and (self.left is not None or self.right is not None)
@@ -523,7 +540,7 @@ class Expression(BaseModel):
 
     def size(self) -> int:
         """Its nodes, a case's branches' and the numbers its conditions compare too."""
-        inside = [e for e in (self.left, self.right) if e is not None]
+        inside = [e for e in (self.left, self.right, self.sqrt) if e is not None]
         if self.case is not None:
             inside += [b.then for b in self.case.branches]
             inside += [self.case.otherwise] if self.case.otherwise is not None else []
@@ -543,7 +560,7 @@ class Expression(BaseModel):
                 found += condition_columns(b.when)
                 found += b.then.columns()
             return found + (self.case.otherwise.columns() if self.case.otherwise else [])
-        return [c for e in (self.left, self.right) if e is not None for c in e.columns()]
+        return [c for e in (self.left, self.right, self.sqrt) if e is not None for c in e.columns()]
 
 
 # The most branches a case or a set of labels holds.
@@ -602,11 +619,29 @@ class NumbersCompared(BaseModel):
         return self
 
 
+class ColumnsCompared(BaseModel):
+    """Two columns of the same row compared with each other (definition table
+    cond.columns): the row's value of one with its value of the other, both of one kind (a
+    number with a number, a text, a date or a time with one of its own type), as stored. A
+    row of no value on either side holds no comparison, `!=` none either."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column: ColumnRef = Field(
+        description="견주는 컬럼 (조건을 거는 행의 테이블, 또는 N:1 조인으로 닿는 테이블)"
+    )
+    op: CompareOp
+    other: ColumnRef = Field(
+        description="같은 행에서 견줄 다른 컬럼 (값이 아니라 컬럼): 출발지와 도착지가 다른 행처럼"
+    )
+
+
 class ConditionTree(BaseModel):
     """A node of a condition tree (definition table cond.tree): the rows where every one of
     its conditions holds (all_of), at least one (any_of) or none (none_of); or a leaf that
-    is no column's condition: a number computed on each row compared (compared), or a
-    group's figure compared (figure: the branches of a measure's labels only). Its other
+    is no column's condition: a number computed on each row compared (compared), two
+    columns of the row compared (columns), or a group's figure compared (figure: the
+    branches of a measure's labels only). Its other
     leaves are Conditions on a column, each read as a filter is. Exactly one of them."""
 
     model_config = ConfigDict(extra="forbid")
@@ -622,6 +657,11 @@ class ConditionTree(BaseModel):
     )
     compared: NumbersCompared | None = Field(
         default=None, description="행마다 계산한 수를 숫자나 다른 식과 견주는 조건"
+    )
+    columns: ColumnsCompared | None = Field(
+        default=None,
+        description="같은 행의 두 컬럼을 서로 견주는 조건 (수가 아닌 글자·날짜 컬럼도): "
+        "어느 쪽이든 값이 없는 행은 맞지 않는다",
     )
     figure: MeasureCompare | None = Field(
         default=None,
@@ -642,14 +682,15 @@ class ConditionTree(BaseModel):
             bool(self.any_of),
             bool(self.none_of),
             self.compared is not None,
+            self.columns is not None,
             self.figure is not None,
             self.definition is not None,
         ]
         if sum(kinds) != 1:
             raise PydanticCustomError(
                 "condition_node",
-                "a condition tree node is one of all_of, any_of, none_of, compared, figure, "
-                "definition",
+                "a condition tree node is one of all_of, any_of, none_of, compared, columns, "
+                "figure, definition",
             )
         return self
 
@@ -661,13 +702,15 @@ class ConditionTree(BaseModel):
 
 def condition_leaves(
     c: Condition | ConditionTree,
-) -> Iterator[Condition | NumbersCompared | MeasureCompare]:
+) -> Iterator[Condition | NumbersCompared | ColumnsCompared | MeasureCompare]:
     """Every leaf of a condition (itself, when it is one), in order: a held definition not
     yet expanded holds none."""
     if isinstance(c, Condition):
         yield c
     elif c.compared is not None:
         yield c.compared
+    elif c.columns is not None:
+        yield c.columns
     elif c.figure is not None:
         yield c.figure
     else:
@@ -735,6 +778,8 @@ def condition_columns(c: Condition | ConditionTree) -> list[tuple[str, str]]:
             found.append((x.table, x.column))
         elif isinstance(x, NumbersCompared):
             found += x.expression.columns() + (x.other.columns() if x.other else [])
+        elif isinstance(x, ColumnsCompared):
+            found += [(x.column.table, x.column.column), (x.other.table, x.other.column)]
     return found
 
 
@@ -805,13 +850,23 @@ class Measure(BaseModel):
         description="지표의 조건이 dynamics가 sticky인 값을 거를 때만 반드시: entries(그날 새로 "
         "그 값이 된 대상) 또는 holders(그날 그 값인 대상). 그 밖에는 비움",
     )
-    aggregation: Aggregation | Literal["first", "last"] | None = Field(
+    aggregation: Aggregation | Literal["first", "last", "list"] | None = Field(
         default=None,
         description="지표가 없을 때만. first·last: 대상마다 by 컬럼 순으로 첫·마지막 행의 "
-        "column 값 (예: 첫 결제의 유형)",
+        "column 값 (예: 첫 결제의 유형). list: 그룹마다(차원이 없으면 전체) 행들의 column "
+        "값을 separator로 이어 붙인 한 문자열 (예: 쉼표로 이은 이름들). 행마다 하나씩이라 "
+        "같은 값도 거듭 나오고, 값이 없는 행은 빼며, 값이 하나도 없으면 null",
     )
     by: str | None = Field(
-        default=None, description="first·last의 순서 컬럼 (같은 테이블의 시간 컬럼)"
+        default=None,
+        description="first·last의 순서 컬럼 (같은 테이블의 시간 컬럼). list에서는 질문이 "
+        "순서를 말할 때만 그 순서의 컬럼 (안쪽 질의의 순위 수치 m0… 포함). 비우면 값 순",
+    )
+    descending: bool = Field(
+        default=False, description="list에서 by가 큰 값부터일 때만 true (상위 n개를 높은 순으로)"
+    )
+    separator: str = Field(
+        default=", ", description="list의 구분자. 질문이 다른 구분자를 말할 때만 바꾼다"
     )
     rows_in: list[RowsIn] = Field(
         default=[],
@@ -853,6 +908,18 @@ class Measure(BaseModel):
         "한 값",
     )
     label: str = Field(description="결과 컬럼 이름(한국어)")
+    # The decimal places the question (or the person's answer) asks this figure shown in:
+    # rounded where the answer shows it, never where it is ordered, cut or computed from
+    # (definition table measure.decimals).
+    decimals: int | None = Field(
+        default=None,
+        ge=0,
+        le=6,
+        description="질문(이나 사용자 답)이 이 수치를 소수 몇째 자리까지 보이라고 할 때만 그 "
+        "자리 수 (소수 둘째 자리까지, rounded to 2 decimal places: 2. 정수로 반올림: 0). 비율을 "
+        "퍼센트로 보일 때도 퍼센트의 자리 수. 순위·정렬·상위 n·다른 값의 계산은 반올림 전 "
+        "값으로 한다. 말하지 않았으면 null",
+    )
     derive: Derived | None = Field(
         default=None,
         description="다른 측정값들로 만든 값(차이·비중·누적·증감률 등). "
@@ -1054,6 +1121,12 @@ class Option(BaseModel):
     # period said without one): the code's, carried so a later question reads the pick
     # by it, never by the option's words.
     year: SkipJsonSchema[int | None] = Field(default=None, exclude_if=lambda value: value is None)
+    # The executable definition a document's formula offered for another word is minted into
+    # (definition_choice.definition_option; core.query.held.HeldDefinition, as stored): the
+    # code's, carried so the pick holds it as the person's (terms.term_from_option).
+    held: SkipJsonSchema[dict[str, Any] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def _server_join_choice(self, info: ValidationInfo) -> Self:
@@ -1061,6 +1134,8 @@ class Option(BaseModel):
             raise PydanticCustomError("join_choice_server_only", "join_path is server-issued")
         if self.year is not None and (info.context or {}).get("model"):
             raise PydanticCustomError("year_server_only", "year is server-issued")
+        if self.held is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("held_server_only", "held is server-issued")
         return self
 
 
@@ -1394,7 +1469,8 @@ class QuerySpec(BaseModel):
     filters: list[Condition | ConditionTree] = Field(
         default=[],
         description="질문의 행 조건: 모두 맞는 행만(AND). 서로 다른 컬럼의 또는(OR)·아닌(NOT)과 "
-        "행마다 계산한 수의 비교는 조건 나무(any_of·all_of·none_of·compared)로",
+        "행마다 계산한 수의 비교, 같은 행의 두 컬럼끼리의 비교는 조건 나무"
+        "(any_of·all_of·none_of·compared·columns)로",
     )
     # Which figure in time the question asks for, in its own words: a count over the
     # period ("7월 활성 유저 수"), the state of each day ("그날 기준", "보유"), a total

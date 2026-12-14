@@ -117,11 +117,14 @@ def definitions_of(document: Document, analysis: DocumentAnalysis) -> list[Docum
                 document_id=document.id,
                 document_name=document.name,
                 i18n=_statement_forms(s, written),
+                formula=s.formula,
                 **_shaped(s),
             )
         elif held.negated is not None and (s.shape is None or s.shape.negated):
             # The same words said again: turned around, or of no shape read, if either is.
             held.negated = None if s.shape is None else True
+        if not held.formula:
+            held.formula = s.formula
         for concept in (entities[e].concept for e in s.entities if e in entities):
             if concept not in held.concepts:
                 held.concepts.append(concept)
@@ -832,6 +835,39 @@ def _hold(
     raise ExpansionConflict("The definition's decision is being written; retry")
 
 
+def registered_first(
+    found: list[DocumentDefinition],
+) -> tuple[list[DocumentDefinition], list[tuple[DocumentDefinition, str]]]:
+    """The definitions of a document registered, at most MOST_DEFINITIONS, and those left
+    with why (2026-12-08 audit: a glossary of 197 had its formulas after the hundredth).
+    A word another definition says by its short form ("MCR" beside "Mesh Complexity Ratio
+    (MCR)") with the same formula or words is that one's alias: the longer is read by
+    both forms (word_forms). Formulas first, then metrics, then the rest, each in the
+    analysis's order."""
+    from core.query.definition_choice import word_forms
+
+    shorts: dict[str, list[DocumentDefinition]] = {}
+    for d in found:
+        for form in word_forms(d.word)[1:] if d.word else []:
+            shorts.setdefault(word(form), []).append(d)
+    left: list[tuple[DocumentDefinition, str]] = []
+    distinct: list[DocumentDefinition] = []
+    for d in found:
+        longer = [
+            e
+            for e in shorts.get(word(d.word), [])
+            if e is not d
+            and ((d.formula and d.formula == e.formula) or prose(d.meaning) == prose(e.meaning))
+        ]
+        if longer:
+            left.append((d, f"alias_of:{longer[0].word}"))
+        else:
+            distinct.append(d)
+    ranked = sorted(distinct, key=lambda d: 0 if d.formula else 1 if d.kind == "metric" else 2)
+    left += [(d, "capped") for d in ranked[MOST_DEFINITIONS:]]
+    return ranked[:MOST_DEFINITIONS], left
+
+
 def registration_run(
     document: Document, analysis: DocumentAnalysis, read_on: int | None = None
 ) -> str:
@@ -860,13 +896,16 @@ def register(
     their own, of the version read on (registration_run), the analysis's own left as they
     were (an observation is made once: the same one read otherwise is a conflict)."""
     read_on = current.version if again and current is not None else None
-    found = definitions_of(document, analysis)
-    if len(found) > MOST_DEFINITIONS:
+    found, left = registered_first(definitions_of(document, analysis))
+    if left:
         log.warning(
-            "document.definitions_capped",
-            extra={"document": document.id, "definitions": len(found)},
+            "document.definitions_left",
+            extra={
+                "document": document.id,
+                "definitions": len(found) + len(left),
+                "left": [{"word": d.word, "why": why} for d, why in left],
+            },
         )
-        found = found[:MOST_DEFINITIONS]
     ids = []
     carded: set[str] = set()
     kept: set[str] = set()
@@ -939,7 +978,9 @@ def register(
             references=definition.citations,
             # Its words in other languages are no part of what was observed: kept apart
             # (candidate_texts), so preparing them makes no candidate and moves no case.
-            original={"statement": definition.model_dump(mode="json", exclude={"i18n"})},
+            # Nor its formula as written: kept with what it is held as (_keep_pending), so an
+            # analysis before it observed the same definition.
+            original={"statement": definition.model_dump(mode="json", exclude={"i18n", "formula"})},
             original_family=source_family(document.sha256),
         )
         ids.append(candidate.id)
@@ -1122,6 +1163,16 @@ def pending(
             break
         after = following
     return found
+
+
+def pending_revision(records: ExpansionRepository, knowledge: Any) -> Callable[[str], object]:
+    """What moves whenever `pending` may read otherwise, read as it is now in any process
+    (QuestionRunner.definitions_revision): the registry's revision (each write of its rows:
+    a definition registered, rewritten or pruned, a card or candidate decided, an extraction
+    blocked) and the evidence's (`knowledge.source_revision`: a document withdrawn, as it
+    is deleted). A document's analysis begun again is neither until it registers what it
+    reads: its definitions are those it registered last until then."""
+    return lambda project: (records.revision(project), knowledge.source_revision(project))
 
 
 def unread_documents(records: ExpansionRepository, project: str) -> list[str]:
@@ -1353,6 +1404,58 @@ def with_texts(records: ExpansionRepository, document: Document, analysis: Docum
             rows, following = records.page(document.project_id, prefix, 100, after)
             for row in rows:
                 count += _with_texts(records, document, row.key, worded)
+            if following is None:
+                break
+            after = following
+    return count
+
+
+def with_formulas(
+    records: ExpansionRepository,
+    document: Document,
+    statements: Sequence[DocumentStatement],
+    current: KnowledgeSnapshot | None,
+    *,
+    apply: bool = True,
+) -> int:
+    """The formulas the document's published analysis writes (its `statements`, each with
+    the formula its segment writes: core.documents.extract.with_written_formulas), carried
+    onto its definitions registered before they were kept (knoria_ops formulas-backfill):
+    each card's and pending note's alternative of this document, of the same word and
+    meaning, takes its statement's formula; one read as the document's words is read again
+    on `current` (formulas) for the columns the formula names. Nothing else of a card
+    changes: no candidate is made, nothing observed (the formula is no part of what was).
+    How many rows were written; without `apply`, how many would be (nothing written)."""
+    by_words: dict[tuple[str, str], str] = {}
+    for s in statements:
+        if s.formula:
+            by_words.setdefault((word(" ".join(s.term.split())), prose(s.text)), s.formula)
+
+    def formulated(d: DocumentDefinition) -> DocumentDefinition:
+        found = by_words.get((word(d.word), prose(d.meaning)))
+        if d.document_id != document.id or not found or d.formula == found:
+            return d
+        now = d.model_copy(update={"formula": found})
+        if current is not None and now.read_as_words:
+            now = formulas(current, now.model_copy(update={"named": [], "read_as_words": False}))
+        return now
+
+    count = 0
+    for prefix in (CONTEXT, f"{PENDING}{document.id}#"):
+        after = ""
+        while True:
+            rows, following = records.page(document.project_id, prefix, 100, after)
+            for row in rows:
+                if apply:
+                    count += _with_texts(records, document, row.key, formulated)
+                elif row.key.startswith(CONTEXT):
+                    held = _held(row.data)
+                    count += [formulated(d) for d in held] != held
+                else:
+                    before = DocumentDefinition.model_validate(
+                        row.data["definition"], context=STORED
+                    )
+                    count += formulated(before) != before
             if following is None:
                 break
             after = following

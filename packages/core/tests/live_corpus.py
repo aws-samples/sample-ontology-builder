@@ -1,6 +1,7 @@
-"""Where the local corpus of real questions is (docs/local/golden/live-r6.json, never
+"""Where the local corpus of real questions is (docs/local/golden/live-r7.json, never
 committed: it names a customer's tables; an expectation revised is a new revision of the
-file, the older ones kept for the checkouts that read them): this checkout's, else the
+file, the older ones kept for the checkouts that read them; r7: a time bucket's rows the
+buckets of rows unless asked to fill, empty.zero 2026-12-08): this checkout's, else the
 main checkout's, found through the git common dir as precommit finds its identifier
 list, so a test run in any worktree reads it. Missing, a local run fails with the path
 (a gate that passes because it did not run would hide that a worktree skipped the
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[3]
-RELATIVE = Path("docs/local/golden/live-r6.json")
+RELATIVE = Path("docs/local/golden/live-r7.json")
 LOCAL_ONLY = "the live corpus is local only"
 
 

@@ -93,8 +93,8 @@ AgentCore 세션이 종료된 뒤 `1`로 활성화한다. 기본값은 `0`이며
 - 모델 프롬프트·SQL 규칙은 변경하지 않았다. 실제 완료 시간에는 질문 전용 worker의
   대기 시간이 포함되므로 배포 후 throttle·queue·첫 응답·완료 시간을 확인한다.
   MCP 질문 worker의 동시성 4·900초 제한은 유지한다. 기본 챗봇 질문 worker는 20이다
-  (사용자당 실행 질문 2개, 동시에 묻는 10명). 스택의 예약 동시성 합은 83이므로 계정의
-  Lambda 동시성 한도가 183 이상이어야 한다(기본 1,000, `aws lambda get-account-settings`).
+  (사용자당 실행 질문 2개, 동시에 묻는 10명). 스택의 예약 동시성 합은 100이므로 계정의
+  Lambda 동시성 한도가 200 이상이어야 한다(기본 1,000, `aws lambda get-account-settings`).
   `ChatQuestionsThrottles`나 `ChatQuestionsDropped`가 울리면 동시성을 올리고 합을 다시 본다.
 
 ## answerer 권한 축소 (기본 챗봇 MCP 전환의 다음 릴리스, 완료)
@@ -206,7 +206,7 @@ HTTP API에는 web ACL을 붙일 수 없다. 원점으로 직접 보낸 위조 �
 
 모델 호출을 새로 더하면 `scripts/model_smoke.py`의 `paths()`에 그 경로(요청과 답의 검증)를 함께 더한다. 경로가 닿지 않는 호출 위치가 있으면 model-smoke가 "model call sites no path reached"로 배포를 막는다(2026-11-20, 고치기 채우기와 빈틈 요약).
 
-질문에 쓸 모델은 `questionModels`(infra main.ts)와 `application.settings.QUESTION_MODELS`가 같은 목록이다(test_question_models). Claude만 둔다. 넣기 전에 `env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/model_smoke.py --model <id>`로 질문 경로의 요청(intent, sparql, direct, linking, review, terms, shapes)이 모두 받아지는지 본다: 강제 tool_choice를 받지 않는 모델(Sonnet 5.5, Opus 5.5)은 답하지 못한다. 목록을 바꾸면 워커와 answerer 역할의 InvokeModel 대상이 바뀌므로 cdk diff에 IAM 변경으로 보인다.
+질문에 쓸 모델은 `questionModels`(infra main.ts)와 `application.settings.QUESTION_MODELS`가 같은 목록이다(test_question_models). Claude만 둔다. 넣기 전에 `env -u AWS_BEARER_TOKEN_BEDROCK mise exec -- uv run python scripts/model_smoke.py --model <id>`로 질문 경로의 요청(intent, sparql, direct, linking, review, terms, shapes)이 모두 받아지는지 본다. Sonnet 5.5와 Opus 5.5는 강제 tool_choice를 거절하므로 클라이언트가 그 요청을 구조화 출력이나 모델이 고르는 도구 호출로 바꿔 보낸다(`packages/adapters/models/forced_tool.py`). 목록을 바꾸면 워커와 answerer 역할의 InvokeModel 대상이 바뀌므로 cdk diff에 IAM 변경으로 보인다.
 
 ## 기다리는 변경 묶음의 색인 (pending-index 배포)
 
@@ -504,3 +504,54 @@ push가 기다리기에는 긴 두 게이트를 GitLab의 예약 파이프라인
 이는 검증 차단 표식과 감사를 원자적으로 쓰며 KMS 키를 삭제하지 않는다. 앱 롤백으로
 키 목록이 되돌아가도 폐기 표식은 존중된다. 테이블 백업 복구는 maintenance 아래서
 키 정책·owner epoch를 함께 검토하고, 필요하면 새 키로 재로그인을 요구한다.
+
+## 새 DB 사용자 비밀번호 키 (CloudFront 필드 수준 암호화)
+
+연결 시작(`POST /api/projects/{id}/connections/start`, form)의 `password` 필드는 CloudFront가
+가장자리에서 암호화한다(`packages/infra/constructs/password-field-encryption.ts`). 그래서 API,
+요청이 지나는 곳, 로그는 암호문만 본다. 설치 ID가 있는 App에만 있다(JDBC 연결 방식 B와 같다).
+
+- **키**: 세대마다 KMS 비대칭 키 하나(RSA_2048, ENCRYPT_DECRYPT)를 만든다. 개인 반쪽은 KMS를
+  떠나지 않는다(내보낼 수 없다). 키 정책의 Deny 한 문장이 provisioner 역할이 아닌 모든 주체에게
+  `kms:Decrypt`와 `kms:ReEncrypt*`를 막는다. 계정 루트와 관리자도 막힌다. IAM이 무엇을 주든
+  같다. provisioner 역할의 IAM 허용에는 `kms:EncryptionAlgorithm = RSAES_OAEP_SHA_256` 조건이
+  붙는다.
+- **공개 키**: 배포 때 배포용 함수(`assets/kms-public-key`, `kms:GetPublicKey`만, 그 키에만)가 KMS
+  공개 키(DER)를 PEM으로 바꿔 CloudFront PublicKey `knoria-<id>-conn-password-<세대>`에 넣는다.
+  저장소, 템플릿, 출력, 파라미터에는 키 재료가 없다.
+- **읽기**: provisioner가 AWS Encryption SDK로 메시지를 읽고, 데이터 키는 KMS `Decrypt`로 푼다.
+  CloudFront가 암호화하지 않은 값(execute-api로 직접 보낸 값, 다른 키나 provider의 값)은
+  `password_unreadable`로 거절한다. 그때는 아무것도 만들지 않고 연결 기록도 지운다.
+- **세대 설정**: `KNORIA_PASSWORD_KEY_GENERATIONS`(JSON 목록, 기본 `["1"]`)와
+  `KNORIA_ACTIVE_PASSWORD_KEY_GENERATION`(기본 `1`)으로 정한다. 두 계정 모두 같은 방법을 쓴다.
+  세대 이름은 영문, 숫자, `-`로 24자 이내다.
+
+### 교체 (rotation)
+
+KMS는 비대칭 키를 자동으로 교체하지 않는다. 새 세대를 더하고 옛 세대를 뺀다. 암호문 하나는
+요청 하나 동안만 쓰이므로 옛 세대로 다시 풀어야 할 데이터는 없다.
+
+1. `KNORIA_PASSWORD_KEY_GENERATIONS='["1","2"]' KNORIA_ACTIVE_PASSWORD_KEY_GENERATION=2 mise run deploy-app`
+   - 세대 2의 KMS 키, PublicKey, 프로필이 생긴다.
+   - 설정(config)의 form 프로필이 세대 2로 바뀐다.
+   - provisioner는 두 세대를 다 읽는다.
+2. CloudFront가 바뀐 설정을 모든 가장자리에 퍼뜨릴 때까지 기다린다(보통 몇 분, 넉넉히 30분).
+   그동안 세대 1로 암호화된 요청도 읽힌다.
+3. `KNORIA_PASSWORD_KEY_GENERATIONS='["2"]' KNORIA_ACTIVE_PASSWORD_KEY_GENERATION=2 mise run deploy-app`
+   - 세대 1의 프로필과 PublicKey가 지워진다.
+   - KMS 키는 30일 대기 뒤 지워진다(`aws kms cancel-key-deletion`으로 그 안에 되살릴 수 있다).
+   - 2를 너무 일찍 끝내면 옛 세대로 암호화된 요청 하나가 `password_unreadable`로 거절될 수 있다.
+     사람은 비밀번호를 다시 넣으면 된다.
+4. 다음 배포부터는 두 값을 배포 설정(local.env)에 `["2"]`, `2`로 둔다. 빼면 기본값(세대 1)으로
+   돌아가 새 세대 1을 만들고 세대 2를 한 번에 지운다. 두 단계 없이 교체되는 것이다.
+
+### 확인 (비밀번호를 드러내지 않고, 고객에게 보이는 것을 만들지 않고)
+
+- `aws cloudfront list-field-level-encryption-configs`, `get-field-level-encryption-profile`: 설정의
+  form 프로필이 활성 세대인지, 모르는 content type과 query arg 프로필을 거절하는지 본다.
+- `aws cloudfront get-distribution-config`: `/api/projects/*/connections/start` behavior가
+  `/api/*`보다 앞에 있고 `FieldLevelEncryptionId`가 그 설정인지 본다.
+- `aws kms get-key-policy`: Deny 문장의 `aws:PrincipalArn`이 provisioner 역할인지 본다.
+- 가장자리 확인(가짜 프로젝트 ID, 토큰 없음): JSON body로 `/connections/start`에 보내면
+  CloudFront가 막고(4xx, API 로그에 요청 없음), form으로 보내면 API까지 가서 401이 된다.
+  비밀번호 칸에는 임의 문자열을 쓴다.

@@ -15,11 +15,13 @@ records whether the question edits it, and the SQL and QuerySpec writers what of
 remove or replace (`SqlEdit`; spec_edit.SpecEdit, whose spec is held to the rest by
 structure there); code checks that the SQL keeps the rest (`unkept`): every condition of
 the previous SQL on a catalog column, its top N, its first sort key, what it groups by, its
-columns by name. A condition the edit adds holds at every step that reads those rows
-(`unplaced`): a CTE or subquery ranking or limiting a table's rows without it picks its top
-N from rows the condition does not keep (a restated threshold applied after the CTE that
-ranked the series: other series ranked first). What it drops unlisted, and what it adds
-too late, is sent back once and together, as SQL that fails to run is.
+columns by name, a column's values joined into one text by the same characters, or
+written as JSON or an array, still so (joined_text). A condition the edit adds holds at
+every step that reads those rows (`unplaced`): a CTE or subquery ranking or limiting a
+table's rows without it picks its top N from rows the condition does not keep (a restated
+threshold applied after the CTE that ranked the series: other series ranked first). What
+it drops unlisted, and what it adds too late, is sent back once and together, as SQL that
+fails to run is.
 
 The path that wrote the previous answer is asked first to edit it (`preferred`); the
 QuerySpec path, shown SQL another path wrote, steps aside (FOLLOWS_ELSEWHERE) when its
@@ -42,6 +44,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.tokens import TokenType
 
 from core.prompts import text
+from core.query.joined_text import in_sql as joined_in
 from core.query.notes import Note, note
 from core.query.path import Path
 from core.query.spec import ROWS_SHOWN, QuerySpec
@@ -77,6 +80,12 @@ class PreviousAnswer:
     spec: QuerySpec | None = None
     sparql: str = ""
     tables: frozenset[str] = frozenset()
+    # Exact scalar dimension columns whose names were shown by the previous rendered answer.
+    named_dimensions: frozenset[tuple[str, str, str]] = frozenset()
+    # Visible user wording for display limits retained by a purely additive follow-up.
+    display_words: tuple[str, ...] = ()
+    # Visible instructions attached to this one answer, for an explicit row-only restriction.
+    rank_words: tuple[str, ...] = ()
 
 
 _previous: ContextVar[PreviousAnswer | None] = ContextVar("previous_answer", default=None)
@@ -217,8 +226,10 @@ def unkept(
     and qualifiers aside; its top N (a LIMIT within the rows shown) nowhere in `sql`; its
     first sort key, when both sort by an output, another; what a SELECT of it groups by
     on catalog columns (a position read as the output it names) that no SELECT of `sql`
-    groups by; an output column of its no output of `sql` names. Ontop's null tests are
-    its translation's bindings, not conditions said. Empty: all kept, or either does not
+    groups by; an output column of its no output of `sql` names, or one of its values
+    joined into one text by a separator (or written as JSON or an array) that `sql`
+    writes otherwise under its name (`_shown_otherwise`). Ontop's null tests are its
+    translation's bindings, not conditions said. Empty: all kept, or either does not
     parse."""
     before, after = _parsed(authored(previous.sql)), _parsed(sql)
     if before is None or after is None:
@@ -235,6 +246,7 @@ def unkept(
             for name in previous.columns
             if name.casefold() not in names and name.casefold() not in dropped
         ]
+        lost += _shown_otherwise(previous, sql, dropped)
     held = {_normal(node) for node in after.walk() if isinstance(node, exp.Condition)}
     touched = {
         word for c in listed.get("conditions", []) for word in _words(f"{c.previous} {c.now}")
@@ -261,6 +273,32 @@ def unkept(
             for key, said in _grouping(before, catalog).items()
             if key not in grouped
         ]
+    return lost
+
+
+def _shown_otherwise(previous: PreviousAnswer, sql: str, dropped: set[str]) -> list[str]:
+    """Each output column of `previous` whose values its SQL joins into one text by a
+    separator, or writes as JSON or an array, that `sql` writes otherwise under the same
+    name (joined_text.in_sql: by other characters, as JSON for joined text, as joined
+    text for JSON), unless `changed` lists it (`dropped`): a follow-up keeps the form the
+    person saw (2026-12-10, museum_6). Its separator is kept as the characters the
+    previous SQL wrote, exactly: a stored answer keeps no record of whether the person
+    fixed them or named a mark alone (the record asked_outputs.joins_as_asked reads is
+    the writer's, never stored), so the characters they saw are held, as spec_edit holds
+    a list measure's separator; other characters are the edit's to list in `changed`. A
+    column either SQL does not tell is not read; JSON and an array are not told apart here
+    (asked_outputs holds an output to its form)."""
+    before, after = joined_in(authored(previous.sql)), joined_in(sql)
+    lost: list[str] = []
+    for name in previous.columns:
+        key = name.casefold()
+        if key in dropped or key not in before or key not in after:
+            continue
+        was = before[key]
+        if was == after[key]:
+            continue
+        said = f"as text joined by {was!r}" if was is not None else "as JSON or an array"
+        lost.append(f"{name!r} {said}")
     return lost
 
 

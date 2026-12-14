@@ -19,10 +19,15 @@ A figure is left out only after this conversation asked for what it needs and di
 it (left_unasked): one left out on first sight is sent back once to be asked, and asked
 back if left out so again (BIRD-Interact 2026-12-05: 17 and 21 turns of a run left out
 "the formula for revenue per view", "the cut-off for 'high engagement'" never asked, asks
-123 to 107 per run, follow-up accuracy 26.0 to 19.0).
+123 to 107 per run, follow-up accuracy 26.0 to 19.0). A word asked and answered that the
+answer does not leave out is what the figure is computed from, never what it lacks: its
+`needs` naming it says nothing of whether the figure was asked (BIRD-Interact 2026-12-09:
+'the classification' left out for the category cut-offs on the Battery Efficiency Ratio,
+a ratio whose formula the person gave, and the classification never asked).
 """
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
 from core.knowledge.model import KnowledgeSnapshot, TermRef
@@ -166,22 +171,38 @@ def asked_again(
     return None
 
 
-def _asked_for(snapshot: KnowledgeSnapshot, formulas: Iterable[str]) -> list[str]:
-    """The words this conversation asked for what a figure needs and did not get: each word
-    asked how it is computed (`formulas`), and each term of the conversation (its word and
-    synonyms) whose mapping was proposed and none taken, or whose word was asked so."""
+@dataclass(frozen=True)
+class _Asked:
+    """One thing this conversation asked for what a figure needs, by its words; `declined`:
+    a mapping proposed and none taken, an answer known not to give it."""
+
+    words: tuple[str, ...]
+    declined: bool = False
+
+    def named_by(self, text: str) -> bool:
+        """Whether one of its words is written whole in `text`."""
+        from core.query.untold_values import _said
+
+        return any(_said(w, [text]) for w in self.words)
+
+
+def _asked_for(snapshot: KnowledgeSnapshot, formulas: Iterable[str]) -> list[_Asked]:
+    """What this conversation asked for what a figure needs: each word asked how it is
+    computed (`formulas`, whatever the reply said), and each term of the conversation (its
+    word and synonyms) whose mapping was proposed and none taken, or whose word was asked
+    so."""
     from core.query.untold_values import _folded
 
-    asked = [w for w in formulas if w.strip()]
-    folded = {_folded(w).strip() for w in asked}
+    asked = [_Asked((w,)) for w in formulas if w.strip()]
+    folded = {_folded(w).strip() for a in asked for w in a.words}
     for t in snapshot.terms:
         if not t.source.startswith("conversation:"):
             continue
         proposal = t.assumption
         declined = proposal is not None and bool(proposal.offered) and not proposal.agreed
-        words = [t.term, *t.synonyms]
+        words = tuple(w for w in (t.term, *t.synonyms) if w.strip())
         if declined or any(_folded(w).strip() in folded for w in words):
-            asked += [w for w in words if w.strip()]
+            asked.append(_Asked(words, declined))
     return asked
 
 
@@ -189,13 +210,22 @@ def left_unasked(
     snapshot: KnowledgeSnapshot, outputs: Sequence[AskedOutput], formulas: Iterable[str]
 ) -> list[AskedOutput]:
     """Each figure left out (asked_outputs.left_out) that this conversation never asked for
-    what it needs: no word asked so (_asked_for; `formulas`, the words asked how they are
-    computed) is written whole in the words it is asked by or in its `needs`. Left out so,
-    it is asked back, never answered as a part (2026-12-05)."""
-    from core.query.untold_values import _said
-
-    words = _asked_for(snapshot, formulas)
-    return [o for o in left_out(outputs) if not any(_said(w, [o.asked, o.needs]) for w in words)]
+    what it needs: no word asked (_asked_for; `formulas`, the words asked how they are
+    computed) is written whole in the words it is asked by, and none whose answer did not
+    give it in its `needs`. Not given: a mapping proposed and none taken, or a word this
+    answer leaves out too, written in the words a figure it leaves out is asked by. A word
+    answered that the answer does not leave out is in hand: what the figure is computed
+    from, never what it lacks. Left out so, it is asked back, never answered as a part
+    (2026-12-05)."""
+    asked = _asked_for(snapshot, formulas)
+    kept_out = left_out(outputs)
+    ungiven = [a for a in asked if a.declined or any(a.named_by(o.asked) for o in kept_out)]
+    return [
+        o
+        for o in kept_out
+        if not any(a.named_by(o.asked) for a in asked)
+        and not any(a.named_by(o.needs) for a in ungiven)
+    ]
 
 
 # How a writer asks a figure's formula or criterion back: the spec's clarify, the SQL's

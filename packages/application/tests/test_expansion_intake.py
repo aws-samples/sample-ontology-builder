@@ -420,6 +420,70 @@ def test_an_analysis_writes_its_decisions_first_and_its_receipts_while_time_is_l
     assert left == 0 and len(receipts(registry)) == 39
 
 
+def test_a_change_its_schema_refuses_is_left_out_and_the_rest_of_the_source_registered(caplog):
+    """A name the analysis wrote that its slug (assemble._slug) leaves no identifier of (a
+    name in Korean alone is empty, one may begin with a digit) fails the pattern MetricAdd's
+    and ConceptAdd's names keep: listing the source's changes ended on it, so none of its
+    decisions or receipts was registered, in any round of the publish. It is left out, said
+    by its kind and fields alone; the rest of the source is registered."""
+    from application.knowledge.identifier_store import InMemoryIdentifierRepository
+    from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+    from core.knowledge.model import ColumnKnowledge, Concept, TableKnowledge
+
+    def keyed(name, column):
+        return TableKnowledge(
+            id=f"db.{name}", database="db", name=name, source_id="source",
+            columns=[ColumnKnowledge(name=column, type="string")], unique_sets=[[column]],
+        )  # fmt: skip
+
+    artifacts, knowledge = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    known = _metrics_snapshot(4)
+    for i, name in ((1, ""), (2, "1st_purchase")):
+        known.metrics[i] = known.metrics[i].model_copy(
+            update={"id": f"db.users.{name}", "name": name, "label": f"Metric {i}"}
+        )
+    # Each concept the identity of a table of the source (concepts.derive_concepts).
+    known.tables += [keyed("devices", "device_id"), keyed("customers", "customer_id")]
+    known.concepts = [
+        Concept(name="2fa_device", label="2FA device", identifiers=["db.devices.device_id"]),
+        Concept(name="customer", label="Customer", identifiers=["db.customers.customer_id"]),
+    ]
+    publish_version(artifacts, knowledge, known, origin="t", applied="approved", replaces=None)
+    analysed = known.model_copy(deep=True)
+    analysed.version = 2
+    # One metric computed otherwise by the new analysis: a decision; the rest receipts.
+    analysed.metrics[0] = analysed.metrics[0].model_copy(
+        update={
+            "proposed": analysed.metrics[0].model_copy(update={"aggregation": "avg"}),
+            "proposed_by": "run",
+        }
+    )
+    publish_version(artifacts, knowledge, analysed, origin="run", applied="automatic", replaces=1)
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    registry.records.knowledge_version = knowledge.pointer
+    keep_readings(registry.records, analysed, "run")
+    intake = ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), knowledge)
+    [decision], left = intake.register_analysis(analysed, "run", "source")
+    assert left == 0
+    assert registry.candidate("p", decision).kind == "metric.add"
+    rows = registry.records.page("p", "OBSERVATION#", 100)[0]
+    assert sorted(r.data["observation"]["locator"] for r in rows) == [
+        "concept:customer",
+        "metric:db.users.m0",
+        "metric:db.users.m3",
+    ]
+    said = sorted(m for m in caplog.messages if m.startswith("expansion.change_unread"))
+    assert said == [
+        "expansion.change_unread kind=concept.add fields=name",
+        "expansion.change_unread kind=metric.add fields=name",
+        "expansion.change_unread kind=metric.add fields=name",
+    ]
+    assert "1st_purchase" not in caplog.text and "2fa_device" not in caplog.text
+    # Written again by a retry of the same run: the same, none twice, nothing left.
+    assert intake.register_analysis(analysed, "run", "source") == ([decision], 0)
+    assert len(registry.records.page("p", "OBSERVATION#", 100)[0]) == 3
+
+
 def test_a_default_filter_s_unreached_columns_are_one_decision_for_a_person():
     """A person's default filter ("our company") that does not
     reach a table of the analysed source holding its kind of column is proposed as one

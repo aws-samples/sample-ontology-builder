@@ -25,8 +25,11 @@ from core.query.spec import CompareOp, Condition, ConditionTree, Expression, Exp
 
 # A conversation's definition's id: this prefix and its hash.
 SESSION_PREFIX = "d"
-# The project's own, reserved for later units: a metric's formula, a document's.
+# The project's own: a metric's formula (reserved for a later unit), a document's
+# (core.query.document_held: a formula its segment writes, held for a question saying its
+# word, source-based and not approved).
 RESERVED_PREFIXES = ("metric:", "doc:")
+DOCUMENT_PREFIX = "doc:"
 
 Role = Literal["weight", "addend", "divisor", "threshold", "mapped"]
 
@@ -72,8 +75,11 @@ class HeldDefinition(BaseModel):
             self.condition is not None
         ):
             raise PydanticCustomError("held_kind", "a held definition is the kind it holds")
-        if not self.id.startswith(SESSION_PREFIX) or self.id.startswith(RESERVED_PREFIXES):
-            raise PydanticCustomError("held_id", "a held definition's id is a session's")
+        session = self.id.startswith(SESSION_PREFIX) and not self.id.startswith(RESERVED_PREFIXES)
+        if not (session or self.id.startswith(DOCUMENT_PREFIX)):
+            raise PydanticCustomError(
+                "held_id", "a held definition's id is a session's or a document's"
+            )
         return self
 
     def structure(self) -> dict[str, Any]:
@@ -108,15 +114,22 @@ def is_session(term: TermKnowledge) -> bool:
     return term.source.startswith(SESSION_SOURCES)
 
 
+def is_document(term: TermKnowledge) -> bool:
+    """A document's definition given for this question (definition_choice.document_terms)."""
+    return term.source.startswith("document:")
+
+
 def held_of(term: TermKnowledge) -> HeldDefinition | None:
-    """The definition a session term holds, if one was minted and still reads; never one of
-    a project's own term."""
-    if term.held is None or not is_session(term):
+    """The definition a session term holds, if one was minted and still reads, or the one a
+    document's term of this question holds (core.query.document_held); never one of a
+    project's own term otherwise. A session's id is a session's, a document's a document's."""
+    if term.held is None or not (is_session(term) or is_document(term)):
         return None
     try:
-        return HeldDefinition.model_validate(term.held)
+        held = HeldDefinition.model_validate(term.held)
     except ValidationError:
         return None
+    return held if held.id.startswith(DOCUMENT_PREFIX) == is_document(term) else None
 
 
 def held_in(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
@@ -130,8 +143,15 @@ def held_in(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
 
 def shown(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
     """The definitions the writer refers to by id: those held whole, by their word
-    (casefolded). One held in parts is shown in its words, and its parts checked."""
-    return {h.term.strip().casefold(): h for h in held_in(snapshot).values() if h.whole}
+    (casefolded), a person's over a document's of the same word. One held in parts is
+    shown in its words, and its parts checked."""
+    found: dict[str, HeldDefinition] = {}
+    for h in held_in(snapshot).values():
+        key = h.term.strip().casefold()
+        # A person's definition of the word is theirs: a document's of it is not held over it.
+        if h.whole and (key not in found or found[key].id.startswith(DOCUMENT_PREFIX)):
+            found[key] = h
+    return found
 
 
 def reference(held: HeldDefinition) -> dict[str, str]:

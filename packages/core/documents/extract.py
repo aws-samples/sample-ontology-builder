@@ -35,6 +35,7 @@ from core.documents.model import (
     StatementShape,
 )
 from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.written_formula import written_formula
 from core.languages import LANGUAGE_NAMES
 from core.prompts import text
 from core.untrusted import BLOCK
@@ -581,6 +582,7 @@ def validate(
                 entities=[entities[r].id for r in item.entities if r in entities],
                 evidence=found,
                 shape=shape_of(item, found),
+                formula=_formula(item, found, by_index),
             )
         )
     statements += heading_definitions(segments, statements, prefix)
@@ -593,6 +595,41 @@ def validate(
         relation_proposals=list(proposals.values()),
         rejected=rejected,
     )
+
+
+def _formula(item: ExtractedStatement, found: Evidence, by_index: dict[int, Segment]) -> str:
+    """The formula the statement's own segment writes for its word (written_formula), as
+    written: of a definition or a metric of a word, by its word or a synonym it says."""
+    return formula_in(item.kind, item.term, item.synonyms, by_index.get(found.segment))
+
+
+def formula_in(kind: str, term: str, synonyms: list[str], segment: Segment | None) -> str:
+    """The formula `segment` writes for a definition's or a metric's word `term` (or a
+    synonym), as written; "" for any other statement, or where no line writes one."""
+    if segment is None or kind not in {"definition", "metric"} or not term.strip():
+        return ""
+    return written_formula([term, *synonyms], segment.text) or ""
+
+
+def with_written_formulas(
+    statements: list[DocumentStatement], segment: Callable[[int], Segment | None]
+) -> list[DocumentStatement]:
+    """Statements of an analysis made before their formulas were kept (2026-12-08), each
+    given the formula its own segment writes (formula_in), read from the segment's text by
+    code: no model reads anything. `segment`: the analysed segment of an index, or None.
+    One holding a formula already is left as it is."""
+    texts: dict[int, Segment | None] = {}
+    found = []
+    for s in statements:
+        if not s.formula and s.kind in {"definition", "metric"} and s.term.strip():
+            index = s.evidence.segment
+            if index not in texts:
+                texts[index] = segment(index)
+            synonyms = s.shape.synonyms if s.shape else []
+            if written := formula_in(s.kind, s.term, synonyms, texts[index]):
+                s = s.model_copy(update={"formula": written})
+        found.append(s)
+    return found
 
 
 def _letters(text: str) -> str:

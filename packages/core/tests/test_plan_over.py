@@ -79,9 +79,9 @@ def test_the_period_is_the_inner_query_s():
 
 def test_an_inner_time_bucket_is_said_of_the_inner_query_s_breakdown():
     """The inner query's time bucket is its own breakdown (d1), not the outer one's: the
-    notes read it there (it was read in the outer breakdowns, of none: a crash). It walks
-    the calendar for each payer (Q1, D9 by over.inner): a day a payer paid nothing is a
-    row of the inner query, its sum 0."""
+    notes read it there (it was read in the outer breakdowns, of none: a crash). Its rows
+    are the days each payer paid on (empty.zero, 2026-12-08 ruling): a day a payer paid
+    nothing is no row of the inner query (it was, its sum 0)."""
     per_day = PER_PAYER.model_copy(
         update={
             "dimensions": [
@@ -90,8 +90,8 @@ def test_an_inner_time_bucket_is_said_of_the_inner_query_s_breakdown():
             ]
         }
     )
-    # The days 7/1 to 7/3 for each of the two payers (u1 paid on two, u2 on one): six
-    # rows; their sum of amounts is 300.
+    # The days each of the two payers paid on (u1 on two, u2 on one): three rows; their
+    # sum of amounts is 300.
     rows, _ = answer(
         QuerySpec(
             answerable=True,
@@ -102,7 +102,7 @@ def test_an_inner_time_bucket_is_said_of_the_inner_query_s_breakdown():
             ],
         )
     )
-    assert rows == [(6, 300.0)]
+    assert rows == [(3, 300.0)]
 
 
 def test_an_inner_figure_of_gaps_is_said_by_its_label():
@@ -245,9 +245,10 @@ def test_an_outer_column_is_read_by_its_inner_position_whatever_table_is_written
 def test_new_subjects_by_their_first_day_are_added_up_along_the_days_their_rows_bound():
     """A golden case phase 1 answers, which the plan must not refuse: new payers by the day of
     their first payment, an inner query's, and their running total. A figure read along
-    the bucket walks the calendar the inner rows bound (D20): a day no one first paid on
-    is a row of 0, its running total carried. No note says the inner result's first day
-    was not measured: its rows bound the calendar by definition."""
+    the bucket walks the calendar the inner rows bound (D20), its running total carried
+    over a day no one first paid on; that day is a row, of 0, only where the question
+    asks for every day (empty.zero, 2026-12-08 ruling). No note says the inner result's
+    first day was not measured: its rows bound the calendar by definition."""
     first = InnerQuery(
         measures=[Measure(table="dw.pay", column="paid_on", aggregation="min", label="첫 결제일")],
         dimensions=[Dimension(table="dw.pay", column="guid", label="결제자")],
@@ -263,14 +264,21 @@ def test_new_subjects_by_their_first_day_are_added_up_along_the_days_their_rows_
         dimensions=[Dimension(table="over", column="m0", label="첫 결제일", time_grain="day")],
     )
     rows = {"dw.pay": [*PAY_ROWS["dw.pay"], (date(2026, 7, 3), "u3", "aos", 5.0)]}
-    c = compile_plan(PAYING, spec, today_is=date(2026, 9, 27))
-    got = [tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, rows), c.sql)]
-    assert sorted(got) == [
+
+    def ran(asked):
+        c = compile_plan(PAYING, asked, today_is=date(2026, 9, 27))
+        assert not any("재지 않아" in n.text for n in c.notes), [n.text for n in c.notes]
+        return sorted(tuple(_plain(v) for v in r) for r in _ran(loaded(PAYING, rows), c.sql))
+
+    assert ran(spec) == [(date(2026, 7, 1), 2, 2), (date(2026, 7, 3), 1, 3)]
+    every = spec.model_copy(
+        update={"dimensions": [spec.dimensions[0].model_copy(update={"fill": True})]}
+    )
+    assert ran(every) == [
         (date(2026, 7, 1), 2, 2),
         (date(2026, 7, 2), 0, 2),
         (date(2026, 7, 3), 1, 3),
     ]
-    assert not any("재지 않아" in n.text for n in c.notes), [n.text for n in c.notes]
 
 
 def test_a_share_of_an_inner_column_s_distinct_subjects_reads_them_one_row_each():

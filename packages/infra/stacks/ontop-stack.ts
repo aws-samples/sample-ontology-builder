@@ -22,6 +22,7 @@ import {
   FargateTaskDefinition,
   OperatingSystemFamily,
 } from 'aws-cdk-lib/aws-ecs';
+import { PolicyStatement } from 'aws-cdk-lib/aws-iam';
 import { LogGroup, RetentionDays } from 'aws-cdk-lib/aws-logs';
 import type { IBucket } from 'aws-cdk-lib/aws-s3';
 import { PrivateDnsNamespace } from 'aws-cdk-lib/aws-servicediscovery';
@@ -96,7 +97,17 @@ export class OntopStack extends Stack {
       },
     });
     props.artifacts.grantRead(task.taskRole, 'projects/*/knowledge/*');
-    props.table.grantReadData(task.taskRole);
+    // The router reads a project's item by its key, one at a time (router.py _item: the
+    // active knowledge version, or the version asked for): no query, scan or batch, and
+    // no other record than a project's (security review PSM ECS5, ECS9). The table is
+    // encrypted with an AWS owned key, so there is no key to grant.
+    task.taskRole.addToPrincipalPolicy(
+      new PolicyStatement({
+        actions: ['dynamodb:GetItem'],
+        resources: [props.table.tableArn],
+        conditions: { 'ForAllValues:StringLike': { 'dynamodb:LeadingKeys': ['PROJECT#*'] } },
+      }),
+    );
     const logs = new LogGroup(this, 'Logs', {
       retention: RetentionDays.ONE_MONTH,
       removalPolicy: RemovalPolicy.DESTROY,
@@ -117,6 +128,12 @@ export class OntopStack extends Stack {
         ONTOP_DEV_MODE: 'true',
         KNORIA_ONTOP_PROCESSES: '8',
         KNORIA_ONTOP_HEAP: '640m',
+        // The engine's log level: the CLI's `ontop` script hands ONTOP_LOG_LEVEL to the
+        // root logger of its log/logback.xml (INFO when unset). At INFO an engine loading
+        // a mapping writes each source query, the customer's SQL; warnings and errors only
+        // (security review PSM ECS7). The router's own lines (ontop.start, ontop.request,
+        // ontop.busy) are its prints, not the engine's log, and stay.
+        ONTOP_LOG_LEVEL: 'WARN',
       },
     });
     const ontopSecurityGroup = new SecurityGroup(this, 'Ontop', {

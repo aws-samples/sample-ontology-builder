@@ -10,6 +10,8 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path as FilePath
 
+import pytest
+
 from core.analysis.athena import QueryResult
 from core.knowledge.model import Assumption, TermKnowledge, TermRef
 from core.query.answer import answer
@@ -88,11 +90,11 @@ def _run(executed: list[str] | None = None):
     return run
 
 
-def _proposed(agreed: str = "") -> TermKnowledge:
+def _proposed(agreed: str = "", *, term: str = SCORE) -> TermKnowledge:
     """The conversation's term of an answer to Knoria's proposals of the grade's numbers."""
     return TermKnowledge(
-        term=SCORE,
-        meaning=f"{SCORE}: {agreed}" if agreed else "I don't know",
+        term=term,
+        meaning=f"{term}: {agreed}" if agreed else "I don't know",
         refers=[TermRef(table="shop.reviews", column="grade")],
         source="conversation:c",
         added_by="alice",
@@ -483,10 +485,10 @@ def _no_formula() -> list[dict]:
     return [{"term": SCORE, "meaning": "I don't know", "asked": "formula"}]
 
 
-def _taught(term: str, synonyms=()) -> TermKnowledge:
+def _taught(term: str, synonyms=(), meaning: str = "I don't know") -> TermKnowledge:
     return TermKnowledge(
         term=term,
-        meaning="I don't know",
+        meaning=meaning,
         synonyms=list(synonyms),
         source="conversation:c",
         added_by="alice",
@@ -516,7 +518,8 @@ def test_a_figure_is_asked_for_by_a_word_asked_so_written_in_its_words_or_needs(
     assert left_unasked(KNOWN, named, []) == named
     taught = KNOWN.model_copy(update={"terms": [_taught(SCORE, ["quality points"])]})
     assert left_unasked(taught, named, []) == named
-    # Its formula asked (by its word, NFKC and case folded), or its synonym's.
+    # Its formula asked (by its word, NFKC and case folded), or its synonym's; the figure
+    # of its words left out, it was not given, and the figure needing it was asked too.
     assert left_unasked(KNOWN, named, ["Grade Score"]) == []
     synonym = AskedOutput(asked="quality points per store", needs="a formula")
     assert left_unasked(taught, [synonym], [SCORE]) == []
@@ -528,6 +531,60 @@ def test_a_figure_is_asked_for_by_a_word_asked_so_written_in_its_words_or_needs(
     # Another word asked says nothing of this one; a figure shown is none left out.
     assert left_unasked(KNOWN, named, ["store rank"]) == named
     assert left_unasked(KNOWN, [AskedOutput(asked=SCORE, column="s")], []) == []
+
+
+# A word asked and answered that the answer does not leave out is what a figure is
+# computed from, never what it lacks: a figure whose `needs` names it was never asked
+# for itself (BIRD-Interact 2026-12-09: 'the classification' left out for the category
+# cut-offs on the Battery Efficiency Ratio, whose formula the person gave). Each wording:
+# the word whose formula was given, the figure computed from it by cut-offs, the figure's
+# word as a question back asks it, and what the figure needs.
+WORDINGS = {
+    "en": (
+        "grade score",
+        "each store's grade band",
+        "grade band",
+        "the band names and their grade score cut-offs",
+    ),
+    "ko": ("평점 점수", "매장별 평점 구간", "평점 구간", "구간 이름과 평점 점수의 경계값"),
+    "ja": ("評価スコア", "店舗ごとの評価区分", "評価区分", "区分の名前と評価スコアの境界値"),
+}
+
+
+@pytest.mark.parametrize("language", WORDINGS)
+def test_a_figure_needing_a_word_whose_formula_was_given_was_never_asked(language):
+    word, figure, _, needs = WORDINGS[language]
+    band = AskedOutput(asked=figure, needs=needs)
+    scored = AskedOutput(asked=word, column="s")
+    # Its formula given: shown, or no figure of its own; either way the band was never
+    # asked, and is asked back.
+    assert left_unasked(KNOWN, [scored, band], [word]) == [band]
+    assert left_unasked(KNOWN, [band], [word]) == [band]
+    given = KNOWN.model_copy(update={"terms": [_taught(word, meaning="A 4, B 3, C 2, D 1")]})
+    assert left_unasked(given, [scored, band], [word]) == [band]
+
+
+@pytest.mark.parametrize("language", WORDINGS)
+def test_a_figure_needing_a_word_asked_and_not_given_is_left_out(language):
+    word, figure, _, needs = WORDINGS[language]
+    band = AskedOutput(asked=figure, needs=needs)
+    # Its formula asked, and the answer leaves its own figure out too: not given.
+    unscored = AskedOutput(asked=word, needs="its formula")
+    assert left_unasked(KNOWN, [unscored, band], [word]) == []
+    # A number for each value proposed, and none taken.
+    declined = KNOWN.model_copy(update={"terms": [_proposed(term=word)]})
+    assert left_unasked(declined, [band], []) == []
+
+
+@pytest.mark.parametrize("language", WORDINGS)
+def test_a_figure_asked_for_itself_and_not_given_is_left_out_never_asked_again(language):
+    # Its own word asked how it is computed, and still left out: never asked a third
+    # time (query/semantics/mappings.md), whatever its needs names.
+    word, figure, asked_as, needs = WORDINGS[language]
+    band = AskedOutput(asked=figure, needs=needs)
+    scored = AskedOutput(asked=word, column="s")
+    assert left_unasked(KNOWN, [scored, band], [word, asked_as]) == []
+    assert left_unasked(KNOWN, [AskedOutput(asked=figure, needs="?")], [asked_as]) == []
 
 
 def test_spec_a_figure_left_out_never_asked_is_sent_back_once_then_asked():
@@ -615,6 +672,87 @@ def test_direct_a_figure_whose_mapping_was_declined_is_left_out_as_a_part():
     assert "answer.figure_left_out" in _codes(found)
 
 
+# The person gave the grade score's formula; the band, read from it by cut-offs no one
+# gave, was never asked: sent back once, then asked back, on either path. Asked how it is
+# computed and not given, it is left out, never asked again.
+
+BANDED = "Review count, average grade score and grade band by store"
+GIVEN = "counting A as 4, B as 3, C as 2 and D as 1"
+BAND_NEEDS = "the band names and their grade score cut-offs"
+BANDED_OUTPUTS = [
+    {"asked": "store", "column": "store"},
+    {"asked": "review count", "column": "reviews"},
+    {"asked": "average grade score", "column": SCORE},
+    {"asked": "grade band", "column": "", "needs": BAND_NEEDS},
+]
+BAND_UNGIVEN = {"term": "grade band", "meaning": "I don't know", "asked": "formula"}
+
+
+def _formula_given(*more: dict) -> list[dict]:
+    """The answers to the questions back: the grade score's formula, given."""
+    return [{"term": SCORE, "meaning": GIVEN, "asked": "formula"}, *more]
+
+
+def _given_known(*more: TermKnowledge):
+    return KNOWN.model_copy(update={"terms": [_taught(SCORE, meaning=GIVEN), *more]})
+
+
+def test_spec_a_figure_needing_a_word_whose_formula_was_given_is_asked_back():
+    executed: list[str] = []
+    spec = _mapped_spec(GRADED, outputs=BANDED_OUTPUTS)
+    found, model = _by_spec(
+        BANDED, spec, answered=_formula_given(), known=_given_known(), executed=executed
+    )
+    assert len(model.calls) == 2
+    sent = told(model.calls[1])
+    assert UNASKED in sent and f"'grade band' needs {BAND_NEEDS}" in sent
+    assert found.status == "needs_clarification" and executed == []
+    assert found.clarification is not None and found.clarification.term == "grade band"
+    assert found.clarification.reads_as == "computed"
+    assert "answer.figure_left_out" not in _codes(found)
+
+
+def test_spec_a_figure_asked_how_it_is_computed_and_not_given_is_never_asked_again():
+    found, model = _by_spec(
+        BANDED,
+        _mapped_spec(GRADED, outputs=BANDED_OUTPUTS),
+        answered=_formula_given(BAND_UNGIVEN),
+        known=_given_known(_taught("grade band")),
+    )
+    assert found.status == "answered" and len(model.calls) == 1
+    assert {k: float(v) for k, v in _figures(found).items()} == {"s1": 3.0, "s2": 2.0}
+    [left] = [n for n in found.notes if n.code == "answer.figure_left_out"]
+    assert left.params == {"figure": "grade band", "needs": BAND_NEEDS}
+
+
+def test_direct_a_figure_needing_a_word_whose_formula_was_given_is_asked_back():
+    executed: list[str] = []
+    writer = _writer(_sql(SCORED, outputs=BANDED_OUTPUTS))
+    found = _directly(
+        BANDED, writer, answered=_formula_given(), known=_given_known(), executed=executed
+    )
+    assert len(writer.calls) == 2 and executed == []
+    sent = told(writer.calls[1])
+    assert sent.startswith("A figure the question asks was left out") and UNASKED in sent
+    assert found.status == "needs_clarification" and found.clarification is not None
+    assert found.clarification.term == "grade band"
+    assert found.clarification.reads_as == "computed"
+
+
+def test_direct_a_figure_asked_how_it_is_computed_and_not_given_is_never_asked_again():
+    writer = _writer(_sql(SCORED, outputs=BANDED_OUTPUTS))
+    found = _directly(
+        BANDED,
+        writer,
+        answered=_formula_given(BAND_UNGIVEN),
+        known=_given_known(_taught("grade band")),
+    )
+    assert found.status == "answered" and len(writer.calls) == 1
+    assert found.rows == [["s1", "2", "3.0"], ["s2", "2", "2.0"]]
+    [left] = [n for n in found.notes if n.code == "answer.figure_left_out"]
+    assert left.params == {"figure": "grade band", "needs": BAND_NEEDS}
+
+
 # A value given with its number is read as that number: the pair, not the number alone.
 
 REVERSED = {"A": 1, "B": 2, "C": 3, "D": 4}
@@ -648,6 +786,31 @@ def test_a_mapping_moving_a_pair_given_writes_every_number_given_and_is_unsource
     # Two texts pairing a value otherwise say nothing of it: its number is only present.
     torn = ["Count A=1, B=2, C=3, D=4.", "Or A=4, B=3, C=2, D=1."]
     assert unsourced([turned], torn) == []
+
+
+def test_unspaced_japanese_points_are_evidence_only_for_their_exact_grade_pairs():
+    grade = Mapping("grade", "", (("Fine", 3.0), ("Fair", 1.0)))
+    given = "出荷検査時の各梱包を使い、Fineを3点、Fairを1点として数えてください。"
+    assert not unsourced([grade], [given])
+    assert not unsourced([grade], ["Fineは3点、Fairは1点。"])
+    assert not unsourced([grade], ["Score Fine as 3 and Fair as 1."])
+    assert not unsourced([grade], ["Fine은 3점, Fair는 1점."])
+    for words in (
+        "FineをA3B、FairをA1B。",
+        "Fineを第3位、Fairを第1位。",
+        "Fineを3%、Fairを1%。",
+        "Fineを3点検、Fairを1点検。",
+        "FineとFairの所得は年3万から年1万。",
+        "Fineを3点ではなく、Fairを1点ではなく計算する。",
+        "Fineを3点としない。Fairを1点としない。",
+        "Fineを3点、Fairを1点として採点しない。",
+    ):
+        assert unsourced([grade], [words])
+    assert unsourced([Mapping("grade", "", (("Fine", 1.0), ("Fair", 3.0)))], [given])
+    assert unsourced([Mapping("grade", "", (*grade.pairs, ("Other", 3.0)))], [given])
+    assert unsourced([Mapping("grade", "", grade.pairs, otherwise=3.0)], [given])
+    # Conflicting evidence does not establish either score.
+    assert unsourced([grade], [given, "Fineを1点、Fairを3点。"])
 
 
 def test_spec_a_mapping_given_in_the_question_with_its_pairs_moved_is_sent_back():

@@ -5,12 +5,17 @@ not add up from), each figure's own conditions within them, set beside each grou
 keys (a group of no value meets the figures of no value), and compared or made into a
 figure with the group's own. Compiled and run on DuckDB as Trino runs it. Synthetic data."""
 
+import math
 import sys
+from collections import Counter
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, time
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
+import sqlglot
+from sqlglot import exp
 
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.plan.check import check_beside
@@ -113,10 +118,14 @@ def test_within_a_dimension_each_group_beside_its_own_group_s_rows_null_alike():
         ],
         key=repr,
     )
-    # Every group kept, its site's figure set beside it by name (a group of no site's too).
+    # Every group kept, its site's figure set beside it by name (a group of no site's too),
+    # on an equality Trino hashes the join by and IS NOT DISTINCT FROM (same_keys).
     assert 'q0."m0", o0."m1" AS "m1" FROM' in planned.sql
     assert ") AS q0 LEFT JOIN (SELECT" in planned.sql
-    assert ') AS o0 ON q0."d0" IS NOT DISTINCT FROM o0."d0"' in planned.sql
+    assert (
+        ") AS o0 ON COALESCE(q0.\"d0\", '') = COALESCE(o0.\"d0\", '') "
+        'AND q0."d0" IS NOT DISTINCT FROM o0."d0")'
+    ) in planned.sql
     said = next(n for n in planned.notes if n.code == "measure.overall_within")
     assert said.params["within"] == "site"
 
@@ -371,3 +380,196 @@ def test_an_overall_is_said_by_its_figure_and_the_dimensions_it_keeps_in_order()
     )
     beside = next(n for n in walk(planned.plan) if isinstance(n, Beside))
     assert describe(beside)["on"] == list(beside.on) and len(beside.on) == 2
+
+
+# The figures beside joined by their keys (lower_nodes.same_keys): a key of each type a
+# group key is written in (single._key_outputs, from the column's knowledge type), the
+# zero a key of no value stands at in the equality Trino hashes the join on, and whether
+# a NaN stands there too (NaN = NaN is false on Trino).
+KEY_ZEROS = {
+    "string": ("''", False),
+    "bigint": ("CAST(0 AS BIGINT)", False),
+    "int": ("CAST(0 AS INTEGER)", False),
+    "smallint": ("CAST(0 AS SMALLINT)", False),
+    "tinyint": ("CAST(0 AS TINYINT)", False),
+    "decimal(10,2)": ("CAST(0 AS DECIMAL(10, 2))", False),
+    "double": ("CAST(0 AS DOUBLE)", True),
+    "float": ("CAST(0 AS REAL)", True),
+    "date": ("CAST('1970-01-01' AS DATE)", False),
+    "timestamp": ("CAST('1970-01-01' AS TIMESTAMP)", False),
+    "time": ("CAST('00:00:00' AS TIME)", False),
+    "boolean": ("FALSE", False),
+}
+# Of each, the sites rows are of: of no value, the zero, others (a DOUBLE's and a REAL's
+# NaN, both zeros and both infinities; a DECIMAL written in two scales).
+NAN, INF = float("nan"), float("inf")
+SITES = {
+    "string": [None, "", "∅", "north"],
+    "bigint": [None, 0, -1, 9223372036854775807],
+    "int": [None, 0, -1, 7],
+    "smallint": [None, 0, -1, 7],
+    "tinyint": [None, 0, -1, 7],
+    "decimal(10,2)": [None, Decimal("0.00"), Decimal("-1.25"), Decimal("1.50"), Decimal("1.5")],
+    "double": [None, 0.0, -0.0, NAN, INF, -INF, 1.5],
+    "float": [None, 0.0, -0.0, NAN, INF, -INF, 1.5],
+    "date": [None, date(1970, 1, 1), date(2026, 7, 1)],
+    "timestamp": [None, datetime(1970, 1, 1), datetime(2026, 7, 1, 10, 0, 0, 123000)],
+    "time": [None, time(0, 0), time(10, 0, 0, 123000), time(10, 0, 0, 124000)],
+    "boolean": [None, False, True],
+}
+TAKEN = {**JULY, "column": {"table": "lab.readings", "column": "taken_on"}}
+
+
+def _sited(kind: str):
+    """READINGS with its site of the knowledge type `kind`."""
+    return snapshot(
+        [
+            table(
+                "lab.readings",
+                [
+                    column("reading_id", "string", "identifier"),
+                    column("site", kind, "code"),
+                    column("kind", "string", "code", values=["air", "soil"]),
+                    column("level", "bigint", "measure"),
+                    column("taken_on", "date", "time"),
+                ],
+                key_columns=["reading_id"],
+                key_verified=True,
+            )
+        ]
+    )
+
+
+def _site_readings() -> QuerySpec:
+    return spec(
+        {"table": "lab.readings", "aggregation": "count", "label": "readings"},
+        {
+            "table": "lab.readings",
+            "aggregation": "count",
+            "label": "site readings",
+            "overall": {"within": [0]},
+        },
+        dimensions=[SITE, KIND],
+        period=TAKEN,
+    )
+
+
+def _met_on(sql: str) -> str:
+    """The condition the figures beside are joined on."""
+    [join] = [j for j in sqlglot.parse_one(sql, read="trino").find_all(exp.Join) if j.side]
+    assert join.side == "LEFT"
+    return join.args["on"].sql("trino")
+
+
+@pytest.mark.parametrize("kind", sorted(KEY_ZEROS))
+def test_each_key_type_is_met_on_an_equality_beside_is_not_distinct_from(kind):
+    """Trino hashes a join on an equality alone (on IS NOT DISTINCT FROM alone it compares
+    every pair of rows): beside it, the two sites equal with a site of no value at its
+    type's zero, a NaN too; IS NOT DISTINCT FROM keeps the rows met its own (conformance
+    beside.*, recorded on Athena)."""
+    zero, floating = KEY_ZEROS[kind]
+
+    def at_zero(alias: str) -> str:
+        key = f'{alias}."d0"'
+        if floating:
+            key = f"CASE WHEN NOT IS_NAN({key}) THEN {key} END"
+        return f"COALESCE({key}, {zero})"
+
+    planned = compile_plan(_sited(kind), _site_readings(), today_is=T)
+    assert _met_on(planned.sql) == (
+        f'{at_zero("q0")} = {at_zero("o0")} AND q0."d0" IS NOT DISTINCT FROM o0."d0"'
+    )
+
+
+def test_a_key_of_a_type_of_no_zero_is_met_by_is_not_distinct_from_alone():
+    """An ARRAY's `=` is NULL of a NULL element: no equality of two is true of every two
+    not distinct, so none is beside it."""
+    planned = compile_plan(_sited("array<string>"), _site_readings(), today_is=T)
+    assert _met_on(planned.sql) == 'q0."d0" IS NOT DISTINCT FROM o0."d0"'
+
+
+def _alike(value):
+    """A site as GROUP BY and IS NOT DISTINCT FROM hold it: NaN alike, -0 as 0, a DECIMAL
+    as its number."""
+    if isinstance(value, float):
+        return "NaN" if math.isnan(value) else value + 0.0
+    return float(value) if isinstance(value, Decimal) else value
+
+
+@pytest.mark.parametrize("kind", sorted(SITES))
+def test_each_group_meets_its_own_site_s_figure_whatever_the_site_s_type(kind):
+    """A group of no site beside the rows of no site, never those of the zero its join's
+    equality puts it at; a NaN beside the NaN's, -0 beside 0's; each site's groups (two
+    kinds, one of them of many rows) beside every row of their site. Run on DuckDB, where
+    NaN = NaN is true (Trino holds it false: conformance beside.double, on Athena)."""
+    rows, of_site, of_group = [], Counter(), Counter()
+    for n, site in enumerate(SITES[kind]):
+        for m in range(n + 2):
+            kind_of = "soil" if m == 0 else "air"
+            rows.append((f"r{n}-{m}", site, kind_of, m, date(2026, 7, 1 + m)))
+            of_site[_alike(site)] += 1
+            of_group[(_alike(site), kind_of)] += 1
+    _, got = answered(_site_readings(), _sited(kind), {"lab.readings": rows})
+    assert Counter((_alike(s), k, a, b) for s, k, a, b in got) == Counter(
+        (s, k, n, of_site[s]) for (s, k), n in of_group.items()
+    )
+
+
+def test_two_keys_partly_of_no_value_each_meet_their_own_group_s_figure():
+    """Within a site and a kind (a BIGINT and a text), either of no value, both, neither or
+    at its zero: each group beside the rows of its own site and kind alone."""
+    known = snapshot(
+        [
+            table(
+                "lab.shifted",
+                [
+                    column("reading_id", "string", "identifier"),
+                    column("site", "bigint", "code"),
+                    column("kind", "string", "code", values=["air", "soil"]),
+                    column("shift", "string", "code", values=["day", "night"]),
+                    column("level", "bigint", "measure"),
+                    column("taken_on", "date", "time"),
+                ],
+                key_columns=["reading_id"],
+                key_verified=True,
+            )
+        ]
+    )
+    keys = [
+        (None, "", "day"),
+        (None, "", "night"),
+        (0, None, "day"),
+        (None, None, "day"),
+        (None, None, "night"),
+        (None, None, "night"),
+        (0, "", "day"),
+        (7, "air", "day"),
+        (7, "air", "night"),
+    ]
+    rows = {"lab.shifted": [(f"r{i}", *k, i, date(2026, 7, 1 + i)) for i, k in enumerate(keys)]}
+    counted = {"table": "lab.shifted", "aggregation": "count"}
+    _, got = answered(
+        spec(
+            {**counted, "label": "readings"},
+            {**counted, "label": "site and kind readings", "overall": {"within": [0, 1]}},
+            dimensions=[
+                {"table": "lab.shifted", "column": c, "label": c} for c in ("site", "kind", "shift")
+            ],
+            period=JULY,
+        ),
+        known,
+        rows,
+    )
+    assert got == sorted(
+        [
+            (None, "", "day", 1, 2),
+            (None, "", "night", 1, 2),
+            (0, None, "day", 1, 1),
+            (None, None, "day", 1, 3),
+            (None, None, "night", 2, 3),
+            (0, "", "day", 1, 1),
+            (7, "air", "day", 1, 2),
+            (7, "air", "night", 1, 2),
+        ],
+        key=repr,
+    )

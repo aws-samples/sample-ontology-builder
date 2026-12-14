@@ -35967,7 +35967,7 @@
      }
     ],
     "basis": [],
-    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 BIGINT, m1 BIGINT\n        TimeSpine bucket: day(d0); buckets: first~last; empty: m0: 0, m1: 0\n          Meet on: d0; empty: m0: 0 where a part has no row, m1: 0 where a part has no row\n            Project outputs: d0 DATE, m0 BIGINT\n              Aggregate grain: d0=day(o.logins.login_on) <- dimensions[0]; measures: m0=count(*) by o.logins.login_on <- measures[0]\n                Scan table: o.logins; days: notsnapshot; reads: o.logins\n            Project outputs: d0 DATE, m1 BIGINT\n              Aggregate grain: d0=day(o.pay.paid_on) <- dimensions[0]; measures: m1=count(*) by o.pay.paid_on <- measures[1]\n                Filter scope: partition; predicate: every partition (series)\n                  Scan table: o.pay; days: notsnapshot; reads: o.pay",
+    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 BIGINT, m1 BIGINT\n        Observed rows: the buckets each group has rows in  <- dimensions[0]\n          TimeSpine bucket: day(d0); buckets: first~last; empty: m0: 0, m1: 0\n            Meet on: d0; empty: m0: 0 where a part has no row, m1: 0 where a part has no row\n              Project outputs: d0 DATE, m0 BIGINT\n                Aggregate grain: d0=day(o.logins.login_on) <- dimensions[0]; measures: m0=count(*) by o.logins.login_on <- measures[0]\n                  Scan table: o.logins; days: notsnapshot; reads: o.logins\n              Project outputs: d0 DATE, m1 BIGINT\n                Aggregate grain: d0=day(o.pay.paid_on) <- dimensions[0]; measures: m1=count(*) by o.pay.paid_on <- measures[1]\n                  Filter scope: partition; predicate: every partition (series)\n                    Scan table: o.pay; days: notsnapshot; reads: o.pay",
     "explain_json": {
      "node": "Sort",
      "source": [],
@@ -36010,142 +36010,149 @@
          }
         ],
         "input": {
-         "node": "TimeSpine",
-         "source": [],
-         "bucket": "day(d0)",
-         "buckets": "first~last",
-         "groups": [],
-         "empty": [
-          "m0: 0",
-          "m1: 0"
+         "node": "Observed",
+         "source": [
+          "dimensions[0]"
          ],
+         "rows": "the buckets each group has rows in",
          "input": {
-          "node": "Meet",
+          "node": "TimeSpine",
           "source": [],
-          "on": [
-           "d0"
-          ],
+          "bucket": "day(d0)",
+          "buckets": "first~last",
+          "groups": [],
           "empty": [
-           "m0: 0 where a part has no row",
-           "m1: 0 where a part has no row"
+           "m0: 0",
+           "m1: 0"
           ],
-          "ratios": [],
-          "parts": [
-           {
-            "node": "Project",
-            "source": [],
-            "outputs": [
-             {
-              "name": "d0",
-              "label": "일",
-              "type": "DATE",
-              "value": "d0"
-             },
-             {
-              "name": "m0",
-              "label": "접속",
-              "type": "BIGINT",
-              "value": "m0"
-             }
-            ],
-            "input": {
-             "node": "Aggregate",
+          "input": {
+           "node": "Meet",
+           "source": [],
+           "on": [
+            "d0"
+           ],
+           "empty": [
+            "m0: 0 where a part has no row",
+            "m1: 0 where a part has no row"
+           ],
+           "ratios": [],
+           "parts": [
+            {
+             "node": "Project",
              "source": [],
-             "grain": [
+             "outputs": [
               {
                "name": "d0",
-               "column": "o.logins.login_on",
-               "grain": "day",
-               "source": [
-                "dimensions[0]"
-               ]
-              }
-             ],
-             "measures": [
+               "label": "일",
+               "type": "DATE",
+               "value": "d0"
+              },
               {
                "name": "m0",
                "label": "접속",
-               "aggregation": "count",
-               "target": "*",
-               "additivity": "additive",
-               "source": [
-                "measures[0]"
-               ],
-               "time": "o.logins.login_on"
+               "type": "BIGINT",
+               "value": "m0"
               }
              ],
              "input": {
-              "node": "Scan",
+              "node": "Aggregate",
               "source": [],
-              "table": "o.logins",
-              "days": "notsnapshot",
-              "reads": [
-               "o.logins"
-              ]
-             }
-            }
-           },
-           {
-            "node": "Project",
-            "source": [],
-            "outputs": [
-             {
-              "name": "d0",
-              "label": "일",
-              "type": "DATE",
-              "value": "d0"
-             },
-             {
-              "name": "m1",
-              "label": "결제",
-              "type": "BIGINT",
-              "value": "m1"
-             }
-            ],
-            "input": {
-             "node": "Aggregate",
-             "source": [],
-             "grain": [
-              {
-               "name": "d0",
-               "column": "o.pay.paid_on",
-               "grain": "day",
-               "source": [
-                "dimensions[0]"
-               ]
-              }
-             ],
-             "measures": [
-              {
-               "name": "m1",
-               "label": "결제",
-               "aggregation": "count",
-               "target": "*",
-               "additivity": "additive",
-               "source": [
-                "measures[1]"
-               ],
-               "time": "o.pay.paid_on"
-              }
-             ],
-             "input": {
-              "node": "Filter",
-              "source": [],
-              "scope": "partition",
-              "predicate": "every partition (series)",
+              "grain": [
+               {
+                "name": "d0",
+                "column": "o.logins.login_on",
+                "grain": "day",
+                "source": [
+                 "dimensions[0]"
+                ]
+               }
+              ],
+              "measures": [
+               {
+                "name": "m0",
+                "label": "접속",
+                "aggregation": "count",
+                "target": "*",
+                "additivity": "additive",
+                "source": [
+                 "measures[0]"
+                ],
+                "time": "o.logins.login_on"
+               }
+              ],
               "input": {
                "node": "Scan",
                "source": [],
-               "table": "o.pay",
+               "table": "o.logins",
                "days": "notsnapshot",
                "reads": [
-                "o.pay"
+                "o.logins"
                ]
               }
              }
+            },
+            {
+             "node": "Project",
+             "source": [],
+             "outputs": [
+              {
+               "name": "d0",
+               "label": "일",
+               "type": "DATE",
+               "value": "d0"
+              },
+              {
+               "name": "m1",
+               "label": "결제",
+               "type": "BIGINT",
+               "value": "m1"
+              }
+             ],
+             "input": {
+              "node": "Aggregate",
+              "source": [],
+              "grain": [
+               {
+                "name": "d0",
+                "column": "o.pay.paid_on",
+                "grain": "day",
+                "source": [
+                 "dimensions[0]"
+                ]
+               }
+              ],
+              "measures": [
+               {
+                "name": "m1",
+                "label": "결제",
+                "aggregation": "count",
+                "target": "*",
+                "additivity": "additive",
+                "source": [
+                 "measures[1]"
+                ],
+                "time": "o.pay.paid_on"
+               }
+              ],
+              "input": {
+               "node": "Filter",
+               "source": [],
+               "scope": "partition",
+               "predicate": "every partition (series)",
+               "input": {
+                "node": "Scan",
+                "source": [],
+                "table": "o.pay",
+                "days": "notsnapshot",
+                "reads": [
+                 "o.pay"
+                ]
+               }
+              }
+             }
             }
-           }
-          ]
+           ]
+          }
          }
         }
        }
@@ -40630,7 +40637,7 @@
      }
     ],
     "basis": [],
-    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 BIGINT\n        TimeSpine bucket: month(d0); buckets: first~last; empty: m0: 0 on a day taken, else NULL\n          Project outputs: d0 DATE, m0 BIGINT\n            Aggregate grain: d0=month(dw.daily.base_dt) <- dimensions[0]; measures: m0=count(*) by dw.daily.base_dt last base_dt per d0 <- measures[0]\n              Filter scope: rule; predicate: not a parent dw.users row with a parent dw.guilds row with dw.guilds.banned_yn = Y\n                Filter scope: partition; predicate: every partition (series)\n                  Scan table: dw.daily; days: each; reads: dw.daily",
+    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 BIGINT\n        Observed rows: the buckets each group has rows in  <- dimensions[0]\n          TimeSpine bucket: month(d0); buckets: first~last; empty: m0: 0 on a day taken, else NULL\n            Project outputs: d0 DATE, m0 BIGINT\n              Aggregate grain: d0=month(dw.daily.base_dt) <- dimensions[0]; measures: m0=count(*) by dw.daily.base_dt last base_dt per d0 <- measures[0]\n                Filter scope: rule; predicate: not a parent dw.users row with a parent dw.guilds row with dw.guilds.banned_yn = Y\n                  Filter scope: partition; predicate: every partition (series)\n                    Scan table: dw.daily; days: each; reads: dw.daily",
     "explain_json": {
      "node": "Sort",
      "source": [],
@@ -40667,76 +40674,83 @@
          }
         ],
         "input": {
-         "node": "TimeSpine",
-         "source": [],
-         "bucket": "month(d0)",
-         "buckets": "first~last",
-         "groups": [],
-         "empty": [
-          "m0: 0 on a day taken, else NULL"
+         "node": "Observed",
+         "source": [
+          "dimensions[0]"
          ],
+         "rows": "the buckets each group has rows in",
          "input": {
-          "node": "Project",
+          "node": "TimeSpine",
           "source": [],
-          "outputs": [
-           {
-            "name": "d0",
-            "label": "월",
-            "type": "DATE",
-            "value": "d0"
-           },
-           {
-            "name": "m0",
-            "label": "유저",
-            "type": "BIGINT",
-            "value": "m0"
-           }
+          "bucket": "month(d0)",
+          "buckets": "first~last",
+          "groups": [],
+          "empty": [
+           "m0: 0 on a day taken, else NULL"
           ],
           "input": {
-           "node": "Aggregate",
+           "node": "Project",
            "source": [],
-           "grain": [
+           "outputs": [
             {
              "name": "d0",
-             "column": "dw.daily.base_dt",
-             "grain": "month",
-             "source": [
-              "dimensions[0]"
-             ]
-            }
-           ],
-           "measures": [
+             "label": "월",
+             "type": "DATE",
+             "value": "d0"
+            },
             {
              "name": "m0",
              "label": "유저",
-             "aggregation": "count",
-             "target": "*",
-             "additivity": "semi_additive",
-             "source": [
-              "measures[0]"
-             ],
-             "time": "dw.daily.base_dt",
-             "day": "last base_dt per d0"
+             "type": "BIGINT",
+             "value": "m0"
             }
            ],
            "input": {
-            "node": "Filter",
+            "node": "Aggregate",
             "source": [],
-            "scope": "rule",
-            "predicate": "not a parent dw.users row with a parent dw.guilds row with dw.guilds.banned_yn = Y",
+            "grain": [
+             {
+              "name": "d0",
+              "column": "dw.daily.base_dt",
+              "grain": "month",
+              "source": [
+               "dimensions[0]"
+              ]
+             }
+            ],
+            "measures": [
+             {
+              "name": "m0",
+              "label": "유저",
+              "aggregation": "count",
+              "target": "*",
+              "additivity": "semi_additive",
+              "source": [
+               "measures[0]"
+              ],
+              "time": "dw.daily.base_dt",
+              "day": "last base_dt per d0"
+             }
+            ],
             "input": {
              "node": "Filter",
              "source": [],
-             "scope": "partition",
-             "predicate": "every partition (series)",
+             "scope": "rule",
+             "predicate": "not a parent dw.users row with a parent dw.guilds row with dw.guilds.banned_yn = Y",
              "input": {
-              "node": "Scan",
+              "node": "Filter",
               "source": [],
-              "table": "dw.daily",
-              "days": "each",
-              "reads": [
-               "dw.daily"
-              ]
+              "scope": "partition",
+              "predicate": "every partition (series)",
+              "input": {
+               "node": "Scan",
+               "source": [],
+               "table": "dw.daily",
+               "days": "each",
+               "reads": [
+                "dw.daily"
+               ]
+              }
              }
             }
            }
@@ -48852,7 +48866,7 @@
       "text": "2026-07-01~2026-07-31 기준입니다."
      }
     ],
-    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 DOUBLE, m1 DOUBLE\n        Trim start: 2026-07-01\n          Window figures: m1=previous(m0)  <- measures[1]\n            TimeSpine bucket: month(d0); buckets: 2026-06-01~2026-07-01; empty: m0: 0 up to 2026-07-29, else NULL; answer_from: 2026-07-01  <- measures[1]\n              Combine  <- measures[1]\n                Project outputs: d0 DATE, m0 DOUBLE\n                  Aggregate grain: d0=month(dw.sales.payment_time) <- dimensions[0]; measures: m0=sum(dw.sales.amt) by dw.sales.payment_time <- measures[0]\n                    Filter scope: row; predicate: dw.sales.payment_time in 2026-07-01~2026-07-31  <- period\n                      Filter scope: row; predicate: dw.sales.expt_yn = N  <- measures[0]\n                        Filter scope: rule; predicate: not a parent dw.daily_users row with dw.daily_users.excl_user_yn = Y\n                          Filter scope: partition; predicate: every partition (lag_unmeasured)  <- period\n                            Scan table: dw.sales; days: notsnapshot; reads: dw.sales\n                Project outputs: d0 DATE, m0 DOUBLE\n                  Aggregate grain: d0=month(dw.sales.payment_time) <- dimensions[0]; measures: m0=sum(dw.sales.amt) by dw.sales.payment_time <- measures[0]\n                    Filter scope: row; predicate: dw.sales.payment_time in 2026-06-01~2026-06-30  <- period\n                      Filter scope: row; predicate: dw.sales.expt_yn = N  <- measures[0]\n                        Filter scope: rule; predicate: not a parent dw.daily_users row with dw.daily_users.excl_user_yn = Y\n                          Filter scope: partition; predicate: every partition (lag_unmeasured)  <- period\n                            Scan table: dw.sales; days: notsnapshot; reads: dw.sales",
+    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 DOUBLE, m1 DOUBLE\n        Observed rows: the buckets each group has rows in  <- dimensions[0]\n          Trim start: 2026-07-01\n            Window figures: m1=previous(m0)  <- measures[1]\n              TimeSpine bucket: month(d0); buckets: 2026-06-01~2026-07-01; empty: m0: 0 up to 2026-07-29, else NULL; answer_from: 2026-07-01  <- measures[1]\n                Combine  <- measures[1]\n                  Project outputs: d0 DATE, m0 DOUBLE\n                    Aggregate grain: d0=month(dw.sales.payment_time) <- dimensions[0]; measures: m0=sum(dw.sales.amt) by dw.sales.payment_time [dw.sales.expt_yn = N] <- measures[0]\n                      Filter scope: row; predicate: dw.sales.payment_time in 2026-07-01~2026-07-31  <- period\n                        Filter scope: rule; predicate: not a parent dw.daily_users row with dw.daily_users.excl_user_yn = Y\n                          Filter scope: partition; predicate: every partition (lag_unmeasured)  <- period\n                            Scan table: dw.sales; days: notsnapshot; reads: dw.sales\n                  Project outputs: d0 DATE, m0 DOUBLE\n                    Aggregate grain: d0=month(dw.sales.payment_time) <- dimensions[0]; measures: m0=sum(dw.sales.amt) by dw.sales.payment_time [dw.sales.expt_yn = N] <- measures[0]\n                      Filter scope: row; predicate: dw.sales.payment_time in 2026-06-01~2026-06-30  <- period\n                        Filter scope: rule; predicate: not a parent dw.daily_users row with dw.daily_users.excl_user_yn = Y\n                          Filter scope: partition; predicate: every partition (lag_unmeasured)  <- period\n                            Scan table: dw.sales; days: notsnapshot; reads: dw.sales",
     "explain_json": {
      "node": "Sort",
      "source": [],
@@ -48895,93 +48909,175 @@
          }
         ],
         "input": {
-         "node": "Trim",
-         "source": [],
-         "start": "2026-07-01",
+         "node": "Observed",
+         "source": [
+          "dimensions[0]"
+         ],
+         "rows": "the buckets each group has rows in",
          "input": {
-          "node": "Window",
-          "source": [
-           "measures[1]"
-          ],
-          "figures": [
-           "m1=previous(m0)"
-          ],
+          "node": "Trim",
+          "source": [],
+          "start": "2026-07-01",
           "input": {
-           "node": "TimeSpine",
+           "node": "Window",
            "source": [
             "measures[1]"
            ],
-           "bucket": "month(d0)",
-           "buckets": "2026-06-01~2026-07-01",
-           "groups": [],
-           "empty": [
-            "m0: 0 up to 2026-07-29, else NULL"
+           "figures": [
+            "m1=previous(m0)"
            ],
-           "answer_from": "2026-07-01",
            "input": {
-            "node": "Combine",
+            "node": "TimeSpine",
             "source": [
              "measures[1]"
             ],
-            "parts": [
-             {
-              "node": "Project",
-              "source": [],
-              "outputs": [
-               {
-                "name": "d0",
-                "label": "월",
-                "type": "DATE",
-                "value": "d0"
-               },
-               {
-                "name": "m0",
-                "label": "매출",
-                "type": "DOUBLE",
-                "value": "m0"
-               }
-              ],
-              "input": {
-               "node": "Aggregate",
+            "bucket": "month(d0)",
+            "buckets": "2026-06-01~2026-07-01",
+            "groups": [],
+            "empty": [
+             "m0: 0 up to 2026-07-29, else NULL"
+            ],
+            "answer_from": "2026-07-01",
+            "input": {
+             "node": "Combine",
+             "source": [
+              "measures[1]"
+             ],
+             "parts": [
+              {
+               "node": "Project",
                "source": [],
-               "grain": [
+               "outputs": [
                 {
                  "name": "d0",
-                 "column": "dw.sales.payment_time",
-                 "grain": "month",
-                 "source": [
-                  "dimensions[0]"
-                 ]
-                }
-               ],
-               "measures": [
+                 "label": "월",
+                 "type": "DATE",
+                 "value": "d0"
+                },
                 {
                  "name": "m0",
                  "label": "매출",
-                 "aggregation": "sum",
-                 "target": "dw.sales.amt",
-                 "additivity": "additive",
-                 "source": [
-                  "measures[0]"
-                 ],
-                 "metric": "dw.sales.revenue",
-                 "time": "dw.sales.payment_time"
+                 "type": "DOUBLE",
+                 "value": "m0"
                 }
                ],
                "input": {
-                "node": "Filter",
-                "source": [
-                 "period"
+                "node": "Aggregate",
+                "source": [],
+                "grain": [
+                 {
+                  "name": "d0",
+                  "column": "dw.sales.payment_time",
+                  "grain": "month",
+                  "source": [
+                   "dimensions[0]"
+                  ]
+                 }
                 ],
-                "scope": "row",
-                "predicate": "dw.sales.payment_time in 2026-07-01~2026-07-31",
+                "measures": [
+                 {
+                  "name": "m0",
+                  "label": "매출",
+                  "aggregation": "sum",
+                  "target": "dw.sales.amt",
+                  "additivity": "additive",
+                  "source": [
+                   "measures[0]"
+                  ],
+                  "metric": "dw.sales.revenue",
+                  "filters": [
+                   "dw.sales.expt_yn = N"
+                  ],
+                  "time": "dw.sales.payment_time"
+                 }
+                ],
                 "input": {
                  "node": "Filter",
                  "source": [
-                  "measures[0]"
+                  "period"
                  ],
                  "scope": "row",
-                 "predicate": "dw.sales.expt_yn = N",
+                 "predicate": "dw.sales.payment_time in 2026-07-01~2026-07-31",
+                 "input": {
+                  "node": "Filter",
+                  "source": [],
+                  "scope": "rule",
+                  "predicate": "not a parent dw.daily_users row with dw.daily_users.excl_user_yn = Y",
+                  "input": {
+                   "node": "Filter",
+                   "source": [
+                    "period"
+                   ],
+                   "scope": "partition",
+                   "predicate": "every partition (lag_unmeasured)",
+                   "input": {
+                    "node": "Scan",
+                    "source": [],
+                    "table": "dw.sales",
+                    "days": "notsnapshot",
+                    "reads": [
+                     "dw.sales"
+                    ]
+                   }
+                  }
+                 }
+                }
+               }
+              },
+              {
+               "node": "Project",
+               "source": [],
+               "outputs": [
+                {
+                 "name": "d0",
+                 "label": "월",
+                 "type": "DATE",
+                 "value": "d0"
+                },
+                {
+                 "name": "m0",
+                 "label": "매출",
+                 "type": "DOUBLE",
+                 "value": "m0"
+                }
+               ],
+               "input": {
+                "node": "Aggregate",
+                "source": [],
+                "grain": [
+                 {
+                  "name": "d0",
+                  "column": "dw.sales.payment_time",
+                  "grain": "month",
+                  "source": [
+                   "dimensions[0]"
+                  ]
+                 }
+                ],
+                "measures": [
+                 {
+                  "name": "m0",
+                  "label": "매출",
+                  "aggregation": "sum",
+                  "target": "dw.sales.amt",
+                  "additivity": "additive",
+                  "source": [
+                   "measures[0]"
+                  ],
+                  "metric": "dw.sales.revenue",
+                  "filters": [
+                   "dw.sales.expt_yn = N"
+                  ],
+                  "time": "dw.sales.payment_time"
+                 }
+                ],
+                "input": {
+                 "node": "Filter",
+                 "source": [
+                  "period"
+                 ],
+                 "scope": "row",
+                 "predicate": "dw.sales.payment_time in 2026-06-01~2026-06-30",
                  "input": {
                   "node": "Filter",
                   "source": [],
@@ -49008,93 +49104,8 @@
                 }
                }
               }
-             },
-             {
-              "node": "Project",
-              "source": [],
-              "outputs": [
-               {
-                "name": "d0",
-                "label": "월",
-                "type": "DATE",
-                "value": "d0"
-               },
-               {
-                "name": "m0",
-                "label": "매출",
-                "type": "DOUBLE",
-                "value": "m0"
-               }
-              ],
-              "input": {
-               "node": "Aggregate",
-               "source": [],
-               "grain": [
-                {
-                 "name": "d0",
-                 "column": "dw.sales.payment_time",
-                 "grain": "month",
-                 "source": [
-                  "dimensions[0]"
-                 ]
-                }
-               ],
-               "measures": [
-                {
-                 "name": "m0",
-                 "label": "매출",
-                 "aggregation": "sum",
-                 "target": "dw.sales.amt",
-                 "additivity": "additive",
-                 "source": [
-                  "measures[0]"
-                 ],
-                 "metric": "dw.sales.revenue",
-                 "time": "dw.sales.payment_time"
-                }
-               ],
-               "input": {
-                "node": "Filter",
-                "source": [
-                 "period"
-                ],
-                "scope": "row",
-                "predicate": "dw.sales.payment_time in 2026-06-01~2026-06-30",
-                "input": {
-                 "node": "Filter",
-                 "source": [
-                  "measures[0]"
-                 ],
-                 "scope": "row",
-                 "predicate": "dw.sales.expt_yn = N",
-                 "input": {
-                  "node": "Filter",
-                  "source": [],
-                  "scope": "rule",
-                  "predicate": "not a parent dw.daily_users row with dw.daily_users.excl_user_yn = Y",
-                  "input": {
-                   "node": "Filter",
-                   "source": [
-                    "period"
-                   ],
-                   "scope": "partition",
-                   "predicate": "every partition (lag_unmeasured)",
-                   "input": {
-                    "node": "Scan",
-                    "source": [],
-                    "table": "dw.sales",
-                    "days": "notsnapshot",
-                    "reads": [
-                     "dw.sales"
-                    ]
-                   }
-                  }
-                 }
-                }
-               }
-              }
-             }
-            ]
+             ]
+            }
            }
           }
          }
@@ -52031,7 +52042,7 @@
      }
     ],
     "basis": [],
-    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 DOUBLE\n        TimeSpine bucket: month(d0); buckets: first~last; empty: m0: NULL\n          Project outputs: d0 DATE, m0 DOUBLE\n            Aggregate grain: d0=month(o.pay.paid_on) <- dimensions[0]; measures: m0=max(*) by o.pay.paid_on <- measures[0]\n              Gaps  <- measures[0]\n                Filter scope: row; predicate: SemiJoin  <- rows_in[0]\n                  Filter scope: row; predicate: o.players.joined_txt = 2026-07-01  <- filters[2]\n                    Filter scope: row; predicate: o.servers.region = b  <- filters[1]\n                      Filter scope: row; predicate: o.servers.server_nm not like a%  <- filters[0]\n                        JoinN1 table: o.players; on: player_id = player_id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: o.players\n                          JoinN1 table: o.servers; on: server_id = server_id, region = region; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: o.servers\n                            Scan table: o.pay; days: notsnapshot; reads: o.pay",
+    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 DOUBLE\n        Observed rows: the buckets each group has rows in  <- dimensions[0]\n          TimeSpine bucket: month(d0); buckets: first~last; empty: m0: NULL\n            Project outputs: d0 DATE, m0 DOUBLE\n              Aggregate grain: d0=month(o.pay.paid_on) <- dimensions[0]; measures: m0=max(*) by o.pay.paid_on <- measures[0]\n                Gaps  <- measures[0]\n                  Filter scope: row; predicate: SemiJoin  <- rows_in[0]\n                    Filter scope: row; predicate: o.players.joined_txt = 2026-07-01  <- filters[2]\n                      Filter scope: row; predicate: o.servers.region = b  <- filters[1]\n                        Filter scope: row; predicate: o.servers.server_nm not like a%  <- filters[0]\n                          JoinN1 table: o.players; on: player_id = player_id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: o.players\n                            JoinN1 table: o.servers; on: server_id = server_id, region = region; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: o.servers\n                              Scan table: o.pay; days: notsnapshot; reads: o.pay",
     "explain_json": {
      "node": "Sort",
      "source": [],
@@ -52068,112 +52079,102 @@
          }
         ],
         "input": {
-         "node": "TimeSpine",
-         "source": [],
-         "bucket": "month(d0)",
-         "buckets": "first~last",
-         "groups": [],
-         "empty": [
-          "m0: NULL"
+         "node": "Observed",
+         "source": [
+          "dimensions[0]"
          ],
+         "rows": "the buckets each group has rows in",
          "input": {
-          "node": "Project",
+          "node": "TimeSpine",
           "source": [],
-          "outputs": [
-           {
-            "name": "d0",
-            "label": "t_month",
-            "type": "DATE",
-            "value": "d0"
-           },
-           {
-            "name": "m0",
-            "label": "간격",
-            "type": "DOUBLE",
-            "value": "m0"
-           }
+          "bucket": "month(d0)",
+          "buckets": "first~last",
+          "groups": [],
+          "empty": [
+           "m0: NULL"
           ],
           "input": {
-           "node": "Aggregate",
+           "node": "Project",
            "source": [],
-           "grain": [
+           "outputs": [
             {
              "name": "d0",
-             "column": "o.pay.paid_on",
-             "grain": "month",
-             "source": [
-              "dimensions[0]"
-             ]
-            }
-           ],
-           "measures": [
+             "label": "t_month",
+             "type": "DATE",
+             "value": "d0"
+            },
             {
              "name": "m0",
              "label": "간격",
-             "aggregation": "max",
-             "target": "*",
-             "additivity": "non_additive",
-             "source": [
-              "measures[0]"
-             ],
-             "time": "o.pay.paid_on"
+             "type": "DOUBLE",
+             "value": "m0"
             }
            ],
            "input": {
-            "node": "Gaps",
-            "source": [
-             "measures[0]"
+            "node": "Aggregate",
+            "source": [],
+            "grain": [
+             {
+              "name": "d0",
+              "column": "o.pay.paid_on",
+              "grain": "month",
+              "source": [
+               "dimensions[0]"
+              ]
+             }
+            ],
+            "measures": [
+             {
+              "name": "m0",
+              "label": "간격",
+              "aggregation": "max",
+              "target": "*",
+              "additivity": "non_additive",
+              "source": [
+               "measures[0]"
+              ],
+              "time": "o.pay.paid_on"
+             }
             ],
             "input": {
-             "node": "Filter",
+             "node": "Gaps",
              "source": [
-              "rows_in[0]"
+              "measures[0]"
              ],
-             "scope": "row",
-             "predicate": "SemiJoin",
              "input": {
               "node": "Filter",
               "source": [
-               "filters[2]"
+               "rows_in[0]"
               ],
               "scope": "row",
-              "predicate": "o.players.joined_txt = 2026-07-01",
+              "predicate": "SemiJoin",
               "input": {
                "node": "Filter",
                "source": [
-                "filters[1]"
+                "filters[2]"
                ],
                "scope": "row",
-               "predicate": "o.servers.region = b",
+               "predicate": "o.players.joined_txt = 2026-07-01",
                "input": {
                 "node": "Filter",
                 "source": [
-                 "filters[0]"
+                 "filters[1]"
                 ],
                 "scope": "row",
-                "predicate": "o.servers.server_nm not like a%",
+                "predicate": "o.servers.region = b",
                 "input": {
-                 "node": "JoinN1",
-                 "source": [],
-                 "table": "o.players",
-                 "on": [
-                  "player_id = player_id"
+                 "node": "Filter",
+                 "source": [
+                  "filters[0]"
                  ],
-                 "evidence": {
-                  "coverage": null,
-                  "parent_unique": null,
-                  "beaten": []
-                 },
-                 "reads": [
-                  "o.players"
-                 ],
+                 "scope": "row",
+                 "predicate": "o.servers.server_nm not like a%",
                  "input": {
                   "node": "JoinN1",
                   "source": [],
-                  "table": "o.servers",
+                  "table": "o.players",
                   "on": [
-                   "server_id = server_id",
-                   "region = region"
+                   "player_id = player_id"
                   ],
                   "evidence": {
                    "coverage": null,
@@ -52181,16 +52182,33 @@
                    "beaten": []
                   },
                   "reads": [
-                   "o.servers"
+                   "o.players"
                   ],
                   "input": {
-                   "node": "Scan",
+                   "node": "JoinN1",
                    "source": [],
-                   "table": "o.pay",
-                   "days": "notsnapshot",
+                   "table": "o.servers",
+                   "on": [
+                    "server_id = server_id",
+                    "region = region"
+                   ],
+                   "evidence": {
+                    "coverage": null,
+                    "parent_unique": null,
+                    "beaten": []
+                   },
                    "reads": [
-                    "o.pay"
-                   ]
+                    "o.servers"
+                   ],
+                   "input": {
+                    "node": "Scan",
+                    "source": [],
+                    "table": "o.pay",
+                    "days": "notsnapshot",
+                    "reads": [
+                     "o.pay"
+                    ]
+                   }
                   }
                  }
                 }
@@ -58370,7 +58388,7 @@
      }
     ],
     "basis": [],
-    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 DOUBLE, m1 BIGINT\n        TimeSpine bucket: day(d0); buckets: first~last; empty: m0: 0, m1: 0\n          Meet on: d0; empty: m0: 0 where a part has no row, m1: 0 where a part has no row\n            Project outputs: d0 DATE, m0 DOUBLE\n              Aggregate grain: d0=day(g.ppay.paid_on) <- dimensions[0]; measures: m0=sum(g.ppay.amt) by g.ppay.paid_on <- measures[0]\n                Filter scope: partition; predicate: every partition (series)\n                  Scan table: g.ppay; days: notsnapshot; reads: g.ppay\n            Project outputs: d0 DATE, m1 BIGINT\n              Aggregate grain: d0=day(g.logins.login_on) <- dimensions[0]; measures: m1=count(*) by g.logins.login_on <- measures[1]\n                Scan table: g.logins; days: notsnapshot; reads: g.logins",
+    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 DOUBLE, m1 BIGINT\n        Observed rows: the buckets each group has rows in  <- dimensions[0]\n          TimeSpine bucket: day(d0); buckets: first~last; empty: m0: 0, m1: 0\n            Meet on: d0; empty: m0: 0 where a part has no row, m1: 0 where a part has no row\n              Project outputs: d0 DATE, m0 DOUBLE\n                Aggregate grain: d0=day(g.ppay.paid_on) <- dimensions[0]; measures: m0=sum(g.ppay.amt) by g.ppay.paid_on <- measures[0]\n                  Filter scope: partition; predicate: every partition (series)\n                    Scan table: g.ppay; days: notsnapshot; reads: g.ppay\n              Project outputs: d0 DATE, m1 BIGINT\n                Aggregate grain: d0=day(g.logins.login_on) <- dimensions[0]; measures: m1=count(*) by g.logins.login_on <- measures[1]\n                  Scan table: g.logins; days: notsnapshot; reads: g.logins",
     "explain_json": {
      "node": "Sort",
      "source": [],
@@ -58413,142 +58431,149 @@
          }
         ],
         "input": {
-         "node": "TimeSpine",
-         "source": [],
-         "bucket": "day(d0)",
-         "buckets": "first~last",
-         "groups": [],
-         "empty": [
-          "m0: 0",
-          "m1: 0"
+         "node": "Observed",
+         "source": [
+          "dimensions[0]"
          ],
+         "rows": "the buckets each group has rows in",
          "input": {
-          "node": "Meet",
+          "node": "TimeSpine",
           "source": [],
-          "on": [
-           "d0"
-          ],
+          "bucket": "day(d0)",
+          "buckets": "first~last",
+          "groups": [],
           "empty": [
-           "m0: 0 where a part has no row",
-           "m1: 0 where a part has no row"
+           "m0: 0",
+           "m1: 0"
           ],
-          "ratios": [],
-          "parts": [
-           {
-            "node": "Project",
-            "source": [],
-            "outputs": [
-             {
-              "name": "d0",
-              "label": "일",
-              "type": "DATE",
-              "value": "d0"
-             },
-             {
-              "name": "m0",
-              "label": "매출",
-              "type": "DOUBLE",
-              "value": "m0"
-             }
-            ],
-            "input": {
-             "node": "Aggregate",
+          "input": {
+           "node": "Meet",
+           "source": [],
+           "on": [
+            "d0"
+           ],
+           "empty": [
+            "m0: 0 where a part has no row",
+            "m1: 0 where a part has no row"
+           ],
+           "ratios": [],
+           "parts": [
+            {
+             "node": "Project",
              "source": [],
-             "grain": [
+             "outputs": [
               {
                "name": "d0",
-               "column": "g.ppay.paid_on",
-               "grain": "day",
-               "source": [
-                "dimensions[0]"
-               ]
-              }
-             ],
-             "measures": [
+               "label": "일",
+               "type": "DATE",
+               "value": "d0"
+              },
               {
                "name": "m0",
                "label": "매출",
-               "aggregation": "sum",
-               "target": "g.ppay.amt",
-               "additivity": "additive",
-               "source": [
-                "measures[0]"
-               ],
-               "time": "g.ppay.paid_on"
+               "type": "DOUBLE",
+               "value": "m0"
               }
              ],
              "input": {
-              "node": "Filter",
+              "node": "Aggregate",
               "source": [],
-              "scope": "partition",
-              "predicate": "every partition (series)",
+              "grain": [
+               {
+                "name": "d0",
+                "column": "g.ppay.paid_on",
+                "grain": "day",
+                "source": [
+                 "dimensions[0]"
+                ]
+               }
+              ],
+              "measures": [
+               {
+                "name": "m0",
+                "label": "매출",
+                "aggregation": "sum",
+                "target": "g.ppay.amt",
+                "additivity": "additive",
+                "source": [
+                 "measures[0]"
+                ],
+                "time": "g.ppay.paid_on"
+               }
+              ],
               "input": {
-               "node": "Scan",
+               "node": "Filter",
                "source": [],
-               "table": "g.ppay",
-               "days": "notsnapshot",
-               "reads": [
-                "g.ppay"
-               ]
+               "scope": "partition",
+               "predicate": "every partition (series)",
+               "input": {
+                "node": "Scan",
+                "source": [],
+                "table": "g.ppay",
+                "days": "notsnapshot",
+                "reads": [
+                 "g.ppay"
+                ]
+               }
               }
              }
-            }
-           },
-           {
-            "node": "Project",
-            "source": [],
-            "outputs": [
-             {
-              "name": "d0",
-              "label": "일",
-              "type": "DATE",
-              "value": "d0"
-             },
-             {
-              "name": "m1",
-              "label": "구매자 접속",
-              "type": "BIGINT",
-              "value": "m1"
-             }
-            ],
-            "input": {
-             "node": "Aggregate",
+            },
+            {
+             "node": "Project",
              "source": [],
-             "grain": [
+             "outputs": [
               {
                "name": "d0",
-               "column": "g.logins.login_on",
-               "grain": "day",
-               "source": [
-                "dimensions[0]"
-               ]
-              }
-             ],
-             "measures": [
+               "label": "일",
+               "type": "DATE",
+               "value": "d0"
+              },
               {
                "name": "m1",
                "label": "구매자 접속",
-               "aggregation": "count",
-               "target": "*",
-               "additivity": "additive",
-               "source": [
-                "measures[1]"
-               ],
-               "time": "g.logins.login_on"
+               "type": "BIGINT",
+               "value": "m1"
               }
              ],
              "input": {
-              "node": "Scan",
+              "node": "Aggregate",
               "source": [],
-              "table": "g.logins",
-              "days": "notsnapshot",
-              "reads": [
-               "g.logins"
-              ]
+              "grain": [
+               {
+                "name": "d0",
+                "column": "g.logins.login_on",
+                "grain": "day",
+                "source": [
+                 "dimensions[0]"
+                ]
+               }
+              ],
+              "measures": [
+               {
+                "name": "m1",
+                "label": "구매자 접속",
+                "aggregation": "count",
+                "target": "*",
+                "additivity": "additive",
+                "source": [
+                 "measures[1]"
+                ],
+                "time": "g.logins.login_on"
+               }
+              ],
+              "input": {
+               "node": "Scan",
+               "source": [],
+               "table": "g.logins",
+               "days": "notsnapshot",
+               "reads": [
+                "g.logins"
+               ]
+              }
              }
             }
-           }
-          ]
+           ]
+          }
          }
         }
        }
@@ -59844,7 +59869,7 @@
      }
     ],
     "basis": [],
-    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 DOUBLE, m1 DOUBLE\n        Trim start: the rows' first\n          Window figures: m1=previous(m0)  <- measures[1]\n            TimeSpine bucket: month(d0); buckets: first~last; empty: m0: 0  <- measures[1]\n              Project outputs: d0 DATE, m0 DOUBLE\n                Aggregate grain: d0=month(x.events.day) <- dimensions[0]; measures: m0=sum(x.events.amount) by x.events.day <- measures[0]\n                  Scan table: x.events; days: notsnapshot; reads: x.events",
+    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 DOUBLE, m1 DOUBLE\n        Observed rows: the buckets each group has rows in  <- dimensions[0]\n          Trim start: the rows' first\n            Window figures: m1=previous(m0)  <- measures[1]\n              TimeSpine bucket: month(d0); buckets: first~last; empty: m0: 0  <- measures[1]\n                Project outputs: d0 DATE, m0 DOUBLE\n                  Aggregate grain: d0=month(x.events.day) <- dimensions[0]; measures: m0=sum(x.events.amount) by x.events.day <- measures[0]\n                    Scan table: x.events; days: notsnapshot; reads: x.events",
     "explain_json": {
      "node": "Sort",
      "source": [],
@@ -59887,79 +59912,86 @@
          }
         ],
         "input": {
-         "node": "Trim",
-         "source": [],
-         "start": "the rows' first",
+         "node": "Observed",
+         "source": [
+          "dimensions[0]"
+         ],
+         "rows": "the buckets each group has rows in",
          "input": {
-          "node": "Window",
-          "source": [
-           "measures[1]"
-          ],
-          "figures": [
-           "m1=previous(m0)"
-          ],
+          "node": "Trim",
+          "source": [],
+          "start": "the rows' first",
           "input": {
-           "node": "TimeSpine",
+           "node": "Window",
            "source": [
             "measures[1]"
            ],
-           "bucket": "month(d0)",
-           "buckets": "first~last",
-           "groups": [],
-           "empty": [
-            "m0: 0"
+           "figures": [
+            "m1=previous(m0)"
            ],
            "input": {
-            "node": "Project",
-            "source": [],
-            "outputs": [
-             {
-              "name": "d0",
-              "label": "월",
-              "type": "DATE",
-              "value": "d0"
-             },
-             {
-              "name": "m0",
-              "label": "합계",
-              "type": "DOUBLE",
-              "value": "m0"
-             }
+            "node": "TimeSpine",
+            "source": [
+             "measures[1]"
+            ],
+            "bucket": "month(d0)",
+            "buckets": "first~last",
+            "groups": [],
+            "empty": [
+             "m0: 0"
             ],
             "input": {
-             "node": "Aggregate",
+             "node": "Project",
              "source": [],
-             "grain": [
+             "outputs": [
               {
                "name": "d0",
-               "column": "x.events.day",
-               "grain": "month",
-               "source": [
-                "dimensions[0]"
-               ]
-              }
-             ],
-             "measures": [
+               "label": "월",
+               "type": "DATE",
+               "value": "d0"
+              },
               {
                "name": "m0",
                "label": "합계",
-               "aggregation": "sum",
-               "target": "x.events.amount",
-               "additivity": "additive",
-               "source": [
-                "measures[0]"
-               ],
-               "time": "x.events.day"
+               "type": "DOUBLE",
+               "value": "m0"
               }
              ],
              "input": {
-              "node": "Scan",
+              "node": "Aggregate",
               "source": [],
-              "table": "x.events",
-              "days": "notsnapshot",
-              "reads": [
-               "x.events"
-              ]
+              "grain": [
+               {
+                "name": "d0",
+                "column": "x.events.day",
+                "grain": "month",
+                "source": [
+                 "dimensions[0]"
+                ]
+               }
+              ],
+              "measures": [
+               {
+                "name": "m0",
+                "label": "합계",
+                "aggregation": "sum",
+                "target": "x.events.amount",
+                "additivity": "additive",
+                "source": [
+                 "measures[0]"
+                ],
+                "time": "x.events.day"
+               }
+              ],
+              "input": {
+               "node": "Scan",
+               "source": [],
+               "table": "x.events",
+               "days": "notsnapshot",
+               "reads": [
+                "x.events"
+               ]
+              }
              }
             }
            }
@@ -60102,7 +60134,7 @@
       "text": "2026-03-01~2026-03-03 기준입니다."
      }
     ],
-    "explain": "Sort keys: d0 asc nulls last, d1 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last, d1 asc nulls last\n      Project outputs: d0 DATE, d1 VARCHAR, m0 BIGINT, m1 DOUBLE\n        Derive figures: m1=share(m0 within d0)  <- measures[1]\n          TimeSpine bucket: day(d0); buckets: 2026-03-01~2026-03-03; groups: d1; empty: m0: 0 on a day taken, else NULL\n            Project outputs: d0 DATE, d1 VARCHAR, m0 BIGINT\n              Aggregate grain: d0=day(x.taken.base_dt) <- dimensions[0]; d1=x.taken.member <- dimensions[1]; measures: m0=count_distinct(x.taken.member) by x.taken.base_dt <- measures[0]\n                Filter scope: partition; predicate: x.taken.base_dt in 2026-03-01~2026-03-03  <- period\n                  Scan table: x.taken; days: within 2026-03-01~2026-03-03; reads: x.taken  <- period",
+    "explain": "Sort keys: d0 asc nulls last, d1 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last, d1 asc nulls last\n      Project outputs: d0 DATE, d1 VARCHAR, m0 BIGINT, m1 DOUBLE\n        Derive figures: m1=share(m0 within d0)  <- measures[1]\n          Observed rows: the buckets each group has rows in  <- dimensions[0]\n            TimeSpine bucket: day(d0); buckets: 2026-03-01~2026-03-03; groups: d1; empty: m0: 0 on a day taken, else NULL\n              Project outputs: d0 DATE, d1 VARCHAR, m0 BIGINT\n                Aggregate grain: d0=day(x.taken.base_dt) <- dimensions[0]; d1=x.taken.member <- dimensions[1]; measures: m0=count_distinct(x.taken.member) by x.taken.base_dt <- measures[0]\n                  Filter scope: partition; predicate: x.taken.base_dt in 2026-03-01~2026-03-03  <- period\n                    Scan table: x.taken; days: within 2026-03-01~2026-03-03; reads: x.taken  <- period",
     "explain_json": {
      "node": "Sort",
      "source": [],
@@ -60161,89 +60193,96 @@
           "m1=share(m0 within d0)"
          ],
          "input": {
-          "node": "TimeSpine",
-          "source": [],
-          "bucket": "day(d0)",
-          "buckets": "2026-03-01~2026-03-03",
-          "groups": [
-           "d1"
+          "node": "Observed",
+          "source": [
+           "dimensions[0]"
           ],
-          "empty": [
-           "m0: 0 on a day taken, else NULL"
-          ],
+          "rows": "the buckets each group has rows in",
           "input": {
-           "node": "Project",
+           "node": "TimeSpine",
            "source": [],
-           "outputs": [
-            {
-             "name": "d0",
-             "label": "일",
-             "type": "DATE",
-             "value": "d0"
-            },
-            {
-             "name": "d1",
-             "label": "m",
-             "type": "VARCHAR",
-             "value": "d1"
-            },
-            {
-             "name": "m0",
-             "label": "고유",
-             "type": "BIGINT",
-             "value": "m0"
-            }
+           "bucket": "day(d0)",
+           "buckets": "2026-03-01~2026-03-03",
+           "groups": [
+            "d1"
+           ],
+           "empty": [
+            "m0: 0 on a day taken, else NULL"
            ],
            "input": {
-            "node": "Aggregate",
+            "node": "Project",
             "source": [],
-            "grain": [
+            "outputs": [
              {
               "name": "d0",
-              "column": "x.taken.base_dt",
-              "grain": "day",
-              "source": [
-               "dimensions[0]"
-              ]
+              "label": "일",
+              "type": "DATE",
+              "value": "d0"
              },
              {
               "name": "d1",
-              "column": "x.taken.member",
-              "source": [
-               "dimensions[1]"
-              ]
-             }
-            ],
-            "measures": [
+              "label": "m",
+              "type": "VARCHAR",
+              "value": "d1"
+             },
              {
               "name": "m0",
               "label": "고유",
-              "aggregation": "count_distinct",
-              "target": "x.taken.member",
-              "additivity": "semi_additive",
-              "source": [
-               "measures[0]"
-              ],
-              "time": "x.taken.base_dt"
+              "type": "BIGINT",
+              "value": "m0"
              }
             ],
             "input": {
-             "node": "Filter",
-             "source": [
-              "period"
+             "node": "Aggregate",
+             "source": [],
+             "grain": [
+              {
+               "name": "d0",
+               "column": "x.taken.base_dt",
+               "grain": "day",
+               "source": [
+                "dimensions[0]"
+               ]
+              },
+              {
+               "name": "d1",
+               "column": "x.taken.member",
+               "source": [
+                "dimensions[1]"
+               ]
+              }
              ],
-             "scope": "partition",
-             "predicate": "x.taken.base_dt in 2026-03-01~2026-03-03",
+             "measures": [
+              {
+               "name": "m0",
+               "label": "고유",
+               "aggregation": "count_distinct",
+               "target": "x.taken.member",
+               "additivity": "semi_additive",
+               "source": [
+                "measures[0]"
+               ],
+               "time": "x.taken.base_dt"
+              }
+             ],
              "input": {
-              "node": "Scan",
+              "node": "Filter",
               "source": [
                "period"
               ],
-              "table": "x.taken",
-              "days": "within 2026-03-01~2026-03-03",
-              "reads": [
-               "x.taken"
-              ]
+              "scope": "partition",
+              "predicate": "x.taken.base_dt in 2026-03-01~2026-03-03",
+              "input": {
+               "node": "Scan",
+               "source": [
+                "period"
+               ],
+               "table": "x.taken",
+               "days": "within 2026-03-01~2026-03-03",
+               "reads": [
+                "x.taken"
+               ]
+              }
              }
             }
            }
@@ -61181,7 +61220,7 @@
       "text": "2026-02-01~2026-03-31 기준입니다."
      }
     ],
-    "explain": "Sort keys: d0 asc nulls last, d1 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last, d1 asc nulls last\n      Project outputs: d0 DATE, d1 VARCHAR, m0 DOUBLE, m1 DOUBLE, m2 DOUBLE, m3 DOUBLE\n        Derive figures: m1=share(m0)  <- measures[1]\n          Window figures: m2=running_total(m0)  <- measures[2]\n            Trim start: 2026-02-01\n              Window figures: m3=moving_average(m0, 2)  <- measures[3]\n                TimeSpine bucket: month(d0); buckets: 2026-01-01~2026-03-01; groups: d1; empty: m0: 0; answer_from: 2026-02-01  <- measures[2], measures[3]\n                  Project outputs: d0 DATE, d1 VARCHAR, m0 DOUBLE\n                    Aggregate grain: d0=month(x.events.day) <- dimensions[0]; d1=x.events.kind <- dimensions[1]; measures: m0=sum(x.events.amount) by x.events.day <- measures[0]\n                      Filter scope: row; predicate: x.events.day in 2026-01-01~2026-03-31  <- period\n                        Scan table: x.events; days: notsnapshot; reads: x.events",
+    "explain": "Sort keys: d0 asc nulls last, d1 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last, d1 asc nulls last\n      Project outputs: d0 DATE, d1 VARCHAR, m0 DOUBLE, m1 DOUBLE, m2 DOUBLE, m3 DOUBLE\n        Derive figures: m1=share(m0)  <- measures[1]\n          Observed rows: the buckets each group has rows in  <- dimensions[0]\n            Window figures: m2=running_total(m0)  <- measures[2]\n              Trim start: 2026-02-01\n                Window figures: m3=moving_average(m0, 2)  <- measures[3]\n                  TimeSpine bucket: month(d0); buckets: 2026-01-01~2026-03-01; groups: d1; empty: m0: 0; answer_from: 2026-02-01  <- measures[2], measures[3]\n                    Project outputs: d0 DATE, d1 VARCHAR, m0 DOUBLE\n                      Aggregate grain: d0=month(x.events.day) <- dimensions[0]; d1=x.events.kind <- dimensions[1]; measures: m0=sum(x.events.amount) by x.events.day <- measures[0]\n                        Filter scope: row; predicate: x.events.day in 2026-01-01~2026-03-31  <- period\n                          Scan table: x.events; days: notsnapshot; reads: x.events",
     "explain_json": {
      "node": "Sort",
      "source": [],
@@ -61252,111 +61291,118 @@
           "m1=share(m0)"
          ],
          "input": {
-          "node": "Window",
+          "node": "Observed",
           "source": [
-           "measures[2]"
+           "dimensions[0]"
           ],
-          "figures": [
-           "m2=running_total(m0)"
-          ],
+          "rows": "the buckets each group has rows in",
           "input": {
-           "node": "Trim",
-           "source": [],
-           "start": "2026-02-01",
+           "node": "Window",
+           "source": [
+            "measures[2]"
+           ],
+           "figures": [
+            "m2=running_total(m0)"
+           ],
            "input": {
-            "node": "Window",
-            "source": [
-             "measures[3]"
-            ],
-            "figures": [
-             "m3=moving_average(m0, 2)"
-            ],
+            "node": "Trim",
+            "source": [],
+            "start": "2026-02-01",
             "input": {
-             "node": "TimeSpine",
+             "node": "Window",
              "source": [
-              "measures[2]",
               "measures[3]"
              ],
-             "bucket": "month(d0)",
-             "buckets": "2026-01-01~2026-03-01",
-             "groups": [
-              "d1"
+             "figures": [
+              "m3=moving_average(m0, 2)"
              ],
-             "empty": [
-              "m0: 0"
-             ],
-             "answer_from": "2026-02-01",
              "input": {
-              "node": "Project",
-              "source": [],
-              "outputs": [
-               {
-                "name": "d0",
-                "label": "월",
-                "type": "DATE",
-                "value": "d0"
-               },
-               {
-                "name": "d1",
-                "label": "종류",
-                "type": "VARCHAR",
-                "value": "d1"
-               },
-               {
-                "name": "m0",
-                "label": "합계",
-                "type": "DOUBLE",
-                "value": "m0"
-               }
+              "node": "TimeSpine",
+              "source": [
+               "measures[2]",
+               "measures[3]"
               ],
+              "bucket": "month(d0)",
+              "buckets": "2026-01-01~2026-03-01",
+              "groups": [
+               "d1"
+              ],
+              "empty": [
+               "m0: 0"
+              ],
+              "answer_from": "2026-02-01",
               "input": {
-               "node": "Aggregate",
+               "node": "Project",
                "source": [],
-               "grain": [
+               "outputs": [
                 {
                  "name": "d0",
-                 "column": "x.events.day",
-                 "grain": "month",
-                 "source": [
-                  "dimensions[0]"
-                 ]
+                 "label": "월",
+                 "type": "DATE",
+                 "value": "d0"
                 },
                 {
                  "name": "d1",
-                 "column": "x.events.kind",
-                 "source": [
-                  "dimensions[1]"
-                 ]
-                }
-               ],
-               "measures": [
+                 "label": "종류",
+                 "type": "VARCHAR",
+                 "value": "d1"
+                },
                 {
                  "name": "m0",
                  "label": "합계",
-                 "aggregation": "sum",
-                 "target": "x.events.amount",
-                 "additivity": "additive",
-                 "source": [
-                  "measures[0]"
-                 ],
-                 "time": "x.events.day"
+                 "type": "DOUBLE",
+                 "value": "m0"
                 }
                ],
                "input": {
-                "node": "Filter",
-                "source": [
-                 "period"
+                "node": "Aggregate",
+                "source": [],
+                "grain": [
+                 {
+                  "name": "d0",
+                  "column": "x.events.day",
+                  "grain": "month",
+                  "source": [
+                   "dimensions[0]"
+                  ]
+                 },
+                 {
+                  "name": "d1",
+                  "column": "x.events.kind",
+                  "source": [
+                   "dimensions[1]"
+                  ]
+                 }
                 ],
-                "scope": "row",
-                "predicate": "x.events.day in 2026-01-01~2026-03-31",
+                "measures": [
+                 {
+                  "name": "m0",
+                  "label": "합계",
+                  "aggregation": "sum",
+                  "target": "x.events.amount",
+                  "additivity": "additive",
+                  "source": [
+                   "measures[0]"
+                  ],
+                  "time": "x.events.day"
+                 }
+                ],
                 "input": {
-                 "node": "Scan",
-                 "source": [],
-                 "table": "x.events",
-                 "days": "notsnapshot",
-                 "reads": [
-                  "x.events"
-                 ]
+                 "node": "Filter",
+                 "source": [
+                  "period"
+                 ],
+                 "scope": "row",
+                 "predicate": "x.events.day in 2026-01-01~2026-03-31",
+                 "input": {
+                  "node": "Scan",
+                  "source": [],
+                  "table": "x.events",
+                  "days": "notsnapshot",
+                  "reads": [
+                   "x.events"
+                  ]
+                 }
                 }
                }
               }
@@ -61483,7 +61529,7 @@
       "text": "2026-02-01~2026-03-31 기준입니다."
      }
     ],
-    "explain": "Sort keys: d0 asc nulls last, d1 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last, d1 asc nulls last\n      Project outputs: d0 DATE, d1 VARCHAR, m0 DOUBLE\n        TimeSpine bucket: month(d0); buckets: 2026-02-01~2026-03-01; groups: d1; empty: m0: 0 up to 2026-03-10, else NULL\n          Project outputs: d0 DATE, d1 VARCHAR, m0 DOUBLE\n            Aggregate grain: d0=month(x.events.day) <- dimensions[0]; d1=x.events.kind <- dimensions[1]; measures: m0=sum(x.events.amount) by x.events.day <- measures[0]\n              Filter scope: row; predicate: x.events.day in 2026-02-01~2026-03-31  <- period\n                Scan table: x.events; days: notsnapshot; reads: x.events",
+    "explain": "Sort keys: d0 asc nulls last, d1 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last, d1 asc nulls last\n      Project outputs: d0 DATE, d1 VARCHAR, m0 DOUBLE\n        Observed rows: the buckets each group has rows in  <- dimensions[0]\n          TimeSpine bucket: month(d0); buckets: 2026-02-01~2026-03-01; groups: d1; empty: m0: 0 up to 2026-03-10, else NULL\n            Project outputs: d0 DATE, d1 VARCHAR, m0 DOUBLE\n              Aggregate grain: d0=month(x.events.day) <- dimensions[0]; d1=x.events.kind <- dimensions[1]; measures: m0=sum(x.events.amount) by x.events.day <- measures[0]\n                Filter scope: row; predicate: x.events.day in 2026-02-01~2026-03-31  <- period\n                  Scan table: x.events; days: notsnapshot; reads: x.events",
     "explain_json": {
      "node": "Sort",
      "source": [],
@@ -61528,87 +61574,94 @@
          }
         ],
         "input": {
-         "node": "TimeSpine",
-         "source": [],
-         "bucket": "month(d0)",
-         "buckets": "2026-02-01~2026-03-01",
-         "groups": [
-          "d1"
+         "node": "Observed",
+         "source": [
+          "dimensions[0]"
          ],
-         "empty": [
-          "m0: 0 up to 2026-03-10, else NULL"
-         ],
+         "rows": "the buckets each group has rows in",
          "input": {
-          "node": "Project",
+          "node": "TimeSpine",
           "source": [],
-          "outputs": [
-           {
-            "name": "d0",
-            "label": "월",
-            "type": "DATE",
-            "value": "d0"
-           },
-           {
-            "name": "d1",
-            "label": "종류",
-            "type": "VARCHAR",
-            "value": "d1"
-           },
-           {
-            "name": "m0",
-            "label": "합계",
-            "type": "DOUBLE",
-            "value": "m0"
-           }
+          "bucket": "month(d0)",
+          "buckets": "2026-02-01~2026-03-01",
+          "groups": [
+           "d1"
+          ],
+          "empty": [
+           "m0: 0 up to 2026-03-10, else NULL"
           ],
           "input": {
-           "node": "Aggregate",
+           "node": "Project",
            "source": [],
-           "grain": [
+           "outputs": [
             {
              "name": "d0",
-             "column": "x.events.day",
-             "grain": "month",
-             "source": [
-              "dimensions[0]"
-             ]
+             "label": "월",
+             "type": "DATE",
+             "value": "d0"
             },
             {
              "name": "d1",
-             "column": "x.events.kind",
-             "source": [
-              "dimensions[1]"
-             ]
-            }
-           ],
-           "measures": [
+             "label": "종류",
+             "type": "VARCHAR",
+             "value": "d1"
+            },
             {
              "name": "m0",
              "label": "합계",
-             "aggregation": "sum",
-             "target": "x.events.amount",
-             "additivity": "additive",
-             "source": [
-              "measures[0]"
-             ],
-             "time": "x.events.day"
+             "type": "DOUBLE",
+             "value": "m0"
             }
            ],
            "input": {
-            "node": "Filter",
-            "source": [
-             "period"
+            "node": "Aggregate",
+            "source": [],
+            "grain": [
+             {
+              "name": "d0",
+              "column": "x.events.day",
+              "grain": "month",
+              "source": [
+               "dimensions[0]"
+              ]
+             },
+             {
+              "name": "d1",
+              "column": "x.events.kind",
+              "source": [
+               "dimensions[1]"
+              ]
+             }
             ],
-            "scope": "row",
-            "predicate": "x.events.day in 2026-02-01~2026-03-31",
+            "measures": [
+             {
+              "name": "m0",
+              "label": "합계",
+              "aggregation": "sum",
+              "target": "x.events.amount",
+              "additivity": "additive",
+              "source": [
+               "measures[0]"
+              ],
+              "time": "x.events.day"
+             }
+            ],
             "input": {
-             "node": "Scan",
-             "source": [],
-             "table": "x.events",
-             "days": "notsnapshot",
-             "reads": [
-              "x.events"
-             ]
+             "node": "Filter",
+             "source": [
+              "period"
+             ],
+             "scope": "row",
+             "predicate": "x.events.day in 2026-02-01~2026-03-31",
+             "input": {
+              "node": "Scan",
+              "source": [],
+              "table": "x.events",
+              "days": "notsnapshot",
+              "reads": [
+               "x.events"
+              ]
+             }
             }
            }
           }
@@ -64700,7 +64753,7 @@
       "text": "2026-06-01~2026-06-07 기준입니다."
      }
     ],
-    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 BIGINT\n        TimeSpine bucket: day(d0); buckets: 2026-06-01~2026-06-07; empty: m0: 0 on a day taken, else NULL\n          Project outputs: d0 DATE, m0 BIGINT\n            Aggregate grain: d0=day(dw.holdings.base_dt) <- dimensions[0]; measures: m0=sum(dw.holdings.qty) by dw.holdings.base_dt [dw.holdings.item_cd = X] <- measures[0]\n              Filter scope: row; predicate: dw.chars.level >= 30  <- filters[0]\n                Filter scope: rule; predicate: not a parent dw.chars row with dw.chars.test_yn = Y\n                  Filter scope: partition; predicate: dw.holdings.base_dt in 2026-06-01~2026-06-07  <- period\n                    JoinN1 table: dw.chars; on: char_id = char_id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: dw.chars; days: row's own: base_dt = base_dt\n                      Scan table: dw.holdings; days: within 2026-06-01~2026-06-07; reads: dw.holdings  <- period",
+    "explain": "Sort keys: d0 asc nulls last; first: the row read beyond those shown\n  Limit n: 1001; offset: 0\n    Sort keys: d0 desc nulls last\n      Project outputs: d0 DATE, m0 BIGINT\n        Observed rows: the buckets each group has rows in  <- dimensions[0]\n          TimeSpine bucket: day(d0); buckets: 2026-06-01~2026-06-07; empty: m0: 0 on a day taken, else NULL\n            Project outputs: d0 DATE, m0 BIGINT\n              Aggregate grain: d0=day(dw.holdings.base_dt) <- dimensions[0]; measures: m0=sum(dw.holdings.qty) by dw.holdings.base_dt [dw.holdings.item_cd = X] <- measures[0]\n                Filter scope: row; predicate: dw.chars.level >= 30  <- filters[0]\n                  Filter scope: rule; predicate: not a parent dw.chars row with dw.chars.test_yn = Y\n                    Filter scope: partition; predicate: dw.holdings.base_dt in 2026-06-01~2026-06-07  <- period\n                      JoinN1 table: dw.chars; on: char_id = char_id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: dw.chars; days: row's own: base_dt = base_dt\n                        Scan table: dw.holdings; days: within 2026-06-01~2026-06-07; reads: dw.holdings  <- period",
     "explain_json": {
      "node": "Sort",
      "source": [],
@@ -64737,105 +64790,112 @@
          }
         ],
         "input": {
-         "node": "TimeSpine",
-         "source": [],
-         "bucket": "day(d0)",
-         "buckets": "2026-06-01~2026-06-07",
-         "groups": [],
-         "empty": [
-          "m0: 0 on a day taken, else NULL"
+         "node": "Observed",
+         "source": [
+          "dimensions[0]"
          ],
+         "rows": "the buckets each group has rows in",
          "input": {
-          "node": "Project",
+          "node": "TimeSpine",
           "source": [],
-          "outputs": [
-           {
-            "name": "d0",
-            "label": "일자",
-            "type": "DATE",
-            "value": "d0"
-           },
-           {
-            "name": "m0",
-            "label": "보유량",
-            "type": "BIGINT",
-            "value": "m0"
-           }
+          "bucket": "day(d0)",
+          "buckets": "2026-06-01~2026-06-07",
+          "groups": [],
+          "empty": [
+           "m0: 0 on a day taken, else NULL"
           ],
           "input": {
-           "node": "Aggregate",
+           "node": "Project",
            "source": [],
-           "grain": [
+           "outputs": [
             {
              "name": "d0",
-             "column": "dw.holdings.base_dt",
-             "grain": "day",
-             "source": [
-              "dimensions[0]"
-             ]
-            }
-           ],
-           "measures": [
+             "label": "일자",
+             "type": "DATE",
+             "value": "d0"
+            },
             {
              "name": "m0",
              "label": "보유량",
-             "aggregation": "sum",
-             "target": "dw.holdings.qty",
-             "additivity": "additive",
-             "source": [
-              "measures[0]"
-             ],
-             "filters": [
-              "dw.holdings.item_cd = X"
-             ],
-             "time": "dw.holdings.base_dt"
+             "type": "BIGINT",
+             "value": "m0"
             }
            ],
            "input": {
-            "node": "Filter",
-            "source": [
-             "filters[0]"
+            "node": "Aggregate",
+            "source": [],
+            "grain": [
+             {
+              "name": "d0",
+              "column": "dw.holdings.base_dt",
+              "grain": "day",
+              "source": [
+               "dimensions[0]"
+              ]
+             }
             ],
-            "scope": "row",
-            "predicate": "dw.chars.level >= 30",
+            "measures": [
+             {
+              "name": "m0",
+              "label": "보유량",
+              "aggregation": "sum",
+              "target": "dw.holdings.qty",
+              "additivity": "additive",
+              "source": [
+               "measures[0]"
+              ],
+              "filters": [
+               "dw.holdings.item_cd = X"
+              ],
+              "time": "dw.holdings.base_dt"
+             }
+            ],
             "input": {
              "node": "Filter",
-             "source": [],
-             "scope": "rule",
-             "predicate": "not a parent dw.chars row with dw.chars.test_yn = Y",
+             "source": [
+              "filters[0]"
+             ],
+             "scope": "row",
+             "predicate": "dw.chars.level >= 30",
              "input": {
               "node": "Filter",
-              "source": [
-               "period"
-              ],
-              "scope": "partition",
-              "predicate": "dw.holdings.base_dt in 2026-06-01~2026-06-07",
+              "source": [],
+              "scope": "rule",
+              "predicate": "not a parent dw.chars row with dw.chars.test_yn = Y",
               "input": {
-               "node": "JoinN1",
-               "source": [],
-               "table": "dw.chars",
-               "on": [
-                "char_id = char_id"
+               "node": "Filter",
+               "source": [
+                "period"
                ],
-               "evidence": {
-                "coverage": null,
-                "parent_unique": null,
-                "beaten": []
-               },
-               "reads": [
-                "dw.chars"
-               ],
-               "days": "row's own: base_dt = base_dt",
+               "scope": "partition",
+               "predicate": "dw.holdings.base_dt in 2026-06-01~2026-06-07",
                "input": {
-                "node": "Scan",
-                "source": [
-                 "period"
+                "node": "JoinN1",
+                "source": [],
+                "table": "dw.chars",
+                "on": [
+                 "char_id = char_id"
                 ],
-                "table": "dw.holdings",
-                "days": "within 2026-06-01~2026-06-07",
+                "evidence": {
+                 "coverage": null,
+                 "parent_unique": null,
+                 "beaten": []
+                },
                 "reads": [
-                 "dw.holdings"
-                ]
+                 "dw.chars"
+                ],
+                "days": "row's own: base_dt = base_dt",
+                "input": {
+                 "node": "Scan",
+                 "source": [
+                  "period"
+                 ],
+                 "table": "dw.holdings",
+                 "days": "within 2026-06-01~2026-06-07",
+                 "reads": [
+                  "dw.holdings"
+                 ]
+                }
                }
               }
              }

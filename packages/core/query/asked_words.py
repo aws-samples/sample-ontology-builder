@@ -22,6 +22,11 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "Which figure do you mean by '{word}'? {options}",
         "ja": "「{word}」はどの指標で見ますか? {options}",
     },
+    "measurement_source": {
+        "ko": "'{word}'을 계산할 때 어느 기록에서 측정한 값을 쓸까요?",
+        "en": "Which observation should supply the values for '{word}'?",
+        "ja": "「{word}」の計算にはどの記録で測定した値を使いますか?",
+    },
     "threshold": {
         "ko": "'{word}'은(는) 어느 기준으로 볼까요? {options}",
         "en": "Which threshold do you mean for '{word}'? {options}",
@@ -276,6 +281,33 @@ _SAID: dict[str, dict[str, str]] = {
         "ko": "문서 '{document}'의 '{word}'",
         "en": "'{word}' in the document '{document}'",
         "ja": "文書「{document}」の「{word}」",
+    },
+    # A document's definition a word asked back may be, said in other words (meant_
+    # definitions): shown whole to confirm, then the question back as it was asked.
+    # `definition`: the document's word; `meaning`: its words (and meant_formula).
+    "meant": {
+        "ko": (
+            "문서 '{document}'에 '{definition}'의 정의가 있습니다: {meaning} "
+            "질문의 '{word}'이(가) 이 정의를 말하나요?"
+        ),
+        "en": (
+            "The document '{document}' defines '{definition}': {meaning} "
+            "Is that what '{word}' means in your question?"
+        ),
+        "ja": (
+            "文書「{document}」に「{definition}」の定義があります: {meaning} "
+            "質問の「{word}」はこの定義のことですか?"
+        ),
+    },
+    "meant_formula": {
+        "ko": "(식: {formula})",
+        "en": "(formula: {formula})",
+        "ja": "(式: {formula})",
+    },
+    "meant_otherwise": {
+        "ko": "아니라면: {question}",
+        "en": "If not: {question}",
+        "ja": "違う場合: {question}",
     },
     "same_definition": {
         "ko": " (데이터의 '{word}'와 같음)",

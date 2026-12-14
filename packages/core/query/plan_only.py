@@ -143,16 +143,6 @@ register(
 )
 
 
-def _inner_calendar(spec: QuerySpec) -> bool:
-    return spec.over is not None and any(d.time_grain for d in spec.over.dimensions)
-
-
-# Q1 (D9 by over.inner): an inner query's time bucket walks the calendar of each of its
-# groups, its empty buckets counted by the question over it; phase 1 counts the buckets
-# with rows alone.
-register(PlanOnly("over.inner_calendar", (), _inner_calendar))
-
-
 def _windows(spec: QuerySpec):
     yield from spec.windows
     yield from (m.window for m in spec.measures if m.window is not None)

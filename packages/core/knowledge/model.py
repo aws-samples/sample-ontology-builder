@@ -146,6 +146,9 @@ class ValueLabel(Persisted):
 
 
 class ColumnKnowledge(Persisted):
+    # Measured JSON fields whose descriptions come from this question's pinned source
+    # revision, catalog or published edit. Never persisted or shared between questions.
+    _field_descriptions: dict[str, tuple[str, str]] = PrivateAttr(default_factory=dict)
     name: str
     type: str
     label: str = ""
@@ -417,6 +420,13 @@ class TableKnowledge(Persisted):
     # A key column -> the column naming each of its values (a country code -> the country's
     # name), measured on the profile: text as varied as the keys (assemble.label_column).
     names: dict[str, str] = {}
+    # Repeated readable names the analysis assigned to its own row key. A current
+    # ordinary document must independently name the entity before a question uses one.
+    repeated_names: dict[str, str] = Field(default_factory=dict, exclude_if=lambda v: not v)
+    _name_declarations: dict[str, tuple[str, str, str]] = PrivateAttr(default_factory=dict)
+    # A visible ordinary document declares which row a displayed foreign key refers to.
+    # column -> (join id, row entity, literal declaration, edition and segment).
+    _display_references: dict[str, tuple[str, str, str, str]] = PrivateAttr(default_factory=dict)
     # A date column -> its measured distance from the dated partition (analysis/lag.py).
     partition_lag: dict[str, PartitionLag] = {}
     # The code values of other tables its rows are of, as measured for its family (tables

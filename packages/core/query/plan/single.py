@@ -135,6 +135,8 @@ def _measure_type(m: BoundMeasure) -> str:
         return "DOUBLE"
     if m.agg in ("count", "count_distinct"):
         return "BIGINT"
+    if m.agg == "list":
+        return "VARCHAR"
     if m.gap is not None:
         return "DOUBLE"
     if m.between is not None:
@@ -382,7 +384,9 @@ def _prefilter_keeps_groups(spec: BoundSpec) -> bool:
     [dimension, *more] = spec.dimensions
     if more or dimension.grain is None or spec.inner is not None:
         return False
-    if not (dimension.axis or dimension.fill):
+    if not (dimension.axis or dimension.fill) or dimension.observed:
+        # Only the buckets of rows (empty.zero): of the question's rows, never of those a
+        # figure's own condition keeps (fig.own).
         return False
     period = spec.period
     on_axis = period is not None and dimension.axis

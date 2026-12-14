@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TextForm
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm, label_language
+from core.knowledge.written_formula import read_formula
 
 # The endings a word may have beyond a name and still name its figure: a plural, or a
 # count's or a total's ending (compacted).
@@ -95,6 +96,13 @@ class DocumentDefinition(BaseModel):
     # documents.texts), for the words it holds now (their basis). Display only: no
     # candidate, decision or comparison reads it. Additive: absent, none prepared.
     i18n: dict[str, TextForm] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # The formula the document writes for its word, as written, found by code in its
+    # statement's segment (core.documents.model.DocumentStatement.formula): what a question
+    # saying its word is given beside its meaning, never the meaning alone (2026-12-08
+    # audit: "Spread Percentage divided by volmeter times 0.1" lost the denominator's
+    # group). No part of what was observed (its candidate's original): an analysis before
+    # it observed the same definition. Additive: absent, none.
+    formula: str = Field(default="", exclude_if=lambda value: not value)
 
 
 def _compact(text: str) -> str:
@@ -151,15 +159,10 @@ _PARTICLES = (
 _WORD_EDGE = r"[0-9a-z가-힣]"
 
 
-def _variants(snapshot: KnowledgeSnapshot, word: str) -> set[str]:
-    """The word as it may be said: itself, without its count's ending, and with a word of
-    it written as another name of one concept (활성 공급사, 활성 공급업체)."""
-    parts = _norm(word).split()
-    found = {" ".join(parts)}
-    if len(parts) > 1 and _compact(parts[-1]) in _ENDINGS:
-        found.add(" ".join(parts[:-1]))  # 품질 이슈 건: 품질 이슈
-    elif parts and (cut := stem(_compact(parts[-1]))) != _compact(parts[-1]):
-        found.add(" ".join([*parts[:-1], cut]))
+def concept_names(snapshot: KnowledgeSnapshot) -> dict[str, set[str]]:
+    """Each concept's names (its name, label and synonyms, normalised) that no other
+    concept has: the words a word of it may be written as, one for another (_variants).
+    Read once for many words (said_at's `names`)."""
     owners: dict[str, set[str]] = {}
     for c in snapshot.concepts:
         for written in {c.name, c.label, *c.synonyms}:
@@ -169,6 +172,21 @@ def _variants(snapshot: KnowledgeSnapshot, word: str) -> set[str]:
         names[c.name] = {
             _norm(w) for w in {c.name, c.label, *c.synonyms} if len(owners[_norm(w)]) == 1
         }
+    return names
+
+
+def _variants(
+    snapshot: KnowledgeSnapshot, word: str, names: dict[str, set[str]] | None = None
+) -> set[str]:
+    """The word as it may be said: itself, without its count's ending, and with a word of
+    it written as another name of one concept (활성 공급사, 활성 공급업체)."""
+    parts = _norm(word).split()
+    found = {" ".join(parts)}
+    if len(parts) > 1 and _compact(parts[-1]) in _ENDINGS:
+        found.add(" ".join(parts[:-1]))  # 품질 이슈 건: 품질 이슈
+    elif parts and (cut := stem(_compact(parts[-1]))) != _compact(parts[-1]):
+        found.add(" ".join([*parts[:-1], cut]))
+    names = concept_names(snapshot) if names is None else names
     for base in list(found):
         tokens = base.split()
         for i, token in enumerate(tokens):
@@ -179,16 +197,27 @@ def _variants(snapshot: KnowledgeSnapshot, word: str) -> set[str]:
 
 
 def said_at(
-    snapshot: KnowledgeSnapshot, word: str, question: str, *, exact: bool = False
+    snapshot: KnowledgeSnapshot,
+    word: str,
+    question: str,
+    *,
+    exact: bool = False,
+    names: dict[str, set[str]] | None = None,
 ) -> tuple[int, int] | None:
     """Where the question says `word` as a word of its own (its variants, or itself
     alone when `exact`; a particle after it allowed, a letter of another word not;
-    spacing either way): the longest such span, or None."""
+    spacing either way): the longest such span, or None. `names`: the snapshot's
+    concept_names, when read already."""
     asked = _norm(question)
+    squeezed = "".join(asked.split())
     best: tuple[int, int] | None = None
-    for variant in {_norm(word)} if exact else _variants(snapshot, word):
+    for variant in {_norm(word)} if exact else _variants(snapshot, word, names):
+        compact = _compact(variant)
+        # Said in no spacing at all, it is said in none (its pattern spaces it alone).
+        if compact not in squeezed:
+            continue
         # Spacing either way: a compound written as one or in words (구매금액, 구매 금액).
-        spaced = r"\s*".join(re.escape(ch) for ch in _compact(variant))
+        spaced = r"\s*".join(re.escape(ch) for ch in compact)
         pattern = rf"(?<!{_WORD_EDGE}){spaced}(?:{_PARTICLES})?(?!{_WORD_EDGE})"
         for hit in re.finditer(pattern, asked):
             if best is None or hit.end() - hit.start() > best[1] - best[0]:
@@ -408,7 +437,9 @@ def formulas(
         return d
     by_name = _columns(snapshot) if columns is None else columns
     named: list[tuple[str, str]] = []
-    for said in dict.fromkeys(m.casefold() for m in FORMULA_NAME.findall(d.meaning)):
+    # The names its formula as written is read of (written_formula), beside its meaning's.
+    written = [n for node in read_formula(d.formula) for n in node.names()] if d.formula else []
+    for said in dict.fromkeys(m.casefold() for m in [*FORMULA_NAME.findall(d.meaning), *written]):
         places = by_name.get(said, [])
         if 0 < len(places) <= 3:
             named += [p for p in places if p not in named]
@@ -535,6 +566,18 @@ def scoped(
     if len(terms) != len(snapshot.terms):
         snapshot = snapshot.model_copy(update={"terms": terms})
     return snapshot, kept
+
+
+def held_in_view(
+    view: KnowledgeSnapshot, held: Sequence[DocumentDefinition], *, whole: bool
+) -> tuple[KnowledgeSnapshot, list[DocumentDefinition]]:
+    """A person's view and the documents' definitions a question asked in it is read
+    with, of `held` (read_unread on the whole knowledge): for a person of all of the data
+    (`whole`), those still held as the knowledge now holds their metrics and those adopted
+    as terms, whose code labels and route rules still read (for_questions); for a person
+    of a scope, those of what their view holds alone (scoped): one reading a table or
+    column kept from them is no definition of theirs."""
+    return (view, for_questions(view, held)) if whole else scoped(view, held)
 
 
 def _language_of(labels: Iterable[str]) -> str | None:

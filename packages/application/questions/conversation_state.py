@@ -12,7 +12,7 @@ from core.knowledge.semantics import _norm
 from core.query.alike_tables import EACH
 from core.query.previous_answer import PreviousAnswer
 from core.query.relative_days import YEAR_PICKED, picked_year
-from core.query.spec import Clarification
+from core.query.spec import Clarification, Option
 from core.query.terms import term_from_option
 
 log = logging.getLogger(__name__)
@@ -33,6 +33,66 @@ def history_of(turns: list[Question], question: Question) -> list[dict[str, str]
         for turn in [{"question": q.question, "summary": _summary(q)}]
         if turn["summary"].strip() and turn["question"].strip()
     ][-4:]
+
+
+def entity_replies(
+    turns: list[Question], question: Question, chain: list[tuple[Question, Question]]
+) -> list[str]:
+    """Free-text answers from this person's current chain with both turns still visible."""
+    if question.parent_id or question.agent_turn_id:
+        return []
+    available = {turn.id for turn in turns if not turn.withheld}
+    return [
+        answer.text
+        for holder, original in chain
+        if (answer := holder.term_answer) is not None
+        and answer.text
+        and answer.option is None
+        and holder.id in available
+        and original.id in available
+        and holder.asked_by == original.asked_by == question.asked_by
+        and holder.project_id == original.project_id == question.project_id
+        and holder.conversation_id == original.conversation_id == question.conversation_id
+        and not holder.parent_id
+        and not holder.agent_turn_id
+        and not original.parent_id
+        and not original.agent_turn_id
+    ]
+
+
+def _previous_display_words(
+    turns: list[Question], answered: list[Question], question: Question, *, immediate: bool = False
+) -> tuple[str, ...]:
+    """Visible words of the answer being extended, including its own clarification replies."""
+    from core.query.requested_entity import adding_outputs
+
+    if not immediate and not adding_outputs(question.question):
+        return ()
+    visible = {
+        t.id: t
+        for t in turns
+        if not t.withheld
+        and t.asked_by == question.asked_by
+        and t.project_id == question.project_id
+        and t.conversation_id == question.conversation_id
+        and not t.agent_turn_id
+        and not t.parent_id
+    }
+    exchanges = []
+    for last in sorted(answered, key=lambda t: t.asked_at, reverse=True):
+        if last.id not in visible:
+            continue
+        chain = []
+        current = last
+        while current.term_answer and (asked := visible.get(current.term_answer.question_id)):
+            if asked.asked_at >= current.asked_at:
+                break
+            chain.append((current, asked))
+            current = asked
+        exchanges.append([last.question, *entity_replies(turns, last, list(reversed(chain)))])
+        if immediate or not adding_outputs(last.question):
+            break
+    return tuple(word for exchange in reversed(exchanges) for word in exchange)
 
 
 def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | None:
@@ -59,17 +119,72 @@ def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | N
     last = max(answered, key=lambda q: q.asked_at)
     found = last.answer
     assert found is not None
+    named_dimensions: set[tuple[str, str, str]] = set()
+    if found.engine == "queryspec" and found.spec and found.column_schema:
+        schema = found.column_schema.columns
+        dims = found.spec.dimensions
+        if len(schema) == len(found.columns):
+            for role in schema:
+                if role.role != "dimension_label" or role.of is None:
+                    continue
+                label = found.columns[role.of]
+                matching = [d for d in dims if d.label == label]
+                if len(matching) == 1 and found.columns.count(label) == 1:
+                    dim = matching[0]
+                    if dim.column and not dim.via:
+                        named_dimensions.add((dim.table, dim.column, label))
+    from core.query.exact_numbers import narrowing_ranked_report
+
     return PreviousAnswer(
         question=last.question,
         engine=found.engine,
         sql=found.sql,
         columns=tuple(found.columns),
+        named_dimensions=frozenset(named_dimensions),
+        display_words=_previous_display_words(turns, answered, question),
+        rank_words=_previous_display_words(turns, [last], question, immediate=True)
+        if found.engine == "direct" and narrowing_ranked_report(question.question)
+        else (),
         spec=found.spec if found.engine == "queryspec" else None,
         sparql=found.source if found.engine == "ontop" else "",
         tables=(
             frozenset(t.id for t in found.read.tables) if found.read is not None else frozenset()
         ),
     )
+
+
+def metric_reply_of(
+    turns: list[Question], question: Question, snapshot: KnowledgeSnapshot
+) -> tuple[Clarification, Option] | None:
+    """The option this user clicked, on their own still-visible question and knowledge version."""
+    reply = question.term_answer
+    if reply is None or reply.option is None:
+        return None
+    previous = next((turn for turn in turns if turn.id == reply.question_id), None)
+    if (
+        previous is None
+        or previous.withheld
+        or previous.cancel_requested
+        or previous.asked_by != question.asked_by
+        or previous.project_id != question.project_id
+        or previous.conversation_id != question.conversation_id
+        or previous.question != question.question
+        or previous.answer is None
+        or previous.answer.status != "needs_clarification"
+        or previous.answer.engine != "queryspec"
+        or previous.answer.knowledge_version != snapshot.version
+        or previous.answer.spec is None
+        or previous.answer.spec.answerable
+    ):
+        return None
+    asked = previous.answer.clarification
+    written = previous.answer.spec.clarify
+    if asked is None or written is None or not 0 <= reply.option < len(asked.options):
+        return None
+    selected = asked.options[reply.option]
+    # Document suggestions can be prepended to the displayed list. A user has
+    # selected a metric only if the exact option also belongs to the saved spec.
+    return (written, selected) if selected in written.options else None
 
 
 def chosen_of(turns: list[Question], question: Question) -> list[str]:
@@ -223,7 +338,7 @@ def with_document_terms(snapshot: KnowledgeSnapshot, question: str) -> Knowledge
     """The snapshot with the documents' definitions the question's words are of no
     metric's (definition_choice.document_terms), as terms of this question: read as the
     document defines them, source-based and not approved, said in the answer."""
-    from core.query.definition_choice import document_terms
+    from core.query.definition_choice import document_terms, with_document_held
 
     if not getattr(snapshot, "_document_definitions", None):
         return snapshot
@@ -237,4 +352,6 @@ def with_document_terms(snapshot: KnowledgeSnapshot, question: str) -> Knowledge
         log.exception("question.document_terms_unapplied")
         return snapshot
     kept._document_definitions = held
-    return kept
+    # A formula among them held as the definition it is minted into (document_held): after
+    # the edit, which takes no held definition of any term that is not a session's.
+    return with_document_held(kept, question)

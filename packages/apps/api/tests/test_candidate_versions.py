@@ -506,6 +506,42 @@ def test_an_editor_applies_a_candidate_from_the_screen_and_its_history_says_who_
     assert _decide(client, as_user, project_id, 9, "promote").status_code == 404
 
 
+@pytest.mark.parametrize("route", ["editor", "operator"])
+def test_promoting_scalar_name_evidence_starts_document_indexing(
+    app, client, project_id, as_user, connector, worker, monkeypatch, route
+):
+    from core.knowledge.model import ColumnKnowledge
+    from knoria_worker import analysis_worker
+
+    candidate(app, client, project_id, as_user, connector)
+    version = find_version(app.state.knowledge, project_id, 2)
+    snapshot = load_snapshot(app.state.artifacts, version)
+    assert not any(c.json_fields for t in snapshot.tables for c in t.columns)
+    table = snapshot.tables[0]
+    table.columns.append(
+        ColumnKnowledge(name="title", type="string", label="Title", role="attribute")
+    )
+    table.repeated_names = {"guid": "title"}
+    app.state.artifacts.put_json(version.snapshot_key, snapshot.model_dump_json())
+    indexed = []
+    monkeypatch.setattr(app.state, "backfill_document_fields", indexed.append)
+    monkeypatch.setattr(analysis_worker, "_start_field_dictionaries", indexed.append)
+    if route == "editor":
+        assert _decide(client, as_user, project_id, 2, "promote").status_code == 200
+    else:
+        result = worker(
+            {
+                "action": "promote_version",
+                "project_id": project_id,
+                "version": 2,
+                "by": "operator",
+                "reason": "Review complete",
+            }
+        )
+        assert result["version"] == 2
+    assert indexed == [project_id]
+
+
 def test_an_editor_discards_a_candidate_and_the_active_version_stays(
     app, client, project_id, as_user, connector
 ):

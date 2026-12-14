@@ -55,8 +55,13 @@ def _asked(
     grain: str = "day",
     by_region: bool = False,
     period: tuple[date, date] | None = (date(2026, 7, 21), date(2026, 7, 27)),
+    fill: bool = False,
 ) -> QuerySpec:
-    dimensions = [Dimension(table="dw.visits", column="base_dt", label="day", time_grain=grain)]
+    """`fill`: every day of the calendar a row, one of no rows too; unasked, the days of rows
+    alone (empty.zero, 2026-12-08 user ruling)."""
+    dimensions = [
+        Dimension(table="dw.visits", column="base_dt", label="day", time_grain=grain, fill=fill)
+    ]
     if by_region:
         dimensions.append(Dimension(table="dw.visits", column="region", label="region"))
     return QuerySpec(
@@ -210,12 +215,22 @@ def test_the_interpreter_reads_the_definition_alike(asked):
 
 def test_a_value_written_in_another_form_than_the_column_s_lays_every_bucket():
     """Text is compared as text: '20260724' is no day of a column writing 2026-07-24, so
-    no row is left out and every bucket is the rows'."""
-    assert _days(answered(_asked(_day("!=", "20260724")))) == [21, 22, 23, 24, 25, 26, 27]
-    assert _days(answered(_asked(_day("!=", "2026-07-24")), "compact")) == list(range(21, 28))
+    no row is left out and every bucket asked to fill is the rows'."""
+    assert _days(answered(_asked(_day("!=", "20260724"), fill=True))) == [
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+    ]
+    assert _days(answered(_asked(_day("!=", "2026-07-24"), fill=True), "compact")) == list(
+        range(21, 28)
+    )
     # A day of no rows is laid as the calendar's (0), not left out as if the value named it.
     to_29th = (date(2026, 7, 21), date(2026, 7, 29))
-    found = answered(_asked(_day("!=", "20260729"), period=to_29th))
+    found = answered(_asked(_day("!=", "20260729"), period=to_29th, fill=True))
     assert _days(found) == list(range(21, 30)) and found[-1][1] == 0
 
 
@@ -233,7 +248,7 @@ def test_a_figure_s_own_condition_on_the_date_lays_every_bucket():
         label="n",
         filters=[_day("!=", "2026-07-24")],
     )
-    asked = _asked().model_copy(update={"measures": [own]})
+    asked = _asked(fill=True).model_copy(update={"measures": [own]})
     found = answered(asked)
     assert _days(found) == list(range(21, 28))
     assert [row[1] for row in found if str(row[0]).startswith("2026-07-24")] == [0]

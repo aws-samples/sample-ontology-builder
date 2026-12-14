@@ -83,3 +83,25 @@ def test_an_answer_naming_its_key_already_or_grouping_no_key_is_left_as_it_is():
     computed = 'SELECT COUNT(*) AS "n" FROM "dw"."rentals"'
     said, _ = through_ontop(computed, [["7"]], ("n",))
     assert said.columns == ["n"] and said.rows == [["7"]]
+
+
+def test_an_unbound_projection_in_an_anonymous_subquery_keeps_the_fallback_answer():
+    sql = 'SELECT genre_id FROM (SELECT genre_id FROM "dw"."item_genre")'
+    said, asked = through_ontop(sql, [["13"]], ("genre_id",))
+
+    assert said.status == "answered"
+    assert said.columns == ["genre_id"]
+    assert said.rows == [["13"]]
+    assert not any(" IN (" in query for query in asked)
+
+
+def test_source_names_can_repeat_across_nested_queries_that_forward_a_key():
+    sql = (
+        'WITH items AS (SELECT b.genre_id AS k FROM "dw"."item_genre" AS b), '
+        "more AS (SELECT b.k FROM items AS b) "
+        "SELECT b.k AS genre_id FROM more AS b"
+    )
+    said, _ = through_ontop(sql, [["13"]], ("genre_id",))
+
+    assert said.columns == ["genre_id", "장르 이름"]
+    assert said.rows == [["13", "New"]]

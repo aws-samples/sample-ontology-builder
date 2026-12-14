@@ -190,14 +190,16 @@ def test_the_top_days_are_the_highest_ones_shown_in_time_order():
     top = spec(
         measures=[amount()],
         dimensions=[
-            Dimension(table="dw.orders", column="ordered_on", label="일", time_grain="day")
+            Dimension(
+                table="dw.orders", column="ordered_on", label="일", time_grain="day", fill=True
+            )
         ],
         period=JULY,
         top=Top(n=2),
     )
     assert answer(top) == [(date(2026, 7, 1), 15.0), (date(2026, 7, 29), 3.0)]
-    # Without the top, every day of July is a row (§2.3): of no order, 0 up to the data's
-    # newest day (7/29), and NULL after it.
+    # Without the top, every day of July asked to fill is a row (§2.3): of no order, 0 up to
+    # the data's newest day (7/29), and NULL after it.
     series = top.model_copy(update={"top": None})
     got = compiled(series)
     days = answer(series)
@@ -459,8 +461,12 @@ def _on_key(start, end, **fields):
     return spec(period=Period(start=start, end=end, column=ON_KEY), **fields)
 
 
-def _by_key(grain):
-    return [Dimension(table="dw.orders", column="base_dt", label="기준", time_grain=grain)]
+def _by_key(grain, fill=False):
+    """`fill`: every bucket of the calendar a row; unasked, the buckets of rows alone
+    (empty.zero, 2026-12-08 user ruling)."""
+    return [
+        Dimension(table="dw.orders", column="base_dt", label="기준", time_grain=grain, fill=fill)
+    ]
 
 
 def _empties(c: PlanCompiled) -> list[str]:
@@ -469,7 +475,10 @@ def _empties(c: PlanCompiled) -> list[str]:
 
 def test_a_day_before_the_data_s_first_is_empty_and_said_from_the_first_on_0():
     july = _on_key(
-        date(2026, 7, 1), date(2026, 7, 29), measures=[amount()], dimensions=_by_key("day")
+        date(2026, 7, 1),
+        date(2026, 7, 29),
+        measures=[amount()],
+        dimensions=_by_key("day", fill=True),
     )
     days = answer(july, FROM_JULY_2, ROWS_FROM_JULY_2)
     # 07-02's rows are a banned guild's and a cancelled one: 0, as each day up to the last.
@@ -494,7 +503,7 @@ def test_the_bucket_the_data_starts_in_is_covered_the_one_before_it_not():
         date(2026, 6, 1),
         date(2026, 7, 29),
         measures=[amount(filters=[NONE_PAID])],
-        dimensions=_by_key("month"),
+        dimensions=_by_key("month", fill=True),
     )
     # July holds the data from its second day: a July of no such order is 0, June empty.
     assert answer(months, FROM_JULY_2, ROWS_FROM_JULY_2) == [
@@ -575,7 +584,7 @@ def test_beside_a_figure_of_another_table_a_day_before_the_data_s_first_is_empty
     }
     asked = spec(
         measures=[amount(), logs],
-        dimensions=_by_key("day"),
+        dimensions=_by_key("day", fill=True),
         period=Period(start=date(2026, 7, 1), end=date(2026, 7, 3)),
     )
     assert answer(asked, FROM_JULY_2, rows) == [
@@ -631,7 +640,10 @@ def test_days_along_time_wholly_before_the_data_say_no_data_once():
 def test_the_day_read_back_before_the_data_s_first_is_empty_and_said():
     before = Measure(label="전일", derive=Derived(op="previous", of=0))
     asked = _on_key(
-        date(2026, 7, 2), date(2026, 7, 4), measures=[amount(), before], dimensions=_by_key("day")
+        date(2026, 7, 2),
+        date(2026, 7, 4),
+        measures=[amount(), before],
+        dimensions=_by_key("day", fill=True),
     )
     assert answer(asked, FROM_JULY_2, ROWS_FROM_JULY_2) == [
         (date(2026, 7, 2), 0.0, None),

@@ -128,10 +128,10 @@ def refused(asked: QuerySpec, knowledge=KNOWN) -> PlanRefusal:
 
 
 def test_a_lookback_is_read_inside_and_cut_before_a_share_is_taken():
-    asked = spec([TOTAL, derived("share"), derived("previous")], [month(), KIND])
+    asked = spec([TOTAL, derived("share"), derived("previous")], [month(fill=True), KIND])
     rows, said = answer(asked)
     # February and March make 45: January's 100 is A's February previous, not a share's.
-    # Each group of the period has each month (§2.3): C's February is 0.
+    # Asked to fill, each group of the period has each month (§2.3): C's February is 0.
     assert sorted(rows) == [
         (date(2026, 2, 1), "A", 10.0, round(10 / 45, 6), 100.0),
         (date(2026, 2, 1), "C", 0.0, 0.0, 0.0),
@@ -177,19 +177,21 @@ def test_a_calendar_of_the_rows_own_buckets_beside_a_figure_s_own_conditions_is_
 def test_the_calendar_is_shown_filled_or_not():
     asked = spec([TOTAL, derived("previous")], [month()], period=None)
     far = {"x.events": [event(date(2026, 1, 5), "A", 1.0), event(date(2026, 4, 5), "A", 4.0)]}
-    # Every month the data covers is a row (§2.3): February and March are months of 0,
-    # and April's previous is March's 0.
+    # Filled, every month the data covers is a row (§2.3): February and March are months
+    # of 0, and April's previous is March's 0.
     covered = [
         (date(2026, 1, 1), 1.0, None),
         (date(2026, 2, 1), 0.0, 1.0),
         (date(2026, 3, 1), 0.0, 0.0),
         (date(2026, 4, 1), 4.0, 0.0),
     ]
-    rows, _ = answer(asked, far)
-    assert rows == covered
     filled = asked.model_copy(update={"dimensions": [month(fill=True)]})
     rows, _ = answer(filled, far)
     assert rows == covered
+    # Not asked to fill, the months of rows alone (empty.zero, 2026-12-08 user ruling):
+    # April's previous is still March's 0, read on the calendar.
+    rows, _ = answer(asked, far)
+    assert rows == [covered[0], covered[3]]
 
 
 # ======================================================================================
@@ -282,14 +284,17 @@ def test_a_moving_average_has_a_value_only_over_a_whole_covered_window():
         ]
     }
     # Without a period the calendar is the months the data covers: two months have no
-    # whole window, and April is a month of 0.
-    whole, _ = answer(spec([TOTAL, three], [month()], period=None), rows)
+    # whole window, and April, asked to fill, is a month of 0.
+    whole, _ = answer(spec([TOTAL, three], [month(fill=True)], period=None), rows)
     assert whole == [
         (date(2026, 2, 1), 60.0, None),
         (date(2026, 3, 1), 30.0, None),
         (date(2026, 4, 1), 0.0, 30.0),
         (date(2026, 5, 1), 90.0, 40.0),
     ]
+    # Not asked, April is no row; May's window still reads it (empty.zero).
+    unasked, _ = answer(spec([TOTAL, three], [month()], period=None), rows)
+    assert unasked == [whole[0], whole[1], whole[3]]
     # With one, it reads the months before; an average's empty month is not 0 but NULL,
     # and a window holding it is NULL (§2.3). March's reaches January, before the data.
     spring = Period(start=date(2026, 3, 1), end=date(2026, 5, 31))
@@ -414,6 +419,7 @@ def test_a_snapshot_s_counts_are_not_added_across_its_days():
     members = Measure(table="x.taken", aggregation="count", label="인원")
     distinct = Measure(table="x.taken", aggregation="count_distinct", column="member", label="고유")
     by_day = Dimension(table="x.taken", column="base_dt", label="일", time_grain="day")
+    every_day = by_day.model_copy(update={"fill": True})
     days = Period(start=date(2026, 3, 1), end=date(2026, 3, 3))
     for asked in (
         spec([members, derived("running_total")], [by_day], days),
@@ -428,12 +434,20 @@ def test_a_snapshot_s_counts_are_not_added_across_its_days():
     # Within each day, a share adds up that day's.
     one = spec(
         [distinct, derived("share", within=0)],
-        [by_day, Dimension(table="x.taken", column="member", label="m")],
+        [every_day, Dimension(table="x.taken", column="member", label="m")],
         days,
     )
-    rows, _ = answer(one, {"x.taken": [("2026-03-01", "p1"), ("2026-03-01", "p2")]})
-    # 3/2 and 3/3, days of the period no snapshot was taken on, are rows of no value
-    # (§2.3), not days of 0 members.
+    taken = {"x.taken": [("2026-03-01", "p1"), ("2026-03-01", "p2")]}
+    # Unasked, the day taken alone (empty.zero, 2026-12-08 user ruling).
+    unasked = one.model_copy(update={"dimensions": [by_day, one.dimensions[1]]})
+    rows, _ = answer(unasked, taken)
+    assert sorted(rows, key=repr) == [
+        (date(2026, 3, 1), "p1", 1, 0.5),
+        (date(2026, 3, 1), "p2", 1, 0.5),
+    ]
+    rows, _ = answer(one, taken)
+    # Asked to fill, 3/2 and 3/3, days of the period no snapshot was taken on, are rows
+    # of no value (§2.3), not days of 0 members.
     assert sorted(rows, key=repr) == [
         (date(2026, 3, 1), "p1", 1, 0.5),
         (date(2026, 3, 1), "p2", 1, 0.5),

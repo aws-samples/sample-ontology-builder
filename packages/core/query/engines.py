@@ -16,7 +16,7 @@ from datetime import date
 from typing import Any, Protocol
 
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.intent import SpecFailure, fitted_catalog, written
+from core.query.intent import SpecFailure, fitted_catalog, square_root_for, written
 from core.query.requested_service import candidate_catalog
 from core.query.spec import QuerySpec
 from core.query.spec_edit import SpecEdit
@@ -76,10 +76,10 @@ class ModelSpecEngine:
 
     def author(self, request: SpecRequest) -> Authored:
         candidates = candidate_catalog(request.snapshot, request.question, request.chosen)
-        fitted = (
-            fitted_catalog(candidates, membership=True)
-            if self.membership
-            else fitted_catalog(candidates)
+        fitted = fitted_catalog(
+            candidates,
+            membership=self.membership,
+            square_root=square_root_for(candidates, request.question, request.answered),
         )
         spec, tokens, edit = written(
             request.question,

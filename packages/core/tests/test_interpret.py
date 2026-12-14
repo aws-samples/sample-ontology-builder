@@ -4,6 +4,7 @@ from core.analysis.interpret import (
     Metric,
     TableInterpretation,
     check,
+    evidence,
     interpret,
     tool_spec,
 )
@@ -52,6 +53,61 @@ PROFILE = TableProfile(
         ),
     ],
 )
+
+
+def test_nonempty_json_objects_are_visible_when_no_whole_value_fit_the_scalar_profile():
+    from core.analysis.json_text import json_fields
+    from core.analysis.profile import MAX_VALUE_LENGTH
+
+    value = '{"session":{"duration":5},"note":"' + "x" * MAX_VALUE_LENGTH + '"}'
+    memo = ColumnProfile(
+        name="memo",
+        type="string",
+        non_null=0,
+        distinct=0,
+        values_complete=True,
+        values=[],
+        json_fields=json_fields(2, 2, [value, value]),
+    )
+    sample = PROFILE.model_copy(update={"columns": [memo]})
+    [column] = [c for c in evidence(TABLE, sample, [], {})["columns"] if c["name"] == "memo"]
+    facts = column["profile"]
+    assert facts["short_values"]["non_null"] == 0
+    assert facts["values_up_to_characters"] == MAX_VALUE_LENGTH
+    assert "nonempty_text_rows" not in facts["json_sample"]  # Older saved profile.
+    assert facts["json_sample"]["full_values_limit"] == 40
+    assert {"path": "session.duration", "kind": "number", "objects_seen": 2} in (
+        facts["observed_json_fields"]
+    )
+    assert "non_null" not in facts
+    # Fields are properties of the same row, not new physical columns for the metric writer.
+    assert [c["name"] for c in evidence(TABLE, sample, [], {})["columns"]] == [
+        c.name for c in TABLE.columns
+    ]
+
+
+def test_json_path_evidence_is_bounded_per_table_and_preserves_complete_names():
+    from core.analysis.json_text import JsonField
+    from core.analysis.profile import MAX_VALUE_LENGTH
+
+    fields = [
+        JsonField(path=[key], kind="text", seen=1)
+        for key in ["x" * (MAX_VALUE_LENGTH + 1), *(f"key{i}" for i in range(15))]
+    ]
+    columns = [Column(name=f"doc{i}", type="string") for i in range(6)]
+    table = TABLE.model_copy(update={"columns": columns})
+    profile = PROFILE.model_copy(
+        update={
+            "columns": [
+                PROFILE.columns[0].model_copy(update={"name": c.name, "json_fields": fields})
+                for c in columns
+            ]
+        }
+    )
+    found = [c["profile"] for c in evidence(table, profile, [], {})["columns"]]
+    assert [len(p["observed_json_fields"]) for p in found] == [12] * 5 + [0]
+    assert [p["omitted_json_fields"] for p in found] == [4] * 5 + [16]
+    assert all(f["path"].startswith("key") for p in found for f in p["observed_json_fields"])
 
 
 def interpretation(*metrics, columns=()):

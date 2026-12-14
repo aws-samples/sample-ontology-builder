@@ -53,6 +53,7 @@ from core.query.service_choice import person_words
 from core.query.settle import SenseReading, by_sense, settle
 from core.query.spec import Clarification, QuerySpec
 from core.query.stated_scopes import read_as
+from core.query.stated_sum import stated_sum
 from core.query.via_repair import ViaRepair
 
 if TYPE_CHECKING:
@@ -176,12 +177,10 @@ def author_reading(
     # What the question says of whole kinds (every customer, a service left out) is the
     # intent's reading, for every path answering it (query/stated_scopes.py).
     read_as(authored.spec)
-    return replace(
-        authored,
-        spec=requested_time(
-            question, authored.spec, membership_writer=engine.name == "llm_membership"
-        ),
+    spec = requested_time(
+        question, authored.spec, membership_writer=engine.name == "llm_membership"
     )
+    return replace(authored, spec=stated_sum(hinted, spec, person_words() or question))
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,419 @@
+---
+title: "Knoria"
+description: "데이터베이스, 문서, 개념 정의에서 온톨로지를 만들고, 그 온톨로지를 바탕으로 검증된 쿼리 계획을 거쳐 근거와 함께 질문에 답합니다."
+---
+
+<p align="center">
+  <img src="https://img.shields.io/badge/License-Amazon_Software_License-green.svg" alt="License: Amazon Software License" />
+  <img src="https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white" alt="Python 3.14" />
+  <img src="https://img.shields.io/badge/TypeScript-6.0-3178C6?logo=typescript&logoColor=white" alt="TypeScript 6.0" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
+  <img src="https://img.shields.io/badge/FastAPI-0.141-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/Rust-2024_edition-000000?logo=rust&logoColor=white" alt="Rust 2024 edition" />
+  <img src="https://img.shields.io/badge/AWS_CDK-2.x-FF9900?logo=amazonaws&logoColor=white" alt="AWS CDK 2.x" />
+  <img src="https://img.shields.io/badge/Amazon_Bedrock-Claude-FF9900?logo=amazonaws&logoColor=white" alt="Amazon Bedrock" />
+</p>
+
+## 개요
+
+Knoria는 프로젝트 데이터의 **온톨로지**를 만들고, 그 온톨로지를 바탕으로 자연어 질문에 답합니다. 온톨로지에는 업무 개념과 개념 사이의 관계, 그 개념이 들어 있는 테이블과 컬럼, 테이블이 조인되는 방식, 각 지표가 계산하는 것, 프로젝트에서 쓰는 용어의 뜻, 그리고 수를 셀 때 어떤 행을 빼는지가 담깁니다.
+
+![로그인하기 전의 Knoria 첫 화면](../assets/landing.png)
+
+온톨로지는 세 가지 소스에서 만들어집니다.
+
+| 소스 | Knoria가 가져오는 것 |
+| --- | --- |
+| **데이터베이스** | 데이터에서 프로파일한 테이블, 데이터에서 측정한 조인, 그리고 LLM이 해석하고 코드가 데이터와 대조해 확인한 컬럼, 값, 지표, 개념 |
+| **문서** | 개체, 관계, 정의, 규칙. 각각에 원문 어디에 그렇게 적혀 있는지 알려 주는 인용이 붙고, 온톨로지의 개념, 용어, 테이블, 컬럼, 지표에 연결됩니다 |
+| **개념 정의** | 사람이 한 문장으로 적은 업무 개념. LLM이 그 문장을 테이블에 대한 조건, 있어야 하는 행, 관계로 바꾸고, 사람이 그 초안을 확인하면 다른 변경과 같은 검토를 거쳐 적용됩니다 |
+
+![Knoria는 데이터베이스, 문서, 개념 정의에서 온톨로지(프로젝트 지식: 버전과 검토, 지식 그래프, 검색)를 만들고, 웹 채팅, 에이전트, MCP의 질문에 QuerySpec, Ontop(선택 사항), 모델이 쓴 SQL의 답변 경로로 답합니다](../assets/overview-flow-ko.png)
+
+온톨로지의 각 버전은 스냅샷으로 저장되고 표준 형식으로도 기록됩니다. 개념, 관계, 테이블, 컬럼, 용어, 지표는 OWL과 SKOS로 쓰고, 테이블을 그 어휘에 잇는 매핑은 R2RML로 씁니다. 이렇게 쓴 온톨로지는 지식 그래프(Amazon Neptune)에 적재되고, SHACL 모양으로 그래프를 검사합니다. 사람이 지식을 바꾸면 적용하기 전에 그 변경이 닿는 곳을 먼저 보여 주고, 이전 버전은 되돌릴 수 있도록 남겨 둡니다. 제품 화면과 이 문서의 나머지 부분에서는 프로젝트의 온톨로지를 **지식**이라고 부릅니다.
+
+질문에는 그 온톨로지를 바탕으로 답합니다. 모델은 SQL을 바로 쓰지 않습니다. 먼저 구조화된 쿼리 스펙(QuerySpec)을 쓰고, 컴파일러가 그 스펙으로 불변식(모든 계획이 지켜야 하는 조건)을 통과하는 논리 계획을 만든 다음 SQL로 바꿉니다. 이 경로가 답하지 못하면(계산이 스펙으로 표현할 수 없는 형태이거나, 컴파일러가 스펙을 거절하거나, 결과가 검사를 통과하지 못하는 경우) 질문은 다음 경로로 넘어갑니다. 다음 경로는 Ontop이 SQL로 변환하는 SPARQL이고(Ontop 스택을 배포한 설치에서만), 그다음은 모델이 쓴 SQL입니다. 질문에 필요한 것이 지식에 없을 때처럼 거절이 최종이면 질문은 다음 경로로 넘어가지 않고 거기서 끝납니다. 어느 경로에서 나왔든 모든 SQL 문은 실행되기 전에 같은 SQL 방화벽을 통과해야 합니다. 읽기 문 하나여야 하고, 지식에 있는 소스 하나의 테이블만 읽어야 하며, 질문한 사람이 읽을 수 있는 범위 밖의 것은 아무것도 읽지 않아야 합니다.
+
+Knoria는 Python 애플리케이션, React 웹 앱, Rust 검색 서비스, AWS CDK 인프라로 이루어져 있습니다. 웹 앱과 원격 MCP 서버는 같은 지식과 같은 질문 엔진을 사용합니다.
+
+| | |
+| :---: | :---: |
+| ![답과 그 답을 만든 과정](../assets/answer.png) | ![후보 지식 버전과 적용했을 때의 영향](../assets/knowledge-review.png) |
+| 답과 그 답을 만든 과정: 질문 해석, 조회 기준, SQL | 적용하기 전에 검토하는 후보 지식 버전: 무엇을 바꾸는지, 이전 답 가운데 어느 것이 달라지는지 |
+| ![문서와 그 문서의 정의와 규칙](../assets/documents.png) | ![기준 질문에 대한 평가 실행](../assets/evaluation.png) |
+| 인용이 붙은 개체, 관계, 정의, 규칙으로 분석된 문서 | 기준 질문에 대한 평가 실행과 각 검사의 판정 |
+
+:::note
+모든 스크린샷은 가상의 데이터(실제로는 없는 온라인 상점)로 만든 것입니다.
+:::
+
+## 기능
+
+앞의 세 묶음은 온톨로지를 만드는 소스입니다. 그 뒤의 묶음은 그렇게 만든 온톨로지와, Knoria가 그 온톨로지로 하는 일입니다.
+
+### 데이터베이스
+
+- **[데이터 소스](./sources.md)**
+  - 프로젝트별 External ID가 있는 IAM 역할을 통해 다른 AWS 계정의 Athena와 Glue Data Catalog를 읽습니다
+  - Knoria가 설치된 계정의 Glue, S3 Tables, JDBC, 사용자 지정 커넥터 카탈로그를 읽습니다. 그 계정의 Aurora, RDS, Redshift 데이터베이스를 찾아내고 연결마다 Athena 연합 커넥터를 만듭니다
+  - CSV와 JSON 파일을 테이블로 가져옵니다
+  - 스키마를 적은 Excel 통합 문서와 용어집을 소스 설명 자료로 받고, 사람이 검토한 설명만 사용합니다
+
+- **[데이터베이스 분석](./analysis.md)**
+  - 각 테이블을 프로파일하고, 테이블이 어떻게 조인되는지 찾고, Amazon Bedrock의 LLM으로 컬럼, 값, 지표, 개념을 해석합니다
+  - 결과를 지식 버전으로 게시하고 지식 그래프(Amazon Neptune)에 적재합니다
+  - 소스가 커서 15분짜리 실행 한 번에 끝나지 않으면 Link(최대 2라운드)와 Publish(최대 5라운드)를 라운드로 나누어 실행합니다
+
+### 문서
+
+- **[문서 분석](./documents.md)**
+  - PDF, Word, PowerPoint, Excel(구형 형식 포함), Markdown, 텍스트, HTML, 이미지를 읽습니다. 녹음과 녹화 파일은 Amazon Transcribe로 받아 적습니다
+  - 폴더를 통째로 가져옵니다(파일 최대 5,000개, 파일당 500 MiB). 폴더에는 CSV 표와 OpenAPI 또는 Swagger 명세도 들어 있을 수 있습니다. 공개 웹사이트(최대 5,000페이지)도 문서로 읽습니다
+  - 개체, 관계, 정의, 규칙을 추출하고, 각각에 원문 어디에 그렇게 적혀 있는지 알려 주는 인용을 붙입니다
+
+- **지원하는 문서 형식**
+
+  | 종류 | 형식 |
+  | --- | --- |
+  | 문서 | PDF, DOCX, DOC, PPTX, PPT, XLSX, XLS |
+  | 텍스트 | MD, TXT, HTML, HTM |
+  | 이미지 | PNG, JPG, JPEG, 그리고 단일 업로드에서는 TIFF와 WebP |
+  | 음성과 영상(단일 업로드) | MP3, WAV, M4A, FLAC, MP4, WebM |
+  | 폴더 가져오기 전용 | CSV, 그리고 OpenAPI 또는 Swagger 명세인 YAML |
+  | 웹 | 공개 웹사이트. 페이지 단위로 읽습니다(최대 5,000페이지) |
+
+  업로드 대화 상자의 파일 선택기에는 아직 TIFF, WebP, FLAC, WebM이 나오지 않습니다. 이런 파일은 대화 상자에 끌어다 놓으면 업로드됩니다([문서 분석](./documents.md)).
+
+### 개념 정의
+
+- **[개념 정의](./definitions.md)**
+  - 사람이 업무 개념을 한 문장으로 적습니다. 예를 들면 "휴면 고객은 최근 90일 동안 대여가 없는 고객"입니다. 모델은 호출 한 번으로 그 문장을, 그 사람이 읽을 수 있는 테이블에 맞춘 구조로 바꿉니다. 구조는 테이블, 그 컬럼에 대한 조건, 있어야 하거나 없어야 하는 행, 관계, 그리고 그 개념을 이루는 이미 정의한 다른 개념으로 이루어집니다
+  - 문장의 단어는 모두 먼저 지식에서 찾고, 어떤 컬럼으로도 나타낼 수 없는 부분은 조건으로 바꾸지 않고 말로 남겨 둡니다. 사람이 초안을 확인하기 전에는 아무것도 저장하지 않으며, 확인한 초안은 다른 변경과 똑같이 검토하고 적용합니다
+  - 질문이 정의한 개념을 쓰면, 모델은 그 개념의 이름만 가리키고 확인된 정의는 코드가 붙입니다. 문장을 다시 해석하지 않습니다. 정의에 데이터로 판정할 수 없는 부분이 있으면 질문을 거절하며, 나머지 부분만으로 세지 않습니다
+  - 모델 없이 코드가 정의의 구조만 보고, 정의한 개념 가운데 어느 것이 어느 것의 한 종류인지, 어느 둘이 같은 정의인지, 어느 것이 스스로 모순되는지 추론합니다. 정의는 OWL과 SHACL로 내려받을 수 있습니다
+
+### 온톨로지
+
+- **[지식 모델과 버전](./knowledge.md)**
+  - 테이블, 컬럼, 조인, 지표, 개념, 용어, 값의 의미를 스냅샷으로 버전 관리합니다
+  - 사람이 지식을 바꾸면 먼저 그 변경이 닿는 곳과 이전 답 가운데 달라지는 것을 보여 주고, 그런 다음 변경 묶음으로 적용합니다
+  - 지식은 한국어, 영어, 일본어로 보관합니다. 의미는 하나이고, 표현은 언어별로 둡니다
+
+- **[지식 그래프](./graph.md)**
+  - 프로젝트의 온톨로지를 그래프로 쓴 것입니다. 업무 개념과 그 관계가 데이터의 테이블, 컬럼, 용어, 지표에 이어지고, 문서에서 찾은 개체가 그 항목에 연결됩니다
+  - 게시된 각 버전은 OWL과 SKOS, 그리고 R2RML 매핑으로 기록되어 문서 지식과 나란히 Neptune Serverless에 적재됩니다
+  - 선택 사항인 Ontop 스택은 같은 매핑을 가상 그래프로 제공하고 SPARQL을 SQL로 변환합니다
+
+- **[검색](./search.md)**
+  - 문서의 구절과 지식의 항목을 단어와 의미(Amazon Nova 임베딩)로 찾고, 두 결과를 순위 기준으로 합칩니다
+  - 검색 인덱스는 설치할 때 고릅니다: S3 Vectors(기본값), S3 Express One Zone의 LanceDB, 또는 OpenSearch Serverless
+
+### 질문
+
+- **[질문과 답](./answering.md)**
+  - QuerySpec이 먼저 답합니다. 이 경로가 답하지 못한 질문은, 거절이 최종이 아니면 Ontop(Ontop 스택을 배포한 설치)으로, 그다음에는 모델이 쓴 SQL로 넘어갑니다
+  - 답에는 SQL, 각 수치를 어떻게 셌는지 알려 주는 노트, 읽은 테이블과 규칙이 함께 나옵니다. 데이터 전체를 읽을 수 있는 사람에게는 문서에서 나온 근거도 함께 나옵니다. 질문한 사람만 정할 수 있는 것은 되묻습니다
+  - 질문 모델은 Claude Sonnet 5.5(기본값), Opus 5.5, Haiku 5.5 가운데서 고릅니다
+
+- **[QuerySpec 컴파일러](./queryspec.md)**
+  - 모델이 쓴 쿼리 스펙을 여섯 단계(`resolve -> plan -> check -> rewrite -> lower -> render`)를 거쳐 SQL로 컴파일합니다. 모든 스펙은 불변식을 통과한 계획이 되거나, 거절 코드와 함께 거절됩니다
+
+- **[평가](./evaluation.md)**
+  - 기준 질문은 답이 통과해야 하는 검사를 함께 저장해 둔 질문입니다. 그중 가장 엄격한 검사는 답의 행을 기준 SQL의 행과 비교합니다(실행 정확도)
+  - 기준 질문은 파일에서 등록하거나 대화로 등록합니다. 지식 변경은 적용하기 전에 기준 질문으로 평가해 볼 수 있습니다. 그런 평가 실행이 있으면, 실행이 끝나고 나빠졌거나 달라졌거나 통과하지 못한 답을 사람이 확인한 뒤에만 변경을 적용할 수 있습니다
+
+### 에이전트, MCP, 운영
+
+- **[에이전트](./agent.md)** 및 **[MCP](./mcp.md)**
+  - 사람과 채팅으로 함께 일하는 에이전트가 세 개 있습니다. answerer는 질문에 답하고, steward는 지식을 다듬는 일을 돕고, evaluator는 기준 질문 등록을 돕습니다. 셋 모두 Amazon Bedrock AgentCore Runtime에서 실행됩니다
+  - 다른 AI 에이전트는 원격 MCP 엔드포인트(`/api/mcp`의 Streamable HTTP, Knoria가 발급하는 토큰 사용)로 Knoria를 사용합니다. 도구는 21개입니다
+  - 도구로 지식과 문서를 읽고, 질문하고, 되물은 것에 답하고, 질문을 취소할 수 있습니다. 호출자가 쓴 SQL을 실행하는 도구는 없습니다
+
+- **[보안](./security.md)** 및 운영
+  - Amazon Cognito 로그인, 프로젝트 역할(소유자, 편집자, 보기 전용), 그리고 소유자가 보기 전용 구성원에게 설정할 수 있는 테이블, 컬럼, 행의 데이터 범위가 있습니다
+  - WebSocket을 통한 [실시간 알림](./realtime.md), CloudWatch 대시보드와 경보, AWS X-Ray 트레이스가 있습니다
+  - 웹 앱은 한국어, 영어, 일본어로 제공됩니다
+
+:::note
+일부 기능은 배포 스위치로 켭니다. `deploy.sh`는 `--env-file`이 다른 값을 정하지 않는 한 실행할 때마다 이 스위치를 모두 켭니다([기본 설정](./deployment.md#기본-설정)). 해당 기능은 답변 스트리밍, 실시간 알림, 파일 업로드, 소스 설명 자료, 질문 중지, 질문 분할(`KNORIA_ANSWER_STREAM`, `KNORIA_REALTIME`, `KNORIA_FILE_UPLOADS`, `KNORIA_SOURCE_CONTEXT`, `KNORIA_STOP_QUESTIONS`, `KNORIA_SPLIT_QUESTIONS`), 그리고 모든 프로젝트의 에이전트 채팅(`KNORIA_AGENT_CHAT=1`)입니다. 에이전트 채팅 스위치를 꺼도, 질문하는 사람이 읽을 수 있는 분석된 문서가 있는 프로젝트에서는 에이전트 채팅이 켜집니다. 데이터 전체를 보는 사람에게는 자료 묶음에 문서가 있는 프로젝트나, 활성 지식 버전이 있고 그 버전에 테이블이 없는 프로젝트에서도 켜집니다.
+:::
+
+## 아키텍처
+
+![Knoria 아키텍처](../../../../architecture/architecture.png)
+
+:::note
+이 다이어그램은 LanceDB 검색 백엔드를 쓰는 서울 리전(ap-northeast-2)의 설치를 보여 줍니다.
+:::
+
+### CDK 스택 구조
+
+```
+CDK 앱 (스택 5개, Ontop은 선택 사항)
+├── Knoria-<ID>-Edge    CloudFront용 AWS WAF 웹 ACL (항상 us-east-1)
+├── Knoria-<ID>-Data    DynamoDB 테이블, S3 버킷 (아티팩트, 데이터 레이크, 문서, 복사본),
+│                       원격 MCP의 KMS 키 (토큰 서명, 로그인 상태), 검색 인덱스
+├── Knoria-<ID>-Graph   인터넷 경로가 없는 VPC, Neptune Serverless
+├── Knoria-<ID>-Ontop   (선택 사항) Fargate의 Ontop, Cloud Map, SPARQL 변환기 Lambda
+└── Knoria-<ID>-App     CloudFront, 웹 앱 (S3), HTTP API, Lambda 함수, Step Functions,
+                        AgentCore 런타임 3개, Cognito, WebSocket API, 대시보드와 경보
+```
+
+`<ID>`는 설치 ID입니다(기본값은 리전 약칭이며, 서울은 `apne2`입니다). 스택, 역할, 버킷 이름에 모두 이 ID가 들어가므로, 한 계정과 리전에 설치를 여러 개 둘 수 있습니다.
+
+### 핵심 흐름
+
+#### 1. 데이터베이스 분석
+
+데이터 소스를 연결하면 `Analysis` 상태 머신의 실행이 시작됩니다. 분석 워커 Lambda는 단계마다 Athena와 Glue를 통해 테이블을 읽고, Amazon Bedrock의 LLM으로 그 의미를 해석합니다. 소스가 커서 워커 호출 한 번에 끝나지 않으면 Link와 Publish를 라운드로 나누어 실행합니다. 그래프 로더 Lambda가 게시된 지식 버전을 Neptune에 적재합니다.
+
+```
+웹 -> CloudFront -> HTTP API (Lambda) -> Step Functions: Analysis
+  +- Prepare
+  +- Profile     테이블마다 표본과 통계 (Athena, Glue)
+  +- Link        테이블이 조인되는 방식, 데이터에서 측정
+  +- Interpret   컬럼, 값, 지표의 의미 (Bedrock)
+  +- Publish     새 지식 버전 (DynamoDB, S3)
+  +- LoadGraph   그래프 로더 Lambda -> Neptune
+  '- Finalize
+```
+
+#### 2. 문서 분석
+
+브라우저는 미리 서명된 URL로 파일을 S3에 업로드하고, 문서 대기열(SQS FIFO)이 분석을 차례대로 시작합니다. 인터넷 경로가 없는 Lambda가 구형 Office 파일을 변환하고, OCR Lambda는 텍스트를 읽어 내야 하는 이미지를 읽습니다. 추출한 개체, 관계, 정의, 규칙은 인용과 함께 저장되며, 분석 버전은 문서 그래프가 적재된 뒤에야 보이게 됩니다.
+
+```
+업로드 (S3) -> 문서 대기열 (SQS) -> Step Functions: DocumentAnalysis
+  +- 원본 읽기       Office 렌더러 Lambda, OCR Lambda, Transcribe
+  +- 페이지 분석     표, 그림, 불확실한 영역 다시 읽기 (Bedrock)
+  +- 지식 추출       인용이 붙은 개체, 관계, 정의, 규칙
+  +- 요약            핵심 내용마다 인용과 수치 확인
+  +- 검색 인덱싱     Nova 임베딩 -> 검색 인덱스
+  '- 그래프 적재     Neptune -> 분석 버전이 보이게 됨
+```
+
+#### 3. 개념 정의
+
+사람이 **개념 정의하기** 창에 한 문장을 적습니다. API는 그 문장과 관련된 테이블을 고르고, 모델 호출 한 번으로 문장을 그 테이블에 맞춘 구조로 바꾸고, 문장의 단어를 하나씩 지식에서 찾습니다. API가 돌려준 초안은 화면에 그림으로 그려지고, 사람이 그 그림을 보고 확인합니다. 확인한 초안은 `term.add` 변경이 되고, 다른 변경과 똑같이 검토하고 적용합니다(흐름 5).
+
+```
+웹 -> CloudFront -> HTTP API (Lambda): POST .../knowledge/definitions/draft
+  +- 테이블 고르기     문장의 단어로 순위가 가장 높은 테이블 (최대 12개)
+  +- 문장 읽기         구조화된 출력을 내는 모델 호출 한 번 (Bedrock)
+  '- 단어마다 찾기     모든 언어의 정확한 이름, 그다음 지식 검색
+  -> 초안: 이름, 테이블, 조건, 있어야 하는 행, 관계, 말로 남긴 부분
+  -> 사람이 확인 -> 변경 묶음 -> 영향 검토 -> 새 지식 버전
+```
+
+#### 4. 질문과 답
+
+웹 채팅 뒤의 answerer와 원격 MCP 서버는 같은 MCP 도구로 질문을 받고, 질문 워커 Lambda가 그 질문에 답합니다. 답변 스트리밍과 에이전트 채팅이 둘 다 꺼져 있으면 웹 채팅은 HTTP API로 질문하고 분석 워커가 답합니다. 워커는 QuerySpec 경로를 먼저 시도하고, 그 경로가 답하지 못한 질문은 다음 경로로 넘어갑니다. SQL은 방화벽을 통과한 뒤에만 Athena에서 실행됩니다. 그래프 리더 Lambda가 Neptune에서 문서 근거를 읽습니다.
+
+```
+웹 채팅 -> CloudFront -> /answerer (AgentCore Runtime, 스트리밍) -+
+다른 에이전트 -> CloudFront -> /api/mcp (Lambda, Knoria 토큰) ----+-> MCP 도구: ask
+  -> 질문 워커 Lambda
+    +- QuerySpec   모델이 스펙을 씀 -> resolve -> plan -> check -> rewrite -> lower -> render
+    +- Ontop       모델이 SPARQL을 씀 -> Ontop이 SQL로 변환 (Ontop 스택이 있을 때)
+    '- 직접 SQL    모델이 SQL을 씀
+  -> SQL 방화벽 -> Athena -> 답, 그 SQL, 그 근거를 저장 (DynamoDB, S3)
+```
+
+#### 5. 지식 변경과 검토
+
+지식을 편집해도 바로 적용되지 않습니다. 편집은 변경 묶음이 되고, 영향 검토가 그 변경이 닿는 곳을 보여 주며 이전 질문을 다시 컴파일해 어떤 답이 달라질지 보여 줍니다. 변경 묶음을 적용하면 새 지식 버전이 게시되고, 이전 버전은 되돌릴 수 있도록 남습니다.
+
+```
+페이지에서 한 편집, 또는 steward 에이전트의 제안
+  -> 변경 묶음 (pending)
+    -> 영향 검토: 변경이 닿는 곳, 이전 질문 다시 컴파일
+      -> 적용 -> 새 지식 버전 (DynamoDB, S3)
+```
+
+#### 6. 실시간 알림
+
+`KNORIA_REALTIME=1`인 설치에서는 저장된 상태의 변경이 DynamoDB Streams를 통해 팬아웃 Lambda에 전달됩니다. 팬아웃 Lambda는 구독한 각 연결의 접근 권한을 다시 확인하고 WebSocket으로 해당 화면에 알립니다. 알림에는 데이터가 들어 있지 않습니다. 화면이 그 리소스 하나를 REST로 다시 읽습니다.
+
+```
+DynamoDB Streams -> 팬아웃 Lambda -> API Gateway WebSocket API -> 구독한 화면 -> REST 읽기
+```
+
+### 주요 설계 결정
+
+| 결정 | 이유 |
+| --- | --- |
+| 모델이 QuerySpec을 쓰고 컴파일러가 SQL을 씁니다 | 모든 스펙은 불변식을 통과한 계획이 되거나, 거절 코드와 함께 거절됩니다. 불변식 가운데 넷은 구조로 보장되어, 그 불변식을 어기는 계획은 아예 만들 수 없습니다([QuerySpec 컴파일러](./queryspec.md)) |
+| 답변 경로는 QuerySpec, Ontop, 모델이 쓴 SQL 순서로 실행됩니다 | 검증된 경로가 먼저 답하고, 그 경로가 답하지 못한 질문만 다음 경로로 넘어갑니다([질문과 답](./answering.md)) |
+| 어느 경로에서 나온 SQL이든 실행 전에 방화벽을 통과합니다 | 모델이 쓴 SQL과 SPARQL은 신뢰하지 않습니다. 방화벽은 읽기 문 하나인지, 지식에 있는 소스 하나의 테이블만 읽는지, 질문한 사람의 범위 안인지 검사합니다 |
+| 텍스트를 생성하는 호출은 Claude 모델로만 갑니다 | Claude가 아닌 모델 ID를 설정하면 거절됩니다. 검색용 텍스트는 Amazon Nova로 임베딩하고, 녹음은 Amazon Transcribe로 받아 적습니다 |
+| 고객 계정은 External ID가 있는 프로젝트별 IAM 역할을 통해서만 읽습니다 | External ID를 확인하지 않는 역할은 거절됩니다. 구성원의 테이블 범위는 쿼리를 실행하는 세션의 STS 세션 정책으로 AWS 쪽에서 한 번 더 강제합니다([보안](./security.md)) |
+| 지식 그래프는 NAT가 없는 VPC 안의 Neptune Serverless에 둡니다 | 인터넷 경로가 없고 S3와 DynamoDB 게이트웨이 엔드포인트만 있습니다. IAM 인증, 저장 시 암호화, 삭제 방지가 켜져 있습니다 |
+| WAF는 us-east-1의 별도 스택입니다 | CloudFront는 us-east-1의 웹 ACL만 받습니다 |
+| 검색 인덱스는 설치할 때 고릅니다 | S3 Vectors(기본값)는 사용한 만큼 과금되고, S3 Express One Zone의 LanceDB는 시간당 요금이 없으며, OpenSearch Serverless는 쓰이는 동안 시간 단위로 과금됩니다(추정 비용은 [빠른 배포 가이드](./deployment.md)에 있습니다). 셋 모두 같은 검색 기능을 제공합니다([검색](./search.md)) |
+| 새 계정은 CloudShell에서 시작한 CodeBuild 프로젝트로 배포합니다 | 빌드는 arm64 컨테이너 이미지를 만들며, 첫 배포에는 60분에서 90분이 걸릴 것으로 추정합니다. 입력이 없는 CloudShell 세션이 유지되는 시간보다 깁니다. CodeBuild의 빌드는 세션이 끝나도 계속 실행됩니다([빠른 배포 가이드](./deployment.md)) |
+
+## 배포
+
+:::caution
+배포된 설치는 쓰지 않는 동안에도 비용이 듭니다. Neptune Serverless(최소 1 NCU)와 WAF가 한 달에 약 $140에서 $160이고, 선택 사항인 Ontop 스택을 더하면 약 $100가 추가됩니다. 정가로 추정한 값이며 측정값이 아닙니다.
+:::
+
+### 빠른 배포(CloudShell)
+
+새 AWS 계정에는 AWS CloudShell에서 Knoria를 설치합니다. `deploy.sh`는 소스를 계정의 배포 버킷에 업로드하고, 모든 스택을 배포하는 CodeBuild 프로젝트를 만듭니다. Bash 4 이상이 필요합니다.
+
+```bash
+# On your machine: a zip of the commit to deploy
+git archive --format=zip HEAD -o knoria.zip
+
+# In CloudShell, after uploading the zip
+unzip -q knoria.zip -d knoria && cd knoria
+bash deploy.sh --preflight
+bash deploy.sh --source ../knoria.zip --admin-email you@example.com
+```
+
+```
+CloudShell: deploy.sh --preflight
+  -> 읽기 전용 점검 (리전의 서비스, 권한, Bedrock 모델, 할당량, CDK 부트스트랩, 설치 ID)
+CloudShell: deploy.sh --source
+  -> 소스 zip -> S3 배포 버킷
+  -> CodeBuild 프로젝트 (arm64)
+       +- 컨테이너 이미지와 웹 앱을 빌드
+       '- cdk deploy: Edge (us-east-1), Data, Graph, Ontop (선택 사항), App
+  -> Cognito가 관리자에게 초대 이메일을 보냄
+```
+
+`--preflight`는 아무것도 만들지 않습니다. 읽기만 하며, 드는 비용은 짧은 모델 호출 네 번뿐입니다. 리전의 서비스, 실행하는 사람의 권한, Bedrock 모델 접근, 할당량, CDK 부트스트랩, 설치 ID를 점검합니다. 배포 실행은 사전 점검을 하지 않으므로 사전 점검을 먼저 실행하세요. 검색 백엔드(`--search-backend`), Ontop(`--with-ontop`), 리전과 설치 ID, 그 밖의 모든 옵션, 첫 실행의 알려진 문제는 [빠른 배포 가이드](./deployment.md)에 있습니다. 배포에 필요한 권한은 [필요 권한](./permissions.md)에 있습니다.
+
+### 설치 업데이트
+
+새 zip을 만들어 업로드하고, 같은 리전과 설치 ID로 `deploy.sh`를 다시 실행합니다. 스크립트는 기존 설치를 찾아 업데이트할지 묻습니다. 스크립트는 새 소스를 배포된 것과 비교해 주지 않으므로, 새 커밋이 무엇을 바꾸는지 먼저 검토하세요([빠른 배포 가이드](./deployment.md#설치-업데이트)).
+
+### 설치 삭제
+
+```bash
+bash destroy.sh
+```
+
+`destroy.sh`는 리전과 설치 ID를 묻고 그 설치 하나를 제거합니다. 그 설치의 스택, 스택이 일부러 남겨 두는 리소스(DynamoDB 테이블, S3 버킷의 모든 버전, Neptune 클러스터, Cognito 사용자 풀), 실행 중에 만들어진 Glue 데이터베이스, 그 설치의 로그 그룹을 지웁니다. Data 스택의 KMS 키는 남고, 계정의 다른 설치와 CDK 부트스트랩도 그대로 둡니다([빠른 배포 가이드](./deployment.md)).
+
+:::danger
+삭제는 되돌릴 수 없습니다. 프로젝트의 지식, 문서, 질문 기록, 로그인 계정이 설치와 함께 삭제됩니다.
+:::
+
+## 모델과 에이전트
+
+### 모델
+
+| 용도 | 모델 |
+| --- | --- |
+| 분석, 문서 읽기, 질문(기본값) | Claude Sonnet 5.5(`global.anthropic.claude-sonnet-5-5`) |
+| 사람이 질문에 고를 수 있는 모델 | Claude Sonnet 5.5, Opus 5.5, Haiku 5.5 |
+| 코드가 읽는 웹 페이지(릴리스 노트, FAQ, API 레퍼런스 등)가 각각 무엇에 관한 것인지 쓰기 | Claude Haiku 5.5 |
+| 검색용 임베딩 | Amazon Nova 2 멀티모달 임베딩(`amazon.nova-2-multimodal-embeddings-v1:0`, 1,024차원, us-east-1) |
+| 음성을 텍스트로 변환 | Amazon Transcribe |
+
+Claude 모델은 Amazon Bedrock의 글로벌 추론 프로파일을 통해 호출합니다. 기본 모델, 질문 모델, 문서 모델에 Claude가 아닌 모델을 설정하면 거절됩니다.
+
+### 에이전트
+
+| 에이전트 | 런타임 경로 | 역할 |
+| --- | --- | --- |
+| Answerer | `/answerer` | 웹 채팅입니다. 모델이 MCP 도구를 고르고, 데이터 질문을 질문 워커에 넘기고, 답을 스트리밍합니다 |
+| Steward | `/steward` | 지식 채팅입니다. 지식 변경을 제안하며, 제안은 사람이 적용할 때까지 변경 묶음으로 기다립니다 |
+| Evaluator | `/evaluator` | 파일이나 대화에서 기준 질문을 등록합니다. 사람이 검토하는 초안으로 등록합니다 |
+
+셋 모두 CloudFront 뒤의 Amazon Bedrock AgentCore Runtime에서 실행됩니다. 자세한 내용은 [에이전트](./agent.md)에 있습니다.
+
+## MCP 도구
+
+인자, 결과, 연결 방법은 [MCP](./mcp.md)에 있습니다.
+
+| 도구 | 하는 일 |
+| --- | --- |
+| `list_projects` | 호출자가 접근할 수 있는 프로젝트와 호출자의 역할 |
+| `list_conversations` | 프로젝트에 있는 호출자 본인의 대화 |
+| `get_question_options` | 모델 목록, 기본 모델, 질문을 중지할 수 있는지 여부, 기준 시간대 |
+| `list_knowledge_versions` | 프로젝트의 지식 버전 |
+| `describe_knowledge` | 개념, 관계, 문서 관계 종류, 테이블, 조인, 그리고 지정한 테이블의 컬럼 |
+| `list_metrics`, `get_metric` | 지표 검색, 그리고 필터, 계산, 의존 관계가 포함된 지표의 정의 |
+| `get_source_context` | 승인된 소스 의미, 각 테이블이 속한 서비스와 그 서비스의 지역, 사용할 수 있는 데이터의 범위 |
+| `explore_project_knowledge` | 문서, 웹, 데이터베이스 지식을 함께 탐색하기, 그리고 노드의 이웃과 근거 읽기 |
+| `get_related_knowledge` | 문서, 테이블 또는 지표 하나에 연결된 데이터와 문서 |
+| `list_documents`, `search_documents` | 문서 목록, 그리고 의미와 원문의 단어로 하는 검색 |
+| `get_document_knowledge`, `get_document_evidence` | 문서에서 추출한 규칙과 사실, 그리고 원문 페이지나 구간의 텍스트 |
+| `list_document_collections`, `get_document_collection`, `read_collection_table` | 가져온 폴더와 그 분석 범위, 자료 묶음의 문서, 요약, 표, 그리고 CSV 표의 행이나 집계 |
+| `ask`, `get_question`, `reply`, `cancel_question` | 질문 제출, 진행 상황과 결과 읽기, 되물은 것에 답하기, 본인의 질문 중지 |
+
+## 백엔드 API
+
+HTTP API는 CloudFront 뒤(`/api/*`)의 Lambda에서 실행되는 FastAPI 애플리케이션입니다. 주요 그룹은 다음과 같습니다.
+
+| 경로 | 다루는 것 |
+| --- | --- |
+| `/api/projects`, `/api/projects/{project_id}/members` | 프로젝트, 구성원, 역할, 구성원 범위 |
+| `/api/projects/{project_id}/sources`, `/connections` | 데이터 소스, 그 카탈로그와 설정, 관리형 연결 |
+| `/api/projects/{project_id}/sources/{source_id}/analyses` | 분석 시작과 진행 상황 읽기 |
+| `/api/projects/{project_id}/csv-uploads`, `/file-uploads`, `/source-context` | CSV와 JSON 가져오기, 소스 설명 자료와 그 검토 |
+| `/api/projects/{project_id}/knowledge` | 지식 페이지와 버전, 변경, 영향, 결정, 근거, 정의, 프로젝트 그래프 |
+| `/api/projects/{project_id}/documents`, `/document-collections`, `/web-sources` | 문서, 폴더 가져오기, 웹사이트 |
+| `/api/projects/{project_id}/chat`, `/conversations`, `/questions` | 대화, 질문, 회신, 진행 상황, 결과 |
+| `/api/projects/{project_id}/evaluations` | 기준 질문, 가져오기, 실행, 결과, 개선 |
+| `/api/me/mcp-connections` | 호출자의 MCP 연결 |
+| `/api/mcp` | 원격 MCP 서버(Streamable HTTP) |
+| `/api/realtime/ticket` | WebSocket 연결을 위한 일회용 티켓 |
+
+## 보안
+
+- **로그인과 역할**: Amazon Cognito로 로그인합니다. 역할은 프로젝트별로 정해지며(소유자, 편집자, 보기 전용), 소유자는 보기 전용 구성원이 일부 테이블, 컬럼, 행만 보도록 제한할 수 있습니다. 프로젝트를 만든 사람이 그 프로젝트의 소유자이며, 이번 릴리스에는 다른 구성원을 추가하는 화면이나 API 경로가 없습니다.
+- **데이터를 둘러싼 두 개의 벽**: 애플리케이션에서는 SQL 방화벽이 모든 SQL 문을 검사합니다. 데이터 범위에 테이블이 지정된 구성원의 쿼리는 그 테이블만 허용하는 STS 세션 정책이 붙은 AWS 세션에서 실행됩니다. 고객이 만든 Athena 카탈로그(JDBC, 커넥터)와 S3 Tables는 예외이며, 방화벽만 데이터 범위를 지킵니다.
+- **고객 계정**: 고객이 프로젝트 하나를 위해 만들고 그 프로젝트의 External ID를 확인하는 IAM 역할을 통해서만 읽습니다.
+- **모델**: 텍스트를 생성하는 호출은 Amazon Bedrock의 Claude 모델로만 갑니다. 검색용 텍스트는 Amazon Nova로 임베딩하고, 녹음은 Amazon Transcribe로 받아 적습니다.
+- **MCP**: 토큰은 Knoria가 발급하고, AWS KMS로 서명하며, 연결 하나와 그 연결의 프로젝트에 묶입니다. SQL을 받는 도구는 없습니다.
+- **네트워크와 저장소**: CloudFront 앞에 AWS WAF 웹 ACL이 있고, Neptune은 인터넷 경로가 없는 VPC 안에 있으며, IAM 인증과 저장 시 암호화를 사용합니다.
+
+보안 모델 전체와 각 규칙이 강제되는 위치는 [보안](./security.md)에 있습니다.
+
+## 기술 스택
+
+| 영역 | 기술 |
+| --- | --- |
+| 언어와 도구 | Python 3.14, TypeScript 6.0, Rust(2024 에디션), mise, uv 워크스페이스, pnpm 워크스페이스 |
+| 웹 | React 19, Vite 8, React Router 8, TanStack Query 5, i18next, three.js, d3-force |
+| API와 워커 | FastAPI, Mangum, pydantic, sqlglot, rdflib, pyshacl |
+| 에이전트 | Amazon Bedrock AgentCore Runtime, Strands Agents, MCP Python SDK |
+| 모델 | Amazon Bedrock의 Claude Sonnet 5.5, Opus 5.5, Haiku 5.5(글로벌 추론 프로파일), Amazon Nova 2 멀티모달 임베딩 |
+| 데이터 | DynamoDB, S3, Athena, Glue, Neptune Serverless, 그리고 검색 인덱스 하나(S3 Vectors, S3 Express One Zone의 LanceDB, 또는 OpenSearch Serverless) |
+| 인프라 | AWS CDK 2, CloudFront, AWS WAF, API Gateway(HTTP, WebSocket), Lambda, Step Functions, SQS, Cognito, KMS, Secrets Manager, EventBridge, ECS Fargate(Ontop) |
+| 문서 | Astro Starlight |
+
+## 문서
+
+| 페이지 | 내용 |
+| --- | --- |
+| [기능](./features.md) | 제품 둘러보기: 세 가지 소스, 온톨로지, 질문, 에이전트와 MCP |
+| [데이터 소스](./sources.md) | 계정, 데이터베이스, 파일 연결과 Knoria가 읽는 것 |
+| [데이터베이스 분석](./analysis.md) | 연결한 소스에서 게시된 지식 버전까지 |
+| [문서 분석](./documents.md) | 파일, 폴더, 웹사이트를 인용이 붙은 문서 지식으로 |
+| [개념 정의](./definitions.md) | 한 문장으로 정의한 개념: 초안, 그 구조, 질문이 정의를 쓰는 방식, OWL과 SHACL 형식 |
+| [지식 모델과 버전](./knowledge.md) | 지식에 담기는 것, 버전이 관리되는 방식, 사람이 지식을 바꾸는 방법 |
+| [지식 그래프](./graph.md) | 프로젝트의 온톨로지를 그래프로 쓴 것: 무엇이 담기고, 어떻게 적재되며, 무엇이 읽는지 |
+| [검색](./search.md) | 문서 구절과 지식 항목을 단어와 의미로 찾기: 인덱싱, 세 가지 검색 백엔드, 순위 융합 |
+| [질문과 답](./answering.md) | 답변 경로, 되묻기, 답에 담기는 것 |
+| [QuerySpec 컴파일러](./queryspec.md) | 스펙, 파이프라인, 불변식과 거절 |
+| [에이전트](./agent.md) | 사람과 채팅으로 함께 일하는 세 에이전트: answerer, steward, evaluator |
+| [MCP](./mcp.md) | 다른 에이전트에서 Knoria 사용하기 |
+| [실시간 알림](./realtime.md) | 저장된 상태가 바뀐 것을 화면이 알게 되는 방법 |
+| [평가](./evaluation.md) | 기준 질문, 평가 실행, 지식 변경의 관문 |
+| [보안](./security.md) | 로그인, 역할, 범위, 고객 계정 접근 |
+| [빠른 배포 가이드](./deployment.md) | 새 계정에 설치하기와 설치 제거하기 |
+| [필요 권한](./permissions.md) | 배포에 필요한 권한과 할당량 |
+| [FAQ](./faq.md) | 자주 묻는 질문 |
+
+같은 페이지를 [영어](../en/index.mdx)와 [일본어](../ja/index.mdx)로도 볼 수 있습니다.
+
+## 라이선스
+
+이 프로젝트의 라이선스는 [Amazon Software License](https://aws.amazon.com/asl/)입니다. 전문은 `LICENSE.md`에 있습니다.
+
+배포된 설치에 함께 들어가는 의존성의 라이선스는 `THIRD-PARTY-LICENSES.md`에 나열되어 있습니다.

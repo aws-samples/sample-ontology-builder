@@ -3,13 +3,21 @@ Trino-DuckDB difference our SQL can hit, a query on literal VALUES whose Athena 
 is recorded (conformance/trino.json), is answered the same by DuckDB through it. A probe
 the executor does not close is one our SQL does not reach, said why, and the reaching is
 checked where it can be (every division has a DOUBLE operand). With KNORIA_ATHENA=1 the
-probes are asked of Athena again, so that a new engine version is a failing test."""
+probes are asked of Athena again, so that a new engine version is a failing test.
+
+A probe of SQL new to the compilers awaits its record (`awaiting`, what it checks, and
+`defined`, the answer its definition gives, never Athena's): DuckDB is held to the
+definition until then, and the KNORIA_ATHENA=1 run asks Athena, holds it to the definition
+too and prints the answer to record as its `trino`. Athena's answers come from Athena."""
 
 import hashlib
 import json
+import math
 import os
+import re
 import sys
-from datetime import date
+from datetime import date, datetime, time
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
@@ -22,6 +30,8 @@ from trino_duckdb import to_duckdb
 HERE = Path(__file__).parent
 RECORDED = json.loads((HERE / "conformance" / "trino.json").read_text(encoding="utf-8"))
 PROBES = {p["name"]: p for p in RECORDED["probes"]}
+ANSWERED = {name: p for name, p in PROBES.items() if "trino" in p}
+AWAITING = {name: p for name, p in PROBES.items() if "awaiting" in p}
 
 
 def _one(value) -> object:
@@ -51,17 +61,39 @@ def _duckdb(sql: str) -> dict:
     return {"rows": _answer(rows)}
 
 
-@pytest.mark.parametrize("name", sorted(PROBES))
+def _expected(said: dict) -> dict:
+    return {"error": True} if said.get("error") else {"rows": _answer(said["rows"])}
+
+
+def test_each_probe_holds_athena_s_answer_or_awaits_it():
+    """Never both, never neither: a probe's `trino` is Athena's own answer, recorded from
+    Athena; one not yet asked holds the answer its definition gives instead."""
+    for name, probe in PROBES.items():
+        assert ("trino" in probe) != ("awaiting" in probe), name
+        assert ("defined" in probe) == ("awaiting" in probe), name
+
+
+@pytest.mark.parametrize("name", sorted(ANSWERED))
 def test_the_executor_answers_each_probe_as_athena_did(name):
-    probe = PROBES[name]
-    trino = probe["trino"]
-    expected = {"error": True} if trino.get("error") else {"rows": _answer(trino["rows"])}
+    probe = ANSWERED[name]
+    expected = _expected(probe["trino"])
     got = _duckdb(probe["sql"])
     if "not_reached" in probe:
         # Not closed: our SQL does not write it (why), so it cannot differ in an answer.
         assert got != expected, f"{name} now agrees: take it out of not_reached"
         return
     assert got == expected
+
+
+def test_the_executor_answers_each_probe_awaiting_athena_as_its_definition_says():
+    """One test over them all, so that none awaiting is no skip (CI_SKIPS)."""
+    wrong = []
+    for name, probe in sorted(AWAITING.items()):
+        got = _duckdb(probe["sql"])
+        # Not closed (not_reached): our SQL does not write it, so it cannot differ in an answer.
+        if (got == _expected(probe["defined"])) == ("not_reached" in probe):
+            wrong.append(name)
+    assert wrong == []
 
 
 def test_decimal_average_probes_are_bound_to_the_one_values_capture():
@@ -104,6 +136,442 @@ def test_exact_number_probes_are_bound_to_their_capture_and_to_the_rounding_writ
     for places in (0, 2):
         written = decimal_round(exp.column("x"), places).sql("trino")
         assert any(written in p["sql"] for p in probes)
+
+
+# The figures beside each group by its keys (definition table measure.overall: a group of
+# no value meets the figures of no value): joined as the compilers join them (lower_nodes.
+# same_keys, beside.*) and as they did until 2026-12-11, on IS NOT DISTINCT FROM alone
+# (beside_null_safe.*, the tests' oracle), over the same rows. Of each case: its keys'
+# types (as single._key_outputs declares a group key's), the groups' rows (an id, each key),
+# the figures' rows (each key, a figure) and the side none of whose rows is kept, if any.
+# Each key is written as text and read in its type, as a group key is cast to its type,
+# so that a NaN, an infinity and a negative zero are written alike on both engines.
+_WHOLE = (
+    "(1, NULL), (2, '0'), (3, '1'), (4, '-1'), (5, '2')",
+    "(NULL, 10), ('0', 20), ('1', 30), ('-1', 40)",
+)
+_FLOATING = (
+    "(1, NULL), (2, '0'), (3, '-0'), (4, 'NaN'), (5, 'Infinity'), (6, '-Infinity'), "
+    "(7, '1.5'), (8, 'NaN'), (9, '2.5')"
+)
+_WIDE = "99999999999999999999999999999999999.99"
+BESIDE_ROWS: dict[str, tuple[tuple[str, ...], str, str, str]] = {
+    "varchar": (
+        ("VARCHAR",),
+        "(1, NULL), (2, ''), (3, '∅'), (4, 'a'), (5, NULL), (6, 'a'), (7, 'b')",
+        "(NULL, 10), ('', 20), ('∅', 30), ('a', 40), ('z', 50)",
+        "",
+    ),
+    "bigint": (
+        ("BIGINT",),
+        "(1, NULL), (2, '0'), (3, '1'), (4, '-1'), (5, NULL), (6, '0'), "
+        "(7, '9223372036854775807'), (8, '5')",
+        "('0', 20), (NULL, 10), ('1', 30), ('-1', 40), ('9223372036854775807', 50), ('6', 60)",
+        "",
+    ),
+    "integer": (("INTEGER",), *_WHOLE, ""),
+    "smallint": (("SMALLINT",), *_WHOLE, ""),
+    "tinyint": (("TINYINT",), *_WHOLE, ""),
+    "decimal": (
+        ("DECIMAL(10, 2)",),
+        "(1, NULL), (2, '0.00'), (3, '1.50'), (4, '-1.25'), (5, '1.5'), (6, '-0.00'), (7, '2')",
+        "(NULL, 10), ('0', 20), ('1.5', 30), ('-1.25', 40)",
+        "",
+    ),
+    "decimal_wide": (
+        ("DECIMAL(38, 2)",),
+        f"(1, NULL), (2, '{_WIDE}'), (3, '-{_WIDE}'), (4, '0.01')",
+        f"(NULL, 10), ('{_WIDE}', 20), ('-{_WIDE}', 30), ('0', 40)",
+        "",
+    ),
+    # The figures' zero negative (GROUP BY keeps the first of -0 and 0 it reads), the REAL's
+    # positive: a key of either sign meets both.
+    "double": (
+        ("DOUBLE",),
+        _FLOATING,
+        "(NULL, 10), ('-0', 20), ('NaN', 30), ('Infinity', 40), ('-Infinity', 50), "
+        "('1.5', 60), ('9', 90)",
+        "",
+    ),
+    "real": (
+        ("REAL",),
+        _FLOATING,
+        "(NULL, 10), ('0', 20), ('NaN', 30), ('Infinity', 40), ('-Infinity', 50), "
+        "('1.5', 60), ('9', 90)",
+        "",
+    ),
+    "date": (
+        ("DATE",),
+        "(1, NULL), (2, '1970-01-01'), (3, '2026-07-01'), (4, NULL), (5, '2026-07-02')",
+        "(NULL, 10), ('1970-01-01', 20), ('2026-07-01', 30)",
+        "",
+    ),
+    "timestamp": (
+        ("TIMESTAMP",),
+        "(1, NULL), (2, '1970-01-01 00:00:00'), (3, '2026-07-01 10:00:00.123'), "
+        "(4, '2026-07-01 10:00:00.124')",
+        "(NULL, 10), ('1970-01-01 00:00:00', 20), ('2026-07-01 10:00:00.123', 30)",
+        "",
+    ),
+    "time": (
+        ("TIME",),
+        "(1, NULL), (2, '00:00:00'), (3, '10:00:00.123'), (4, NULL), (5, '10:00:00.124')",
+        "(NULL, 10), ('00:00:00', 20), ('10:00:00.123', 30)",
+        "",
+    ),
+    "boolean": (
+        ("BOOLEAN",),
+        "(1, NULL), (2, 'false'), (3, 'true'), (4, NULL), (5, 'false')",
+        "(NULL, 10), ('false', 20)",
+        "",
+    ),
+    "composite": (
+        ("VARCHAR", "BIGINT"),
+        "(1, NULL, '0'), (2, '', NULL), (3, NULL, NULL), (4, '', '0'), (5, 'a', NULL), "
+        "(6, NULL, '0'), (7, '∅', '0')",
+        "(NULL, '0', 10), ('', NULL, 20), (NULL, NULL, 30), ('', '0', 40), ('a', '1', 50), "
+        "('∅', NULL, 60)",
+        "",
+    ),
+    "no_figures": (("VARCHAR",), "(1, NULL), (2, 'a')", "('a', 10)", "figures"),
+    "no_groups": (("VARCHAR",), "(1, 'a')", "(NULL, 10), ('a', 20)", "groups"),
+}
+
+
+def _beside_probe(case: str, on) -> str:
+    """A case's groups LEFT JOINed to its figures `on` the keys (name, type), each group's
+    id and the figure it met, ordered."""
+    types, groups, figures, empty = BESIDE_ROWS[case]
+    keys = [f"k{n}" for n in range(len(types))]
+    typed = ", ".join(f"CAST({k} AS {t}) AS {k}" for k, t in zip(keys, types, strict=True))
+    left = f"SELECT i, {typed} FROM (VALUES {groups}) AS v(i, {', '.join(keys)})"
+    right = f"SELECT {typed}, y FROM (VALUES {figures}) AS w({', '.join(keys)}, y)"
+    left += " WHERE i < 0" if empty == "groups" else ""
+    right += " WHERE y < 0" if empty == "figures" else ""
+    met = on(list(zip(keys, types, strict=True))).sql("trino")
+    return f"SELECT l.i, r.y FROM ({left}) AS l LEFT JOIN ({right}) AS r ON {met} ORDER BY l.i, r.y"
+
+
+def beside_probes() -> dict[str, str]:
+    """Every beside probe's SQL by its name: the join as the compilers write it (beside.*)
+    and IS NOT DISTINCT FROM alone (beside_null_safe.*)."""
+    from core.query.plan.lower_nodes import same_keys
+    from core.sqltree import all_of
+    from core.sqltree import column as col
+
+    def null_safe(keys: list[tuple[str, str]]) -> exp.Expr | None:
+        return all_of([exp.NullSafeEQ(this=col("l", k), expression=col("r", k)) for k, _ in keys])
+
+    def joined(keys: list[tuple[str, str]]) -> exp.Expr:
+        return same_keys([(col("l", k), col("r", k), t) for k, t in keys])
+
+    probes = {}
+    for case in BESIDE_ROWS:
+        probes[f"beside.{case}"] = _beside_probe(case, joined)
+        probes[f"beside_null_safe.{case}"] = _beside_probe(case, null_safe)
+    return probes
+
+
+def test_the_beside_probes_ask_the_join_the_compilers_write():
+    """Definition table measure.overall: each beside probe is the compilers' own join of a
+    group's figures (lower_nodes.same_keys: beside.*), a key of each type a group key is
+    written in, NULL, its type's zero beside it ('', 0, 1970-01-01, FALSE), '∅', a NaN, both
+    infinities and both zeros of a REAL and a DOUBLE, the widest DECIMAL, two keys partly
+    NULL, a group's rows met twice, a group and a figure met by none and an empty side;
+    and the form it replaced on 2026-12-11 over the same rows (beside_null_safe.*)."""
+    written = {name: p["sql"] for name, p in PROBES.items() if name.startswith("beside")}
+    assert written == beside_probes()
+    assert len(written) == 2 * len(BESIDE_ROWS)
+
+
+def test_each_beside_probe_meets_the_rows_its_null_safe_twin_meets():
+    """The join the compilers write meets each group's figures as IS NOT DISTINCT FROM alone
+    meets them, on Athena (its recorded answers): the same rows, each as often."""
+    for case in BESIDE_ROWS:
+        twins = [PROBES[f"{form}.{case}"] for form in ("beside", "beside_null_safe")]
+        said = [_expected(p.get("trino") or p["defined"])["rows"] for p in twins]
+        new, old = (sorted(map(tuple, rows), key=repr) for rows in said)
+        assert new == old, case
+        # Not vacuous: a group met (but where a side is empty), and one met by none.
+        empty = BESIDE_ROWS[case][3]
+        assert any(y is not None for _, y in new) == (not empty), case
+        assert any(y is None for _, y in new) == (empty != "groups"), case
+
+
+MET_RECORDING = "met-null-key-2026-12-11"
+
+
+def _bound(ids: tuple[str, ...], prefix: str) -> list[str]:
+    """The probes named `prefix`... that the recordings `ids` hold, each recording bound to
+    the probes it asked: their SQL the one asked (the digest of each probe's, in the order
+    of the recording, a line each), one query a probe, literal VALUES alone, nothing
+    scanned."""
+    held = []
+    for batch in RECORDED["additional_recordings"]:
+        if batch["id"] not in ids:
+            continue
+        probes = [PROBES[name] for name in batch["probes"]]
+        sql = "\n".join(p["sql"] for p in probes)
+        assert hashlib.sha256(sql.encode()).hexdigest() == batch["sql_sha256"]
+        assert batch["literal_values_only"] and batch["data_scanned_bytes"] == 0
+        assert batch["query_executions"] == len(probes)
+        for probe in probes:
+            assert probe["recording"] == batch["id"]
+            assert not list(sqlglot.parse_one(probe["sql"], read="trino").find_all(exp.Table))
+        held += [name for name in batch["probes"] if name.startswith(prefix)]
+    return held
+
+
+def test_the_beside_probes_are_bound_to_their_recording():
+    """Recorded from Athena on 2026-12-11: the beside probes of each key type but TIME by the
+    KNORIA_ATHENA=1 run of 7eb9cf87c (beside-hash-2026-12-11), TIME's (of a zero of its own
+    since) with the met probes; a probe new since awaits its record."""
+    held = _bound(("beside-hash-2026-12-11", MET_RECORDING), "beside")
+    waiting = [name for name in AWAITING if name.startswith("beside")]
+    assert sorted(held + waiting) == sorted(beside_probes())
+
+
+# The groups of the parts of a drill-across met on their keys (D12: each figure's rows
+# grouped on their own, the groups met; a group of no value meets the group of no value of
+# another part, no other): FULL OUTER JOINed as the compilers join them (lower_nodes._met,
+# same_keys: met.*) and as they did until 2026-12-11, on each key's text, no value written
+# '∅' (met_sentinel.*), over the same groups. Of each case: its keys' types, each part's
+# groups (an id, each key; a key once in a part, as a part is grouped by them; an ARRAY's
+# written in its type) and how the old join met them: as defined, crossed (no value and
+# '∅' one text, each met by both), split (-0 and 0 written apart) or failed (Trino casts no
+# ARRAY to text).
+MET_ROWS: dict[str, tuple[tuple[str, ...], tuple[str, ...], str]] = {
+    "varchar": (
+        ("VARCHAR",),
+        ("(1, NULL), (2, '∅'), (3, ''), (4, 'a')", "(10, NULL), (20, '∅'), (30, 'b')"),
+        "crossed",
+    ),
+    # No value and the zero it is put at, a part's each: one bucket of the hash, met by none.
+    "varchar_apart": (("VARCHAR",), ("(1, NULL), (2, 'a')", "(10, ''), (20, 'a')"), "as defined"),
+    "double": (
+        ("DOUBLE",),
+        (
+            "(1, NULL), (2, 'NaN'), (3, '-0'), (4, '1.5'), (5, 'Infinity')",
+            "(10, NULL), (20, 'NaN'), (30, '0'), (40, '2.5'), (50, '-Infinity')",
+        ),
+        "split",
+    ),
+    "real": (
+        ("REAL",),
+        (
+            "(1, NULL), (2, 'NaN'), (3, '0'), (4, 'Infinity')",
+            "(10, NULL), (20, 'NaN'), (30, '-0'), (40, '-Infinity')",
+        ),
+        "split",
+    ),
+    "bigint": (
+        ("BIGINT",),
+        ("(1, NULL), (2, '0'), (3, '9223372036854775807')", "(10, NULL), (20, '0'), (30, '-1')"),
+        "as defined",
+    ),
+    "decimal": (
+        ("DECIMAL(10, 2)",),
+        ("(1, NULL), (2, '0.00'), (3, '1.50'), (4, '-1.25')", "(10, NULL), (20, '0'), (30, '1.5')"),
+        "as defined",
+    ),
+    "date": (
+        ("DATE",),
+        ("(1, NULL), (2, '1970-01-01')", "(10, NULL), (20, '1970-01-01'), (30, '2026-07-01')"),
+        "as defined",
+    ),
+    "timestamp": (
+        ("TIMESTAMP",),
+        (
+            "(1, NULL), (2, '1970-01-01 00:00:00')",
+            "(10, '1970-01-01 00:00:00'), (20, '2026-07-01 10:00:00.123')",
+        ),
+        "as defined",
+    ),
+    "time": (
+        ("TIME",),
+        (
+            "(1, NULL), (2, '00:00:00'), (3, '10:00:00.123')",
+            "(10, NULL), (20, '00:00:00'), (30, '10:00:00.124')",
+        ),
+        "as defined",
+    ),
+    "boolean": (
+        ("BOOLEAN",),
+        ("(1, NULL), (2, 'false')", "(10, 'false'), (20, 'true')"),
+        "as defined",
+    ),
+    "composite": (
+        ("VARCHAR", "BIGINT"),
+        (
+            "(1, NULL, '0'), (2, '', NULL), (3, NULL, NULL), (4, '∅', '0')",
+            "(10, NULL, '0'), (20, '', '0'), (30, NULL, NULL), (40, '∅', NULL)",
+        ),
+        "crossed",
+    ),
+    # The third part met on the key of the first two's group (the first's, else the second's).
+    "three": (
+        ("VARCHAR",),
+        ("(1, NULL), (2, 'x')", "(10, '∅'), (20, 'x')", "(100, NULL), (200, '∅'), (300, 'x')"),
+        "crossed",
+    ),
+    "array": (
+        ("ARRAY(VARCHAR)",),
+        (
+            "(1, NULL), (2, ARRAY['a']), (3, ARRAY[NULL])",
+            "(10, NULL), (20, ARRAY['a']), (30, ARRAY[NULL]), (40, ARRAY['b'])",
+        ),
+        "failed",
+    ),
+}
+
+
+def _met_probe(case: str, on) -> str:
+    """A case's parts FULL OUTER JOINed `on` their keys (each key's two sides and type), each
+    part after those before it on the key their group holds (the first's, else the next's,
+    as _met writes it): the id of each part's group met, ordered."""
+    from core.sqltree import column as col
+
+    types, parts, _ = MET_ROWS[case]
+    keys = [f"k{n}" for n in range(len(types))]
+    typed = ", ".join(f"CAST({k} AS {t}) AS {k}" for k, t in zip(keys, types, strict=True))
+    aliases = [f"p{n}" for n in range(len(parts))]
+
+    def part(n: int) -> str:
+        return f"(SELECT i, {typed} FROM (VALUES {parts[n]}) AS v(i, {', '.join(keys)})) AS p{n}"
+
+    def held(key: str, upto: int) -> exp.Expr:
+        values = [col(a, key) for a in aliases[:upto]]
+        return values[0] if upto == 1 else exp.Coalesce(this=values[0], expressions=values[1:])
+
+    sql = f"SELECT {', '.join(f'p{n}.i AS i{n}' for n in range(len(parts)))} FROM {part(0)}"
+    for n in range(1, len(parts)):
+        sides = [(held(k, n), col(aliases[n], k), t) for k, t in zip(keys, types, strict=True)]
+        sql += f" FULL OUTER JOIN {part(n)} ON {on(sides).sql('trino')}"
+    return sql + " ORDER BY " + ", ".join(f"i{n}" for n in range(len(parts)))
+
+
+def met_probes() -> dict[str, str]:
+    """Every met probe's SQL by its name: the parts joined as the compilers join them
+    (met.*) and on each key's text, no value written '∅' (met_sentinel.*)."""
+    from core.query.plan.lower_nodes import same_keys
+    from core.sqltree import all_of, cast, string
+
+    def text(key: exp.Expr) -> exp.Expr:
+        return exp.Coalesce(this=cast(key, "VARCHAR"), expressions=[string("∅")])
+
+    def sentinel(sides: list[tuple[exp.Expr, exp.Expr, str]]) -> exp.Expr | None:
+        return all_of(
+            [exp.EQ(this=text(mine), expression=text(theirs)) for mine, theirs, _ in sides]
+        )
+
+    probes = {}
+    for case in MET_ROWS:
+        probes[f"met.{case}"] = _met_probe(case, same_keys)
+        probes[f"met_sentinel.{case}"] = _met_probe(case, sentinel)
+    return probes
+
+
+def _met_key(text: str, kind: str) -> object:
+    """A key as a case's VALUES write it, read in its type: NaN, an infinity and -0 a float,
+    a DECIMAL its number, an ARRAY its elements."""
+    if text == "NULL":
+        return None
+    if kind.startswith("ARRAY"):
+        return tuple(None if e == "NULL" else e[1:-1] for e in re.findall(r"NULL|'[^']*'", text))
+    if text.startswith("'"):
+        text = text[1:-1]
+    if kind in ("DOUBLE", "REAL"):
+        return float(text)
+    if kind.startswith("DECIMAL"):
+        return Decimal(text)
+    if kind in ("BIGINT", "INTEGER"):
+        return int(text)
+    if kind == "DATE":
+        return date.fromisoformat(text)
+    if kind == "TIMESTAMP":
+        return datetime.fromisoformat(text)
+    if kind == "TIME":
+        return time.fromisoformat(text)
+    if kind == "BOOLEAN":
+        return text == "true"
+    return text
+
+
+def _met_groups(literal: str, types: tuple[str, ...]) -> list[tuple[int, list]]:
+    """A part's groups from its VALUES: each its id and its keys."""
+    found = []
+    for inner in re.findall(r"\(([^()]*)\)", literal):
+        items = re.findall(r"NULL|ARRAY\[[^\]]*\]|'[^']*'|-?\d+", inner)
+        found.append(
+            (int(items[0]), [_met_key(t, k) for t, k in zip(items[1:], types, strict=True)])
+        )
+    return found
+
+
+def _not_distinct(a: object, b: object) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    if isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):
+        return True
+    return a == b
+
+
+def met_defined(case: str) -> list[list]:
+    """The groups of a case's parts met as D12 meets them: a part's group with the group of
+    the parts before whose every key is not distinct from its own (NULL only NULL, a NaN a
+    NaN, -0 0), at most one (a key once in a part); each part's id of the group met."""
+    types, parts, _ = MET_ROWS[case]
+    met: list[tuple[list, list]] = []  # each group met so far: its parts' ids, its keys
+    for n, literal in enumerate(parts):
+        groups, taken = _met_groups(literal, types), set()
+        out = []
+        for ids, keys in met:
+            found = [g for g in groups if all(map(_not_distinct, keys, g[1], strict=True))]
+            assert len(found) <= 1, case
+            taken |= {g[0] for g in found}
+            out.append(([*ids, found[0][0] if found else None], keys))
+        out += [([None] * n + [i], keys) for i, keys in groups if i not in taken]
+        met = out
+    rows = sorted((ids for ids, _ in met), key=lambda r: [(i is None, i or 0) for i in r])
+    return [[None if i is None else str(i) for i in r] for r in rows]
+
+
+def test_the_met_probes_ask_the_join_the_compilers_write():
+    """D12: each met probe is the compilers' own FULL OUTER JOIN of a drill-across's parts
+    (lower_nodes._met, same_keys: met.*), a key of each type a group key is written in, NULL
+    beside its type's zero ('', 0, 1970-01-01, FALSE) and '∅', a NaN, both infinities and
+    both zeros of a REAL and a DOUBLE, a DECIMAL written in two scales, two keys partly NULL,
+    three parts, an ARRAY; and the join it replaced on 2026-12-11 (met_sentinel.*)."""
+    written = {name: p["sql"] for name, p in PROBES.items() if name.startswith("met")}
+    assert written == met_probes()
+    assert len(written) == 2 * len(MET_ROWS)
+
+
+def test_each_met_probe_meets_the_groups_the_definition_meets():
+    """On Athena (its recorded answers), the parts' groups met as the compilers join them
+    are those D12 meets, each once; the old join's are too where it met them as defined,
+    and not where it crossed no value with '∅' or split -0 from 0; on an ARRAY it failed."""
+    for case, (_, parts, old) in MET_ROWS.items():
+        new, before = (PROBES[f"{form}.{case}"] for form in ("met", "met_sentinel"))
+        assert _expected(new.get("trino") or new["defined"]) == {"rows": _answer(met_defined(case))}
+        said = _expected(before.get("trino") or before["defined"])
+        if old == "failed":
+            assert said == {"error": True}, case
+            continue
+        assert (said["rows"] == _answer(met_defined(case))) == (old == "as defined"), case
+        # Not vacuous: a group met by all the parts, and one met by none.
+        rows = met_defined(case)
+        assert any(None not in r for r in rows) and any(None in r for r in rows), case
+        assert len(rows[0]) == len(parts), case
+
+
+def test_the_met_probes_are_bound_to_their_recording():
+    """Recorded from Athena on 2026-12-11 (met-null-key-2026-12-11, the KNORIA_ATHENA=1 run
+    of d6c3769c8, the TIME beside probes with them), one query a probe; a probe new since
+    awaits its record."""
+    held = _bound((MET_RECORDING,), "met")
+    waiting = [name for name in AWAITING if name.startswith("met")]
+    assert sorted(held + waiting) == sorted(met_probes())
 
 
 @pytest.mark.parametrize("name", sorted(n for n in PROBES if n.endswith(".input_double")))
@@ -162,15 +630,22 @@ def test_every_division_the_compilers_write_has_a_double_operand():
     os.environ.get("KNORIA_ATHENA") != "1", reason="Athena runs with KNORIA_ATHENA=1"
 )
 def test_athena_still_answers_each_probe_as_recorded():
-    """Read-only, literal VALUES through the deployed worker's source query (scans nothing)."""
+    """Read-only, literal VALUES through the deployed worker's source query (scans nothing).
+    Every probe is asked before any is failed; of a probe awaiting its record, Athena's
+    answer is printed, `record <name>: <its trino>` (pytest -s shows it on a pass)."""
     sys.path.insert(0, str(HERE.parents[2] / "scripts"))
     from gold_derive import Warehouse
 
     project, source = os.environ["KNORIA_ATHENA_PROJECT"], os.environ["KNORIA_ATHENA_SOURCE"]
     warehouse = Warehouse(project, source, 1.0)
+    differing = []
     for name, probe in PROBES.items():
         found = warehouse.run(probe["sql"])
         got = {"error": True} if isinstance(found, str) else {"rows": _answer(found.rows)}
-        trino = probe["trino"]
-        expected = {"error": True} if trino.get("error") else {"rows": _answer(trino["rows"])}
-        assert got == expected, name
+        if "awaiting" in probe:
+            # Athena's answer, to record as the probe's `trino` (rows as Athena wrote them).
+            said = {"error": True} if isinstance(found, str) else {"rows": found.rows}
+            print(f"record {name}: {json.dumps(said, ensure_ascii=False)}")
+        if got != _expected(probe.get("trino") or probe["defined"]):
+            differing.append(name)
+    assert differing == []

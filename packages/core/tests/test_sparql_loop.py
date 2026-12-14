@@ -78,6 +78,21 @@ def test_a_text_date_bounded_with_typed_dates_goes_back_once_and_is_taken_fixed(
     assert "문자로 쓰인 날짜" in model.sent[1][-1]["content"][0]["text"]
 
 
+def test_an_answer_with_a_not_exists_list_is_checked_and_taken_at_once():
+    """rdflib keeps a FILTER (NOT) EXISTS's pattern as parsed: one subject's `;` list is one
+    run of its terms (s p1 o1 s p2 o2). Each check reads it as its triples, and an answer
+    with nothing wrong is taken at once; read as one triple, it raised in the first check
+    and ended the path (BIRD-Interact robot_7 and cybermarket_7, flb1, 2026-12-12)."""
+    listed = (
+        f"SELECT (SUM(?a) AS ?s) WHERE {{ ?r {DAY} ?d ; {AMOUNT} ?a . "
+        f'FILTER(?d >= "2026-07-01" && ?d < "2026-08-01") '
+        f'FILTER NOT EXISTS {{ ?r {DAY} "2026-07-04" ; {AMOUNT} ?z }} }}'
+    )
+    model = Model({"answerable": True, "sparql": listed})
+    written = _ask(model)
+    assert written.answerable and written.sparql == listed and len(model.sent) == 1
+
+
 def test_the_same_wrong_twice_is_refused_by_its_code_with_what_was_wrong():
     model = Model({"answerable": True, "sparql": TYPED}, {"answerable": True, "sparql": TYPED})
     written = _ask(model)
@@ -180,7 +195,17 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-07: an identifier the question asks shown, the catalog holding
         # more than one column its words could mean and nothing singling one out, is asked
         # back offering those columns, never picked.
-        == "ba7dc94736c1081da70dda53191890f9004a8a494a1b6c08c9092736915652dc"
+        # Repinned 2026-12-08: a term shown with a definition id may be a formula a document
+        # writes, minted by code (core.query.document_held), not only the person's; the rule
+        # is sent only where one is held.
+        # Repinned 2026-12-10: values asked joined into one text are `joined`, the separator
+        # the person names in `separator` as written between values, shown by a list
+        # measure by that separator; `list` is an array or a JSON array asked (asked_outputs,
+        # joined_text).
+        # Repinned 2026-12-10: the separator said in the passage the three paths share
+        # (query/semantics/separator): the characters between values and whether the
+        # person fixed them (`separator_exact`), the list measure's the same characters.
+        == "7e1a442eb4bdd1bdc3c012b79000072a991f29045cadc33d828cf82ff581fffa"
     )
 
 

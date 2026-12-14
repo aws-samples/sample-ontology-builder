@@ -29,7 +29,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 from functools import cmp_to_key
 from typing import Any, NamedTuple
@@ -162,19 +162,22 @@ ADDING = frozenset({"sum", "count", "count_distinct"})
 # group (decided, §2.3, C8: no NULL group; the compiler says so). A rows_in with no
 # period reads the other table's newest partition, the question's own scope (C4).
 # within="ever" reads every row of every day, a snapshot's too (decided).
-# D9 (decided, §2.3 coverage and buckets) Answer rows of a time bucket dimension:
-# every calendar bucket of the question's period, with fill or not; with no period,
-# every bucket of the range the figures' tables cover (earliest_partition to the newest
-# day; not known: from the first to the last bucket with rows). A bucket the data covers
-# holds 0 for sum, count and count_distinct and NULL otherwise (D6); a bucket of the
-# period the data does not cover is a NULL row (and a note). With other dimensions,
-# each of their groups (those with rows in the period) has every bucket. A calendar
-# walked because a derived figure reads back (previous, moving_average, change_rate
-# with no other) adds no row before the period. A group only the lookback holds is no
-# answer row (the compiler names it in a note). A bucket none of whose days the
-# question's conditions on that date keep is no row (spine.kept_days: no row
-# can be of it; a day left out by `!=` was a 0 no row was counted for); a condition on a
-# time, or on a text date compared in another form, keeps every bucket.
+# D9 (decided, §2.3 coverage and buckets) The calendar of a time bucket dimension, with
+# fill or not: every bucket of the question's period; with no period, every bucket of
+# the range the figures' tables cover (earliest_partition to the newest day; not known:
+# from the first to the last bucket with rows). A bucket the data covers holds 0 for
+# sum, count and count_distinct and NULL otherwise (D6); a bucket of the period the
+# data does not cover is NULL (and a note). With other dimensions, each of their groups
+# (those with rows in the period) has every bucket. A figure read along time reads that
+# calendar. Its answer rows (empty.zero, 2026-12-08 user ruling, news_7) are the
+# buckets each group has rows in, as GROUP BY keeps them, cut after the figures read
+# along time; with fill, every bucket of it. A calendar walked because a derived figure
+# reads back (previous, moving_average, change_rate with no other) adds no row before
+# the period. A group only the lookback holds is no answer row (the compiler names it in
+# a note). A bucket none of whose days the question's conditions on that date keep is no
+# bucket (spine.kept_days: no row can be of it; a day left out by `!=` was a 0 no row
+# was counted for); a condition on a time, or on a text date compared in another form,
+# keeps every bucket.
 READ_BACK_OPS = frozenset({"previous", "moving_average"})
 # D43: the places (Derived.op), read by name here.
 RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"})
@@ -335,6 +338,15 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # compare exactly (a decimal as its fraction). Refused: no direction, a place of a place,
 # of a text or a truth, an ntile of no buckets or buckets of another place, a place within
 # the only dimension. An inner query's places are among its own rows (D20).
+# D44 (definition table measure.decimals) A figure asked in so many decimal places is shown
+# rounded to them, after every other definition read its value (the order, the first n,
+# the places, compare, the figures made of it): rounded half away from zero as the decimal
+# it stands for (held_rounded: a DOUBLE as the decimal its 15 significant digits write,
+# 0.285 to 0.29; a DECIMAL exactly). A figure read as a share of a whole (shown_as_percent;
+# a column read by its name, the first figure of that label) is shown as a percentage, its
+# places two more of the fraction. Refused: an inner query's figure (read again, never
+# shown), a figure of text, a day or a time (a first, last, least or most of one, or the
+# bucket before of one), a label (D39).
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -1037,6 +1049,8 @@ def _tree_holds(data: Data, table_id: str, row: dict, tree: contract.ConditionTr
     wherever it is written. A group's figure compared is no condition on a row."""
     if tree.compared is not None:
         return _compared_holds(data, table_id, row, tree.compared)
+    if tree.columns is not None:
+        return _columns_holds(data, table_id, row, tree.columns)
     if tree.figure is not None:
         raise Undefined("condition.grain", "a group's figure where rows are chosen")
     held = [condition_holds(data, table_id, row, x) for x in tree.items]
@@ -1066,6 +1080,50 @@ def _compared_holds(data: Data, table: str, row: dict, x: contract.NumbersCompar
     return _COMPARED[x.op](a, b)
 
 
+def _kind(type_: str) -> str:
+    """D36b: the kind two columns compared share: a number of any numeric type, a text, a
+    date, a timestamp, a truth value; any other type its own."""
+    t = type_.lower().replace(" ", "")
+    if _numeric(t):
+        return "number"
+    if t.startswith(("varchar", "char", "string")):
+        return "text"
+    if t.startswith("timestamp"):
+        return "timestamp"
+    if t.startswith("date"):
+        return "date"
+    return "boolean" if t.startswith("boolean") else t
+
+
+def _columns_kinds(data: Data, items: Iterable[Written]) -> None:
+    """D36b: two columns compared are of one kind wherever they are written, whether or not
+    any row is read (refused, compare.unlike)."""
+    for c in items:
+        for x in _leaves(c):
+            if isinstance(x, contract.ColumnsCompared):
+                a = data.column(x.column.table, x.column.column).type
+                b = data.column(x.other.table, x.other.column).type
+                if _kind(a) != _kind(b):
+                    raise Undefined("compare.unlike", f"{a} with {b}")
+
+
+def _columns_holds(data: Data, table: str, row: dict, x: contract.ColumnsCompared) -> bool:
+    """D36b (cond.columns): the row's value of one column compared with its value of
+    another, as stored, both of one kind (else refused, compare.unlike); no value on either
+    side, no comparison (`!=` too). Numbers exact unless one is a double."""
+    a_col = data.column(x.column.table, x.column.column)
+    b_col = data.column(x.other.table, x.other.column)
+    if _kind(a_col.type) != _kind(b_col.type):
+        raise Undefined("compare.unlike", f"{a_col.type} with {b_col.type}")
+    a = _comparable(a_col, data.value(table, row, x.column.table, x.column.column, x.column.via))
+    b = _comparable(b_col, data.value(table, row, x.other.table, x.other.column, x.other.via))
+    if a is None or b is None:
+        return False
+    if isinstance(a, float) or isinstance(b, float):
+        a, b = float(a), float(b)
+    return _COMPARED[x.op](a, b)
+
+
 _COMPARED: dict[str, Callable[[Any, Any], bool]] = {
     "=": lambda a, b: a == b,
     "!=": lambda a, b: a != b,
@@ -1088,11 +1146,17 @@ def _flat(items: Iterable[Written]) -> list[Written]:
     return found
 
 
-def _leaves(c: Written) -> Iterator[Condition | contract.NumbersCompared | contract.MeasureCompare]:
+def _leaves(
+    c: Written,
+) -> Iterator[
+    Condition | contract.NumbersCompared | contract.ColumnsCompared | contract.MeasureCompare
+]:
     if isinstance(c, Condition):
         yield c
     elif c.compared is not None:
         yield c.compared
+    elif c.columns is not None:
+        yield c.columns
     elif c.figure is not None:
         yield c.figure
     else:
@@ -1128,7 +1192,7 @@ def _expression_reads(e: contract.Expression) -> Iterator[tuple[str, tuple[str, 
             yield from _expression_reads(b.then)
         if e.case.otherwise is not None:
             yield from _expression_reads(e.case.otherwise)
-    for x in (e.left, e.right):
+    for x in (e.left, e.right, e.sqrt):
         if x is not None:
             yield from _expression_reads(x)
 
@@ -1140,6 +1204,8 @@ def _reads(items: Iterable[Written]) -> list[tuple[str, tuple[str, ...]]]:
         for x in _leaves(c):
             if isinstance(x, Condition):
                 found.append((x.table, tuple(x.via)))
+            elif isinstance(x, contract.ColumnsCompared):
+                found += [(r.table, tuple(r.via)) for r in (x.column, x.other)]
             elif isinstance(x, contract.NumbersCompared):
                 found += _expression_reads(x.expression)
                 if x.other is not None:
@@ -1179,6 +1245,7 @@ def _cases(e: contract.Expression | None) -> Iterator[contract.Case]:
         for b in e.case.branches:
             yield from _cases(b.then)
         yield from _cases(e.case.otherwise)
+    yield from _cases(e.sqrt)
     yield from _cases(e.left)
     yield from _cases(e.right)
 
@@ -1234,6 +1301,8 @@ def _with_trees(spec: QuerySpec) -> QuerySpec:
     for i in sorted(labelled):
         m = spec.measures[i]
         taken = [n for n in _NOT_LABELLED if getattr(m, n)]
+        if m.decimals is not None:
+            taken.append("decimals")  # a label has no places (D44), 0 none
         if taken:
             raise Undefined("labels.fields", f"{m.label}: {taken}")
     used = [
@@ -1375,7 +1444,9 @@ class Figure:
     key_target: bool = False  # count_distinct over a verified one-column key
     who: Any = None  # D22: the table's row identity of `column`, if it has one
     own_date: str | None = None  # the metric's time_column (D12)
-    by: str | None = None  # first/last: the column rows are ordered by (D22)
+    by: str | None = None  # first/last: the column rows are ordered by (D22); list: its order
+    descending: bool = False  # list: from the largest `by` (definition table agg.list)
+    separator: str = ", "  # list: what its values are joined with
     between: contract.Between | None = None  # D24
     window: contract.Window | None = None  # D25, the figure's own
     shift: str | None = None  # D26
@@ -1563,11 +1634,22 @@ def resolve_measures(data: Data, spec: QuerySpec) -> list[Figure | DerivedFigure
         ]
         if kinds[0] != kinds[1]:
             raise Undefined("compare.unlike", f"{kinds[0]} against {kinds[1]}")
+    for i, m in enumerate(spec.measures):
+        if m.decimals is None:
+            continue
+        # D44 (measure.decimals): a number's places. The bucket before of a
+        # figure is that figure's kind; any other figure made of others is a number.
+        before = m.derive.of if m.derive is not None and m.derive.op == "previous" else i
+        kind = _figure_kind(data, out[before] if 0 <= before < len(out) else out[i])
+        if kind != "number":
+            raise Undefined("decimals.not_number", f"{m.label}: {kind}")
     return out
 
 
 def _figure_kind(data: Data, f: Figure | DerivedFigure | LabelFigure) -> str:
     """`number`, or the type of the row's value a first, last, minimum or maximum picks."""
+    if isinstance(f, Figure) and f.agg == "list":
+        return "list"  # values joined compare with nothing
     if not isinstance(f, Figure) or f.divide_by or f.gap or f.between or not f.column:
         return "number"
     if f.agg not in ("min", "max", "first", "last"):
@@ -1614,6 +1696,14 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         if not m.by or not column:
             raise Undefined("measure.by", f"{agg} needs a column and by")
         data.column(table, m.by)
+    if agg == "list":
+        # Definition table agg.list: each row's value of one column, joined as text.
+        if not column:
+            raise Undefined("measure.column", f"{agg} needs a column")
+        if not _listed(data.column(table, column).type):
+            raise uncovered("measure.list_type", data.column(table, column).type)
+        if m.by:
+            data.column(table, m.by)
     if m.between is not None and column:
         raise Undefined("between.column", "a between's value is its time")
     if m.gap is not None:
@@ -1636,7 +1726,9 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         key_target=agg == "count_distinct" and _key_target(data.table(table), column),
         who=row_identity(data.table(table), column),
         own_date=metric_time,
-        by=m.by if agg in ("first", "last") else None,
+        by=m.by if agg in ("first", "last", "list") else None,
+        descending=agg == "list" and m.descending,
+        separator=m.separator,
         between=m.between,
         window=m.window,
         shift=m.period_shift,
@@ -1734,6 +1826,7 @@ def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[st
         # own as Trino types a CASE's results: integers while all are, a decimal of the
         # most places once one is, a double once one is.
         for b in e.case.branches:
+            _columns_kinds(data, [b.when])
             for x in _leaves(b.when):
                 if isinstance(x, contract.NumbersCompared):
                     for side in (x.expression, x.other):
@@ -1747,6 +1840,9 @@ def _expression_type(data: Data, table: str, e: contract.Expression) -> tuple[st
         if all(k == "integer" for k, _ in kinds):
             return "integer", 0
         return "decimal", max(s for _, s in kinds)
+    if e.sqrt is not None:
+        _expression_type(data, table, e.sqrt)
+        return "double", 0
     assert e.left is not None and e.right is not None
     left, right = _expression_type(data, table, e.left), _expression_type(data, table, e.right)
     if e.op == "/" or "double" in (left[0], right[0]):
@@ -1831,6 +1927,9 @@ def _row_value(data: Data, table: str, row: dict, e: contract.Expression) -> Any
         if kind == "double":
             return float(value)
         return int(value) if kind == "integer" else Decimal(value)
+    if e.sqrt is not None:
+        child = _row_value(data, table, row, e.sqrt)
+        return math.sqrt(child) if child is not None and child >= 0 else None
     assert e.left is not None and e.right is not None
     a, b = _row_value(data, table, row, e.left), _row_value(data, table, row, e.right)
     if a is None or b is None:
@@ -2599,6 +2698,7 @@ def figure_rows(ctx: Context, f: Figure) -> list[Counted]:
     for table, via in _reads(f.conditions):
         if not data.reaches(f.table, table, list(via)):
             raise Undefined("measure.filter_table", table)
+    _columns_kinds(data, [*question, *f.conditions])
     rows = [r for r in rows if all(condition_holds(data, f.table, r, c) for c in question)]
     if spec.windows:
         points = Points(ctx)
@@ -2767,6 +2867,8 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
     """The figure over its rows. D6 for the empty cases."""
     if f.agg in ("first", "last"):
         return _first_last(f, counted)
+    if f.agg == "list":
+        return _joined(f, counted)
     if f.gap is not None or f.between is not None or f.expression is not None:
         values = [c.gap for c in counted if c.gap is not None]
     elif f.column is None:
@@ -2823,6 +2925,49 @@ def _first_last(f: Figure, counted: list[Counted]) -> Any:
     best = (min if f.agg == "first" else max)(o for o, _ in ordered)
     values = list(dict.fromkeys(c.row.get(f.column) for o, c in ordered if o == best))
     return values[0] if len(values) == 1 else Loose(tuple(values))
+
+
+def _listed(kind: str) -> bool:
+    """Definition table agg.list: the types whose text both engines write alike (text,
+    whole numbers, days, true/false); a fraction's, a decimal's and a time's are not."""
+    base = kind.lower().split("(")[0].strip()
+    return base.startswith(("varchar", "char")) or base in {
+        "string",
+        "text",
+        "tinyint",
+        "smallint",
+        "int",
+        "integer",
+        "bigint",
+        "date",
+        "boolean",
+    }
+
+
+def _text(v: Any) -> str:
+    """A value as Trino's CAST(... AS VARCHAR) writes it."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, date):
+        return v.isoformat()
+    return str(v)
+
+
+def _joined(f: Figure, counted: list[Counted]) -> Any:
+    """Definition table agg.list: every counted row's value (equal ones each time, a row of
+    none left out) as text, in the order of `by` (from the largest when descending, NULL
+    last), ties and an unsaid order by the value; joined by the separator, NULL when no row
+    has a value."""
+    assert f.column is not None
+    rows = [c.row for c in counted if c.row.get(f.column) is not None]
+    if not rows:
+        return None
+    rows.sort(key=lambda r: r[f.column])
+    if f.by is not None:
+        known = [r for r in rows if r.get(f.by) is not None]
+        known.sort(key=lambda r: _order_value(r[f.by]), reverse=f.descending)
+        rows = known + [r for r in rows if r.get(f.by) is None]
+    return f.separator.join(_text(r[f.column]) for r in rows)
 
 
 def number(v: Any, zero: bool = True) -> float | None:
@@ -3041,12 +3186,14 @@ def interpret(
     ):
         from oracle.membership_interpreter import interpret as membership_answer
 
-        return membership_answer(snapshot, spec, rows, readings, shown)
+        found = membership_answer(snapshot, spec, rows, readings, shown)
+        return _decimals_shown(snapshot, spec, found)
     snapshot, rows = _combined(snapshot, spec, rows)
-    answer = _interpret(snapshot, spec, rows, readings)
+    answer = _decimals_shown(snapshot, spec, _interpret(snapshot, spec, rows, readings))
     gaps = any(m.gap for m in [*spec.measures, *(spec.over.measures if spec.over else [])])
     if gaps and "gap_ties_reversed" not in readings:
         other = _interpret(snapshot, spec, rows, readings | {"gap_ties_reversed"})
+        other = _decimals_shown(snapshot, spec, other)
         if other.rows != answer.rows:
             answer = replace(answer, either=[_shown(other) if shown else other])
     return _shown(answer) if shown else answer
@@ -3235,6 +3382,187 @@ def _unshown(answer: Answer, asked: int) -> Answer:
         rows=[own(r) for r in answer.rows],
         candidates=[own(r) for r in answer.candidates],
     )
+
+
+def _decimals_shown(snapshot: KnowledgeSnapshot, spec: QuerySpec, answer: Answer) -> Answer:
+    """D44 (measure.decimals): each figure asked in so many decimal places shown
+    rounded to them, a share's at its percentage's (two places more of the fraction); the
+    rows as their values before ordered and cut them, and the rows a tied cut chose among
+    alike."""
+    asked = {i: m.decimals for i, m in enumerate(spec.measures) if m.decimals is not None}
+    if not asked:
+        return answer
+    if spec.funnel is not None or answer.keys + len(spec.measures) != len(answer.labels):
+        raise uncovered("decimals.columns", "the figures are no columns of their own")
+    # A column read by its name, as the answer reads its columns: the first figure of it.
+    named = {m.label: m for m in reversed(spec.measures)}
+    places = {
+        answer.keys + i: d + 2
+        if shown_as_percent(snapshot, named[spec.measures[i].label], spec)
+        else d
+        for i, d in asked.items()
+    }
+
+    def rounded(row: Row) -> Row:
+        values = tuple(
+            held_rounded(v, places[i]) if i in places else v for i, v in enumerate(row.values)
+        )
+        return replace(row, values=values)
+
+    return replace(
+        answer,
+        rows=[rounded(r) for r in answer.rows],
+        candidates=[rounded(r) for r in answer.candidates],
+    )
+
+
+def held_rounded(v: Any, places: int) -> Any:
+    """D44 (measure.decimals): a value rounded to `places` decimals, half away from zero, as
+    the decimal it stands for. A DOUBLE as the decimal its 15 significant digits write (the
+    digits a double holds exactly: '%.14e', then a DECIMAL of `places` decimals), so 0.285,
+    held as 0.28499999999999998, rounds to 0.29, 17.474999999999998 (17.475 computed) to
+    17.48, 0.125 to 0.13, never to the even 0.12 Python's round gives. One of more digits
+    than a double holds at those places (|x| of 10^(15 - places) or more) as the engine
+    rounds the double itself, DuckDB 1.5's round mirrored: std::round(x * 10^d) / 10^d, the
+    product a double too (its RoundOperatorPrecision; the input as it was where that is no
+    number); Trino rounds alike (Math.round of |x| * 10^d: tests/conformance/trino.json
+    round.double_binary). A DECIMAL exactly, half away from zero; a whole number as it is;
+    an empty cell's readings each (D6)."""
+    if isinstance(v, Loose):
+        options = tuple(held_rounded(x, places) for x in v.options)
+        return v if options == v.options else Loose(options)
+    if isinstance(v, Decimal):
+        with localcontext() as context:
+            context.prec = max(context.prec, abs(v.adjusted()) + places + 3)
+            return v.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
+    if isinstance(v, Fraction):
+        v = float(v)  # the double the engine holds
+    if not isinstance(v, float) or not math.isfinite(v):
+        return v
+    if abs(v) < 10.0 ** (15 - places):
+        written = Decimal(f"{v:.14e}")  # its 15 significant digits
+        return float(written.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP))
+    scaled = v * 10.0**places
+    whole = math.trunc(scaled)
+    if abs(scaled - whole) >= 0.5:  # std::round: a half away from zero
+        whole += 1 if scaled > 0 else -1
+    rounded = whole / 10.0**places
+    return rounded if math.isfinite(rounded) else v
+
+
+# Statistics whose value is one of the values or lies among them: of shares, a share.
+_AMONG = frozenset({"avg", "min", "max", "median", "p90", "p95", "p99", "first", "last"})
+# One subject counted: what (a concept bound to the column alone, else the column), on
+# which table, under which conditions.
+_Subjects = tuple[str, str, frozenset[str]]
+
+
+def shown_as_percent(
+    snapshot: KnowledgeSnapshot, m: Measure, spec: QuerySpec | contract.InnerQuery
+) -> bool:
+    """D44 (measure.decimals), as the answer shows a figure (readings.py's
+    definition, read here again): a share of a whole, shown as a percentage, is a figure
+    deriving one (a share, a rate of change), a place read as a fraction of the rows (a
+    percent rank, a cumulative share), a ratio of two counts of one subject whose
+    numerator's rows are some of the denominator's, or, over an inner query, a figure that
+    is one of an inner share's values or lies among them (their average, least, most,
+    median, a percentile, a subject's first or last)."""
+    op = m.derive.op if m.derive is not None else None
+    if op in ("share", "change_rate", "percent_rank", "cume_dist"):
+        return True
+    inner = spec.over if isinstance(spec, QuerySpec) else None
+    taken = re.fullmatch(r"m(\d+)", m.column or "") if m.table == "over" else None
+    if inner is not None and taken is not None and m.derive is None:
+        at = int(taken[1])
+        return (
+            m.aggregation in _AMONG
+            and at < len(inner.measures)
+            and shown_as_percent(snapshot, inner.measures[at], inner)
+        )
+    measures = spec.measures
+    if m.derive is not None:
+        if m.derive.op != "ratio" or m.derive.other is None:
+            return False
+        of, other = m.derive.of, m.derive.other
+        if not (0 <= of < len(measures) and 0 <= other < len(measures)):
+            return False
+        return _some_of(
+            snapshot, _subjects(snapshot, measures[of]), _subjects(snapshot, measures[other])
+        )
+    metric = next((x for x in snapshot.metrics if x.id == m.metric), None)
+    divided = m.divide_by or (metric.divide_by if metric is not None else None)
+    if not divided:
+        return False
+    below = next((x for x in snapshot.metrics if x.id == divided), None)
+    return _some_of(
+        snapshot, _subjects(snapshot, m, dividing=True), _metric_subjects(snapshot, below)
+    )
+
+
+def _subject_named(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
+    for concept in snapshot.concepts:
+        if any(b.table == table and b.columns == [column] for b in concept.bindings):
+            return f"concept:{concept.name}"
+    return f"{table}.{column}"
+
+
+def _condition_text(table: str, f: Any) -> str:
+    return (
+        f"{table}.{getattr(f, 'column', '')} {getattr(f, 'op', '')} {getattr(f, 'value', None)!r}"
+    )
+
+
+def _metric_subjects(
+    snapshot: KnowledgeSnapshot, metric: MetricKnowledge | None, dividing: bool = False
+) -> _Subjects | None:
+    if metric is None or metric.aggregation != "count_distinct" or not metric.target_column:
+        return None
+    if metric.divide_by and not dividing:
+        return None
+    return (
+        _subject_named(snapshot, metric.table, metric.target_column),
+        metric.table,
+        frozenset(_condition_text(metric.table, f) for f in metric.filters),
+    )
+
+
+def _subjects(snapshot: KnowledgeSnapshot, m: Measure, dividing: bool = False) -> _Subjects | None:
+    """The subjects a figure counts, each once, when it counts them so."""
+    if m.derive is not None or m.labels is not None or (m.divide_by and not dividing):
+        return None
+    if m.metric:
+        metric = next((x for x in snapshot.metrics if x.id == m.metric), None)
+        base = _metric_subjects(snapshot, metric, dividing)
+    elif m.aggregation == "count_distinct" and m.table and m.column:
+        base = (_subject_named(snapshot, m.table, m.column), m.table, frozenset())
+    else:
+        base = None
+    if base is None:
+        return None
+    own = {
+        _condition_text(f.table, f) if isinstance(f, Condition) else f"tree {f.model_dump_json()}"
+        for f in m.filters
+    }
+    own |= {f"rows_in {r.model_dump_json()}" for r in m.rows_in}
+    return base[0], base[1], base[2] | frozenset(own)
+
+
+def _some_of(
+    snapshot: KnowledgeSnapshot, numerator: _Subjects | None, denominator: _Subjects | None
+) -> bool:
+    """The numerator's subjects are some of the denominator's: the same subjects under
+    every condition the denominator has and more; or, of another table, the subjects the
+    denominator counts all of (its table the concept's instances), under no condition."""
+    if numerator is None or denominator is None or numerator[0] != denominator[0]:
+        return False
+    if numerator[1] == denominator[1]:
+        return denominator[2] < numerator[2]
+    whole = any(
+        f"concept:{c.name}" == denominator[0]
+        and any(b.table == denominator[1] and b.identity for b in c.bindings)
+        for c in snapshot.concepts
+    )
+    return whole and not denominator[2]
 
 
 def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
@@ -3609,6 +3937,9 @@ def over_answer(ctx: Context) -> Answer:
             raise Undefined("over.inner_along", m.label)
         if m.overall is not None:
             raise uncovered("over.inner_overall", m.label)
+        if m.decimals is not None:
+            # D44 (measure.decimals): an inner figure is read again, never shown.
+            raise Undefined("decimals.unshown", m.label)
     if spec.top_share is not None and over.top is not None:
         raise uncovered("over.top_share_cut", "the top percents of the first n")
     if not spec.measures:
@@ -4138,10 +4469,14 @@ def aggregated_answer(ctx: Context) -> Answer:
     ):
         raise uncovered("plan.unplanned", "a tree, a case or labels across tables")
     fill = any(d.dim.fill for d in dims)
-    # D9: a time bucket dimension shows every bucket, with fill or not ("spine_fill_only":
-    # the earlier reading, only with fill), where it buckets each figure by its
-    # own time (a bucket on another date than a figure's is not a calendar of its data);
-    # a figure read back walks it to compute, and adds no row before the period.
+    # empty.zero (2026-12-08 user ruling, news_7): a time bucket the question does not ask
+    # to fill shows the buckets its groups have rows in alone, as GROUP BY keeps them, cut
+    # after every figure read along time has read the calendar.
+    observed_only = t_i is not None and not fill
+    # D9: a time bucket dimension walks the calendar, with fill or not ("spine_fill_only":
+    # a reading where only fill walks it), where it buckets each figure by its own time
+    # (a bucket on another date than a figure's is not a calendar of its data); a figure
+    # read back walks it to compute, and adds no row before the period.
     own_times = t_i is not None and all(
         _bucket_column(dims[t_i], f, data.readings) == f.time for f in groups_of
     )
@@ -4393,6 +4728,8 @@ def aggregated_answer(ctx: Context) -> Answer:
         else None
     )
     calendar_cover = ""
+    # The groups the rows make (D9, §2.3 rule 1), before the calendar adds its buckets.
+    observed = set(keys)
     if spine:
         if ctx.period is not None:
             calendar = buckets(ctx.period.start, ctx.period.end, grain)
@@ -4486,6 +4823,11 @@ def aggregated_answer(ctx: Context) -> Answer:
     def series_covers(f: Figure, key: tuple, b: date) -> bool | None:
         return covers(f, (*key[:t_i], b, *key[t_i + 1 :]))
 
+    if observed_only:
+        # Only the groups' own buckets are rows; a figure read along time reads the
+        # calendar by series, whatever rows are kept.
+        keys = {k: req for k, req in keys.items() if k in observed}
+        values = {k: v for k, v in values.items() if k in observed}
     required = [k for k, req in keys.items() if req]
     for d in _places_last(derived):
         if d.derive.op in RANK_OPS:
@@ -4993,6 +5335,9 @@ def _condition_columns(c: Any) -> Iterator[tuple[str, str, list[str]]]:
         yield from _expression_columns(c.compared.expression)
         if c.compared.other is not None:
             yield from _expression_columns(c.compared.other)
+    if c.columns is not None:
+        for r in (c.columns.column, c.columns.other):
+            yield r.table, r.column, list(r.via)
 
 
 def _expression_columns(e: contract.Expression) -> Iterator[tuple[str, str, list[str]]]:
@@ -5009,7 +5354,7 @@ def _expression_columns(e: contract.Expression) -> Iterator[tuple[str, str, list
         if e.case.otherwise is not None:
             yield from _expression_columns(e.case.otherwise)
     else:
-        for side in (e.left, e.right):
+        for side in (e.left, e.right, e.sqrt):
             if side is not None:
                 yield from _expression_columns(side)
 

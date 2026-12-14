@@ -10,6 +10,7 @@ from dataclasses import replace
 
 from sqlglot import exp
 
+from core.query.exact_numbers import decimal_round
 from core.query.plan.bound import (
     BoundColumn,
     BoundCompared,
@@ -111,6 +112,7 @@ from core.query.plan.nodes import (
     MembershipRows,
     MembershipTotals,
     Nearby,
+    Observed,
     PartitionWindow,
     Pick,
     Pin,
@@ -441,7 +443,15 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
         if measure.expression is not None
         else ""
     )
-    return _empty_as_said(q, m, _aggregate(measure.agg, target, by, input_type=input_type), kept)
+    figure = _aggregate(
+        measure.agg,
+        target,
+        by,
+        input_type=input_type,
+        descending=measure.descending,
+        separator=measure.separator,
+    )
+    return _empty_as_said(q, m, figure, kept)
 
 
 def _select(q: _Query, shown: Project) -> exp.Select:
@@ -612,6 +622,10 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
         return _window(ctx, node)
     if isinstance(node, Trim):
         return _trim(ctx, node)
+    if isinstance(node, Observed):
+        # A bucket the calendar laid for no row of its group (HAD 0) is no row.
+        below = _relation(ctx, node.input)
+        return _where(ctx, below, exp.EQ(this=col(None, HAD), expression=number(1)))
     if isinstance(node, Derive):
         return _derive(ctx, node)
     if isinstance(node, Rank):
@@ -741,8 +755,6 @@ def _spine(ctx: _Lowering, spine: TimeSpine) -> _Rel:
 
 
 PRESENT = "present"
-# Stands for no value when the groups of two parts are joined: NULL meets NULL.
-_MISSING = "∅"
 
 
 def _axis_grain(meet: Meet) -> str | None:
@@ -758,11 +770,20 @@ def _axis_grain(meet: Meet) -> str | None:
 
 def _met(ctx: _Lowering, meet: Meet) -> _Rel:
     """The parts FULL OUTER JOINed on the whole grain (each marked, so a group a part
-    lacks is told from its figure unknown), each part's figures where it has no row by
-    §2.3's rule, then the ratios of two parts' figures."""
+    lacks is told from its figure unknown), a part's group meeting the group of the parts
+    before whose keys are not distinct from its own (same_keys: no value meets no value,
+    and only it), each part's figures where it has no row by §2.3's rule, then the ratios
+    of two parts' figures."""
     rels = [_relation(ctx, p) for p in meet.parts]
     marked = [_extended(ctx, r, [(PRESENT, number(1))]) for r in rels]
     aliases = [ctx.names("p") for _ in rels]
+    # Each key in the type the parts write it in (one: derived._across refuses parts whose
+    # keys differ in it).
+    types = {
+        o.name: o.sql_type
+        for p in meet.parts
+        for o in (p.question if isinstance(p, Combine) else p).outputs
+    }
 
     def key(name: str, upto: int) -> exp.Expr:
         values = [col(a, name) for a in aliases[:upto]]
@@ -770,19 +791,11 @@ def _met(ctx: _Lowering, meet: Meet) -> _Rel:
             values[0] if len(values) == 1 else exp.Coalesce(this=values[0], expressions=values[1:])
         )
 
-    def joined(value: exp.Expr) -> exp.Expr:
-        return exp.Coalesce(this=cast(value, "VARCHAR"), expressions=[string(_MISSING)])
-
     source = exp.Select().from_(subquery(marked[0].query, aliases[0]))
     for k in range(1, len(marked)):
         part = subquery(marked[k].query, aliases[k])
         if meet.on:
-            on = all_of(
-                [
-                    exp.EQ(this=joined(key(n, k)), expression=joined(col(aliases[k], n)))
-                    for n in meet.on
-                ]
-            )
+            on = same_keys([(key(n, k), col(aliases[k], n), types[n]) for n in meet.on])
             source = source.join(exp.Join(this=part, on=on, side="FULL", kind="OUTER"))
         else:
             source = source.join(part, join_type="CROSS")
@@ -1028,18 +1041,45 @@ def ordered_query(ctx: _Lowering, plan: Plan) -> tuple[exp.Query, exp.Select, Pr
     query: exp.Query = select
     # The columns carried after the outputs order the rows too (the keys a row pick added).
     positions = {n: i + 1 for i, n in enumerate((*(o.name for o in node.outputs), *node.carried))}
-    if layers and isinstance(layers[0], Sort) and layers[0].beyond_first:
+    rounded = {o.name for o in node.outputs if o.decimals is not None}
+    series = bool(layers) and isinstance(layers[0], Sort) and layers[0].beyond_first
+    if series:
         shown, limit, cut = layers
         assert isinstance(shown, Sort) and isinstance(limit, Limit) and isinstance(cut, Sort)
 
         def keys(sort: Sort) -> list[Key]:
             return [(positions[k.output], k.desc, k.nulls_first) for k in sort.keys.keys]
 
-        query = cut_first(select, keys(cut), keys(shown), limit.n, ctx.names)
+        if any(k.output in rounded for k in (*shown.keys.keys, *cut.keys.keys)):
+            raise PlanBug("bug.node", node="Sort", detail="a series is cut by a figure rounded")
+        # A series cut to its newest buckets: by its buckets, so its figures are rounded in
+        # the rows it cuts (definition table measure.decimals).
+        rows = _rounded(ctx, select, node) if rounded else select
+        query = cut_first(rows, keys(cut), keys(shown), limit.n, ctx.names)
         layers = []
+    # The figures asked in so many decimals are rounded under the outermost order, which
+    # orders by their values before (definition table measure.decimals): the cut and the
+    # order are the values', the rows shown the rounded ones.
+    outermost = next((layer for layer in layers if isinstance(layer, Sort)), None)
     for layer in reversed(layers):
         if isinstance(layer, Sort):
             among = any(k.among for k in layer.keys.keys)
+            if rounded and layer is outermost:
+                # Ordered by its source's columns: an output's name would be the rounded one.
+                over = ctx.names("r")
+                query = _rounded(ctx, query, node, over).order_by(
+                    *(
+                        exp.Ordered(
+                            this=_placed(col(over, k.output), k.among)
+                            if k.among
+                            else col(over, k.output),
+                            desc=k.desc,
+                            nulls_first=k.nulls_first,
+                        )
+                        for k in layer.keys.keys
+                    )
+                )
+                continue
             if (
                 isinstance(query, exp.Select)
                 and not query.args.get("limit")
@@ -1072,7 +1112,38 @@ def ordered_query(ctx: _Lowering, plan: Plan) -> tuple[exp.Query, exp.Select, Pr
             if layer.offset:
                 query = query.offset(layer.offset)
             query = query.limit(layer.n)
+    if rounded and not series and outermost is None:
+        query = _rounded(ctx, query, node)  # rows in no order: rounded as they are
     return query, select, node
+
+
+def _rounded(ctx: _Lowering, query: exp.Query, shown: Project, alias: str = "") -> exp.Select:
+    """Definition table measure.decimals: the rows of `query` with each figure asked in so
+    many decimals rounded to them as the decimal it stands for (_decimal_rounding), cast
+    to its declared type again (I14); the other outputs, and what is carried after them, as
+    they are."""
+    alias = alias or ctx.names("r")
+    items = [
+        aliased(
+            cast(_decimal_rounding(col(alias, o.name), o.sql_type, o.decimals), o.sql_type)
+            if o.decimals is not None
+            else col(alias, o.name),
+            o.name,
+        )
+        for o in shown.outputs
+    ]
+    items += [aliased(col(alias, c), c) for c in shown.carried]
+    return exp.Select(expressions=items).from_(subquery(query, alias))
+
+
+def _decimal_rounding(value: exp.Expr, sql_type: str, places: int) -> exp.Expr:
+    """A figure rounded to `places` decimals, half away from zero, as the decimal it stands
+    for: a DOUBLE as the decimal its 15 significant digits write (exact_numbers.
+    decimal_round, the rounding of a model's SQL too: 0.285, held as 0.28499999999999998,
+    is 0.29); a DECIMAL exactly and a whole number as it is (ROUND)."""
+    if sql_type == "DOUBLE":
+        return decimal_round(value, places)
+    return exp.Round(this=value, decimals=number(places))
 
 
 def _placed(value: exp.Expr, among: tuple[str, ...]) -> exp.Expr:
@@ -1087,8 +1158,8 @@ def _placed(value: exp.Expr, among: tuple[str, ...]) -> exp.Expr:
 
 def _beside(ctx: _Lowering, node: Beside) -> _Rel:
     """Each row of the relation below with the figures of `other` whose keys are its own
-    (IS NOT DISTINCT FROM: a group of no value meets the figures of no value), or of every
-    row when there are no keys (one row, beside each)."""
+    (not distinct, same_keys: a group of no value meets the figures of no value), or of
+    every row when there are no keys (one row, beside each)."""
     below = _relation(ctx, node.input)
     other = _part(ctx, node.other)
     left, rows = _over(ctx, below)
@@ -1096,8 +1167,67 @@ def _beside(ctx: _Lowering, node: Beside) -> _Rel:
     items = [*_named(below.columns, left), *(aliased(col(right, f), f) for f in node.figures)]
     query = exp.Select(expressions=items).from_(rows)
     if node.on:
-        on = all_of([exp.NullSafeEQ(this=col(left, k), expression=col(right, k)) for k in node.on])
+        # Each key in the type it is written in (I14): the groups' and these figures' alike.
+        types = {o.name: o.sql_type for o in node.other.outputs}
+        on = same_keys([(col(left, k), col(right, k), types[k]) for k in node.on])
         query = query.join(figures, on=on, join_type="LEFT")
     else:
         query = query.join(figures, join_type="CROSS")
     return _Rel(query, (*below.columns, *node.figures), below.ctes)
+
+
+_FLOATS = ("REAL", "DOUBLE")
+_NUMBERS = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", *_FLOATS)
+
+
+def same_keys(keys: list[tuple[exp.Expr, exp.Expr, str]]) -> exp.Expr:
+    """Two rows met on each key (one row's, the other's, the SQL type a group key is
+    written in: single._key_outputs) not distinct from the other: a key of no value meets
+    a key of no value, and only it. Trino hashes a join on its equalities alone; on IS NOT
+    DISTINCT FROM alone it compares every pair of rows (Athena, a LEFT JOIN of 1e5 rows a
+    side: 172 s, on this condition 0.6 s). So beside each IS NOT DISTINCT FROM, an
+    equality of the two keys, each of no value put at a value of its type, a NaN there
+    too (NaN = NaN is false on Trino, true on DuckDB): true of every two keys not
+    distinct, it hashes every pair met, and IS NOT DISTINCT FROM keeps of them the very
+    pairs it alone keeps (a key of no value, never the value it is put at). A key of a
+    type of no such value here (an ARRAY, whose `=` is NULL of a NULL element) is met by
+    IS NOT DISTINCT FROM alone. A FULL OUTER JOIN (_met) Trino plans alike, IS NOT
+    DISTINCT FROM the filter beside the hashed equality, a row it keeps no pair of
+    written once, met by none."""
+    met: list[exp.Expr] = []
+    for mine, theirs, sql_type in keys:
+        zero = _zero(sql_type)
+        if zero is not None:
+            met.append(
+                exp.EQ(
+                    this=_at_zero(mine, sql_type, zero),
+                    expression=_at_zero(theirs, sql_type, zero),
+                )
+            )
+        met.append(exp.NullSafeEQ(this=mine, expression=theirs))
+    on = all_of(met)
+    assert on is not None
+    return on
+
+
+def _zero(sql_type: str) -> exp.Expr | None:
+    """The value of the type a key of no value stands at (same_keys): any of the type
+    would do, the IS NOT DISTINCT FROM beside telling the two apart."""
+    if sql_type in _NUMBERS or sql_type.startswith("DECIMAL"):
+        return cast(number(0), sql_type)
+    if sql_type == "VARCHAR":
+        return string("")
+    if sql_type == "BOOLEAN":
+        return exp.false()
+    if sql_type in ("DATE", "TIMESTAMP"):
+        return cast(string("1970-01-01"), sql_type)
+    if sql_type == "TIME":
+        return cast(string("00:00:00"), sql_type)
+    return None
+
+
+def _at_zero(key: exp.Expr, sql_type: str, zero: exp.Expr) -> exp.Expr:
+    """A key, of no value at `zero`; a REAL's or a DOUBLE's NaN at it too."""
+    if sql_type in _FLOATS:
+        key = exp.Case(ifs=[exp.If(this=exp.not_(exp.IsNan(this=key.copy())), true=key.copy())])
+    return exp.Coalesce(this=key.copy(), expressions=[zero.copy()])

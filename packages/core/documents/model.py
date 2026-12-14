@@ -433,6 +433,11 @@ class DocumentStatement(BaseModel):
     # (core.documents.texts): language -> form (label: the term, description: the text).
     # Additive: a release before reads the statement without them.
     i18n: dict[str, TextForm] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    # The formula its segment writes for its word, as written ("Volatility-Adjusted Spread =
+    # \\frac{Spread Percentage}{volmeter \\times 0.1}, ..."), found by code in the segment's
+    # text (core.knowledge.written_formula), never the reading model's words for it. Its
+    # own segment's line: none where no line writes one. Additive: absent, none.
+    formula: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class ClassProposal(BaseModel):

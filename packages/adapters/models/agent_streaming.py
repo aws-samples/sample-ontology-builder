@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
@@ -9,6 +10,7 @@ from typing import Any
 from uuid import uuid4
 
 from botocore.exceptions import ClientError
+from pydantic import ValidationError
 
 from adapters.models.agent_chat import ClaudeAgentModel, cached, provider_error, tool_effort
 from adapters.models.forced_tool import asked_as, cut
@@ -18,9 +20,12 @@ from application.questions.agent_loop import ModelReply, system
 from application.questions.answer_grounding import AnswerPiece
 from application.questions.cost_metrics import spent, unmeasured
 from core.bedrock import model, tokens_of, usd
+from core.query.execution_trace import start_span
 from core.response_language import ResponseLanguage, StreamingResponseLanguageClient
 
 RUNS_AS = {"StreamingClaudeAgentModel": ("answerer",)}
+
+log = logging.getLogger(__name__)
 
 
 def stream_error(event: dict[str, Any]) -> Exception | None:
@@ -115,6 +120,34 @@ class ResponseBlocks:
         )
 
 
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A JSON object's members, a key written twice refused (never one of them kept)."""
+    value: dict[str, Any] = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError("Invalid composed answer.")
+        value[key] = item
+    return value
+
+
+def _encodable(value: Any) -> bool:
+    """Whether every text of `value` is one UTF-8 holds: a lone surrogate, which JSON's
+    escapes can spell, is not, and never leaves this parser."""
+    try:
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _field(error: Any) -> str:
+    """The field of a section its validation failed on, by the schema's name for it: a key
+    the schema does not have is said as `extra`, never by the name the model wrote."""
+    if error["type"] == "extra_forbidden":
+        return "extra"
+    return str(error["loc"][0]) if error["loc"] else "section"
+
+
 class ComposedSections:
     """Read a JSON sections array once, releasing only complete, valid section objects.
 
@@ -122,6 +155,17 @@ class ComposedSections:
     repair is attempted; a partial string/object never leaves this parser. Beside
     `sections` the object may hold `procedure_asked` (answer_grounding.GroundedAnswer), a
     boolean, in either order; any other key is refused.
+
+    A section its schema refuses (AnswerPiece: a text empty or past 6,000 characters, no
+    reference or past 20, a key it does not have, bounds structured output takes out of
+    its grammar: forced_tool.strict_schema), one past the display budget (12 sections,
+    16,000 characters) or no section at all ends what is released: those before it stand,
+    none after it is released, and the answer is the input as written, whole, for the
+    host's own check (answer_grounding.resolve, as compose_answer is executed) to refuse
+    as it refuses an answer composed unstreamed: a tool error the model writes its answer
+    again from, never the turn's end, as it was (agent.turn_failed). What was refused is
+    said by its fields' names alone, never what was written in them: a failed span
+    `compose.section` in the turn's trace and a warning compose.section_unread.
     """
 
     def __init__(self) -> None:
@@ -137,14 +181,17 @@ class ComposedSections:
         self.quoted = False
         self.escaped = False
         self.depth = 0
+        # The fields of the section that ended what is released; the rest is kept
+        # unread, given back whole by answer().
+        self.unread: list[str] | None = None
 
     def take(self, text: str) -> list[dict[str, Any]]:
         self.size += len(text.encode("utf-8"))
         if self.size > 160_000:
             raise ValueError("모델 응답이 허용 크기를 넘었습니다.")
         self.buffer += text
-        completed = []
-        while True:
+        completed: list[dict[str, Any]] = []
+        while self.unread is None:
             while self.position < len(self.buffer) and self.buffer[self.position] in " \t\r\n":
                 self.position += 1
             if self.position == len(self.buffer):
@@ -184,14 +231,17 @@ class ComposedSections:
                 if end is None:
                     break
                 value = self._decoded(end)
+                if not _encodable(value):
+                    raise ValueError("Invalid composed answer section.")
                 try:
                     piece = AnswerPiece.model_validate(value, strict=True)
-                    for text_value in [piece.text, *piece.references]:
-                        text_value.encode("utf-8")
-                except ValueError:
-                    raise ValueError("Invalid composed answer section.") from None
+                except ValidationError as error:
+                    self._unread(error, sorted({_field(e) for e in error.errors()}))
+                    break
                 if len(self.sections) >= 12 or self.text_size + len(piece.text) > 16_000:
-                    raise ValueError("Composed answer exceeds its display budget.")
+                    over = "sections" if len(self.sections) >= 12 else "text"
+                    self._unread(ValueError("Composed answer exceeds its display budget."), [over])
+                    break
                 self.sections.append(piece)
                 self.text_size += len(piece.text)
                 completed.append(piece.model_dump())
@@ -247,22 +297,34 @@ class ComposedSections:
         return None
 
     def _decoded(self, end: int) -> Any:
-        def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-            value: dict[str, Any] = {}
-            for key, item in pairs:
-                if key in value:
-                    raise ValueError("Invalid composed answer.")
-                value[key] = item
-            return value
-
         try:
-            value = json.loads(self.buffer[self.position : end], object_pairs_hook=unique)
+            value = json.loads(self.buffer[self.position : end], object_pairs_hook=_unique)
         except ValueError:
             raise ValueError("Invalid composed answer.") from None
         self.position, self.scan = end, None
         return value
 
+    def _unread(self, error: Exception, fields: list[str]) -> None:
+        """What is released ends at this section (the class's note), said by `fields`."""
+        self.unread = fields
+        index = len(self.sections)
+        _, finish = start_span("compose.section", index=index, unread=fields)
+        log.warning("compose.section_unread index=%d fields=%s", index, ",".join(fields))
+        finish(error)
+
     def answer(self) -> dict[str, Any]:
+        if self.unread is None and self.state == "done" and not self.sections:
+            self._unread(ValueError("Composed answer has no section."), ["sections"])
+        if self.unread is not None:
+            # The input as written, whole, for the host's check to refuse (the class's
+            # note); one not whole, not an object or not UTF-8 is refused here, as before.
+            try:
+                written = json.loads(self.buffer, object_pairs_hook=_unique)
+            except ValueError:
+                raise ValueError("Invalid composed answer.") from None
+            if not isinstance(written, dict) or not _encodable(written):
+                raise ValueError("Invalid composed answer.")
+            return written
         if self.state != "done" or not self.sections:
             raise ValueError("Incomplete composed answer.")
         answer: dict[str, Any] = {"sections": [piece.model_dump() for piece in self.sections]}

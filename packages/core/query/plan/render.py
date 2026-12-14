@@ -31,6 +31,7 @@ from core.query.plan.bound import (
     BoundPeriod,
     BoundPredicate,
     BoundSpec,
+    BoundSquareRoot,
     BoundTable,
     BoundTopShare,
     BoundTree,
@@ -67,6 +68,7 @@ from core.query.plan.nodes import (
     MembershipRows,
     MembershipTotals,
     Nearby,
+    Observed,
     Part,
     PartitionWindow,
     Pick,
@@ -376,6 +378,8 @@ def formula_text(e: BoundExpression, top: bool = True, cases: list[BoundCase] | 
         branches = [f"{_condition_text(c)} -> {formula_text(x)}" for c, x in e.branches]
         otherwise = formula_text(e.otherwise) if e.otherwise is not None else "null"
         return f"case({'; '.join([*branches, f'else {otherwise}'])})"
+    if isinstance(e, BoundSquareRoot):
+        return f"sqrt({formula_text(e.value, True, cases)})"
     assert isinstance(e, BoundArithmetic)
     left, right = formula_text(e.left, False, cases), formula_text(e.right, False, cases)
     text = f"{left} {e.op} {right}"
@@ -1448,6 +1452,8 @@ def describe(node: Part) -> dict[str, Any]:
                     "value": o.value
                     if isinstance(o.value, str)
                     else f"{o.value.above} / {o.value.below}",
+                    # Shown rounded to so many decimals (definition table measure.decimals).
+                    **({"decimals": o.decimals} if o.decimals is not None else {}),
                 }
                 for o in node.outputs
             ]
@@ -1484,6 +1490,8 @@ def describe(node: Part) -> dict[str, Any]:
         )
     elif isinstance(node, Trim):
         out.update(start=str(node.start) if node.start else "the rows' first")
+    elif isinstance(node, Observed):
+        out.update(rows="the buckets each group has rows in")
     elif isinstance(node, Derive):
         out.update(
             figures=[
@@ -1581,7 +1589,10 @@ def explain_text(tree: dict[str, Any], depth: int = 0) -> str:
                 for g in value
             )
         elif key == "outputs":
-            value = ", ".join(f"{o['name']} {o['type']}" for o in value)
+            value = ", ".join(
+                f"{o['name']} {o['type']}" + (f" round {o['decimals']}" if "decimals" in o else "")
+                for o in value
+            )
         elif isinstance(value, list):
             value = ", ".join(map(str, value))
         details.append(f"{key}: {value}")

@@ -10,6 +10,7 @@ from application.questions.question_store import KnowledgeAdded, Question, Quest
 from core.knowledge.edit import EditError, TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.computed_terms import answered_word, formula_asked
+from core.query.definitions_read import field_sources, field_sources_current
 from core.query.spec import Clarification
 from core.query.terms import term_from_option, term_from_text
 
@@ -28,14 +29,21 @@ class TermLearning:
     model_id: str
     model_client: Callable[[], Any]
 
-    def _replies(self, question: Question) -> list[tuple[Question, Question]]:
+    def _replies(
+        self, question: Question, snapshot: KnowledgeSnapshot | None = None
+    ) -> list[tuple[Question, Question]]:
         """The answers given to this question's clarifications, oldest first: each as
         (the question asked again with it, the one that asked)."""
         chain: list[tuple[Question, Question]] = []
         current = question
+        sources = field_sources(snapshot) if snapshot is not None else {}
         while current.term_answer and len(chain) < _MOST_REPLIES:
             asked = self.questions.get(current.project_id, current.term_answer.question_id)
             if asked is None:
+                break
+            if asked.answer is not None and not field_sources_current(
+                asked.answer.document_definitions, sources
+            ):
                 break
             chain.append((current, asked))
             current = asked
@@ -196,7 +204,7 @@ class TermLearning:
         its spec. This question's own replies (`_learn`) and the words in `kept` (its
         split's) are its own. `turns` already scope-filtered."""
         asked = {q.id: q for q in turns}
-        own = {holder.id for holder, _ in self._replies(question)} | {question.id}
+        own = {holder.id for holder, _ in self._replies(question, snapshot)} | {question.id}
         terms: dict[str, TermKnowledge] = {}
         for holder in sorted(turns, key=lambda t: t.asked_at):
             reply = holder.term_answer
@@ -245,7 +253,7 @@ class TermLearning:
         decide; it is returned alone, with every word as answered."""
         terms = {t.term: t for t in inherited or []}
         found: TermKnowledge | None = None
-        for holder, asked in self._replies(question):
+        for holder, asked in self._replies(question, snapshot):
             now = holder is question
             read = self._terms(holder, asked, snapshot, now=now)
             if not read:

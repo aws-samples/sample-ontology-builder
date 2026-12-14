@@ -62,8 +62,21 @@ def test_one_held_whole_is_named_by_id_its_reference_in_the_schema_and_its_rule_
     tool = intent.tool_spec(snap)
     assert _properties(tool, "Expression")["definition"]["type"] == "string"
     assert _properties(tool, "ConditionTree")["definition"]["type"] == "string"
-    # The membership writer's schema is its own.
-    assert intent.tool_spec(snap, membership=True) == intent.tool_spec(PLAIN, membership=True)
+    # The membership writer is shown the definition by its id alike: it can write it so,
+    # its own fields kept (the membership dimension) and nothing else let in.
+    member = intent.tool_spec(snap, membership=True)
+    assert _properties(member, "Expression")["definition"]["type"] == "string"
+    assert _properties(member, "ConditionTree")["definition"]["type"] == "string"
+    assert "membership" in _properties(member, "MembershipDimension")
+    assert "definition" not in _properties(intent.tool_spec(PLAIN, membership=True), "Expression")
+    plain_member = intent.tool_spec(PLAIN, membership=True)["toolSpec"]["inputSchema"]["json"]
+    for name, model in member["toolSpec"]["inputSchema"]["json"]["$defs"].items():
+        if model.get("type") == "object":
+            assert model.get("additionalProperties") is False, name
+            added = set(model.get("properties", {})) - set(
+                plain_member["$defs"].get(name, {}).get("properties", {})
+            )
+            assert added <= {"definition"}, (name, added)
     [term] = intent.catalog(snap)["terms"]
     assert term == {
         "term": "risk score",

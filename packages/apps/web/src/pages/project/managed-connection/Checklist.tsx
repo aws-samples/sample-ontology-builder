@@ -15,7 +15,7 @@ import {
 import { keys } from '../../../lib/query-keys';
 import { sayChange, sayCheck, sayCost } from './wording';
 
-const REFUSED = ['no_secret', 'no_database', 'db_not_found'] as const;
+const REFUSED = ['no_secret', 'no_database', 'db_not_found', 'password_unreadable'] as const;
 
 /**
  * What connecting the DB needs, as Knoria checked it: each row holds, or says the change
@@ -27,12 +27,15 @@ export function Checklist({
   projectId,
   db,
   picked,
+  password,
   onStarted,
 }: {
   projectId: string;
   db: FoundDatabase;
   /** What the person chose, without consents. */
   picked: Picked;
+  /** A new DB user's password: sent only to start, in the field CloudFront encrypts. */
+  password: string;
   onStarted: (connection: ManagedConnection) => void;
 }) {
   const { t } = useTranslation('connections');
@@ -51,13 +54,7 @@ export function Checklist({
       picked.new_secret?.username ?? null,
     ],
     // The plan needs to know a new user is made, never its password (sent only to start).
-    queryFn: () =>
-      connectionsApi.plan(projectId, {
-        ...picked,
-        new_secret: picked.new_secret
-          ? { username: picked.new_secret.username, password: '' }
-          : null,
-      }),
+    queryFn: () => connectionsApi.plan(projectId, picked),
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
@@ -66,7 +63,8 @@ export function Checklist({
   const missing = changes.filter((change) => !agreed.has(changeKey(change)));
   const blocked = plan.data?.checks.some((check) => !check.ok && !check.change) ?? true;
   const start = useMutation({
-    mutationFn: (consents: Change[]) => connectionsApi.start(projectId, { ...picked, consents }),
+    mutationFn: (consents: Change[]) =>
+      connectionsApi.start(projectId, { ...picked, consents }, password),
     onSuccess: async (connection) => {
       await queryClient.invalidateQueries({ queryKey: keys.connections(projectId) });
       onStarted(connection);

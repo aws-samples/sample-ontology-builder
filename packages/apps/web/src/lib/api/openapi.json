@@ -1007,13 +1007,13 @@
     }
    }
   },
-  "/projects/{project_id}/connections": {
+  "/projects/{project_id}/connections/start": {
    "post": {
     "tags": [
      "connections"
     ],
     "summary": "Start Connection",
-    "operationId": "start_connection_projects__project_id__connections_post",
+    "operationId": "start_connection_projects__project_id__connections_start_post",
     "parameters": [
      {
       "name": "project_id",
@@ -1028,9 +1028,9 @@
     "requestBody": {
      "required": true,
      "content": {
-      "application/json": {
+      "application/x-www-form-urlencoded": {
        "schema": {
-        "$ref": "#/components/schemas/Picked"
+        "$ref": "#/components/schemas/StartForm"
        }
       }
      }
@@ -1057,7 +1057,9 @@
       }
      }
     }
-   },
+   }
+  },
+  "/projects/{project_id}/connections": {
    "get": {
     "tags": [
      "connections"
@@ -4325,7 +4327,7 @@
      "questions"
     ],
     "summary": "Verify",
-    "description": "An editor confirms an answer is right: its question and SQL become an example that\nquestions alike are answered with, when the model writes their SQL, and a reference\ncase expecting the values it gave (_keep_as_reference). Confirming again an answer\nwhose case was taken away keeps it again.",
+    "description": "An editor confirms an answer is right: it is kept as a case (verified_examples), the\ncomputation questions alike are written with, its spec where the QuerySpec computed it,\nelse its SQL; and a reference case expecting the values it gave (_keep_as_reference).\nThe same answer confirmed again, or by two editors at once, is one case: confirming it\nagain keeps the case it was (its reference case kept, if none is), never one checked\nanew. A case no longer shown (its documents' definitions changed since, or kept before\nthey were recorded; the knowledge computing it otherwise) is not brought back so: the\nquestion asked again is read with the knowledge and definitions as they are now, and\nthat new answer confirmed is a case of its own. Its words in the project's languages\nand its search records are prepared in the worker after.",
     "operationId": "verify_projects__project_id__questions__question_id__verify_post",
     "parameters": [
      {
@@ -4377,6 +4379,7 @@
      "questions"
     ],
     "summary": "List Verified",
+    "description": "The cases the editor may read: each made within a scope theirs covers, its SQL read\nwithin it (answer_scope.case_readable), as a case is shown to a writer.",
     "operationId": "list_verified_projects__project_id__verified_get",
     "parameters": [
      {
@@ -4419,7 +4422,7 @@
      "questions"
     ],
     "summary": "Delete Verified",
-    "description": "An example that no longer holds (the knowledge changed under it) is taken away.",
+    "description": "An example that no longer holds (the knowledge changed under it) is taken away: its\ncase, then its records in every language (a record left behind is no case's: a search\nreads the case again before showing it).",
     "operationId": "delete_verified_projects__project_id__verified__verified_id__delete",
     "parameters": [
      {
@@ -15084,12 +15087,25 @@
       "type": "string",
       "enum": [
        "value",
+       "joined",
        "list",
        "object"
       ],
       "title": "Form",
-      "description": "value: 행마다 값 하나. list: 사용자가 값들을 배열·목록 하나로 한 칸에 달라고 했을 때. object: 사용자가 이름 붙은 값들을 객체(JSON 등) 하나로 한 칸에 달라고 했을 때",
+      "description": "value: 행마다 값 하나 ('목록', list라는 말만으로는 행마다 하나씩). joined: 사용자가 값들을 이어 붙인 텍스트 하나로 한 칸에 달라고 했을 때(쉼표로 연결; comma-separated; カンマ区切り; 한 문자열로): 값과 값 사이의 문자는 separator에. list: 사용자가 값들을 배열(JSON 배열 등) 하나로 한 칸에 달라고 했을 때. object: 사용자가 이름 붙은 값들을 객체(JSON 등) 하나로 한 칸에 달라고 했을 때",
       "default": "value"
+     },
+     "separator": {
+      "type": "string",
+      "title": "Separator",
+      "description": "joined일 때 값과 값 사이에 쓸 문자 그대로 (부호의 이름이 아니라 그 문자). 부호만 말했으면(쉼표로 연결; comma-separated; カンマ区切り) 글에서 쓰는 대로 부호와 그 뒤 공백 하나 (', ', '; '). 사용자가 문자를 정했으면 그 문자 그대로: 따옴표로 준 문자, 공백 없이(','), 탭, 줄바꿈, 구분자 없이(비움). CSV는 그 쉼표(',')만: 값을 CSV처럼 따옴표로 감싸거나 이스케이프하지 않는다. 구분자를 말하지 않았거나 joined가 아니면 비움",
+      "default": ""
+     },
+     "separator_exact": {
+      "type": "boolean",
+      "title": "Separator Exact",
+      "description": "joined일 때 사용자가 값 사이의 문자를 정했으면 true (따옴표로 준 문자, 공백 없이, 탭, 줄바꿈, 구분자 없이, CSV): 그 문자 그대로만 맞음. 부호만 말했거나 구분자를 말하지 않았으면 false: 부호 앞뒤 공백 하나까지는 같은 구분자",
+      "default": false
      },
      "keys": {
       "items": {
@@ -15900,6 +15916,30 @@
      "question"
     ],
     "title": "CaseLabel"
+   },
+   "CaseTexts": {
+    "properties": {
+     "question": {
+      "type": "string",
+      "title": "Question"
+     },
+     "computes": {
+      "type": "string",
+      "title": "Computes"
+     },
+     "basis": {
+      "type": "string",
+      "title": "Basis"
+     }
+    },
+    "type": "object",
+    "required": [
+     "question",
+     "computes",
+     "basis"
+    ],
+    "title": "CaseTexts",
+    "description": "A case's words in one language, as its search finds it: its question and what it\ncomputes, and the digest of the words they were prepared from (`basis`): a\npreparation of words changed since is prepared again (verified_examples.prepared)."
    },
    "Cases": {
     "properties": {
@@ -18250,6 +18290,16 @@
       "title": "Json Fields",
       "default": []
      },
+     "json_sample": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JsonSample"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
      "json_beyond_keys_read": {
       "type": "boolean",
       "title": "Json Beyond Keys Read",
@@ -18466,6 +18516,39 @@
      "column"
     ],
     "title": "ColumnUpdate"
+   },
+   "ColumnsCompared": {
+    "properties": {
+     "column": {
+      "$ref": "#/components/schemas/ColumnRef",
+      "description": "견주는 컬럼 (조건을 거는 행의 테이블, 또는 N:1 조인으로 닿는 테이블)"
+     },
+     "op": {
+      "type": "string",
+      "enum": [
+       "=",
+       "!=",
+       ">",
+       ">=",
+       "<",
+       "<="
+      ],
+      "title": "Op"
+     },
+     "other": {
+      "$ref": "#/components/schemas/ColumnRef",
+      "description": "같은 행에서 견줄 다른 컬럼 (값이 아니라 컬럼): 출발지와 도착지가 다른 행처럼"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "column",
+     "op",
+     "other"
+    ],
+    "title": "ColumnsCompared",
+    "description": "Two columns of the same row compared with each other (definition table\ncond.columns): the row's value of one with its value of the other, both of one kind (a\nnumber with a number, a text, a date or a time with one of its own type), as stored. A\nrow of no value on either side holds no comparison, `!=` none either."
    },
    "Compare": {
     "properties": {
@@ -19208,6 +19291,17 @@
       ],
       "description": "행마다 계산한 수를 숫자나 다른 식과 견주는 조건"
      },
+     "columns": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ColumnsCompared"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "같은 행의 두 컬럼을 서로 견주는 조건 (수가 아닌 글자·날짜 컬럼도): 어느 쪽이든 값이 없는 행은 맞지 않는다"
+     },
      "figure": {
       "anyOf": [
        {
@@ -19223,7 +19317,7 @@
     "additionalProperties": false,
     "type": "object",
     "title": "ConditionTree",
-    "description": "A node of a condition tree (definition table cond.tree): the rows where every one of\nits conditions holds (all_of), at least one (any_of) or none (none_of); or a leaf that\nis no column's condition: a number computed on each row compared (compared), or a\ngroup's figure compared (figure: the branches of a measure's labels only). Its other\nleaves are Conditions on a column, each read as a filter is. Exactly one of them."
+    "description": "A node of a condition tree (definition table cond.tree): the rows where every one of\nits conditions holds (all_of), at least one (any_of) or none (none_of); or a leaf that\nis no column's condition: a number computed on each row compared (compared), two\ncolumns of the row compared (columns), or a group's figure compared (figure: the\nbranches of a measure's labels only). Its other\nleaves are Conditions on a column, each read as a filter is. Exactly one of them."
    },
    "ConnectedDatabase": {
     "properties": {
@@ -22446,6 +22540,11 @@
       },
       "type": "object",
       "title": "I18N"
+     },
+     "formula": {
+      "type": "string",
+      "title": "Formula",
+      "default": ""
      }
     },
     "type": "object",
@@ -24406,6 +24505,17 @@
        }
       ]
      },
+     "sqrt": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Expression"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "행마다 이 식의 제곱근. 음수이거나 값이 없으면 NULL."
+     },
      "case": {
       "anyOf": [
        {
@@ -24690,6 +24800,16 @@
       "type": "array",
       "title": "Json Fields",
       "default": []
+     },
+     "json_sample": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/JsonSample"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "json_beyond_keys_read": {
       "type": "boolean",
@@ -27339,6 +27459,30 @@
     ],
     "title": "JsonImport"
    },
+   "JsonSample": {
+    "properties": {
+     "nonempty_text_rows": {
+      "type": "integer",
+      "title": "Nonempty Text Rows"
+     },
+     "rows_starting_with_object_brace": {
+      "type": "integer",
+      "title": "Rows Starting With Object Brace"
+     },
+     "full_values_examined": {
+      "type": "integer",
+      "title": "Full Values Examined"
+     }
+    },
+    "type": "object",
+    "required": [
+     "nonempty_text_rows",
+     "rows_starting_with_object_brace",
+     "full_values_examined"
+    ],
+    "title": "JsonSample",
+    "description": "Counts from the separate JSON sample before and after limiting full values."
+   },
    "JsonSelection": {
     "properties": {
      "table_key": {
@@ -29206,7 +29350,8 @@
         "type": "string",
         "enum": [
          "first",
-         "last"
+         "last",
+         "list"
         ]
        },
        {
@@ -29214,7 +29359,7 @@
        }
       ],
       "title": "Aggregation",
-      "description": "지표가 없을 때만. first·last: 대상마다 by 컬럼 순으로 첫·마지막 행의 column 값 (예: 첫 결제의 유형)"
+      "description": "지표가 없을 때만. first·last: 대상마다 by 컬럼 순으로 첫·마지막 행의 column 값 (예: 첫 결제의 유형). list: 그룹마다(차원이 없으면 전체) 행들의 column 값을 separator로 이어 붙인 한 문자열 (예: 쉼표로 이은 이름들). 행마다 하나씩이라 같은 값도 거듭 나오고, 값이 없는 행은 빼며, 값이 하나도 없으면 null"
      },
      "by": {
       "anyOf": [
@@ -29226,7 +29371,19 @@
        }
       ],
       "title": "By",
-      "description": "first·last의 순서 컬럼 (같은 테이블의 시간 컬럼)"
+      "description": "first·last의 순서 컬럼 (같은 테이블의 시간 컬럼). list에서는 질문이 순서를 말할 때만 그 순서의 컬럼 (안쪽 질의의 순위 수치 m0… 포함). 비우면 값 순"
+     },
+     "descending": {
+      "type": "boolean",
+      "title": "Descending",
+      "description": "list에서 by가 큰 값부터일 때만 true (상위 n개를 높은 순으로)",
+      "default": false
+     },
+     "separator": {
+      "type": "string",
+      "title": "Separator",
+      "description": "list의 구분자. 질문이 다른 구분자를 말할 때만 바꾼다",
+      "default": ", "
      },
      "rows_in": {
       "items": {
@@ -29320,6 +29477,20 @@
       "type": "string",
       "title": "Label",
       "description": "결과 컬럼 이름(한국어)"
+     },
+     "decimals": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "maximum": 6.0,
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Decimals",
+      "description": "질문(이나 사용자 답)이 이 수치를 소수 몇째 자리까지 보이라고 할 때만 그 자리 수 (소수 둘째 자리까지, rounded to 2 decimal places: 2. 정수로 반올림: 0). 비율을 퍼센트로 보일 때도 퍼센트의 자리 수. 순위·정렬·상위 n·다른 값의 계산은 반올림 전 값으로 한다. 말하지 않았으면 null"
      },
      "derive": {
       "anyOf": [
@@ -30524,19 +30695,14 @@
       "maxLength": 128,
       "minLength": 1,
       "title": "Username"
-     },
-     "password": {
-      "type": "string",
-      "maxLength": 512,
-      "title": "Password",
-      "default": ""
      }
     },
     "type": "object",
     "required": [
      "username"
     ],
-    "title": "NewSecret"
+    "title": "NewSecret",
+    "description": "A new DB user, by its name. Its password is in no JSON body: the start form carries\nit in a field CloudFront encrypts at the edge (field-level encryption), and only the\nprovisioner decrypts it; a password said here is not read."
    },
    "Note": {
     "properties": {
@@ -32985,7 +33151,7 @@
       },
       "type": "array",
       "title": "Outputs",
-      "description": "질문이 결과에 보여 달라고 한 것마다 하나씩, 물은 순서로, 쿼리를 쓰기 전에 적습니다. 질문의 말에 사용자가 준 뜻(terms)이 더 달라고 한 것도, 앞 결과를 이어 묻는 질문이면 앞 결과에서 남길 것도 넣습니다. 질문이 보일 것을 말하지 않았으면 비움. column은 그것을 보이는 dimensions·measures의 label 그대로. 이 스펙의 필드로 보일 수 없는 것(모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움",
+      "description": "질문이 결과에 보여 달라고 한 것마다 하나씩, 물은 순서로, 쿼리를 쓰기 전에 적습니다. 질문의 말에 사용자가 준 뜻(terms)이 더 달라고 한 것도, 앞 결과를 이어 묻는 질문이면 앞 결과에서 남길 것도 (앞 결과의 모양 그대로) 넣습니다. 질문이 보일 것을 말하지 않았으면 비움. column은 그것을 보이는 dimensions·measures의 label 그대로. 이 스펙의 필드로 보일 수 없는 것(모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움",
       "default": []
      },
      "measures": {
@@ -33028,7 +33194,7 @@
       },
       "type": "array",
       "title": "Filters",
-      "description": "질문의 행 조건: 모두 맞는 행만(AND). 서로 다른 컬럼의 또는(OR)·아닌(NOT)과 행마다 계산한 수의 비교는 조건 나무(any_of·all_of·none_of·compared)로",
+      "description": "질문의 행 조건: 모두 맞는 행만(AND). 서로 다른 컬럼의 또는(OR)·아닌(NOT)과 행마다 계산한 수의 비교, 같은 행의 두 컬럼끼리의 비교는 조건 나무(any_of·all_of·none_of·compared·columns)로",
       "default": []
      },
      "time_sense": {
@@ -38168,6 +38334,30 @@
     ],
     "title": "StartEvaluation"
    },
+   "StartForm": {
+    "properties": {
+     "picked": {
+      "type": "string",
+      "contentMediaType": "application/json",
+      "contentSchema": {
+       "$ref": "#/components/schemas/Picked"
+      },
+      "title": "Picked"
+     },
+     "password": {
+      "type": "string",
+      "maxLength": 16384,
+      "title": "Password",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "picked"
+    ],
+    "title": "StartForm",
+    "description": "How the screen starts a connection: a form, so that CloudFront encrypts its\n`password` field at the edge (field-level encryption on this path, the stack's\nPasswordFieldEncryption) and only the provisioner reads it. `picked` is the choice as\nJSON (a new user by its name alone); `password` a new user's password as CloudFront\nencrypted it, passed on unread."
+   },
    "Stated": {
     "properties": {
      "kind": {
@@ -38720,6 +38910,13 @@
       "type": "object",
       "title": "Names",
       "default": {}
+     },
+     "repeated_names": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Repeated Names"
      },
      "partition_lag": {
       "additionalProperties": {
@@ -41204,6 +41401,53 @@
      "knowledge_version": {
       "type": "integer",
       "title": "Knowledge Version"
+     },
+     "format": {
+      "type": "integer",
+      "title": "Format",
+      "default": 0
+     },
+     "answer_rev": {
+      "type": "string",
+      "title": "Answer Rev",
+      "default": ""
+     },
+     "conversation_id": {
+      "type": "string",
+      "title": "Conversation Id",
+      "default": ""
+     },
+     "reference_day": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reference Day"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "usable",
+       "needs_review",
+       "suspended"
+      ],
+      "title": "Status",
+      "default": "usable"
+     },
+     "status_reason": {
+      "type": "string",
+      "title": "Status Reason",
+      "default": ""
+     },
+     "checked_version": {
+      "type": "integer",
+      "title": "Checked Version",
+      "default": 0
      }
     },
     "type": "object",

@@ -19,6 +19,7 @@ from core.query.plan.bound import (
     BoundMapped,
     BoundNumber,
     BoundPredicate,
+    BoundSquareRoot,
 )
 from core.query.plan.errors import PlanBug, Unsupported
 from core.query.plan.expression import case_kind, numbers_kind
@@ -374,6 +375,12 @@ def expression_sql(
             ],
             default=number_of(e.otherwise) if e.otherwise is not None else None,
         )
+    if isinstance(e, BoundSquareRoot):
+        value = expression_sql(ref, e.value, condition)
+        # Negative inputs yield NaN in Trino. A NULLIF after the root leaves one
+        # copy of its operand, even for nested roots. TRY also handles engines
+        # that report the negative argument as an evaluation error.
+        return fragment("NULLIF(TRY(SQRT(CAST(:v AS DOUBLE))), CAST('NaN' AS DOUBLE))", v=value)
     left = expression_sql(ref, e.left, condition)
     right = expression_sql(ref, e.right, condition)
     if e.op == "/":

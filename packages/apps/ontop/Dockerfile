@@ -7,16 +7,19 @@
 # The base by digest and each download by its SHA-256: a build takes what was reviewed.
 # The Trino driver's is Maven Central's own (.jar.sha256); Ontop publishes none, so its is
 # the release's as downloaded when the version was chosen.
-FROM eclipse-temurin:21-jre-jammy@sha256:e9aaf73145bbd1f9f6ec7f6867dd75a44f34b1a6c32a813504bf4129be2d09d7
+# The Java runtime is Amazon Corretto 21 (headless) on Amazon Linux 2023, from public ECR
+# like every other image here. The router needs Python 3.10 or later; Amazon Linux's own
+# python3 (3.9) stays for dnf and the AWS CLI, and the router runs on python3.12.
+FROM public.ecr.aws/amazoncorretto/amazoncorretto:21-al2023-headless@sha256:2a57943a9b7be6616aec7c5566f23b3821dc9b6f0b4144d6ea5af1a35110dcbf
 
 ARG ONTOP_VERSION=5.5.0
 ARG ONTOP_SHA256=430dff312e68e8ad41d26e6113160ca2365c28c4fe911926193000a33299458f
 ARG TRINO_JDBC_VERSION=483
 ARG TRINO_JDBC_SHA256=518062369fdfa937b35f11aa45276daa31cccaaad3c8c05eb51e674e23a419e3
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends curl unzip awscli \
- && rm -rf /var/lib/apt/lists/*
+RUN dnf install -y --setopt=install_weak_deps=False unzip awscli-2 python3.12 \
+ && dnf clean all \
+ && rm -rf /var/cache/dnf
 
 WORKDIR /opt/ontop
 RUN curl -fsSL -o ontop.zip \

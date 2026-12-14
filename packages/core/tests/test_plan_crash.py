@@ -38,16 +38,16 @@ BY_STATUS = QuerySpec(
 )
 
 
-def _asked(spec: QuerySpec, snapshot=SHOP):
+def _asked(spec: QuerySpec, snapshot=SHOP, rows=ROWS, today=T):
     """The spec answered on DuckDB, and the SQL each run was given."""
-    db = loaded(snapshot, ROWS)
+    db = loaded(snapshot, rows)
     ran: list[str] = []
 
     def run_sql(base_table: str, sql: str, *checked: str, **_) -> QueryResult:
         snapshot.table(base_table)
         ran.append(sql)
-        rows = [[None if v is None else str(_plain(v)) for v in r] for r in _ran(db, sql)]
-        return QueryResult(columns=[], rows=rows, scanned_bytes=1234)
+        got = [[None if v is None else str(_plain(v)) for v in r] for r in _ran(db, sql)]
+        return QueryResult(columns=[], rows=got, scanned_bytes=1234)
 
     found, fell = answer_path._by_spec(
         "질문",
@@ -56,7 +56,7 @@ def _asked(spec: QuerySpec, snapshot=SHOP):
         client=None,
         model_id="m",
         run_sql=run_sql,
-        today=T,
+        today=today,
         history=None,
         answered=None,
         check=False,

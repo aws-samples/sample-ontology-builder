@@ -94,6 +94,11 @@ def test_a_profile_knows_the_fields_of_a_json_column(session):  # noqa: F811
     meter, left = budget_of(10**9)
     profile = profile_table(session, TARGET, SALES, meter, query=athena)
     by_name = {c.name: c for c in profile.columns}
+    assert by_name["memo"].json_sample.model_dump() == {
+        "nonempty_text_rows": 4,
+        "rows_starting_with_object_brace": 4,
+        "full_values_examined": 2,
+    }
     assert len(athena.json_reads) == 1
     assert [f.name for f in by_name["memo"].json_fields][:3] == ["autopay", "plan.tier", "plan.fee"]
     assert by_name["guid"].json_fields == []

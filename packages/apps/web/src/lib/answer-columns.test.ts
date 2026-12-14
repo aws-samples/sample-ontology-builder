@@ -92,6 +92,8 @@ test('a measure that is no number is written as it came, never as 0', () => {
   expect(cellText('n/a', figure)).toBe('n/a');
   expect(cellText(null, figure)).toBe('-');
   expect(cellText('0.0042', figure)).toBe('0.0042');
+  expect(cellText('-0.0', figure)).toBe('0');
+  expect(cellText('-0.0', figure, true)).toBe('0');
 });
 
 test("engine types that hold numbers, from Athena and from Ontop's XML Schema", () => {
@@ -193,4 +195,35 @@ test("a group of no value is shown in the reader's language", async () => {
   } finally {
     await act(() => i18n.changeLanguage('ko'));
   }
+});
+
+test('a numeric-looking group key is never formatted as an omitted sort measure in the table or CSV', () => {
+  const grouped = answer({
+    spec: specOf(
+      [
+        ['category', null],
+        ['ticket', null],
+      ],
+      ['volume', 'ordering reference'],
+    ),
+    columns: ['category', 'ticket', 'volume'],
+    rows: [['A', '00123456', '12000']],
+    column_schema: {
+      version: 1,
+      columns: [{ role: 'dimension' }, { role: 'dimension' }, { role: 'measure' }],
+    },
+  });
+  const typed = answerColumns(grouped, undefined, ['varchar', 'bigint', 'bigint']);
+  expect(typed.map((f) => f.kind)).toEqual(['label', 'label', 'measure']);
+  expect(cellText(grouped.rows[0][1], typed[1], true)).toBe('00123456');
+  expect(csvCell(grouped.rows[0][1], typed[1])).toBe('00123456');
+  expect(csvCell('+001', answerColumns(grouped)[1])).toBe("'+001");
+  expect(cellText(grouped.rows[0][2], typed[2], true)).toBe('12,000');
+  const legacy = answerColumns({ ...grouped, column_schema: undefined });
+  expect(legacy.map((f) => f.kind)).toEqual(['label', 'measure', 'measure']);
+  const malformed = answerColumns({
+    ...grouped,
+    column_schema: { version: 1, columns: [{ role: 'dimension' }] },
+  });
+  expect(malformed).toEqual(legacy);
 });

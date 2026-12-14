@@ -1,9 +1,11 @@
 """Numbers in SQL a model or Ontop wrote, computed as the data writes them and rounded only
-where they are shown. The plan compiler writes no ROUND and divides in DOUBLE already, its
-figures compared and ordered as the plan defines them (the oracle's): of its SQL, an
-output shown computed in DOUBLE from exact numbers (shown_in_double) is read back as the
-short decimal it stands for (as_short_decimal), as the outputs below are shown, and one
-whose decimal does not end (a third) is the double the oracle computes.
+where they are shown. The plan compiler rounds only the answer's own figures a question
+asks in so many decimals, a DOUBLE as below (decimal_round: definition table
+measure.decimals), and divides in DOUBLE already, its figures compared and ordered as the
+plan defines them (the oracle's): of its SQL, an output shown computed in DOUBLE from
+exact numbers (shown_in_double) is read back as the short decimal it stands for
+(as_short_decimal), as the outputs below are shown, and one whose decimal does not end (a
+third) is the double the oracle computes.
 
 What Athena does (each recorded in tests/conformance/trino.json): a literal with a point
 is a DOUBLE (100.0); ROUND of a DOUBLE rounds its binary value, so a figure whose decimal
@@ -40,7 +42,8 @@ SQL that does not parse, or holds none of these, is returned as it was.
 """
 
 import math
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping
 from decimal import Decimal, InvalidOperation
 
 import sqlglot
@@ -896,6 +899,15 @@ def decimal_round(value: exp.Expr, places: int) -> exp.Expr:
     )
 
 
+def decimal_rounded(node: exp.Expr) -> exp.Expr | None:
+    """What a rounding decimal_round wrote rounds (the value its ELSE's ROUND reads); None
+    for any other node."""
+    fallback = node.args.get("default") if isinstance(node, exp.Case) else None
+    if isinstance(fallback, exp.Round) and _rounded_already(fallback):
+        return fallback.this
+    return None
+
+
 def _rounded_already(node: exp.Expr) -> bool:
     """A ROUND decimal_round falls back to (its ELSE)."""
     case = node.parent
@@ -930,16 +942,237 @@ def column_types(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, str]]:
     }
 
 
-def exact_numbers(sql: str, snapshot: KnowledgeSnapshot) -> str:
+def final_rounding(words: Iterable[str]) -> str:
+    """The single name whose final display precision the speaker specified. A ranking
+    by rounded values retains the writer's rounding and its ties.
+    """
+    # Require a whole instruction in the speaker's own words. The original query and
+    # current replies all have a say: unfamiliar wording about ranking or ties keeps
+    # the writer's existing semantics instead of guessing at their meaning.
+    lines = [
+        s.strip()
+        for words_one in words
+        for s in re.split(r"(?<=[.!?])\s+|[\n;]+", words_one.casefold())
+        if s.strip()
+    ]
+    display = re.compile(
+        r"round the final ([a-z][\w-]*(?: [\w-]+){0,3}?) to \d{1,2} decimal(?:s| places?)[.]?"
+    )
+    fields = {m[1] for line in lines if (m := display.fullmatch(line))}
+    if len(fields) != 1:
+        return ""
+    field = fields.pop()
+    name = re.escape(field.removesuffix(" score"))
+    rank = re.compile(
+        rf"rank (?:[a-z ]{{1,55}}? )?by (?:the )?{name}(?: score)?"
+        r"(?: from highest to lowest| from lowest to highest| descending| ascending)?[.]?"
+    )
+    if not any(rank.fullmatch(line) for line in lines):
+        return ""
+    for line in lines:
+        if (
+            display.fullmatch(line)
+            or rank.fullmatch(line)
+            or re.fullmatch(
+                rf"(?:{name}(?: score)? should be rounded|round it) to \d{{1,2}} decimals?[.]?",
+                line,
+            )
+        ):
+            continue
+        if re.search(
+            r"\b(?:round|rounded|precision|displayed|leaderboard|places|place"
+            r"|decimal|decimals|values match)\b",
+            line,
+        ):
+            return ""
+        if re.search(
+            r"[가-힣ぁ-ヿ一-龯]|\b(?:tie|ties|tied|equal|identical|position|positions"
+            r"|instead|another report|example)\b",
+            line,
+        ):
+            return ""
+        if re.search(
+            r"\b(?:rank|ranks|ranking|ranked|sort|sorting|sorted|order|ordered)\b", line
+        ) and re.search(
+            r"\b(?:round|rounded|decimal|displayed|shown|equal|same|after|before|precision)\b", line
+        ):
+            return ""
+    return field
+
+
+def narrowing_ranked_report(question: str) -> bool:
+    """A follow-up explicitly limiting the preceding report's rows, with no change to
+    its precision or ranking. Read only that previous answer's visible instructions.
+    """
+    text = question.casefold().strip()
+    return bool(
+        re.fullmatch(
+            r"(?:restrict|limit) (?:the|this|that) (?:report|results) to [^.!?;]+[.]?", text
+        )
+    ) and not re.search(
+        r"\b(?:rank|ranks|sort|order|precision|decimal|round|rounded|tie|ties"
+        r"|only show|instead|except|also)\b",
+        text,
+    )
+
+
+def _rank_input(tree: exp.Expr, kinds: NumberKinds, field: str) -> bool:
+    """Keep a named displayed rounding where written; only rank by its underlying value.
+
+    The private column travels through a linear chain of single-source SELECT * CTEs
+    to a final explicit projection. A branch, DISTINCT, ordinal schema contract or
+    observable star may change what adding a column means, so leave those queries alone.
+    """
+    if not field or not isinstance(tree, exp.Select):
+        return False
+    scopes = kinds.scopes
+    if any(not isinstance(s.expression, exp.Select) for s in scopes):
+        return False
+    targets = []
+    for window in tree.find_all(exp.Window):
+        if not isinstance(window.this, (exp.Rank, exp.DenseRank)):
+            continue
+        order = window.args.get("order")
+        if not isinstance(order, exp.Order) or len(order.expressions) != 1:
+            continue
+        key = order.expressions[0].this
+        if isinstance(key, exp.TryCast) and isinstance(key.this, exp.Format):
+            rendered = key.this
+            if (
+                key.to.sql(dialect=DIALECT) != "DOUBLE"
+                or not isinstance(rendered.this, exp.Literal)
+                or rendered.this.this != "%.14e"
+                or len(rendered.expressions) != 1
+            ):
+                continue
+            key = rendered.expressions[0]
+        if not isinstance(key, exp.Column):
+            continue
+        read = kinds.read(key)
+        if not read or read[0] is None:
+            continue
+        origin, name = read
+        projected = kinds.projection(origin, name)
+        rounded = rounding(projected)
+        if rounded is None and isinstance(projected, exp.Case):
+            fallback = projected.args.get("default")
+            unpacked = rounding(fallback)
+            if unpacked and projected == decimal_round(*unpacked):
+                rounded = unpacked
+        if rounded is None:
+            continue
+        if name not in {field, field.removesuffix(" score")}:
+            continue
+        targets.append((origin, key, rounded[0]))
+    if len(targets) != 1:
+        return False
+    origin, key, value = targets[0]
+    # Bind the named displayed field to the same physical projection as the analytic
+    # key; an output can reuse that label for an entirely different measure.
+    display_names = {field, field.removesuffix(" score"), field.removesuffix(" score") + " score"}
+    displayed = [p for p in tree.expressions if p.alias_or_name.casefold() in display_names]
+    if len(displayed) != 1:
+        return False
+    measured = displayed[0].this if isinstance(displayed[0], exp.Alias) else displayed[0]
+    if not isinstance(measured, exp.Column) or kinds.read(measured) != (origin, key.name.lower()):
+        return False
+    producer = origin.expression
+    if (
+        not isinstance(producer, exp.Select)
+        or not (origin.is_cte or origin.is_derived_table)
+        or producer.args.get("distinct")
+        or producer.args.get("group")
+        or producer.args.get("qualify")
+        or producer.args.get("limit")
+        or producer.args.get("offset")
+        or producer.args.get("into")
+    ):
+        return False
+    # Duplicate evaluation would give a different value for volatile or opaque calls.
+    allowed = (
+        exp.Column,
+        exp.Identifier,
+        exp.DataType,
+        exp.Literal,
+        exp.Paren,
+        exp.Cast,
+        exp.Add,
+        exp.Sub,
+        exp.Mul,
+        exp.Div,
+        exp.Neg,
+    )
+    if any(not isinstance(node, allowed) for node in value.walk()):
+        return False
+    forwarding = {origin}
+    consumers = []
+    rank_scope = kinds.scope_of(key)
+    for scope in scopes:
+        if scope is origin:
+            continue
+        names = list(scope.selected_sources.values())
+        if not any(source in forwarding for _, source in names):
+            continue
+        # Never add an observable output, bind a positional table alias, or alter a
+        # grouping. An extra column must remain internal even if a CTE is reused.
+        select = scope.expression
+        if (
+            len(names) != 1
+            or not isinstance(select, exp.Select)
+            or any(relation.alias_column_names for relation, _ in names)
+        ):
+            return False
+        if select.args.get("distinct") or select.args.get("group") or select.args.get("into"):
+            return False
+        stars = [p for p in select.expressions if p.is_star]
+        if any(
+            isinstance(n, exp.Star)
+            and n not in stars
+            and n.parent not in stars
+            and not isinstance(n.parent, exp.Count)
+            for n in select.find_all(exp.Star)
+            if n.find_ancestor(exp.Select) is select
+        ):
+            return False
+        if stars:
+            aliases = {alias.casefold() for alias in scope.selected_sources}
+            if not (scope.is_cte or scope.is_derived_table):
+                return False
+            for star in stars:
+                if isinstance(star, exp.Column) and star.table.casefold() in aliases:
+                    star = star.this
+                if not isinstance(star, exp.Star) or any(star.args.values()):
+                    return False
+            forwarding.add(scope)
+        consumers.append(scope)
+    if rank_scope not in consumers or any(
+        s.expression.parent and s.expression.parent.alias_column_names for s in forwarding
+    ):
+        return False
+    reserved = {i.name.casefold() for i in tree.find_all(exp.Identifier)}
+    reserved.update(col.casefold() for cols in kinds._columns.values() for col in cols)
+    index = 0
+    while (alias := f"__rank_value_{index}") in reserved:
+        index += 1
+    origin.expression.append("expressions", exp.alias_(value.copy(), alias))
+    key.set("this", exp.to_identifier(alias))
+    return True
+
+
+def exact_numbers(sql: str, snapshot: KnowledgeSnapshot, *, final_precision: str = "") -> str:
     """`sql` with its values compared and ordered unrounded, its DOUBLE roundings
     decimal, and its exact divisions and decimal averages in DOUBLE (module docstring)."""
-    return exact_numbers_of(sql, column_types(snapshot))
+    return exact_numbers_of(sql, column_types(snapshot), final_precision=final_precision)
 
 
-def exact_numbers_of(sql: str, columns: Mapping[str, Mapping[str, str]]) -> str:
+def exact_numbers_of(
+    sql: str, columns: Mapping[str, Mapping[str, str]], *, final_precision: str = ""
+) -> str:
     try:
         tree = sqlglot.parse_one(sql, dialect=DIALECT)
-        changed = False
+        changed = bool(final_precision) and _rank_input(
+            tree, NumberKinds(tree, columns), final_precision
+        )
         for _ in range(16):
             if not _lift_one(tree, NumberKinds(tree, columns)):
                 break

@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Knoria - AWS Architecture</title>
+<style>
+  body { margin: 0; background: #000; font-family: "Helvetica Neue", Arial, sans-serif; }
+  svg { display: block; }
+  text { user-select: none; }
+</style>
+</head>
+<body>
+<svg id="cv" width="3000" height="1760" viewBox="0 0 3000 1760" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+// Rendering engine (aws-diagram skill template), dark theme.
+const NS = 'http://www.w3.org/2000/svg';
+const svg = document.getElementById('cv');
+const CAT = {
+  compute: '#ED7100', storage: '#7AA116', db: '#C925D1', integ: '#E7157B',
+  ml: '#01A88D', sec: '#DD344C', net: '#8C4FFF', ana: '#8C4FFF', user: '#232F3E',
+  ext: '#37475A', mgmt: '#E7157B',
+};
+const TH = { bg: '#000', text: '#fff', sub: '#AEB6BF', edge: '#C9CDD2', edgeText: '#E8EAED',
+  cloud: '#D5DBDB', notesFill: '#1A1A1A', notesText: '#F0E6C8' };
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  (parent || svg).appendChild(e);
+  return e;
+}
+const GLYPH = {
+  lambda: `<text y="10" text-anchor="middle" font-size="30" font-weight="bold" fill="#fff" font-style="italic">&#955;</text>`,
+  s3: `<ellipse cx="0" cy="-9" rx="13" ry="5" fill="#fff"/><path d="M-13,-9 L-9,11 a9,4.5 0 0 0 18,0 L13,-9 Z" fill="#fff" opacity=".85"/>`,
+  ddb: `<path d="M-11,-12 a11,4.5 0 0 0 22,0 a11,4.5 0 0 0 -22,0 V12 a11,4.5 0 0 0 22,0 V-12" fill="#fff" opacity=".9"/><path d="M-11,-2 a11,4.5 0 0 0 22,0" stroke="#C925D1" stroke-width="1.6" fill="none"/>`,
+  apigw: `<text y="6" text-anchor="middle" font-size="16" font-weight="bold" fill="#fff">&lt;/&gt;</text>`,
+  cf: `<circle r="13" fill="none" stroke="#fff" stroke-width="2"/><ellipse rx="6" ry="13" fill="none" stroke="#fff" stroke-width="1.6"/><path d="M-13,0 h26" stroke="#fff" stroke-width="1.6"/>`,
+  cognito: `<path d="M0,-15 L12,-9 V2 C12,10 0,16 0,16 C0,16 -12,10 -12,2 V-9 Z" fill="#fff" opacity=".92"/><path d="M-5,1 l4,4 l7,-8" stroke="#DD344C" stroke-width="2.4" fill="none"/>`,
+  athena: `<rect x="-12" y="0" width="6" height="13" fill="#fff"/><rect x="-3" y="-8" width="6" height="21" fill="#fff"/><rect x="6" y="-3" width="6" height="16" fill="#fff"/>`,
+  neptune: `<circle cx="0" cy="-10" r="4.5" fill="#fff"/><circle cx="-10" cy="9" r="4.5" fill="#fff"/><circle cx="10" cy="9" r="4.5" fill="#fff"/><path d="M0,-10 L-10,9 M0,-10 L10,9 M-10,9 H10" stroke="#fff" stroke-width="1.8"/>`,
+  bedrock: `<circle r="5" fill="#fff"/><circle cx="-13" cy="-10" r="3" fill="#fff"/><circle cx="13" cy="-10" r="3" fill="#fff"/><circle cx="-13" cy="11" r="3" fill="#fff"/><circle cx="13" cy="11" r="3" fill="#fff"/><path d="M0,0 L-13,-10 M0,0 L13,-10 M0,0 L-13,11 M0,0 L13,11" stroke="#fff" stroke-width="1.6"/>`,
+  agent: `<rect x="-11" y="-7" width="22" height="16" rx="3.5" fill="#fff"/><circle cx="-5" cy="1" r="2.4" fill="#01A88D"/><circle cx="5" cy="1" r="2.4" fill="#01A88D"/><path d="M0,-7 V-13" stroke="#fff" stroke-width="2"/><circle cy="-15" r="2.2" fill="#fff"/>`,
+  eventbridge: `<circle r="5" fill="#fff"/><circle r="12" fill="none" stroke="#fff" stroke-width="2"/><path d="M-16,0 h-4 M16,0 h4 M0,-16 v-4 M0,16 v4" stroke="#fff" stroke-width="2"/>`,
+  fargate: `<rect x="-12" y="-12" width="24" height="24" rx="3" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M-12,-2 h24 M-2,-12 v24" stroke="#fff" stroke-width="1.6"/>`,
+  sfn: `<rect x="-14" y="-13" width="10" height="8" rx="2" fill="#fff"/><rect x="4" y="-4" width="10" height="8" rx="2" fill="#fff"/><rect x="-14" y="5" width="10" height="8" rx="2" fill="#fff"/><path d="M-4,-9 H0 V0 H4 M0,0 V9 H-4" stroke="#fff" stroke-width="1.6" fill="none"/>`,
+  glue: `<path d="M-10,-12 h20 v8 l-6,6 v12 h-8 v-12 l-6,-6 Z" fill="#fff" opacity=".9"/>`,
+  sns: `<circle r="5" fill="#fff"/><path d="M-14,-10 a18,18 0 0 0 0,20 M14,-10 a18,18 0 0 1 0,20 M-9,-6 a10,10 0 0 0 0,12 M9,-6 a10,10 0 0 1 0,12" stroke="#fff" stroke-width="2" fill="none"/>`,
+  cw: `<circle r="13" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M-8,4 L-3,-2 L2,3 L8,-6" stroke="#fff" stroke-width="2.2" fill="none"/>`,
+  sqs: `<rect x="-13" y="-8" width="26" height="16" rx="2" fill="none" stroke="#fff" stroke-width="2"/><path d="M-7,-8 v16 M0,-8 v16 M7,-8 v16" stroke="#fff" stroke-width="1.6"/>`,
+  kms: `<circle cx="-5" cy="0" r="7" fill="none" stroke="#fff" stroke-width="2.4"/><path d="M2,0 h12 M10,0 v6 M14,0 v5" stroke="#fff" stroke-width="2.4"/>`,
+  secrets: `<rect x="-10" y="-2" width="20" height="15" rx="2" fill="#fff"/><path d="M-6,-2 v-5 a6,6 0 0 1 12,0 v5" stroke="#fff" stroke-width="2.4" fill="none"/>`,
+  cloudmap: `<path d="M0,-14 C-8,-14 -11,-8 -11,-4 C-11,4 0,14 0,14 C0,14 11,4 11,-4 C11,-8 8,-14 0,-14 Z" fill="none" stroke="#fff" stroke-width="2.2"/><circle cy="-4" r="3.5" fill="#fff"/>`,
+  xray: `<path d="M-12,-12 L12,12 M12,-12 L-12,12" stroke="#fff" stroke-width="3"/>`,
+  vpce: `<rect x="-13" y="-9" width="26" height="18" rx="3" fill="none" stroke="#fff" stroke-width="2.2" stroke-dasharray="4,3"/><circle r="4" fill="#fff"/>`,
+  waf: `<path d="M0,-14 L12,-8 V2 C12,9 0,15 0,15 C0,15 -12,9 -12,2 V-8 Z" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M-6,0 h12 M0,-6 v12" stroke="#fff" stroke-width="2"/>`,
+  user: `<circle cy="-7" r="6.5" fill="#fff"/><path d="M-12,15 a12,12 0 0 1 24,0 Z" fill="#fff"/>`,
+  transcribe: `<path d="M-13,0 h4 l3,-9 l5,18 l5,-14 l3,5 h6" stroke="#fff" stroke-width="2.2" fill="none"/>`,
+  iam: `<circle cy="-5" r="7" fill="none" stroke="#fff" stroke-width="2.4"/><path d="M-3,2 V14 h6 V2" fill="#fff"/>`,
+  cfn: `<rect x="-12" y="-12" width="24" height="24" rx="3" fill="none" stroke="#fff" stroke-width="2.2"/><path d="M-6,-5 h12 M-6,1 h12 M-6,7 h12" stroke="#fff" stroke-width="2"/>`,
+  rds: `<path d="M-11,-12 a11,4.5 0 0 0 22,0 a11,4.5 0 0 0 -22,0 V12 a11,4.5 0 0 0 22,0 V-12" fill="none" stroke="#fff" stroke-width="2"/>`,
+  redshift: `<rect x="-12" y="-4" width="7" height="16" fill="#fff"/><rect x="-3" y="-10" width="7" height="22" fill="#fff"/><rect x="6" y="-14" width="7" height="26" fill="#fff"/>`,
+};
+Object.assign(GLYPH, { logs: GLYPH.cw, ebrule: GLYPH.eventbridge });
+function drawGroup(g) {
+  const color = g.color === '#232F3E' ? TH.cloud : g.color;
+  el('rect', { x: g.x, y: g.y, width: g.w, height: g.h, rx: 4, fill: 'none',
+    stroke: color, 'stroke-width': 1.6, 'stroke-dasharray': g.dash ? '7,5' : 'none' });
+  const t = el('text', { x: g.x + 12, y: g.y + 22, 'font-size': 14, 'font-weight': 'bold', fill: color });
+  t.textContent = g.label;
+}
+function drawNode(n) {
+  const color = CAT[n.cat];
+  if (n.box) {
+    const [w, h] = n.box;
+    el('rect', { x: n.x - w / 2, y: n.y - h / 2, width: w, height: h, rx: 8, fill: color, stroke: '#879596' });
+    const lines = n.label.split('\n');
+    lines.forEach((ln, i) => {
+      const t = el('text', { x: n.x, y: n.y + 5 + (i - (lines.length - 1) / 2) * 16, 'text-anchor': 'middle',
+        'font-size': 12.5, 'font-weight': i === 0 ? 'bold' : 'normal', fill: '#fff' });
+      t.textContent = ln;
+    });
+    return;
+  }
+  const gid = 'grad-' + n.cat;
+  if (!document.getElementById(gid)) {
+    const defs = svg.querySelector('defs') || el('defs', {});
+    const lg = el('linearGradient', { id: gid, x1: 0, y1: 0, x2: 1, y2: 1 }, defs);
+    el('stop', { offset: '0%', 'stop-color': color }, lg);
+    el('stop', { offset: '100%', 'stop-color': shade(color, -0.28) }, lg);
+  }
+  const g = el('g', { transform: `translate(${n.x},${n.y})` });
+  el('rect', { x: -28, y: -28, width: 56, height: 56, rx: 8, fill: `url(#${gid})` }, g);
+  const gl = el('g', {}, g);
+  gl.innerHTML = GLYPH[n.glyph] || `<text y="6" text-anchor="middle" font-size="14" font-weight="bold" fill="#fff">${n.glyph}</text>`;
+  const lines = n.label.split('\n');
+  lines.forEach((ln, i) => {
+    const t = el('text', { y: 44 + i * 15, 'text-anchor': 'middle', 'font-size': 12.5,
+      'font-weight': 'bold', fill: TH.text, 'paint-order': 'stroke', stroke: TH.bg, 'stroke-width': 4 }, g);
+    t.textContent = ln;
+  });
+  if (n.sub) {
+    n.sub.split('\n').forEach((ln, i) => {
+      const t = el('text', { y: 44 + lines.length * 15 + i * 13, 'text-anchor': 'middle', 'font-size': 11,
+        'font-style': 'italic', fill: TH.sub, 'paint-order': 'stroke', stroke: TH.bg, 'stroke-width': 4 }, g);
+      t.textContent = ln;
+    });
+  }
+}
+function shade(hex, f) {
+  const n = parseInt(hex.slice(1), 16);
+  const c = (v) => Math.max(0, Math.min(255, Math.round(v * (1 + f))));
+  return '#' + [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => c(v).toString(16).padStart(2, '0')).join('');
+}
+function anchor(n, side, off) {
+  off = off || 0;
+  const hw = n.box ? n.box[0] / 2 : 28, hh = n.box ? n.box[1] / 2 : 28;
+  if (side === 'l') return [n.x - hw, n.y + off];
+  if (side === 'r') return [n.x + hw, n.y + off];
+  if (side === 't') return [n.x + off, n.y - hh];
+  return [n.x + off, n.y + hh];
+}
+function drawEdge(e, nodes) {
+  const A = anchor(nodes[e.f], e.fs || 'r', e.fo);
+  const B = anchor(nodes[e.t], e.ts || 'l', e.to);
+  let pts = [A, ...(e.via || []), B];
+  const full = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const p = full[full.length - 1], q = pts[i];
+    if (p[0] !== q[0] && p[1] !== q[1]) {
+      const prev = full.length > 1 ? full[full.length - 2] : null;
+      const horiz = prev ? prev[1] === p[1] : (e.fs === 'l' || e.fs === 'r' || !e.fs);
+      full.push(horiz ? [q[0], p[1]] : [p[0], q[1]]);
+    }
+    full.push(q);
+  }
+  el('path', { d: 'M' + full.map((p) => p.join(',')).join(' L'), fill: 'none',
+    stroke: TH.edge, 'stroke-width': 1.5, 'marker-end': 'url(#arrow)',
+    'stroke-dasharray': e.dash ? '5,4' : 'none' });
+  if (e.label) {
+    let lx, ly;
+    if (e.la) { [lx, ly] = e.la; } else {
+      const m = full[Math.floor(full.length / 2) - 1], m2 = full[Math.floor(full.length / 2)];
+      lx = (m[0] + m2[0]) / 2; ly = (m[1] + m2[1]) / 2 - 6;
+    }
+    const t = el('text', { x: lx, y: ly, 'text-anchor': 'middle', 'font-size': 11.5, fill: TH.edgeText,
+      'paint-order': 'stroke', stroke: TH.bg, 'stroke-width': 4 });
+    t.textContent = e.label;
+  }
+}
+function drawBadge(b) {
+  el('circle', { cx: b.x, cy: b.y, r: 13, fill: '#FBEAA0', stroke: '#D9B43C', 'stroke-width': 1.2 });
+  const t = el('text', { x: b.x, y: b.y + 5, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 'bold', fill: '#7a5d00' });
+  t.textContent = b.n;
+}
+{
+  const defs = el('defs', {});
+  const m = el('marker', { id: 'arrow', viewBox: '0 0 10 10', refX: 9, refY: 5,
+    markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' }, defs);
+  el('path', { d: 'M0,0 L10,5 L0,10 Z', fill: TH.edge }, m);
+}
+</script>
+<script>
+// Data: from packages/infra (main.ts, stacks/*.ts, constructs/*.ts) as of 584c2359b.
+const GROUPS = [
+  { x: 240, y: 40, w: 2070, h: 1650, color: '#232F3E', label: 'AWS Cloud: Knoria install account' },
+  { x: 270, y: 90, w: 170, h: 170, color: '#DD344C', label: 'Edge stack (us-east-1)', dash: 1 },
+  { x: 470, y: 70, w: 1820, h: 1600, color: '#00A4A6', label: 'ap-northeast-2', dash: 1 },
+  { x: 500, y: 580, w: 180, h: 390, color: '#01A88D', label: 'AgentCore Runtime' },
+  { x: 500, y: 1190, w: 430, h: 170, color: '#E7157B', label: 'Realtime', dash: 1 },
+  { x: 500, y: 1390, w: 430, h: 270, color: '#E7157B', label: 'Operations', dash: 1 },
+  { x: 960, y: 110, w: 420, h: 470, color: '#E7157B', label: 'Step Functions', dash: 1 },
+  { x: 960, y: 620, w: 420, h: 370, color: '#ED7100', label: 'Worker Lambdas', dash: 1 },
+  { x: 1420, y: 110, w: 400, h: 330, color: '#8C4FFF', label: 'Query & search', dash: 1 },
+  { x: 1420, y: 610, w: 400, h: 210, color: '#01A88D', label: 'Amazon Bedrock', dash: 1 },
+  { x: 1860, y: 110, w: 400, h: 880, color: '#7AA116', label: 'Data stack' },
+  { x: 990, y: 1040, w: 830, h: 500, color: '#8C4FFF', label: 'VPC · no NAT' },
+  { x: 1010, y: 1290, w: 790, h: 220, color: '#ED7100', label: 'Ontop stack', dash: 1 },
+  { x: 1860, y: 1040, w: 400, h: 500, color: '#E7157B', label: 'Managed JDBC connections', dash: 1 },
+  { x: 2330, y: 90, w: 250, h: 900, color: '#FF9900', label: 'Customer AWS account(s)', dash: 1 },
+];
+const NODE_LIST = [
+  // Clients
+  { id: 'mcpClient', x: 130, y: 300, cat: 'user', glyph: 'user', label: 'MCP client', sub: '(Claude · IDE agents)' },
+  { id: 'webUser', x: 130, y: 520, cat: 'user', glyph: 'user', label: 'Web user', sub: '(browser)' },
+  // Edge
+  { id: 'waf', x: 355, y: 170, cat: 'sec', glyph: 'waf', label: 'AWS WAF', sub: '(web ACL)' },
+  { id: 'cf', x: 355, y: 520, cat: 'net', glyph: 'cf', label: 'CloudFront', sub: '(one distribution)' },
+  { id: 'cognito', x: 355, y: 800, cat: 'sec', glyph: 'cognito', label: 'Cognito', sub: '(User Pool ·\nmanaged login)' },
+  // Entry points
+  { id: 'site', x: 590, y: 180, cat: 'storage', glyph: 's3', label: 'S3', sub: '(site: React SPA)' },
+  { id: 'httpApi', x: 590, y: 420, cat: 'integ', glyph: 'apigw', label: 'API Gateway', sub: '(HTTP API)' },
+  { id: 'steward', x: 590, y: 650, cat: 'ml', glyph: 'agent', label: 'Steward', sub: '(knowledge chat)' },
+  { id: 'answerer', x: 590, y: 780, cat: 'ml', glyph: 'agent', label: 'Answerer', sub: '(MCP chatbot · stream)' },
+  { id: 'evaluator', x: 590, y: 910, cat: 'ml', glyph: 'agent', label: 'Evaluator', sub: '(evaluation intake)' },
+  // Front functions
+  { id: 'apiFn', x: 810, y: 330, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(API · FastAPI)' },
+  { id: 'mcpFn', x: 810, y: 450, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(remote MCP)' },
+  { id: 'mcpAuth', x: 810, y: 570, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(MCP OAuth · audit\n· identity sync)' },
+  { id: 'qWorker', x: 810, y: 860, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(question workers:\nchat · MCP)' },
+  // Realtime
+  { id: 'wsApi', x: 580, y: 1260, cat: 'integ', glyph: 'apigw', label: 'API Gateway', sub: '(WebSocket)' },
+  { id: 'rtRouter', x: 715, y: 1260, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(realtime router)' },
+  { id: 'rtConn', x: 850, y: 1260, cat: 'db', glyph: 'ddb', label: 'DynamoDB', sub: '(connections)' },
+  // Operations
+  { id: 'cw', x: 580, y: 1460, cat: 'mgmt', glyph: 'cw', label: 'CloudWatch', sub: '(dashboard · alarms)' },
+  { id: 'sns', x: 715, y: 1460, cat: 'integ', glyph: 'sns', label: 'SNS', sub: '(alarm email)' },
+  { id: 'xray', x: 850, y: 1460, cat: 'mgmt', glyph: 'xray', label: 'X-Ray', sub: '(tracing)' },
+  { id: 'eb', x: 580, y: 1580, cat: 'integ', glyph: 'ebrule', label: 'EventBridge', sub: '(rules)' },
+  { id: 'secrets', x: 715, y: 1580, cat: 'sec', glyph: 'secrets', label: 'Secrets Manager', sub: '(origin verify)' },
+  { id: 'logs', x: 850, y: 1580, cat: 'mgmt', glyph: 'logs', label: 'CloudWatch Logs', sub: '(per function)' },
+  // Step Functions
+  { id: 'sfnAnalysis', x: 1030, y: 190, cat: 'integ', glyph: 'sfn', label: 'Analysis', sub: '(profile · interpret\n· link · publish)' },
+  { id: 'sfnImport', x: 1170, y: 190, cat: 'integ', glyph: 'sfn', label: 'CSV / file import' },
+  { id: 'sfnContext', x: 1310, y: 190, cat: 'integ', glyph: 'sfn', label: 'Source context' },
+  { id: 'sfnDoc', x: 1030, y: 360, cat: 'integ', glyph: 'sfn', label: 'Document analysis', sub: '(pages · extract)' },
+  { id: 'sfnWeb', x: 1170, y: 360, cat: 'integ', glyph: 'sfn', label: 'Web collection', sub: '(crawl · summarize)' },
+  { id: 'sfnQueue', x: 1310, y: 360, cat: 'integ', glyph: 'sfn', label: 'Document queue', sub: '(turns)' },
+  { id: 'sqs', x: 1310, y: 500, cat: 'integ', glyph: 'sqs', label: 'SQS', sub: '(document jobs + DLQ)' },
+  // Workers
+  { id: 'analysisWorker', x: 1030, y: 700, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(analysis worker)' },
+  { id: 'ocr', x: 1170, y: 700, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(OCR · Docker\nPP-OCRv5)' },
+  { id: 'transcribe', x: 1310, y: 700, cat: 'ml', glyph: 'transcribe', label: 'Transcribe', sub: '(recordings)' },
+  { id: 'opWorker', x: 1170, y: 880, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(operator worker)' },
+  { id: 'evalWorker', x: 1310, y: 880, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(evaluation worker)' },
+  // Query & search
+  { id: 'athena', x: 1520, y: 200, cat: 'ana', glyph: 'athena', label: 'Athena', sub: '(workgroups)' },
+  { id: 'glue', x: 1720, y: 200, cat: 'ana', glyph: 'glue', label: 'Glue', sub: '(Data Catalog)' },
+  { id: 'searchSvc', x: 1520, y: 360, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(search service:\nLanceDB · Rust)' },
+  // Bedrock
+  { id: 'claude', x: 1520, y: 700, cat: 'ml', glyph: 'bedrock', label: 'Bedrock', sub: '(Claude Sonnet ·\nOpus · Haiku 5.5)' },
+  { id: 'nova', x: 1720, y: 700, cat: 'ml', glyph: 'bedrock', label: 'Bedrock', sub: '(Nova 2 multimodal\nembeddings)' },
+  // Data stack
+  { id: 'table', x: 1960, y: 200, cat: 'db', glyph: 'ddb', label: 'DynamoDB', sub: '(main table + stream)' },
+  { id: 'mcpTable', x: 2160, y: 200, cat: 'db', glyph: 'ddb', label: 'DynamoDB', sub: '(MCP authorization)' },
+  { id: 's3x', x: 1960, y: 360, cat: 'storage', glyph: 's3', label: 'S3 Express', sub: '(directory bucket:\nsearch index)' },
+  { id: 'lock', x: 2160, y: 360, cat: 'db', glyph: 'ddb', label: 'DynamoDB', sub: '(search commit lock)' },
+  { id: 'artifacts', x: 1960, y: 520, cat: 'storage', glyph: 's3', label: 'S3', sub: '(artifacts)' },
+  { id: 'documents', x: 2160, y: 520, cat: 'storage', glyph: 's3', label: 'S3', sub: '(documents)' },
+  { id: 'datalake', x: 1960, y: 680, cat: 'storage', glyph: 's3', label: 'S3', sub: '(datalake: uploads)' },
+  { id: 'copies', x: 2160, y: 680, cat: 'storage', glyph: 's3', label: 'S3', sub: '(copies)' },
+  { id: 'kms', x: 1960, y: 850, cat: 'sec', glyph: 'kms', label: 'KMS', sub: '(MCP signing ·\nlogin keys)' },
+  // VPC
+  { id: 'graphLoader', x: 1060, y: 1140, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(graph loader)' },
+  { id: 'graphReader', x: 1190, y: 1140, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(graph reader)' },
+  { id: 'renderer', x: 1330, y: 1140, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(Office renderer ·\nDocker, no egress)' },
+  { id: 'neptune', x: 1520, y: 1140, cat: 'db', glyph: 'neptune', label: 'Neptune', sub: '(Serverless · IAM)' },
+  { id: 'gwEp', x: 1720, y: 1140, cat: 'net', glyph: 'vpce', label: 'VPC endpoints', sub: '(gateway: S3 ·\nDynamoDB)' },
+  { id: 'translator', x: 1080, y: 1400, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(SPARQL translator)' },
+  { id: 'cloudmap', x: 1260, y: 1400, cat: 'net', glyph: 'cloudmap', label: 'Cloud Map', sub: '(private DNS)' },
+  { id: 'ontopTask', x: 1450, y: 1400, cat: 'compute', glyph: 'fargate', label: 'Fargate', sub: '(Ontop: SPARQL → SQL)' },
+  { id: 'ifEp', x: 1660, y: 1400, cat: 'net', glyph: 'vpce', label: 'VPC endpoints', sub: '(interface: ECR · Logs)' },
+  // Managed connections
+  { id: 'discovery', x: 1940, y: 1130, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(discovery)' },
+  { id: 'provisioner', x: 2060, y: 1130, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(provisioner)' },
+  { id: 'cfn', x: 2180, y: 1130, cat: 'mgmt', glyph: 'cfn', label: 'CloudFormation', sub: '(connector stacks)' },
+  { id: 'spill', x: 1940, y: 1290, cat: 'storage', glyph: 's3', label: 'S3', sub: '(spill · results)' },
+  { id: 'connector', x: 2060, y: 1290, cat: 'compute', glyph: 'lambda', label: 'Lambda', sub: '(Athena federated\nJDBC connector)' },
+  { id: 'connSecret', x: 2180, y: 1290, cat: 'sec', glyph: 'secrets', label: 'Secrets Manager', sub: '(DB credentials)' },
+  { id: 'rds', x: 2000, y: 1440, cat: 'db', glyph: 'rds', label: 'RDS / Aurora', sub: '(account DBs)' },
+  { id: 'redshift', x: 2140, y: 1440, cat: 'ana', glyph: 'redshift', label: 'Redshift' },
+  // Customer accounts
+  { id: 'role', x: 2455, y: 200, cat: 'sec', glyph: 'iam', label: 'IAM role', sub: '(External ID ·\nscoped reader)' },
+  { id: 'cAthena', x: 2455, y: 400, cat: 'ana', glyph: 'athena', label: 'Athena · Glue', sub: '(customer catalog)' },
+  { id: 'cS3', x: 2455, y: 600, cat: 'storage', glyph: 's3', label: 'S3', sub: '(customer data lake)' },
+  { id: 'web', x: 2455, y: 1200, cat: 'ext', box: [210, 56], label: 'Public web sites\n(document sources)' },
+];
+const BADGES = [
+  { n: '1', x: 200, y: 500 }, { n: '2', x: 170, y: 262 }, { n: '3', x: 700, y: 755 },
+  { n: '4', x: 900, y: 170 }, { n: '5', x: 1590, y: 1095 }, { n: '6', x: 2235, y: 1065 }, { n: '7', x: 905, y: 1215 },
+];
+</script>
+<script>
+const EDGES = [
+  // Clients and edge
+  { f: 'webUser', t: 'cf', label: 'HTTPS', la: [242, 512] },
+  { f: 'mcpClient', t: 'cf', fs: 'r', ts: 'l', to: -14, via: [[300, 300], [300, 506]], label: 'MCP (OAuth)', la: [232, 292] },
+  { f: 'webUser', t: 'cognito', fs: 'b', fo: 14, ts: 'l', via: [[144, 800]], label: 'sign in', la: [240, 792] },
+  { f: 'webUser', t: 'wsApi', fs: 'b', fo: -14, ts: 'l', via: [[116, 1260]], label: 'WebSocket: live updates', la: [330, 1252] },
+  { f: 'waf', t: 'cf', fs: 'b', ts: 't', label: 'web ACL', la: [355, 350] },
+  { f: 'cf', t: 'site', fs: 'r', fo: -16, ts: 'l', via: [[430, 504], [430, 180]], label: '/ (SPA)', la: [500, 172] },
+  { f: 'cf', t: 'httpApi', fs: 'r', ts: 'l', via: [[455, 520], [455, 420]], label: '/api/* · /oauth/*', la: [503, 404] },
+  { f: 'cf', t: 'answerer', fs: 'r', fo: 16, ts: 'l', via: [[480, 536], [480, 780]], label: '/steward · /answerer · /evaluator', la: [392, 690] },
+  // HTTP API routes
+  { f: 'httpApi', t: 'apiFn', fs: 'r', fo: -12, ts: 'l', via: [[700, 408], [700, 330]], label: '/api/*', la: [745, 322] },
+  { f: 'httpApi', t: 'mcpFn', fs: 'r', fo: 6, ts: 'l', via: [[720, 426], [720, 450]], label: '/api/mcp', la: [750, 476] },
+  { f: 'httpApi', t: 'mcpAuth', fs: 'r', fo: 18, ts: 'l', via: [[690, 438], [690, 570]], label: '/oauth/mcp/*', la: [738, 560] },
+  // Asking
+  { f: 'answerer', t: 'qWorker', fs: 'r', ts: 'l', via: [[740, 780], [740, 860]], label: 'ask', la: [761, 852] },
+  { f: 'mcpFn', t: 'qWorker', fs: 'r', ts: 'r', via: [[890, 450], [890, 860]], label: 'ask', la: [905, 650] },
+  { f: 'steward', t: 'analysisWorker', fs: 'r', fo: 12, ts: 'l', via: [[700, 662], [700, 700]], label: 'measure via worker', la: [830, 692] },
+  { f: 'qWorker', t: 'graphReader', fs: 'r', fo: 14, ts: 't', via: [[930, 874], [930, 1095], [1190, 1095]], label: 'evidence', la: [1120, 1088] },
+  { f: 'qWorker', t: 'translator', fs: 'r', fo: 24, ts: 'l', via: [[945, 884], [945, 1400]], label: 'SPARQL', la: [945, 1340] },
+  // API
+  { f: 'apiFn', t: 'sfnAnalysis', fs: 'r', fo: -10, ts: 'l', via: [[920, 320], [920, 190]], label: 'StartExecution', la: [866, 252] },
+  { f: 'apiFn', t: 'table', fs: 't', ts: 't', via: [[810, 95], [1960, 95]], label: 'projects · questions · knowledge (every function reads/writes)', la: [1390, 88] },
+  // Step Functions
+  { f: 'sfnImport', t: 'sfnAnalysis', fs: 'l', ts: 'r', label: 'start', la: [1100, 182] },
+  { f: 'sfnQueue', t: 'sqs', fs: 'b', ts: 't', label: 'take · give back', la: [1310, 452] },
+  { f: 'sfnDoc', t: 'analysisWorker', fs: 'b', ts: 't', label: 'Lambda tasks', la: [1080, 588] },
+  { f: 'sfnAnalysis', t: 'graphLoader', fs: 'l', fo: 14, ts: 'l', via: [[975, 204], [975, 1140]], label: 'LoadGraph', la: [975, 960] },
+  // Worker fan-out
+  { f: 'analysisWorker', t: 'ocr', label: 'OCR', la: [1100, 692] },
+  { f: 'analysisWorker', t: 'transcribe', fs: 't', fo: 14, ts: 't', via: [[1044, 655], [1310, 655]], label: 'transcribe', la: [1240, 648] },
+  { f: 'analysisWorker', t: 'athena', fs: 'l', fo: -14, ts: 'l', via: [[985, 686], [985, 598], [1410, 598], [1410, 200]], label: 'SQL', la: [1410, 520] },
+  { f: 'analysisWorker', t: 'searchSvc', fs: 'l', fo: -14, ts: 'l', via: [[985, 686], [985, 598], [1410, 598], [1410, 360]] },
+  { f: 'analysisWorker', t: 'claude', fs: 'b', fo: 14, ts: 'l', to: 12, via: [[1044, 800], [1400, 800], [1400, 712]], label: 'Converse', la: [1230, 793] },
+  { f: 'analysisWorker', t: 'nova', fs: 'b', fo: 14, ts: 't', via: [[1044, 800], [1400, 800], [1400, 590], [1720, 590]], label: 'embed', la: [1640, 583] },
+  { f: 'analysisWorker', t: 'renderer', fs: 'r', fo: 14, ts: 't', via: [[1100, 714], [1100, 1082], [1330, 1082]], label: 'render Office', la: [1265, 1076] },
+  { f: 'analysisWorker', t: 'role', fs: 'b', fo: -14, ts: 'l', via: [[1016, 1005], [2300, 1005], [2300, 200]], label: 'STS AssumeRole (External ID)', la: [2080, 998] },
+  { f: 'analysisWorker', t: 'web', fs: 'b', fo: -14, ts: 'l', via: [[1016, 1005], [2300, 1005], [2300, 1200]], label: 'fetch pages', la: [2300, 1120] },
+  // Search and data
+  { f: 'searchSvc', t: 's3x', label: 'LanceDB', la: [1650, 352] },
+  { f: 'table', t: 'rtRouter', fs: 'l', fo: 14, ts: 't', via: [[1845, 214], [1845, 1025], [715, 1025]], label: 'DynamoDB Streams', la: [1845, 905] },
+  { f: 'rtRouter', t: 'wsApi', fs: 'l', ts: 'r', label: 'push', la: [647, 1252] },
+  { f: 'rtRouter', t: 'rtConn', label: 'subscriptions', la: [782, 1232] },
+  // Graph and Ontop
+  { f: 'graphLoader', t: 'neptune', fs: 'b', ts: 'b', via: [[1060, 1240], [1520, 1240]], label: 'SPARQL (IAM)', la: [1420, 1233] },
+  { f: 'graphReader', t: 'neptune', fs: 'b', ts: 'b', via: [[1190, 1240], [1520, 1240]] },
+  { f: 'translator', t: 'cloudmap', label: 'resolve', la: [1170, 1392] },
+  { f: 'cloudmap', t: 'ontopTask', label: 'HTTP', la: [1355, 1392] },
+  { f: 'ontopTask', t: 'ifEp', label: 'image · logs', la: [1555, 1392] },
+  { f: 'ontopTask', t: 'gwEp', fs: 't', ts: 'b', via: [[1450, 1270], [1720, 1270]], label: 'mappings (S3 · DynamoDB)', la: [1600, 1263] },
+  // Managed connections
+  { f: 'discovery', t: 'provisioner' },
+  { f: 'provisioner', t: 'cfn', label: 'CreateStack', la: [2120, 1100] },
+  { f: 'cfn', t: 'connector', fs: 'b', ts: 't', via: [[2180, 1215], [2060, 1215]], dash: 1, label: 'deploys', la: [2125, 1208] },
+  { f: 'connector', t: 'spill', fs: 'l', ts: 'r', label: 'spill', la: [2000, 1282] },
+  { f: 'connector', t: 'connSecret', label: 'credentials', la: [2122, 1282] },
+  { f: 'connector', t: 'rds', fs: 'b', fo: -14, ts: 't', via: [[2046, 1375], [2000, 1375]], label: 'JDBC', la: [1965, 1388] },
+  { f: 'connector', t: 'redshift', fs: 'b', fo: 14, ts: 't', via: [[2074, 1375], [2140, 1375]] },
+  // Customer account
+  { f: 'role', t: 'cAthena', fs: 'b', ts: 't', label: 'scoped read', la: [2455, 300] },
+  { f: 'cAthena', t: 'cS3', fs: 'b', ts: 't' },
+  // Operations
+  { f: 'cw', t: 'sns', label: 'alarm', la: [647, 1452] },
+];
+const NOTES_HTML = `
+<div style="font-size:12px;line-height:1.5;color:#F0E6C8;padding:14px 16px;font-family:inherit">
+<b style="font-size:13px">Knoria: question answering over a customer's own data and documents</b><br><br>
+<b style="font-size:13px">1. Web entry</b><br>
+- One CloudFront distribution (WAF from the Edge stack in us-east-1): / is the React SPA on S3, /api/* the HTTP API, /steward /answerer /evaluator the three AgentCore runtimes<br>
+- Cognito User Pool with managed login; an origin secret (Secrets Manager) lets only CloudFront reach the origins<br><br>
+<b style="font-size:13px">2. Remote MCP</b><br>
+- MCP clients reach /api/mcp through the same distribution; /oauth/mcp/* and /.well-known/* are Knoria's own OAuth server (tokens signed with KMS keys, grants in the MCP authorization table)<br><br>
+<b style="font-size:13px">3. Asking a question</b><br>
+- The Answerer (default chatbot, an MCP client) and remote MCP hand each question to a question worker: the worker's code and role with reserved concurrency (chat 20, MCP 4)<br>
+- Answer cascade: QuerySpec → Ontop (SPARQL → SQL) → LLM SQL; SQL runs on Athena, document evidence comes from Neptune via the graph reader<br>
+- Models: Claude Sonnet / Opus / Haiku 5.5 (global inference profiles); customer data goes to Claude only<br><br>
+<b style="font-size:13px">4. Analysis and documents</b><br>
+- The API starts Step Functions: analysis (profile → interpret → link → publish → LoadGraph), CSV / file import, source context, document analysis, web collection, document queue (SQS)<br>
+- The worker profiles tables on Athena / Glue, reads documents (OCR image, Office renderer with no egress, Transcribe), embeds with Nova 2 (us-east-1), crawls public sites, and indexes in the search service (LanceDB on an S3 Express directory bucket)<br><br>
+<b style="font-size:13px">5. Graph</b><br>
+- Neptune Serverless (IAM auth) in isolated subnets with no NAT; S3 and DynamoDB through gateway endpoints<br>
+- The Ontop stack runs Ontop on Fargate behind Cloud Map; its translator Lambda turns SPARQL into SQL<br><br>
+<b style="font-size:13px">6. Data sources</b><br>
+- Customer accounts: an IAM role per project with an External ID, read through Athena / Glue<br>
+- Managed JDBC (in the install's account): discovery reads the DBs, the provisioner makes an Athena federated connector per connection with CloudFormation, inside a permission boundary<br>
+- Uploads go to the datalake bucket; one-time copies of customer data to the copies bucket<br><br>
+<b style="font-size:13px">7. Realtime and operations</b><br>
+- DynamoDB Streams → realtime router → WebSocket API push to subscribed pages<br>
+- CloudWatch dashboard and alarms → SNS email; X-Ray tracing; EventBridge rules sweep the document queue, re-drive project erasure and reconcile MCP identities<br>
+</div>`;
+// ---- render ----
+GROUPS.forEach(drawGroup);
+const NODES = {};
+NODE_LIST.forEach((n) => { NODES[n.id] = n; });
+EDGES.forEach((e) => drawEdge(e, NODES));
+NODE_LIST.forEach(drawNode);
+BADGES.forEach(drawBadge);
+{
+  el('rect', { x: 2610, y: 90, width: 370, height: 1600, rx: 6, fill: '#1A1A1A', stroke: '#D9B43C', 'stroke-width': 1.4 });
+  const fo = el('foreignObject', { x: 2610, y: 90, width: 370, height: 1600 });
+  const div = document.createElementNS('http://www.w3.org/1999/xhtml', 'div');
+  div.innerHTML = NOTES_HTML;
+  fo.appendChild(div);
+  const title = el('text', { x: 250, y: 1735, 'font-size': 15, 'font-weight': 'bold', fill: '#FFFFFF' });
+  title.textContent = 'Knoria: AWS Architecture (packages/infra, 584c2359b)';
+}
+</script>
+</body>
+</html>

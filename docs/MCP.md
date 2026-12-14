@@ -7,9 +7,8 @@ Knoria의 MCP 서버는 프로젝트의 지식, 지표 정의, 문서 원문과 
 MCP를 지원하는 클라이언트나 에이전트 프레임워크에서 연결한다. 모델 자체에 URL만
 알려 주는 것으로 연결되는 것은 아니다.
 
-Knoria가 MCP 토큰을 직접 발급하는 후속 변경은
-[MCP 인증 전환 설계](MCP-AUTHORIZATION-DESIGN.md)에 정리했다.
-승인된 설계에 따라 구현 중이며, 아래의 현재 인증 방식과 구분한다.
+원격 MCP의 토큰은 Knoria가 직접 발급한다(아래 "토큰·등록·제한"). 그 전환의 설계 기록은
+[MCP 인증 전환 설계](MCP-AUTHORIZATION-DESIGN.md)에 있다.
 
 ## 연결 방식
 
@@ -313,23 +312,29 @@ API·answerer·MCP가 같은 사용자별 자리를 사용한다. 프로젝트�
 
 ## 도구
 
-| 도구                      | 하는 일                                                                                                                       |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `list_projects`           | 접근 가능한 프로젝트와 역할                                                                                                   |
-| `list_conversations`      | 선택 프로젝트에서 자신이 만든 대화 목록                                                                                       |
-| `get_question_options`    | 모델 목록·기본 모델·중지 가능 여부·기준 시간대                                                                                |
-| `list_knowledge_versions` | 프로젝트 지식 버전                                                                                                            |
-| `describe_knowledge`      | 개념·관계·문서 관계 유형·테이블·조인, 지정한 테이블의 컬럼                                                                    |
-| `list_metrics`            | 사용 가능한 지표와 배운 용어 검색                                                                                             |
-| `get_metric`              | 필터·계산·의존성을 포함한 지표 정의                                                                                           |
-| `list_documents`          | 문서 이름·요약·개념 검색, 처리 상태                                                                                           |
-| `search_documents`        | 의미·다국어 검색 또는 원문 단어·문구 검색, 정확한 인용 위치                                                                   |
-| `get_document_knowledge`  | 문서에서 추출한 규칙·사실·개체·관계                                                                                           |
-| `get_document_evidence`   | 원본 페이지·시트·구간의 텍스트                                                                                                |
-| `ask`                     | 자연어 질문 접수. `model_id`, `conversation_id` 지정 가능. 조회 비용이 생길 수 있음                                           |
-| `get_question`            | 진행 상태, 되묻기·조회 범위 선택, 분할 질문 ID, 결과·SQL·근거 읽기. 모델은 이것으로 답한다                                    |
-| `reply`                   | 되묻기 또는 명시적으로 선택한 조회 범위에 응답. `model_id`로 모델 변경 가능. 용어 학습의 `remember=true`는 사용자 요청 시에만 |
-| `cancel_question`         | 배포에서 중지가 켜져 있을 때 자신의 질문 중지                                                                                 |
+| 도구                        | 하는 일                                                                                                                       |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `list_projects`             | 접근 가능한 프로젝트와 역할                                                                                                   |
+| `list_conversations`        | 선택 프로젝트에서 자신이 만든 대화 목록                                                                                       |
+| `get_question_options`      | 모델 목록·기본 모델·중지 가능 여부·기준 시간대                                                                                |
+| `list_knowledge_versions`   | 프로젝트 지식 버전                                                                                                            |
+| `describe_knowledge`        | 개념·관계·문서 관계 유형·테이블·조인, 지정한 테이블의 컬럼                                                                    |
+| `list_metrics`              | 사용 가능한 지표와 배운 용어 검색                                                                                             |
+| `get_metric`                | 필터·계산·의존성을 포함한 지표 정의                                                                                           |
+| `get_source_context`        | 승인한 소스 의미, 서비스·지역 식별, 데이터 가용 범위. 선택한 지식 버전과 현재 테이블 범위로 읽는다                            |
+| `explore_project_knowledge` | 문서·웹·DB 지식을 함께 탐색. 프로젝트 전체를 검색하고, 돌려받은 노드 ID로 이웃과 원문 근거를 읽는다                           |
+| `get_related_knowledge`     | 문서, 테이블, 지표 하나(하나만 지정)에 이어진 데이터와 문서, 문서의 정의와 지표의 비교                                        |
+| `list_documents`            | 문서 이름·요약·개념 검색, 처리 상태                                                                                           |
+| `search_documents`          | 의미·다국어 검색 또는 원문 단어·문구 검색, 정확한 인용 위치                                                                   |
+| `get_document_knowledge`    | 문서에서 추출한 규칙·사실·개체·관계                                                                                           |
+| `get_document_evidence`     | 원본 페이지·시트·구간의 텍스트                                                                                                |
+| `list_document_collections` | 가져온 폴더와 분석 범위                                                                                                       |
+| `get_document_collection`   | 묶음 하나의 문서(폴더 경로와 메타데이터), 제안, 근거가 있는 요약, CSV 테이블                                                  |
+| `read_collection_table`     | 묶음의 CSV 테이블에서 원본 행 읽기, 또는 개수·평균·합·최소·최대 계산                                                          |
+| `ask`                       | 자연어 질문 접수. `model_id`, `conversation_id` 지정 가능. 조회 비용이 생길 수 있음                                           |
+| `get_question`              | 진행 상태, 되묻기·조회 범위 선택, 분할 질문 ID, 결과·SQL·근거 읽기. 모델은 이것으로 답한다                                    |
+| `reply`                     | 되묻기 또는 명시적으로 선택한 조회 범위에 응답. `model_id`로 모델 변경 가능. 용어 학습의 `remember=true`는 사용자 요청 시에만 |
+| `cancel_question`           | 배포에서 중지가 켜져 있을 때 자신의 질문 중지                                                                                 |
 
 `ask`와 `reply`의 인자는 질문 접수 모델(`QuestionInput`, `ClarificationReply`,
 `application/questions/question_intake.py`)의 필드·타입·기본값·길이 제한에서 만든다(`server.intake`).

@@ -27,10 +27,12 @@ from adapters.persistence.verified_store import DynamoVerifiedRepository
 from application.analysis.analysis import QueryFactory, ScopedQuery
 from application.analysis.deadlines import Overdue, question
 from application.documents.collection_store import RecentDocuments, VisibleDocuments
+from application.documents.field_dictionaries import FieldDictionaries
 from application.documents.source_knowledge import usable_claim_documents
 from application.knowledge.document_definitions import pending as pending_definitions
-from application.knowledge.document_definitions import usable_documents
+from application.knowledge.document_definitions import pending_revision, usable_documents
 from application.knowledge.knowledge_search import KnowledgeSearch
+from application.projects.document_access import DocumentAccess
 from application.questions.evidence import with_evidence
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import Question
@@ -69,10 +71,11 @@ def deployed_runner(
     )
     expansion = DynamoExpansionReader(settings.table_name)
     documents = DynamoDocumentRepository(settings.table_name)
+    versions = DynamoKnowledgeRepository(settings.table_name)
+    projects = DynamoProjectRepository(settings.table_name)
     # What a question's rules and its evidence read of the documents: listed once for both.
-    visible_documents = RecentDocuments(
-        VisibleDocuments(documents, DynamoCollectionReader(settings.table_name))
-    )
+    current_documents = VisibleDocuments(documents, DynamoCollectionReader(settings.table_name))
+    visible_documents = RecentDocuments(current_documents)
     return QuestionRunner(
         # Read as the API reads it: a question past its deadline is not answered.
         questions=Overdue(
@@ -86,14 +89,17 @@ def deployed_runner(
             keep=True,
         ),
         project_open=project_open,
-        knowledge=DynamoKnowledgeRepository(settings.table_name),
+        knowledge=versions,
         artifacts=artifacts,
         sources=DynamoSourceRepository(settings.table_name),
         model_id=settings.llm_model_id,
         model_client=question_client,
         models=settings.model_choices,
         changes=DynamoChangeRepository(settings.table_name),
-        scopes=DynamoProjectRepository(settings.table_name).scope_of,
+        scopes=projects.scope_of,
+        field_dictionaries=FieldDictionaries(
+            expansion, current_documents, DocumentAccess(projects, expansion)
+        ),
         translate=(
             lambda_translator(settings.ontop_function_name, settings.ontop_timeout_s)
             if settings.ontop_function_name
@@ -104,6 +110,7 @@ def deployed_runner(
         definitions=partial(
             pending_definitions, expansion, usable=usable_documents(documents, expansion)
         ),
+        definitions_revision=pending_revision(expansion, versions),
         spec_engine=settings.spec_engine,
         membership_writes=settings.membership_writes,
         split_questions=settings.split_questions,

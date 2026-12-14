@@ -23,6 +23,7 @@ opening on a question, the turns a follow-up is read in the light of.
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Lock
 
@@ -37,6 +38,7 @@ from core.knowledge.identifiers import column_parts, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
 from core.query.column_schema import read_schema
+from core.query.definitions_read import field_sources_current
 from core.query.execution_trace import fingerprint
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.notes import Note
@@ -49,6 +51,50 @@ NARROWED = "access.narrowed"
 # table, by the id a scope names it by; None: the knowledge names no one table so (none,
 # or two of one name, as two sources may hold): read as outside every scope.
 Relations = Callable[[str], str | None]
+
+
+@dataclass(frozen=True)
+class QuestionReads:
+    """A stored SQL answer may also depend on a literal document field declaration."""
+
+    names: Relations
+    field_sources: Callable[[], dict[str, str]]
+
+    def __call__(self, name: str) -> str | None:
+        return self.names(name)
+
+
+def batch_reads(names: Relations) -> Relations:
+    """One current document reading shared by one batch of served results."""
+    if not isinstance(names, QuestionReads):
+        return names
+    source = names.field_sources
+    current: dict[str, str] | None = None
+    lock = Lock()
+
+    def once() -> dict[str, str]:
+        nonlocal current
+        with lock:
+            if current is None:
+                current = source()
+            return current
+
+    return QuestionReads(names.names, once)
+
+
+def field_receipts(recorded: dict[str, str] | None) -> dict[str, str]:
+    """The ordinary document editions read with this result."""
+    return {key: value for key, value in (recorded or {}).items() if key.startswith("document:")}
+
+
+def fields_readable(recorded: dict[str, str] | None, scope: DataScope, names: Relations) -> bool:
+    if not field_receipts(recorded):
+        return True
+    return (
+        scope == EVERYTHING
+        and isinstance(names, QuestionReads)
+        and field_sources_current(recorded, names.field_sources())
+    )
 
 
 def relations(snapshot: KnowledgeSnapshot | None) -> Relations:
@@ -164,6 +210,16 @@ def _made_within(question: Question, scope: DataScope) -> bool:
     return _within(question.answered_within, scope)
 
 
+def case_readable(sql: str, then: AnsweredScope | None, scope: DataScope, names: Relations) -> bool:
+    """Whether a confirmed case (verified_examples) may be shown to a reader held to
+    `scope`: its SQL read within `scope` and made within a scope `scope` covers, as a
+    stored answer is (_readable). One kept before the scope it was made within was is
+    shown to a reader of all of the data alone: nothing says whose part it read."""
+    if scope == EVERYTHING:
+        return True
+    return _within(then, scope) and _reads_within(sql, scope, names)
+
+
 def _says(question: Question) -> bool:
     """Whether the question says anything of its own beside its question: an answer, a
     comparison, or an error (a run that failed records it alone)."""
@@ -235,6 +291,11 @@ SAID_ANSWER = frozenset(
         "fallthrough",
         "evidence",
         "coverage",  # model judgments and source references made within the original scope
+        # The spec as its writer wrote it, the conversation's definitions in hand and
+        # the documents' it was read with, never served at all (question_store.stored_json).
+        "written",
+        "conversation_definitions",
+        "document_definitions",
     }
 )
 COMPUTED_SPEC = frozenset(
@@ -622,6 +683,9 @@ COMPUTED_NOTES = frozenset(
         "answer.constant_figure_kept",
         "answer.catalog_linked",
         "answer.catalog_trimmed",
+        # The base the SQL computed a log with (query/log_base), a number naming nothing.
+        "answer.log_base_e",
+        "answer.log_base",
         "answer.truncated",
         "answer.truncated_newest",
         "answer.selection_uncounted",
@@ -801,6 +865,18 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
     data. Withheld whole (NARROWED) when neither holds. `names`: how the project's
     knowledge names the tables its SQL reads (relations; lazily). A copy served with any of it left
     out is never stored (question_store.as_served: stored_json refuses it)."""
+    if question.answer and not fields_readable(question.answer.document_definitions, scope, names):
+        return _projected(
+            question,
+            scope,
+            {
+                **_cleared(question, SAID_QUESTION),
+                "answer": None,
+                "ontop": None,
+                "parts": [],
+                "withheld": "source.access",
+            },
+        )
     # model_copy/model_construct can bypass field validators. Isolate a damaged
     # metadata envelope at the public boundary without changing the numeric answer.
     for field in ("answer", "ontop"):

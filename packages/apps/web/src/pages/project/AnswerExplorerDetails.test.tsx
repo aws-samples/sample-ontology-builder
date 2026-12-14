@@ -135,6 +135,40 @@ test("the explorer's tabs are one Tab stop, the arrows move between them, and ea
   expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
 });
 
+test('CSV exports the projected table and retains surrogate keys without compact number formatting', async () => {
+  const { downloadAnswerCsv } = await import('./AnswerData');
+  const base = question.answer!;
+  const projected = {
+    ...base,
+    columns: ['Area', 'Ticket', 'Volume'],
+    rows: [['A', '+00123456', '12000']],
+    spec: {
+      ...base.spec!,
+      dimensions: [
+        { table: 'db.logs', column: 'area', label: 'Area' },
+        { table: 'db.logs', column: 'ticket', label: 'Ticket' },
+      ],
+      measures: [
+        { table: 'db.logs', column: 'volume', label: 'Volume', aggregation: 'sum' },
+        { table: 'db.logs', column: 'ticket', label: 'Ordering reference', aggregation: 'min' },
+      ],
+    },
+    column_schema: {
+      version: 1,
+      columns: [{ role: 'dimension' }, { role: 'dimension' }, { role: 'measure' }],
+    },
+  } as unknown as NonNullable<Question['answer']>;
+  let bytes: Promise<ArrayBuffer> | undefined;
+  vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+    bytes = (blob as Blob).arrayBuffer();
+    return 'blob:csv';
+  });
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  downloadAnswerCsv(projected);
+  expect(new TextDecoder().decode(await bytes)).toBe("Area,Ticket,Volume\nA,'+00123456,12000");
+});
+
 test('the desk writes keys as they came, sorts them as words, and exports what no spreadsheet runs', async () => {
   const keyed = {
     ...question,

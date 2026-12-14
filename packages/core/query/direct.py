@@ -71,11 +71,13 @@ from core.query.entity_grain import GRAIN_SAID
 from core.query.entity_grain import repair as grain_repair
 from core.query.entity_grain import unheld as grain_unheld
 from core.query.evaluate import NotReadOnly, read_only_tables
-from core.query.exact_numbers import exact_numbers
+from core.query.exact_numbers import exact_numbers, final_rounding, narrowing_ranked_report
 from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
+from core.query.joined_text import in_sql as joined_in
 from core.query.like_named import sql_misread
+from core.query.log_base import base_notes
 from core.query.notes import Note, note, plain, texts
 from core.query.path import UNDEFINED_FIELD, PathAnswer, StatedPeriod, Undefined, types_for
 from core.query.previous_answer import (
@@ -653,13 +655,13 @@ def _given(
     question: str,
     told: list[Told],
     periods: tuple[StatedPeriod, ...],
-    examples: list[dict[str, str]] | None,
     history: list[dict[str, str]] | None,
 ) -> Given:
     """What the writer was given beside the question (write_sql's payload: the family's
-    values, the partitions, the answer before it, the periods, the definitions in hand,
-    the examples; and the conversation's turns): what a value its conditions keep rows by
-    may be said by (untold_values)."""
+    values, the partitions, the answer before it, the periods, the definitions in hand;
+    and the conversation's turns): what a value its conditions keep rows by may be said
+    by (untold_values). Never the confirmed examples: a value of another question's is
+    none this one gave (core.query.worked_examples)."""
     from core.query.alike_tables import selection_payload
     from core.query.partitioned_scope import payload as partitioned_payload
 
@@ -669,7 +671,6 @@ def _given(
         **previous_payload("sql"),
         **({"periods": [p.payload() for p in periods]} if periods else {}),
         **({"told": [d.payload() for d in told]} if told else {}),
-        **({"examples": examples} if examples else {}),
         **({"history": history} if history else {}),
     }
     return given(snapshot, question, [json.dumps(beside, ensure_ascii=False, default=str)])
@@ -777,6 +778,10 @@ def _answer_once(
     told = in_hand(snapshot)
     # An edit of the previous answer (previous_answer.py) is held to what it keeps of it.
     previous = previous_answer()
+    rank_words = [question, *(t.words for t in in_hand(snapshot, documents=False, earlier=False))]
+    if previous is not None and narrowing_ranked_report(question):
+        rank_words.extend(previous.rank_words)
+    final_precision = final_rounding(rank_words)
     catalog = {c.name.casefold() for t in snapshot.tables for c in t.columns}
     layout = {
         physical: [c.name for c in t.columns]
@@ -797,7 +802,7 @@ def _answer_once(
     sent: list[Note] = []
     # What a value its conditions keep rows by may be said by (untold_values), and the
     # question's restricting words held to them (restricting_words): read once.
-    was_given = _given(snapshot, question, told, periods, examples, history)
+    was_given = _given(snapshot, question, told, periods, history)
     for attempt in range(3):
         if attempt == 2 and not told_sent:
             break
@@ -914,7 +919,11 @@ def _answer_once(
             # A document's formula the question names, read as a like-named column instead.
             missing += sql_misread(snapshot, question, sql, told)
             names = _output_names(sql)
-            absent = unshown(written.outputs, names) if names is not None else []
+            # An output not there, or one its SQL writes in another form than asked (joined
+            # text as JSON, by another separator; a JSON value as joined text): before it runs.
+            absent = (
+                unshown(written.outputs, names, joined=joined_in(sql)) if names is not None else []
+            )
             lost: list[str] = []
             late: list[Late] = []
             if previous is not None and written.edits_previous:
@@ -1002,7 +1011,7 @@ def _answer_once(
             # Compared and ordered unrounded, rounded as decimals, divided as fractions
             # (exact_numbers); after the checks of what the writer wrote, before the
             # window binds the SQL that runs.
-            sql = exact_numbers(sql, snapshot)
+            sql = exact_numbers(sql, snapshot, final_precision=final_precision)
             base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
             # The display transform reads the original GROUP BY lineage. A latest
             # window wraps that query, without changing its output values.
@@ -1032,7 +1041,13 @@ def _answer_once(
             found, values = shown(
                 snapshot, value_sql, queried, labelled(written.outputs, queried.columns)
             )
-            missed = unshown(written.outputs, found.columns, found.types, found.rows)
+            missed = unshown(
+                written.outputs,
+                found.columns,
+                found.types,
+                found.rows,
+                joined=joined_in(repair_sql),
+            )
             unsent = missed and may_send and not told_sent
             asked.sql, asked.back = (repair_sql, sent_back(missed)) if unsent else ("", "")
         except DataUnavailable as error:
@@ -1088,6 +1103,8 @@ def _answer_once(
                     *([plain(written.reason)] if plain(written.reason) else []),
                     *unkept_rules(snapshot, sql, tables),
                     *texts(covered_said(snapshot, sql)),
+                    # The base its logs used where a definition in hand writes none.
+                    *texts(base_notes(told, sql)),
                     # Its groups of no value and the code labels shown beside codes.
                     *texts(values),
                     *(texts([note("answer.catalog_linked")]) if fitted.linked else []),

@@ -216,6 +216,7 @@
 }
 .scope-selection-footer {
   /* This remains a normal-flow sibling, outside the scrolling question body. */
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -224,6 +225,45 @@
   min-height: 55px;
   padding-top: 13px;
   border-top: 1px solid var(--line);
+}
+/* Keep a visible scroll control beside the last visible row on overlay-scrollbar devices. */
+.scope-selection-panel[data-choice-scrollable] .scope-selection-summary {
+  padding-inline-end: 34px;
+}
+.scope-selection-scroll {
+  position: absolute;
+  inset-inline-end: 2px;
+  bottom: calc(100% + 4px);
+  display: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--link);
+  cursor: pointer;
+}
+.scope-selection-panel[data-choice-scrollable] + .scope-selection-footer .scope-selection-scroll {
+  display: grid;
+}
+.scope-selection-scroll-top,
+.scope-selection-panel[data-choice-above]:not([data-choice-below])
+  + .scope-selection-footer
+  .scope-selection-scroll-more {
+  display: none;
+}
+.scope-selection-panel[data-choice-above]:not([data-choice-below])
+  + .scope-selection-footer
+  .scope-selection-scroll-top {
+  display: inline;
+}
+.scope-selection-panel[data-choice-above]:not([data-choice-below])
+  + .scope-selection-footer
+  .scope-selection-scroll
+  svg {
+  transform: rotate(180deg);
 }
 .scope-selection-shortcuts {
   display: flex;

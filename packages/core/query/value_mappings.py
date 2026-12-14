@@ -47,6 +47,11 @@ _PIECE = re.compile(r"(?<=[.;!?。])\s+|\n+")
 # A number as a person writes it: its digits, a unit's letters of any script after them
 # ("1점", "2点") no part of it; never a part of a name (q3, x2).
 _NUMBER = re.compile(r"(?<![\w.])(\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.(\d+))?(?![A-Za-z0-9_])")
+# A Japanese score written immediately after its value and particle ("Fineを3点").
+_POINTS = re.compile(
+    r"\s*[をはに]\s*([0-9]+(?:\.[0-9]+)?)\s*点(?=$|[\s、。,.;)\uFF09]|として|とする)"
+)
+_DENIED_POINTS = re.compile(r"ではなく|でなく|しない|いない|ません|除外|以外|違う|異なる")
 # A value or a name this short is read with its letters' case, as a whole: one or two
 # letters folded are words of any sentence ("a", "an", "I").
 _CASED = 2
@@ -239,6 +244,7 @@ def spec_mappings(spec: QuerySpec) -> list[Mapping]:
             yield Mapping(m.column, m.table, pairs, m.otherwise)
         yield from walk(node.left)
         yield from walk(node.right)
+        yield from walk(node.sqrt)
 
     measures = [*spec.measures, *(spec.over.measures if spec.over else ())]
     return [found for m in measures for found in walk(m.expression)]
@@ -361,6 +367,16 @@ def pieces(texts: Iterable[str]) -> list[str]:
     return [p for t in texts for p in _PIECE.split(t) if p.strip()]
 
 
+def _stated_points(piece: str, value: str, number: float) -> bool:
+    if _DENIED_POINTS.search(piece):
+        return False
+    for start in _spans(value, piece):
+        found = _POINTS.match(piece, start + len(value))
+        if found and float(found[1]) == number:
+            return True
+    return False
+
+
 def unsourced(
     mappings: Sequence[Mapping], given: Sequence[str], snapshot: KnowledgeSnapshot | None = None
 ) -> list[Unsourced]:
@@ -382,11 +398,26 @@ def unsourced(
             if any(_writes(v, p) for v in values) or any(_writes(n, p) for n in names)
         ]
         said = {n for p in sayers for n in _numbers(p)}
+        given_pairs = _pairs_given(sayers, values)
+        # Each additional number is credited only to the pair it was given for.
+        # A rank, a percentage, an unrelated number or an otherwise default
+        # cannot acquire the score of a different value.
+        for number in set(numbers) - said:
+            used = [v for v, n in mapping.pairs if n == number]
+            if (
+                used
+                and mapping.otherwise != number
+                and all(
+                    given_pairs.get(v) == number
+                    and any(_stated_points(p, v, number) for p in sayers)
+                    for v in used
+                )
+            ):
+                said.add(number)
         # Every other row counted as 0 (nothing) is no number of a scale; a value's 0 is.
         listed = {n for _, n in mapping.pairs}
         missing = tuple(n for n in numbers if n not in said and (n != 0 or n in listed))
         # A value given with its number is read as that number, the pair exactly.
-        given_pairs = _pairs_given(sayers, values)
         moved = tuple(
             (v, n, given_pairs[v])
             for v, n in mapping.pairs

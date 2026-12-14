@@ -104,6 +104,38 @@ def test_a_class_written_as_a_property_goes_back():
     assert classes_as_properties(SNAPSHOT, f"SELECT ?r WHERE {{ ?r a <{cls}> }}") == []
 
 
+def test_a_class_written_as_a_property_in_a_not_exists_list_goes_back_as_written_alone():
+    """rdflib keeps a FILTER (NOT) EXISTS's pattern as parsed: one subject's `;` list is one
+    run of its terms (?r <flag> ?f ; <class> ?x: r flag f r class x). Read as its triples,
+    the class is found there as in a block of that triple alone."""
+    from core.knowledge.rdf import table_class
+    from core.query.sparql import classes_as_properties
+
+    cls = table_class(SNAPSHOT, "dw.events")
+    flag = column_property(SNAPSHOT, "dw.events", "flag")
+
+    def written(block: str) -> str:
+        return f"SELECT ?r WHERE {{ ?r a <{cls}> FILTER NOT EXISTS {{ {block} }} }}"
+
+    alone = classes_as_properties(SNAPSHOT, written(f"?r <{cls}> ?x"))
+    assert len(alone) == 1 and f"<{cls}>" in alone[0]
+    assert classes_as_properties(SNAPSHOT, written(f"?r <{flag}> ?f ; <{cls}> ?x")) == alone
+    assert classes_as_properties(SNAPSHOT, written(f"?r <{flag}> ?f , ?g")) == []
+
+
+def test_a_value_in_a_not_exists_list_is_read_as_with_its_triples_one_per_line():
+    code = f"<{column_property(SNAPSHOT, 'dw.events', 'code')}>"
+    flag = f"<{column_property(SNAPSHOT, 'dw.events', 'flag')}>"
+    lines = (
+        f"SELECT (COUNT(?r) AS ?n) WHERE {{ ?r {code} ?c "
+        f'FILTER NOT EXISTS {{ ?r {code} ?d . ?r {flag} "1" }} }}'
+    )
+    listed = lines.replace(" . ?r ", " ; ")
+    said = literal_mismatches(SNAPSHOT, listed)
+    assert said == literal_mismatches(SNAPSHOT, lines)
+    assert len(said) == 1 and said[0].startswith('flag = "1"')
+
+
 def test_an_answer_with_no_sparql_goes_back_with_a_turn_that_is_never_empty():
     """Answerable with an empty SPARQL: sent back once, its own turn said as "(빈 SPARQL)"
     rather than an empty block, which Bedrock refuses (model.empty_block)."""
