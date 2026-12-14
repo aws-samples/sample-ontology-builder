@@ -71,7 +71,7 @@ from core.query.entity_grain import GRAIN_SAID
 from core.query.entity_grain import repair as grain_repair
 from core.query.entity_grain import unheld as grain_unheld
 from core.query.evaluate import NotReadOnly, read_only_tables
-from core.query.exact_numbers import exact_numbers
+from core.query.exact_numbers import exact_numbers, final_rounding, narrowing_ranked_report
 from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
@@ -778,6 +778,10 @@ def _answer_once(
     told = in_hand(snapshot)
     # An edit of the previous answer (previous_answer.py) is held to what it keeps of it.
     previous = previous_answer()
+    rank_words = [question, *(t.words for t in in_hand(snapshot, documents=False, earlier=False))]
+    if previous is not None and narrowing_ranked_report(question):
+        rank_words.extend(previous.rank_words)
+    final_precision = final_rounding(rank_words)
     catalog = {c.name.casefold() for t in snapshot.tables for c in t.columns}
     layout = {
         physical: [c.name for c in t.columns]
@@ -1007,7 +1011,7 @@ def _answer_once(
             # Compared and ordered unrounded, rounded as decimals, divided as fractions
             # (exact_numbers); after the checks of what the writer wrote, before the
             # window binds the SQL that runs.
-            sql = exact_numbers(sql, snapshot)
+            sql = exact_numbers(sql, snapshot, final_precision=final_precision)
             base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
             # The display transform reads the original GROUP BY lineage. A latest
             # window wraps that query, without changing its output values.

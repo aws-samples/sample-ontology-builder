@@ -84,6 +84,8 @@ class PreviousAnswer:
     named_dimensions: frozenset[tuple[str, str, str]] = frozenset()
     # Visible user wording for display limits retained by a purely additive follow-up.
     display_words: tuple[str, ...] = ()
+    # Visible instructions attached to this one answer, for an explicit row-only restriction.
+    rank_words: tuple[str, ...] = ()
 
 
 _previous: ContextVar[PreviousAnswer | None] = ContextVar("previous_answer", default=None)

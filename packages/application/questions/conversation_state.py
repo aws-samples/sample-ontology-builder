@@ -61,12 +61,12 @@ def entity_replies(
 
 
 def _previous_display_words(
-    turns: list[Question], answered: list[Question], question: Question
+    turns: list[Question], answered: list[Question], question: Question, *, immediate: bool = False
 ) -> tuple[str, ...]:
     """Visible words of the answer being extended, including its own clarification replies."""
     from core.query.requested_entity import adding_outputs
 
-    if not adding_outputs(question.question):
+    if not immediate and not adding_outputs(question.question):
         return ()
     visible = {
         t.id: t
@@ -90,7 +90,7 @@ def _previous_display_words(
             chain.append((current, asked))
             current = asked
         exchanges.append([last.question, *entity_replies(turns, last, list(reversed(chain)))])
-        if not adding_outputs(last.question):
+        if immediate or not adding_outputs(last.question):
             break
     return tuple(word for exchange in reversed(exchanges) for word in exchange)
 
@@ -133,6 +133,8 @@ def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | N
                     dim = matching[0]
                     if dim.column and not dim.via:
                         named_dimensions.add((dim.table, dim.column, label))
+    from core.query.exact_numbers import narrowing_ranked_report
+
     return PreviousAnswer(
         question=last.question,
         engine=found.engine,
@@ -140,6 +142,9 @@ def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | N
         columns=tuple(found.columns),
         named_dimensions=frozenset(named_dimensions),
         display_words=_previous_display_words(turns, answered, question),
+        rank_words=_previous_display_words(turns, [last], question, immediate=True)
+        if found.engine == "direct" and narrowing_ranked_report(question.question)
+        else (),
         spec=found.spec if found.engine == "queryspec" else None,
         sparql=found.source if found.engine == "ontop" else "",
         tables=(
