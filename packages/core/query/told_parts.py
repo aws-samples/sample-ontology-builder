@@ -89,7 +89,22 @@ _NAME_DIGITS = re.compile(r"\d+")
 # "2) Use …", "3. Flag …"). It numbers the words after it, as a person numbers their
 # answers to what they were asked (BIRD-Interact museum_8: "(2) Use the Light Exposure
 # Thresholds." sent back as a number the spec held nowhere), no value they state.
-_ITEM_MARK = re.compile(r"(?m)(?:^|(?<=[.;!?。]))[ \t]*(?:\(\d{1,2}\)|\d{1,2}[.)])(?=[ \t])")
+# A dot between digits cannot open another item in the middle of a decimal.
+_ITEM_MARK = re.compile(
+    r"(?m)(?:^|(?<=[.;!?。]))[ \t]*(?:\(\d{1,2}\)|(?<!\d\.)\d{1,2}[.)])(?=[ \t])"
+)
+# Only two directly contrasted numbers: one set in place of the other. A bare "not N"
+# can be a real exclusion, and comparing "N and M" still requires both values.
+_SETTING = r"(?<![\w.])[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?"
+_END_SETTING = r"(?![\w%]|[.,/]\d|[-\u2013]\d)"
+_SUPERSEDED = re.compile(
+    rf"(?:{_SETTING}\s*\(?\s*(?:instead of|rather than)\s+"
+    rf"(?:(?:the )?(?:usual|old|previous|former)\s+)?(?P<after>{_SETTING}){_END_SETTING}"
+    rf"(?=\s*(?:\)|$|[.;!?](?:\s|$)))"
+    rf"|\bnot\s+(?P<before>{_SETTING}){_END_SETTING}\s*,?\s+but\s+{_SETTING}{_END_SETTING}"
+    rf"(?=\s*(?:\)|$|[.;!?](?:\s|$))))",
+    re.I,
+)
 # An order as an ORDER BY writes it after its key: ASC or DESC, where its nulls go (NULLS
 # FIRST, NULLS LAST), or both. SQL's own words for how a key is ordered, no value of a row;
 # one between quote marks ('DESC') is a text, and no order.
@@ -351,9 +366,20 @@ def numbers(text: str) -> list[float]:
 
 
 def stated(words: str) -> list[float]:
-    """The numbers a definition's `words` state (numbers), the marks numbering its list's
-    items aside (_ITEM_MARK)."""
-    return numbers(_ITEM_MARK.sub(lambda m: " " * len(m[0]), words))
+    """Numbers the definition requires, apart from list markers and replaced settings."""
+    active = _ITEM_MARK.sub(lambda m: " " * len(m[0]), words)
+    if not (edits := list(_SUPERSEDED.finditer(active))):
+        return numbers(active)
+    # A quoted example or command remains evidence as written. A change only removes
+    # the old occurrence; the same number required by another clause is still checked.
+    quotes = [m.span() for m in _QUOTED.finditer(active)]
+    keep = list(active)
+    for edit in edits:
+        if any(start < edit.end() and edit.start() < end for start, end in quotes):
+            continue
+        start, end = edit.span("after" if edit["after"] else "before")
+        keep[start:end] = " " * (end - start)
+    return numbers("".join(keep))
 
 
 @dataclass(frozen=True)

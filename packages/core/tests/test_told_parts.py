@@ -356,6 +356,38 @@ def test_the_marks_numbering_a_reply_s_items_are_no_numbers_it_states():
     assert stated("Keep level (2) rows.\n2.5 lux at most.") == [2.0, 2.5]
 
 
+def test_only_list_markers_are_removed_from_sentence_final_decimals():
+    assert stated("Only scores above 8.5. Sort.") == [8.5]
+    assert stated("Minimum -0.25. Maximum 2.75.") == [0.25, 2.75]
+    assert stated("See section 3.12. Keep totals above 1,234.56.") == [3.12, 1234.56]
+    assert stated("1. Use 1.25. 2) Cap at 3.50. (3) Round.") == [1.25, 3.5]
+    assert stated("List!1) Keep 2.5.\n(2) Show counts.") == [2.5]
+
+    words = "Only amounts above 8.5. Sort them."
+    for value, missing in (("8.5", []), ("8", ["8.5"])):
+        sql = f'SELECT s.amt AS "amount" FROM dw.sales s WHERE s.amt > {value}'
+        assert [u.missing for u in unheld([Told("large", words)], [], sql)] == missing
+        condition = Condition(table="dw.sales", column="amt", op=">", value=value)
+        with told_with([{"term": "large", "meaning": words}]):
+            assert [
+                u.missing for u in spec_unheld(SNAPSHOT, _by_country(filters=[condition]))
+            ] == missing
+
+
+def test_a_threshold_explicitly_replaced_by_another_is_not_required_at_its_old_occurrence():
+    assert stated("Use 0.3 instead of 0.2.") == [0.3]
+    assert stated("A score below 0.2 (instead of the usual 0.3) qualifies.") == [0.2]
+    assert stated("Use not 0.2, but 0.3. Grade B still uses 0.2.") == [0.3, 0.2]
+    assert stated("Use 30% rather than 20%.") == [30]
+    assert stated("Do not use the default 0.2. Compare 0.2 to 0.3.") == [0.2, 0.3]
+    assert stated("1. Keep 0.2. 2. Keep 0.3.") == [0.2, 0.3]
+    assert stated('The example reads "use 0.3 instead of 0.2".') == [0.3, 0.2]
+    assert stated("The old setting is 0.2. Show both old and new (0.3).") == [0.2, 0.3]
+    assert stated("See sections 2.3 and 2.4 for both thresholds.") == [2.3, 2.4]
+    assert stated("Use 0.3 instead of 0.2 and 0.1 for the alternate grades.") == [0.3, 0.2, 0.1]
+    assert stated("Compare 0.3 with 0.2 instead of 0.1 and 0.0.") == [0.3, 0.2, 0.1, 0.0]
+
+
 def test_a_spec_that_left_out_the_person_s_number_is_sent_back_once_told_which():
     good = _by_country(
         filters=[Condition(table="dw.sales", column="server_cd", op="=", value="5")]
