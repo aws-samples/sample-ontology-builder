@@ -25,6 +25,7 @@ from application.questions.question_store import (
     new_id,
     update,
 )
+from application.questions.verified_reference import asked_on
 from application.refusals import Refused
 from core.query.asker import stated_asker
 from core.query.question_limit import QUESTION_CHARACTERS
@@ -273,7 +274,7 @@ def replied(
         ),
         model_id=model_id or asked_back.model_id,
         agent_turn_id=agent_turn_id,
-        reference_day=reference_day or asked_back.reference_day,
+        reference_day=reference_day or asked_on(asked_back),
         # The words it was asked with: the pick answers them (outside_default.picks).
         person_words=asked_back.person_words,
         asked_as=asked_back.asked_as,

@@ -1,7 +1,7 @@
 """A role choice resumes the offered query and never teaches a global default."""
 
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -330,7 +330,12 @@ def test_the_reply_is_accepted_in_words_but_not_empty_or_beyond_the_options():
     )
     store = InMemoryQuestionRepository()
     asking = before.model_copy(
-        update={"status": "needs_clarification", "answered_within": AnsweredScope.of(EVERYTHING)}
+        update={
+            "asked_at": datetime(2026, 1, 19, 16, tzinfo=UTC),
+            "status": "needs_clarification",
+            "answered_within": AnsweredScope.of(EVERYTHING),
+            "reference_day": None,
+        }
     )
     store.put(asking)
 
@@ -350,6 +355,7 @@ def test_the_reply_is_accepted_in_words_but_not_empty_or_beyond_the_options():
         WORDS,
     )
     assert store.get("p", asking.id).status == "clarified"
+    assert again.reference_day == date(2026, 1, 20)
 
 
 @pytest.mark.parametrize("change", ["meaning", "field", "user"])

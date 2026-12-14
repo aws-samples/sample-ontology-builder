@@ -71,6 +71,7 @@ from typing import Any
 from application.knowledge.knowledge_search import EXAMPLE, Embedding, Record
 from application.questions.answer_scope import Relations, case_readable, relations
 from application.questions.question_store import Question
+from application.questions.verified_reference import asked_on
 from application.questions.verified_store import (
     FORMAT,
     CaseTexts,
@@ -219,7 +220,7 @@ def kept_case(
     found = question.answer
     assert found is not None and found.sql
     rev = answer_rev(question)
-    day = question.reference_day or confirmed_at.date()
+    day = asked_on(question)
     case = VerifiedQuery(
         id=case_id(question.id, rev),
         project_id=question.project_id,
