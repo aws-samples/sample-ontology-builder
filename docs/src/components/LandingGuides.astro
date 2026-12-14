@@ -1,0 +1,188 @@
+---
+import { Image } from 'astro:assets';
+import documentView from '../content/docs/assets/documents.png';
+import graphView from '../content/docs/assets/knowledge-graph.png';
+import answerView from '../content/docs/assets/answer.png';
+
+const guides = [
+  {
+    title: 'Analyze documents',
+    description: 'Find definitions and rules in a document, then read the passages they came from.',
+    href: './en/documents/',
+    image: documentView,
+    frame: 'document',
+  },
+  {
+    title: 'Explore the ontology',
+    description: 'Follow the links between business concepts, database tables and source documents.',
+    href: './en/graph/',
+    image: graphView,
+    frame: 'graph',
+  },
+  {
+    title: 'Trace an answer',
+    description: 'See how a question becomes a query, and inspect the calculation behind the result.',
+    href: './en/answering/',
+    image: answerView,
+    frame: 'answer',
+  },
+];
+---
+
+<section id="guides" class="guides not-content" aria-labelledby="guides-title">
+  <div class="guide-heading">
+    <h2 id="guides-title">Explore the guides</h2>
+    <a class="features-link" href="./en/features/">All features <span aria-hidden="true">→</span></a>
+  </div>
+  <ul class="guide-list">
+    {guides.map((guide) => (
+      <li>
+        <a class="guide-card" href={guide.href}>
+          <div class:list={['preview', `preview-${guide.frame}`]} aria-hidden="true">
+            <Image
+              src={guide.image}
+              alt=""
+              widths={[600, 960, 1440]}
+              sizes="(min-width: 76rem) 58rem, (min-width: 52rem) 75vw, (min-width: 36rem) 92vw, 220vw"
+              format="webp"
+            />
+          </div>
+          <div class="card-copy">
+            <h3>{guide.title} <span aria-hidden="true">↗</span></h3>
+            <p>{guide.description}</p>
+          </div>
+        </a>
+      </li>
+    ))}
+  </ul>
+</section>
+
+<style>
+  .guides {
+    --guide-border: color-mix(in srgb, var(--sl-color-gray-5) 62%, var(--sl-color-bg));
+    --guide-accent: light-dark(#176982, #95daf4);
+    margin: 0;
+    padding-block: clamp(2.5rem, 4vw, 3.5rem) 2rem;
+    scroll-margin-top: calc(var(--sl-nav-height) + 1rem);
+  }
+
+  .guide-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.6rem 1.5rem;
+    margin-bottom: 1.25rem;
+  }
+
+  .guide-heading h2,
+  .guide-card h3 {
+    margin: 0;
+    color: var(--sl-color-white);
+    font-weight: 600;
+    line-height: 1.18;
+  }
+
+  .guide-heading h2 {
+    font-size: clamp(1.7rem, 3.2vw, 2.5rem);
+    letter-spacing: -0.045em;
+  }
+
+  .features-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4em;
+    padding-block: 0.35rem;
+    color: var(--guide-accent);
+    font-size: 0.9rem;
+    font-weight: 550;
+    text-decoration: none;
+  }
+
+  .features-link:hover { text-decoration: underline; }
+
+  .guide-list {
+    display: grid;
+    gap: 1.15rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .guide-list li { min-width: 0; }
+
+  .guide-card {
+    display: grid;
+    align-content: start;
+    height: 100%;
+    border: 1px solid var(--guide-border);
+    border-radius: 1rem;
+    background: color-mix(in srgb, var(--sl-color-gray-6) 28%, var(--sl-color-bg));
+    color: inherit;
+    text-decoration: none;
+    transition: border-color 140ms ease;
+  }
+
+  .guide-card:hover { border-color: var(--guide-accent); }
+
+  .guide-card:focus-visible,
+  .features-link:focus-visible {
+    outline: 2px solid var(--guide-accent);
+    outline-offset: 0.25rem;
+  }
+
+  .preview {
+    position: relative;
+    overflow: hidden;
+    aspect-ratio: 2.12;
+    border-radius: calc(1rem - 1px) calc(1rem - 1px) 0 0;
+    background: #111821;
+  }
+
+  .preview img {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: var(--zoom);
+    max-width: none;
+    height: auto;
+    transform: translate(var(--left), var(--top));
+  }
+
+  /* Frame the glossary passage, connected concepts and chart in the source screenshots. */
+  .preview-document { --zoom: 230%; --left: -36%; --top: -35%; }
+  .preview-graph { --zoom: 230%; --left: -14%; --top: -49%; }
+  .preview-answer { --zoom: 220%; --left: -22%; --top: -6%; }
+
+  .card-copy { padding: 1.15rem 1.2rem 1.3rem; }
+
+  .guide-card h3 {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 1.25rem;
+    letter-spacing: -0.025em;
+  }
+
+  .guide-card h3 span {
+    color: var(--guide-accent);
+    font-size: 0.95em;
+    font-weight: 500;
+  }
+
+  .guide-card p {
+    margin: 0.55rem 0 0;
+    color: var(--sl-color-gray-2);
+    font-size: 0.94rem;
+    line-height: 1.55;
+  }
+
+  @media (min-width: 36rem) and (max-width: 51.999rem) {
+    .guide-card { grid-template-columns: 40% 1fr; align-content: stretch; }
+    .preview { aspect-ratio: auto; border-radius: calc(1rem - 1px) 0 0 calc(1rem - 1px); }
+  }
+
+  @media (min-width: 52rem) {
+    .guide-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+</style>
