@@ -429,3 +429,114 @@ def test_a_star_of_two_sources_holding_the_name_is_not_read():
         "SELECT ROUND(x.h, 2) AS r FROM (SELECT * FROM a, b) AS x"
     )
     assert "FORMAT" not in exact_numbers(sql, READINGS)
+
+
+def test_only_final_precision_may_cross_a_star_to_rank_on_the_underlying_measure():
+    from core.query.exact_numbers import final_rounding
+
+    sql = (
+        "WITH a AS (SELECT probe, ROUND(score, 2) AS rating FROM lab.readings), "
+        "b AS (SELECT *, CASE WHEN rating > 8 THEN 'high' ELSE 'other' END AS band FROM a) "
+        "SELECT probe, rating, RANK() OVER (ORDER BY rating DESC) AS pos FROM b "
+        "ORDER BY probe"
+    )
+
+    def result(instruction):
+        query = exact_numbers(sql, READINGS, final_precision=final_rounding([instruction]))
+        return dict((k, (v, rank)) for k, v, rank in _ran(loaded(READINGS, ROWS), query))
+
+    display = "Rank by rating. Round the final rating to 2 decimals."
+    separated = result(display)
+    assert separated["a"] == (8.0, 3) and separated["d"] == (8.0, 2)
+    for contrary in (
+        "Round the final rating to 2 decimals. Rank by the rounded rating.",
+        "Rank by rating. Round the final rating to 2 decimals. "
+        "Use the displayed score to determine ranks.",
+        "Rank by rating. Round the final rating to 2 decimals. "
+        "Scores that look identical must share a position.",
+        "Rank by rating. Round the final rating to 2 decimals. "
+        "Ranking uses the one-decimal scores.",
+        "Rank by rating. For another report only, round the final rating to 2 decimals.",
+        "Rank by rating. Round the final rating to 2 decimals. Use their rounded values for that.",
+        "Rank by rating. Round the final rating to 2 decimals. "
+        "Group matching displayed scores together in the leaderboard.",
+        "Rank by rating. Round the final rating to 2 decimals. "
+        "Apply the precision to the scores first, then assign places.",
+        "Rank by rating. The manual says “Round the final rating to 2 decimals.”",
+        "Rank by rating. Round the final rating to 2 decimals. 반올림한 점수가 같으면 같은 순위로.",
+        "Rank by rating. Round the final rating to 2 decimals. 表示値に基づいて順位を付ける。",
+        "Round the final rating to 2 decimals, then tie the rounded values.",
+        "Use two decimals.",
+        "Round the final other metric to 2 decimals.",
+    ):
+        tied = result(contrary)
+        assert tied["a"] == tied["d"] == (8.0, 2)
+
+
+@pytest.mark.parametrize(
+    "outer",
+    [
+        "SELECT * FROM b",
+        "SELECT COUNT(DISTINCT *) FROM b",
+        "SELECT AVG(rating) FROM b",
+        "SELECT rating, COUNT(*) FROM b GROUP BY rating",
+        "SELECT rating FROM b UNION ALL SELECT rating FROM b",
+        "SELECT a.rating FROM b AS a JOIN b AS c ON a.rating = c.rating",
+    ],
+)
+def test_forwarded_rounded_values_can_also_have_independent_meanings(outer):
+    sql = (
+        "WITH a AS (SELECT probe, ROUND(score, 2) AS rating FROM lab.readings), "
+        "b AS (SELECT * FROM a) " + outer
+    )
+    # Everywhere the intermediate value remains observable, retain the original rounding.
+    assert exact_numbers(sql, READINGS, final_precision="rating") == exact_numbers(sql, READINGS)
+
+
+def test_rank_input_never_changes_a_filter_by_the_displayed_score():
+    from core.query.exact_numbers import final_rounding
+
+    rows = {
+        "lab.readings": [(x, s, 0, 1, 1, 1) for x, s in [("A", 1.04), ("B", 1.03), ("C", 1.09)]]
+    }
+    sql = (
+        "WITH p AS (SELECT probe, ROUND(score,1) AS rating FROM lab.readings), "
+        "w AS (SELECT *,RANK() OVER(ORDER BY rating DESC) AS pos FROM p) "
+        "SELECT probe,rating,pos FROM w WHERE rating>1.0 ORDER BY probe"
+    )
+    words = [
+        "Rank by rating. Round the final rating to 1 decimal place. "
+        "Include only rows whose displayed rating is above 1."
+    ]
+    for precision in ("", final_rounding(words)):
+        assert _ran(
+            loaded(READINGS, rows), exact_numbers(sql, READINGS, final_precision=precision)
+        ) == [("C", 1.1, 1)]
+
+
+def test_rank_cannot_add_a_column_to_a_distinct_producer():
+    sql = (
+        "WITH p AS (SELECT DISTINCT ROUND(score, 1) AS rating FROM lab.readings), "
+        "w AS (SELECT *,RANK() OVER(ORDER BY rating DESC) AS pos FROM p) "
+        "SELECT rating,pos FROM w ORDER BY rating"
+    )
+    assert exact_numbers(sql, READINGS, final_precision="rating") == exact_numbers(sql, READINGS)
+
+
+def test_named_columns_on_a_reader_fix_its_positional_schema():
+    sql = (
+        "WITH a AS (SELECT probe,ROUND(score,2) AS rating FROM lab.readings), "
+        "b AS (SELECT *,RANK() OVER(ORDER BY rating DESC) AS pos FROM a AS x(probe,rating)) "
+        "SELECT probe,rating,pos FROM b"
+    )
+    assert exact_numbers(sql, READINGS, final_precision="rating") == exact_numbers(sql, READINGS)
+
+
+@pytest.mark.parametrize("display", ["other AS rating", "0 AS rating"])
+def test_rank_cannot_borrow_an_output_label_from_another_measure(display):
+    sql = (
+        "WITH a AS (SELECT probe,ROUND(score,2) AS rating,price AS other FROM lab.readings), "
+        "b AS (SELECT *,RANK() OVER(ORDER BY rating DESC) AS pos FROM a) "
+        f"SELECT probe,{display},pos FROM b"
+    )
+    assert exact_numbers(sql, READINGS, final_precision="rating") == exact_numbers(sql, READINGS)
