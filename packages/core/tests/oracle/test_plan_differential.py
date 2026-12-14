@@ -22,9 +22,11 @@ from oracle.generator import (
     CONDITION_KINDS,
     CONDITION_REFUSED,
     DAY_SENSE_KINDS,
+    DECIMALS_KINDS,
     EXPRESSION_KINDS,
     INNER_KINDS,
     JOIN_DAY_KINDS,
+    LIST_KINDS,
     OVERALL_KINDS,
     PAY,
     PAY_COPY,
@@ -41,11 +43,13 @@ from oracle.generator import (
     code_set_example,
     condition_example,
     day_sense_example,
+    decimals_example,
     expression_example,
     first_value_over_example,
     identity_example,
     inner_example,
     joined_day_example,
+    list_example,
     over_example,
     overall_example,
     partitioned_example,
@@ -250,6 +254,77 @@ def test_the_other_figure_shapes_answer_as_the_interpreter_counts(kind):
             wrong.append((i, out.kind, out.detail[:200]))
     print(kind, dict(kinds))
     assert kinds["match"] >= n // 3, dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+# The list kinds both refuse by definition, and the one left unplanned (a fraction's text
+# is the engine's own, so neither defines it).
+LIST_REFUSED = ("no_column", "compared")
+
+
+@pytest.mark.parametrize("kind", LIST_KINDS)
+def test_values_joined_in_one_text_answer_as_the_interpreter_counts(kind):
+    """Definition table agg.list: each group's values of one column (a row's each time, one
+    of none left out, none at all NULL) in the order said or their own, joined by the
+    separator, and the first n of an inner query joined in their ranking's order; no
+    column, a comparison with a number refused by both; a fraction's text unplanned."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = list_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unsupported"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("list", kind, dict(kinds))
+    if kind in LIST_REFUSED:
+        assert kinds["refused_both"] == n, dict(kinds)
+    elif kind == "fraction":
+        # Uncovered: a period on a table of two dates, refused first by both.
+        assert kinds["unplanned"] + kinds["uncovered"] == n, dict(kinds)
+        assert kinds["unplanned"] >= n // 2, dict(kinds)
+    else:
+        assert kinds["match"] >= n * 3 // 4, dict(kinds)
+        assert not kinds["unplanned"], dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+DECIMALS_REFUSED = ("inner", "text", "labels")
+
+
+@pytest.mark.parametrize("kind", DECIMALS_KINDS)
+def test_figures_shown_in_so_many_decimal_places_answer_as_the_interpreter_counts(kind):
+    """Definition table measure.decimals: each figure asked in so many places shown rounded
+    to them, half away from zero, as the decimal it stands for; the order, the first n, a share's
+    places as its percentage's, a series cut to its newest buckets and an outer figure over
+    an inner query read the value before; an inner figure's places, a text's, a day's or a
+    label's refused by both. The main grammar's figures drawn rounded or not are what they
+    are without places (their known differences, _known), never a difference of places."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = decimals_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if kind == "drawn":
+            # Refused or unplanned by its other fields as it is without places, never by these.
+            failed = (
+                out.kind in ("mismatch", "compiled_undefined", "crash") and not _known(ex, out)
+            ) or (out.kind in ("unsupported", "unplanned") and "decimals" in out.detail)
+        else:
+            failed = out.kind in ("mismatch", "compiled_undefined", "crash", "unsupported")
+        if failed:
+            wrong.append((i, out.kind, out.detail[:200]))
+    print("decimals", kind, dict(kinds))
+    if kind in DECIMALS_REFUSED:
+        assert kinds["refused_both"] == n, dict(kinds)
+    elif kind == "drawn":
+        assert kinds["match"] >= n // 2, dict(kinds)
+    else:
+        assert kinds["match"] >= n * 3 // 4, dict(kinds)
+        assert not kinds["unplanned"], dict(kinds)
     assert not wrong, wrong[:5]
 
 

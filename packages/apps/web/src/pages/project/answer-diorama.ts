@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { scenePalette } from '../../components/diorama/scene-palette';
+import { returnedRole } from '../../lib/answer-values';
+import { toNumber } from '../../lib/format';
 import { internalColumn } from '../../lib/identifier-reference';
 import type { Flight, Place } from '../../components/diorama/atoms';
 import type { AnswerRead } from '../../lib/answer-basis';
@@ -397,16 +399,12 @@ export function answerModel(
 /** The answer's column its bars stand for: the last one whose values are numbers. */
 function numericColumn(answer: Answer): number {
   for (let c = answer.columns.length - 1; c >= 0; c--) {
+    const role = returnedRole(answer, c);
+    if (role && role !== 'unknown' && role !== 'measure') continue;
     const values = answer.rows.map((r) => r[c]).filter((v) => v !== null && v !== '');
     if (values.length && values.every((v) => toNumber(v) !== null)) return c;
   }
   return -1;
-}
-
-function toNumber(v: string | null | undefined): number | null {
-  if (v === null || v === undefined || v === '') return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
 }
 
 const hash = (n: number) => {
@@ -414,11 +412,14 @@ const hash = (n: number) => {
   return x - Math.floor(x);
 };
 
-/** A value as a reader takes it in at a glance: 182000000 as 1.8억 (182M). */
+/** A value as a reader takes it in at a glance: 182000000 as 1.8억 (182M); a zero, or a
+ * value below zero that rounds to one, as 0, never -0. */
 function compact(v: string | null | undefined): string {
   const n = toNumber(v);
   if (n === null) return v ?? '-';
-  return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(
-    n,
-  );
+  return new Intl.NumberFormat(undefined, {
+    notation: 'compact',
+    maximumFractionDigits: 1,
+    signDisplay: 'negative',
+  }).format(n);
 }

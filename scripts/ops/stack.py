@@ -75,10 +75,27 @@ def add(commands: Commands) -> None:
     indexing.add_argument("--apply", action="store_true", help="index; without, only count")
     indexing.add_argument("--project", help="one project; every project without it")
     indexing.set_defaults(handler=knowledge_index)
+    cases = commands.add_parser("cases-index")
+    cases.add_argument("--apply", action="store_true", help="prepare; without, only count")
+    cases.add_argument("--project", help="one project; every project without it")
+    cases.set_defaults(handler=cases_index)
     texts = commands.add_parser("texts-backfill")
     texts.add_argument("--apply", action="store_true", help="write; without, only count")
     texts.add_argument("--project", help="one project; every project without it")
     texts.set_defaults(handler=texts_backfill)
+    formula = commands.add_parser(
+        "formulas-backfill",
+        help="carry the formulas documents write onto definitions registered before",
+    )
+    formula.add_argument("--apply", action="store_true", help="write; without, only count")
+    formula.add_argument("--project", help="one project; every project without it")
+    formula.set_defaults(handler=formulas_backfill)
+    ready = commands.add_parser(
+        "knowledge-readiness",
+        help="read only: what each project's knowledge lacks that the deployed code expects",
+    )
+    ready.add_argument("--project", help="one project; every project without it")
+    ready.set_defaults(handler=knowledge_readiness)
     graph = commands.add_parser(
         "graph-refresh",
         help="publish again the project graph's units whose heads keep no connections",
@@ -822,6 +839,54 @@ def knowledge_index(args: argparse.Namespace) -> None:
         print(line, "->", json.dumps(done))
 
 
+def cases_index(args: argparse.Namespace) -> None:
+    """Each project's confirmed cases whose words or records are not prepared for every
+    language the project offers (a language added, a case kept before records were): a
+    line each. --apply: the operator worker prepares each (verified_prepare), adding its
+    missing words and records only; nothing of another case is touched."""
+    from boto3.dynamodb.conditions import Attr as MetaAttr
+    from knoria_ops import deployed_function, deployed_settings, invoke_async, scan_all
+
+    from adapters.persistence.repository import DynamoProjectRepository
+    from adapters.persistence.search_backends import backend
+    from adapters.persistence.verified_store import DynamoVerifiedRepository
+    from application.projects.repository import knowledge_languages
+
+    settings = deployed_settings()
+    if not (backend(settings) and settings.knowledge_search):
+        sys.exit("The deployed API searches no knowledge index (KNORIA_KNOWLEDGE_SEARCH)")
+    if args.project:
+        projects = [args.project]
+    else:
+        table = boto3.resource("dynamodb").Table(settings.table_name)
+        metas = scan_all(
+            table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
+        )
+        projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    cases = DynamoVerifiedRepository(settings.table_name)
+    owners = DynamoProjectRepository(settings.table_name)
+    worker = deployed_function("OperatorWorker") if args.apply else ""
+    for project in projects:
+        languages = set(knowledge_languages(owners, project))
+        for case in cases.list(project):
+            missing = sorted(languages - set(case.texts))
+            line = (
+                f"{project} {case.id} format={case.format} status={case.status} "
+                f"missing={','.join(missing) or '-'} records={len(case.indexed)}"
+            )
+            if not missing and case.indexed:
+                print(line, "up to date")
+                continue
+            if not args.apply:
+                print(line, "(dry run)")
+                continue
+            done = invoke_async(
+                worker,
+                {"action": "verified_prepare", "project_id": project, "verified_id": case.id},
+            )
+            print(line, "->", json.dumps(done))
+
+
 def backfill_search(
     documents: DocumentRepository,
     search: DocumentSearch,
@@ -986,6 +1051,104 @@ def insights(group: str, query: str, hours: float) -> list[dict[str, str]]:
     if result["status"] != "Complete":
         sys.exit(f"Logs Insights query {result['status']}")
     return [{f["field"]: f["value"] for f in row} for row in result["results"]]
+
+
+def knowledge_readiness(args: argparse.Namespace) -> None:
+    """Read only: per project, what its active knowledge lacks that the deployed code
+    expects (application.knowledge.readiness: a JSON column never read beyond keys, a
+    registered definition without the formula its document writes), and the step that
+    brings each. Nothing is asked of a model, nothing written."""
+    from boto3.dynamodb.conditions import Attr as MetaAttr
+    from knoria_ops import deployed_settings, scan_all
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from adapters.persistence.expansion_store import DynamoExpansionRepository
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.documents.formulas_backfill import backfill
+    from application.knowledge.knowledge_store import load_snapshot
+    from application.knowledge.readiness import REFRESHES, lacking
+
+    settings = deployed_settings()
+    if args.project:
+        projects = [args.project]
+    else:
+        table = boto3.resource("dynamodb").Table(settings.table_name)
+        metas = scan_all(
+            table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
+        )
+        projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    versions = DynamoKnowledgeRepository(settings.table_name)
+    documents = DynamoDocumentRepository(settings.table_name)
+    files = S3DocumentFiles(settings.document_bucket)
+    records = DynamoExpansionRepository(settings.table_name)
+    steps = {r.name: r for r in REFRESHES}
+    for project in projects:
+        active = versions.active(project)
+        snapshot = load_snapshot(artifacts, active) if active is not None else None
+
+        def due(project: str = project) -> int:
+            counts = backfill(
+                [project], documents, files, records, lambda _: None, apply=False,
+                say=lambda _: None,
+            )  # fmt: skip
+            return int(counts[project]["due"])
+
+        found = lacking(snapshot, due)
+        version = f"v{snapshot.version}" if snapshot is not None else "no knowledge"
+        print(f"{project} {version}: {'ready' if not found else ''}")
+        for name, what in found.items():
+            print(f"  {name} (since {steps[name].since}): {', '.join(what[:8])}")
+            print(f"    step: {steps[name].step.format(project=project)}")
+
+
+def formulas_backfill(args: argparse.Namespace) -> None:
+    """Once, after the deploy that keeps the formulas documents write (2026-12-08): each
+    analyzed document's statements given the formula their segment writes, read by code,
+    and its registered definitions the formula of theirs (application.documents.
+    formulas_backfill). Without --apply it counts; nothing is asked of any model either way,
+    and only definition rows are written."""
+    from boto3.dynamodb.conditions import Attr as MetaAttr
+    from knoria_ops import deployed_settings, scan_all
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from adapters.persistence.expansion_store import DynamoExpansionRepository
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.documents.formulas_backfill import backfill
+    from application.knowledge.knowledge_store import load_snapshot
+    from core.knowledge.model import KnowledgeSnapshot
+
+    settings = deployed_settings()
+    if args.project:
+        projects = [args.project]
+    else:
+        table = boto3.resource("dynamodb").Table(settings.table_name)
+        metas = scan_all(
+            table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
+        )
+        projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    versions = DynamoKnowledgeRepository(settings.table_name)
+
+    def knowledge(project: str) -> KnowledgeSnapshot | None:
+        active = versions.active(project)
+        return load_snapshot(artifacts, active) if active is not None else None
+
+    found = backfill(
+        projects,
+        DynamoDocumentRepository(settings.table_name),
+        S3DocumentFiles(settings.document_bucket),
+        DynamoExpansionRepository(settings.table_name),
+        knowledge,
+        apply=args.apply,
+    )
+    totals: dict[str, int] = {}
+    for counts in found.values():
+        for name, n in counts.items():
+            totals[name] = totals.get(name, 0) + n
+    print(json.dumps(totals), "" if args.apply else "(dry run)")
 
 
 def texts_backfill(args: argparse.Namespace) -> None:

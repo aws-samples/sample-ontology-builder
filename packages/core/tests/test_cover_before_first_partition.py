@@ -16,6 +16,14 @@ from oracle.engine import differ
 from oracle.generator import RandomChooser, _col, _table, world
 from oracle.interpreter import interpret
 
+
+def every_bucket(d: Dimension) -> Dimension:
+    """A time dimension asked to fill: every bucket of the calendar a row, one of no rows
+    too. The tests of the calendar's own rules ask it; unasked, a bucket is a row only
+    where its group has rows (empty.zero, 2026-12-08 user ruling)."""
+    return d.model_copy(update={"fill": True})
+
+
 LOGINS = _table(
     "o.logins",
     [_col("login_on", "date", "time"), _col("player_id", "string", "identifier")],
@@ -44,7 +52,9 @@ TODAY = date(2026, 7, 3)
 
 
 def test_a_bucket_before_a_figure_tables_first_partition_is_empty_with_no_period():
-    spec = QuerySpec(answerable=True, measures=[LOGINS_COUNTED, PAID], dimensions=[BY_DAY])
+    spec = QuerySpec(
+        answerable=True, measures=[LOGINS_COUNTED, PAID], dimensions=[every_bucket(BY_DAY)]
+    )
     want = {
         (date(2026, 6, 30), 1, None),
         (date(2026, 7, 1), 0, 0),
@@ -62,7 +72,9 @@ def test_a_trend_of_one_table_starts_at_its_own_data_and_is_unchanged():
     spec = QuerySpec(
         answerable=True,
         measures=[PAID],
-        dimensions=[Dimension(table="o.pay", column="paid_on", label="일", time_grain="day")],
+        dimensions=[
+            Dimension(table="o.pay", column="paid_on", label="일", time_grain="day", fill=True)
+        ],
     )
     assert {r.values for r in interpret(SNAPSHOT, spec, ROWS).rows} == {
         (date(2026, 7, 1), 0),

@@ -56,6 +56,8 @@ class Prepared:
     images: dict[int, bytes] = field(default_factory=dict)
     # Segments whose text must be read from their image or media.
     unread: list[int] = field(default_factory=list)
+    # The complete normalized text before section cuts, for whole-line source citations.
+    section_text: str = ""
 
 
 def prepare(
@@ -221,7 +223,8 @@ def _sections(text: str) -> Prepared:
     paragraph boundaries."""
     sections: list[tuple[str, str]] = []
     title, lines = "", []
-    every = _tidy(text).split("\n")
+    section_text = _tidy(text)
+    every = section_text.split("\n")
     code = markdown.code_lines(every)
     for number, line in enumerate(every):
         heading = None if number in code else re.match(r"^#{1,3}\s+(.*)", line)
@@ -239,7 +242,7 @@ def _sections(text: str) -> Prepared:
             segments.append(Segment(index=len(segments), kind="section", title=title, text=piece))
     if not segments:
         raise UnsupportedDocument("문서에 읽을 글이 없습니다.")
-    return Prepared(segments=segments)
+    return Prepared(segments=segments, section_text=section_text)
 
 
 def _cut(text: str) -> list[str]:

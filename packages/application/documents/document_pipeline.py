@@ -117,8 +117,14 @@ from core.outside_errors import answered
 from core.source_context.materials import with_statements
 from core.source_context.model import PARSER_VERSION as SCHEMA_PARSER_VERSION
 from core.source_context.model import Material, MaterialRef, Purpose
+from core.source_context.qualified_fields import (
+    TEXT_DICTIONARIES,
+    material_parser,
+    with_qualified_fields,
+)
 from core.source_context.workbook import read_workbook
 from core.untrusted import BLOCK
+from core.validation_errors import error_text
 from core.web.structured import CODE_TIERS, read_structured
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -509,6 +515,7 @@ class DocumentPipeline:
             ref = MaterialRef(
                 document_id=document.id,
                 purpose=cast(Purpose, purpose),
+                parser_version=material_parser(media_type),
                 analysis_version=version,
                 file_version=document.file_version,
                 sha256=hashlib.sha256(original).hexdigest(),
@@ -523,6 +530,8 @@ class DocumentPipeline:
             else:
                 material = Material(ref=ref)
                 prepared = prepare(document.name, media_type, native, image_sink=image_sink)
+                if media_type in TEXT_DICTIONARIES:
+                    material = with_qualified_fields(material, prepared)
         else:
             from core.documents.bundle_reading import read_bundle_document
 
@@ -1206,6 +1215,8 @@ class DocumentPipeline:
             self.files.put_json(
                 material_key(document.project_id, material.ref), material.model_dump_json()
             )
+        if self.source_knowledge is not None:
+            self.source_knowledge.index_field_dictionaries(document, version, segments)
         self._publish_compatibility_content(document, segments)
         graph = self._write_graph(document, analysis, snapshot)
         evidence_index = (
@@ -1551,7 +1562,7 @@ class DocumentPipeline:
                     {
                         "project": project_id,
                         "document": document_id,
-                        "error": f"{type(error).__name__}: {error}"[:300],
+                        "error": f"{type(error).__name__}: {error_text(error)}"[:300],
                     }
                 ),
             )

@@ -21,6 +21,7 @@ import re
 import threading
 from collections.abc import Iterable, Iterator
 from datetime import date
+from itertools import batched
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, PrivateAttr
@@ -653,6 +654,16 @@ def _nodes(node: Any) -> Iterator[CompValue]:
             yield from _nodes(value)
 
 
+def _triple_patterns(node: CompValue) -> list[tuple[Any, Any, Any]]:
+    """A BGP's or a TriplesBlock's triple patterns, each (subject, predicate, object). A
+    BGP's entries are one each. A TriplesBlock is the parser's own: rdflib keeps the
+    pattern of an EXISTS or a NOT EXISTS as parsed (its translation is an attribute, not
+    an item _nodes reads), and an entry there is one subject's whole list (its `;`, its
+    `,`, a blank node's [ ]) as one run of terms, the subject again before each pair:
+    `?s <p1> ?a ; <p2> ?b` is s p1 a s p2 b."""
+    return [t for entry in node["triples"] for t in batched(entry, 3, strict=True)]
+
+
 def _variables(node: Any) -> set[Variable]:
     """The variables an expression reads, through casts, functions and arithmetic."""
     if isinstance(node, Variable):
@@ -876,7 +887,7 @@ def unmapped_namesakes(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
     derived: dict[Variable, set[Variable]] = {}
     for node in _nodes(algebra):
         if node.name in ("BGP", "TriplesBlock"):
-            for s, p, o in node["triples"]:
+            for s, p, o in _triple_patterns(node):
                 if p == RDF.type and o in classes and isinstance(s, Variable):
                     rows.setdefault(s, set()).add(classes[o])
                 elif p in columns:
@@ -975,7 +986,7 @@ def classes_as_properties(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]
         f"<{p}>은(는) 테이블의 클래스입니다. 속성이 아니라 `?row a <{p}>`로 쓰세요."
         for n in _nodes(algebra)
         if n.name in ("BGP", "TriplesBlock")
-        for _, p, _ in n["triples"]
+        for _, p, _ in _triple_patterns(n)
         if p in classes
     ]
 
@@ -1001,7 +1012,7 @@ def literal_mismatches(snapshot: KnowledgeSnapshot, sparql: str) -> list[str]:
     compared: list[tuple[TableKnowledge, ColumnKnowledge, str, Literal]] = []
     for node in _nodes(algebra):
         if node.name in ("BGP", "TriplesBlock"):
-            for _, p, o in node["triples"]:
+            for _, p, o in _triple_patterns(node):
                 if p in columns and isinstance(o, Variable):
                     bound[o] = columns[p]
                 elif p in columns and isinstance(o, Literal):
@@ -1079,7 +1090,7 @@ def aggregates_through_unmapped(snapshot: KnowledgeSnapshot, sparql: str) -> lis
         raise Unreadable(str(error)[:200]) from error
     reached: dict[Any, str] = {}
     triples = [
-        t for n in _nodes(algebra) if n.name in ("BGP", "TriplesBlock") for t in n["triples"]
+        t for n in _nodes(algebra) if n.name in ("BGP", "TriplesBlock") for t in _triple_patterns(n)
     ]
     for _, p, o in triples:
         if p in vias and isinstance(o, Variable):
@@ -1169,7 +1180,7 @@ def _occurrences(node: Any, held: tuple, found: list, root: bool = True) -> None
         return
     name = node.name
     if name in ("BGP", "TriplesBlock"):
-        found.append((node["triples"], held))
+        found.append((_triple_patterns(node), held))
     elif name == "Filter":
         _occurrences(node["p"], (*held, *_conjuncts(node["expr"])), found, root)
         _occurrences(node["expr"], (), found, root)

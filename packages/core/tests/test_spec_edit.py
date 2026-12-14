@@ -112,6 +112,29 @@ def test_the_order_and_the_top_kept_by_the_measure_they_rank_by():
     assert unkept(before, held_spec(d), []) == ["order", "top 2"]
 
 
+def _listing(separator: str) -> QuerySpec:
+    listed = {
+        "table": "bank.risk",
+        "aggregation": "list",
+        "column": "customer_id",
+        "separator": separator,
+        "label": "customers",
+    }
+    return spec(measures=[listed])
+
+
+def test_a_list_measure_keeps_the_characters_it_joined_by_unless_listed():
+    # The characters the person saw between the values, whether they fixed them or named
+    # the mark alone (the 2026-12-10 decision after lf1/lf2): part of what it computes.
+    for shown in (", ", ",", "\t", ""):
+        assert unkept(_listing(shown), _listing(shown), []) == []
+    before = _listing(", ")
+    for other in (",", " , ", "; ", "\t", ""):
+        assert unkept(before, _listing(other), []) == ["measure list(customer_id)"]
+    assert unkept(_listing(","), before, []) == ["measure list(customer_id)"]
+    assert unkept(before, _listing(","), [change("measures")]) == []
+
+
 def test_a_record_is_read_leniently():
     assert edit_of(None) is None
     found = edit_of(

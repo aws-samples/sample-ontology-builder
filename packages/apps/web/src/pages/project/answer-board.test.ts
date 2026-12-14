@@ -123,3 +123,24 @@ test('more values, a wider read, or no record of the read keep the board', () =>
   expect(prefersFlatView(read(3, 2), 2)).toBe(false);
   expect(prefersFlatView({ ...answer, read: null } as unknown as Answer, 2)).toBe(false);
 });
+
+test('a typed numeric key does not become the bar height when the only sort measure is internal', async () => {
+  const { answerModel } = await import('./answer-diorama');
+  const answer = {
+    rows: [['00123'], ['00234']],
+    columns: ['Station'],
+    column_schema: { version: 1, columns: [{ role: 'dimension' }] },
+  } as unknown as Answer;
+  const read = {
+    joins_complete: true,
+    knowledge_version: 1,
+    tables: [],
+    joins: [],
+    periods: [],
+    filters: [],
+    ratios: [],
+    rules: [],
+  };
+  const model = answerModel(answer, read, undefined, { hidden: '', period: () => '' });
+  expect(model.bars.map((bar) => bar.value)).toEqual([null, null]);
+});

@@ -19,7 +19,11 @@ never shown). What can be checked of it is checked by code, never by reading its
 - every column a document's definition names (its formula's or its structure's columns)
   is read by the SQL;
 - every part the writer says it applied (ToldPart, quoted from the definition) holds its
-  values, its output column and its columns in the SQL.
+  values, its output column and its columns in the SQL; a value of it that is an order as
+  an ORDER BY writes it (the DESC of "from highest to lowest") is held by the order the
+  SQL writes for the part's output, read from its parsed orders (_ordered), never by the
+  word: a value of a row that spells it ('DESC' a status) is held as written (BIRD-Interact
+  polar_3: a sort listed as DESC was sent back beside its ORDER BY lssr DESC).
 
 The SQL writer is sent back once, told exactly what is missing (direct.answer_directly;
 the SPARQL writer, for what the SQL Ontop made of it lacks: application/questions/paths.py;
@@ -44,6 +48,7 @@ from pydantic import BaseModel, Field
 from sqlglot import exp
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.written_formula import formula_said
 from core.query import value_mappings
 from core.query.notes import Note, note
 from core.query.spec import QuerySpec
@@ -85,6 +90,12 @@ _NAME_DIGITS = re.compile(r"\d+")
 # answers to what they were asked (BIRD-Interact museum_8: "(2) Use the Light Exposure
 # Thresholds." sent back as a number the spec held nowhere), no value they state.
 _ITEM_MARK = re.compile(r"(?m)(?:^|(?<=[.;!?。]))[ \t]*(?:\(\d{1,2}\)|\d{1,2}[.)])(?=[ \t])")
+# An order as an ORDER BY writes it after its key: ASC or DESC, where its nulls go (NULLS
+# FIRST, NULLS LAST), or both. SQL's own words for how a key is ordered, no value of a row;
+# one between quote marks ('DESC') is a text, and no order.
+_DIRECTION = re.compile(
+    r"(?i)\s*(?:(ASC|DESC)(?:\s+NULLS\s+(FIRST|LAST))?|NULLS\s+(FIRST|LAST))\s*"
+)
 
 
 class ToldPart(BaseModel):
@@ -121,11 +132,16 @@ class Told:
     columns: tuple[str, ...] = ()
     assumption: str = ""
     offered: tuple[str, ...] = ()
+    # A document's definition's formula as its segment writes it, and its order
+    # (written_formula.formula_said): shown beside its words, never read for what the SQL
+    # must hold (a LaTeX 10^3 is no 10 and 3 to write).
+    formula: str = ""
 
     def payload(self) -> dict[str, Any]:
         return {
             "term": self.term,
             "definition": self.words,
+            **({"formula": self.formula} if self.formula else {}),
             **({"assumption": self.assumption} if self.assumption else {}),
             **({"offered": list(self.offered)} if self.offered and not self.assumption else {}),
         }
@@ -303,13 +319,14 @@ def in_hand(
             if t.added_by != "document" or not t.source.startswith("document:"):
                 continue
             own = t.source.removeprefix("document:")
-            words = next(
-                (d.meaning for d in definitions if d.document_id == own and d.word == t.term),
-                "",
-            )
+            d = next((d for d in definitions if d.document_id == own and d.word == t.term), None)
+            words = d.meaning if d is not None else ""
             if words.strip():
                 columns = tuple(r.column for r in t.refers if r.column)
-                found.setdefault(_flat(words), Told(t.term, words.strip(), columns))
+                formula = formula_said(d.formula) if d is not None else ""
+                found.setdefault(
+                    _flat(words), Told(t.term, words.strip(), columns, formula=formula)
+                )
     return list(found.values())
 
 
@@ -340,23 +357,38 @@ def stated(words: str) -> list[float]:
 
 
 @dataclass(frozen=True)
+class _Ordering:
+    """An order a SQL writes that decides what its answer shows or holds (_orderings): the
+    outputs its key is (_flat names), whether it orders rows (a query's ORDER BY) or the
+    figure of the output it is written in (a window's, an aggregate's), descending or not,
+    its nulls first or not (where the engine puts them when the SQL does not say: Trino puts
+    them last, whichever the direction)."""
+
+    outputs: frozenset[str]
+    rows: bool
+    desc: bool
+    nulls_first: bool
+
+
+@dataclass(frozen=True)
 class _Read:
     """What a SQL holds: its literals' numbers and texts, the columns it reads, its
-    outputs, the tables it reads (their names)."""
+    outputs, the tables it reads (their names), the orders it writes (_orderings)."""
 
     numbers: frozenset[float]
     texts: frozenset[str]
     columns: frozenset[str]
     outputs: frozenset[str]
     tables: frozenset[str] = frozenset()
+    orderings: tuple[_Ordering, ...] = ()
 
 
 def _read(sql: str) -> _Read:
     try:
         tree = sqlglot.parse_one(sql, dialect="trino")
     except sqlglot.errors.ParseError:
-        texts = frozenset(t.replace("''", "'") for t in _SQL_TEXT.findall(sql))
-        return _Read(frozenset(numbers(sql)), texts, frozenset(), frozenset())
+        quoted_texts = frozenset(t.replace("''", "'") for t in _SQL_TEXT.findall(sql))
+        return _Read(frozenset(numbers(sql)), quoted_texts, frozenset(), frozenset())
     found: set[float] = set()
     texts: set[str] = set()
     for literal in tree.find_all(exp.Literal):
@@ -375,7 +407,72 @@ def _read(sql: str) -> _Read:
         frozenset(columns),
         frozenset(outputs),
         frozenset(tables),
+        _orderings(tree),
     )
+
+
+def _orderings(tree: exp.Expr) -> tuple[_Ordering, ...]:
+    """Each order `tree` writes that decides what its answer shows or holds: the outermost
+    query's ORDER BY (a set operation's too), the order its rows are shown in; a subquery's
+    that cuts its rows (LIMIT, FETCH FIRST, OFFSET), the order the rows it keeps are chosen
+    by; a window's or an aggregate's (ARRAY_AGG(x ORDER BY y), WITHIN GROUP), the order the
+    figure of the output it is written in is computed in (a rank, a running total, a list),
+    no order of the answer's rows. A subquery's ORDER BY that cuts none orders nothing the
+    answer keeps (Trino drops it), and is none."""
+    found: list[_Ordering] = []
+    for ordered in tree.find_all(exp.Ordered):
+        order = ordered.parent
+        holder = order.parent if isinstance(order, exp.Order) else order
+        if isinstance(holder, exp.Query):
+            if holder is not tree and not (holder.args.get("limit") or holder.args.get("offset")):
+                continue
+            outputs, rows = _keyed(ordered.this, holder), True
+        else:
+            outputs, rows = _figure(ordered), False
+        desc, nulls_first = bool(ordered.args.get("desc")), bool(ordered.args.get("nulls_first"))
+        found.append(_Ordering(outputs, rows, desc, nulls_first))
+    return tuple(found)
+
+
+def _keyed(key: exp.Expr, query: exp.Query) -> frozenset[str]:
+    """The outputs of `query` (_flat names) its ORDER BY `key` is: the one at its position
+    (ORDER BY 2); the one it names (an output's name, or one SELECT * passes on); each whose
+    expression it writes (ORDER BY MAX(x) of MAX(x) AS top), case, quote marks and table
+    aliases aside (_shape)."""
+    shown = query.selects
+    if isinstance(key, exp.Literal) and key.is_int:
+        at = int(key.name)
+        return frozenset({_flat(shown[at - 1].alias_or_name)} if 1 <= at <= len(shown) else ())
+    named = {_flat(key.name)} if isinstance(key, exp.Column) and not key.table else set()
+    shape = _shape(key)
+    return frozenset(named | {_flat(s.alias_or_name) for s in shown if _shape(s) == shape})
+
+
+def _figure(ordered: exp.Expr) -> frozenset[str]:
+    """The output (its _flat name) an order inside an expression (a window's, an aggregate's)
+    computes: the projection of the query it is written in; none, one written elsewhere (a
+    window in a WHERE, in an ORDER BY)."""
+    node = ordered
+    while node.parent is not None and not isinstance(node.parent, exp.Query):
+        node = node.parent
+    return frozenset({_flat(node.alias_or_name)} if node.arg_key == "expressions" else ())
+
+
+def _shape(node: exp.Expr) -> exp.Expr:
+    """`node` as an ORDER BY key and an output's expression are compared (_keyed): under its
+    alias and parentheses, each name whatever its case or quote marks (Trino's names are
+    either), a column whatever table alias it is read by."""
+    while isinstance(node, exp.Alias | exp.Paren):
+        node = node.this
+
+    def bare(n: exp.Expr) -> exp.Expr:
+        if isinstance(n, exp.Column):
+            return exp.column(n.name.casefold())
+        if isinstance(n, exp.Identifier):
+            return exp.to_identifier(n.name.casefold())
+        return n
+
+    return node.transform(bare)
 
 
 def column_names_read(sql: str) -> tuple[frozenset[str], frozenset[str]]:
@@ -430,6 +527,35 @@ def _writes(read: _Read, value: str) -> bool:
         any(_flat(t.strip(_WILDCARDS)) in told for t in read.texts)
         or bool(told & read.outputs)
         or bool(told & read.columns)
+    )
+
+
+def _direction(value: str) -> tuple[bool | None, bool | None] | None:
+    """The order a part's `value` says, written as an ORDER BY writes it (_DIRECTION):
+    descending or not, its nulls first or not, each None where it says none; None for any
+    other value (one between quote marks among them)."""
+    said = _DIRECTION.fullmatch(value)
+    if said is None:
+        return None
+    way, nulls = said[1], said[2] or said[3]
+    return (way.upper() == "DESC" if way else None, nulls.upper() == "FIRST" if nulls else None)
+
+
+def _ordered(read: _Read, value: str, output: str) -> bool:
+    """Whether the SQL orders as `value` says (an order: _direction) what its part names: its
+    `output`, by an order of it (the rows by it, or the figure it is); naming none, the rows
+    (a query's ORDER BY). An order said with no place for the nulls holds wherever the SQL
+    puts them; one said with it, only where they go so as the SQL runs."""
+    told = _direction(value)
+    if told is None:
+        return False
+    desc, nulls_first = told
+    name = _flat(output)
+    return any(
+        (name in o.outputs if name else o.rows)
+        and (desc is None or desc == o.desc)
+        and (nulls_first is None or nulls_first == o.nulls_first)
+        for o in read.orderings
     )
 
 
@@ -501,13 +627,22 @@ def _unheld(
         declined: set[str] = set()
         for _, part in own:
             covered.update(numbers(part.quote))
-            said.update(f for v in quoted(part.quote) for f in _forms(v))
+            texts = {f for v in quoted(part.quote) for f in _forms(v)}
+            said |= texts
             if not part.applied:
                 declined |= {c.rsplit(".", 1)[-1].casefold() for c in part.columns}
                 found.append(Unheld("declined", told.term, part.quote, why=part.why_not.strip()))
                 continue
             values = part.values or [str(n) for n in stated(part.quote)] + quoted(part.quote)
-            missing = [v for v in values if not _holds(read, v) and not _writes(read, v)]
+            missing = [
+                v
+                for v in values
+                if not _holds(read, v)
+                and not _writes(read, v)
+                # One its quote writes between quote marks is a value of a row ('DESC' a
+                # status), held as written: never by the order an ORDER BY writes.
+                and (_flat(v) in texts or not _ordered(read, v, part.output))
+            ]
             if part.output and part.output.casefold() not in read.outputs:
                 missing.append(part.output)
             missing += [c for c in part.columns if not _column_read(read, c)]
@@ -791,12 +926,19 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
         return []
     definitions, written, metrics = held_to
     held = set(numbers(json.dumps([written, metrics], ensure_ascii=False)))
-    return [
-        Unheld("number", told.term, _piece(told.words, n), f"{n:g}")
-        for told in definitions
-        for n in stated(told.words)
-        if n not in held and n not in numbers(told.term)
-    ]
+    from core.query.measurement_windows import held_windows, numerical_operand
+
+    missing = []
+    for told in definitions:
+        required, durations = held_windows(snapshot, spec, told.words)
+        for n in stated(required):
+            if n in durations:
+                satisfied = numerical_operand([written, metrics], n, required, spec)
+            else:
+                satisfied = n in held or n in numbers(told.term)
+            if not satisfied:
+                missing.append(Unheld("number", told.term, _piece(told.words, n), f"{n:g}"))
+    return missing
 
 
 def spec_quotes_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:

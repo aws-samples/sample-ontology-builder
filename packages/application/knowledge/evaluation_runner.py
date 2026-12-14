@@ -212,6 +212,9 @@ class EvaluationExamples:
 
     Excluding the entire example source for just that case also excludes equivalent SQL
     or results under differently worded questions without querying the example set.
+    Every reader of a case reads it here: a case the knowledge index finds is read again
+    from this source before it is shown (verified_examples), so a generalization case is
+    written with none, whatever its records, translations or caches hold.
     """
 
     def __init__(self, source: VerifiedRepository, case: ReferenceCase) -> None:
@@ -223,7 +226,13 @@ class EvaluationExamples:
     def get(self, project_id: str, verified_id: str) -> VerifiedQuery | None:
         return None if self.held_out else self.source.get(project_id, verified_id)
 
+    def create(self, verified: VerifiedQuery) -> VerifiedQuery:
+        raise RuntimeError("평가는 학습 예시를 저장하지 않습니다.")
+
     def put(self, verified: VerifiedQuery) -> None:
+        raise RuntimeError("평가는 학습 예시를 저장하지 않습니다.")
+
+    def replace(self, verified: VerifiedQuery) -> VerifiedQuery | None:
         raise RuntimeError("평가는 학습 예시를 저장하지 않습니다.")
 
     def delete(self, project_id: str, verified_id: str) -> None:

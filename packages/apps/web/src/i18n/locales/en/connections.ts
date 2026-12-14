@@ -128,6 +128,8 @@ export default {
     no_secret: 'Choose a database account.',
     no_database: 'Enter the database name.',
     db_not_found: 'This database can no longer be found. Refresh the list.',
+    password_unreadable:
+      'The password could not be read, so nothing was made. Enter the password again on the Knoria screen and connect.',
   },
   progress: {
     title: 'Setting up the connection',

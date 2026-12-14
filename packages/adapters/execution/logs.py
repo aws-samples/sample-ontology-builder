@@ -2,7 +2,9 @@
 
 Every event carries its logger and level; a request or a worker action adds what it
 was (route, action, project) and how it went (status, milliseconds). Messages name
-what failed; values the customer's data holds are not logged.
+what failed; values the customer's data holds are not logged. An error logged is said by
+its message and its traceback, a pydantic ValidationError's by where and how each check
+failed (core.validation_errors.failures), never the input its own message quotes.
 """
 
 import json
@@ -11,7 +13,12 @@ import os
 import re
 import sys
 import traceback
+from types import TracebackType
 from typing import Any
+
+from pydantic import ValidationError
+
+from core.validation_errors import error_text, failures
 
 _FIELDS = (
     "route",
@@ -73,10 +80,38 @@ class JsonLines(logging.Formatter):
             if trace:
                 line["trace_id"] = trace.group(1)
         if record.exc_info:
-            kind, error, _ = record.exc_info
-            line["error"] = f"{kind.__name__ if kind else ''}: {error}"[:1000]
-            line["trace"] = "".join(traceback.format_exception(*record.exc_info))[-4000:]
+            kind, error, tb = record.exc_info
+            said = error if error is None else error_text(error)
+            line["error"] = f"{kind.__name__ if kind else ''}: {said}"[:1000]
+            line["trace"] = _trace(error, tb)[-4000:]
         return json.dumps(line, ensure_ascii=False, default=str)
+
+
+def _trace(error: BaseException | None, tb: TracebackType | None) -> str:
+    """The traceback as traceback.format_exception writes it, frames and messages, each
+    ValidationError in it (the error, a cause, a context, a group's) said by its failures.
+    A TracebackException prints the message it read when it was made (its private `_str`,
+    no public way to set it): those made here for this trace are rewritten before it is
+    formatted."""
+    shown = traceback.TracebackException(type(error), error, tb, compact=True)
+    pending: list[tuple[traceback.TracebackException, BaseException]] = (
+        [(shown, error)] if error is not None else []
+    )
+    while pending:
+        part, raised = pending.pop()
+        if isinstance(raised, ValidationError):
+            part._str = failures(raised)  # type: ignore[attr-defined]
+        pending += [
+            (nested, of)
+            for nested, of in (
+                (part.__cause__, raised.__cause__),
+                (part.__context__, raised.__context__),
+            )
+            if nested is not None and of is not None
+        ]
+        if part.exceptions is not None and isinstance(raised, BaseExceptionGroup):
+            pending += zip(part.exceptions, raised.exceptions, strict=True)
+    return "".join(shown.format())
 
 
 def configure(level: int = logging.INFO) -> None:
@@ -88,6 +123,7 @@ def configure(level: int = logging.INFO) -> None:
     handler.setFormatter(JsonLines())
     root.handlers = [handler]
     root.setLevel(level)
-    # Chatty libraries at warning: their requests are not what happened.
-    for name in ("botocore", "boto3", "urllib3"):
+    # Chatty libraries at warning: their requests are not what happened (the Encryption
+    # SDK's info lines say a message's encryption context).
+    for name in ("botocore", "boto3", "urllib3", "aws_encryption_sdk"):
         logging.getLogger(name).setLevel(logging.WARNING)

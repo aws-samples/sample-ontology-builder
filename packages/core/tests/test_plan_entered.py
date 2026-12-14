@@ -101,11 +101,13 @@ def test_entries_over_a_period_are_each_day_s_and_the_period_s_first_day_reads_t
             churned("entries"),
             start="2026-07-26",
             dimensions=[
-                Dimension(table="dw.users", column="base_dt", label="일", time_grain="day")
+                Dimension(
+                    table="dw.users", column="base_dt", label="일", time_grain="day", fill=True
+                )
             ],
         )
     )
-    # Each day of the period is a row, a day no one entered it said as 0.
+    # Asked to fill, each day of the period is a row, a day no one entered it said as 0.
     assert {str(d)[:10]: n for d, n in daily} == {"2026-07-26": 1, "2026-07-27": 0, "2026-07-28": 2}
 
 

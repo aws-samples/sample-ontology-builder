@@ -521,6 +521,8 @@ export default {
       '最初の解釈が質問やいただいた回答の一部を反映していなかったため、解釈し直しました。',
     figure_left_out: "'{{figure}}' は計算していません。計算に必要なもの: {{needs}}",
     constant_figure_kept: '{{measure}}はすべてのグループで{{value}}です。',
+    log_base_e: '文書の式は log の底を書いていません。この回答は自然対数（底 e）で計算しました。',
+    log_base: '文書の式は log の底を書いていません。この回答は底 {{base}} の対数で計算しました。',
     catalog_linked: '質問に関係するテーブルだけを詳しく送りました（他のテーブルは名前のみ）。',
     asked_unshown: '質問が表示を求めた{{outputs}}を、結果は求められた形で表示していません。',
     catalog_trimmed:

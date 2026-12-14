@@ -55,6 +55,11 @@ from core.source_context.model import (
     digest,
     stable_id,
 )
+from core.source_context.qualified_fields import (
+    TEXT_DICTIONARIES,
+    material_parser,
+    with_qualified_fields,
+)
 from core.source_context.schema_sheet import read_schema
 from core.source_context.terms import OTHER_DEFINITION, resolve_terms, suggest_terms
 from core.source_context.workbook import with_code_tables
@@ -294,6 +299,7 @@ class ContextService:
                 ref = MaterialRef(
                     document_id=doc.id,
                     purpose=selected.purpose,
+                    parser_version=material_parser(doc.media_type),
                     analysis_version=doc.analysis_version or 0,
                     file_version=doc.file_version,
                     sha256=hashlib.sha256(original).hexdigest(),
@@ -348,6 +354,11 @@ class ContextService:
         else:
             analysis = load_analysis(self.files, doc.project_id, doc.id, ref.analysis_version)
             result = with_statements(Material(ref=ref), analysis.statements)
+            if doc.media_type in TEXT_DICTIONARIES:
+                from core.documents.prepare import prepare
+
+                native = prepare(doc.name, doc.media_type, original)
+                result = with_qualified_fields(result, native)
             if doc.media_type == XLSX:
                 # A workbook's code tables, whatever it was attached as (code_table).
                 result, unread = with_code_tables(result, original, headers)

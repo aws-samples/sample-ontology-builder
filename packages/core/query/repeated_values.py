@@ -17,7 +17,7 @@ from rdflib.plugins.sparql.parserutils import CompValue
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.knowledge.ontop_rows import mapped_joins, mapped_tables
 from core.knowledge.rdf import column_property, join_property, table_class
-from core.query.sparql import Unreadable, _nodes, _variables, parse
+from core.query.sparql import Unreadable, _nodes, _triple_patterns, _variables, parse
 
 # The aggregates a row met twice changes; a distinct one, a lowest or a highest it does not.
 _REPEATED = ("Aggregate_Sum", "Aggregate_Avg", "Aggregate_Count")
@@ -175,7 +175,7 @@ def _triples(node: object, optional: bool) -> Iterator[tuple[Triple, bool]]:
         return
     name = node.name
     if name in ("BGP", "TriplesBlock"):
-        for triple in node["triples"]:
+        for triple in _triple_patterns(node):
             yield triple, optional
     elif name == "LeftJoin":
         yield from _triples(node["p1"], optional)

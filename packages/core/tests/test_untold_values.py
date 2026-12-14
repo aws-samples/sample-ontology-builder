@@ -86,6 +86,15 @@ def test_a_value_the_question_a_term_a_metric_or_a_label_says_is_kept():
     assert untold(KNOWN, "Lower flows", _listed('FILTER(?l = "Low")')) == ["flows.level = 'Low'"]
 
 
+def test_a_value_in_a_not_exists_list_is_read_as_with_its_triples_one_per_line():
+    """rdflib keeps a FILTER (NOT) EXISTS's pattern as parsed: one subject's `;` list is one
+    run of its terms (s p1 o1 s p2 o2), read as its triples."""
+    lines = _listed(f'FILTER NOT EXISTS {{ ?r <{LEVEL}> ?x . ?r <{CHECK}> "Failed" }}')
+    listed = lines.replace(f"?x . ?r <{CHECK}>", f"?x ; <{CHECK}>")
+    assert untold(KNOWN, "flows", listed) == ["flows.check_status = 'Failed'"]
+    assert untold(KNOWN, "flows", lines) == ["flows.check_status = 'Failed'"]
+
+
 def test_a_computed_label_and_a_number_are_not_conditions_on_a_value():
     labelled = (
         f'SELECT ?id (IF(?l = "High", 3, 1) AS ?w) WHERE {{ ?r a <{CLASS}> ; <{LEVEL}> ?l ; '

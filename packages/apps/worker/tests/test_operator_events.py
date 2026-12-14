@@ -84,6 +84,7 @@ def test_the_operator_actions_are_the_worker_s_and_the_ops_script_s():
         "publish",
         "source_query",
         "knowledge_index",
+        "verified_prepare",
     }
     assert set(ACTIONS).isdisjoint(OPERATOR)
     # The ops script and its commands' modules (scripts/ops/).

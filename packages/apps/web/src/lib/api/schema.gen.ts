@@ -339,6 +339,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/connections/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Connection */
+        post: operations["start_connection_projects__project_id__connections_start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/connections": {
         parameters: {
             query?: never;
@@ -349,8 +366,7 @@ export interface paths {
         /** List Connections */
         get: operations["list_connections_projects__project_id__connections_get"];
         put?: never;
-        /** Start Connection */
-        post: operations["start_connection_projects__project_id__connections_post"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1264,10 +1280,16 @@ export interface paths {
         put?: never;
         /**
          * Verify
-         * @description An editor confirms an answer is right: its question and SQL become an example that
-         *     questions alike are answered with, when the model writes their SQL, and a reference
-         *     case expecting the values it gave (_keep_as_reference). Confirming again an answer
-         *     whose case was taken away keeps it again.
+         * @description An editor confirms an answer is right: it is kept as a case (verified_examples), the
+         *     computation questions alike are written with, its spec where the QuerySpec computed it,
+         *     else its SQL; and a reference case expecting the values it gave (_keep_as_reference).
+         *     The same answer confirmed again, or by two editors at once, is one case: confirming it
+         *     again keeps the case it was (its reference case kept, if none is), never one checked
+         *     anew. A case no longer shown (its documents' definitions changed since, or kept before
+         *     they were recorded; the knowledge computing it otherwise) is not brought back so: the
+         *     question asked again is read with the knowledge and definitions as they are now, and
+         *     that new answer confirmed is a case of its own. Its words in the project's languages
+         *     and its search records are prepared in the worker after.
          */
         post: operations["verify_projects__project_id__questions__question_id__verify_post"];
         delete?: never;
@@ -1283,7 +1305,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Verified */
+        /**
+         * List Verified
+         * @description The cases the editor may read: each made within a scope theirs covers, its SQL read
+         *     within it (answer_scope.case_readable), as a case is shown to a writer.
+         */
         get: operations["list_verified_projects__project_id__verified_get"];
         put?: never;
         post?: never;
@@ -1305,7 +1331,9 @@ export interface paths {
         post?: never;
         /**
          * Delete Verified
-         * @description An example that no longer holds (the knowledge changed under it) is taken away.
+         * @description An example that no longer holds (the knowledge changed under it) is taken away: its
+         *     case, then its records in every language (a record left behind is no case's: a search
+         *     reads the case again before showing it).
          */
         delete: operations["delete_verified_projects__project_id__verified__verified_id__delete"];
         options?: never;
@@ -4440,11 +4468,23 @@ export interface components {
             asked: string;
             /**
              * Form
-             * @description value: 행마다 값 하나. list: 사용자가 값들을 배열·목록 하나로 한 칸에 달라고 했을 때. object: 사용자가 이름 붙은 값들을 객체(JSON 등) 하나로 한 칸에 달라고 했을 때
+             * @description value: 행마다 값 하나 ('목록', list라는 말만으로는 행마다 하나씩). joined: 사용자가 값들을 이어 붙인 텍스트 하나로 한 칸에 달라고 했을 때(쉼표로 연결; comma-separated; カンマ区切り; 한 문자열로): 값과 값 사이의 문자는 separator에. list: 사용자가 값들을 배열(JSON 배열 등) 하나로 한 칸에 달라고 했을 때. object: 사용자가 이름 붙은 값들을 객체(JSON 등) 하나로 한 칸에 달라고 했을 때
              * @default value
              * @enum {string}
              */
-            form: "value" | "list" | "object";
+            form: "value" | "joined" | "list" | "object";
+            /**
+             * Separator
+             * @description joined일 때 값과 값 사이에 쓸 문자 그대로 (부호의 이름이 아니라 그 문자). 부호만 말했으면(쉼표로 연결; comma-separated; カンマ区切り) 글에서 쓰는 대로 부호와 그 뒤 공백 하나 (', ', '; '). 사용자가 문자를 정했으면 그 문자 그대로: 따옴표로 준 문자, 공백 없이(','), 탭, 줄바꿈, 구분자 없이(비움). CSV는 그 쉼표(',')만: 값을 CSV처럼 따옴표로 감싸거나 이스케이프하지 않는다. 구분자를 말하지 않았거나 joined가 아니면 비움
+             * @default
+             */
+            separator: string;
+            /**
+             * Separator Exact
+             * @description joined일 때 사용자가 값 사이의 문자를 정했으면 true (따옴표로 준 문자, 공백 없이, 탭, 줄바꿈, 구분자 없이, CSV): 그 문자 그대로만 맞음. 부호만 말했거나 구분자를 말하지 않았으면 false: 부호 앞뒤 공백 하나까지는 같은 구분자
+             * @default false
+             */
+            separator_exact: boolean;
             /**
              * Keys
              * @description object일 때 사용자가 말한 키 이름들, 말한 그대로. 말하지 않았으면 비움
@@ -4850,6 +4890,20 @@ export interface components {
             title: string;
             /** Question */
             question: string;
+        };
+        /**
+         * CaseTexts
+         * @description A case's words in one language, as its search finds it: its question and what it
+         *     computes, and the digest of the words they were prepared from (`basis`): a
+         *     preparation of words changed since is prepared again (verified_examples.prepared).
+         */
+        CaseTexts: {
+            /** Question */
+            question: string;
+            /** Computes */
+            computes: string;
+            /** Basis */
+            basis: string;
         };
         /** Cases */
         Cases: {
@@ -5705,6 +5759,7 @@ export interface components {
              * @default []
              */
             json_fields: components["schemas"]["JsonField"][];
+            json_sample?: components["schemas"]["JsonSample"] | null;
             /**
              * Json Beyond Keys Read
              * @default false
@@ -5774,6 +5829,24 @@ export interface components {
             no_value_basis?: string | null;
             /** Lifecycle */
             lifecycle?: boolean | null;
+        };
+        /**
+         * ColumnsCompared
+         * @description Two columns of the same row compared with each other (definition table
+         *     cond.columns): the row's value of one with its value of the other, both of one kind (a
+         *     number with a number, a text, a date or a time with one of its own type), as stored. A
+         *     row of no value on either side holds no comparison, `!=` none either.
+         */
+        ColumnsCompared: {
+            /** @description 견주는 컬럼 (조건을 거는 행의 테이블, 또는 N:1 조인으로 닿는 테이블) */
+            column: components["schemas"]["ColumnRef"];
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "=" | "!=" | ">" | ">=" | "<" | "<=";
+            /** @description 같은 행에서 견줄 다른 컬럼 (값이 아니라 컬럼): 출발지와 도착지가 다른 행처럼 */
+            other: components["schemas"]["ColumnRef"];
         };
         /** Compare */
         Compare: {
@@ -6091,8 +6164,9 @@ export interface components {
          * ConditionTree
          * @description A node of a condition tree (definition table cond.tree): the rows where every one of
          *     its conditions holds (all_of), at least one (any_of) or none (none_of); or a leaf that
-         *     is no column's condition: a number computed on each row compared (compared), or a
-         *     group's figure compared (figure: the branches of a measure's labels only). Its other
+         *     is no column's condition: a number computed on each row compared (compared), two
+         *     columns of the row compared (columns), or a group's figure compared (figure: the
+         *     branches of a measure's labels only). Its other
          *     leaves are Conditions on a column, each read as a filter is. Exactly one of them.
          */
         ConditionTree: {
@@ -6116,6 +6190,8 @@ export interface components {
             none_of: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
             /** @description 행마다 계산한 수를 숫자나 다른 식과 견주는 조건 */
             compared?: components["schemas"]["NumbersCompared"] | null;
+            /** @description 같은 행의 두 컬럼을 서로 견주는 조건 (수가 아닌 글자·날짜 컬럼도): 어느 쪽이든 값이 없는 행은 맞지 않는다 */
+            columns?: components["schemas"]["ColumnsCompared"] | null;
             /** @description 그룹의 수치(measures의 순서)를 숫자나 다른 수치와 견주는 조건: 측정값의 labels에서만 */
             figure?: components["schemas"]["MeasureCompare"] | null;
         };
@@ -7734,6 +7810,11 @@ export interface components {
             i18n?: {
                 [key: string]: components["schemas"]["TextForm"];
             };
+            /**
+             * Formula
+             * @default
+             */
+            formula: string;
         };
         /**
          * DocumentTranslationRecord
@@ -8684,6 +8765,8 @@ export interface components {
             op?: ("+" | "-" | "*" | "/") | null;
             left?: components["schemas"]["Expression"] | null;
             right?: components["schemas"]["Expression"] | null;
+            /** @description 행마다 이 식의 제곱근. 음수이거나 값이 없으면 NULL. */
+            sqrt?: components["schemas"]["Expression"] | null;
             /** @description 조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 맞는 조건의 then, 맞는 것이 없으면 otherwise(없으면 그 행은 값이 없다) */
             case?: components["schemas"]["Case"] | null;
         };
@@ -8858,6 +8941,7 @@ export interface components {
              * @default []
              */
             json_fields: components["schemas"]["JsonField"][];
+            json_sample?: components["schemas"]["JsonSample"] | null;
             /**
              * Json Beyond Keys Read
              * @default false
@@ -9866,6 +9950,18 @@ export interface components {
             /** Prepared Prefix */
             prepared_prefix: string;
         };
+        /**
+         * JsonSample
+         * @description Counts from the separate JSON sample before and after limiting full values.
+         */
+        JsonSample: {
+            /** Nonempty Text Rows */
+            nonempty_text_rows: number;
+            /** Rows Starting With Object Brace */
+            rows_starting_with_object_brace: number;
+            /** Full Values Examined */
+            full_values_examined: number;
+        };
         /** JsonSelection */
         JsonSelection: {
             /** Table Key */
@@ -10770,14 +10866,26 @@ export interface components {
             reading?: ("entries" | "holders") | null;
             /**
              * Aggregation
-             * @description 지표가 없을 때만. first·last: 대상마다 by 컬럼 순으로 첫·마지막 행의 column 값 (예: 첫 결제의 유형)
+             * @description 지표가 없을 때만. first·last: 대상마다 by 컬럼 순으로 첫·마지막 행의 column 값 (예: 첫 결제의 유형). list: 그룹마다(차원이 없으면 전체) 행들의 column 값을 separator로 이어 붙인 한 문자열 (예: 쉼표로 이은 이름들). 행마다 하나씩이라 같은 값도 거듭 나오고, 값이 없는 행은 빼며, 값이 하나도 없으면 null
              */
-            aggregation?: ("sum" | "count" | "count_distinct" | "avg" | "min" | "max" | "median" | "p90" | "p95" | "p99") | ("first" | "last") | null;
+            aggregation?: ("sum" | "count" | "count_distinct" | "avg" | "min" | "max" | "median" | "p90" | "p95" | "p99") | ("first" | "last" | "list") | null;
             /**
              * By
-             * @description first·last의 순서 컬럼 (같은 테이블의 시간 컬럼)
+             * @description first·last의 순서 컬럼 (같은 테이블의 시간 컬럼). list에서는 질문이 순서를 말할 때만 그 순서의 컬럼 (안쪽 질의의 순위 수치 m0… 포함). 비우면 값 순
              */
             by?: string | null;
+            /**
+             * Descending
+             * @description list에서 by가 큰 값부터일 때만 true (상위 n개를 높은 순으로)
+             * @default false
+             */
+            descending: boolean;
+            /**
+             * Separator
+             * @description list의 구분자. 질문이 다른 구분자를 말할 때만 바꾼다
+             * @default ,
+             */
+            separator: string;
             /**
              * Rows In
              * @description 이 측정값에만 걸리는 rows_in: 같은 대상이 어떤 테이블에 (다음 기간에) 행이 있는 경우만 (예: 리텐션의 분자)
@@ -10825,6 +10933,11 @@ export interface components {
              * @description 결과 컬럼 이름(한국어)
              */
             label: string;
+            /**
+             * Decimals
+             * @description 질문(이나 사용자 답)이 이 수치를 소수 몇째 자리까지 보이라고 할 때만 그 자리 수 (소수 둘째 자리까지, rounded to 2 decimal places: 2. 정수로 반올림: 0). 비율을 퍼센트로 보일 때도 퍼센트의 자리 수. 순위·정렬·상위 n·다른 값의 계산은 반올림 전 값으로 한다. 말하지 않았으면 null
+             */
+            decimals?: number | null;
             /** @description 다른 측정값들로 만든 값(차이·비중·누적·증감률 등). 이때 metric·aggregation은 비운다 */
             derive?: components["schemas"]["Derived"] | null;
             /** @description 행마다 같은 대상의 직전 행까지의 시간을 값으로 삼아 aggregation으로 집계 (예: 결제 간 평균 간격). table은 그 행들의 테이블, column은 비움 */
@@ -11306,15 +11419,15 @@ export interface components {
                 [key: string]: components["schemas"]["Rule"][];
             };
         };
-        /** NewSecret */
+        /**
+         * NewSecret
+         * @description A new DB user, by its name. Its password is in no JSON body: the start form carries
+         *     it in a field CloudFront encrypts at the edge (field-level encryption), and only the
+         *     provisioner decrypts it; a password said here is not read.
+         */
         NewSecret: {
             /** Username */
             username: string;
-            /**
-             * Password
-             * @default
-             */
-            password: string;
         };
         /** Note */
         Note: {
@@ -12467,7 +12580,7 @@ export interface components {
             over?: components["schemas"]["InnerQuery"] | null;
             /**
              * Outputs
-             * @description 질문이 결과에 보여 달라고 한 것마다 하나씩, 물은 순서로, 쿼리를 쓰기 전에 적습니다. 질문의 말에 사용자가 준 뜻(terms)이 더 달라고 한 것도, 앞 결과를 이어 묻는 질문이면 앞 결과에서 남길 것도 넣습니다. 질문이 보일 것을 말하지 않았으면 비움. column은 그것을 보이는 dimensions·measures의 label 그대로. 이 스펙의 필드로 보일 수 없는 것(모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움
+             * @description 질문이 결과에 보여 달라고 한 것마다 하나씩, 물은 순서로, 쿼리를 쓰기 전에 적습니다. 질문의 말에 사용자가 준 뜻(terms)이 더 달라고 한 것도, 앞 결과를 이어 묻는 질문이면 앞 결과에서 남길 것도 (앞 결과의 모양 그대로) 넣습니다. 질문이 보일 것을 말하지 않았으면 비움. column은 그것을 보이는 dimensions·measures의 label 그대로. 이 스펙의 필드로 보일 수 없는 것(모든 행에 같은 값, 질문이 정한 이름표 등)도 적고 column은 비움
              * @default []
              */
             outputs: components["schemas"]["AskedOutput"][];
@@ -12485,7 +12598,7 @@ export interface components {
             records_from?: components["schemas"]["RecordSource"] | null;
             /**
              * Filters
-             * @description 질문의 행 조건: 모두 맞는 행만(AND). 서로 다른 컬럼의 또는(OR)·아닌(NOT)과 행마다 계산한 수의 비교는 조건 나무(any_of·all_of·none_of·compared)로
+             * @description 질문의 행 조건: 모두 맞는 행만(AND). 서로 다른 컬럼의 또는(OR)·아닌(NOT)과 행마다 계산한 수의 비교, 같은 행의 두 컬럼끼리의 비교는 조건 나무(any_of·all_of·none_of·compared·columns)로
              * @default []
              */
             filters: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
@@ -14824,6 +14937,23 @@ export interface components {
             ablate: ("documents" | "hierarchy" | "knowledge_search")[];
         };
         /**
+         * StartForm
+         * @description How the screen starts a connection: a form, so that CloudFront encrypts its
+         *     `password` field at the edge (field-level encryption on this path, the stack's
+         *     PasswordFieldEncryption) and only the provisioner reads it. `picked` is the choice as
+         *     JSON (a new user by its name alone); `password` a new user's password as CloudFront
+         *     encrypted it, passed on unread.
+         */
+        StartForm: {
+            /** Picked */
+            picked: string;
+            /**
+             * Password
+             * @default
+             */
+            password: string;
+        };
+        /**
          * Stated
          * @description Words of the question that bound what is counted, as it says them: listed by the
          *     writer, then checked by code against the question (its quote is the question's) and
@@ -15123,6 +15253,10 @@ export interface components {
              * @default {}
              */
             names: {
+                [key: string]: string;
+            };
+            /** Repeated Names */
+            repeated_names?: {
                 [key: string]: string;
             };
             /**
@@ -16313,6 +16447,39 @@ export interface components {
             confirmed_at: string;
             /** Knowledge Version */
             knowledge_version: number;
+            /**
+             * Format
+             * @default 0
+             */
+            format: number;
+            /**
+             * Answer Rev
+             * @default
+             */
+            answer_rev: string;
+            /**
+             * Conversation Id
+             * @default
+             */
+            conversation_id: string;
+            /** Reference Day */
+            reference_day?: string | null;
+            /**
+             * Status
+             * @default usable
+             * @enum {string}
+             */
+            status: "usable" | "needs_review" | "suspended";
+            /**
+             * Status Reason
+             * @default
+             */
+            status_reason: string;
+            /**
+             * Checked Version
+             * @default 0
+             */
+            checked_version: number;
         };
         /** VerifyInput */
         VerifyInput: {
@@ -17529,6 +17696,41 @@ export interface operations {
             };
         };
     };
+    start_connection_projects__project_id__connections_start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["StartForm"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedConnection"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_connections_projects__project_id__connections_get: {
         parameters: {
             query?: never;
@@ -17547,41 +17749,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ManagedConnection"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    start_connection_projects__project_id__connections_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                project_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Picked"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ManagedConnection"];
                 };
             };
             /** @description Validation Error */

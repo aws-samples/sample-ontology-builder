@@ -27,7 +27,7 @@ from core.knowledge.identifiers import canonical_tables, on_source, physical_ids
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.labels import labelled, note_names, table_families
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermRef
-from core.query import asked_outputs, spec_edit, told_parts
+from core.query import asked_outputs, joined_text, spec_edit, told_parts
 from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
@@ -64,6 +64,7 @@ from core.query.definition_choice import (
     used_definition_notes,
 )
 from core.query.definition_notes import definition_notes
+from core.query.definitions_read import read_with
 from core.query.engines import Authored, ModelSpecEngine, ReplayEngine, SpecEngine
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.execution_trace import span
@@ -72,7 +73,9 @@ from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
 from core.query.key_names import named_keys
 from core.query.like_named import spec_misread
+from core.query.meant_definitions import meant_asked
 from core.query.metric_choice import (
+    answered_namesake,
     asks_service,
     metric_asked,
     metric_choice,
@@ -345,6 +348,22 @@ class Answer(BaseModel):
     # question store writes it (question_store.stored_json). None: no crash, or an answer
     # stored before this was.
     plan_crash: PlanCrash | None = Field(default=None, exclude=True)
+    # The spec as its writer wrote it for the reading that gave this answer, the person's
+    # replies applied, before the code found its days, placed its definitions and default
+    # filters: what a confirmed answer is shown as to a later question's writer
+    # (application/questions/verified_examples.py). Never served: the question store
+    # writes it (question_store.stored_json). None: not answered by a written spec (a
+    # later path's SQL answered), or an answer stored before this was kept.
+    written: QuerySpec | None = Field(default=None, exclude=True)
+    # The definitions of its conversation in hand when it was answered, each word's digest
+    # (worked_examples.conversation_definitions): a confirmed answer is shown to another
+    # conversation only where it defines each alike. Never served, written as `written` is.
+    conversation_definitions: dict[str, str] = Field(default={}, exclude=True)
+    # The documents' definitions its question and SQL were read with, each key's digest
+    # (definitions_read.read_with): a confirmed answer is shown to a later question only
+    # while they are read alike. Never served, written as `written` is. None: it did not
+    # answer, or it was stored before they were recorded.
+    document_definitions: dict[str, str] | None = Field(default=None, exclude=True)
     # What the words of every model that wrote this answer's texts claim, quoted (said.py:
     # the spec's, a later path's and the attempts' before it): held to the SQL, the
     # measured days and the rows once the answer is whole. In-process only: never stored,
@@ -1192,6 +1211,9 @@ def _spec_path(
     # Whether a reading was sent back for a formula the question says that it does not
     # compute (the formula gate, _what_it_asks): once, in the readings' own turns.
     formula_sent = False
+    from core.query import measurement_source
+
+    source_review = measurement_source.SourceReview()
     # The restricting words sent back to be kept by what is given or asked (_sent_word_asked).
     sent_words: list[str] = []
     for attempt in itertools.count():
@@ -1317,7 +1339,21 @@ def _spec_path(
                         "reason": asked_sentence("mapping_unsaid", options="", word=word),
                     }
                 )
+        if not authored.replayed and state.via_repair is None:
+            from core.query.membership_intent import protected as has_membership
+
+            # A selected relationship or membership stays with its original population.
+            if not chooses_a_role(spec, state.snapshot) and not has_membership(spec):
+                cases = measurement_source.review(state.snapshot, spec, question, chosen=chosen)
+                if cases:
+                    spec, asking, usage = source_review.bind(spec, cases, client, model_id)
+                    result.tokens = _added(result.tokens, usage)
+                    if asking is not None:
+                        result.spec = spec
+                        return _asked_back(result, state.snapshot, asking)
         state = replace(state, written=spec)
+        # Kept with the answer this reading gives (a reading doubted keeps its own copy).
+        result.written = spec
         # A definition the person gave in this conversation, held (core.query.held): placed
         # by the code right after the spec is written, before anything reads it; written by
         # hand otherwise, or by an id held nowhere, sent back with the reading's other
@@ -2007,7 +2043,10 @@ def _spec_path(
             return asked, None
         if matched or picked_said:
             found = found.model_copy(update={"notes": [*found.notes, *picked_said, *matched]})
-        if (unshown_by := _spec_unshown(spec, compiled, found)) is not None:
+        from core.query.row_text import projected as row_text_projected
+
+        found, display_spec = row_text_projected(found, state.snapshot, spec, rows)
+        if (unshown_by := _spec_unshown(display_spec, compiled, found)) is not None:
             # An output the question asks that its result does not show as asked: a
             # column it named that is not there is sent back once (this refusal kept should
             # the reading after fail); one no field shows, or still not shown, passes on,
@@ -2042,7 +2081,15 @@ def _spec_path(
         # Compiled and run is not yet answered: read what the SQL computes against the question.
         on_step("review")
         found, verdict = _reviewed(
-            result, found, question, spec, state.snapshot, client, model_id, told=answered
+            result,
+            found,
+            question,
+            display_spec,
+            state.snapshot,
+            client,
+            model_id,
+            told=answered,
+            display_sql=found.sql if display_spec is not spec else None,
         )
         if verdict.answers:
             return found, None
@@ -2075,17 +2122,28 @@ def _spec_unshown(
     spec: QuerySpec, compiled: _Ready, found: Answer
 ) -> tuple[Answer, Fallthrough, str] | None:
     """What the spec's result does not show of what its writer recorded the question asks
-    (asked_outputs.unshown on its columns, as a later path's result is held): the answer
-    refused saying so, its rows not shown, the fall-through passing the question on, and
-    what to send back. Never served: of 45 such answers over four BIRD-Interact full runs
-    (2026-12-06/07) 2 were right, a later path's answer or none is the answer. Sent back
-    only for an output the writer named a column for that is not there (a label written
-    otherwise, a figure left out); one it left without a column (no field here shows it)
-    or asked as a list or an object (no spec shows one) is passed on as it is. None when
-    every recorded output is shown, or when the query names its own columns (a funnel)."""
+    (asked_outputs.unshown on its columns, as a later path's result is held, and on what
+    each output joins its values by: joined_text.in_spec): the answer refused saying so,
+    its rows not shown, the fall-through passing the question on, and what to send back.
+    Never served: of 45 such answers over four BIRD-Interact full runs (2026-12-06/07) 2
+    were right, a later path's answer or none is the answer. Sent back only for an output
+    the writer named a column for that is not there (a label written otherwise, a figure
+    left out), or joined text its list measure joins by another separator than recorded;
+    one it left without a column (no field here shows it), asked as a JSON array or an
+    object (no spec shows one), or asked as joined text no list measure shows, is passed
+    on as it is. Joined text a list measure shows by its separator is shown (2026-12-10:
+    held to a JSON array before, a list measure's joined text was never the spec's
+    answer). None when every recorded output is shown, or when the query names its own
+    columns (a funnel)."""
     if not spec.outputs or compiled.labels:
         return None
-    missed = asked_outputs.unshown(spec.outputs, found.columns, found.column_types, found.rows)
+    missed = asked_outputs.unshown(
+        spec.outputs,
+        found.columns,
+        found.column_types,
+        found.rows,
+        joined=joined_text.in_spec(spec),
+    )
     if not missed:
         return None
     params = {"outputs": ", ".join(asked_outputs.said(missed))}
@@ -2106,7 +2164,7 @@ def _spec_unshown(
         reason=note(ASKED_UNSHOWN, **params).text,
         sql=found.sql,
     )
-    named = [u for u in missed if u.why == "missing" and u.output.column.strip()]
+    named = [u for u in missed if u.why in ("missing", "separator") and u.output.column.strip()]
     resend = f"{asked_outputs.sent_back(named)}\n{_SPEC_UNSHOWN}" if named else ""
     return refused, fell, resend
 
@@ -2229,6 +2287,9 @@ def _what_it_asks(
     question are marked in `deferred` (_metric_asks). `narrow`: the catalog the spec was
     written over is narrower than a later path reads (_narrow), so its refusal for want of
     something goes on (SPEC_NARROW)."""
+    if (resolved_metric := answered_namesake(snapshot, spec, question)) is not spec:
+        spec = resolved_metric
+        result.spec = spec
     if not spec.answerable and spec.chat.strip() and not spec.clarify:
         # Not a question about the data (a greeting): replied to, no path after tries.
         return spec, (
@@ -3228,6 +3289,7 @@ def _reviewed(
     client: Any,
     model_id: str,
     told: list[dict[str, str]] | None = None,
+    display_sql: str | None = None,
 ) -> tuple[Answer, Review]:
     """What the SQL computes read against the question as the dialogue settled it (review,
     `told`: the person's answers to what was asked back): the answer with the review's
@@ -3236,7 +3298,7 @@ def _reviewed(
     verdict, used = review(
         question,
         read_of(spec, snapshot, found.read, spec_scope(snapshot, spec)),
-        result.sql,
+        display_sql if display_sql is not None else result.sql,
         texts(result.notes),
         found.columns,
         found.rows,
@@ -3940,7 +4002,9 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     whichever path gave it, the path's answer kept as a fall-through; one read from the
     default says so. The QuerySpec path decided it before compiling (family_choice): for
     its answers this is the backstop. A figure with another definition says which
-    (definition_notes), whichever path counted it.
+    (definition_notes), whichever path counted it. A question back of a word nothing
+    defines, whichever path asked it, first offers the document's definition the word may
+    be in other words, to confirm (_meant).
 
     A question in another of the knowledge's languages reads each item's form in it beside
     its base words (forms.asked_in: its label and synonyms as more synonyms), so a
@@ -3974,6 +4038,8 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     given = _cascade(question, snapshot, **options)
     if agree and (agreed := _options_agree(question, snapshot, given, options)) is not None:
         return agreed
+    if given.status == "needs_clarification":
+        return _meant(question, snapshot, given, options)
     if given.status != "answered" or not given.sql:
         return given
     if given.read is not None:
@@ -4139,6 +4205,34 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
     if added or notes != given.notes:
         return given.model_copy(update={"notes": [*notes, *added]})
     return given
+
+
+def _meant(
+    question: str, snapshot: KnowledgeSnapshot, given: Answer, options: dict[str, Any]
+) -> Answer:
+    """A question back, whichever path asked it, with the document's definition its word
+    may be (said in other words) offered to confirm first (meant_definitions); as it was
+    where none is, while the readings of a question back are compared (_COMPARING: those
+    runs make no model call), and once the question's time to start a model call is spent
+    (`start_by`, as a later path's)."""
+    asking = given.clarification
+    if asking is None or _COMPARING.get():
+        return given
+    start_by = options.get("start_by")
+    if start_by is not None and time.monotonic() > start_by:
+        return given
+    meant, tokens = meant_asked(
+        snapshot,
+        question,
+        asking,
+        client=options.get("client"),
+        model_id=str(options.get("model_id") or ""),
+        answered=options.get("answered"),
+    )
+    update: dict[str, Any] = {"tokens": _added(given.tokens, tokens)} if tokens else {}
+    if meant is not asking:
+        update |= {"clarification": meant, "message": meant.question}
+    return given.model_copy(update=update) if update else given
 
 
 def parent_repeat_notes(snapshot: KnowledgeSnapshot, read: Read | None) -> list[Note]:
@@ -4659,6 +4753,8 @@ def _cascade(
                 "clarification": None,
                 "fallthrough": shown,
                 "spec": spec,
+                # The spec that failed is no reading of what this SQL computed.
+                "written": None,
                 "tokens": tokens,
                 "elapsed_ms": elapsed,
                 "scanned_bytes": got.scanned_bytes,
@@ -5531,13 +5627,39 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         from core.query.refusals import to_person
 
         message = to_person(given.refusal.code, given.refusal.params, reader) or message
+    from core.query.worked_examples import conversation_definitions
+
     update: dict[str, Any] = {
         "notes": notes,
         "message": _refusal_said(given.status, checked(message), reader),
         # Every model-written text shown is held to the measured days alike: the reason
         # shown beside the answer, its question back.
         "reason_shown": checked(given.reason_shown),
+        "conversation_definitions": conversation_definitions(snapshot),
     }
+
+    def made() -> Answer:
+        """The answer as `update` makes it, with the documents' definitions it was read
+        with when it answered with SQL (definitions_read): what a confirmed case of it is
+        held to (application/questions/verified_examples)."""
+        sql = update.get("sql", given.sql)
+        if update.get("status", given.status) == "answered" and sql:
+            held = getattr(snapshot, "_document_definitions", None) or []
+            update["document_definitions"] = read_with(snapshot, held, question, sql)
+        from core.query.display_outputs import requested
+
+        found = _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
+        if found.spec is None or not found.spec.outputs or not (found.spec.sort or found.spec.top):
+            return found
+        words = [
+            *(str(t.get("question", "")) for t in options.get("history") or ()),
+            person_words() or found.question,
+        ]
+        words.extend(
+            told_parts.reply_of(str(a.get("meaning", ""))) for a in options.get("answered") or ()
+        )
+        return requested(found, words)
+
     if given.clarification is not None:
         update["clarification"] = _clarification_checked(given.clarification, checked)
     if given.spec is not None and (given.spec.reason or given.spec.assumed_terms):
@@ -5584,6 +5706,8 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
                 "status": "answered",
                 "refusal": None,
                 "total_rows": None,
+                # The recount's SQL is the code's, no reading's as its writer wrote it.
+                "written": None,
                 "sql": counted.sql,
                 "sql_pretty": _pretty(counted.sql),
                 "read": counted.read,
@@ -5628,9 +5752,9 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
             update["reason_shown"] = _off_the_days(
                 update.get("reason_shown", given.reason_shown), claimed, counted
             )
-            return _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
+            return made()
         update["notes"] = notes
-    return _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
+    return made()
 
 
 def _refusal_said(status: str, message: str, language: str | None = None) -> str:

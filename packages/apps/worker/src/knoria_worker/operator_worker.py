@@ -34,6 +34,8 @@ ACTIONS = {
     "source_query": analysis.ACTIONS["source_query"],
     # knoria_ops knowledge-index: the same run a question asks the analysis worker for.
     "knowledge_index": analysis.ACTIONS["knowledge_index"],
+    # knoria_ops cases-index: a confirmed case's words and records, as a confirmation starts.
+    "verified_prepare": analysis.ACTIONS["verified_prepare"],
 }
 
 RESULTS = "ops-results/"

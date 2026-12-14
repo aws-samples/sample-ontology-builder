@@ -13,7 +13,9 @@ script, knoria_ops is that module, and a test's stand-in for one of them is the 
     stack       live-env, cost, csp-reports, index-pending, hold-conversations,
                 search-backfill, search-cards, about-backfill, links-backfill, links-synonyms,
                 hierarchy-propose, graph-quality, search-smoke,
-                search-retokenize, knowledge-index, texts-backfill, graph-refresh
+                search-retokenize, knowledge-index, cases-index, texts-backfill,
+                formulas-backfill,
+                knowledge-readiness, graph-refresh
     leftovers   leftovers, delete-leftovers
     web         web-probe
 """

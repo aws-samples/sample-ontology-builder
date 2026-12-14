@@ -41,6 +41,7 @@ from core.query.plan.bound import (
     BoundPredicate,
     BoundRule,
     BoundSpan,
+    BoundSquareRoot,
     BoundTable,
     BoundTopShare,
     BoundTree,
@@ -691,6 +692,9 @@ class Output(Part):
         "unknown"
     )
     of: str | None = None
+    # The decimal places the figure is shown in (definition table measure.decimals): set on
+    # the answer's own outputs only (plan/decimals.py), rounded where the rows are shown.
+    decimals: int | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -1039,6 +1043,19 @@ SpineAligned = TimeSpine | Window | Trim
 _SPINE_ALIGNED = (TimeSpine, Window, Trim)
 
 
+@dataclass(frozen=True, kw_only=True)
+class Observed(Part):
+    """The calendar's rows each group has rows in (Dimension.population observed): the
+    buckets laid for no row of the group left out, after every figure read along time has
+    read them. No longer a calendar: no window reads it (I7)."""
+
+    input: SpineAligned
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.input, _SPINE_ALIGNED):
+            _refuse(self, "the observed rows are cut from a calendar")
+
+
 def spine_of(node: Part) -> TimeSpine:
     """The calendar a SpineAligned relation is aligned to."""
     while not isinstance(node, TimeSpine):
@@ -1280,6 +1297,7 @@ Relation = (
     | TimeSpine
     | Window
     | Trim
+    | Observed
     | Derive
     | Beside
     | Rank
@@ -1295,6 +1313,7 @@ _RELATIONS = (
     TimeSpine,
     Window,
     Trim,
+    Observed,
     Derive,
     Beside,
     Rank,
@@ -1430,6 +1449,8 @@ def condition_paths(c: BoundCondition, at: SpecPath) -> Iterator[SpecPath]:
     if isinstance(c, BoundTree):
         for i, inner in enumerate(c.items):
             yield from condition_paths(inner, f"{at}.{c.kind}[{i}]")
+    elif isinstance(c, BoundCompared) and c.written == "columns":
+        yield f"{at}.columns"
     elif isinstance(c, BoundCompared):
         yield f"{at}.compared"
         yield from expression_paths(c.left, f"{at}.compared.expression")
@@ -1449,6 +1470,8 @@ def expression_paths(e: BoundExpression, at: SpecPath) -> Iterator[SpecPath]:
         if e.otherwise is not None:
             yield f"{at}.case.otherwise"
             yield from expression_paths(e.otherwise, f"{at}.case.otherwise")
+    elif isinstance(e, BoundSquareRoot):
+        yield from expression_paths(e.value, f"{at}.sqrt")
     elif isinstance(e, BoundArithmetic):
         yield from expression_paths(e.left, f"{at}.left")
         yield from expression_paths(e.right, f"{at}.right")

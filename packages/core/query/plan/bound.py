@@ -33,6 +33,7 @@ Aggregation = Literal[
     "p99",
     "first",
     "last",
+    "list",
 ]
 DerivedOp = Literal[
     "difference",
@@ -205,6 +206,11 @@ class BoundArithmetic:
 
 
 @dataclass(frozen=True)
+class BoundSquareRoot:
+    value: BoundExpression
+
+
+@dataclass(frozen=True)
 class BoundCase:
     """A number chosen by ordered conditions on the row (definition table expression.case): the
     first branch whose condition holds gives its number, none `otherwise` (None: NULL)."""
@@ -216,17 +222,23 @@ class BoundCase:
 # A number on each row (definition table measure.expression): a numeric column (its own, or
 # one it reaches N:1), a number, a mapped column, two of them combined, or one of several
 # chosen by conditions on the row (expression.case).
-BoundExpression = BoundColumn | BoundNumber | BoundMapped | BoundArithmetic | BoundCase
+BoundExpression = (
+    BoundColumn | BoundNumber | BoundMapped | BoundArithmetic | BoundCase | BoundSquareRoot
+)
 
 
 @dataclass(frozen=True)
 class BoundCompared:
     """A number computed on each row compared with another (a number written: BoundNumber),
-    definition table cond.tree: a row of no number on either side holds no comparison."""
+    definition table cond.tree: a row of no number on either side holds no comparison. Two
+    columns of the row compared (cond.columns, `written` "columns") are its two sides, each
+    a column of one kind, a text or a date as well as a number."""
 
     left: BoundExpression
     op: CompareOp
     right: BoundExpression
+    # The spec's field it is written as: numbers compared, or two columns (cond.columns).
+    written: Literal["compared", "columns"] = "compared"
     # Where the spec writes it, when it is a list's own condition (nodes.read_paths): the
     # branches of one inside a tree are read by their place in it.
     source: SpecPath = ""
@@ -304,8 +316,12 @@ class TimedMeasure:
     rows_in: tuple[BoundRowsIn, ...] = ()
     # Aggregates each row's time since the subject's row before (D13).
     gap: BoundGap | None = None
-    # first/last: the column rows are ordered by (definition table agg.first_last).
+    # first/last: the column rows are ordered by (definition table agg.first_last); list:
+    # the order its values are joined in, when said (definition table agg.list).
     by: BoundColumn | None = None
+    # list: joined from the largest `by` down, and with what between them.
+    descending: bool = False
+    separator: str = ", "
     # Aggregates each row's time between two of its dates (definition table between).
     between: BoundBetween | None = None
     # Counts only its rows within a window of days of another date (definition table window).
@@ -340,6 +356,8 @@ class TimelessMeasure:
     rows_in: tuple[BoundRowsIn, ...] = ()
     gap: BoundGap | None = None
     by: BoundColumn | None = None
+    descending: bool = False
+    separator: str = ", "
     between: BoundBetween | None = None
     window: BoundWindow | None = None
     expression: BoundExpression | None = None
@@ -644,6 +662,10 @@ class BoundDimension:
     code_domain: str | None = None
     # Every bucket of the calendar is a row, one of no rows too.
     fill: bool = False
+    # Of the calendar, only the buckets the group has rows in are rows: a time bucket the
+    # question does not ask to fill (2026-12-08 user ruling, news_7). Figures read along
+    # time still read every bucket.
+    observed: bool = False
     # Two groups, the rows whose subject has rows elsewhere and those without (`column`:
     # the row's own tie column).
     rows_in: BoundRowsIn | None = None

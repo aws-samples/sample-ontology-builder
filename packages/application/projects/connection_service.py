@@ -31,7 +31,13 @@ class DiscoveryCall(Protocol):
 
 
 class ProvisionerCall(Protocol):
-    def secret(self, project_id: str, connection_id: str, username: str, password: str) -> None: ...
+    def secret(
+        self, project_id: str, connection_id: str, username: str, encrypted_password: str
+    ) -> None:
+        """The new user's secret made from its password as CloudFront encrypted it: only the
+        provisioner decrypts it. ConnectionRefused when it is no value CloudFront encrypted
+        (`password_unreadable`): nothing is made."""
+        ...
 
     def provision(self, project_id: str, connection_id: str) -> None: ...
 
@@ -44,9 +50,11 @@ STALLED = timedelta(minutes=20)
 
 
 class NewSecret(BaseModel):
+    """A new DB user, by its name. Its password is in no JSON body: the start form carries
+    it in a field CloudFront encrypts at the edge (field-level encryption), and only the
+    provisioner decrypts it; a password said here is not read."""
+
     username: str = Field(min_length=1, max_length=128)
-    # Asked only to start: a plan needs to know a new user is made, never its password.
-    password: str = Field(default="", max_length=512, repr=False)
 
 
 class Picked(BaseModel):
@@ -120,13 +128,17 @@ class ConnectionService:
         found = plan(db, self._secret(db, picked), connector_group=f"{prefix}-…", own_prefix=prefix)
         return db, found
 
-    def start(self, project_id: str, user: str, picked: Picked) -> ManagedConnection:
+    def start(
+        self, project_id: str, user: str, picked: Picked, encrypted_password: str = ""
+    ) -> ManagedConnection:
         """The connection begun: refused while a change it needs is not agreed to (the
         changes are said), or with no secret; else recorded, its secret made when a new
-        one, and the provisioner started."""
+        one (from `encrypted_password`, the new user's password as CloudFront encrypted
+        it: passed on, never read here), and the provisioner started. A password the
+        provisioner cannot read refuses it, and the record goes: nothing was made."""
         db, found = self.plan(picked)
         secret = self._secret(db, picked)
-        if secret is None or (picked.new_secret is not None and not picked.new_secret.password):
+        if secret is None or (picked.new_secret is not None and not encrypted_password):
             raise ConnectionRefused("no_secret")
         missing = [c for c in found.changes if not any(_same(c, a) for a in picked.consents)]
         if missing:
@@ -157,9 +169,13 @@ class ConnectionService:
             raise ConnectionRefused("no_database")
         self._connections.put(connection)
         if picked.new_secret is not None:
-            self._provisioner.secret(
-                project_id, connection.id, picked.new_secret.username, picked.new_secret.password
-            )
+            try:
+                self._provisioner.secret(
+                    project_id, connection.id, picked.new_secret.username, encrypted_password
+                )
+            except ConnectionRefused:
+                self._connections.delete(project_id, connection.id)
+                raise
         self._provisioner.provision(project_id, connection.id)
         return self.get(project_id, connection.id)
 

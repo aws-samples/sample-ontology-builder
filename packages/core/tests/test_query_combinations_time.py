@@ -31,6 +31,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_query import FakeModel, stated
 from test_query_semantics import DAILY_USERS, column, compiled, on_duck, run, snapshot, table
 
+
+def every_bucket(d: Dimension) -> Dimension:
+    """A time dimension asked to fill: every bucket of the calendar a row, one of no rows
+    too. The tests of the calendar's own rules ask it; unasked, a bucket is a row only
+    where its group has rows (empty.zero, 2026-12-08 user ruling)."""
+    return d.model_copy(update={"fill": True})
+
+
 SALES = table(
     "x.sales",
     [
@@ -86,24 +94,34 @@ MEASURED_ROWS = {
 
 
 def test_a_table_s_measured_days_are_the_months_of_its_calendar_and_its_cover():
-    # Without a period, the months the data covers: March, of no sale, is 0 of revenue and
-    # no average score; nothing is said to be unmeasured.
-    whole = spec([REV], [by("month")], period=None)
+    # Without a period, the months the data covers, asked to fill: March, of no sale, is 0
+    # of revenue and no average score; nothing is said to be unmeasured.
+    whole = spec([REV], [by("month", fill=True)], period=None)
     assert run(MEASURED, whole, MEASURED_ROWS) == [
         (date(2026, 2, 1), 10.0),
         (date(2026, 3, 1), 0.0),
         (date(2026, 4, 1), 30.0),
     ]
     assert [n.code for n in compiled(MEASURED, whole).notes] == []
-    scores = spec([AVERAGE], [by("month")], period=None)
+    scores = spec([AVERAGE], [by("month", fill=True)], period=None)
     assert run(MEASURED, scores, MEASURED_ROWS) == [
         (date(2026, 2, 1), 4.0),
         (date(2026, 3, 1), None),
         (date(2026, 4, 1), 2.0),
     ]
+    # Unasked, the months of sales alone (empty.zero, 2026-12-08 user ruling).
+    unasked = spec([REV, AVERAGE], [by("month")], period=None)
+    assert run(MEASURED, unasked, MEASURED_ROWS) == [
+        (date(2026, 2, 1), 10.0, 4.0),
+        (date(2026, 4, 1), 30.0, 2.0),
+    ]
     # A period past the cover: its months before the first day and after the newest are
-    # rows of no value, and said (§2.3 rule 2).
-    wider = spec([REV], [by("month")], period=Period(start=date(2026, 1, 1), end=date(2026, 5, 31)))
+    # rows of no value asked to fill, and said (§2.3 rule 2).
+    wider = spec(
+        [REV],
+        [by("month", fill=True)],
+        period=Period(start=date(2026, 1, 1), end=date(2026, 5, 31)),
+    )
     assert run(MEASURED, wider, MEASURED_ROWS) == [
         (date(2026, 1, 1), None),
         (date(2026, 2, 1), 10.0),
@@ -118,10 +136,16 @@ def test_a_table_s_measured_days_are_the_months_of_its_calendar_and_its_cover():
 def test_a_change_over_the_data_s_cover_reads_no_month_before_it():
     # With no period the calendar is the months the data covers, and nothing is before
     # them: February's change is none, and there is no January row.
-    asked = spec([REV, derived("change_rate", "증감")], [by("month")], period=None)
+    asked = spec([REV, derived("change_rate", "증감")], [by("month", fill=True)], period=None)
     assert run(MEASURED, asked, MEASURED_ROWS) == [
         (date(2026, 2, 1), 10.0, None),
         (date(2026, 3, 1), 0.0, -1.0),
+        (date(2026, 4, 1), 30.0, None),
+    ]
+    # Unasked, March is no row; April's change is still of March's 0 (empty.zero).
+    unasked = spec([REV, derived("change_rate", "증감")], [by("month")], period=None)
+    assert run(MEASURED, unasked, MEASURED_ROWS) == [
+        (date(2026, 2, 1), 10.0, None),
         (date(2026, 4, 1), 30.0, None),
     ]
 
@@ -324,14 +348,11 @@ def test_a_month_after_the_newest_day_the_data_holds_is_empty_not_0():
 def test_a_lookback_adds_no_row_to_the_months_of_the_period_filled_or_not():
     rows = {"x.sales": [sale(date(2025, 12, 5), "KR", 5.0), sale(date(2026, 1, 5), "KR", 10.0)]}
     jan_mar = Period(start=date(2026, 1, 1), end=date(2026, 3, 31))
-    # Each month of the period is a row (§2.3), filled or not: the lookback's December
-    # is read for January's previous and is no row of its own.
+    # The lookback's December is read for January's previous and is no row of its own,
+    # filled or not. Unasked, the months of rows alone (empty.zero, 2026-12-08 user
+    # ruling); filled, each month of the period (§2.3).
     asked = spec([REV, derived("previous", "직전")], [by("month")], jan_mar)
-    assert run(SHOPPED, asked, rows) == [
-        (date(2026, 1, 1), 10.0, 5.0),
-        (date(2026, 2, 1), 0.0, 10.0),
-        (date(2026, 3, 1), 0.0, 0.0),
-    ]
+    assert run(SHOPPED, asked, rows) == [(date(2026, 1, 1), 10.0, 5.0)]
     filled = spec([REV, derived("previous", "직전")], [by("month", fill=True)], jan_mar)
     assert run(SHOPPED, filled, rows) == [
         (date(2026, 1, 1), 10.0, 5.0),
@@ -432,7 +453,7 @@ def test_a_snapshot_s_share_refused_across_days_says_the_two_ways_to_ask_it():
     # Asked either way, it is answered: the grades of the last day, or of each day.
     last = asked.model_copy(update={"period": Period(start=date(2026, 7, 3), end=date(2026, 7, 3))})
     assert sorted(run(TAKEN, last, MOVED)) == [("NEW", 2, 0.666667), ("VIP", 1, 0.333333)]
-    daily = taken([USERS, derived("share", "비중", within=0)], [DAY, GRADE])
+    daily = taken([USERS, derived("share", "비중", within=0)], [every_bucket(DAY), GRADE])
     assert len(run(TAKEN, daily, MOVED)) == 6
 
 
@@ -443,9 +464,9 @@ def test_a_snapshot_s_users_of_one_day_add_up_across_its_groups():
     # The rows of the period's last day, 7/3.
     last = taken([ROWS, derived("share", "비중")], [GRADE])
     assert sorted(run(TAKEN, last, MOVED)) == [("NEW", 2, 0.666667), ("VIP", 1, 0.333333)]
-    # Each day's users, shared within the day. Every group is on every day of the period
-    # (§2.3): NEW, of no user on 7/1 and 7/2, has 0 of them there.
-    daily = taken([USERS, derived("share", "비중", within=0)], [DAY, GRADE])
+    # Each day's users, shared within the day. Asked to fill, every group is on every day of
+    # the period (§2.3): NEW, of no user on 7/1 and 7/2, has 0 of them there.
+    daily = taken([USERS, derived("share", "비중", within=0)], [every_bucket(DAY), GRADE])
     assert sorted(run(TAKEN, daily, MOVED)) == [
         (date(2026, 7, 1), "NEW", 0, 0.0),
         (date(2026, 7, 1), "VIP", 2, 1.0),
@@ -502,10 +523,10 @@ def _taken_on(*days):
 
 
 def test_a_snapshot_s_moving_average_of_no_whole_window_says_how_many_days_it_was_taken():
-    averaged = taken([ROWS, derived("moving_average", "이동", periods=2)], [DAY])
+    averaged = taken([ROWS, derived("moving_average", "이동", periods=2)], [every_bucket(DAY)])
     said = answered(TAKEN, averaged, GAPPED)
     # Read from 6/30 for 7/1's window: of its four days, 7/1 and 7/3 were taken. 7/2, a
-    # day of the period no snapshot was taken on, is a row of no value (§2.3).
+    # day of the period no snapshot was taken on, is a row of no value asked to fill (§2.3).
     assert said.rows == [
         ["2026-07-01", "2", None],
         ["2026-07-02", None, None],
@@ -556,10 +577,10 @@ LEFT = {
 
 
 def test_groups_of_the_lookback_alone_are_left_out_and_named():
-    asked = spec([REV, derived("previous", "직전")], [by("month"), COUNTRY])
+    asked = spec([REV, derived("previous", "직전")], [by("month", fill=True), COUNTRY])
     said = answered(SHOPPED, asked, LEFT)
     # The rows are the question's groups', as without the lookback's groups: each has
-    # every month of the period (§2.3), US's empty January a row of 0.
+    # every month of the period asked to fill (§2.3), US's empty January a row of 0.
     assert sorted(said.rows) == [
         ["2026-01-01", "JP", "50.0", "0.0"],
         ["2026-01-01", "KR", "10.0", "1000.0"],
@@ -707,14 +728,16 @@ def test_a_moving_average_is_of_as_many_periods_as_it_says_or_none():
     three = derived("moving_average", "이동", periods=3)
     # Without a period the calendar is the months the data covers (§2.3): February and
     # March have fewer than three months up to them, and no three-month average. April,
-    # of no rows, is a month of 0.
-    whole = run(SHOPPED, spec([REV, three], [by("month")], period=None), rows)
+    # of no rows, is a month of 0 asked to fill; unasked, no row, May's window reading it.
+    whole = run(SHOPPED, spec([REV, three], [by("month", fill=True)], period=None), rows)
     assert whole == [
         (date(2026, 2, 1), 60.0, None),
         (date(2026, 3, 1), 30.0, None),
         (date(2026, 4, 1), 0.0, 30.0),
         (date(2026, 5, 1), 90.0, 40.0),
     ]
+    unasked = run(SHOPPED, spec([REV, three], [by("month")], period=None), rows)
+    assert unasked == [whole[0], whole[1], whole[3]]
     # With one, the calendar reads the months before it: an empty month is a month of 0.
     march = Period(start=date(2026, 3, 1), end=date(2026, 5, 31))
     assert run(SHOPPED, spec([REV, three], [by("month", fill=True)], march), rows) == [

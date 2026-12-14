@@ -163,7 +163,13 @@ def test_a_calendar_is_of_the_counted_rows_period_not_of_the_rows_elsewhere():
         answerable=True,
         measures=[SUBJECTS_COUNTED],
         dimensions=[
-            Dimension(table="x.subjects", column="joined_on", label="가입월", time_grain="month")
+            Dimension(
+                table="x.subjects",
+                column="joined_on",
+                label="가입월",
+                time_grain="month",
+                fill=True,
+            )
         ],
         period=Period(start=date(2026, 7, 1), end=date(2026, 8, 31)),
         rows_in=[RowsIn(table="x.visits")],

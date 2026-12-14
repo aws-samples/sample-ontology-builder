@@ -545,6 +545,10 @@ export default {
       'The first reading left out part of the question or of your answers, so the question was read again.',
     figure_left_out: "'{{figure}}' was not calculated. It needs: {{needs}}",
     constant_figure_kept: '{{measure}} is {{value}} in every group.',
+    log_base_e:
+      "The document's formula does not write the base of its log. This answer used the natural log (base e).",
+    log_base:
+      "The document's formula does not write the base of its log. This answer used the log to base {{base}}.",
     catalog_linked:
       'Only the tables this question is about were sent in full (the others by name only).',
     asked_unshown: 'The result does not show {{outputs}} as the question asked.',

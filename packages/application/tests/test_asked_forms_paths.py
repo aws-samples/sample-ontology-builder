@@ -1,7 +1,8 @@
 """An output asked as a list or an object in one cell is no SPARQL 1.1 value (a
-GROUP_CONCAT is a string): the Ontop path passes such a question on, before Ontop or
-the warehouse is asked, so the SQL the model writes answers it in its form
-(core/query/asked_outputs.py). Synthetic; the model and Ontop are fakes."""
+GROUP_CONCAT is a string), and one asked as the values joined into one text is no
+GROUP_CONCAT's (it joins them in no set order): the Ontop path passes such a question
+on, before Ontop or the warehouse is asked, so the SQL the model writes answers it in its
+form (core/query/asked_outputs.py). Synthetic; the model and Ontop are fakes."""
 
 from datetime import date
 
@@ -60,6 +61,21 @@ def test_a_list_or_an_object_asked_is_passed_on_before_ontop_is_asked():
         [],
     )
     assert "amounts of each day" in got.message
+
+
+def test_text_asked_joined_by_a_separator_is_passed_on_before_ontop_is_asked():
+    ran: list[str] = []
+    translated: list[str] = []
+    joined = {"asked": "amounts of each day, comma-separated", "column": "s", "form": "joined"}
+    asked = [{"asked": "day", "column": "d"}, joined | {"separator": ", "}]
+    got = _path(asked, ran, translated)("날마다 금액을 쉼표로 연결해서", SNAPSHOT)
+    assert (got.status, got.failure_code, translated, ran) == (
+        "not_answerable",
+        UNWRITTEN_FORM,
+        [],
+        [],
+    )
+    assert "amounts of each day, comma-separated (joined)" in got.message
 
 
 def test_a_figure_left_out_that_no_one_was_asked_for_is_passed_on_to_be_asked():

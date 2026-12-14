@@ -55,22 +55,34 @@ def _conjuncts(condition: exp.Expression | None) -> list[exp.Expression]:
 def _origin(level: Scope, column: exp.Column, known: dict[str, str]) -> str | None:
     """The table column (database.table.column) `column` reads, through the subqueries
     and CTEs it is selected from as it is; None where it is computed (or not found)."""
+    seen: set[tuple[Scope, str, str]] = set()
     at: Scope | None = level
-    while at is not None and column.table not in at.sources:
-        at = at.parent  # a correlated column: a level around this one names it
-    if at is None:
-        return None
-    source = at.sources[column.table]
-    if isinstance(source, exp.Table):
-        table = known.get(f"{source.db}.{source.name}".lower())
-        return f"{table}.{column.name.lower()}" if table else None
-    if not isinstance(source, Scope) or not isinstance(source.expression, exp.Select):
-        return None
-    for projection in source.expression.expressions:
-        if projection.alias_or_name.lower() != column.name.lower():
+    while at is not None:
+        # A correlated reference can name an outer source. In an unqualified query
+        # sqlglot keys an anonymous derived table by ""; walking outward can return
+        # to that same table's projection. Such a loop proves no physical origin.
+        key = (at, column.table, column.name)
+        if key in seen:
+            return None
+        seen.add(key)
+        if column.table not in at.sources:
+            at = at.parent
             continue
+        source = at.sources[column.table]
+        if isinstance(source, exp.Table):
+            table = known.get(f"{source.db}.{source.name}".lower())
+            return f"{table}.{column.name.lower()}" if table else None
+        if not isinstance(source, Scope) or not isinstance(source.expression, exp.Select):
+            return None
+        for projection in source.expression.expressions:
+            if projection.alias_or_name.lower() == column.name.lower():
+                break
+        else:
+            return None
         inner = projection.this if isinstance(projection, exp.Alias) else projection
-        return _origin(source, inner, known) if isinstance(inner, exp.Column) else None
+        if not isinstance(inner, exp.Column):
+            return None
+        at, column = source, inner
     return None
 
 

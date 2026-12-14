@@ -14,15 +14,21 @@
     },
     "check": {
       "equivalent": 12,
-      "killed": 718,
-      "lived": 74,
-      "score": 90.66
+      "killed": 1543,
+      "lived": 156,
+      "score": 90.82
+    },
+    "conditions": {
+      "equivalent": 0,
+      "killed": 315,
+      "lived": 4,
+      "score": 98.75
     },
     "derived": {
       "equivalent": 0,
-      "killed": 825,
-      "lived": 164,
-      "score": 83.42
+      "killed": 1120,
+      "lived": 188,
+      "score": 85.63
     },
     "errors": {
       "equivalent": 0,
@@ -30,11 +36,23 @@
       "lived": 1,
       "score": 80.0
     },
+    "expression": {
+      "equivalent": 0,
+      "killed": 622,
+      "lived": 50,
+      "score": 92.56
+    },
     "funnel": {
       "equivalent": 0,
       "killed": 179,
       "lived": 55,
       "score": 76.5
+    },
+    "held": {
+      "equivalent": 61,
+      "killed": 1075,
+      "lived": 19,
+      "score": 98.26
     },
     "lower": {
       "equivalent": 3,
@@ -49,16 +67,16 @@
       "score": 85.66
     },
     "lower_figures": {
-      "equivalent": 13,
-      "killed": 511,
-      "lived": 27,
+      "equivalent": 21,
+      "killed": 643,
+      "lived": 34,
       "score": 94.98
     },
     "lower_nodes": {
-      "equivalent": 76,
-      "killed": 2003,
-      "lived": 297,
-      "score": 87.09
+      "equivalent": 75,
+      "killed": 2410,
+      "lived": 335,
+      "score": 87.8
     },
     "lower_relations": {
       "equivalent": 0,
@@ -85,10 +103,10 @@
       "score": 88.35
     },
     "nodes": {
-      "equivalent": 0,
-      "killed": 251,
-      "lived": 5,
-      "score": 98.05
+      "equivalent": 1,
+      "killed": 516,
+      "lived": 1,
+      "score": 99.81
     },
     "periods": {
       "equivalent": 2,
@@ -97,22 +115,22 @@
       "score": 98.87
     },
     "render": {
-      "equivalent": 74,
-      "killed": 2109,
-      "lived": 19,
-      "score": 99.11
+      "equivalent": 103,
+      "killed": 3270,
+      "lived": 27,
+      "score": 99.18
     },
     "resolve": {
       "equivalent": 0,
-      "killed": 1082,
-      "lived": 328,
-      "score": 76.74
+      "killed": 1595,
+      "lived": 463,
+      "score": 77.5
     },
     "resolve_fields": {
       "equivalent": 0,
-      "killed": 2452,
-      "lived": 372,
-      "score": 86.83
+      "killed": 3197,
+      "lived": 480,
+      "score": 86.95
     },
     "resolve_tables": {
       "equivalent": 0,
@@ -128,9 +146,9 @@
     },
     "single": {
       "equivalent": 2,
-      "killed": 1347,
-      "lived": 326,
-      "score": 80.51
+      "killed": 2015,
+      "lived": 294,
+      "score": 87.27
     },
     "top_share": {
       "equivalent": 2,

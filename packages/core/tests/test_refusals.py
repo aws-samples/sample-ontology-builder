@@ -31,7 +31,7 @@ from core.query.spec import (
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_plan_resolve import SHOP
-from test_plan_routed import PER_DAY
+from test_plan_routed import CODED, ON, PER_DAY, ROUTED
 from test_query_semantics import column, join, snapshot, table
 from test_row_identity import SALES, _known_with_identity, knowing
 
@@ -318,7 +318,7 @@ def test_the_reviewer_s_block_holds_a_code_for_each_difference_it_refuses():
         assert "{problem}" in words
 
 
-def _answered(spec: QuerySpec, *, run_sql=None, later=()):
+def _answered(spec: QuerySpec, *, run_sql=None, later=(), known=SHOP, today=TODAY):
     from core.query.answer import answer
     from core.query.engines import ReplayEngine
 
@@ -327,11 +327,11 @@ def _answered(spec: QuerySpec, *, run_sql=None, later=()):
 
     return answer(
         "질문",
-        SHOP,
+        known,
         client=None,
         model_id="m",
         run_sql=run_sql or never,
-        today=TODAY,
+        today=today,
         engine=ReplayEngine(spec),
         later=list(later),
     )
@@ -358,7 +358,7 @@ def test_the_plan_s_refusal_of_a_routed_spec_is_carried_alike(monkeypatch):
         raise Unsupported("plan.unplanned", field="over")
 
     monkeypatch.setattr(plan_compiler, "compile_plan", refused)
-    found = _answered(PER_DAY)
+    found = _answered(ROUTED, known=CODED, today=ON)
     assert found.refusal is not None
     assert (found.refusal.code, found.refusal.params) == ("plan.unplanned", {"field": "over"})
 

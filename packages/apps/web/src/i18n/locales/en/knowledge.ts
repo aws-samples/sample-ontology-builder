@@ -388,7 +388,7 @@ export default {
     total: '{{count}} changes',
     others: '+{{count}} more',
     origin: {
-      analysis: 'Made by analysing the data',
+      analysis: 'Made by analyzing the data',
       changes: 'Applied {{count}} reviewed change sets',
       restore: 'Went back to v{{version}}',
       candidate: 'What applying it over the current v{{current}} changes',
@@ -398,7 +398,7 @@ export default {
     changes: 'What this version changed',
     hideChanges: 'Hide changes',
     from: 'Changes it applied',
-    first: 'The first analysed knowledge',
+    first: 'The first analyzed knowledge',
     none: 'Nothing changed',
     restore: 'Go back to v{{version}}',
     restoreConfirm:

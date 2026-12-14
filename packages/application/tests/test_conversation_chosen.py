@@ -126,3 +126,37 @@ def test_options_differing_in_their_table_alone_pick_the_table():
     asked.answer.clarification.options[0].refers[0].values = ["NEW"]
     [marker] = chosen_of([asked, picked], turn("q3", 2))
     assert marker.startswith(VALUES)
+
+
+def test_only_the_last_visible_direct_answers_own_words_apply_to_a_row_only_followup():
+    from application.questions.conversation_state import previous_of
+    from core.query.exact_numbers import final_rounding
+
+    question = "List the ratings."
+    precision = "Rank by rating. Round the final rating to 2 decimals."
+    original = turn("q0", 0).model_copy(update={"question": question, "status": "pending"})
+    old = turn("other", 1).model_copy(update={"question": "Unrelated leaderboard"})
+    previous = turn("q1", 2, reply=TermAnswer(question_id=original.id, text=precision))
+    previous.question = question
+    previous.answer = Answer(
+        question=question,
+        knowledge_version=1,
+        engine="direct",
+        status="answered",
+        sql="SELECT rating FROM fleet.scores",
+    )
+    follow = turn("follow", 3)
+    follow.question = "Restrict the report to the north region."
+    before = previous_of([original, old, previous], follow)
+    assert before and before.rank_words == (question, precision) and not before.display_words
+    assert final_rounding(before.rank_words) == "rating"
+    for changed in (
+        original.model_copy(update={"asked_by": "another person"}),
+        original.model_copy(update={"conversation_id": "elsewhere"}),
+        original.model_copy(update={"withheld": True}),
+    ):
+        before = previous_of([changed, old, previous], follow)
+        assert before and precision not in before.rank_words
+    follow.question = "Show a new report."
+    before = previous_of([original, previous], follow)
+    assert before and not before.rank_words

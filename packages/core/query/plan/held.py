@@ -48,7 +48,7 @@ from pydantic import BaseModel, ValidationError
 
 from core.knowledge.identifiers import canonical_tables
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.held import HeldDefinition, HeldPart, held_id, split_tag
+from core.query.held import DOCUMENT_PREFIX, HeldDefinition, HeldPart, held_id, split_tag
 from core.query.notes import Note, note
 from core.query.plan.errors import PlanRefusal
 from core.query.plan.expression import bound_condition, bound_expression, exact
@@ -147,6 +147,11 @@ def _walk(value: Any, at: str = "") -> Iterator[tuple[str, BaseModel]]:
     elif isinstance(value, list):
         for i, item in enumerate(value):
             yield from _walk(item, f"{at}[{i}]")
+
+
+def unique_expression(spec: QuerySpec, expression: Expression) -> bool:
+    """A row expression occurs only once across the full spec, including filters and outputs."""
+    return sum(isinstance(node, Expression) and node == expression for _, node in _walk(spec)) == 1
 
 
 def _rewritten(value: Any, f: Rewrite, at: str = "", tree: bool = False) -> Any:
@@ -319,9 +324,12 @@ def placed(spec: QuerySpec, held: Mapping[str, HeldDefinition]) -> Placed:
         return Placed(spec)
     said = [
         *(note("held.changed", term=held[i].term) for i in dict.fromkeys(changed)),
+        # A document's formula is said as the document's (figure.document_definition_used),
+        # never as one this conversation defined.
         *(
             note("held.applied", term=held[i].term, words=held[i].words)
             for i in dict.fromkeys(found.used)
+            if not i.startswith(DOCUMENT_PREFIX)
         ),
     ]
     return Placed(_validated(out), tuple(said))
@@ -381,6 +389,14 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
             c = x.compared
             other = canonical(compared_with(c))
             return ("compared", canonical(c.expression), c.op, other)
+        if x.columns is not None:
+            a, b = x.columns.column, x.columns.other
+            return (
+                "columns",
+                ("column", a.table, a.column, tuple(a.via)),
+                x.columns.op,
+                ("column", b.table, b.column, tuple(b.via)),
+            )
         if x.figure is not None:
             return ("figure", x.figure.model_dump_json())
         kind = "all_of" if x.all_of else "any_of" if x.any_of else "none_of"
@@ -389,6 +405,8 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
         return ("definition", x.definition)
     if x.column is not None:
         return ("column", x.column.table, x.column.column, tuple(x.column.via))
+    if x.sqrt is not None:
+        return ("sqrt", canonical(x.sqrt))
     if x.number is not None:
         return ("number", exact(x.number))
     if x.mapped is not None:

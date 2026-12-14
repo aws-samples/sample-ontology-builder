@@ -10,7 +10,7 @@ import pytest
 
 from application.analysis import deadlines
 from application.questions.agent_service import AgentService
-from application.questions.answer_scope import within_scope
+from application.questions.answer_scope import QuestionReads, within_scope
 from application.questions.calculation_preview import active, eligible, publish
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import (
@@ -94,6 +94,24 @@ def test_preview_is_private_until_scoped_and_survives_repeated_scope_projection(
     # The evidence appended by the worker cannot mutate the already stored preview.
     answer.notes.append(note("documents.evidence_partial"))
     assert not restored.pending_calculation.answer.notes
+
+
+def test_document_guarded_preview_round_trips_privately_and_checks_again_after_withdrawal():
+    questions, question = world()
+    answer = calculated()
+    proof = {"document:guide#analysis-2/segment-1@2-26": "bound words"}
+    answer.document_definitions = dict(proof)
+    assert publish(questions, question, answer, EVERYTHING)
+    stored = questions.get("p", "q")
+    answer.document_definitions.clear()
+    restored = Question.model_validate_json(stored_json(stored))
+    assert restored.pending_calculation.answer.document_definitions == proof
+    access = QuestionReads(lambda name: name, lambda: dict(proof))
+    served = within_scope(restored, EVERYTHING, access)
+    assert served.calculation_preview.answer.rows == [["424242"]]
+    assert "bound words" not in served.model_dump_json()
+    proof.clear()
+    assert within_scope(served, EVERYTHING, access).calculation_preview is None
 
 
 @pytest.mark.parametrize("change", ["cancel", "ended", "replaced", "expired"])
@@ -410,7 +428,7 @@ def test_split_children_inherit_inline_observation_policy(monkeypatch, parallel,
 
     observed = []
 
-    def answer(self, question, _scope, _watch=None):
+    def answer(self, question, _scope, _watch=None, spent=None):
         if question.parent_id:
             defer(lambda: observed.append(question.id))
             return {"status": "answered", "answer": calculated()}

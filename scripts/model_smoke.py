@@ -92,7 +92,7 @@ from core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from core.query import direct, intent, linking, review, shapes, sparql, terms
+from core.query import direct, intent, linking, measurement_source, review, shapes, sparql, terms
 from core.query.answer import Answer
 from core.query.spec import Clarification, Dimension, Measure, QuerySpec
 from core.query.tooluse import decoded
@@ -1353,6 +1353,18 @@ def vendor_catalog() -> KnowledgeSnapshot:
     )
 
 
+def check_measurement_source(client: Recorder, model: str) -> Any:
+    refunds = SALES.model_copy(
+        update={"id": "dw.refunds", "name": "refunds", "label": "Refunds", "grain": "One refund"}
+    )
+    paid = SALES.model_copy(update={"label": "Sales", "grain": "One sale"})
+    snapshot = SNAPSHOT.model_copy(update={"tables": [paid, refunds], "joins": [], "metrics": []})
+    measure = Measure(table=refunds.id, column="amount", aggregation="avg", label="Average amount")
+    spec = QuerySpec(answerable=True, measures=[measure])
+    cases = measurement_source.review(snapshot, spec, "What is the average amount for sales?")
+    return measurement_source.bind(spec, cases, client, model)
+
+
 def _fix_question() -> Any:
     """An answered question over SNAPSHOT, as a fix is made from (answer_fix)."""
     from application.questions.question_store import Question
@@ -1510,6 +1522,13 @@ def paths(model: str) -> list[Path]:
                 added_by="smoke",
             ),
             tool_input(terms.TermDraft.model_validate),
+        ),
+        Path(
+            "measurement_source.bind",
+            check_measurement_source,
+            tool_input(
+                measurement_source.Decisions.model_validate, name="choose_measurement_source"
+            ),
         ),
         Path(
             "answer_fix.draft_fix",

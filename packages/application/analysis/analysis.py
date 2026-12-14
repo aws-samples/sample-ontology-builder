@@ -42,6 +42,7 @@ from application.analysis.round_reads import (
     publish_reads_key,
 )
 from application.artifacts import ArtifactStore
+from application.documents.field_dictionaries import needs_document_fields
 from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.identifier_store import IdentifierRepository
 from application.knowledge.knowledge_store import (
@@ -128,6 +129,7 @@ from core.sources.catalog import Catalog, Table
 from core.sources.value_definitions import defined_code
 from core.sources.value_definitions import defined_values as source_values
 from core.stopping import Stopped
+from core.validation_errors import error_text
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
@@ -334,6 +336,9 @@ class Pipeline:
     # documents analysed before any table's knowledge was published are registered again
     # on it (application.documents.documents_before_tables); none given, none are.
     documents_before_tables: Callable[[str], None] | None = None
+    # Index published native dictionaries predating the field reader. This needs
+    # only the original publication; an unchanged table analysis can perform it.
+    document_field_backfill: Callable[[str], None] | None = None
     # Separate, optional observation records. Older runs and workers need none.
     progress: ProgressRepository | None = None
     identifiers: IdentifierRepository | None = None
@@ -1279,7 +1284,9 @@ class Pipeline:
         except Exception as error:
             log.warning(
                 "publish.readings_unstaged %s",
-                json.dumps({"run": run.id, "error": f"{type(error).__name__}: {error}"[:300]}),
+                json.dumps(
+                    {"run": run.id, "error": f"{type(error).__name__}: {error_text(error)}"[:300]}
+                ),
             )
             return None
 
@@ -1361,6 +1368,13 @@ class Pipeline:
 
         def documents() -> int:
             if (
+                self.document_field_backfill is not None
+                and not marker["candidate"]
+                and current()
+                and needs_document_fields(published())
+            ):
+                self.document_field_backfill(run.project_id)
+            if (
                 self.documents_before_tables is not None
                 and not marker["candidate"]
                 and marker["changed"]
@@ -1396,7 +1410,7 @@ class Pipeline:
                         {
                             "run": run.id,
                             "step": name,
-                            "error": f"{type(error).__name__}: {error}"[:300],
+                            "error": f"{type(error).__name__}: {error_text(error)}"[:300],
                         }
                     ),
                 )

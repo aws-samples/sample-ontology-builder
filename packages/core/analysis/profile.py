@@ -18,7 +18,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from pydantic import BaseModel, SerializerFunctionWrapHandler, model_serializer, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from core.analysis.json_text import (
     JSON_OBJECT_SHARE,
@@ -76,6 +82,23 @@ class ValueCount(BaseModel):
     count: int
 
 
+class JsonSample(BaseModel):
+    """Counts from the separate JSON sample before and after limiting full values."""
+
+    nonempty_text_rows: int
+    rows_starting_with_object_brace: int
+    full_values_examined: int
+
+    @classmethod
+    def from_read(cls, found: tuple[int, int, list[str]]) -> JsonSample:
+        nonempty, opening, values = found
+        return cls(
+            nonempty_text_rows=nonempty,
+            rows_starting_with_object_brace=opening,
+            full_values_examined=len(values),
+        )
+
+
 class ColumnProfile(BaseModel):
     name: str
     type: str
@@ -97,6 +120,7 @@ class ColumnProfile(BaseModel):
     # (core.analysis.json_text); empty for any other column. Those whose path steps beyond
     # keys are written apart (json_text.written_apart).
     json_fields: list[JsonField] = []
+    json_sample: JsonSample | None = Field(default=None, exclude_if=lambda value: value is None)
     # Whether its objects were read for fields beyond keys too (a list's positions, a text
     # read as JSON): every JSON column's, since they are (False: a profile from before).
     json_beyond_keys_read: bool = False

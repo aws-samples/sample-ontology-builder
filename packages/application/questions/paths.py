@@ -268,13 +268,15 @@ def sparql_path(
                 tokens=tokens,
             )
         if forms := unwritten_forms(written.outputs):
-            # Asked as a list or an object in one cell: no SPARQL 1.1 value is either (a
-            # GROUP_CONCAT is a string). Passed on to the SQL the model writes.
+            # Asked as a JSON array or an object in one cell: no SPARQL 1.1 value is either
+            # (a GROUP_CONCAT is a string); asked as the values joined into one text: a
+            # GROUP_CONCAT joins them in no set order. Passed on to the SQL the model writes.
             return PathAnswer(
                 status="not_answerable",
                 source=written.sparql,
                 message=(
-                    f"[{UNWRITTEN_FORM}] SPARQL은 목록이나 객체 값을 돌려주지 않습니다: "
+                    f"[{UNWRITTEN_FORM}] SPARQL은 목록이나 객체 값을 돌려주지 않고, 이어 붙인 "
+                    "텍스트의 값 순서를 정하지 못합니다: "
                     + ", ".join(f"{o.asked} ({o.form})" for o in forms)
                 )[:500],
                 failure_code=UNWRITTEN_FORM,

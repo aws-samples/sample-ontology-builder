@@ -758,6 +758,13 @@ KO = {
     ),
     "answer.constant_figure_kept": "{measure}은(는) 모든 그룹에서 {value}(으)로 같습니다.",
     "answer.catalog_linked": "질문과 관련된 테이블만 골라 자세히 보냈습니다(다른 테이블은 이름만).",
+    # A log its definition leaves without a base, and the base the SQL used (query/log_base).
+    "answer.log_base_e": (
+        "문서의 식은 log의 밑을 적지 않았습니다. 이 답은 자연로그(밑 e)로 계산했습니다."
+    ),
+    "answer.log_base": (
+        "문서의 식은 log의 밑을 적지 않았습니다. 이 답은 밑이 {base}인 로그로 계산했습니다."
+    ),
     # What the question asked to be shown that the result does not show as asked (in its
     # form: a list, an object), sent back once to the writer (asked_outputs.py).
     "answer.asked_unshown": (

@@ -131,3 +131,74 @@ def test_a_version_naming_a_deleted_source_is_not_gone_back_to(
     )
     assert back.status_code == 409 and "삭제한 소스" in back.json()["detail"]
     assert set(tables_of(app, project_id)) == {"country"}
+
+
+def confirmed_on(app, project_id, name: str, question: str):
+    """A case confirmed on one table (by its name), its records in the knowledge index as
+    the worker prepares them (verified_prepare), the index in memory."""
+    from datetime import UTC, datetime
+
+    from application.questions.verified_examples import ExampleIndex, prepare_case
+    from application.questions.verified_store import VerifiedQuery
+    from application.search.search_index import InMemorySearchIndex
+
+    if not hasattr(app.state, "case_memory"):
+        app.state.case_memory = InMemorySearchIndex(2)
+        app.state.case_index = ExampleIndex(app.state.case_memory.index(), lambda t, p: [1.0, 0.0])
+    runner = app.state.question_runner
+    _, snapshot = active(app, project_id)
+    [table] = [t for t in snapshot.tables if t.name == name]
+    case = runner.verified.create(
+        VerifiedQuery(
+            id=f"verified-{name}",
+            project_id=project_id,
+            question=question,
+            sql=f'SELECT count(*) FROM "{table.database}"."{table.name}"',
+            tables=[f"{table.database}.{table.name}"],
+            engine="direct",
+            question_id=f"question-{name}",
+            confirmed_by="alice",
+            confirmed_at=datetime.now(UTC),
+            knowledge_version=1,
+            read_tables=[table.id],
+        )
+    )
+    prepare_case(
+        runner.verified, app.state.case_index, project_id, case.id, snapshot, ("ko",), None
+    )
+    return runner.verified.get(project_id, case.id)
+
+
+def test_a_case_that_read_a_deleted_source_s_table_is_suspended_with_its_records(
+    app, client, warehouse, project_id, as_user
+):
+    from application.search.search_index import KNOWLEDGE
+
+    sales, _ = two_sources(app, client, warehouse, project_id, as_user)
+    on_sales = confirmed_on(app, project_id, "sales", "판매 합계")
+    on_country = confirmed_on(app, project_id, "country", "국가 수")
+    assert on_sales.indexed and on_country.indexed
+
+    client.delete(f"/projects/{project_id}/sources/{sales['id']}", headers=as_user("alice"))
+    gone = app.state.question_runner.verified.get(project_id, on_sales.id)
+    kept = app.state.question_runner.verified.get(project_id, on_country.id)
+    assert (gone.status, gone.status_reason, gone.indexed) == ("suspended", "source_removed", [])
+    assert kept.status == "usable" and kept.indexed == on_country.indexed
+    assert set(app.state.case_memory.items[KNOWLEDGE]) == set(on_country.indexed)
+
+
+def test_a_case_that_read_a_deleted_csv_table_is_suspended(
+    app, client, warehouse, project_id, as_user
+):
+    previews = upload(
+        client, warehouse, project_id, as_user, {"sales.csv": SALES, "country.csv": COUNTRY}
+    )
+    source = create(client, project_id, as_user, previews).json()
+    on_sales = confirmed_on(app, project_id, "sales", "판매 합계")
+    on_country = confirmed_on(app, project_id, "country", "국가 수")
+    client.delete(
+        f"/projects/{project_id}/sources/{source['id']}/csv-tables/sales", headers=as_user("alice")
+    )
+    runner = app.state.question_runner
+    assert runner.verified.get(project_id, on_sales.id).status == "suspended"
+    assert runner.verified.get(project_id, on_country.id).status == "usable"

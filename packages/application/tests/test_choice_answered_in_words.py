@@ -176,3 +176,53 @@ def test_the_answer_before_stays_the_answer_when_a_choice_asked_again_is_read_ag
     result, calls = _run(monkeypatch, TermAnswer(question_id="first", text=WORDS), ANSWERED)
     assert result["status"] == "answered"
     assert [c["previous_answer"] for c in calls] == [None, None]
+
+
+def test_metric_click_belongs_to_one_visible_question_and_saved_spec():
+    from application.questions.conversation_state import metric_reply_of
+    from core.query.spec import QuerySpec
+
+    now = datetime.now(UTC)
+    spec = QuerySpec(answerable=False, clarify=CHOICE)
+    parent = Question(
+        id="parent",
+        project_id="p",
+        conversation_id="c",
+        question=QUESTION,
+        asked_by="tester",
+        asked_at=now,
+        status="clarified",
+        answer=_asking().model_copy(update={"spec": spec}),
+    )
+    current = parent.model_copy(
+        update={
+            "id": "again",
+            "status": "running",
+            "answer": None,
+            "term_answer": TermAnswer(question_id=parent.id, option=0),
+        }
+    )
+    assert metric_reply_of([parent], current, KNOWN) == (CHOICE, CHOICE.options[0])
+    for change in (
+        {"question": "How about other plants?"},
+        {"asked_by": "another-user"},
+        {"project_id": "elsewhere"},
+        {"conversation_id": "other"},
+        {"withheld": "scope"},
+        {"cancel_requested": True},
+        {"answer": _asking()},
+    ):
+        assert metric_reply_of([parent.model_copy(update=change)], current, KNOWN) is None
+    assert (
+        metric_reply_of([parent], current, KNOWN.model_copy(update={"version": KNOWN.version + 1}))
+        is None
+    )
+    for reply in (
+        None,
+        TermAnswer(question_id="parent", text="use my definition"),
+        TermAnswer(question_id="parent", option=9),
+    ):
+        assert (
+            metric_reply_of([parent], current.model_copy(update={"term_answer": reply}), KNOWN)
+            is None
+        )

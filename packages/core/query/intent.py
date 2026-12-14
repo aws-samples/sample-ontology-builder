@@ -23,7 +23,7 @@ from core.query.catalog_blocks import compact_catalog_blocks
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
-from core.query.held import held_answered, is_session, with_references
+from core.query.held import held_answered, is_document, is_session, with_references
 from core.query.held import reference as held_reference
 from core.query.held import shown as shown_held
 from core.query.prompt_knowledge import description_shown
@@ -32,6 +32,7 @@ from core.query.spec_edit import SpecEdit, edit_of
 from core.query.trim import Fitted, fit
 from core.sources.catalog import labels_shown
 from core.untrusted import BLOCK
+from core.validation_errors import field_path
 
 # Rules about what a catalog may show (lifecycle, code sets) are each sent only when it
 # shows it: a rule about what no column shows is one more thing to read wrongly.
@@ -219,6 +220,15 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
             **held_reference(held[key]),
         }
         if (key := t.term.strip().casefold()) in held and is_session(t)
+        # A document's formula held for this question (core.query.document_held): its words
+        # as the document writes them, and its id to refer to in place of writing it out.
+        else {
+            "term": t.term,
+            "meaning": t.meaning,
+            **({"synonyms": t.synonyms} if t.synonyms else {}),
+            **held_reference(held[key]),
+        }
+        if key in held and is_document(t)
         else {
             "term": t.term,
             "meaning": t.meaning,
@@ -352,7 +362,84 @@ def code_set_list(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, Any]]:
     }
 
 
-def fitted_catalog(snapshot: KnowledgeSnapshot, *, membership: bool = False) -> Fitted:
+_ROOT_TERM = r"(?:square[- ]roots?\b|sqrt\b|√|제곱근|平方根)"
+_SQUARE_ROOT = re.compile(r"√|\\sqrt\b|\bsqrt\s*\(|\bsquare[- ]roots?\s+of\b|제곱근|平方根", re.I)
+_NO_ROOT = re.compile(
+    rf"\b(?:without|avoid|omit|exclude|instead of|rather than|not)\s+"
+    rf"(?:(?:the|a|taking|using|its)\s+)*{_ROOT_TERM}"
+    rf"|\b(?:do not|don['\u2019]t|never) (?:use|take|apply|compute) "
+    rf"(?:(?:a|the|its) )*{_ROOT_TERM}"
+    r"|제곱근(?:을|은|이|으로)?\s*(?:빼|제외|사용하지|말고|대신|아니라|쓰지)"
+    r"|平方根(?:を|は)?\s*(?:使わ|除|ではなく|でなく|の代わりに|を使わ)",
+    re.I,
+)
+_EXAMPLE = re.compile(
+    r"^\s*(?:(?:the\s+)?(?:previous\s+)?example\b|for example\b|e\.g\."
+    r"|(?:이전\s*)?예(?:시|를 들어)|(?:前の)?例(?:では|として)|例えば)",
+    re.I,
+)
+
+
+def _root_reading(words: str) -> str:
+    # Drop quoted hypothetical commands, while keeping a quoted name available
+    # for the project's ordinary formula lookup.
+    words = re.sub(
+        r'"[^"]*"|“[^”]*”|「[^」]*」|『[^』]*』',
+        lambda m: "" if _SQUARE_ROOT.search(m[0]) else m[0],
+        words,
+    )
+    clauses = re.split(r"(?<=[.!?。;])\s*|\n+", words)
+    return " ".join(c for c in clauses if not _EXAMPLE.match(c))
+
+
+def square_root_for(
+    snapshot: KnowledgeSnapshot, question: str, answered: list[dict[str, str]] | None
+) -> bool:
+    """Expose the operation for the current formula or an edit of a result using it."""
+    from core.query.definition_choice import formulas_of
+    from core.query.previous_answer import previous_answer
+    from core.query.told_parts import reply_of
+
+    readings = [
+        _root_reading(text)
+        for text in [question, *(reply_of(a.get("meaning", "")) for a in answered or [])]
+    ]
+    for words in reversed(readings):
+        if _NO_ROOT.search(words):
+            return False
+        if _SQUARE_ROOT.search(words):
+            return True
+    if snapshot._document_definitions:
+        for words in readings:
+            for candidate in formulas_of(snapshot, words):
+                if candidate.formula and _SQUARE_ROOT.search(candidate.formula):
+                    from core.knowledge.document_definitions import canonical
+
+                    canon = canonical(snapshot)
+                    alternatives = {
+                        (d.formula or "").strip()
+                        for d in snapshot._document_definitions
+                        if canon(d.word) == canon(candidate.word)
+                    }
+                    if alternatives == {candidate.formula.strip()}:
+                        return True
+    previous = previous_answer()
+    return bool(
+        previous
+        and previous.spec
+        and re.match(
+            r"(?:now restrict|from that list|keep only|also (?:show|include|add))\b"
+            r"|(?:그중|이어서|そのうち)",
+            question.strip(),
+            re.I,
+        )
+        and '"sqrt":{' in previous.spec.model_dump_json(exclude_defaults=True)
+    )
+
+
+def fitted_catalog(
+    snapshot: KnowledgeSnapshot, *, membership: bool = False, square_root: bool = False
+) -> Fitted:
     """The CATALOG block the model is sent: cut toward the target when past it (trim.py)."""
     from core.query.membership_authoring import annotate, rules
 
@@ -369,12 +456,17 @@ def fitted_catalog(snapshot: KnowledgeSnapshot, *, membership: bool = False) -> 
         system_for(snapshot)
         + BLOCK["text"]
         + (rules() if membership else "")
-        + json.dumps(tool_spec(snapshot, membership=membership), ensure_ascii=False),
+        + json.dumps(
+            tool_spec(snapshot, membership=membership, square_root=square_root), ensure_ascii=False
+        ),
     )
 
 
 def tool_spec(
-    snapshot: KnowledgeSnapshot | None = None, *, membership: bool = False
+    snapshot: KnowledgeSnapshot | None = None,
+    *,
+    membership: bool = False,
+    square_root: bool = False,
 ) -> dict[str, Any]:
     from core.query.membership_authoring import schema as membership_schema
 
@@ -383,6 +475,8 @@ def tool_spec(
     # API readers need the server's relationship-choice metadata; the model cannot
     # author it and must not see it as part of the record_query tool's contract.
     definitions = schema.get("$defs", {})
+    if not square_root:
+        definitions["Expression"]["properties"].pop("sqrt", None)
     option = definitions.get("Option", {})
     option.get("properties", {}).pop("join_path", None)
     if "required" in option:
@@ -400,9 +494,10 @@ def tool_spec(
     # The authoring tool always asks for the nullable declaration. Stored legacy
     # QuerySpecs still default to None; only fresh record lists require a table.
     schema["required"] = list(dict.fromkeys([*schema.get("required", []), "records_from"]))
-    if snapshot is not None and not membership and shown_held(snapshot):
+    if snapshot is not None and shown_held(snapshot):
         # A definition held in this conversation is written by its id: the reference is the
-        # schema's only while one is (a request without one is as before).
+        # schema's only while one is (a request without one is as before), for either
+        # writer, as the catalog and the rules name it by its id alone for either.
         schema = with_references(schema)
     if snapshot and snapshot.identifier_format == "scoped-v1":
         for model in [schema, *schema.get("$defs", {}).values()]:
@@ -464,23 +559,9 @@ class IntentError(ValueError):
         self.retry = InvalidSpec(raw, (diagnostic or message)[:MAX_DIAGNOSTIC])
 
 
-def _field_path(location: tuple[str | int, ...]) -> str:
-    # Validation paths are schema fields and list positions, not values. Do not echo
-    # arbitrary text supplied as an object key or a union discriminator.
-    return (
-        ".".join(
-            str(part)
-            if isinstance(part, int) or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", part)
-            else "<field>"
-            for part in location[:16]
-        )
-        or "(root)"
-    )
-
-
 def _validation_diagnostic(error: ValidationError) -> str:
     issues = error.errors(include_input=False, include_context=False, include_url=False)
-    lines = [f"- {_field_path(issue['loc'])}: {issue['type']}" for issue in issues[:8]]
+    lines = [f"- {field_path(issue['loc'])}: {issue['type']}" for issue in issues[:8]]
     return (
         "record_query input validation failed. Correct these fields using its schema:\n"
         + "\n".join(lines)
@@ -711,12 +792,15 @@ def written(
     # The catalog is the same for every question on this version: cache it.
     from core.query.membership_authoring import rules
 
+    square_root = square_root_for(snapshot, question, answered)
     system = [
         {"text": system_for(snapshot)},
         BLOCK,
         *([{"text": rules()}] if membership else []),
         *compact_catalog_blocks(
-            (fitted or fitted_catalog(snapshot, membership=membership)).blocks()
+            (
+                fitted or fitted_catalog(snapshot, membership=membership, square_root=square_root)
+            ).blocks()
         ),
     ]
     from core.query.previous_answer import edits_elsewhere, previous_answer, with_edit_fields
@@ -729,6 +813,11 @@ def written(
     payload = question_payload(question, snapshot, today, answered, chosen)
     # The answer shown before it, when there is one: what an edit of it starts from.
     payload |= previous_payload("spec")
+    from core.query.worked_examples import payload as examples_payload
+
+    # Confirmed answers alike, when there are some: how they were computed, in the
+    # request alone (never what the question was given: _spec_unsaid reads none).
+    payload |= examples_payload()
     messages = []
     for turn in history or []:
         messages.append({"role": "user", "content": [{"text": turn["question"]}]})
@@ -749,7 +838,11 @@ def written(
         system=names.minted(system),
         messages=names.minted(messages),
         toolConfig={
-            "tools": [with_edit_fields(tool_spec(snapshot, membership=membership), edit_fields)],
+            "tools": [
+                with_edit_fields(
+                    tool_spec(snapshot, membership=membership, square_root=square_root), edit_fields
+                )
+            ],
             "toolChoice": {"tool": {"name": "record_query"}},
         },
         # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
@@ -800,7 +893,9 @@ def written(
             diagnostic="record_query input validation failed:\n- records_from.table: missing",
         )
     try:
-        context = {**MODEL, "membership": True} if membership else MODEL
+        context = {**MODEL, "allow_row_sqrt": square_root}
+        if membership:
+            context["membership"] = True
         spec = QuerySpec.model_validate(answer, context=context, extra="forbid")
         if (
             snapshot.identifier_format == "scoped-v1"
@@ -852,6 +947,6 @@ def written(
             )
             raise IntentError(message, raw=raw, code=REQUIRED, diagnostic=diagnostic) from error
         # Which fields, never the values the model wrote in them (its raw output).
-        fields = sorted({_field_path(e["loc"]) for e in error.errors()})
+        fields = sorted({field_path(e["loc"]) for e in error.errors()})
         said = f"해석 결과가 형식에 맞지 않습니다(필드: {', '.join(fields[:5])})."
         raise IntentError(said, raw=raw, diagnostic=diagnostic) from error

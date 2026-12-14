@@ -45,6 +45,26 @@ def test_rows_are_project_scoped_and_conditional_updates_are_atomic(repository):
     assert repository.get("p", "a").revision == 2
 
 
+def test_each_write_moves_the_project_s_registry_revision_once_written_a_refused_one_not(
+    repository,
+):
+    """What a reader keeps a read of the rows by (question_runner._definitions_held): each
+    write moves it, read as it is now (DynamoDB: consistently, for every process); a write
+    refused moves nothing; another project's is its own, and no page of rows reads it."""
+    assert repository.revision("p") == 0
+    repository.transact("p", {"a": None}, {"a": {"n": 1}})
+    written = repository.revision("p")
+    assert written > 0
+    repository.transact("p", {"a": 1}, {}, {"a"})
+    deleted = repository.revision("p")
+    assert deleted > written
+    with pytest.raises(ExpansionConflict):
+        repository.transact("p", {"a": 1}, {"a": {"n": 2}})
+    assert repository.revision("p") == deleted
+    assert repository.revision("other") == 0
+    assert repository.page("p", "", 100) == ([], None)
+
+
 def test_reconciliation_writes_check_the_active_knowledge_in_the_same_transaction(repository):
     current = [1]
     if isinstance(repository, DynamoExpansionRepository):

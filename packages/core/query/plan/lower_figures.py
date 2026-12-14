@@ -86,7 +86,11 @@ def _aggregate(
     by: exp.Expr | None = None,
     *,
     input_type: str = "",
+    descending: bool = False,
+    separator: str = ", ",
 ) -> exp.Expr:
+    if kind == "list":
+        return _joined(target, by, descending, separator)
     if kind in ("first", "last"):
         # The value on the row of the smallest (largest) `by` (definition table agg.first_last).
         # Wrapped in an array so that a NULL value on that row is the answer rather
@@ -108,6 +112,28 @@ def _aggregate(
         # before averaging; casting its rounded result cannot recover the fraction.
         return fragment("avg(CAST(:x AS DOUBLE))", x=target)
     return fragment(f"{kind}(:x)", x=target)
+
+
+def _joined(
+    target: exp.Expr | None, by: exp.Expr | None, descending: bool, separator: str
+) -> exp.Expr:
+    """Definition table agg.list: every row's value written as text, joined by `separator`
+    in the order of `by` (from the largest when `descending`, NULL last), equal ones and an
+    unsaid order by the value itself; a row of no value is left out, and a group of none
+    is NULL (array_agg of no rows, not an empty text)."""
+    assert target is not None
+    order = (
+        f"{':o DESC' if descending else ':o ASC'} NULLS LAST, :x ASC"
+        if by is not None
+        else ":x ASC"
+    )
+    return fragment(
+        f"array_join(array_agg(CAST(:x AS VARCHAR) ORDER BY {order}) "
+        "FILTER (WHERE :x IS NOT NULL), :s)",
+        x=target,
+        o=by if by is not None else exp.Null(),
+        s=string(separator),
+    )
 
 
 def _empty_as_said(q: _Query, m: AggMeasure, figure: exp.Expr, kept: exp.Expr | None) -> exp.Expr:

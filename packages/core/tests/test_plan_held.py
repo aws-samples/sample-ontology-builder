@@ -153,13 +153,15 @@ def test_an_id_is_of_the_conversation_and_the_word_and_a_correction_keeps_it():
     assert one.digest() != again.digest() and split_tag(one.tag()) == (one.id, one.digest())
 
 
-def test_a_definition_holds_the_kind_it_is_and_a_session_id():
+def test_a_definition_holds_the_kind_it_is_and_a_session_id_or_a_document_s():
     d = score()
     with pytest.raises(ValueError, match="held_kind"):
         HeldDefinition.model_validate(d.model_dump() | {"kind": "condition"})
-    for reserved in ("metric:m1", "doc:x", "x1"):
+    for reserved in ("metric:m1", "x1"):
         with pytest.raises(ValueError, match="held_id"):
             HeldDefinition.model_validate(d.model_dump() | {"id": reserved})
+    # A document's formula held for a question (core.query.document_held): its own prefix.
+    assert HeldDefinition.model_validate(d.model_dump() | {"id": "doc:x"}).id == "doc:x"
 
 
 def _term(held: HeldDefinition | None, source: str = SOURCE) -> TermKnowledge:
@@ -185,6 +187,19 @@ def test_only_a_session_term_holds_a_definition_and_only_a_whole_one_is_shown_by
     parts = d.model_copy(update={"whole": False})
     assert shown(SNAP.model_copy(update={"terms": [_term(parts)]})) == {}
     assert reference(d) == {"definition": d.id, "reads": "figure", "table": "bank.risk"}
+
+
+def test_a_document_term_holds_only_a_document_s_definition_and_a_person_s_is_shown_over_it():
+    d = score()
+    doc = d.model_copy(update={"id": "doc:1234abcd"})
+    assert held_of(_term(doc, "document:guide")) == doc
+    # A document's term holds no session's id, nor a session's term a document's.
+    assert held_of(_term(d, "document:guide")) is None
+    assert held_of(_term(doc)) is None
+    both = SNAP.model_copy(update={"terms": [_term(d), _term(doc, "document:guide")]})
+    assert shown(both) == {"risk score": d}
+    again = SNAP.model_copy(update={"terms": [_term(doc, "document:guide"), _term(d)]})
+    assert shown(again) == {"risk score": d}
 
 
 def test_a_term_without_a_definition_dumps_as_before():

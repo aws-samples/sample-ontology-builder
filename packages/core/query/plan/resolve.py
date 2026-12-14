@@ -41,6 +41,7 @@ from core.query.plan.resolve_fields import (
     Placed,
     _compare,
     _counted,
+    _decimals_of_numbers,
     _denominator,
     _derived,
     _entries_placed,
@@ -144,7 +145,7 @@ def _trees(spec: QuerySpec) -> list[SpecPath]:
 def _cased(e: Expression) -> bool:
     if e.case is not None:
         return True
-    return any(_cased(x) for x in (e.left, e.right) if x is not None)
+    return any(_cased(x) for x in (e.left, e.right, e.sqrt) if x is not None)
 
 
 def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
@@ -439,6 +440,8 @@ def _inner_type(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> s
         agg, table, target = m.aggregation, m.table, m.column
     if agg in ("count", "count_distinct"):
         return "bigint"
+    if agg == "list":
+        return "string"
     if agg in ("min", "max", "first", "last") and table and target:
         # A row's own value (a first purchase's kind, a first day): its column's type, as
         # phase 1 reads it (compiler/over.py).
@@ -528,6 +531,10 @@ def _over(
             raise Unsupported("over.inner_along", measure=m.label)
         if m.overall is not None:
             raise Unsupported("plan.unplanned", field=f"over.measures[{i}].overall")
+        if m.decimals is not None:
+            # Definition table measure.decimals: an inner figure is read again by the outer
+            # question, never shown; the places are the shown figure's.
+            raise ResolveError("decimals.unshown", measure=m.label)
     # Its outer columns read by their inner position, as phase 1 reads them (one function).
     spec = as_inner_columns(spec)
     if spec.rows_in or any(d.rows_in for d in spec.dimensions):
@@ -1019,6 +1026,9 @@ def _met(
             if m.name.endswith("_below"):
                 # The whole's figure is the ratio of the two sides.
                 measures[m.index] = replace(measures[m.index], divided_by=replace(m, name=""))
+    kinds = {i: figure_kind(m) for i, m in measures.items()}
+    # The bucket before a figure of another part is the whole's to read (measure.decimals).
+    _decimals_of_numbers(spec, {}, kinds)
     period = _period(snapshot, spec, tables, today, question)
     ranked, shown_in = ranking(spec)
     dimensions = tuple(
@@ -1040,7 +1050,7 @@ def _met(
         set_fields=set_fields(spec),
         ranked=ranked,
         sort=shown_in,
-        derived=_derived(spec, {i: figure_kind(m) for i, m in measures.items()}),
+        derived=_derived(spec, kinds),
         top_per_group=_top_per_group(spec),
         compare=_compare(spec, measures.values()),
         parts=tuple(parts),

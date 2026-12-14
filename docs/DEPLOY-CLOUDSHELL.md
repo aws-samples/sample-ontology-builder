@@ -44,7 +44,7 @@ CloudShell이나 별도로 준비한 Bash 4 이상을 사용한다. 지원하지
    보여도 첫 빌드가 `Cannot have more than 0 builds in queue`로 거절되는 일이 있다. 그때는
    Service Quotas에서 ARM/Large 증가를 요청하거나 AWS Support에 연다.
 3. **Lambda 동시 실행.** 스택이 함수들에 예약 동시성을 둔다(합계는 preflight가 소스에서
-   센다, 지금 87). Lambda는 100을 예약하지 않고 남기므로 계정 한도가 그 합 + 100 이상이어야
+   센다, 지금 100). Lambda는 100을 예약하지 않고 남기므로 계정 한도가 그 합 + 100 이상이어야
    한다. 새 계정의 한도가 10인 경우가 있다: `L-B99A9384` 증가를 요청한다.
 4. **Bedrock 모델.** 앱은 Claude만 쓴다: `global.anthropic.claude-sonnet-5-5`(기본),
    `global.anthropic.claude-opus-5-5`, `global.anthropic.claude-haiku-5-5`. 문서 임베딩은
@@ -357,9 +357,9 @@ Retain된 리소스는 그 설치 스택의 리소스 목록으로 찾고, 스�
   알려 준다).
 - **`install ID <ID> is the install in <리전>'s`**: 그 ID의 worker 역할과 edge 스택은 다른 리전
   설치의 것이다. 다른 ID를 고른다.
-- **`toomanyrequests` 이미지 pull**: Ontop 이미지(`eclipse-temurin`)는 Docker Hub에서 받는다.
-  CodeBuild의 공유 IP가 익명 한도에 걸리면 잠시 뒤 다시 배포한다. 다른 이미지는 public ECR과
-  ghcr.io다.
+- **`toomanyrequests` 이미지 pull**: 기본 이미지는 모두 public ECR(Ontop은 Amazon Corretto)과
+  ghcr.io에서 받는다. Docker Hub에서 받는 이미지는 없다. CodeBuild의 공유 IP가 익명 한도에
+  걸리면 잠시 뒤 다시 배포한다.
 - **`Your account must be verified before you can add new CloudFront resources`**: 새 계정의
   CloudFront 확인. AWS Support에 열고, 풀린 뒤 다시 배포한다(이미 만든 스택은 갱신만 한다).
 - **bootstrap 버전이 낮다**(`requires bootstrap stack version`): 계정에 이미 있던 bootstrap이

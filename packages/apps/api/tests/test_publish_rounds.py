@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+from pydantic import BaseModel
 
 from application.analysis.analysis import Pipeline
 from application.analysis.analysis_store import AnalysisRun
@@ -21,6 +22,7 @@ from application.analysis.round_reads import (
     publish_reads_key,
 )
 from application.artifacts import ArtifactNotFound, InMemoryArtifactStore
+from application.knowledge.metric_readings import MetricReadings
 from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 
 CONFIG = {
@@ -485,6 +487,70 @@ def test_a_step_failing_after_the_version_is_tried_again_then_deferred_never_the
     assert ("publish.deferred" in caplog.text) == (times > 1)
 
 
+class Receipt(BaseModel):
+    concepts: list[str]
+
+
+# A concept's name the store kept: kept out of the line that raises.
+KEPT = {"concepts": "Conservation Budget Crisis"}
+
+
+class Unreadable(Expansion):
+    """A registration reading a receipt that does not validate: its error's own message
+    quotes the name it holds (`input_value=...`)."""
+
+    def register_analysis(self, snapshot, run_id, source_id, remaining_s=lambda: math.inf):
+        self.calls.append(snapshot.version)
+        Receipt.model_validate(KEPT)
+
+
+def test_a_step_failing_on_a_record_that_does_not_validate_says_its_fields_never_their_values(
+    app, client, as_user, monkeypatch, caplog
+):
+    pipeline = app.state.analysis_starter._pipeline
+    monkeypatch.setattr(pipeline, "expansion", Unreadable())
+    run = only_run(app, connected(client, as_user, "unreadable"))
+    assert run.status == "succeeded" and run.knowledge_version == 1
+    failed = [
+        json.loads(r.getMessage().removeprefix("publish.step_failed "))
+        for r in caplog.records
+        if r.getMessage().startswith("publish.step_failed ")
+    ]
+    assert failed and {f["step"] for f in failed} == {"expansion"}
+    assert {f["error"] for f in failed} == {
+        "ValidationError: 1 validation error: concepts [type=list_type]"
+    }
+    assert "Conservation Budget Crisis" not in caplog.text
+
+
+class Unstaged(MetricReadings):
+    """The run's readings, whose staging reads a record that does not validate: its
+    error's own message quotes the name it holds (`input_value=...`)."""
+
+    def stage(self, *args, **kwargs):
+        Receipt.model_validate(KEPT)
+
+
+def test_staging_readings_on_a_record_that_does_not_validate_says_its_fields_never_their_values(
+    app, client, as_user, monkeypatch, caplog
+):
+    """Readings the store refuses to stage are said, never the run's failure
+    (Pipeline._stage_readings): by where and how each check failed."""
+    pipeline = app.state.analysis_starter._pipeline
+    monkeypatch.setattr(pipeline, "readings", Unstaged(pipeline.readings.records))
+    run = only_run(app, connected(client, as_user, "unstaged"))
+    assert run.status == "succeeded" and run.knowledge_version == 1
+    unstaged = [
+        json.loads(r.getMessage().removeprefix("publish.readings_unstaged "))
+        for r in caplog.records
+        if r.getMessage().startswith("publish.readings_unstaged ")
+    ]
+    assert unstaged and {u["error"] for u in unstaged} == {
+        "ValidationError: 1 validation error: concepts [type=list_type]"
+    }
+    assert "Conservation Budget Crisis" not in caplog.text
+
+
 def test_a_republish_changing_nothing_registers_the_version_stored_not_the_next_number(
     app, client, as_user, monkeypatch
 ):
@@ -561,12 +627,16 @@ def test_a_version_made_active_starts_the_documents_read_before_the_tables(
     table's knowledge was are registered again on it (documents_before_tables). A held
     candidate is not active; a publish changing nothing has no new knowledge to read on."""
     from application.analysis.publish_measures import PublishMeasures, publish_measures_key
+    from application.knowledge.knowledge_store import load_snapshot
+    from core.knowledge.model import ColumnKnowledge
 
     pipeline = app.state.analysis_starter._pipeline
     project = connected(client, as_user, "documents-before-tables")
     run = only_run(app, project)
     asked: list[str] = []
     monkeypatch.setattr(pipeline, "documents_before_tables", asked.append)
+    indexed: list[str] = []
+    monkeypatch.setattr(pipeline, "document_field_backfill", indexed.append)
     monkeypatch.setattr(pipeline, "expansion", Expansion())
     measures = PublishMeasures(
         app.state.artifacts, publish_measures_key(run), resumed=False, round_=0
@@ -579,8 +649,16 @@ def test_a_version_made_active_starts_the_documents_read_before_the_tables(
         "done": ["supersede", "readings", "translations", "expansion"],
         "deferred": [],
     }
-    pipeline._after_publish(run, measures, lambda: math.inf)
+    snapshot = load_snapshot(app.state.artifacts, app.state.knowledge.active(project))
+    assert not any(c.json_fields for t in snapshot.tables for c in t.columns)
+    table = snapshot.tables[0]
+    table.columns.append(
+        ColumnKnowledge(name="title", type="string", label="Title", role="attribute")
+    )
+    table.repeated_names = {"guid": "title"}
+    pipeline._after_publish(run, measures, lambda: math.inf, snapshot)
     assert asked == [project] * len(started)
+    assert indexed == ([] if candidate else [project])
     assert measures.published["done"][-1] == "documents"
 
 

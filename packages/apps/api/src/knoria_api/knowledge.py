@@ -20,6 +20,7 @@ from application.analysis.republish import (
     RepublishRefused,
 )
 from application.artifacts import ArtifactStore
+from application.documents.field_dictionaries import backfill_after_promotion
 from application.knowledge.change_store import ChangeRepository
 from application.knowledge.impact_reading import (
     asked_questions,
@@ -519,6 +520,7 @@ def promote_candidate(
             409, "그 사이 지식이 바뀌었습니다. 버전 목록을 다시 확인하세요."
         ) from error
     request.app.state.published(project_id, promoted.version)
+    backfill_after_promotion(artifacts, promoted, request.app.state.backfill_document_fields)
     return promoted
 
 

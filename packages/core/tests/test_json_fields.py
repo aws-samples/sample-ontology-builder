@@ -322,6 +322,33 @@ def test_a_spec_groups_filters_and_aggregates_by_fields():
     assert "JSON_EXTRACT_SCALAR(" in sql and "$.plan.tier" in sql and '"attrs.' not in sql
 
 
+def test_a_literal_column_and_a_nested_field_with_the_same_name_read_the_literal_column():
+    [accounts] = KNOWLEDGE.tables
+    physical = column("attrs.plan.fee", "double", "measure")
+    accounts = accounts.model_copy(update={"columns": [*accounts.columns, physical]})
+    known = snapshot([accounts])
+    view = with_field_columns(known)
+    for candidate in (known, view, with_field_columns(view)):
+        assert physical.name in source_columns(candidate)[accounts.id]
+        assert field_of(candidate.tables[0], physical.name) is None
+        assert field_of(candidate.tables[0], "attrs.plan.tier") is not None
+
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table=accounts.id, aggregation="avg", column=physical.name, label="fee")],
+    )
+    plan = compile_plan(view, spec, today_is=TODAY)
+    assert guard_sql(plan.sql, source_columns(known)) == {accounts.id}
+    data = {accounts.id: [("A", VALUES[0], 2, 40), ("B", VALUES[1], 5, 60)]}
+    assert _ran(loaded(known, data), plan.sql) == [(50.0,)]
+
+    scope = DataScope(denied_columns=frozenset({f"{accounts.id}.{physical.name}"}))
+    restricted = with_field_columns(visible(known, scope))
+    assert field_of(restricted.tables[0], physical.name) is None
+    with pytest.raises(PlanRefusal):
+        compile_plan(restricted, spec, today_is=TODAY)
+
+
 def test_a_number_field_is_compared_as_a_number_and_a_boolean_as_its_text():
     spec = QuerySpec(
         answerable=True,

@@ -1,6 +1,7 @@
 """A follow-up is answered as an edit of the answer shown before it (previous_answer.py):
 each path reads that answer as data, the path that wrote it edits it, and the SQL writer's
-edit keeps what it does not say it changes. Synthetic warehouse only."""
+edit keeps what it does not say it changes, the form it showed a column in too. Synthetic
+warehouse only."""
 
 import json
 from datetime import UTC, date, datetime
@@ -513,3 +514,123 @@ def test_the_sql_writer_s_request_carries_the_answer_and_its_edit_fields():
     assert "LIMIT 10" in _sent(request)["previous_answer"]["sql"]
     schema = request["toolConfig"]["tools"][0]["toolSpec"]["inputSchema"]["json"]
     assert {"edits_previous", "changed"} <= set(schema["properties"])
+
+
+# A follow-up keeps the form the person saw a column in (the 2026-12-10 decision for
+# museum_6, whose follow-up asked its artifact IDs comma-separated: the form kept in a
+# follow-up question).
+IDS = "ARRAY_AGG(CAST(o.id AS VARCHAR) ORDER BY o.id)"
+
+
+def _listing(orders: str, where: str = "") -> str:
+    return f'SELECT o.region AS "Region", {orders} AS "Orders" FROM db.orders o {where}GROUP BY 1'
+
+
+JOINED = PreviousAnswer(
+    question="Each region's order IDs, comma-separated",
+    engine="direct",
+    sql=_listing(f"ARRAY_JOIN({IDS}, ', ')"),
+    columns=("Region", "Orders"),
+)
+UNSPACED = PreviousAnswer(
+    question="Each region's order IDs joined by commas without spaces",
+    engine="direct",
+    sql=_listing(f"ARRAY_JOIN({IDS}, ',')"),
+    columns=("Region", "Orders"),
+)
+TABBED = PreviousAnswer(
+    question="Each region's order IDs, tab-separated",
+    engine="direct",
+    sql=_listing(f"ARRAY_JOIN({IDS}, CHR(9))"),
+    columns=("Region", "Orders"),
+)
+BY_NOTHING = PreviousAnswer(
+    question="Each region's order IDs run together",
+    engine="direct",
+    sql=_listing(f"ARRAY_JOIN({IDS}, '')"),
+    columns=("Region", "Orders"),
+)
+AS_JSON = PreviousAnswer(
+    question="Each region's order IDs as a JSON array",
+    engine="direct",
+    sql=_listing(f"CAST({IDS} AS JSON)"),
+    columns=("Region", "Orders"),
+)
+
+
+@pytest.mark.parametrize(
+    ("previous", "orders", "lost"),
+    [
+        # Joined by the same characters: kept.
+        (JOINED, f"ARRAY_JOIN({IDS}, ', ')", []),
+        (UNSPACED, f"ARRAY_JOIN({IDS}, ',')", []),
+        (TABBED, f"ARRAY_JOIN({IDS}, CHR(9))", []),
+        # By other characters, a mark spaced otherwise too (the characters the person saw,
+        # whether they fixed them or named the mark alone: no stored answer says which), or
+        # as JSON or an array: the form it showed is lost.
+        (JOINED, f"ARRAY_JOIN({IDS}, ',')", ["'Orders' as text joined by ', '"]),
+        (UNSPACED, f"ARRAY_JOIN({IDS}, ', ')", ["'Orders' as text joined by ','"]),
+        (TABBED, f"ARRAY_JOIN({IDS}, ' ')", ["'Orders' as text joined by '\\t'"]),
+        (JOINED, f"ARRAY_JOIN({IDS}, '; ')", ["'Orders' as text joined by ', '"]),
+        (JOINED, f"CAST({IDS} AS JSON)", ["'Orders' as text joined by ', '"]),
+        (JOINED, IDS, ["'Orders' as text joined by ', '"]),
+        # Joined by nothing between them: by that, not by any separator.
+        (BY_NOTHING, f"ARRAY_JOIN({IDS}, '')", []),
+        (BY_NOTHING, f"ARRAY_JOIN({IDS}, ', ')", ["'Orders' as text joined by ''"]),
+        # JSON shown: kept as JSON (or an array), lost as joined text.
+        (AS_JSON, f"CAST(ARRAY_SORT({IDS}) AS JSON)", []),
+        (AS_JSON, f"ARRAY_JOIN({IDS}, ', ')", ["'Orders' as JSON or an array"]),
+        # What the edit's SQL does not tell (a stored column) is not read.
+        (JOINED, "MAX(o.region)", []),
+    ],
+)
+def test_an_edit_keeps_the_form_its_previous_answer_showed_a_column_in(previous, orders, lost):
+    edited = _listing(orders, "WHERE o.amount > 100 ")
+    assert unkept(previous, edited, [], CATALOG) == lost
+
+
+def test_a_form_the_edit_lists_as_changed_or_keeps_where_it_computes_it_is_no_loss():
+    other = _listing(f"ARRAY_JOIN({IDS}, '; ')")
+    changed = [Change(part="columns", previous='"Orders"', now="joined by '; '")]
+    assert unkept(JOINED, other, changed, CATALOG) == []
+    unspaced = _listing(f"ARRAY_JOIN({IDS}, ',')")
+    respaced = [Change(part="columns", previous='"Orders"', now="joined by ','")]
+    assert unkept(JOINED, unspaced, respaced, CATALOG) == []
+    in_cte = (
+        f"WITH per AS (SELECT o.region, ARRAY_JOIN({IDS}, ', ') AS ids FROM db.orders o "
+        'GROUP BY 1) SELECT p.region AS "Region", p.ids AS "Orders" FROM per p'
+    )
+    assert unkept(JOINED, in_cte, [], CATALOG) == []
+
+
+def test_a_follow_up_writing_its_joined_text_as_json_is_sent_back_once(monkeypatch):
+    as_json = WrittenSql(
+        answerable=True,
+        sql=_listing(f"CAST({IDS} AS JSON)", "WHERE o.amount > 100 "),
+        edits_previous=True,
+    )
+    kept = as_json.model_copy(
+        update={"sql": _listing(f"ARRAY_JOIN({IDS}, ', ')", "WHERE o.amount > 100 ")}
+    )
+    writes, told = iter([as_json, kept]), []
+
+    def written(*args, failed=None, **kwargs):
+        told.append(failed)
+        return next(writes), {}
+
+    monkeypatch.setattr("core.query.direct.write_sql", written)
+    with following(JOINED):
+        found = answer_directly(
+            "Only the orders over 100",
+            snapshot(),
+            client=None,
+            model_id="test",
+            run_sql=lambda *_: QueryResult(["Region", "Orders"], [["North", "1, 2"]], 0),
+            today=TODAY,
+        )
+    assert found.status == "answered" and len(told) == 2
+    assert told[0] is None and "'Orders' as text joined by ', '" in told[1][1]
+    sent = [n for n in found.notes if not isinstance(n, str)]
+    assert [(n.code, n.params) for n in sent] == [
+        ("sent_back.unkept", {"part": "'Orders' as text joined by ', '"})
+    ]

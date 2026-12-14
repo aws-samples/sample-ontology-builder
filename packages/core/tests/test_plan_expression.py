@@ -711,3 +711,50 @@ def test_a_number_written_in_an_exponent_is_said_in_digits():
     assert said["measure.expression"]["formula"] == "sessions.vpn * 0.0000001"
     assert said["expression.mapped"]["numbers"] == "Yes = 0.0000001"
     assert said["expression.mapped"]["otherwise"] == "0.0000002"
+
+
+def test_square_root_is_a_row_expression_with_guarded_domain_and_stable_size():
+    from core.query.spec import Expression
+
+    diff = op("-", col("hops"), num(10))
+    planned, values = answered(spec(figure({"sqrt": diff}), dimensions=BY_SESSION))
+    assert dict(values) == {
+        "s1": 0.0,
+        "s2": pytest.approx(15**0.5),
+        "s3": pytest.approx(30**0.5),
+        "s4": None,
+    }
+    assert "SQRT(" in planned.sql.upper()
+    root = Expression.model_validate({"sqrt": {"sqrt": col("hops")}})
+    assert root.columns() == [("net.sessions", "hops")] and root.size() == 3
+    with pytest.raises(ValidationError):
+        Expression.model_validate({"sqrt": col("hops"), "number": 1})
+    expression = col("hops")
+    for _ in range(8):
+        expression = {"sqrt": expression}
+    nested, _ = answered(spec(figure(expression), dimensions=BY_SESSION))
+    assert nested.sql.upper().count("SQRT(") == 8
+    assert len(nested.sql) < 3500
+
+
+def test_square_root_of_null_and_decimal_keeps_the_missing_row():
+    _, values = answered(spec(figure({"sqrt": col("pattern")}), dimensions=BY_SESSION))
+    assert dict(values) == {
+        "s1": pytest.approx(12.5**0.5),
+        "s2": pytest.approx(3.25**0.5),
+        "s3": None,
+        "s4": pytest.approx(0.1**0.5),
+    }
+
+
+def test_square_root_keeps_the_inner_table_and_the_order_of_aggregation_in_the_oracle():
+    from oracle.engine import differ
+
+    inner = op("*", col("hops"), col("risk", "net.devices"))
+    planned = spec(figure({"sqrt": inner}, aggregation="avg"))
+    got = differ(KNOWN, planned, ROWS)
+    assert got.kind == "match", got
+    # Row s3 has no device, so it contributes no value to this mean.
+    assert got.actual[0][0] == pytest.approx(
+        ((10 * 0.5) ** 0.5 + (25 * 0.25) ** 0.5 + (1 * 0.5) ** 0.5) / 3
+    )

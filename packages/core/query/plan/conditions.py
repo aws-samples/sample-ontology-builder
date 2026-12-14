@@ -154,6 +154,8 @@ def labels_checked(spec: QuerySpec) -> None:
     for i in sorted(labelled):
         m = spec.measures[i]
         taken = [name for name in _NOT_LABELLED if getattr(m, name)]
+        if m.decimals is not None:
+            taken.append("decimals")  # a label has no places, 0 none either
         if taken:
             raise ResolveError("labels.fields", label=m.label, fields=", ".join(taken))
     for d in spec.dimensions:
@@ -249,7 +251,7 @@ def _group_condition(
     label: str,
     source: str,
 ) -> BoundFigureCondition:
-    if isinstance(c, Condition) or c.compared is not None:
+    if isinstance(c, Condition) or c.compared is not None or c.columns is not None:
         raise ResolveError("labels.row_on_group", measure=label)
     if c.figure is not None:
         return figure_compared(spec, kinds, c.figure, source)

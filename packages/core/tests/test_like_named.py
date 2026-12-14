@@ -8,7 +8,7 @@ from pathlib import Path as FilePath
 
 from core.analysis.athena import QueryResult
 from core.knowledge.document_definitions import DocumentDefinition
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
 from core.query.direct import answer_directly
 from core.query.like_named import spec_misread, sql_misread
 from core.query.spec import ColumnRef, Dimension, Expression, Measure, QuerySpec
@@ -222,6 +222,76 @@ def test_a_spec_computing_the_formula_lists_a_column_it_is_built_on_as_that_colu
     assert spec_misread(_built_on(), QUESTION, spec(grade)) == []
     # A part of it computed is no computing of it: the index listed alone is read apart.
     assert [u.missing for u in spec_misread(_built_on(), QUESTION, spec(tenth))] == ["steadidx"]
+
+
+# A key whose label says words of the figure's ("Steadiness record ID"), and a metric
+# counting it.
+RECORD = ColumnKnowledge(
+    name="steadref", type="string", role="identifier", label="Steadiness record ID"
+)
+RECORDS = MetricKnowledge(
+    id="dw.readings.records",
+    name="records",
+    label="records",
+    table="dw.readings",
+    aggregation="count_distinct",
+    target_column="steadref",
+    time_column=None,
+)
+
+
+def _keyed() -> KnowledgeSnapshot:
+    table = READINGS.model_copy(update={"columns": [*READINGS.columns, RECORD]})
+    known = SNAPSHOT.model_copy(
+        update={"tables": [*SNAPSHOT.tables, table], "metrics": [*SNAPSHOT.metrics, RECORDS]}
+    )
+    known._document_definitions = [FORMULA]
+    return known
+
+
+def test_a_key_counted_or_shown_as_the_row_s_label_is_no_like_named_column():
+    # A key reads no figure: counted, it counts the records; shown, it labels the row. One
+    # whose label says the figure's words is no stored figure read in place of the formula
+    # (BIRD-Interact cross_db_2: a count of vendortrace, "Vendor trace ID", for "vendor risk
+    # level"; credit_5: expemplref, "Customer ID", each customer's row).
+    question = "How many readings of each unit kind have a steadiness score?"
+    by_kind = Dimension(table="dw.readings", column="kind_cd", label="unit kind")
+    by_metric = QuerySpec(
+        answerable=True,
+        dimensions=[by_kind],
+        measures=[Measure(metric=RECORDS.id, label="readings")],
+    )
+    assert spec_misread(_keyed(), question, by_metric) == []
+    by_column = QuerySpec(
+        answerable=True,
+        dimensions=[by_kind],
+        measures=[
+            Measure(
+                aggregation="count_distinct",
+                table="dw.readings",
+                column="steadref",
+                label="readings",
+            )
+        ],
+    )
+    assert spec_misread(_keyed(), question, by_column) == []
+    each_record = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table="dw.readings", column="steadref", label="record")],
+        measures=[Measure(aggregation="count", label="readings")],
+    )
+    assert spec_misread(_keyed(), QUESTION, each_record) == []
+
+
+def test_a_like_named_figure_read_beside_a_key_is_unheld_by_the_figure():
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table="dw.readings", column="steadref", label="record")],
+        measures=[
+            Measure(aggregation="avg", table="dw.readings", column="steadidx", label="score")
+        ],
+    )
+    assert [u.missing for u in spec_misread(_keyed(), QUESTION, spec)] == ["steadidx"]
 
 
 def test_a_column_the_person_named_when_asked_back_is_theirs_to_read():

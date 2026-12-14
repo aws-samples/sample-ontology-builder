@@ -136,7 +136,7 @@ def test_two_deliveries_at_once_are_one_run(questions, monkeypatch):
     said: list[dict] = []
     returned = threading.Event()
 
-    def answering(question, scope, watch=None):
+    def answering(question, scope, watch=None, spent=None):
         runs.append(question.lease.token)
         returned.wait(10)  # still answering when the other delivery returns
         return answered("a")
@@ -164,7 +164,7 @@ def test_a_delivery_while_its_run_answers_runs_nothing(questions):
     runs: list[str] = []
     again: list[dict] = []
 
-    def answering(question, scope, watch=None):
+    def answering(question, scope, watch=None, spent=None):
         runs.append(question.lease.token)
         again.append(runner.run(EVENT))  # Lambda delivers the async invoke once more
         return answered("a")
@@ -183,7 +183,8 @@ def test_a_lease_past_its_time_is_claimed_again_by_the_next_delivery(questions):
     asked(questions, lease=dead, started_at=ASKED)
     runs: list[str] = []
     runner = runner_over(
-        questions, lambda q, scope, watch=None: runs.append(q.lease.token) or answered("a")
+        questions,
+        lambda q, scope, watch=None, spent=None: runs.append(q.lease.token) or answered("a"),
     )
 
     assert runner.run(EVENT) == {"status": "answered"}
@@ -199,9 +200,9 @@ def test_a_run_whose_lease_was_claimed_again_writes_nothing_and_is_told_to_stop(
     asked(questions)
     stops: list[bool] = []
 
-    def first(question, scope, watch=None):
+    def first(question, scope, watch=None, spent=None):
         monkeypatch.setattr(question_runner, "RUN_HOLDS", timedelta(hours=1))
-        later = runner_over(questions, lambda q, scope, watch=None: answered("second"))
+        later = runner_over(questions, lambda q, scope, watch=None, spent=None: answered("second"))
         assert later.run(EVENT) == {"status": "answered"}
         stops.append(runner.stop_of("p", question.id, question.lease).requested())
         return answered("first")

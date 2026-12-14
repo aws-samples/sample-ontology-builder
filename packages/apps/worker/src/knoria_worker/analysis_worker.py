@@ -83,6 +83,7 @@ from application.documents.document_translation import ROUNDS as DOCUMENT_TRANSL
 from application.documents.document_translation import DocumentTranslation
 from application.documents.documents_before_tables import ROUNDS as DOCUMENTS_BEFORE_TABLES_ROUNDS
 from application.documents.documents_before_tables import DocumentsBeforeTables
+from application.documents.field_dictionaries import backfill_after_promotion
 from application.documents.web_sources import WebSources, tier_readings
 from application.install_names import install_names
 from application.knowledge.candidate_texts import CandidateTexts
@@ -231,6 +232,7 @@ def _analysis() -> Pipeline:
         ),
         translations=_start_translation,
         documents_before_tables=_documents_after_publish,
+        document_field_backfill=_start_field_dictionaries,
         context_for_run=lambda run: _context().for_run(run),
         context_current=lambda run, revision: _context().current(run, revision),
         progress=DynamoProgressRepository(settings.table_name),
@@ -323,6 +325,33 @@ def _start_documents_before_tables(project_id: str, round_: int = 0, after: str 
                 **({"after": after} if after else {}),
             },
         )
+
+
+def _start_field_dictionaries(project_id: str, after: str = "", document_id: str = "") -> None:
+    function = get_settings().question_function_name or os.environ.get(
+        "AWS_LAMBDA_FUNCTION_NAME", ""
+    )
+    if function:
+        start(
+            function,
+            {
+                "action": "document_field_dictionaries",
+                "project_id": project_id,
+                "after": after,
+                "document_id": document_id,
+            },
+        )
+
+
+def _field_dictionaries(event: dict[str, Any], remaining: Callable[[], float]) -> dict[str, Any]:
+    from application.documents.field_dictionaries import backfill
+
+    project = event["project_id"]
+    after, document_id = str(event.get("after", "")), str(event.get("document_id", ""))
+    result = backfill(_source_knowledge(), project, remaining, after=after, document_id=document_id)
+    if result["more"] and result["after"] != after:
+        _start_field_dictionaries(project, result["after"], document_id)
+    return result
 
 
 def _documents_after_publish(project_id: str) -> None:
@@ -719,6 +748,53 @@ def _knowledge_index(event: dict[str, Any]) -> dict[str, Any]:
     return {"version": active.version, **search.index(snapshot)}
 
 
+def _cases() -> tuple[Any, Any]:
+    """The confirmed cases and their records in the knowledge index (verified_examples)."""
+    from adapters.persistence.verified_store import DynamoVerifiedRepository
+    from application.questions.verified_examples import ExampleIndex
+
+    search = _knowledge_search()
+    return (
+        DynamoVerifiedRepository(get_settings().table_name),
+        ExampleIndex(search.index_records, search.embed),
+    )
+
+
+def _verified_prepare(event: dict[str, Any]) -> dict[str, Any]:
+    """A confirmed case's words in the project's languages, its records put
+    (verified_examples.prepare_case): started when an editor confirms an answer."""
+    from application.questions.verified_examples import prepare_case
+    from core.query.definitions_read import field_sources
+
+    settings = get_settings()
+    if not (settings.knowledge_search and search_backend(settings)):
+        return {"skipped": "knowledge_search.off"}
+    project_id = str(event["project_id"])
+    active = _knowledge().active(project_id)
+    if active is None:
+        return {"skipped": "no active knowledge"}
+    cases, index = _cases()
+    return prepare_case(
+        cases,
+        index,
+        project_id,
+        str(event["verified_id"]),
+        load_snapshot(_knowledge_search().artifacts, active),
+        knowledge_languages(DynamoProjectRepository(settings.table_name), project_id),
+        # The analysis's model: customer words go to Claude alone (the stack's check).
+        translate_with_bedrock(settings.llm_model_id),
+        current_fields=lambda user: field_sources(_questions().snapshot(project_id, user)),
+    )
+
+
+def _forget_cases(project_id: str) -> int:
+    """Every record of the project's confirmed cases, with its knowledge's (erased)."""
+    from application.questions.verified_examples import forget_cases
+
+    cases, index = _cases()
+    return forget_cases(cases, index, project_id)
+
+
 def _runner_at(project_id: str, version: int | None) -> QuestionRunner:
     """The question runner over knowledge `version`; None, or the active one: as users'
     questions are answered. Another is read only: nothing it answers is kept as a
@@ -936,7 +1012,9 @@ def _eraser() -> ProjectEraser:
         else None,
         drop_vectors=lambda documents: sum(_document_search().forget(d) for d in documents),
         drop_knowledge_records=lambda project: (
-            _knowledge_search().forget(project) if search_backend(get_settings()) else 0
+            _knowledge_search().forget(project) + _forget_cases(project)
+            if search_backend(get_settings())
+            else 0
         ),
         drop_graphs=(
             graph_dropper(settings.graph_loader_function_name)
@@ -1152,6 +1230,7 @@ def _promote_version(event: dict[str, Any]) -> dict[str, Any]:
     except DecisionRefused as error:
         return {"refused": str(error)}
     graph_loader(get_settings().graph_loader_function_name)(project_id, promoted.version)
+    backfill_after_promotion(runner.artifacts, promoted, _start_field_dictionaries)
     # A candidate holds the forms of the version it was made from: what it adds is written.
     _start_translation(project_id)
     return {"version": promoted.version, **promoted.decisions[-1].model_dump(mode="json")}
@@ -1694,7 +1773,9 @@ ACTIONS = {
     "translate_documents": lambda: _translate_documents,
     "link_document": lambda: _link_document,
     "documents_before_tables": lambda: _documents_before_tables,
+    "document_field_dictionaries": lambda: _field_dictionaries,
     "knowledge_index": lambda: _knowledge_index,
+    "verified_prepare": lambda: _verified_prepare,
 }
 
 
@@ -1710,6 +1791,7 @@ _TIMED = {
     "translate",
     "translate_documents",
     "documents_before_tables",
+    "document_field_dictionaries",
 }
 
 

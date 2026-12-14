@@ -21,6 +21,13 @@ class Row:
 
 class ExpansionRepository(Protocol):
     def get(self, project: str, key: str) -> Row | None: ...
+
+    def revision(self, project: str) -> int:
+        """A number each write of the project's rows moves once it is written (transact),
+        read as it is now in any process: what a reader of them keeps a read by (the
+        documents' definitions a question reads, question_runner._definitions_held)."""
+        ...
+
     def page(
         self,
         project: str,
@@ -55,11 +62,16 @@ class InMemoryExpansionRepository:
     def __init__(self, lock: Any = None) -> None:
         self._lock = lock or threading.RLock()
         self._rows: dict[tuple[str, str], Row] = {}
+        self._revisions: dict[str, int] = {}
         self.knowledge_version: Callable[[str], int | None] = lambda _project: None
 
     def get(self, project, key):
         with self._lock:
             return copy.deepcopy(self._rows.get((project, key)))
+
+    def revision(self, project: str) -> int:
+        with self._lock:
+            return self._revisions.get(project, 0)
 
     def page(self, project, prefix, limit=50, after=""):
         if after and not after.startswith(prefix):
@@ -92,3 +104,4 @@ class InMemoryExpansionRepository:
                 self._rows[(project, key)] = Row(key, (expected[key] or 0) + 1, copy.deepcopy(body))
             for key in deletes or ():
                 self._rows.pop((project, key), None)
+            self._revisions[project] = self._revisions.get(project, 0) + 1
