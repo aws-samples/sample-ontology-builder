@@ -154,6 +154,12 @@ def test_a_shortcode_written_to_be_shown_is_shown_and_comments_go():
     assert text.text == "{{< note >}} writes a note.\n\nShown."
 
 
+def test_html_comments_end_before_the_following_visible_text():
+    for end in ("-->", "--!>"):
+        assert normalize(f"<!-- draft {end}Published.").text == "Published."
+        assert normalize(f"`<!-- draft {end}`").text == f"`<!-- draft {end}`"
+
+
 def test_referenced_images_are_collected_where_they_are_outside_code():
     text = (
         "![Main](main.jpg)\n\n"

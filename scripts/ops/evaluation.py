@@ -83,14 +83,14 @@ def evaluate_cases(args: argparse.Namespace) -> None:
     def mark(found: dict[str, Any] | None) -> str:
         return ("O" if found["match"] else "X") if found else " "
 
-    print("S O D | cascade      id")
-    for case in report["cases"]:
+    print("S O D | cascade      case")
+    for index, case in enumerate(report["cases"], start=1):
         engines = mark(case), mark(case.get("ontop")), mark(case.get("direct"))
         engine = case.get("cascade_engine") or "-"
         cascade = f"{'O' if case.get('cascade_match') else 'X'} {engine:<10}"
         fell = case.get("fallthrough") or []
         why = f"{fell[0]['kind']}: {fell[0].get('shape') or fell[0]['reason']}" if fell else ""
-        print(f"{' '.join(engines)} | {cascade} {case['id']:<26} {case['status']:<15} {why[:70]}")
+        print(f"{' '.join(engines)} | {cascade} {index:<6} {case['status']:<15} {why[:70]}")
     total = report.get("scored", len(report["cases"]))
     unscored = len(report["cases"]) - total
     if unscored:
@@ -116,7 +116,7 @@ def evaluate_cases(args: argparse.Namespace) -> None:
             f"Scanned: answers {scanned['answer'] / 1e9:.3f} GB, "
             f"gold {scanned['gold'] / 1e9:.3f} GB"
         )
-    print(billing_lines(report))
+    print(query_usage_lines(report))
     # A run with no case scored (no gold) says so instead of dividing by nothing.
     share = f"{report['matched'] / total:.1%}" if total else "no case scored"
     print(f"EX {report['matched']}/{total} = {share}", end=" ")
@@ -140,8 +140,9 @@ def evaluate_cases(args: argparse.Namespace) -> None:
         # Each path's, and the same by who wrote each gold: its independence.
         for said in independence_lines(report):
             print(said)
+        rows = {case["id"]: i for i, case in enumerate(report["cases"], start=1)}
         for flip in report.get("flipped_v2") or []:
-            turned = f"{flip['path']:<9} {flip['id']:<26} was {flip['v1']:<5}"
+            turned = f"{flip['path']:<9} case {rows.get(flip['id'], '?')} was {flip['v1']:<5}"
             print(f"  v2 turned {turned} {flip['why'][:80]}")
 
 
@@ -337,40 +338,45 @@ def independence_lines(report: dict[str, Any]) -> list[str]:
     return lines
 
 
-def billing_lines(report: dict[str, Any]) -> str:
-    """An evaluation's answer costs, unknown where an old report kept no meter. Gold
-    and pin measurements are not answer runs; the existing scanned line keeps gold apart."""
+def query_usage_lines(report: dict[str, Any]) -> str:
+    """Print query volumes using report row numbers so case labels stay out of the usage log."""
     from application.questions.evaluation import billing_summary
 
-    costs = billing_summary(report["cases"])
+    cases = report["cases"]
+    costs = billing_summary([dict(case, id=index) for index, case in enumerate(cases, start=1)])
 
     def said(total: dict[str, Any]) -> str:
         if total["billed_bytes"] is None:
             return (
                 f"unknown (known {total['known_bytes'] / 1e9:.3f} GB, "
-                f"{total['unknown_runs']} unmetered runs)"
+                f"{int(total['unknown_runs'])} unmetered runs)"
             )
         return f"{total['billed_bytes'] / 1e9:.3f} GB"
 
     lines = [f"Billed: total {said(costs['total'])} (answer paths; excludes gold and pins)"]
-    for path, total in costs["by_path"].items():
+    for path in ("queryspec", "ontop", "direct"):
+        total = costs["by_path"][path]
         scans = sum(
             (
                 case.get("answer_scanned_bytes", 0)
                 if path == "queryspec"
                 else (case.get(path) or {}).get("scanned_bytes", 0)
             )
-            for case in report["cases"]
+            for case in cases
         )
         lines.append(f"  {path}: billed {said(total)}, scanned {scans / 1e9:.3f} GB")
     lines.append("Costliest cases (all evaluated paths, complete meters only):")
     for case in costs["costliest"]:
-        lines.append(f"  {case['id']}: {case['billed_bytes'] / 1e9:.3f} GB")
+        lines.append(f"  case {int(case['id'])}: {case['billed_bytes'] / 1e9:.3f} GB")
     if not costs["costliest"]:
         lines.append("  none with a complete meter")
     if costs["incomplete_cases"]:
-        lines.append(f"  {costs['incomplete_cases']} case(s) with unknown cost left unranked")
+        lines.append(f"  {int(costs['incomplete_cases'])} case(s) with unknown cost left unranked")
     return "\n".join(lines)
+
+
+# The operator module also exposes this formatter under its original name.
+billing_lines = query_usage_lines
 
 
 def replay_lines(report: dict[str, Any]) -> str:

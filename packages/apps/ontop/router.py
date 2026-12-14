@@ -18,6 +18,7 @@ import re
 import shutil
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -72,12 +73,14 @@ PROPERTIES = "\n".join(
 
 
 class Served:
-    def __init__(self, project: str, version: int, reservation, process: subprocess.Popen):
+    def __init__(
+        self, project: str, version: int, reservation, process: subprocess.Popen, folder: str
+    ):
         self.project = project
         self.version = version
         self.reservation = reservation
         self.port = reservation.port
-        self.folder = f"{KNOWLEDGE}/{project}/v{version:04d}-{self.port}-{reservation.generation}"
+        self.folder = folder
         self.process = process
         self.used = time.monotonic()
         self.leases = 0
@@ -168,7 +171,7 @@ class PortPool:
 
 
 ports = PortPool()
-# A project id as the API makes them: it names a record, an S3 folder and a local one.
+# A project id as the API makes them: it names a record and an S3 folder.
 PROJECT = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # The versions a caller may name: never a discarded one.
 SERVED_STATUSES = ("published", "candidate")
@@ -252,14 +255,17 @@ def start(project: str, version: int, deadline: Deadline | None = None) -> Serve
     deadline = deadline or Deadline.after(START_SECONDS)
     deadline.left()
     started_at = time.monotonic()
+    os.makedirs(KNOWLEDGE, exist_ok=True)
     reservation = ports.acquire()
     port = reservation.port
-    # A folder of its own: a process stopped later removes its own files, never those
-    # of another serving the same version.
-    folder = f"{KNOWLEDGE}/{project}/v{version:04d}-{port}-{reservation.generation}"
+    # Local files belong to this process, even across restarts of the same version.
+    try:
+        folder = tempfile.mkdtemp(prefix="ontop-", dir=KNOWLEDGE)
+    except BaseException:
+        ports.release(reservation)
+        raise
     process = None
     try:
-        os.makedirs(folder, exist_ok=True)
         prefix = f"s3://{BUCKET}/projects/{project}/knowledge/v{version:04d}"
         for name in FILES:
             subprocess.run(
@@ -302,13 +308,13 @@ def start(project: str, version: int, deadline: Deadline | None = None) -> Serve
                 }
             )
         )
-        return Served(project, version, reservation, process)
+        return Served(project, version, reservation, process, folder)
 
     except BaseException:
         if process is not None:
             # Reap outside the exhausted request budget. The reservation keeps this
             # process inside MOST until it has actually exited.
-            failed = Served(project, version, reservation, process)
+            failed = Served(project, version, reservation, process, folder)
             failed.retired = True
             reap(failed)
         else:

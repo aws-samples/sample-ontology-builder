@@ -2794,6 +2794,38 @@ test.each([
   expect(unexplainedWildcards(templates[name])).toEqual([]);
 });
 
+test('a wildcard grant needs an HTTPS documentation page hosted by AWS', () => {
+  const action = 'xray:PutTraceSegments';
+  const missing = (doc: string) =>
+    unexplainedWildcards(
+      Template.fromJSON({
+        Resources: {
+          Grant: {
+            Type: 'AWS::IAM::ManagedPolicy',
+            Properties: {
+              PolicyDocument: { Statement: [{ Effect: 'Allow', Action: action, Resource: '*' }] },
+            },
+            Metadata: {
+              cdk_nag: {
+                rules_to_suppress: [
+                  {
+                    id: 'AwsSolutions-IAM5',
+                    applies_to: ['Resource::*'],
+                    reason: `${action}: tracing (${doc}).`,
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    );
+  expect(missing('https://docs.aws.amazon.com/xray/latest/devguide/')).toEqual([]);
+  expect(missing('https://example.org/?ref=https://docs.aws.amazon.com/xray/')).toEqual([
+    `Grant ${action}`,
+  ]);
+});
+
 test('a role the provisioner makes carries the boundary, and it passes only its connectors', () => {
   const policies = Object.values(configuredApp.findResources('AWS::IAM::Policy'))
     .filter((p) =>

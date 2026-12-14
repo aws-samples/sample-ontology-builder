@@ -64,10 +64,10 @@ def starts(router, monkeypatch, tmp_path, *, ready=True) -> list[tuple[str, int]
 
     def start(project, version, deadline=None):
         reservation = router.ports.acquire()
-        folder = tmp_path / project / f"v{version:04d}-{reservation.port}-{reservation.generation}"
-        folder.mkdir(parents=True)
+        folder = tmp_path / f"engine-{reservation.generation}"
+        folder.mkdir()
         started.append((project, version))
-        served = router.Served(project, version, reservation, Process())
+        served = router.Served(project, version, reservation, Process(), str(folder))
         served.ready = ready
         return served
 
@@ -87,6 +87,33 @@ def test_the_version_asked_is_served_a_candidate_too(router, monkeypatch, tmp_pa
     assert started == [("p", 4), ("p", 3)]
 
 
+def test_each_engine_downloads_its_projects_version_to_a_private_directory(
+    router, monkeypatch, tmp_path
+):
+    records(router, monkeypatch, {4: "published"}, active=4)
+
+    def download(command, **kwargs):
+        source, destination = command[-2:]
+        Path(destination).write_text(source)
+
+    monkeypatch.setattr(router.subprocess, "run", download)
+    monkeypatch.setattr(router.subprocess, "Popen", lambda *_args, **_kwargs: Process())
+    monkeypatch.setattr(router, "wait_until_listening", lambda *_args: None)
+    with router.endpoint("north", 4) as north, router.endpoint("south", 4) as south:
+        assert north.folder != south.folder
+        for engine in (north, south):
+            folder = Path(engine.folder)
+            assert folder.parent == tmp_path
+            assert folder.stat().st_mode & 0o077 == 0
+            for name in router.FILES:
+                assert (folder / name).read_text() == (
+                    f"s3://b/projects/{engine.project}/knowledge/v0004/{name}"
+                )
+            assert (folder / "ontop.properties").read_text() == router.PROPERTIES
+    router.stop(north)
+    assert set(tmp_path.iterdir()) == {Path(south.folder)}
+
+
 def test_a_discarded_or_unknown_version_is_not_served(router, monkeypatch, tmp_path):
     records(router, monkeypatch, {3: "published", 5: "discarded"}, active=3)
     started = starts(router, monkeypatch, tmp_path)
@@ -101,14 +128,13 @@ def test_the_longest_unused_goes_with_its_own_folder_alone(router, monkeypatch, 
     starts(router, monkeypatch, tmp_path)
     with router.endpoint("p", 1) as first:
         pass
-    with router.endpoint("p", 2):
+    with router.endpoint("p", 2) as second:
         pass
-    with router.endpoint("p", 3):
+    with router.endpoint("p", 3) as third:
         pass  # a third, past two at most: the first goes
     assert first.process.stopped
     assert sorted(v for _, v in router.served) == [2, 3]
-    folders = sorted(p.name for p in (tmp_path / "p").iterdir())
-    assert len(folders) == 2 and not any(f.startswith("v0001-") for f in folders)
+    assert set(tmp_path.iterdir()) == {Path(second.folder), Path(third.folder)}
 
 
 def test_ports_are_reused_across_more_starts_than_the_port_range(router, monkeypatch, tmp_path):
@@ -121,7 +147,7 @@ def test_ports_are_reused_across_more_starts_than_the_port_range(router, monkeyp
     assert len({s.port for s in router.served.values()}) == router.MOST
 
 
-@pytest.mark.parametrize("stage", ["download", "spawn", "listen"])
+@pytest.mark.parametrize("stage", ["directory", "download", "spawn", "listen"])
 def test_a_failed_start_returns_its_port_and_reaps_a_started_process(
     router, monkeypatch, tmp_path, stage
 ):
@@ -134,6 +160,12 @@ def test_a_failed_start_returns_its_port_and_reaps_a_started_process(
 
     monkeypatch.setattr(router.ports, "release", release)
     process = Process()
+
+    def no_space(*args, **kwargs):
+        raise OSError("no space for engine directory")
+
+    if stage == "directory":
+        monkeypatch.setattr(router.tempfile, "mkdtemp", no_space)
 
     def run(*args, **kwargs):
         if stage == "download":
@@ -151,17 +183,17 @@ def test_a_failed_start_returns_its_port_and_reaps_a_started_process(
         "wait_until_listening",
         lambda *_: (_ for _ in ()).throw(RuntimeError("listen failed")),
     )
-    with pytest.raises(RuntimeError):
+    with pytest.raises(OSError if stage == "directory" else RuntimeError):
         router.start("p", 1)
     assert reaped.wait(1)
     assert router.ports.used == {}
     assert router.ports.acquire().port == 8101
-    assert not list((tmp_path / "p").iterdir())
+    assert not list(tmp_path.iterdir())
     if stage == "listen":
         assert process.stopped
 
 
-def test_killed_process_is_reaped_before_its_port_can_be_reused(router, monkeypatch):
+def test_killed_process_is_reaped_before_its_port_can_be_reused(router, monkeypatch, tmp_path):
     reservation = router.ports.acquire()
     port = reservation.port
     process = Process()
@@ -175,7 +207,7 @@ def test_killed_process_is_reaped_before_its_port_can_be_reused(router, monkeypa
 
     monkeypatch.setattr(process, "wait", wait)
     monkeypatch.setattr(process, "kill", lambda: calls.append("kill"), raising=False)
-    router.stop(router.Served("p", 1, reservation, process))
+    router.stop(router.Served("p", 1, reservation, process, str(tmp_path / "engine")))
     assert calls == ["wait", "kill", "wait"]
     assert router.ports.acquire().port == port
 
@@ -788,7 +820,7 @@ def test_a_download_that_uses_the_budget_never_spawns_and_releases_its_reservati
     with pytest.raises(TimeoutError):
         router.start("p", 1, router.Deadline.after(5))
     assert not router.ports.used
-    assert not list((tmp_path / "p").iterdir())
+    assert not list(tmp_path.iterdir())
 
 
 def test_shutdown_beyond_a_request_deadline_keeps_capacity_until_reaped(
@@ -811,7 +843,7 @@ def test_shutdown_beyond_a_request_deadline_keeps_capacity_until_reaped(
         def kill(self):
             self.stopped = True
 
-    old = router.Served("p", 1, reservation, SlowProcess())
+    old = router.Served("p", 1, reservation, SlowProcess(), str(tmp_path / "engine"))
     Path(old.folder).mkdir(parents=True)
     router.served["p", 1] = old
     with pytest.raises(router.subprocess.TimeoutExpired):

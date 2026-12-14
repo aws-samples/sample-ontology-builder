@@ -292,7 +292,7 @@ test('four long questions use short numbered tabs with their full accessible sub
   await user.click(screen.getByRole('tab', { name: '검토' }));
   expect(
     screen.getByRole('button', {
-      name: new RegExp(questions[0].question.replace(/[.?]/g, '\\$&')),
+      name: (name) => name.includes(questions[0].question),
     }),
   ).toHaveTextContent('선택 완료');
   expect(screen.getByRole('button', { name: '답변 제출하고 계속' })).toBeDisabled();
