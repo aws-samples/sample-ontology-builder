@@ -2043,7 +2043,10 @@ def _spec_path(
             return asked, None
         if matched or picked_said:
             found = found.model_copy(update={"notes": [*found.notes, *picked_said, *matched]})
-        if (unshown_by := _spec_unshown(spec, compiled, found)) is not None:
+        from core.query.row_text import projected as row_text_projected
+
+        found, display_spec = row_text_projected(found, state.snapshot, spec, rows)
+        if (unshown_by := _spec_unshown(display_spec, compiled, found)) is not None:
             # An output the question asks that its result does not show as asked: a
             # column it named that is not there is sent back once (this refusal kept should
             # the reading after fail); one no field shows, or still not shown, passes on,
@@ -2078,7 +2081,15 @@ def _spec_path(
         # Compiled and run is not yet answered: read what the SQL computes against the question.
         on_step("review")
         found, verdict = _reviewed(
-            result, found, question, spec, state.snapshot, client, model_id, told=answered
+            result,
+            found,
+            question,
+            display_spec,
+            state.snapshot,
+            client,
+            model_id,
+            told=answered,
+            display_sql=found.sql if display_spec is not spec else None,
         )
         if verdict.answers:
             return found, None
@@ -3278,6 +3289,7 @@ def _reviewed(
     client: Any,
     model_id: str,
     told: list[dict[str, str]] | None = None,
+    display_sql: str | None = None,
 ) -> tuple[Answer, Review]:
     """What the SQL computes read against the question as the dialogue settled it (review,
     `told`: the person's answers to what was asked back): the answer with the review's
@@ -3286,7 +3298,7 @@ def _reviewed(
     verdict, used = review(
         question,
         read_of(spec, snapshot, found.read, spec_scope(snapshot, spec)),
-        result.sql,
+        display_sql if display_sql is not None else result.sql,
         texts(result.notes),
         found.columns,
         found.rows,
