@@ -712,6 +712,8 @@ def stored_json(question: Question) -> str:
         data["answer"]["conversation_definitions"] = dict(defined)
     if documented is not None:
         data["answer"]["document_definitions"] = dict(documented)
+        if question.answer and question.answer.corrected_request:
+            data["answer"]["corrected_request"] = question.answer.corrected_request
     if compared is not None:
         data["ontop"]["compared_within"] = json.loads(compared.model_dump_json())
     if question.lease is not None:
@@ -725,6 +727,9 @@ def stored_json(question: Question) -> str:
         preview_sources = question.pending_calculation.answer.document_definitions
         if preview_sources is not None:
             data["pending_calculation"]["answer"]["document_definitions"] = dict(preview_sources)
+            preview_words = question.pending_calculation.answer.corrected_request
+            if preview_words:
+                data["pending_calculation"]["answer"]["corrected_request"] = preview_words
     return json.dumps(data, ensure_ascii=False)
 
 

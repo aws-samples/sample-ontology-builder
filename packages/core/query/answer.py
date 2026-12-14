@@ -59,6 +59,7 @@ from core.query.definition_choice import (
     compares_columns,
     definition_choice,
     document_definition_notes,
+    formula_question,
     formula_repair,
     uncomputed_formulas,
     used_definition_notes,
@@ -364,6 +365,9 @@ class Answer(BaseModel):
     # while they are read alike. Never served, written as `written` is. None: it did not
     # answer, or it was stored before they were recorded.
     document_definitions: dict[str, str] | None = Field(default=None, exclude=True)
+    # A whole-report replacement belongs to the clarification chain. Its positive wording
+    # identifies what was computed if a person later confirms the answer as an example.
+    corrected_request: SkipJsonSchema[str] = Field(default="", exclude=True, repr=False)
     # What the words of every model that wrote this answer's texts claim, quoted (said.py:
     # the spec's, a later path's and the attempts' before it): held to the SQL, the
     # measured days and the rows once the answer is whole. In-process only: never stored,
@@ -4186,7 +4190,13 @@ def _answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answe
         else unapplied_notes(snapshot, question, tables, given.sql, used)
     )
     # A document's definition the question was read with: whose, source-based.
-    documented = used_definition_notes(snapshot, question) if given.sql else []
+    documented = (
+        used_definition_notes(
+            snapshot, question, given.spec if given.engine == "queryspec" else None
+        )
+        if given.sql
+        else []
+    )
     # A near-unique parent its SQL joined, on any path: its repeated keys, said.
     repeated = parent_repeat_notes(snapshot, given.read)
     added = [
@@ -5597,6 +5607,11 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         ):
             given = _rows_said(_answer(question, snapshot, **options))
             given = _outside_asked(snapshot, question, given, bool(options.get("part")))
+            formula_words = (
+                formula_question(snapshot, question, given.spec)
+                if given.engine == "queryspec" and given.sql
+                else question
+            )
             if not options.get("part") and not person_words():
                 from core.query.month_display import displayed
 
@@ -5649,7 +5664,9 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         sql = update.get("sql", given.sql)
         if update.get("status", given.status) == "answered" and sql:
             held = getattr(snapshot, "_document_definitions", None) or []
-            update["document_definitions"] = read_with(snapshot, held, question, sql)
+            update["document_definitions"] = read_with(snapshot, held, formula_words, sql)
+            if formula_words != question:
+                update["corrected_request"] = formula_words
         from core.query.display_outputs import requested
 
         found = _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))

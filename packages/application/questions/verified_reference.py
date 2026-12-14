@@ -90,9 +90,10 @@ def reference_of(question: Question) -> ReferenceInput:
     answer = question.answer
     if answer is None or not answer.sql:
         raise ValueError("SQL로 답한 질문만 기준 질문으로 남깁니다.")
+    request = answer.corrected_request or question.question
     return ReferenceInput(
-        title=" ".join(question.question.split())[:160],
-        question=question.question,
+        title=" ".join(request.split())[:160],
+        question=request,
         checks=expected_checks(answer),
         tables=sorted(read_only_tables(answer.sql))[:40],
         as_of=asked_on(question),
