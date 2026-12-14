@@ -20,6 +20,7 @@ export default defineConfig({
     starlight({
       title: 'Knoria',
       disable404Route: true,
+      components: { Hero: './src/components/DocsHero.astro' },
       logo: { src: './src/content/docs/assets/logo.svg', alt: 'Knoria' },
       favicon: '/favicon.svg',
       customCss: ['./src/styles/site.css'],

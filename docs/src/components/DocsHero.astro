@@ -1,0 +1,87 @@
+---
+import DefaultHero from '@astrojs/starlight/components/Hero.astro';
+import { Icon } from '@astrojs/starlight/components';
+import OntologyPreview from './OntologyPreview.astro';
+
+const home = Astro.locals.starlightRoute.id === '';
+---
+
+{home ? (
+  <section class="intro" aria-labelledby="_top">
+    <div class="copy">
+      <h1 id="_top" data-page-title>Ask questions<br /> in the language<br /> <em>of your business.</em></h1>
+      <p>Knoria connects databases, documents, and business definitions in a project ontology. Ask a question and trace the evidence behind the answer.</p>
+      <nav class="languages" aria-label="Documentation languages">
+        <a class="primary" href="./en/" lang="en" hreflang="en">English docs <Icon name="right-arrow" /></a>
+        <a href="./ko/" lang="ko" hreflang="ko">한국어</a>
+        <a href="./ja/" lang="ja" hreflang="ja">日本語</a>
+      </nav>
+    </div>
+    <OntologyPreview />
+  </section>
+) : <DefaultHero />}
+
+<style>
+  :global(html[data-has-hero]:has(.intro)) {
+    --sl-content-width: 74rem;
+    --sl-content-pad-x: clamp(1.25rem, 4vw, 3.5rem);
+  }
+  :global(.content-panel:has(.intro) > .sl-container) { margin-inline: auto; }
+  .intro {
+    display: grid;
+    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    align-items: center;
+    gap: clamp(2rem, 5vw, 5rem);
+    padding-block: clamp(2.5rem, 5vw, 4.25rem) clamp(1.25rem, 2.5vw, 2rem);
+  }
+  h1 {
+    margin: 0;
+    color: var(--sl-color-white);
+    font-size: clamp(2.75rem, 5vw, 4.85rem);
+    font-weight: 650;
+    letter-spacing: -.061em;
+    line-height: 1.015;
+  }
+  h1 em {
+    font-family: Georgia, 'Times New Roman', serif;
+    font-weight: 400;
+    letter-spacing: -.065em;
+    color: #a4d9ec;
+  }
+  :global([data-theme='light']) h1 em { color: #145b74; }
+  .copy p {
+    color: var(--sl-color-gray-2);
+    max-width: 44ch;
+    margin: 1.45rem 0 0;
+    font-size: clamp(1rem, 1.48vw, 1.15rem);
+    line-height: 1.65;
+  }
+  .languages { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: 1.85rem; }
+  .languages a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.85rem;
+    padding-inline: .86rem;
+    border-radius: .5rem;
+    text-decoration: none;
+    color: var(--sl-color-white);
+    font-weight: 550;
+    font-size: .97rem;
+  }
+  .languages .primary { gap: .7rem; padding-inline: 1.1rem; margin-right: .28rem; background: #b4e4f2; color: #10232d; }
+  .languages a:hover { background: var(--sl-color-gray-6); }
+  .languages .primary:hover { background: #d1f3fd; }
+  :global([data-theme='light']) .languages .primary { background: #174f68; color: white; }
+  :global([data-theme='light']) .languages .primary:hover { background: #113e54; }
+  @media (max-width: 52rem) {
+    .intro { grid-template-columns: 1fr; gap: 2rem; padding-block: 1.75rem 1.75rem; }
+    h1 { font-size: clamp(3rem, 8vw, 4rem); }
+    .copy p { max-width: 52ch; margin-top: 1.15rem; }
+    .languages { margin-top: 1.25rem; }
+  }
+  @media (max-width: 26rem) {
+    h1 { font-size: clamp(2.65rem, 11.4vw, 3rem); }
+    .languages a { padding-inline: .67rem; }
+  }
+</style>

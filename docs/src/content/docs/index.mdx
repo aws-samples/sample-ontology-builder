@@ -1,56 +1,10 @@
 ---
 title: "Knoria"
-description: "Builds project knowledge from databases and documents, and answers questions through a verified query plan with evidence."
+hero: {}
 template: splash
-hero:
-  tagline: Builds project knowledge from databases and documents, and answers questions through a verified query plan with evidence.
-  image:
-    file: ./assets/logo.svg
-  actions:
-    - text: Get Started
-      link: ./en/
-      icon: right-arrow
-    - text: 한국어
-      link: ./ko/
-      variant: minimal
-    - text: 日本語
-      link: ./ja/
-      variant: minimal
+description: "Build a project ontology from databases, documents, and business definitions. Ask questions in your own words and trace the evidence behind an answer."
 ---
 
-import { Card, CardGrid } from '@astrojs/starlight/components';
+import LandingGuides from '../../components/LandingGuides.astro';
 
-## Key Features
-
-<CardGrid stagger>
-	<Card title="Database Analysis" icon="database">
-		Profiles tables, finds joins, and interprets columns, values and metrics into a versioned knowledge base.
-	</Card>
-	<Card title="Document Analysis" icon="document">
-		Reads PDF, Office files, images, audio, video and web sites into cited entities, relations, definitions and rules.
-	</Card>
-	<Card title="Knowledge and Review" icon="open-book">
-		A change made by a person shows what it reaches and which earlier answers change before it is applied.
-	</Card>
-	<Card title="Knowledge Graph" icon="code-branch">
-		Published knowledge and document evidence are loaded into Amazon Neptune and linked to each other.
-	</Card>
-	<Card title="Search" icon="magnifier">
-		Word search and meaning search fused by rank, on S3 Vectors, LanceDB or OpenSearch Serverless.
-	</Card>
-	<Card title="Question Answering" icon="comment">
-		QuerySpec first, then Ontop, then SQL written by the model. Every statement passes the same SQL firewall.
-	</Card>
-	<Card title="QuerySpec Compiler" icon="approve-check-circle">
-		The model writes a structured spec. The compiler turns it into a checked plan and SQL, or refuses with a code.
-	</Card>
-	<Card title="Agents and MCP" icon="puzzle">
-		Three agents on Amazon Bedrock AgentCore Runtime, and 21 MCP tools over Streamable HTTP and stdio.
-	</Card>
-	<Card title="Evaluation" icon="analytics">
-		Execution accuracy against reference SQL, reported for each answer path.
-	</Card>
-	<Card title="Security" icon="padlock">
-		Project roles, table and column scopes for each member, and External ID roles for customer accounts.
-	</Card>
-</CardGrid>
+<LandingGuides />
