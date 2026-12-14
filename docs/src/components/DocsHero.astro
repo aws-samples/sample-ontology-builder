@@ -1,6 +1,5 @@
 ---
 import DefaultHero from '@astrojs/starlight/components/Hero.astro';
-import { Icon } from '@astrojs/starlight/components';
 import OntologyPreview from './OntologyPreview.astro';
 
 const home = Astro.locals.starlightRoute.id === '';
@@ -12,7 +11,7 @@ const home = Astro.locals.starlightRoute.id === '';
       <h1 id="_top" data-page-title>Ask questions<br /> in the language<br /> <em>of your business.</em></h1>
       <p>Knoria connects databases, documents, and business definitions in a project ontology. Ask a question and trace the evidence behind the answer.</p>
       <nav class="languages" aria-label="Documentation languages">
-        <a class="primary" href="./en/" lang="en" hreflang="en">English docs <Icon name="right-arrow" /></a>
+        <a href="./en/" lang="en" hreflang="en">English</a>
         <a href="./ko/" lang="ko" hreflang="ko">한국어</a>
         <a href="./ja/" lang="ja" hreflang="ja">日本語</a>
       </nav>
@@ -56,24 +55,30 @@ const home = Astro.locals.starlightRoute.id === '';
     font-size: clamp(1rem, 1.48vw, 1.15rem);
     line-height: 1.65;
   }
-  .languages { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; margin-top: 1.85rem; }
+  .languages {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .45rem;
+    width: min(100%, 21rem);
+    margin-top: 1.85rem;
+  }
   .languages a {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     min-height: 2.85rem;
-    padding-inline: .86rem;
+    border: 1px solid #4c697c;
     border-radius: .5rem;
     text-decoration: none;
-    color: var(--sl-color-white);
+    background: #223442;
+    color: #d9eef6;
     font-weight: 550;
     font-size: .97rem;
   }
-  .languages .primary { gap: .7rem; padding-inline: 1.1rem; margin-right: .28rem; background: #b4e4f2; color: #10232d; }
-  .languages a:hover { background: var(--sl-color-gray-6); }
-  .languages .primary:hover { background: #d1f3fd; }
-  :global([data-theme='light']) .languages .primary { background: #174f68; color: white; }
-  :global([data-theme='light']) .languages .primary:hover { background: #113e54; }
+  .languages a:hover { background: #304b5f; border-color: #9cd5e6; }
+  .languages a:focus-visible { outline: 2px solid var(--sl-color-text-accent); outline-offset: 3px; }
+  :global([data-theme='light']) .languages a { background: #edf6f8; color: #17475e; border-color: #94b4c3; }
+  :global([data-theme='light']) .languages a:hover { background: #d7ecf1; border-color: #39738c; }
   @media (max-width: 52rem) {
     .intro { grid-template-columns: 1fr; gap: 2rem; padding-block: 1.75rem 1.75rem; }
     h1 { font-size: clamp(3rem, 8vw, 4rem); }
@@ -82,6 +87,5 @@ const home = Astro.locals.starlightRoute.id === '';
   }
   @media (max-width: 26rem) {
     h1 { font-size: clamp(2.65rem, 11.4vw, 3rem); }
-    .languages a { padding-inline: .67rem; }
   }
 </style>
