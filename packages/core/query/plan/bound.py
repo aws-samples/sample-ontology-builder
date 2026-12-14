@@ -769,6 +769,7 @@ class BoundSpec:
     # table order.asked).
     ranked: int = 0
     sort: BoundSort | None = None
+    newest_period_first: bool = False
     # Figures made from the aggregated ones, groups kept after (M2).
     derived: tuple[BoundDerived, ...] = ()
     top_per_group: BoundTopPerGroup | None = None

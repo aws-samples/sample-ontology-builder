@@ -1209,6 +1209,8 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
                 (SortKey(ordered_by.name, desc=True), *(SortKey(n) for n in rest)), grain
             ),
         )
+        if spec.newest_period_first:
+            return Limit(input=replace(newest, source=frozenset({"newest_period_first"})), n=read)
         cut = Limit(input=newest, n=read)
         return Sort(
             input=cut, keys=TotalOrder(tuple(SortKey(n) for n in names), grain), beyond_first=True

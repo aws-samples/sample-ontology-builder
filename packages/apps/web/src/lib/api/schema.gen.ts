@@ -12682,6 +12682,12 @@ export interface components {
             /** @description 질문이 행을 보일 순서를 한 측정값으로 정할 때만 (예: 'X 순으로 정렬', 'X가 높은 순으로'): 그 측정값과 방향. top이 있으면 top의 n개를 고른 뒤 이 순서로 보인다. 상위·하위 n개를 고를 순위는 top.measure */
             sort?: components["schemas"]["Sort"] | null;
             /**
+             * Newest Period First
+             * @description For a report grouped by one calendar day, week, month or year: show the newest period first. This orders all groups, without choosing a top N or ranking by a measure. Leave sort empty.
+             * @default false
+             */
+            newest_period_first: boolean;
+            /**
              * Offset
              * @description 앞에서 건너뛸 행 수 (두 번째로 높은 = 1, 3위~5위 → 2). 보일 행 수는 top의 n
              * @default 0

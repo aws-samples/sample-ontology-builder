@@ -319,6 +319,7 @@ COMPUTED_SPEC = frozenset(
         "compare",
         "top",
         "sort",
+        "newest_period_first",
         "offset",
         # The tables read with their family's members (each one the reader may see).
         "combined",

@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.intent import SpecFailure, fitted_catalog, square_root_for, written
+from core.query.period_order import newest_grain
 from core.query.requested_service import candidate_catalog
 from core.query.spec import QuerySpec
 from core.query.spec_edit import SpecEdit
@@ -80,6 +81,7 @@ class ModelSpecEngine:
             candidates,
             membership=self.membership,
             square_root=square_root_for(candidates, request.question, request.answered),
+            period_order=bool(newest_grain(request.question)),
         )
         spec, tokens, edit = written(
             request.question,

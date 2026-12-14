@@ -1578,6 +1578,13 @@ class QuerySpec(BaseModel):
         "'X가 높은 순으로'): 그 측정값과 방향. top이 있으면 top의 n개를 고른 뒤 이 순서로 "
         "보인다. 상위·하위 n개를 고를 순위는 top.measure",
     )
+    newest_period_first: bool = Field(
+        default=False,
+        exclude_if=lambda value: not value,
+        description="For a report grouped by one calendar day, week, month or year: show "
+        "the newest period first. This orders all groups, without choosing a top N or "
+        "ranking by a measure. Leave sort empty.",
+    )
     offset: int = Field(
         default=0,
         ge=0,
