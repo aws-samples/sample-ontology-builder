@@ -3,13 +3,7 @@ title: "Features"
 description: "A tour of what Knoria does, from the three sources of the ontology to the answers on it, with a link to the page that describes each part"
 ---
 
-## Overview
-
-Knoria builds an ontology of a project's data from three kinds of sources (databases, documents and concept definitions) and answers questions on it. The ontology ties the business concepts and the relations between them to the tables, columns, joins, metrics and terms of the data. This page walks through the features in this order: projects and roles, the three kinds of sources, the ontology built from them, the questions asked on it, and the agents and MCP. Each section says what the feature does, lists its main points and links to the page that has the details.
-
-![A project in Knoria: a conversation with answers](../assets/main-screen.png)
-
-Every screenshot in this documentation is drawn from made-up data: an online shop that does not exist.
+Connect data sources, review the definitions Knoria uses, or check how a question was answered. Choose a task below to open its guide.
 
 | Group | Feature | Details |
 |-------|---------|---------|
@@ -27,6 +21,10 @@ Every screenshot in this documentation is drawn from made-up data: an online sho
 | Agents and MCP | Agents | [Agents](./agent.md) |
 | Agents and MCP | MCP | [MCP](./mcp.md) |
 | Agents and MCP | Real-time notifications | [Real-time Notifications](./realtime.md) |
+
+![A project in Knoria: a conversation with answers](../assets/main-screen.png)
+
+The project shown below is a fictional online shop.
 
 Of the groups in the table, databases, documents and concept definitions are the three kinds of sources. The project page lists them under **Sources** too. What Knoria builds from them is the project's ontology, which the product calls its knowledge.
 

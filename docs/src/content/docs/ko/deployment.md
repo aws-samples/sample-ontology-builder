@@ -62,25 +62,16 @@ Lambda 할당량이 200 이상이어야 하는 이유는 이렇습니다. 스택
 
 ## 배포 단계
 
-### 1단계. 소스 zip 만들기
+### 1단계. CloudShell에서 GitHub 저장소 복제
 
-Knoria 저장소가 있는 컴퓨터에서 배포할 커밋을 zip 파일로 묶습니다. `git archive`는 커밋 ID를 zip의 주석으로 기록하고, 빌드는 그 ID를 함수의 환경 변수(`KNORIA_COMMIT`)에 넣습니다. 그래서 어느 커밋이 배포되어 있는지 함수에서 확인할 수 있습니다.
-
-```bash
-git archive --format=zip HEAD -o knoria.zip
-```
-
-### 2단계. CloudShell에 업로드
-
-대상 계정의 콘솔에서 CloudShell을 열고 **Actions**, **Upload file**을 차례로 선택한 뒤 `knoria.zip`을 업로드합니다. 그런 다음 압축을 풀고, 이후 단계에서는 그 안에 있는 스크립트를 실행합니다.
+대상 AWS 계정의 콘솔에서 CloudShell을 열고 다음 명령을 실행합니다. 저장소가 비공개라면 먼저 CloudShell에서 저장소를 읽을 수 있는 GitHub 계정으로 Git 인증을 설정하세요.
 
 ```bash
-unzip -q knoria.zip -d knoria && cd knoria
+git clone --depth 1 --branch main https://github.com/aws-samples/sample-ontology-builder.git
+cd sample-ontology-builder
 ```
 
-<!-- screenshot: CloudShell with the Actions menu open on Upload file -->
-
-### 3단계. 사전 점검 실행
+### 2단계. 사전 점검 실행
 
 ```bash
 bash deploy.sh --preflight
@@ -97,15 +88,19 @@ bash deploy.sh --preflight
 | 4. 할당량 | 위 서비스 할당량 표의 세 가지 할당량이 필요한 값 이상인지 |
 | 5. CDK 부트스트랩과 기존 이름 | 계정에 CDK 부트스트랩(CDK가 배포에 쓰는 버킷과 역할)이 되어 있는지, 설치가 어떤 이름을 쓰게 되는지, 같은 ID의 이전 설치가 Athena 워크그룹이나 Cognito 도메인을 남겨 두었는지 |
 
-### 4단계. 배포 실행
+### 3단계. 배포 실행
+
+`you@example.com`을 초대 이메일을 받을 주소로 바꾼 뒤 다음 명령을 실행합니다.
 
 ```bash
-bash deploy.sh --source ../knoria.zip --admin-email you@example.com
+bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
 ```
+
+`deploy.sh`는 실행 시점에 GitHub에서 `--source`로 지정한 `main` 브랜치를 다시 받아 그 커밋을 패키징합니다. 스크립트가 소스와 설정 파일을 대상 계정의 S3 배포 버킷에 올리면 CodeBuild가 이를 읽어 배포합니다. 배포된 커밋 ID는 함수의 환경 변수 `KNORIA_COMMIT`에서 확인할 수 있습니다.
 
 스크립트는 리전, 설치 ID, 검색 백엔드를 묻습니다([검색 백엔드 선택](#검색-백엔드-선택)). `--admin-email`은 첫 로그인 계정의 이메일이며, 주지 않으면 스크립트가 이메일도 묻습니다. 새 설치에는 이 이메일이 꼭 필요합니다.
 
-### 5단계. 확인
+### 4단계. 확인
 
 스크립트가 보여 주는 배포 내용을 검토하고 `y`로 답합니다. 아래 예시에서는 실제 출력에 있는 설정, 승인 안내, 비용 추정을 생략했습니다.
 
@@ -125,7 +120,7 @@ Deploy? (y/N): y
 빌드는 `cdk deploy`를 `--require-approval never`로 실행하므로, 어떤 변경도 다시 묻지 않고 배포합니다. 여기서 입력하는 `y`가 모든 스택의 IAM 역할, 정책, 보안 그룹을 한꺼번에 승인하는 것입니다.
 :::
 
-### 6단계. 초대 이메일 기다리기
+### 5단계. 초대 이메일 기다리기
 
 스택이 모두 배포되면 빌드가 첫 로그인 계정을 만듭니다. 그 계정이 이미 있으면 그대로 두고 이메일을 보내지 않습니다. 초대 이메일은 Cognito가 보내며, 앱 주소, 사용자 이름, 그리고 처음 로그인할 때 바꿔야 하는 임시 비밀번호가 들어 있습니다. 그사이 CloudShell 세션이 끝났더라도 이메일은 도착합니다.
 
@@ -137,7 +132,7 @@ Deploy? (y/N): y
 
 | 옵션 | 기본값 | 의미 |
 |---|---|---|
-| `--source LOCATION` | 묻습니다 | 배포할 소스의 위치: 로컬 zip(`./knoria.zip`), S3 객체(`s3://bucket/key.zip`), 공개 Git URL(`https://host/repo.git#ref`) 가운데 하나 |
+| `--source LOCATION` | 묻습니다 | GitHub 저장소의 브랜치 또는 태그(예: `https://github.com/aws-samples/sample-ontology-builder.git#main`). 로컬 zip(`./knoria.zip`)이나 S3 객체(`s3://bucket/key.zip`)도 지정할 수 있습니다 |
 | `--admin-email EMAIL` | 묻습니다. 새 설치에는 필요합니다 | 첫 로그인 계정의 이메일. 업데이트할 때는 생략할 수 있습니다 |
 | `--admin-username NAME` | 이메일에서 `@` 앞부분 | 첫 로그인 계정의 사용자 이름. 영문자, 숫자, `.`, `_`, `-`를 쓸 수 있습니다 |
 | `--env-file FILE` | 없음 | 기본 설정을 덮어쓸 `KNORIA_NAME=value` 줄을 적은 파일 |
@@ -193,7 +188,7 @@ Deploy? (y/N): y
 | `lancedb` | S3 Express One Zone 디렉터리 버킷, 커밋 잠금용 DynamoDB 테이블, 검색 서비스 함수(컨테이너 이미지) | 시간당 요금이 없고, 저장량과 사용량만큼 과금됩니다 |
 | `opensearch` | OpenSearch Serverless 벡터 검색 컬렉션 | 쓰이는 동안 시간당 약 $0.59. 쓰이지 않으면 용량이 0으로 줄어듭니다 |
 
-`lancedb`를 고르면 `deploy.sh`는 5단계의 확인 질문을 하기 전에 S3 Express One Zone을 제공하는 가용 영역을 찾습니다. 리전의 가용 영역을 하나씩 시도하면서, 빈 시험용 버킷을 만들었다가 바로 삭제해 봅니다. 가용 영역을 직접 지정하려면 `--env-file`로 주는 파일에 `KNORIA_SEARCH_AZ_ID`를 적습니다. 업데이트할 때는 설치가 지금 쓰고 있는 백엔드가 미리 선택됩니다. 질문에서 다른 백엔드를 고르면 설치의 검색 인덱스가 바뀌므로 `deploy.sh`가 경고합니다. `--search-backend`로 지정했을 때는 경고하지 않습니다. 자세한 내용은 [검색](./search.md)을 참고하세요.
+`lancedb`를 고르면 `deploy.sh`는 4단계의 확인 질문을 하기 전에 S3 Express One Zone을 제공하는 가용 영역을 찾습니다. 리전의 가용 영역을 하나씩 시도하면서, 빈 시험용 버킷을 만들었다가 바로 삭제해 봅니다. 가용 영역을 직접 지정하려면 `--env-file`로 주는 파일에 `KNORIA_SEARCH_AZ_ID`를 적습니다. 업데이트할 때는 설치가 지금 쓰고 있는 백엔드가 미리 선택됩니다. 질문에서 다른 백엔드를 고르면 설치의 검색 인덱스가 바뀌므로 `deploy.sh`가 경고합니다. `--search-backend`로 지정했을 때는 경고하지 않습니다. 자세한 내용은 [검색](./search.md)을 참고하세요.
 
 ---
 
@@ -254,7 +249,7 @@ Deploy? (y/N): y
 | 빌드가 실행 중인데 `deploy.sh`를 다시 실행했을 때 | 아무것도 두 번 시작되지 않습니다. 스크립트는 멈추고 `--follow`로 실행하라고 알려 줍니다 | `--follow`로 실행합니다 |
 
 ```bash
-cd knoria && bash deploy.sh --follow --region <region> --install-id <id>
+cd sample-ontology-builder && bash deploy.sh --follow --region <region> --install-id <id>
 ```
 
 ### 설치 정보 다시 출력하기
@@ -294,7 +289,13 @@ cd knoria && bash deploy.sh --follow --region <region> --install-id <id>
 
 ## 설치 업데이트
 
-설치를 새 커밋으로 업데이트하려면 새 zip을 만들어 업로드하고, 같은 리전과 설치 ID로 `deploy.sh`를 다시 실행합니다. 스크립트는 그 설치가 이미 있다고 알리고, 업데이트할지, 다른 ID를 고를지, 중단할지 묻습니다. 업데이트할 때 `--admin-email`은 선택 사항입니다. 이메일을 묻는 질문에 아무것도 입력하지 않고 Enter를 누르면 설치의 로그인 계정이 그대로 유지됩니다. 업데이트에도 첫 배포와 마찬가지로 변경 내용을 검토하는 단계가 없습니다. 빌드는 이미 배포된 것과 아무것도 비교하지 않고(`cdk diff` 없음) `--require-approval never`로 실행합니다. 그러므로 사람들이 쓰고 있는 설치를 업데이트하기 전에 새 커밋이 무엇을 바꾸는지 직접 검토하세요.
+CloudShell에서 앞서 복제한 `sample-ontology-builder` 디렉터리의 `main` 브랜치를 `git pull --ff-only origin main`으로 갱신합니다. 아래 명령을 실행하고 기존 설치와 같은 리전과 설치 ID를 선택합니다.
+
+```bash
+bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main'
+```
+
+스크립트는 그 설치가 이미 있다고 알리고, 업데이트할지, 다른 ID를 고를지, 중단할지 묻습니다. 업데이트할 때 `--admin-email`은 선택 사항입니다. 이메일을 묻는 질문에 아무것도 입력하지 않고 Enter를 누르면 설치의 로그인 계정이 그대로 유지됩니다. 업데이트에도 첫 배포와 마찬가지로 변경 내용을 검토하는 단계가 없습니다. 빌드는 이미 배포된 것과 아무것도 비교하지 않고(`cdk diff` 없음) `--require-approval never`로 실행합니다. 그러므로 사람들이 쓰고 있는 설치를 업데이트하기 전에 새 커밋이 무엇을 바꾸는지 직접 검토하세요.
 
 ---
 
@@ -359,6 +360,7 @@ bash destroy.sh --keep-data         # the app only
 
 ```
 deploy.sh (CloudShell)
+  ├─ GitHub에서 배포할 소스 가져오기
   ├─ source.zip과 settings.env 업로드
   │   → s3://knoria-deploy-src-<account>-<region>/<id>/deploy/<timestamp>/
   ├─ knoria-<id>-codebuild-deploy 스택 생성

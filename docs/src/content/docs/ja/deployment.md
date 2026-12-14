@@ -62,25 +62,16 @@ Lambdaのクォータに200以上が必要な理由は次のとおりです。�
 
 ## デプロイ手順
 
-### ステップ1. ソースzipを作成する
+### ステップ1. CloudShellでGitHubリポジトリをクローンする
 
-Knoriaリポジトリがあるマシンで、デプロイするコミットをzipファイルにまとめます。`git archive`はコミットIDをzipのコメントとして記録し、ビルドはそのIDを関数の環境変数（`KNORIA_COMMIT`）に入れます。これにより、どのコミットがデプロイされているかを関数で確認できます。
-
-```bash
-git archive --format=zip HEAD -o knoria.zip
-```
-
-### ステップ2. CloudShellにアップロードする
-
-対象アカウントのコンソールでCloudShellを開き、**Actions**、**Upload file**の順に選択して、`knoria.zip`をアップロードします。これを展開し、中にあるスクリプトを使用します。
+デプロイ先のAWSアカウントのコンソールでCloudShellを開き、次のコマンドを実行します。リポジトリが非公開の場合は、先にCloudShellで読み取り権限のあるGitHubアカウントのGit認証を設定してください。
 
 ```bash
-unzip -q knoria.zip -d knoria && cd knoria
+git clone --depth 1 --branch main https://github.com/aws-samples/sample-ontology-builder.git
+cd sample-ontology-builder
 ```
 
-<!-- screenshot: CloudShell with the Actions menu open on Upload file -->
-
-### ステップ3. 事前チェックを実行する
+### ステップ2. 事前チェックを実行する
 
 ```bash
 bash deploy.sh --preflight
@@ -97,15 +88,19 @@ bash deploy.sh --preflight
 | 4. クォータ | 上記のサービスクォータの表にある3つのクォータが、必要な値以上であること |
 | 5. CDKブートストラップと既存の名前 | CDKがブートストラップ済みかどうか（CDKがデプロイに使うバケットとロールがあるか）、インストールがどの名前を使うか、同じIDの以前のインストールがAthenaワークグループやCognitoドメインを残しているかどうか |
 
-### ステップ4. デプロイを実行する
+### ステップ3. デプロイを実行する
+
+`you@example.com`を招待メールの送信先に置き換えてから、次のコマンドを実行します。
 
 ```bash
-bash deploy.sh --source ../knoria.zip --admin-email you@example.com
+bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
 ```
+
+`deploy.sh`は実行時に、`--source`で指定した`main`ブランチをGitHubから改めて取得し、そのコミットをアーカイブします。スクリプトはソースと設定ファイルをデプロイ先アカウントのS3バケットにアップロードし、CodeBuildがそこから読み込んでデプロイします。デプロイされたコミットIDは関数の環境変数`KNORIA_COMMIT`で確認できます。
 
 スクリプトは、リージョン、インストールID、検索バックエンドを尋ねます（[検索バックエンドの選択](#検索バックエンドの選択)）。`--admin-email`は最初のサインインユーザーのメールアドレスで、指定しない場合はスクリプトがメールアドレスも尋ねます。新しいインストールには、このメールアドレスが必要です。
 
-### ステップ5. 確認する
+### ステップ4. 確認する
 
 これからデプロイされる内容を確認し、`y`と答えます。この例では、設定、承認に関する注記、コストの見積もりを省略しています。
 
@@ -125,7 +120,7 @@ Deploy? (y/N): y
 ビルドは`cdk deploy`を`--require-approval never`で実行するため、どの変更も改めて確認せずにデプロイします。ここでの`y`は、すべてのスタックのIAMロール、ポリシー、セキュリティグループをまとめて承認することになります。
 :::
 
-### ステップ6. 招待を待つ
+### ステップ5. 招待を待つ
 
 すべてのスタックがデプロイされると、ビルドは最初のサインインユーザーを作成します。そのユーザーがすでに存在する場合はそのままにし、メールは送信されません。Cognitoが招待をメールで送ります。内容は、アプリのアドレス、ユーザー名、そして最初のサインイン時に変更が必要な一時パスワードです。このメールは、CloudShellセッションが終了していても届きます。
 
@@ -137,7 +132,7 @@ Deploy? (y/N): y
 
 | オプション | 既定値 | 意味 |
 |---|---|---|
-| `--source LOCATION` | 尋ねます | デプロイするソースの場所: ローカルのzip（`./knoria.zip`）、S3オブジェクト（`s3://bucket/key.zip`）、または公開Git URL（`https://host/repo.git#ref`） |
+| `--source LOCATION` | 尋ねます | GitHubリポジトリのブランチまたはタグ（例: `https://github.com/aws-samples/sample-ontology-builder.git#main`）。ローカルのzip（`./knoria.zip`）またはS3オブジェクト（`s3://bucket/key.zip`）も指定できます |
 | `--admin-email EMAIL` | 尋ねます。新しいインストールには必要です | 最初のサインインユーザーのメールアドレス。更新時は省略できます |
 | `--admin-username NAME` | メールアドレスの`@`より前の部分 | 最初のサインインユーザーのユーザー名: 英字、数字、`.`、`_`、`-` |
 | `--env-file FILE` | なし | 既定の設定を上書きする`KNORIA_NAME=value`形式の行を書いたファイル |
@@ -193,7 +188,7 @@ Deploy? (y/N): y
 | `lancedb` | S3 Express One Zoneのディレクトリバケット、DynamoDBのコミットロック、検索サービス関数（コンテナーイメージ） | 時間あたりの料金はなく、保存と使用に応じて課金されます |
 | `opensearch` | OpenSearch Serverlessのベクトル検索コレクション | 使用中は1時間あたり約$0.59。アイドル時は容量がゼロまで縮小します |
 
-`lancedb`の場合、`deploy.sh`はステップ5の確認の前に、S3 Express One Zoneを提供するアベイラビリティーゾーンを探します。リージョンのゾーンを1つずつ試し、プローブ用の空のバケットを作成してすぐに削除します。ゾーンを自分で指定するには、`--env-file`で`KNORIA_SEARCH_AZ_ID`を設定します。更新時には、インストールが現在使っているバックエンドがあらかじめ選択されています。プロンプトで別のバックエンドを選ぶとインストールの検索インデックスが変わるため、`deploy.sh`は警告します。`--search-backend`を指定した場合は警告しません。詳しくは[検索](./search.md)を参照してください。
+`lancedb`の場合、`deploy.sh`はステップ4の確認の前に、S3 Express One Zoneを提供するアベイラビリティーゾーンを探します。リージョンのゾーンを1つずつ試し、プローブ用の空のバケットを作成してすぐに削除します。ゾーンを自分で指定するには、`--env-file`で`KNORIA_SEARCH_AZ_ID`を設定します。更新時には、インストールが現在使っているバックエンドがあらかじめ選択されています。プロンプトで別のバックエンドを選ぶとインストールの検索インデックスが変わるため、`deploy.sh`は警告します。`--search-backend`を指定した場合は警告しません。詳しくは[検索](./search.md)を参照してください。
 
 ---
 
@@ -254,7 +249,7 @@ Deploy? (y/N): y
 | ビルドの実行中に`deploy.sh`をもう一度実行する | 二重に開始されるものはありません。スクリプトは停止し、`--follow`を付けて実行するよう案内します | `--follow`を付けて実行します |
 
 ```bash
-cd knoria && bash deploy.sh --follow --region <region> --install-id <id>
+cd sample-ontology-builder && bash deploy.sh --follow --region <region> --install-id <id>
 ```
 
 ### インストールの情報をもう一度表示する
@@ -294,7 +289,13 @@ cd knoria && bash deploy.sh --follow --region <region> --install-id <id>
 
 ## インストールの更新
 
-インストールを新しいコミットに更新するには、新しいzipを作成してアップロードし、同じリージョンとインストールIDで`deploy.sh`をもう一度実行します。スクリプトは、そのインストールがすでに存在することを伝え、更新するか、別のIDを選ぶか、中止するかを尋ねます。更新時の`--admin-email`は任意です。メールアドレスの質問で何も入力せずにEnterを押すと、インストールのサインインユーザーはそのまま残ります。初回デプロイと同じく、更新にも変更内容を確認するステップはありません。ビルドはデプロイ済みの内容とは何も比較せず（`cdk diff`なし）、`--require-approval never`で実行されます。そのため、人が使っているインストールを更新する前に、新しいコミットが何を変更するかを自分で確認してください。
+CloudShellで、クローンしておいた`sample-ontology-builder`ディレクトリの`main`ブランチを`git pull --ff-only origin main`で更新します。次のコマンドを実行し、既存のインストールと同じリージョンとインストールIDを選びます。
+
+```bash
+bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main'
+```
+
+スクリプトは、そのインストールがすでに存在することを伝え、更新するか、別のIDを選ぶか、中止するかを尋ねます。更新時の`--admin-email`は任意です。メールアドレスの質問で何も入力せずにEnterを押すと、インストールのサインインユーザーはそのまま残ります。初回デプロイと同じく、更新にも変更内容を確認するステップはありません。ビルドはデプロイ済みの内容とは何も比較せず（`cdk diff`なし）、`--require-approval never`で実行されます。そのため、人が使っているインストールを更新する前に、新しいコミットが何を変更するかを自分で確認してください。
 
 ---
 
@@ -359,6 +360,7 @@ bash destroy.sh --keep-data         # the app only
 
 ```
 deploy.sh (CloudShell)
+  ├─ GitHubからデプロイするソースを取得
   ├─ source.zipとsettings.envをアップロード
   │   → s3://knoria-deploy-src-<account>-<region>/<id>/deploy/<timestamp>/
   ├─ スタックknoria-<id>-codebuild-deployを作成
