@@ -52,6 +52,17 @@ def entity_reply_words(
         _reply_words.reset(token)
 
 
+def current_display_words(question: str, replies: Sequence[str] = ()) -> tuple[str, ...]:
+    """Current human display instructions; the application supplies its visible free-text chain."""
+    own = _person_question.get()
+    available = _reply_words.get()
+    if available is None:
+        return ()
+    if own is not None or available:
+        return (own or question, *available)
+    return (question, *replies)
+
+
 def _sentences(words: str) -> list[str]:
     return [
         s.strip()

@@ -10,6 +10,7 @@ import {
   TEXT,
   type ColumnFormat,
 } from './answer-columns';
+import { answerTrend } from './answer-trend';
 import type { KnowledgeSnapshot } from './knowledge';
 import type { Answer } from './questions';
 
@@ -42,6 +43,43 @@ const specOf = (dimensions: [string, string | null][], measures: string[]) => ({
   period: null,
   reason: '',
 });
+
+test.each([
+  ['en', '2025/2'],
+  ['ko', '2025년 2월'],
+  ['ja', '2025年2月'],
+])(
+  'month labels keep their requested precision in the %s table, chart and CSV',
+  async (language, fullDate) => {
+    const previous = i18n.language;
+    await act(() => i18n.changeLanguage(language));
+    try {
+      const monthly = answer({
+        spec: specOf([['month', 'month']], ['sales']),
+        columns: ['month', 'sales'],
+        column_types: ['varchar', 'bigint'],
+        rows: [
+          ['2025-02', '1'],
+          ['2025-12', '2'],
+        ],
+      });
+      const formats = answerColumns(monthly);
+      const [month] = formats;
+      expect(cellText('2025-02', month)).toBe('2025-02');
+      expect(cellText('2025-02', month, true)).toBe('2025-02');
+      expect(answerTrend(monthly, formats, 1)?.xs).toEqual(['2025-02', '2025-12']);
+      expect(csvCell('2025-02', month)).toBe('2025-02');
+      for (const date of ['2025-02-01', '2025-02-01T00:00:00Z', '2025-2']) {
+        expect(cellText(date, month)).toBe(fullDate);
+      }
+      for (const invalid of ['2025-00', '2025-13'])
+        expect(cellText(invalid, month)).not.toBe(invalid);
+      expect(cellText('2025-02', { ...month, grain: 'year' })).not.toBe('2025-02');
+    } finally {
+      await act(() => i18n.changeLanguage(previous));
+    }
+  },
+);
 
 test('a key written with digits is written as it came, whatever it looks like', () => {
   const grouped = answer({

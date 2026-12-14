@@ -5597,6 +5597,10 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         ):
             given = _rows_said(_answer(question, snapshot, **options))
             given = _outside_asked(snapshot, question, given, bool(options.get("part")))
+            if not options.get("part") and not person_words():
+                from core.query.month_display import displayed
+
+                given = displayed(given, snapshot, question)
     finally:
         READER.reset(reading)
     if chosen_all and given.status == "answered":

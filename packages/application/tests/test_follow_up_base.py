@@ -22,7 +22,7 @@ from application.questions.scoped_sql import Billed
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.answer import Answer
 from core.query.firewall import EVERYTHING
-from core.query.spec import Clarification, Option
+from core.query.spec import Clarification, Dimension, Option, QuerySpec
 
 AT = datetime(2026, 9, 30, tzinfo=UTC)
 
@@ -54,6 +54,44 @@ def answered(i: int, sql: str, engine: str = "direct", **update) -> Question:
         ),
         **update,
     )
+
+
+def test_a_presented_month_is_edited_from_its_sql_while_legacy_time_specs_remain_editable():
+    from core.query.previous_answer import following, payload
+
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[
+            Dimension(table="dw.bookings", column="booked", time_grain="month", label="Month")
+        ],
+    )
+    raw = 'SELECT CAST(booked AS DATE) AS "d0" FROM dw.bookings'
+    formatted = (
+        'SELECT SUBSTR(CAST(CAST(booked AS DATE) AS VARCHAR), 1, 7) AS "d0" FROM dw.bookings'
+    )
+    next_turn = turn(2)
+    for sql in (raw, formatted):
+        first = turn(
+            1,
+            answer=Answer(
+                question="q",
+                status="answered",
+                knowledge_version=1,
+                columns=["Month"],
+                engine="queryspec",
+                spec=spec,
+                written=None,
+                sql=sql,
+            ),
+        )
+        prev = previous_of([first, next_turn], next_turn)
+        assert prev is not None and first.answer is not None and first.answer.spec == spec
+        with following(prev):
+            prior = payload("spec")["previous_answer"]
+        if sql == formatted:
+            assert prev.spec is None and "SUBSTR" in prior["sql"] and "spec" not in prior
+        else:
+            assert prev.spec == spec and prior["spec"]["dimensions"][0]["time_grain"] == "month"
 
 
 def test_the_last_answer_shown_is_the_base_as_its_path_wrote_it():
