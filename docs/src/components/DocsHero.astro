@@ -1,6 +1,7 @@
 ---
+import { Image } from 'astro:assets';
 import DefaultHero from '@astrojs/starlight/components/Hero.astro';
-import OntologyPreview from './OntologyPreview.astro';
+import logo from '../content/docs/assets/logo.svg';
 
 const home = Astro.locals.starlightRoute.id === '';
 ---
@@ -8,65 +9,76 @@ const home = Astro.locals.starlightRoute.id === '';
 {home ? (
   <section class="intro" aria-labelledby="_top">
     <div class="copy">
-      <h1 id="_top" data-page-title>Ask questions<br /> in the language<br /> <em>of your business.</em></h1>
-      <p>Knoria connects databases, documents, and business definitions in a project ontology. Ask a question and trace the evidence behind the answer.</p>
+      <h1 id="_top" data-page-title>Knoria</h1>
+      <p>Build an ontology from your databases and documents. Ask questions in your own words and trace the evidence behind each answer.</p>
       <nav class="languages" aria-label="Documentation languages">
         <a href="./en/" lang="en" hreflang="en">English</a>
         <a href="./ko/" lang="ko" hreflang="ko">한국어</a>
         <a href="./ja/" lang="ja" hreflang="ja">日本語</a>
       </nav>
+      <a class="features" href="./en/features/">Explore features <span aria-hidden="true">→</span></a>
     </div>
-    <OntologyPreview />
+    <Image class="mark" src={logo} width={400} height={400} alt="" loading="eager" fetchpriority="high" />
   </section>
 ) : <DefaultHero />}
 
 <style>
   :global(html[data-has-hero]:has(.intro)) {
-    --sl-content-width: 74rem;
-    --sl-content-pad-x: clamp(1.25rem, 4vw, 3.5rem);
+    --sl-content-width: 68rem;
+    --sl-content-pad-x: clamp(1rem, 5vw, 4rem);
+    --sl-main-pad: 0;
   }
+  :global(.page:has(.intro)) { min-height: 100svh; }
+  :global(.content-panel:has(.intro)) { padding-block: 0; }
   :global(.content-panel:has(.intro) > .sl-container) { margin-inline: auto; }
+  /* Starlight supplies empty content and footer slots on a hero-only page. */
+  :global(.intro ~ .sl-markdown-content:empty),
+  :global(.intro ~ footer:not(:has(a, button, time))) { display: none; }
+
   .intro {
     display: grid;
-    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr);
     align-items: center;
-    gap: clamp(2rem, 5vw, 5rem);
-    padding-block: clamp(2.5rem, 5vw, 4.25rem) clamp(1.25rem, 2.5vw, 2rem);
+    align-content: center;
+    gap: clamp(1rem, 6vw, 5rem);
+    min-block-size: calc(100svh - var(--sl-nav-height));
+    padding-block: clamp(1rem, 4svh, 3rem);
+    font-family: 'Pretendard', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   }
+  .copy { min-width: 0; }
   h1 {
     margin: 0;
     color: var(--sl-color-white);
-    font-size: clamp(2.75rem, 5vw, 4.85rem);
-    font-weight: 650;
-    letter-spacing: -.061em;
-    line-height: 1.015;
+    font-size: clamp(3.25rem, 6.5vw, 6rem);
+    font-weight: 600;
+    letter-spacing: -.035em;
+    line-height: 1.05;
   }
-  h1 em {
-    font-family: Georgia, 'Times New Roman', serif;
-    font-weight: 400;
-    letter-spacing: -.065em;
-    color: #a4d9ec;
-  }
-  :global([data-theme='light']) h1 em { color: #145b74; }
   .copy p {
     color: var(--sl-color-gray-2);
     max-width: 44ch;
-    margin: 1.45rem 0 0;
-    font-size: clamp(1rem, 1.48vw, 1.15rem);
-    line-height: 1.65;
+    margin: .9rem 0 0;
+    font-size: clamp(1rem, 1.45vw, 1.2rem);
+    line-height: 1.55;
+  }
+  .mark {
+    display: block;
+    justify-self: center;
+    width: min(100%, 28rem, 56svh);
+    height: auto;
   }
   .languages {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: .45rem;
     width: min(100%, 21rem);
-    margin-top: 1.85rem;
+    margin-top: clamp(1rem, 3svh, 1.75rem);
   }
   .languages a {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 2.85rem;
+    min-height: 2.8rem;
     border: 1px solid #4c697c;
     border-radius: .5rem;
     text-decoration: none;
@@ -76,16 +88,31 @@ const home = Astro.locals.starlightRoute.id === '';
     font-size: .97rem;
   }
   .languages a:hover { background: #304b5f; border-color: #9cd5e6; }
-  .languages a:focus-visible { outline: 2px solid var(--sl-color-text-accent); outline-offset: 3px; }
+  .copy a:focus-visible { outline: 2px solid var(--sl-color-text-accent); outline-offset: 3px; }
   :global([data-theme='light']) .languages a { background: #edf6f8; color: #17475e; border-color: #94b4c3; }
   :global([data-theme='light']) .languages a:hover { background: #d7ecf1; border-color: #39738c; }
-  @media (max-width: 52rem) {
-    .intro { grid-template-columns: 1fr; gap: 2rem; padding-block: 1.75rem 1.75rem; }
-    h1 { font-size: clamp(3rem, 8vw, 4rem); }
-    .copy p { max-width: 52ch; margin-top: 1.15rem; }
-    .languages { margin-top: 1.25rem; }
+  .features {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    margin-top: .3rem;
+    min-height: 2.75rem;
+    color: var(--sl-color-text-accent);
+    text-decoration: none;
+    font-size: .9rem;
+    font-weight: 500;
   }
-  @media (max-width: 26rem) {
-    h1 { font-size: clamp(2.65rem, 11.4vw, 3rem); }
+  .features:hover { text-decoration: underline; }
+  @media (max-width: 48rem) and (orientation: portrait) {
+    .intro { grid-template-columns: 1fr; justify-items: center; gap: clamp(.6rem, 2.5svh, 1.75rem); text-align: center; }
+    .mark { grid-row: 1; width: min(56vw, 29svh, 17rem); }
+    .languages { margin-inline: auto; }
+  }
+  @media (max-height: 28rem) and (orientation: landscape) {
+    .intro { grid-template-columns: minmax(0, 1.45fr) minmax(0, .75fr); gap: 1rem; padding-block: .5rem; }
+    h1 { font-size: 2.6rem; }
+    .copy p { margin-top: .35rem; font-size: .94rem; line-height: 1.35; }
+    .languages { margin-top: .65rem; }
+    .mark { width: min(100%, 50svh); }
   }
 </style>
