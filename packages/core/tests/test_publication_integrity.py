@@ -139,6 +139,7 @@ def test_join_measurement_time_can_refresh_but_its_execution_guarantees_need_rev
     )
     refreshed = before.model_copy(deep=True)
     refreshed.joins[0].verification.measured_at += timedelta(seconds=1)
+    refreshed.joins[0].verification.all_child_rows_matched = True
     assert not requires_review(before, refreshed)
     for field, value in [
         ("child_scope", " WHERE day = '2026-10-17'"),

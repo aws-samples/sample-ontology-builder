@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_relationships import Pair, Relationship, _and, key_sql
 from core.analysis.profile import TableProfile, ident, literal
-from core.query.join_contract import null_key
+from core.query.join_contract import measured_coverage, null_key
 
 # The newest days a date-aligned join is checked over (with its oldest and middle day), and
 # how close its day-by-day match must stay to the match on the newest day alone.
@@ -128,6 +128,6 @@ def align(
     coverage = matched / rows if rows else 0.0
     if seen >= 2 and most <= 1 and coverage >= rel.measurement.child_containment - ALIGN_TOLERANCE:
         rel.aligned_on = Pair(child=child[0], parent=parent[0])
-        rel.aligned_coverage = round(coverage, 4)
+        rel.aligned_coverage = measured_coverage(matched, rows)
         if rel.verification:
             rel.verification.aligned_days = days

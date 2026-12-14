@@ -6,6 +6,7 @@ Composite keys remain typed tuples, never delimiter-joined strings.
 
 import hashlib
 import json
+import math
 import re
 from collections.abc import Sequence
 from datetime import datetime
@@ -45,11 +46,31 @@ class JoinVerification(BaseModel):
     child_scope: str = ""
     parent_scope: str = ""
     child_sampled: bool = True
+    # Exact count comparison within this measured scope. Older, empty or sampled reads
+    # have no complete-child witness; a rounded coverage percentage cannot supply one.
+    all_child_rows_matched: bool | None = Field(
+        default=None, strict=True, exclude_if=lambda value: value is None
+    )
     parent_complete: bool = True
     parent_partition: dict[str, str] = Field(default_factory=dict)
     child_types: dict[str, str] = Field(default_factory=dict)
     parent_types: dict[str, str] = Field(default_factory=dict)
     aligned_days: list[str] = Field(default_factory=list)
+
+
+def measured_coverage(matched: int, total: int) -> float:
+    """A reported share whose zero and one mean exactly none and all of the counted rows."""
+    if not 0 <= matched <= total:
+        raise ValueError("Matched rows must be between zero and the measured row count")
+    if total == 0:
+        return 0.0
+    ratio = matched / total
+    rounded = round(ratio, 4)
+    if 0 < matched < total and rounded in (0.0, 1.0):
+        # A filter may rule out a join at zero, or treat two populations alike at one.
+        # An integer count can also exceed the precision of the float itself.
+        return min(max(ratio, math.nextafter(0.0, 1.0)), math.nextafter(1.0, 0.0))
+    return rounded
 
 
 def signature(pairs: Sequence[tuple[str, str]], conditions: Sequence[tuple[str, str]]) -> str:

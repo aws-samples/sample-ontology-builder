@@ -44,6 +44,7 @@ from core.knowledge.model import (
     TextForm,
 )
 from core.knowledge.sql import LiteralError, typed
+from core.query.join_contract import measured_coverage
 from core.sources.value_semantics import ValueDecision, ValueObservation, resolve_value
 
 _NUMERIC = re.compile(r"^(tinyint|smallint|int|integer|bigint|float|real|double|decimal)")
@@ -1918,7 +1919,7 @@ def _join_added(snapshot: KnowledgeSnapshot, change: JoinAdd) -> KnowledgeSnapsh
         pairs=[(c, p) for c, p in change.pairs],
         cardinality=m.cardinality,
         inner_safe=m.inner_safe,
-        coverage=round(m.coverage, 4),
+        coverage=measured_coverage(m.matched_rows, m.child_rows),
         parent_unique=True,
     )
     return snapshot.model_copy(update={"joins": [*snapshot.joins, added]})

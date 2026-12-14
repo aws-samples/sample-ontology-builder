@@ -12,7 +12,7 @@ from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_relationships import Measurement, Pair, Relationship, fanout_sql, judge
 from core.knowledge.edit import EditError, JoinAdd, JoinMeasured
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.join_contract import comparison_supported
+from core.query.join_contract import comparison_supported, measured_coverage
 
 # Written once the release a rollback goes to reads the kind (change_store).
 WRITES = "KNORIA_JOIN_WRITES"
@@ -88,7 +88,7 @@ def measure(
             "measured": JoinMeasured(
                 cardinality="1:1" if rel.cardinality == "1:1" else "N:1",
                 inner_safe=bool(rel.inner_safe),
-                coverage=round(found, 4),
+                coverage=measured_coverage(m.child_matched_rows, named),
                 child_rows=named,
                 matched_rows=m.child_matched_rows,
                 measured_at=now,

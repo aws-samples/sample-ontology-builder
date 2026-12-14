@@ -34,6 +34,7 @@ from core.knowledge.model import (
     TableKnowledge,
     UnconfirmedPair,
 )
+from core.query.join_contract import measured_coverage
 from core.source_context.project import comment_value_labels
 from core.sources.catalog import Catalog
 from core.sources.comment_codes import profiled
@@ -484,7 +485,11 @@ def assemble(
                 )
                 if rel.verification
                 else None,
-                coverage=round(rel.measurement.child_containment, 4) if rel.measurement else None,
+                coverage=measured_coverage(
+                    rel.measurement.child_matched_rows, rel.measurement.child_rows
+                )
+                if rel.measurement
+                else None,
                 parent_unique=(
                     rel.measurement.max_rows_per_parent_key <= 1
                     if rel.measurement and rel.measurement.max_rows_per_parent_key is not None
