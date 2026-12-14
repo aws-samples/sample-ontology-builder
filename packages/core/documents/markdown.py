@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from core.documents.model import ReferencedImage
 
 # What prepares a Markdown file: bumped when the text it makes of one changes.
-VERSION = "markdown-2"
+VERSION = "markdown-3"
 
 # Paired shortcodes and admonitions said as a labelled paragraph.
 _ADMONITIONS = {
@@ -102,7 +102,7 @@ _LIQUID_COMMENT = (
     re.compile(r"\{%-?\s*comment\s*-?%\}"),
     re.compile(r"\{%-?\s*endcomment\s*-?%\}"),
 )
-_HTML_COMMENT = (re.compile(r"<!--"), re.compile(r"-->"))
+_HTML_COMMENT = (re.compile(r"<!--"), re.compile(r"--!?>"))
 _LIQUID_TAG = re.compile(r"(?<!\{)\{%(?:[^%{]|%(?!\})|\{(?![{%])){0,2000}%\}(?!\})")
 # How deep shortcodes and admonitions nest before an opening is taken as standing alone.
 MOST_NESTED = 32

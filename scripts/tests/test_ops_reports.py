@@ -74,7 +74,7 @@ def test_an_evaluation_with_no_case_scored_says_so_instead_of_dividing_by_nothin
     assert "EX 0/0 = no case scored" in printed and out.exists()
 
 
-def test_an_evaluation_prints_all_billed_paths_and_its_three_costliest_ids(
+def test_an_evaluation_prints_all_billed_paths_and_its_three_costliest_row_numbers(
     monkeypatch, tmp_path, capsys
 ):
     report = {
@@ -108,9 +108,11 @@ def test_an_evaluation_prints_all_billed_paths_and_its_three_costliest_ids(
     assert "Billed: total 8.000 GB" in printed
     assert "queryspec: billed 6.000 GB, scanned 0.100 GB" in printed
     assert "direct: billed 2.000 GB, scanned 0.200 GB" in printed
-    assert "  large: 5.000 GB\n  medium: 2.000 GB\n  small: 1.000 GB" in printed
-    assert "  tiny:" not in printed
-    assert json.loads(out.read_text())["cases"][0]["billed_bytes"] == 3_000_000_000
+    assert "  case 1: 5.000 GB\n  case 3: 2.000 GB\n  case 2: 1.000 GB" in printed
+    assert "  case 4:" not in printed
+    assert "large" not in printed and "medium" not in printed
+    saved = json.loads(out.read_text())["cases"][0]
+    assert saved["id"] == "large" and saved["billed_bytes"] == 3_000_000_000
 
 
 def test_an_old_report_s_unmetered_runs_are_printed_unknown_and_not_ranked():
@@ -124,5 +126,6 @@ def test_an_old_report_s_unmetered_runs_are_printed_unknown_and_not_ranked():
     )
     assert "Billed: total unknown (known 1.000 GB, 2 unmetered runs)" in printed
     assert "queryspec: billed unknown (known 1.000 GB, 1 unmetered runs)" in printed
-    assert "  new: 1.000 GB" in printed and "  old:" not in printed
+    assert "  case 2: 1.000 GB" in printed
+    assert "  case 1:" not in printed
     assert "1 case(s) with unknown cost left unranked" in printed

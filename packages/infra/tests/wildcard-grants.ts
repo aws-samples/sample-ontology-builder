@@ -34,9 +34,14 @@ export function unexplainedWildcards(template: Template): string[] {
       r.Metadata?.cdk_nag?.rules_to_suppress?.find(
         (rule) => rule.id === 'AwsSolutions-IAM5' && rule.applies_to?.includes('Resource::*'),
       )?.reason ?? '';
+    const hasAwsDoc = Array.from(reason.matchAll(/ \((\S+)\)(?=; |\.$)/g), (match) =>
+      URL.parse(match[1]),
+    ).some(
+      (url) =>
+        url?.protocol === 'https:' && url.host === 'docs.aws.amazon.com' && url.pathname !== '/',
+    );
     for (const action of new Set(actions))
-      if (!reason.includes(`${action}`) || !reason.includes('https://docs.aws.amazon.com/'))
-        missing.push(`${at} ${action}`);
+      if (!reason.includes(action) || !hasAwsDoc) missing.push(`${at} ${action}`);
   }
   return missing;
 }

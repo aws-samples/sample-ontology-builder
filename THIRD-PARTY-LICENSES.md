@@ -13,7 +13,7 @@ The functions' and runtimes' packages (`uv export --no-dev`).
 | anyio | 4.15.1 | MIT | https://anyio.readthedocs.io/en/stable/versionhistory.html |
 | attrs | 26.1.0 | MIT | https://www.attrs.org/en/stable/changelog.html |
 | aws-encryption-sdk | 4.0.7 | Apache License 2.0; Apache Software License | https://github.com/aws/aws-encryption-sdk-python |
-| bedrock-agentcore | 1.1.5 | Apache Software License; Apache-2.0 | https://github.com/aws/bedrock-agentcore-sdk-python |
+| bedrock-agentcore | 1.18.1 | Apache Software License; Apache-2.0 | https://github.com/aws/bedrock-agentcore-sdk-python |
 | boto3 | 1.44.15 | Apache-2.0 | https://github.com/boto/boto3 |
 | botocore | 1.44.15 | Apache-2.0 | https://github.com/boto/botocore |
 | certifi | 2026.11.20 | MPL-2.0; Mozilla Public License 2.0 (MPL 2.0) | https://github.com/certifi/python-certifi |
@@ -83,7 +83,7 @@ The functions' and runtimes' packages (`uv export --no-dev`).
 | wrapt | 2.4.1 | BSD-2-Clause | https://github.com/GrahamDumpleton/wrapt |
 | xlsxwriter | 3.2.9 | BSD License; BSD-2-Clause | https://github.com/jmcnamara/XlsxWriter |
 
-## JavaScript (152)
+## JavaScript (153)
 
 The web app's and the CDK app's (`pnpm licenses list --prod`).
 
@@ -103,6 +103,7 @@ The web app's and the CDK app's (`pnpm licenses list --prod`).
 | @types/mdast | 4.0.4 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/mdast |
 | @types/ms | 2.1.0 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/ms |
 | @types/react | 19.3.0 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react |
+| @types/react-dom | 19.3.0 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/react-dom |
 | @types/unist | 2.0.11 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/unist |
 | @types/unist | 3.0.3 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/unist |
 | @ungap/structured-clone | 1.4.0 | ISC | https://github.com/ungap/structured-clone#readme |
@@ -212,7 +213,7 @@ The web app's and the CDK app's (`pnpm licenses list --prod`).
 | react-i18next | 17.0.15 | MIT | https://github.com/i18next/react-i18next |
 | react-markdown | 10.1.0 | MIT | https://github.com/remarkjs/react-markdown#readme |
 | react-oidc-context | 3.3.1 | MIT | https://github.com/authts/react-oidc-context#readme |
-| react-router | 8.4.0 | MIT | https://github.com/remix-run/react-router#readme |
+| react-router | 8.5.4 | MIT | https://github.com/remix-run/react-router#readme |
 | remark-cjk-friendly | 2.3.1 | MIT | https://github.com/tats-u/markdown-cjk-friendly#readme |
 | remark-gfm | 4.0.1 | MIT | https://github.com/remarkjs/remark-gfm#readme |
 | remark-parse | 11.0.0 | MIT | https://remark.js.org |

@@ -3,3 +3,9 @@
 # lockfile, its CI installs, its deploy build and its dependency audit.
 packages:
   - '.'
+
+# Astro's SVGO and its css-select dependency both load css-what as ES modules.
+# Use its fixed parser until these two parents update their dependency ranges.
+overrides:
+  'svgo@4.1.0>css-what': 8.1.0
+  'css-select@6.0.0>css-what': 8.1.0
