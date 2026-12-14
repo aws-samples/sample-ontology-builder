@@ -38,6 +38,9 @@
 
 ## Overview
 
+> [!IMPORTANT]
+> Knoria is designed as a public sample for building an ontology from your own data and testing it with real business questions. As development continues, the code and its behavior may change.
+
 Knoria builds an **ontology** of a project's data and answers natural-language questions on it. The ontology holds the business concepts and the relations between them, the tables and columns where they live, how tables join, what each metric computes, what the project's own terms mean, and which rows a count leaves out.
 
 <p align="center">
