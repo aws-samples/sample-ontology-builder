@@ -1,0 +1,5 @@
+# The documentation site installs on its own. This file makes `docs/` the root of its own
+# pnpm workspace, so the site's build tools (Astro, Starlight) stay out of the product's
+# lockfile, its CI installs, its deploy build and its dependency audit.
+packages:
+  - '.'

@@ -1,0 +1,419 @@
+---
+title: "Knoria"
+description: "データベース、文書、概念の定義からオントロジーを構築し、そのオントロジーに基づいて、検証済みのクエリプランを通じて、根拠とともに質問に回答します。"
+---
+
+<p align="center">
+  <img src="https://img.shields.io/badge/License-Amazon_Software_License-green.svg" alt="License: Amazon Software License" />
+  <img src="https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white" alt="Python 3.14" />
+  <img src="https://img.shields.io/badge/TypeScript-6.0-3178C6?logo=typescript&logoColor=white" alt="TypeScript 6.0" />
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" alt="React 19" />
+  <img src="https://img.shields.io/badge/FastAPI-0.141-009688?logo=fastapi&logoColor=white" alt="FastAPI" />
+  <img src="https://img.shields.io/badge/Rust-2024_edition-000000?logo=rust&logoColor=white" alt="Rust 2024 edition" />
+  <img src="https://img.shields.io/badge/AWS_CDK-2.x-FF9900?logo=amazonaws&logoColor=white" alt="AWS CDK 2.x" />
+  <img src="https://img.shields.io/badge/Amazon_Bedrock-Claude-FF9900?logo=amazonaws&logoColor=white" alt="Amazon Bedrock" />
+</p>
+
+## 概要
+
+Knoriaは、プロジェクトのデータの**オントロジー**を構築し、そのオントロジーに基づいて、自然言語の質問に回答します。オントロジーは、業務概念とその間の関係、それらが存在するテーブルと列、テーブルどうしがどう結合するか、各指標が何を計算するか、プロジェクト独自の用語が何を意味するか、数えるときにどの行を除くかを保持します。
+
+![サインインする前のKnoriaの最初の画面](../assets/landing.png)
+
+オントロジーは、3種類のソースから構築されます。
+
+| ソース | Knoriaがそこから得るもの |
+| --- | --- |
+| **データベース** | データに基づいてプロファイルしたテーブル、データに基づいて測定した結合、およびLLMが解釈し、コードがデータと照合する列、値、指標、概念 |
+| **文書** | エンティティ、関係、定義、ルール。それぞれに、原文のどこに書かれているかを示す引用が付き、オントロジーの概念、用語、テーブル、列、指標にリンクされます |
+| **概念の定義** | 人が1つの文で書く業務概念。LLMが、その文を、テーブルに対する条件、必要な行、関係に変えます。本人が下書きを確定すると、ほかの変更と同じレビューを通じて反映されます |
+
+![Knoriaは、データベース、文書、概念の定義からオントロジー（プロジェクトのナレッジ：バージョンとレビュー、ナレッジグラフ、検索）を作り、Webチャット、エージェント、MCPからの質問に、QuerySpec、Ontop（オプション）、モデルが書くSQLの回答経路で回答します](../assets/overview-flow-ja.png)
+
+オントロジーの各バージョンは、スナップショットとして保存され、標準の形式で書き出されます。概念、関係、テーブル、列、用語、指標にはOWLとSKOSを使い、テーブルからその語彙へのマッピングにはR2RMLを使います。各バージョンは、Amazon Neptune上のナレッジグラフにロードされ、そこでSHACLシェイプによってチェックされます。人による変更は、反映される前に、その影響する所とともに示されます。以前のバージョンは、復元できるように残ります。製品と、このドキュメントの以降の部分では、プロジェクトのオントロジーを**ナレッジ**と呼びます。
+
+質問には、このオントロジーに基づいて回答します。モデルが最初に書くのは、SQLではありません。構造化されたクエリスペック（QuerySpec）です。コンパイラーが、このスペックを、不変条件（すべてのプランが満たすべき条件）を満たす論理プランに変換し、続いてSQLに変換します。この経路が回答しない場合（計算がスペックでは表現できない形である、コンパイラーがスペックを拒否する、または結果がチェックに通らない場合）、質問は次の経路に進みます。次の経路は、OntopがSQLに変換するSPARQLの経路（Ontopスタックをデプロイしたインストールのみ）で、その次が、モデルが書くSQLの経路です。質問に必要なものがナレッジにない場合のように、拒否が最終的なものであれば、質問は次の経路に進まず、そこで終わります。どの経路が書いた文でも、実行される前に同じSQLファイアウォールを通ります。読み取りの文が1つであること、ナレッジにある1つのソースのテーブルだけを読むこと、質問者が読める範囲の外を何も読まないことが条件です。
+
+Knoriaは、Pythonのアプリケーション、ReactのWebアプリ、Rustの検索サービス、AWS CDKのインフラストラクチャで構成されています。WebアプリとリモートMCPサーバーは、同じナレッジと同じ質問エンジンを使います。
+
+| | |
+| :---: | :---: |
+| ![回答と、その回答ができるまで](../assets/answer.png) | ![候補のナレッジバージョンと、それを適用した場合の影響](../assets/knowledge-review.png) |
+| 回答と、その回答ができるまで: 質問の解釈、照会の基準、SQL | 適用の前にレビューされる候補のナレッジバージョン: それが何を変えるか、以前のどの回答が変わるか |
+| ![文書と、その定義およびルール](../assets/documents.png) | ![基準質問に対する評価の実行](../assets/evaluation.png) |
+| 引用付きのエンティティ、関係、定義、ルールに分析された文書 | 基準質問に対する評価の実行と、各検査の判定 |
+
+:::note
+スクリーンショットは、すべて架空のデータ（実在しないオンラインショップ）から作成したものです。
+:::
+
+## 機能
+
+最初の3つのグループは、オントロジーのソースです。それに続くグループは、オントロジーそのものと、Knoriaがそのオントロジーを使って行うことです。
+
+### データベース
+
+- **[データソース](./sources.md)**
+  - プロジェクトごとのExternal IDを持つIAMロールを通じて、別のAWSアカウントのAthenaとGlue Data Catalogを読み取ります。
+  - Knoriaがインストールされているアカウントの、Glue、S3 Tables、JDBC、カスタムコネクタの各カタログを読み取ります。そのアカウントのAurora、RDS、Redshiftのデータベースを検出し、接続ごとにAthenaのフェデレーテッドコネクタを作成します。
+  - CSVファイルとJSONファイルを、テーブルとして取り込みます。
+  - スキーマのブックと用語集をソースの説明資料として受け取り、人が確認した説明だけを使います。
+
+- **[データベース分析](./analysis.md)**
+  - 各テーブルをプロファイルし、テーブルどうしがどう結合するかを見つけ、Amazon Bedrock上のLLMで列、値、指標、概念を解釈します。
+  - 結果をナレッジバージョンとして公開し、ナレッジグラフ（Amazon Neptune）にロードします。
+  - ソースが大きく、15分の実行1回で終わらない場合は、Link（最大2ラウンド）とPublish（最大5ラウンド）をラウンドに分けて実行します。
+
+### 文書
+
+- **[文書分析](./documents.md)**
+  - PDF、Word、PowerPoint、Excel（旧形式を含みます）、Markdown、テキスト、HTML、画像を読み取ります。録音と録画は、Amazon Transcribeで文字起こしされます。
+  - フォルダー全体を取り込みます（最大5,000ファイル、1ファイルあたり500 MiB）。フォルダーには、CSVの表と、OpenAPIまたはSwaggerの仕様が入っていてもかまいません。公開ウェブサイト（最大5,000ページ）も、文書として読み取ります。
+  - エンティティ、関係、定義、ルールを抽出します。それぞれに、原文のどこに書かれているかを示す引用が付きます。
+
+- **対応している文書形式**
+
+  | 種類 | 形式 |
+  | --- | --- |
+  | 文書 | PDF、DOCX、DOC、PPTX、PPT、XLSX、XLS |
+  | テキスト | MD、TXT、HTML、HTM |
+  | 画像 | PNG、JPG、JPEG。単体アップロードでは、TIFFとWebPも対象です |
+  | 音声と動画（単体アップロード） | MP3、WAV、M4A、FLAC、MP4、WebM |
+  | フォルダーの取り込みのみ | CSV、およびOpenAPIまたはSwaggerの仕様であるYAML |
+  | ウェブ | 公開ウェブサイト。ページ単位で読み取ります（最大5,000ページ） |
+
+  アップロードダイアログのファイルピッカーには、TIFF、WebP、FLAC、WebMはまだ表示されません。このようなファイルは、ダイアログにドロップすると受け付けられます（[文書分析](./documents.md)）。
+
+### 概念の定義
+
+- **[概念の定義](./definitions.md)**
+  - 人が、業務概念を1つの文で書きます。たとえば「休眠顧客とは直近90日間レンタルのない顧客」という文です。モデルは、1回の呼び出しで、この文を、その人が読めるテーブルに合わせた構造に変えます。構造は、テーブル、その列に対する条件、存在しなければならない行または存在してはならない行、関係、および定義を構成するほかの定義した概念からなります。
+  - 文のすべての言葉は、まずナレッジの中で探されます。どの列も表さない部分は、言葉のまま残ります。本人が下書きを確定するまで、何も保持されません。確定した下書きは、ほかの変更と同じようにレビューされ、反映されます。
+  - 質問が定義した概念を使う場合、モデルはその概念の名前を挙げるだけで、確定済みの定義はコードが付けます。文をもう一度解釈することはありません。定義にデータで判定できない部分があると、質問は拒否されます。残りの部分だけで数えることはありません。
+  - モデルを使わず、コードが定義の構造だけから、どの定義した概念がどの定義した概念の一種であるか、どの2つが同じことを述べているか、どの定義が自己矛盾しているかを推論します。定義は、OWLとSHACLとしてダウンロードできます。
+
+### オントロジー
+
+- **[ナレッジモデルとバージョン](./knowledge.md)**
+  - テーブル、列、結合、指標、概念、用語、値の意味を、スナップショットとしてバージョン管理します。
+  - 人による変更は、まず、影響する所と、以前のどの回答が変わるかを示します。そのうえで、変更セットとして反映されます。
+  - ナレッジは、韓国語、英語、日本語で保持されます。意味は1つで、言語ごとの表現を持ちます。
+
+- **[ナレッジグラフ](./graph.md)**
+  - プロジェクトのオントロジーをグラフとして書いたものです。業務概念とその関係が、データのテーブル、列、用語、指標につながり、文書で見つかったエンティティが、それらの項目にリンクされます。
+  - 公開された各バージョンは、OWLとSKOS、およびR2RMLマッピングで書き出され、文書のナレッジと並べてNeptune Serverlessにロードされます。
+  - オプションのOntopスタックは、同じマッピングを仮想グラフとして提供し、SPARQLをSQLに変換します。
+
+- **[検索](./search.md)**
+  - 文書の箇所とナレッジの項目を、語と意味（Amazon Nova埋め込み）で探し、2つの結果を順位で統合します。
+  - 検索インデックスは、インストール時に選びます。S3 Vectors（既定）、S3 Express One Zone上のLanceDB、OpenSearch Serverlessのいずれかです。
+
+### 質問
+
+- **[質問と回答](./answering.md)**
+  - 最初にQuerySpecが回答します。この経路が回答しなかった質問は、拒否が最終的なものでないかぎり、Ontop（Ontopスタックをデプロイしたインストール）へ、次にモデルが書くSQLへ進みます。
+  - 回答には、SQL、各数値の数え方を示すノート、読み取ったテーブルとルールが付きます。すべてのデータを読める人には、文書からの根拠も付きます。本人にしか決められないことは、聞き返します。
+  - 質問のモデルは、Claude Sonnet 5.5（既定）、Opus 5.5、Haiku 5.5から選びます。
+
+- **[QuerySpecコンパイラー](./queryspec.md)**
+  - モデルが書いたクエリスペックを、6つの段階（`resolve -> plan -> check -> rewrite -> lower -> render`）でSQLにコンパイルします。すべてのスペックは、不変条件を満たしたプランになるか、拒否コードとともに拒否されます。
+
+- **[評価](./evaluation.md)**
+  - 基準質問は、回答が通るべき検査とともに保存した質問です。最も厳しい検査は、回答の行を基準SQLの行と比較します（実行精度）。
+  - 基準質問は、ファイルから、または会話の中で登録します。ナレッジの変更は、反映する前に、基準質問に対して実行できます。そのような実行がある場合は、実行が終わり、悪化した回答、変わった回答、通らなかった回答を人が確認した後にだけ、変更を反映できます。
+
+### エージェント、MCP、運用
+
+- [**エージェント**](./agent.md)と[**MCP**](./mcp.md)
+  - チャットで人と一緒に作業するエージェントが3つあります。answererは質問に回答し、stewardはナレッジの改善を手伝い、evaluatorは基準質問の登録を手伝います。3つとも、Amazon Bedrock AgentCore Runtime上で動作します。
+  - 別のAIエージェントは、リモートのMCPエンドポイント（`/api/mcp`のStreamable HTTP、Knoriaが発行するトークンを使います）を通じてKnoriaを使います。ツールは21個です。
+  - ツールで、ナレッジと文書の読み取り、質問、聞き返しへの返答、質問のキャンセルができます。呼び出し元が書いたSQLを実行するツールはありません。
+
+- [**セキュリティ**](./security.md)と運用
+  - Amazon Cognitoでサインインします。プロジェクトロール（オーナー、編集者、閲覧のみ）があり、オーナーは、閲覧のみのメンバーに、テーブル、列、行のデータ範囲を設定できます。
+  - WebSocketによる[リアルタイム通知](./realtime.md)、CloudWatchのダッシュボードとアラーム、AWS X-Rayのトレースがあります。
+  - Webアプリの表示言語は、韓国語、英語、日本語です。
+
+:::note
+一部の機能は、デプロイスイッチでオンにします。`deploy.sh`は、`--env-file`が別の値を設定していないかぎり、実行のたびに、これらのスイッチをすべてオンにします（[既定の設定](./deployment.md#既定の設定)）。対象の機能は、ストリーミング回答、リアルタイム通知、ファイルのアップロード、ソースの説明資料、質問の停止、質問の分割（`KNORIA_ANSWER_STREAM`、`KNORIA_REALTIME`、`KNORIA_FILE_UPLOADS`、`KNORIA_SOURCE_CONTEXT`、`KNORIA_STOP_QUESTIONS`、`KNORIA_SPLIT_QUESTIONS`）、およびすべてのプロジェクトでのエージェントチャット（`KNORIA_AGENT_CHAT=1`）です。エージェントチャットのスイッチをオフにしても、その人が読める分析済みの文書があるプロジェクトでは、エージェントチャットがオンになります。すべてのデータを閲覧できる人には、資料コレクションに文書があるプロジェクトや、有効なナレッジバージョンが存在し、そのバージョンにテーブルがないプロジェクトでもオンになります。
+:::
+
+## アーキテクチャ
+
+![Knoriaのアーキテクチャ](../../../../architecture/architecture.png)
+
+:::note
+この図は、ソウルリージョン（ap-northeast-2）にあり、検索バックエンドがLanceDBのインストールを示しています。
+:::
+
+### CDKスタックの構成
+
+```
+CDKアプリ（5スタック、Ontopはオプション）
+├── Knoria-<ID>-Edge    CloudFront用のAWS WAF Web ACL（常にus-east-1）
+├── Knoria-<ID>-Data    DynamoDBテーブル、S3バケット（アーティファクト、データレイク、文書、コピー）、
+│                       リモートMCPのKMSキー（トークンの署名、ログイン状態）、検索インデックス
+├── Knoria-<ID>-Graph   インターネットへの経路がないVPC、Neptune Serverless
+├── Knoria-<ID>-Ontop   （オプション）Fargate上のOntop、Cloud Map、SPARQLトランスレーターLambda
+└── Knoria-<ID>-App     CloudFront、Webアプリ（S3）、HTTP API、Lambda関数、Step Functions、
+                        AgentCoreランタイム3つ、Cognito、WebSocket API、ダッシュボードとアラーム
+```
+
+`<ID>`はインストールIDです（既定ではリージョンの短縮コードで、ソウルの場合は`apne2`）。スタック、ロール、バケットの名前はすべてこのIDを含むため、1つのアカウントとリージョンに複数のインストールを置けます。
+
+### 主要なワークフロー
+
+#### 1. データベース分析
+
+データソースを接続すると、ステートマシン`Analysis`の実行が始まります。分析ワーカーLambdaは、各ステップでAthenaとGlueを通じてテーブルを読み取り、Amazon Bedrock上のLLMでその意味を解釈します。ソースが大きく、ワーカーの呼び出し1回に収まらない場合、LinkとPublishはラウンドに分けて再実行されます。グラフローダーLambdaが、公開されたナレッジバージョンをNeptuneにロードします。
+
+```
+Web -> CloudFront -> HTTP API（Lambda） -> Step Functions: Analysis
+  +- Prepare
+  +- Profile     テーブルごとのサンプルと統計（Athena、Glue）
+  +- Link        テーブルがどう結合するかをデータで測定
+  +- Interpret   列、値、指標の意味（Bedrock）
+  +- Publish     新しいナレッジバージョン（DynamoDB、S3）
+  +- LoadGraph   グラフローダーLambda -> Neptune
+  '- Finalize
+```
+
+#### 2. 文書分析
+
+ブラウザーは、署名付きURLを使ってファイルをS3にアップロードします。文書キュー（SQS FIFO）が、各分析を順番に開始します。インターネットへの経路を持たないLambdaが、旧形式のOfficeファイルを変換します。OCR Lambdaは、テキストの読み取りが必要な画像を読み取ります。抽出されたエンティティ、関係、定義、ルールは、引用とともに保存されます。分析バージョンは、その文書グラフがロードされて初めて表示されるようになります。
+
+```
+アップロード（S3） -> 文書キュー（SQS） -> Step Functions: DocumentAnalysis
+  +- 原文の読み取り           OfficeレンダラーLambda、OCR Lambda、Transcribe
+  +- ページの分析             表、図、不確かな領域の見直し（Bedrock）
+  +- ナレッジの抽出           エンティティ、関係、定義、ルールと、その引用
+  +- 要約                     各要点と、その引用および数値のチェック
+  +- 検索用にインデックス化   Nova埋め込み -> 検索インデックス
+  '- グラフのロード           Neptune -> 分析バージョンが表示されるようになる
+```
+
+#### 3. 概念の定義
+
+人が、**概念を定義**ウィンドウに1つの文を書きます。APIは、その文が対象とするテーブルを選び、1回のモデル呼び出しで文をそれらのテーブルに合わせた構造に変え、文の各言葉をナレッジの中で探します。APIが返す下書きは、本人が確定できるように、図として描画されます。確定された下書きは`term.add`の変更であり、ほかの変更と同じようにレビューされ、反映されます（ワークフロー5）。
+
+```
+Web -> CloudFront -> HTTP API（Lambda）: POST .../knowledge/definitions/draft
+  +- テーブルを選ぶ   文の言葉による順位付けで上位となるテーブル（最大12個）
+  +- 文を読む         構造化出力を伴うモデル呼び出し1回（Bedrock）
+  '- 各言葉を探す     すべての言語での名前の完全一致、次にナレッジ検索
+  -> 下書き: 名前、テーブル、条件、必要な行、関係、言葉のまま残した部分
+  -> 本人が確定 -> 変更セット -> 影響確認 -> 新しいナレッジバージョン
+```
+
+#### 4. 質問と回答
+
+Webチャットの背後にあるanswererと、リモートMCPサーバーは、同じMCPツールを通じて質問を受け取ります。質問には、質問ワーカーLambdaが回答します。ストリーミング回答とエージェントチャットの両方がオフの場合、WebチャットはHTTP APIを通じて質問し、分析ワーカーが回答します。ワーカーは最初にQuerySpecの経路を試し、その経路が回答しなかった質問は、次の経路に進みます。SQLは、ファイアウォールを通った後にだけ、Athenaで実行されます。グラフリーダーLambdaが、Neptuneから文書の根拠を読み取ります。
+
+```
+Webチャット -> CloudFront -> /answerer（AgentCore Runtime、ストリーミング） -+
+別のエージェント -> CloudFront -> /api/mcp（Lambda、Knoriaのトークン） ------+-> MCPツール: ask
+  -> 質問ワーカーLambda
+    +- QuerySpec   モデルがスペックを書く -> resolve -> plan -> check -> rewrite -> lower -> render
+    +- Ontop       モデルがSPARQLを書く -> OntopがSQLに変換する（Ontopスタックがある場合）
+    '- 直接SQL     モデルがSQLを書く
+  -> SQLファイアウォール -> Athena -> 回答、そのSQL、その根拠を保存（DynamoDB、S3）
+```
+
+#### 5. ナレッジの変更とレビュー
+
+ナレッジへの編集が、それだけで反映されることはありません。編集は変更セットになります。影響確認が、その変更の影響する所を示し、以前の質問をもう一度コンパイルして、どの回答が変わるかを示します。変更セットを反映すると、新しいナレッジバージョンが公開されます。以前のバージョンは、復元できるように残ります。
+
+```
+ページ上での編集、またはstewardエージェントからの提案
+  -> 変更セット（保留中）
+    -> 影響確認: 変更が影響する所、以前の質問の再コンパイル
+      -> 反映 -> 新しいナレッジバージョン（DynamoDB、S3）
+```
+
+#### 6. リアルタイム通知
+
+`KNORIA_REALTIME=1`のインストールでは、保存された状態の変更が、DynamoDB Streamsを通じてファンアウトLambdaに届きます。ファンアウトLambdaは、購読している各接続のアクセスをもう一度確認し、その画面にWebSocketで通知します。通知にはデータが含まれません。画面は、その1つのリソースをRESTでもう一度読み取ります。
+
+```
+DynamoDB Streams -> ファンアウトLambda -> API Gateway WebSocket API -> 購読中の画面 -> RESTで読み取り
+```
+
+### 主な設計判断
+
+| 判断 | 理由 |
+| --- | --- |
+| モデルがQuerySpecを書き、コンパイラーがSQLを書く | すべてのスペックは、不変条件を満たしたプランになるか、拒否コードとともに拒否されます。不変条件のうち4つは構造によって保証され、それに反するプランは作れません（[QuerySpecコンパイラー](./queryspec.md)） |
+| 回答経路は、QuerySpec、Ontop、モデルが書くSQLの順に実行する | 検証済みの経路が最初に回答し、その経路が回答しなかった質問だけが次の経路に進みます（[質問と回答](./answering.md)） |
+| どの経路のSQLも、実行される前にファイアウォールを通る | モデルが書いたSQLとSPARQLは信頼しません。ファイアウォールは、読み取りの文が1つであること、ナレッジにある1つのソースのテーブルだけを読むこと、質問者のデータ範囲に収まることをチェックします |
+| テキストを生成する呼び出しは、Claudeモデルにだけ送る | ClaudeではないモデルIDを設定すると、拒否されます。検索用のテキストはAmazon Novaで埋め込み、録音はAmazon Transcribeで文字起こしします |
+| 顧客アカウントは、External IDを持つプロジェクトごとのIAMロールを通じてのみ読み取る | External IDをチェックしないロールは拒否されます。メンバーのテーブルのデータ範囲は、クエリを実行するセッションのSTSセッションポリシーによって、AWS側でもう一度強制されます（[セキュリティ](./security.md)） |
+| ナレッジグラフは、NATのないVPC内のNeptune Serverlessに置く | インターネットへの経路はなく、S3とDynamoDBのゲートウェイエンドポイントだけがあります。IAM認証、保管時の暗号化、削除保護がオンです |
+| WAFは、us-east-1の別のスタックにする | CloudFrontは、us-east-1のWeb ACLしか受け付けません |
+| 検索インデックスは、インストール時に選ぶ | S3 Vectors（既定）は従量課金、S3 Express One Zone上のLanceDBには時間あたりの料金がなく、OpenSearch Serverlessは使用中に時間単位で課金されます（見積もりのコストは、[クイックデプロイガイド](./deployment.md)にあります）。3つとも、同じ検索機能を提供します（[検索](./search.md)） |
+| 新しいアカウントへのデプロイは、CloudShellから開始するCodeBuildプロジェクトで行う | ビルドはarm64のコンテナーイメージを作成します。初回デプロイには60〜90分かかる見積もりで、これはアイドル状態のCloudShellセッションが続く時間より長くなります。CodeBuildのビルドは、セッションが終わっても実行を続けます（[クイックデプロイガイド](./deployment.md)） |
+
+## デプロイ
+
+:::caution
+デプロイされたインストールは、アイドル中もコストがかかります。Neptune Serverless（最低1 NCU）とWAFで月額約$140〜$160になり、オプションのOntopスタックを加えると約$100増えます。定価からの見積もりであり、測定値ではありません。
+:::
+
+### クイックデプロイ（CloudShell）
+
+新しいAWSアカウントには、AWS CloudShellからKnoriaをインストールします。`deploy.sh`は、ソースをアカウント内のデプロイバケットにアップロードし、すべてのスタックをデプロイするCodeBuildプロジェクトを作成します。Bash 4以降が必要です。
+
+```bash
+# On your machine: a zip of the commit to deploy
+git archive --format=zip HEAD -o knoria.zip
+
+# In CloudShell, after uploading the zip
+unzip -q knoria.zip -d knoria && cd knoria
+bash deploy.sh --preflight
+bash deploy.sh --source ../knoria.zip --admin-email you@example.com
+```
+
+```
+CloudShell: deploy.sh --preflight
+  -> 読み取り専用のチェック（リージョンのサービス、権限、Bedrockモデル、クォータ、CDKブートストラップ、インストールID）
+CloudShell: deploy.sh --source
+  -> ソースzip -> S3デプロイバケット
+  -> CodeBuildプロジェクト（arm64）
+       +- コンテナーイメージとWebアプリをビルド
+       '- cdk deploy: Edge（us-east-1）、Data、Graph、Ontop（オプション）、App
+  -> Cognitoが管理者に招待をメールで送信
+```
+
+`--preflight`は、何も作成しません。読み取りだけを行い、コストがかかるのは4回の短いモデル呼び出しだけです。リージョンのサービス、実行する人の権限、Bedrockモデルへのアクセス、クォータ、CDKブートストラップ、インストールIDをチェックします。デプロイの実行では事前チェックは行われないため、先に事前チェックを実行してください。検索バックエンド（`--search-backend`）、Ontop（`--with-ontop`）、リージョンとインストールID、その他すべてのオプション、初回実行時の既知の問題は、[クイックデプロイガイド](./deployment.md)にあります。デプロイに必要な権限は、[必要な権限](./permissions.md)にあります。
+
+### インストールの更新
+
+新しいzipを作成してアップロードし、同じリージョンとインストールIDで`deploy.sh`をもう一度実行します。スクリプトは、そのインストールを見つけ、更新するかどうかを尋ねます。スクリプトは、新しいソースをデプロイ済みの内容と比較しません。そのため、先に、新しいコミットが何を変更するかを確認してください（[クイックデプロイガイド](./deployment.md#インストールの更新)）。
+
+### クリーンアップ
+
+```bash
+bash destroy.sh
+```
+
+`destroy.sh`は、リージョンとインストールIDを尋ね、その1つのインストールを削除します。削除されるのは、そのスタック、スタックが意図的に保持するもの（DynamoDBテーブル、S3バケット内のすべてのバージョン、Neptuneクラスター、Cognitoユーザープール）、実行時に作成されたGlueデータベース、およびそのロググループです。DataスタックのKMSキーは残ります。アカウント内の他のインストールとCDKブートストラップも残ります（[クイックデプロイガイド](./deployment.md)）。
+
+:::danger
+削除は元に戻せません。プロジェクトのナレッジ、文書、質問履歴、サインインアカウントは、インストールとともに削除されます。
+:::
+
+## モデルとエージェント
+
+### モデル
+
+| 用途 | モデル |
+| --- | --- |
+| 分析、文書の読み取り、質問（既定） | Claude Sonnet 5.5（`global.anthropic.claude-sonnet-5-5`） |
+| 人が質問のために選べるモデル | Claude Sonnet 5.5、Opus 5.5、Haiku 5.5 |
+| コードが読み取るウェブページ（リリースノート、FAQ、APIリファレンスなど）のそれぞれが、何についてのものかを書く | Claude Haiku 5.5 |
+| 検索用の埋め込み | Amazon Nova 2マルチモーダル埋め込み（`amazon.nova-2-multimodal-embeddings-v1:0`、1,024次元、us-east-1） |
+| 音声のテキスト化 | Amazon Transcribe |
+
+Claudeモデルは、Amazon Bedrockのグローバル推論プロファイルを通じて呼び出されます。既定のモデル、質問モデル、文書モデルにClaudeではないモデルを設定すると、拒否されます。
+
+### エージェント
+
+| エージェント | ランタイムのパス | 役割 |
+| --- | --- | --- |
+| Answerer | `/answerer` | Webチャットです。モデルがMCPツールを選び、データの質問を質問ワーカーに渡し、回答をストリーミングします |
+| Steward | `/steward` | ナレッジチャットです。ナレッジへの変更を提案します。提案は、人が反映するまで、変更セットとして待ちます |
+| Evaluator | `/evaluator` | ファイルまたは会話から、基準質問を、人が確認する下書きとして登録します |
+
+3つとも、CloudFrontの背後にあるAmazon Bedrock AgentCore Runtime上で動作します。詳細は、[エージェント](./agent.md)にあります。
+
+## MCPツール
+
+引数、結果、接続方法は、[MCP](./mcp.md)にあります。
+
+| ツール | 行うこと |
+| --- | --- |
+| `list_projects` | 呼び出し元がアクセスできるプロジェクトと、呼び出し元のロール |
+| `list_conversations` | プロジェクト内の、呼び出し元自身の会話 |
+| `get_question_options` | モデルの一覧、既定のモデル、質問を停止できるかどうか、基準タイムゾーン |
+| `list_knowledge_versions` | プロジェクトのナレッジバージョン |
+| `describe_knowledge` | 概念、関係、文書の関係の種類、テーブル、結合、および指定したテーブルの列 |
+| `list_metrics`、`get_metric` | 指標の検索、および指標の定義とそのフィルター、計算、依存関係 |
+| `get_source_context` | 承認済みのソースの意味、各テーブルが属するサービスとそのサービスの地域、利用できるデータの範囲 |
+| `explore_project_knowledge` | 文書、ウェブ、データベースのナレッジをまとめた探索と、ノードの隣接ノードおよび根拠の読み取り |
+| `get_related_knowledge` | 1つの文書、テーブル、または指標につながるデータと文書 |
+| `list_documents`、`search_documents` | 文書の一覧、および意味による検索と原文の語による検索 |
+| `get_document_knowledge`、`get_document_evidence` | 文書から抽出されたルールと事実、および原文のページまたは範囲のテキスト |
+| `list_document_collections`、`get_document_collection`、`read_collection_table` | 取り込まれたフォルダーとその分析範囲、コレクションの文書、要約、表、およびCSVテーブルの行または集計 |
+| `ask`、`get_question`、`reply`、`cancel_question` | 質問の送信、進行状況と結果の読み取り、聞き返しへの返答、自分の質問の停止 |
+
+## バックエンドAPI
+
+HTTP APIは、CloudFrontの背後にあるLambda上のFastAPIアプリケーションです（`/api/*`）。主なグループは、次のとおりです。
+
+| パス | 対象 |
+| --- | --- |
+| `/api/projects`、`/api/projects/{project_id}/members` | プロジェクト、メンバー、ロール、メンバーのデータ範囲 |
+| `/api/projects/{project_id}/sources`、`/connections` | データソース、そのカタログと設定、マネージド接続 |
+| `/api/projects/{project_id}/sources/{source_id}/analyses` | 分析の開始と、進行状況の読み取り |
+| `/api/projects/{project_id}/csv-uploads`、`/file-uploads`、`/source-context` | CSVとJSONの取り込み、ソースの説明資料とその確認 |
+| `/api/projects/{project_id}/knowledge` | ナレッジのページとバージョン、変更、影響、決定、根拠、定義、プロジェクトグラフ |
+| `/api/projects/{project_id}/documents`、`/document-collections`、`/web-sources` | 文書、フォルダーの取り込み、ウェブサイト |
+| `/api/projects/{project_id}/chat`、`/conversations`、`/questions` | 会話、質問、返答、進行状況、結果 |
+| `/api/projects/{project_id}/evaluations` | 基準質問、取り込み、実行、結果、改善 |
+| `/api/me/mcp-connections` | 呼び出し元のMCP接続 |
+| `/api/mcp` | リモートMCPサーバー（Streamable HTTP） |
+| `/api/realtime/ticket` | WebSocket接続用のワンタイムチケット |
+
+## セキュリティ
+
+- **サインインとロール**: サインインにはAmazon Cognitoを使います。ロールはプロジェクトごとに決まり（オーナー、編集者、閲覧のみ）、オーナーは、閲覧のみのメンバーが読める範囲を、一部のテーブル、列、行に制限できます。プロジェクトを作成した人がそのオーナーです。このリリースには、他のメンバーを追加する画面もAPIルートもありません。
+- **データを囲む2つの壁**: アプリケーションでは、SQLファイアウォールがすべての文をチェックします。データ範囲でテーブルが指定されたメンバーのクエリは、そのテーブルだけを許可するSTSセッションポリシーを付けたAWSセッションで実行されます。顧客が作成したAthenaカタログ（JDBC、コネクタ）とS3 Tablesは例外で、ファイアウォールだけがデータ範囲を守ります。
+- **顧客アカウント**: 顧客が1つのプロジェクトのために作成し、そのプロジェクトのExternal IDをチェックするIAMロールを通じてのみ読み取ります。
+- **モデル**: テキストを生成する呼び出しは、Amazon Bedrock上のClaudeモデルにだけ送られます。検索用のテキストはAmazon Novaで埋め込まれ、録音はAmazon Transcribeで文字起こしされます。
+- **MCP**: トークンはKnoriaが発行し、AWS KMSで署名され、1つの接続とそのプロジェクトに結び付けられます。SQLを受け付けるツールはありません。
+- **ネットワークとストレージ**: CloudFrontの前段にAWS WAFのWeb ACLがあり、Neptuneはインターネットへの経路がないVPC内にあります。IAM認証と保管時の暗号化を使います。
+
+セキュリティモデルの全体と、各ルールがどこで強制されるかは、[セキュリティ](./security.md)にあります。
+
+## 技術スタック
+
+| 領域 | 技術 |
+| --- | --- |
+| 言語とツール | Python 3.14、TypeScript 6.0、Rust（2024エディション）、mise、uvワークスペース、pnpmワークスペース |
+| Web | React 19、Vite 8、React Router 8、TanStack Query 5、i18next、three.js、d3-force |
+| APIとワーカー | FastAPI、Mangum、pydantic、sqlglot、rdflib、pyshacl |
+| エージェント | Amazon Bedrock AgentCore Runtime、Strands Agents、MCP Python SDK |
+| モデル | Amazon Bedrock上のClaude Sonnet 5.5、Opus 5.5、Haiku 5.5（グローバル推論プロファイル）、Amazon Nova 2マルチモーダル埋め込み |
+| データ | DynamoDB、S3、Athena、Glue、Neptune Serverless、および検索インデックス1つ（S3 Vectors、S3 Express One Zone上のLanceDB、OpenSearch Serverlessのいずれか） |
+| インフラストラクチャ | AWS CDK 2、CloudFront、AWS WAF、API Gateway（HTTP、WebSocket）、Lambda、Step Functions、SQS、Cognito、KMS、Secrets Manager、EventBridge、ECS Fargate（Ontop） |
+| ドキュメント | Astro Starlight |
+
+## ドキュメント
+
+| ページ | 内容 |
+| --- | --- |
+| [機能](./features.md) | 製品を紹介するツアー: 3つのソース、オントロジー、質問、エージェントとMCP |
+| [データソース](./sources.md) | アカウント、データベース、ファイルの接続と、Knoriaが読み取るもの |
+| [データベース分析](./analysis.md) | 接続されたソースから、公開されたナレッジバージョンまで |
+| [文書分析](./documents.md) | ファイル、フォルダー、ウェブサイトから、引用付きの文書ナレッジへ |
+| [概念の定義](./definitions.md) | 1つの文で定義する概念: 下書き、その構造、質問がそれを使う方法、OWLとSHACLの形式 |
+| [ナレッジモデルとバージョン](./knowledge.md) | ナレッジが保持する内容、バージョン管理の方法、人が変更する方法 |
+| [ナレッジグラフ](./graph.md) | プロジェクトのオントロジーをグラフとして書いたもの: 何が入り、どのようにロードされ、何が読むか |
+| [検索](./search.md) | 文書の箇所とナレッジの項目を語と意味で探す: インデックス化、3つの検索バックエンド、順位による統合 |
+| [質問と回答](./answering.md) | 回答経路、聞き返し、回答に含まれるもの |
+| [QuerySpecコンパイラー](./queryspec.md) | スペック、パイプライン、不変条件と拒否 |
+| [エージェント](./agent.md) | チャットで人と一緒に作業する3つのエージェント: answerer、steward、evaluator |
+| [MCP](./mcp.md) | 別のエージェントからKnoriaを使う方法 |
+| [リアルタイム通知](./realtime.md) | 保存された状態の変化を、画面が知る仕組み |
+| [評価](./evaluation.md) | 基準質問、評価の実行、ナレッジ変更のゲート |
+| [セキュリティ](./security.md) | サインイン、ロール、データ範囲、顧客アカウントへのアクセス |
+| [クイックデプロイガイド](./deployment.md) | 新しいアカウントへのインストールと、インストールの削除 |
+| [必要な権限](./permissions.md) | デプロイに必要な権限とクォータ |
+| [FAQ](./faq.md) | よくある質問 |
+
+同じページを、[英語](../en/index.mdx)と[韓国語](../ko/index.mdx)でも読めます。
+
+## ライセンス
+
+このプロジェクトは[Amazon Software License](https://aws.amazon.com/asl/)の下でライセンスされています。全文は`LICENSE.md`にあります。
+
+デプロイされたインストールに含まれる依存関係のライセンスは、`THIRD-PARTY-LICENSES.md`に一覧があります。

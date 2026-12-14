@@ -1,0 +1,3 @@
+# The documentation site's build output and generated types (node_modules/ and dist/ are
+# ignored by the repository's own .gitignore).
+.astro/
