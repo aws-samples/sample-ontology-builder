@@ -262,20 +262,20 @@ A deployed install costs money while idle. Neptune Serverless (at least 1 NCU) a
 
 ### Quick Deploy (CloudShell)
 
-Open AWS CloudShell in the account where you want to install Knoria. The scripts require Bash 4 or later. If the repository is private, authenticate Git in CloudShell with a GitHub account that can read it. Replace `you@example.com` with the email address for the first administrator.
+Open AWS CloudShell in the account where you want to install Knoria. The scripts require Bash 4 or later. If you use a private fork, authenticate Git in CloudShell with an account that can read it. When prompted, enter the first administrator’s email for a new install.
 
 ```bash
 git clone --depth 1 --branch main https://github.com/aws-samples/sample-ontology-builder.git
 cd sample-ontology-builder
 bash deploy.sh --preflight
-bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
+bash deploy.sh
 ```
 
 ```
 CloudShell: deploy.sh --preflight
   -> read-only checks (services in the Region, permissions, Bedrock models, quotas, CDK bootstrap, install ID)
-CloudShell: deploy.sh --source
-  -> clone main from GitHub and upload the source archive to the account's S3 deploy bucket
+CloudShell: deploy.sh
+  -> archive the checked-out commit and upload it to the account's S3 deploy bucket
   -> CodeBuild project (arm64)
        +- container images and the web app are built
        '- cdk deploy: Edge (us-east-1), Data, Graph, Ontop (optional), App

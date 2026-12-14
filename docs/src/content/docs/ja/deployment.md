@@ -90,15 +90,13 @@ bash deploy.sh --preflight
 
 ### ステップ3. デプロイを実行する
 
-`you@example.com`を招待メールの送信先に置き換えてから、次のコマンドを実行します。
-
 ```bash
-bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
+bash deploy.sh
 ```
 
-`deploy.sh`は実行時に、`--source`で指定した`main`ブランチをGitHubから改めて取得し、そのコミットをアーカイブします。スクリプトはソースと設定ファイルをデプロイ先アカウントのS3バケットにアップロードし、CodeBuildがそこから読み込んでデプロイします。デプロイされたコミットIDは関数の環境変数`KNORIA_COMMIT`で確認できます。
+画面の指示に従ってリージョン、インストールID、[検索バックエンド](#検索バックエンドの選択)を選びます。新規インストールでは、最初のサインインの招待メールを受け取るアドレスも入力します。
 
-スクリプトは、リージョン、インストールID、検索バックエンドを尋ねます（[検索バックエンドの選択](#検索バックエンドの選択)）。`--admin-email`は最初のサインインユーザーのメールアドレスで、指定しない場合はスクリプトがメールアドレスも尋ねます。新しいインストールには、このメールアドレスが必要です。
+`deploy.sh`は、スクリプトがあるリポジトリでチェックアウト中のコミット（`HEAD`）をアーカイブします。ローカルで作成したコミットも、タグやコミットIDを指定してチェックアウトしたバージョンもデプロイできます。変更したファイルや新しいファイルをデプロイに含めるには、先にコミットしてください。CodeBuildはアカウントのS3デプロイバケットからアーカイブを読み込み、デプロイしたコミットIDを`KNORIA_COMMIT`に記録します。
 
 ### ステップ4. 確認する
 
@@ -132,7 +130,7 @@ Deploy? (y/N): y
 
 | オプション | 既定値 | 意味 |
 |---|---|---|
-| `--source LOCATION` | 尋ねます | GitHubリポジトリのブランチまたはタグ（例: `https://github.com/aws-samples/sample-ontology-builder.git#main`）。ローカルのzip（`./knoria.zip`）またはS3オブジェクト（`s3://bucket/key.zip`）も指定できます |
+| `--source LOCATION` | チェックアウト中のコミット（`HEAD`） | 別のソースをデプロイする場合は、末尾に`#ブランチ`または`#タグ`を付けたGit URL、`git archive`で作ったローカルのzip、またはそのS3 URIを指定します。スクリプトがGitチェックアウトの外にある場合は、ソースの場所を尋ねます |
 | `--admin-email EMAIL` | 尋ねます。新しいインストールには必要です | 最初のサインインユーザーのメールアドレス。更新時は省略できます |
 | `--admin-username NAME` | メールアドレスの`@`より前の部分 | 最初のサインインユーザーのユーザー名: 英字、数字、`.`、`_`、`-` |
 | `--env-file FILE` | なし | 既定の設定を上書きする`KNORIA_NAME=value`形式の行を書いたファイル |
@@ -150,7 +148,7 @@ Deploy? (y/N): y
 | `--yes` | 尋ねます | 確認を求めずに進めます |
 | `--help`、`-h` | | 使用方法を表示します |
 
-スクリプトが質問できるターミナルがない環境で実行する場合は、`--source`と`--yes`、そして新しいインストールでは`--admin-email`を渡します。このとき、尋ねられなかった値は既定値になります。リージョンはシェルのリージョン、インストールIDはリージョンの短縮コード、検索バックエンドはあらかじめ選択されたものになります。
+Gitチェックアウトから非対話で実行する場合は`--yes`を、新規インストールでは`--admin-email EMAIL`も指定します。zipから展開したスクリプトを使う場合は`--source LOCATION`も必要です。リージョンの既定値はシェルのリージョン、インストールIDはリージョンの短縮コード、検索バックエンドはあらかじめ選択されたものです。
 
 ---
 
@@ -292,7 +290,7 @@ cd sample-ontology-builder && bash deploy.sh --follow --region <region> --instal
 CloudShellで、クローンしておいた`sample-ontology-builder`ディレクトリの`main`ブランチを`git pull --ff-only origin main`で更新します。次のコマンドを実行し、既存のインストールと同じリージョンとインストールIDを選びます。
 
 ```bash
-bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main'
+bash deploy.sh
 ```
 
 スクリプトは、そのインストールがすでに存在することを伝え、更新するか、別のIDを選ぶか、中止するかを尋ねます。更新時の`--admin-email`は任意です。メールアドレスの質問で何も入力せずにEnterを押すと、インストールのサインインユーザーはそのまま残ります。初回デプロイと同じく、更新にも変更内容を確認するステップはありません。ビルドはデプロイ済みの内容とは何も比較せず（`cdk diff`なし）、`--require-approval never`で実行されます。そのため、人が使っているインストールを更新する前に、新しいコミットが何を変更するかを自分で確認してください。
@@ -360,7 +358,7 @@ bash destroy.sh --keep-data         # the app only
 
 ```
 deploy.sh (CloudShell)
-  ├─ GitHubからデプロイするソースを取得
+  ├─ チェックアウト中のコミットをアーカイブ
   ├─ source.zipとsettings.envをアップロード
   │   → s3://knoria-deploy-src-<account>-<region>/<id>/deploy/<timestamp>/
   ├─ スタックknoria-<id>-codebuild-deployを作成

@@ -90,15 +90,13 @@ bash deploy.sh --preflight
 
 ### 3단계. 배포 실행
 
-`you@example.com`을 초대 이메일을 받을 주소로 바꾼 뒤 다음 명령을 실행합니다.
-
 ```bash
-bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
+bash deploy.sh
 ```
 
-`deploy.sh`는 실행 시점에 GitHub에서 `--source`로 지정한 `main` 브랜치를 다시 받아 그 커밋을 패키징합니다. 스크립트가 소스와 설정 파일을 대상 계정의 S3 배포 버킷에 올리면 CodeBuild가 이를 읽어 배포합니다. 배포된 커밋 ID는 함수의 환경 변수 `KNORIA_COMMIT`에서 확인할 수 있습니다.
+스크립트는 리전, 설치 ID, [검색 백엔드](#검색-백엔드-선택)를 묻습니다. 새 설치라면 첫 로그인 초대를 받을 이메일 주소도 입력합니다.
 
-스크립트는 리전, 설치 ID, 검색 백엔드를 묻습니다([검색 백엔드 선택](#검색-백엔드-선택)). `--admin-email`은 첫 로그인 계정의 이메일이며, 주지 않으면 스크립트가 이메일도 묻습니다. 새 설치에는 이 이메일이 꼭 필요합니다.
+`deploy.sh`는 기본적으로 스크립트가 있는 저장소에서 현재 체크아웃한 커밋(`HEAD`)을 압축합니다. 로컬에서 만든 커밋이나 태그·커밋 ID로 체크아웃한 버전도 배포할 수 있습니다. 수정한 파일이나 새 파일을 배포에 포함하려면 먼저 커밋하세요. CodeBuild는 계정의 S3 배포 버킷에서 압축 파일을 읽고 배포한 커밋 ID를 `KNORIA_COMMIT`에 기록합니다.
 
 ### 4단계. 확인
 
@@ -132,7 +130,7 @@ Deploy? (y/N): y
 
 | 옵션 | 기본값 | 의미 |
 |---|---|---|
-| `--source LOCATION` | 묻습니다 | GitHub 저장소의 브랜치 또는 태그(예: `https://github.com/aws-samples/sample-ontology-builder.git#main`). 로컬 zip(`./knoria.zip`)이나 S3 객체(`s3://bucket/key.zip`)도 지정할 수 있습니다 |
+| `--source LOCATION` | 현재 체크아웃한 커밋(`HEAD`) | 다른 소스를 배포할 때 끝에 `#브랜치`나 `#태그`를 붙인 Git URL, `git archive`로 만든 로컬 zip, 또는 그 파일의 S3 URI를 지정합니다. 스크립트가 Git 체크아웃 밖에 있으면 소스 위치를 묻습니다 |
 | `--admin-email EMAIL` | 묻습니다. 새 설치에는 필요합니다 | 첫 로그인 계정의 이메일. 업데이트할 때는 생략할 수 있습니다 |
 | `--admin-username NAME` | 이메일에서 `@` 앞부분 | 첫 로그인 계정의 사용자 이름. 영문자, 숫자, `.`, `_`, `-`를 쓸 수 있습니다 |
 | `--env-file FILE` | 없음 | 기본 설정을 덮어쓸 `KNORIA_NAME=value` 줄을 적은 파일 |
@@ -150,7 +148,7 @@ Deploy? (y/N): y
 | `--yes` | 묻습니다 | 확인 질문을 하지 않고 진행합니다 |
 | `--help`, `-h` | | 사용법을 보여 줍니다 |
 
-스크립트가 질문을 할 터미널이 없는 환경에서 실행할 때는 `--source`와 `--yes`를 주고, 새 설치라면 `--admin-email`도 줍니다. 이때 묻지 못한 값은 기본값으로 정해집니다. 리전은 셸의 리전, 설치 ID는 리전 약칭, 검색 백엔드는 미리 선택된 값입니다.
+Git 체크아웃에서 터미널 없이 배포할 때는 `--yes`를 지정하고, 새 설치라면 `--admin-email EMAIL`도 지정합니다. zip에서 풀어 놓은 스크립트를 실행한다면 `--source LOCATION`도 필요합니다. 리전은 셸의 리전, 설치 ID는 리전 약칭, 검색 백엔드는 미리 선택된 값이 기본입니다.
 
 ---
 
@@ -292,7 +290,7 @@ cd sample-ontology-builder && bash deploy.sh --follow --region <region> --instal
 CloudShell에서 앞서 복제한 `sample-ontology-builder` 디렉터리의 `main` 브랜치를 `git pull --ff-only origin main`으로 갱신합니다. 아래 명령을 실행하고 기존 설치와 같은 리전과 설치 ID를 선택합니다.
 
 ```bash
-bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main'
+bash deploy.sh
 ```
 
 스크립트는 그 설치가 이미 있다고 알리고, 업데이트할지, 다른 ID를 고를지, 중단할지 묻습니다. 업데이트할 때 `--admin-email`은 선택 사항입니다. 이메일을 묻는 질문에 아무것도 입력하지 않고 Enter를 누르면 설치의 로그인 계정이 그대로 유지됩니다. 업데이트에도 첫 배포와 마찬가지로 변경 내용을 검토하는 단계가 없습니다. 빌드는 이미 배포된 것과 아무것도 비교하지 않고(`cdk diff` 없음) `--require-approval never`로 실행합니다. 그러므로 사람들이 쓰고 있는 설치를 업데이트하기 전에 새 커밋이 무엇을 바꾸는지 직접 검토하세요.
@@ -360,7 +358,7 @@ bash destroy.sh --keep-data         # the app only
 
 ```
 deploy.sh (CloudShell)
-  ├─ GitHub에서 배포할 소스 가져오기
+  ├─ 현재 체크아웃한 커밋 압축
   ├─ source.zip과 settings.env 업로드
   │   → s3://knoria-deploy-src-<account>-<region>/<id>/deploy/<timestamp>/
   ├─ knoria-<id>-codebuild-deploy 스택 생성

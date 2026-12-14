@@ -5,8 +5,8 @@
 # run again, it updates what is there.
 #
 # Flow:
-#   1. Take the source (a zip made by `git archive`, from S3, a public Git URL or a local
-#      file) and upload it to a deploy bucket in this account, where CodeBuild reads it.
+#   1. Archive this checkout's commit, or take the source named by --source, and upload
+#      the zip to a deploy bucket in this account, where CodeBuild reads it.
 #   2. Write the deploy settings (KNORIA_* values; the defaults below) beside it.
 #   3. Create a CodeBuild project (CloudFormation, deploy-codebuild.yml) that runs
 #      scripts/cloudshell/build-deploy.sh: model smoke, web build, CDK bootstrap, the
@@ -64,7 +64,8 @@ Usage: ./deploy.sh [OPTIONS]
 
   Requires Bash 4+; macOS's default Bash 3.2 is not supported.
 
-  --source LOCATION         Git repository and branch or tag to deploy, for example
+  --source LOCATION         Defaults to the checked-out commit (HEAD) containing deploy.sh.
+                            To deploy another source, pass a Git URL with a branch or tag, e.g.
                               https://github.com/aws-samples/sample-ontology-builder.git#main
                             Also accepts a git archive zip at ./knoria.zip or s3://bucket/key.zip.
   --admin-email EMAIL       The first sign-in (skipped when it exists): the build creates
@@ -383,25 +384,43 @@ trap 'HUNG_UP=1; exit 129' HUP
 declare -A VALUES=()
 COMMIT=""
 
+checkout_commit() {
+  local root commit
+  root=$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null) || return 1
+  # An extracted copy can sit inside another repository.
+  [[ "$root" -ef "$SCRIPT_DIR" ]] || return 1
+  commit=$(git -C "$root" rev-parse --verify 'HEAD^{commit}' 2>/dev/null) || return 1
+  git -C "$root" cat-file -e "$commit:scripts/cloudshell/build-deploy.sh" 2>/dev/null || return 1
+  printf '%s\n' "$commit"
+}
+
 # Steps 1-4: everything before the build, ending with it started (BUILD_ID).
 start_new_build() {
 # --------------------------------------------------------------------------
 # 1. Source
 # --------------------------------------------------------------------------
-if [[ -z "$SOURCE" ]]; then
+local source_commit=""
+if [[ -z "$SOURCE" ]] && ! source_commit=$(checkout_commit); then
   echo ""
   echo "Enter the Git URL to deploy, including its branch or tag, for example:"
   echo "  https://github.com/aws-samples/sample-ontology-builder.git#main"
   echo "A local git archive zip or its S3 URI also works."
-  read -r -p "Source: " SOURCE
+  read -r -p "Source: " SOURCE || die "outside a Knoria checkout, give --source LOCATION"
+  [[ -n "$SOURCE" ]] || die "no source given"
 fi
-[[ -n "$SOURCE" ]] || die "no source given"
 
 ZIP_PATH="$WORKDIR/source.zip"
 
 echo ""
 echo "Taking the source ..."
 case "$SOURCE" in
+  '')
+    echo "  using checked-out commit $source_commit from $SCRIPT_DIR"
+    git -C "$SCRIPT_DIR" archive --format=zip -o "$ZIP_PATH" "$source_commit"
+    # The stack that starts CodeBuild uses the template from the same commit as its source.
+    TEMPLATE_FILE="$WORKDIR/deploy-codebuild.yml"
+    git -C "$SCRIPT_DIR" show "$source_commit:deploy-codebuild.yml" >"$TEMPLATE_FILE"
+    ;;
   s3://*)
     [[ "$SOURCE" == *.zip ]] || die "an S3 source is a .zip object"
     aws s3 cp --quiet "$SOURCE" "$ZIP_PATH"
@@ -425,7 +444,7 @@ COMMIT=$(python3 -c '
 import re, sys, zipfile
 c = zipfile.ZipFile(sys.argv[1]).comment.decode("ascii", "replace").strip()
 print(c if re.fullmatch(r"[0-9a-f]{40}", c) else "")
-' "$ZIP_PATH") || die "$SOURCE is not a zip file"
+' "$ZIP_PATH") || die "${SOURCE:-checkout archive} is not a zip file"
 echo "  $(du -h "$ZIP_PATH" | cut -f1), commit ${COMMIT:-unknown (not made by git archive)}"
 
 # --------------------------------------------------------------------------
