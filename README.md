@@ -438,6 +438,8 @@ The HTTP API is a FastAPI application on Lambda behind CloudFront (`/api/*`). Th
 
 ## Security
 
+To report a potential vulnerability, follow the [security reporting instructions](CONTRIBUTING.md#security-issue-notifications).
+
 - **Sign-in and roles**: Amazon Cognito sign-in. Roles are per project (owner, editor, viewer), and an owner can limit a viewer to a set of tables, columns and rows. The person who creates a project is its owner, and this release has no screen or API route that adds another member.
 - **Two walls around data**: the SQL firewall checks every statement in the application. For a member whose data scope names tables, the query runs in an AWS session whose STS session policy allows only those tables. The exceptions are Athena catalogs that a customer creates (JDBC, connectors) and S3 Tables, where the firewall alone keeps the data scope.
 - **Customer accounts**: read only through an IAM role that the customer creates for one project and that checks the project's External ID.
