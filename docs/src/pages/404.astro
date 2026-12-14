@@ -1,0 +1,32 @@
+---
+// GitHub Pages serves this file at the missing URL, at any depth in the project.
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+---
+
+<!doctype html>
+<html lang="en" data-pagefind-ignore="all">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href={`${base}/favicon.svg`} />
+    <title>Page not found | Knoria</title>
+  </head>
+  <body>
+    <main>
+      <h1>Page not found</h1>
+      <p>Open the Knoria documentation in your language.</p>
+      <nav aria-label="Documentation languages">
+        <a href={`${base}/en/`} lang="en">English</a>
+        <a href={`${base}/ko/`} lang="ko">한국어</a>
+        <a href={`${base}/ja/`} lang="ja">日本語</a>
+      </nav>
+    </main>
+  </body>
+</html>
+
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  main { max-width: 36rem; margin: 16vh auto; padding: 0 1.5rem; }
+  nav { display: flex; flex-wrap: wrap; gap: 1.5rem; }
+</style>

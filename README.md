@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> | <a href="docs/src/content/docs/ko/index.mdx">한국어</a> | <a href="docs/src/content/docs/ja/index.mdx">日本語</a>
+  <a href="https://aws-samples.github.io/sample-ontology-builder/en/">English</a> | <a href="https://aws-samples.github.io/sample-ontology-builder/ko/">한국어</a> | <a href="https://aws-samples.github.io/sample-ontology-builder/ja/">日本語</a>
 </p>
 
 <p align="center">
@@ -31,7 +31,7 @@
   <a href="#models-and-agents">Models and Agents</a> |
   <a href="#mcp-tools">MCP Tools</a> |
   <a href="#security">Security</a> |
-  <a href="#documentation">Documentation</a>
+  <a href="https://aws-samples.github.io/sample-ontology-builder/">Documentation</a>
 </p>
 
 ---
@@ -81,20 +81,20 @@ The first three groups are the sources of the ontology. The groups after them ar
 
 ### Databases
 
-- **[Data sources](docs/src/content/docs/en/sources.md)**
+- **[Data sources](https://aws-samples.github.io/sample-ontology-builder/en/sources/)**
   - Reads Athena and the Glue Data Catalog of another AWS account through an IAM role with a per-project External ID
   - Reads Glue, S3 Tables, JDBC and custom connector catalogs in the account Knoria is installed in. It discovers the Aurora, RDS and Redshift databases of that account and creates an Athena federated connector for each connection
   - Imports CSV and JSON files as tables
   - Takes schema workbooks and glossaries as source context, and uses only the descriptions a person has reviewed
 
-- **[Database analysis](docs/src/content/docs/en/analysis.md)**
+- **[Database analysis](https://aws-samples.github.io/sample-ontology-builder/en/analysis/)**
   - Profiles each table, finds how tables join, and interprets columns, values, metrics and concepts with an LLM on Amazon Bedrock
   - Publishes the result as a knowledge version and loads it into the knowledge graph (Amazon Neptune)
   - Runs Link (up to 2 rounds) and Publish (up to 5 rounds) in rounds when a source is too large to finish in one 15-minute run
 
 ### Documents
 
-- **[Document analysis](docs/src/content/docs/en/documents.md)**
+- **[Document analysis](https://aws-samples.github.io/sample-ontology-builder/en/documents/)**
   - Reads PDF, Word, PowerPoint and Excel (legacy formats included), Markdown, text, HTML and images. Audio and video recordings are transcribed with Amazon Transcribe
   - Imports whole folders (up to 5,000 files, 500 MiB per file), which may also hold CSV tables and OpenAPI or Swagger specifications, and reads public web sites (up to 5,000 pages) as documents
   - Extracts entities, relations, definitions and rules, each with a citation of where the source says it
@@ -110,11 +110,11 @@ The first three groups are the sources of the ontology. The groups after them ar
   | Folder imports only | CSV, and YAML that is an OpenAPI or Swagger specification |
   | Web | Public web sites, read page by page (up to 5,000 pages) |
 
-  The upload dialog's file picker does not list TIFF, WebP, FLAC and WebM yet. Such a file is accepted when it is dropped onto the dialog ([Document analysis](docs/src/content/docs/en/documents.md)).
+  The upload dialog's file picker does not list TIFF, WebP, FLAC and WebM yet. Such a file is accepted when it is dropped onto the dialog ([Document analysis](https://aws-samples.github.io/sample-ontology-builder/en/documents/)).
 
 ### Concept Definitions
 
-- **[Concept definitions](docs/src/content/docs/en/definitions.md)**
+- **[Concept definitions](https://aws-samples.github.io/sample-ontology-builder/en/definitions/)**
   - A person writes a business concept in one sentence, for example "Dormant customers are customers with no rentals in the last 90 days". One model call turns the sentence into a structure over the tables that person may read: the table, conditions on its columns, rows that must or must not exist, relations, and the other defined concepts it is made of
   - Every word of the sentence is looked for in the knowledge first, and a part that no column expresses stays as words. Nothing is kept until the person confirms the draft, which is then reviewed and applied like any other change
   - When a question uses a defined concept, the model only names the concept and code attaches the confirmed definition: the sentence is not interpreted again. When the data cannot decide a part of the definition, the question is refused, never counted with the remaining parts alone
@@ -122,48 +122,48 @@ The first three groups are the sources of the ontology. The groups after them ar
 
 ### Ontology
 
-- **[Knowledge model and versions](docs/src/content/docs/en/knowledge.md)**
+- **[Knowledge model and versions](https://aws-samples.github.io/sample-ontology-builder/en/knowledge/)**
   - Tables, columns, joins, metrics, concepts, terms and value meanings, versioned as snapshots
   - A change that a person makes is first shown with what it reaches and which earlier answers change, and is then applied as a change set
   - Knowledge is kept in Korean, English and Japanese: one meaning, with its wording per language
 
-- **[Knowledge graph](docs/src/content/docs/en/graph.md)**
+- **[Knowledge graph](https://aws-samples.github.io/sample-ontology-builder/en/graph/)**
   - The project's ontology written as a graph: business concepts and their relations are connected to the tables, columns, terms and metrics of the data, and the entities found in documents are linked to those items
   - Each published version is written in OWL and SKOS with its R2RML mapping and loaded into Neptune Serverless beside the document knowledge
   - An optional Ontop stack serves the same mapping as a virtual graph and translates SPARQL into SQL
 
-- **[Search](docs/src/content/docs/en/search.md)**
+- **[Search](https://aws-samples.github.io/sample-ontology-builder/en/search/)**
   - Finds the passages of documents and the items of knowledge by words and by meaning (Amazon Nova embeddings), and merges the two results by rank
   - The search index is chosen at install: S3 Vectors (default), LanceDB on S3 Express One Zone, or OpenSearch Serverless
 
 ### Questions
 
-- **[Question answering](docs/src/content/docs/en/answering.md)**
+- **[Question answering](https://aws-samples.github.io/sample-ontology-builder/en/answering/)**
   - QuerySpec answers first. Unless its refusal is final, a question that path does not answer moves to Ontop (in an install that deploys the Ontop stack), then to SQL written by the model
   - An answer comes with its SQL, notes on how each figure was counted, the tables and rules it read and, for a person who may read all of the data, evidence from the documents. What only the person can decide is asked back
   - The question model is chosen from Claude Sonnet 5.5 (default), Opus 5.5 and Haiku 5.5
 
-- **[QuerySpec compiler](docs/src/content/docs/en/queryspec.md)**
+- **[QuerySpec compiler](https://aws-samples.github.io/sample-ontology-builder/en/queryspec/)**
   - Compiles the query spec that the model writes into SQL in six stages (`resolve -> plan -> check -> rewrite -> lower -> render`). Every spec becomes a plan that passed its invariants, or is refused with a refusal code
 
-- **[Evaluation](docs/src/content/docs/en/evaluation.md)**
+- **[Evaluation](https://aws-samples.github.io/sample-ontology-builder/en/evaluation/)**
   - A reference question is a question kept with the checks its answer must pass. The strictest check compares the rows of the answer with the rows of a reference SQL (execution accuracy)
   - Reference questions are registered from a file or in a conversation. A knowledge change can be run against them before it is applied. When such a run exists, the change is applied only after the run has finished and a person has confirmed the answers that regressed, changed or did not pass
 
 ### Agents, MCP and Operations
 
-- **[Agents](docs/src/content/docs/en/agent.md)** and **[MCP](docs/src/content/docs/en/mcp.md)**
+- **[Agents](https://aws-samples.github.io/sample-ontology-builder/en/agent/)** and **[MCP](https://aws-samples.github.io/sample-ontology-builder/en/mcp/)**
   - Three agents work with a person in a chat: the answerer answers questions, the steward helps improve the knowledge, and the evaluator helps register reference questions. All three run on Amazon Bedrock AgentCore Runtime
   - Other AI agents use Knoria through the remote MCP endpoint (Streamable HTTP at `/api/mcp`, with tokens Knoria issues), which offers 21 tools
   - The tools read knowledge and documents, ask a question, answer what it asked back and cancel it. No tool runs SQL written by a caller
 
-- **[Security](docs/src/content/docs/en/security.md)** and operations
+- **[Security](https://aws-samples.github.io/sample-ontology-builder/en/security/)** and operations
   - Amazon Cognito sign-in, project roles (owner, editor, viewer), and a data scope of tables, columns and rows that an owner can set for a viewer
-  - [Real-time notifications](docs/src/content/docs/en/realtime.md) over WebSocket, a CloudWatch dashboard and alarms, AWS X-Ray traces
+  - [Real-time notifications](https://aws-samples.github.io/sample-ontology-builder/en/realtime/) over WebSocket, a CloudWatch dashboard and alarms, AWS X-Ray traces
   - The web app is in Korean, English and Japanese
 
 > [!NOTE]
-> Some features are turned on by deploy switches. `deploy.sh` turns all of these switches on at every run unless its `--env-file` sets another value ([default settings](docs/src/content/docs/en/deployment.md#default-settings)). The features are streaming answers, real-time notifications, file uploads, source context, stopping a question and splitting a question (`KNORIA_ANSWER_STREAM`, `KNORIA_REALTIME`, `KNORIA_FILE_UPLOADS`, `KNORIA_SOURCE_CONTEXT`, `KNORIA_STOP_QUESTIONS`, `KNORIA_SPLIT_QUESTIONS`), and the agent chat in every project (`KNORIA_AGENT_CHAT=1`). With the agent chat switch off, the agent chat is still on in a project where the person may read an analyzed document. For a person who sees all of the data, it is also on in a project whose document collection holds documents or whose active knowledge version exists and has no tables.
+> Some features are turned on by deploy switches. `deploy.sh` turns all of these switches on at every run unless its `--env-file` sets another value ([default settings](https://aws-samples.github.io/sample-ontology-builder/en/deployment/#default-settings)). The features are streaming answers, real-time notifications, file uploads, source context, stopping a question and splitting a question (`KNORIA_ANSWER_STREAM`, `KNORIA_REALTIME`, `KNORIA_FILE_UPLOADS`, `KNORIA_SOURCE_CONTEXT`, `KNORIA_STOP_QUESTIONS`, `KNORIA_SPLIT_QUESTIONS`), and the agent chat in every project (`KNORIA_AGENT_CHAT=1`). With the agent chat switch off, the agent chat is still on in a project where the person may read an analyzed document. For a person who sees all of the data, it is also on in a project whose document collection holds documents or whose active knowledge version exists and has no tables.
 
 ## Architecture
 
@@ -268,15 +268,15 @@ DynamoDB Streams -> fanout Lambda -> API Gateway WebSocket API -> subscribed scr
 
 | Decision | Rationale |
 | --- | --- |
-| The model writes a QuerySpec and the compiler writes the SQL | Every spec becomes a plan that passed its invariants, or is refused with a refusal code. Four of the invariants hold by construction: a plan that breaks one cannot be built ([QuerySpec compiler](docs/src/content/docs/en/queryspec.md)) |
-| Answer paths run in the order QuerySpec, Ontop, model-written SQL | The verified path answers first, and a question moves to the next path only when that path does not answer it ([Question answering](docs/src/content/docs/en/answering.md)) |
+| The model writes a QuerySpec and the compiler writes the SQL | Every spec becomes a plan that passed its invariants, or is refused with a refusal code. Four of the invariants hold by construction: a plan that breaks one cannot be built ([QuerySpec compiler](https://aws-samples.github.io/sample-ontology-builder/en/queryspec/)) |
+| Answer paths run in the order QuerySpec, Ontop, model-written SQL | The verified path answers first, and a question moves to the next path only when that path does not answer it ([Question answering](https://aws-samples.github.io/sample-ontology-builder/en/answering/)) |
 | SQL from any path passes the firewall before it runs | SQL and SPARQL written by a model are not trusted. The firewall checks that a statement is one read statement, reads only the tables of one source in the knowledge, and stays inside the asker's scope |
 | Text-generating calls go to Claude models only | A model ID that is not a Claude model is refused when it is configured. Text for search is embedded with Amazon Nova, and recordings are transcribed with Amazon Transcribe |
-| A customer account is read only through a per-project IAM role with an External ID | A role that does not check the External ID is refused. A member's table scope is enforced once more on the AWS side, by an STS session policy on the session that runs the query ([Security](docs/src/content/docs/en/security.md)) |
+| A customer account is read only through a per-project IAM role with an External ID | A role that does not check the External ID is refused. A member's table scope is enforced once more on the AWS side, by an STS session policy on the session that runs the query ([Security](https://aws-samples.github.io/sample-ontology-builder/en/security/)) |
 | The knowledge graph is kept in Neptune Serverless, in a VPC without NAT | No route to the internet, only S3 and DynamoDB gateway endpoints. IAM authentication, encryption at rest and deletion protection are on |
 | The WAF is a separate stack in us-east-1 | CloudFront accepts a web ACL only from us-east-1 |
-| The search index is chosen at install | S3 Vectors (default) is paid by use, LanceDB on S3 Express One Zone has no hourly charge, and OpenSearch Serverless is billed by the hour while in use (the estimated costs are in the [Quick Deploy Guide](docs/src/content/docs/en/deployment.md)). All three provide the same search operations ([Search](docs/src/content/docs/en/search.md)) |
-| A new account is deployed by a CodeBuild project started from CloudShell | The build makes arm64 container images, and a first deploy is estimated to take 60 to 90 minutes, longer than an idle CloudShell session lasts. The CodeBuild build keeps running after the session ends ([Quick Deploy Guide](docs/src/content/docs/en/deployment.md)) |
+| The search index is chosen at install | S3 Vectors (default) is paid by use, LanceDB on S3 Express One Zone has no hourly charge, and OpenSearch Serverless is billed by the hour while in use (the estimated costs are in the [Quick Deploy Guide](https://aws-samples.github.io/sample-ontology-builder/en/deployment/)). All three provide the same search operations ([Search](https://aws-samples.github.io/sample-ontology-builder/en/search/)) |
+| A new account is deployed by a CodeBuild project started from CloudShell | The build makes arm64 container images, and a first deploy is estimated to take 60 to 90 minutes, longer than an idle CloudShell session lasts. The CodeBuild build keeps running after the session ends ([Quick Deploy Guide](https://aws-samples.github.io/sample-ontology-builder/en/deployment/)) |
 
 ## Getting Started
 
@@ -357,11 +357,11 @@ CloudShell: deploy.sh --source
   -> Cognito emails the administrator an invitation
 ```
 
-`--preflight` creates nothing: it only reads, and its one cost is four short model calls. It checks the Region's services, your permissions, Bedrock model access, quotas, the CDK bootstrap and the install ID. A deploy run does not run the preflight, so run it first. The search backend (`--search-backend`), Ontop (`--with-ontop`), the Region and install ID, every other option and the known first-run problems are in the [Quick Deploy Guide](docs/src/content/docs/en/deployment.md). The permissions the deploy needs are in [Required Permissions](docs/src/content/docs/en/permissions.md).
+`--preflight` creates nothing: it only reads, and its one cost is four short model calls. It checks the Region's services, your permissions, Bedrock model access, quotas, the CDK bootstrap and the install ID. A deploy run does not run the preflight, so run it first. The search backend (`--search-backend`), Ontop (`--with-ontop`), the Region and install ID, every other option and the known first-run problems are in the [Quick Deploy Guide](https://aws-samples.github.io/sample-ontology-builder/en/deployment/). The permissions the deploy needs are in [Required Permissions](https://aws-samples.github.io/sample-ontology-builder/en/permissions/).
 
 ### Updating an Install
 
-In your CloudShell checkout, run `git pull --ff-only origin main` and review the changes. Run the deployment command above with the same Region and install ID to update that install. [Quick Deploy Guide](docs/src/content/docs/en/deployment.md#updating-an-install)
+In your CloudShell checkout, run `git pull --ff-only origin main` and review the changes. Run the deployment command above with the same Region and install ID to update that install. [Quick Deploy Guide](https://aws-samples.github.io/sample-ontology-builder/en/deployment/#updating-an-install)
 
 ### Cleanup
 
@@ -369,7 +369,7 @@ In your CloudShell checkout, run `git pull --ff-only origin main` and review the
 bash destroy.sh
 ```
 
-`destroy.sh` asks for the Region and install ID and removes that one install: its stacks, what the stacks keep on purpose (the DynamoDB tables, every version in the S3 buckets, the Neptune cluster, the Cognito user pool), the Glue databases made at run time and its log groups. The KMS keys of the Data stack are left, and so are other installs in the account and the CDK bootstrap ([Quick Deploy Guide](docs/src/content/docs/en/deployment.md)).
+`destroy.sh` asks for the Region and install ID and removes that one install: its stacks, what the stacks keep on purpose (the DynamoDB tables, every version in the S3 buckets, the Neptune cluster, the Cognito user pool), the Glue databases made at run time and its log groups. The KMS keys of the Data stack are left, and so are other installs in the account and the CDK bootstrap ([Quick Deploy Guide](https://aws-samples.github.io/sample-ontology-builder/en/deployment/)).
 
 > [!CAUTION]
 > Deletion cannot be undone. The projects' knowledge, documents, question history and sign-in accounts are deleted with the install.
@@ -396,11 +396,11 @@ Claude models are called through global inference profiles on Amazon Bedrock. A 
 | Steward | `/steward` | The knowledge chat. Proposes changes to knowledge, which wait as a change set for a person to apply |
 | Evaluator | `/evaluator` | Registers reference questions from a file or a conversation, as drafts a person reviews |
 
-All three run on Amazon Bedrock AgentCore Runtime behind CloudFront. Details are in [Agents](docs/src/content/docs/en/agent.md).
+All three run on Amazon Bedrock AgentCore Runtime behind CloudFront. Details are in [Agents](https://aws-samples.github.io/sample-ontology-builder/en/agent/).
 
 ## MCP Tools
 
-Arguments, results and how to connect are in [MCP](docs/src/content/docs/en/mcp.md).
+Arguments, results and how to connect are in [MCP](https://aws-samples.github.io/sample-ontology-builder/en/mcp/).
 
 | Tool | What it does |
 | --- | --- |
@@ -447,7 +447,7 @@ To report a potential vulnerability, follow the [security reporting instructions
 - **MCP**: tokens are issued by Knoria, signed with AWS KMS and bound to one connection and its projects. No tool accepts SQL.
 - **Network and storage**: an AWS WAF web ACL in front of CloudFront, Neptune in a VPC with no route to the internet, IAM authentication and encryption at rest.
 
-The full security model, with where each rule is enforced, is in [Security](docs/src/content/docs/en/security.md).
+The full security model, with where each rule is enforced, is in [Security](https://aws-samples.github.io/sample-ontology-builder/en/security/).
 
 ## Tech Stack
 
@@ -503,26 +503,26 @@ Design notes and runbooks written during development (in Korean) are indexed in 
 
 | Page | Contents |
 | --- | --- |
-| [Features](docs/src/content/docs/en/features.md) | A tour of the product: the three sources, the ontology, questions, agents and MCP |
-| [Data Sources](docs/src/content/docs/en/sources.md) | Connecting accounts, databases and files, and what Knoria reads |
-| [Database Analysis](docs/src/content/docs/en/analysis.md) | From a connected source to a published knowledge version |
-| [Document Analysis](docs/src/content/docs/en/documents.md) | Files, folders and web sites into cited document knowledge |
-| [Concept Definitions](docs/src/content/docs/en/definitions.md) | A concept defined in one sentence: the draft, its structure, how questions use it and its OWL and SHACL forms |
-| [Knowledge Model and Versions](docs/src/content/docs/en/knowledge.md) | What knowledge holds, how it is versioned and how people change it |
-| [Knowledge Graph](docs/src/content/docs/en/graph.md) | The project's ontology as a graph: what it holds, how it is loaded and what reads it |
-| [Search](docs/src/content/docs/en/search.md) | Finding document passages and knowledge items by words and by meaning: indexing, the three search backends and rank fusion |
-| [Question Answering](docs/src/content/docs/en/answering.md) | The answer paths, asking back, and what an answer carries |
-| [QuerySpec Compiler](docs/src/content/docs/en/queryspec.md) | The spec, the pipeline, the invariants and the refusals |
-| [Agents](docs/src/content/docs/en/agent.md) | The three agents that work with a person in a chat: the answerer, the steward and the evaluator |
-| [MCP](docs/src/content/docs/en/mcp.md) | Using Knoria from another agent |
-| [Real-time Notifications](docs/src/content/docs/en/realtime.md) | How screens learn that stored state changed |
-| [Evaluation](docs/src/content/docs/en/evaluation.md) | Reference questions, evaluation runs and the gate for a knowledge change |
-| [Security](docs/src/content/docs/en/security.md) | Sign-in, roles, scopes, customer account access |
-| [Quick Deploy Guide](docs/src/content/docs/en/deployment.md) | Installing in a new account, and removing an install |
-| [Required Permissions](docs/src/content/docs/en/permissions.md) | The permissions and quotas a deploy needs |
-| [FAQ](docs/src/content/docs/en/faq.md) | Common questions |
+| [Features](https://aws-samples.github.io/sample-ontology-builder/en/features/) | A tour of the product: the three sources, the ontology, questions, agents and MCP |
+| [Data Sources](https://aws-samples.github.io/sample-ontology-builder/en/sources/) | Connecting accounts, databases and files, and what Knoria reads |
+| [Database Analysis](https://aws-samples.github.io/sample-ontology-builder/en/analysis/) | From a connected source to a published knowledge version |
+| [Document Analysis](https://aws-samples.github.io/sample-ontology-builder/en/documents/) | Files, folders and web sites into cited document knowledge |
+| [Concept Definitions](https://aws-samples.github.io/sample-ontology-builder/en/definitions/) | A concept defined in one sentence: the draft, its structure, how questions use it and its OWL and SHACL forms |
+| [Knowledge Model and Versions](https://aws-samples.github.io/sample-ontology-builder/en/knowledge/) | What knowledge holds, how it is versioned and how people change it |
+| [Knowledge Graph](https://aws-samples.github.io/sample-ontology-builder/en/graph/) | The project's ontology as a graph: what it holds, how it is loaded and what reads it |
+| [Search](https://aws-samples.github.io/sample-ontology-builder/en/search/) | Finding document passages and knowledge items by words and by meaning: indexing, the three search backends and rank fusion |
+| [Question Answering](https://aws-samples.github.io/sample-ontology-builder/en/answering/) | The answer paths, asking back, and what an answer carries |
+| [QuerySpec Compiler](https://aws-samples.github.io/sample-ontology-builder/en/queryspec/) | The spec, the pipeline, the invariants and the refusals |
+| [Agents](https://aws-samples.github.io/sample-ontology-builder/en/agent/) | The three agents that work with a person in a chat: the answerer, the steward and the evaluator |
+| [MCP](https://aws-samples.github.io/sample-ontology-builder/en/mcp/) | Using Knoria from another agent |
+| [Real-time Notifications](https://aws-samples.github.io/sample-ontology-builder/en/realtime/) | How screens learn that stored state changed |
+| [Evaluation](https://aws-samples.github.io/sample-ontology-builder/en/evaluation/) | Reference questions, evaluation runs and the gate for a knowledge change |
+| [Security](https://aws-samples.github.io/sample-ontology-builder/en/security/) | Sign-in, roles, scopes, customer account access |
+| [Quick Deploy Guide](https://aws-samples.github.io/sample-ontology-builder/en/deployment/) | Installing in a new account, and removing an install |
+| [Required Permissions](https://aws-samples.github.io/sample-ontology-builder/en/permissions/) | The permissions and quotas a deploy needs |
+| [FAQ](https://aws-samples.github.io/sample-ontology-builder/en/faq/) | Common questions |
 
-The same pages are available in [Korean](docs/src/content/docs/ko/index.mdx) and [Japanese](docs/src/content/docs/ja/index.mdx).
+The same pages are available in [Korean](https://aws-samples.github.io/sample-ontology-builder/ko/) and [Japanese](https://aws-samples.github.io/sample-ontology-builder/ja/).
 
 ## License
 

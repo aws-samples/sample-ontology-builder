@@ -2,8 +2,7 @@
 
 문서는 두 갈래입니다.
 
-- **제품 문서** (`src/content/docs/`): 기능별 설명을 영어, 한국어, 일본어로 둡니다. Astro Starlight
-  사이트이기도 합니다(`cd docs && pnpm install && pnpm dev`).
+- **제품 문서** (`src/content/docs/`)는 [한국어](https://aws-samples.github.io/sample-ontology-builder/ko/), [English](https://aws-samples.github.io/sample-ontology-builder/en/), [日本語](https://aws-samples.github.io/sample-ontology-builder/ja/)로 볼 수 있습니다. 로컬에서는 `cd docs && pnpm install && pnpm dev`로 실행합니다.
 - **설계 노트와 운영 문서** (이 폴더의 `*.md`): 개발하면서 쓴 한국어 기록입니다. 코드와 테스트가
   경로로 읽는 문서가 있으므로 자리를 옮기지 않습니다.
 
