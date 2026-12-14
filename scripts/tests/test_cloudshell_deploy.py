@@ -9,8 +9,10 @@ import json
 import os
 import pty
 import re
+import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -648,6 +650,105 @@ def _fake_aws(tmp_path: Path, state: dict[str, Any]) -> dict[str, str]:
         "FAKE_AWS_STATE": str(tmp_path / "state.json"),
         "FAKE_AWS_LOG": str(tmp_path / "calls.log"),
     }
+
+
+@pytest.fixture
+def source_checkout(tmp_path: Path):
+    repo = tmp_path / "Knoria checkout"
+    for name in CLOUDSHELL_FILES:
+        dest = repo / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / name, dest)
+    env = {
+        **_fake_aws(tmp_path, {"deploy_artifacts": str(tmp_path)}),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": str(tmp_path / "gitconfig"),
+        "GIT_ALLOW_PROTOCOL": "file",
+        "GIT_AUTHOR_NAME": "fixture",
+        "GIT_AUTHOR_EMAIL": "fixture@example.invalid",
+        "GIT_COMMITTER_NAME": "fixture",
+        "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+        "AWS_REGION": REGION,
+    }
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=repo, env=env, text=True).strip()
+
+    git("init", "-q", "-b", "main")
+    git("add", ".")
+    git("commit", "-qm", "first release")
+
+    def deploy(*args: str, script: Path = repo / "deploy.sh"):
+        return subprocess.run(
+            ["bash", str(script), "--admin-email", "admin@example.invalid", "--yes", *args],
+            cwd=tmp_path,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            capture_output=True,
+            timeout=20,
+        )
+
+    return repo, git, deploy
+
+
+def test_deploy_archives_the_checked_out_commit_and_uses_its_template(tmp_path, source_checkout):
+    repo, git, deploy = source_checkout
+    release = git("rev-parse", "HEAD")
+    template = repo / "deploy-codebuild.yml"
+    committed = template.read_bytes()
+    (repo / "main-only.txt").write_text("newer main")
+    git("add", "main-only.txt")
+    git("commit", "-qm", "next release")
+    git("checkout", "--detach", "-q", release)
+    template.write_text("uncommitted template")
+    git("add", "deploy-codebuild.yml")
+    (repo / "local-notes.txt").write_text("untracked")
+
+    done = deploy()
+    assert done.returncode == 42, done.stdout + done.stderr
+    assert release in done.stdout
+    with zipfile.ZipFile(tmp_path / "source.zip") as archive:
+        assert archive.comment.decode() == release
+        assert archive.read("deploy-codebuild.yml") == committed
+        assert "main-only.txt" not in archive.namelist()
+        assert "local-notes.txt" not in archive.namelist()
+    assert (tmp_path / "submitted.yml").read_bytes() == committed
+
+
+@pytest.mark.parametrize("source", ["alternate.zip", "s3://test-bucket/alternate.zip"])
+def test_explicit_source_takes_precedence_over_the_checkout(tmp_path, source_checkout, source):
+    _, _, deploy = source_checkout
+    supplied = tmp_path / "alternate.zip"
+    with zipfile.ZipFile(supplied, "w") as archive:
+        archive.writestr("alternate.txt", "operator's source")
+    done = deploy("--source", source)
+    assert done.returncode == 42, done.stdout + done.stderr
+    assert (tmp_path / "source.zip").read_bytes() == supplied.read_bytes()
+
+
+def test_explicit_git_source_still_selects_its_requested_ref(tmp_path, source_checkout):
+    repo, git, deploy = source_checkout
+    original = git("rev-parse", "HEAD")
+    revision = "https://example.invalid/docs.git"
+    git("tag", "v1")
+    git("commit", "--allow-empty", "-qm", "new head")
+    # Git's test transport is file-only. Resolve this HTTPS clone to the local fixture.
+    git("config", "--file", str(tmp_path / "gitconfig"), f"url.{repo.as_uri()}.insteadOf", revision)
+    done = deploy("--source", f"{revision}#v1")
+    assert done.returncode == 42, done.stdout + done.stderr
+    with zipfile.ZipFile(tmp_path / "source.zip") as archive:
+        assert archive.comment.decode() == original
+
+
+def test_extracted_script_does_not_deploy_the_enclosing_repository(tmp_path, source_checkout):
+    repo, _, deploy = source_checkout
+    extracted = repo / "extracted"
+    shutil.copytree(repo, extracted, ignore=shutil.ignore_patterns(".git", "extracted"))
+    done = deploy(script=extracted / "deploy.sh")
+    assert done.returncode != 0
+    assert "--source" in done.stderr
+    assert not (tmp_path / "source.zip").exists()
 
 
 REGION = "ap-northeast-2"

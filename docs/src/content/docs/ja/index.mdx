@@ -262,20 +262,20 @@ DynamoDB Streams -> ファンアウトLambda -> API Gateway WebSocket API -> 購
 
 ### クイックデプロイ（CloudShell）
 
-KnoriaをインストールするAWSアカウントでCloudShellを開きます。スクリプトの実行にはBash 4以降が必要です。リポジトリが非公開の場合は、読み取り権限のあるGitHubアカウントでCloudShellのGitを認証してください。`you@example.com`は初期管理者のメールアドレスに置き換えてください。
+KnoriaをインストールするAWSアカウントでCloudShellを開きます。スクリプトの実行にはBash 4以降が必要です。非公開のフォークを使う場合は、読み取り権限のあるアカウントでCloudShellのGitを認証してください。新規インストールでは、画面の指示に従って最初の管理者のメールアドレスを入力してください。
 
 ```bash
 git clone --depth 1 --branch main https://github.com/aws-samples/sample-ontology-builder.git
 cd sample-ontology-builder
 bash deploy.sh --preflight
-bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
+bash deploy.sh
 ```
 
 ```
 CloudShell: deploy.sh --preflight
   -> 読み取り専用のチェック（リージョンのサービス、権限、Bedrockモデル、クォータ、CDKブートストラップ、インストールID）
-CloudShell: deploy.sh --source
-  -> GitHubのmainをクローンし、ソースアーカイブをアカウントのS3デプロイバケットにアップロード
+CloudShell: deploy.sh
+  -> チェックアウトしたコミットをアーカイブし、アカウントのS3デプロイバケットにアップロード
   -> CodeBuildプロジェクト（arm64）
        +- コンテナーイメージとWebアプリをビルド
        '- cdk deploy: Edge（us-east-1）、Data、Graph、Ontop（オプション）、App

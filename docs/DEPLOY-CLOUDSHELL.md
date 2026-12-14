@@ -28,7 +28,7 @@ CloudShell이나 별도로 준비한 Bash 4 이상을 사용한다. 지원하지
 - CloudShell에는 Docker가 없다. AgentCore 런타임 3개(steward, evaluator, answerer)와 이미지
   Lambda 2개(OCR, 문서 변환), 선택한 Ontop 이미지를 빌드해야 한다. 모두 arm64라 ARM
   CodeBuild에서 그대로 빌드한다.
-- `deploy.sh`가 GitHub에서 지정한 브랜치나 태그를 받아 해당 커밋을 압축하고 이 계정의
+- `deploy.sh`가 스크립트가 있는 저장소의 현재 커밋(`HEAD`)을 압축하고 이 계정의
   S3 배포 버킷(`knoria-deploy-src-<계정>-<리전>`)에 올린다. CodeBuild는 여기서 소스를 읽는다.
 - 첫 배포는 60–90분 걸린다. CloudShell 세션은 입력 없이 20–30분 지나면 끝나지만,
   CodeBuild 빌드는 계속 돈다(아래 "세션이 끊기면").
@@ -76,11 +76,11 @@ CloudShell이나 별도로 준비한 Bash 4 이상을 사용한다. 지원하지
    `[FAIL]`이 있으면 고친 뒤 다시 돌린다. 시뮬레이션 권한(`iam:SimulatePrincipalPolicy`)이
    없으면 그 부분만 건너뛰고 나머지는 계속한다.
 
-3. `you@example.com`을 첫 관리자의 이메일 주소로 바꿔 배포한다. 리전과 설치 ID를 묻고,
+3. 배포를 시작하고 새 설치라면 첫 관리자의 이메일 주소를 입력한다. 리전과 설치 ID를 묻고,
    설치 ID·리전·설정·스택 목록·worker 역할을 보여 준 뒤 `y`를 받으면 시작한다.
 
    ```bash
-   bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
+   bash deploy.sh
    ```
 
    끝나면 설치 ID, 리전, 스택 이름, 고객 역할이 신뢰할 worker 역할 ARN, 앱 URL, 첫
@@ -93,14 +93,14 @@ CloudShell이나 별도로 준비한 Bash 4 이상을 사용한다. 지원하지
    먼저 로그인할 수 있으니 메일이 오면 바로 로그인한다. 알람 메일(`KNORIA_ALARM_EMAIL`, 기본은 `--admin-email`)로 온 SNS 구독
    확인을 누른다.
 
-위 명령은 배포 시점에 GitHub의 `main`을 다시 받아 배포한다. 빌드는 받은 커밋 ID를 함수의
-`KNORIA_COMMIT`에 기록한다.
+빌드는 배포한 커밋 ID를 함수의 `KNORIA_COMMIT`에 기록한다. 로컬 커밋이나 태그로 체크아웃한
+버전도 같은 명령으로 배포한다. 수정한 파일이나 새 파일을 포함하려면 먼저 커밋한다.
 
 ### 주요 옵션
 
 | 옵션 | 기본 | 뜻 |
 |---|---|---|
-| `--source LOCATION` | 묻는다 | `https://github.com/aws-samples/sample-ontology-builder.git#main`처럼 배포할 GitHub URL과 브랜치 또는 태그를 지정한다. `git archive`로 만든 로컬 zip 파일이나 해당 파일의 S3 주소도 지원한다 |
+| `--source LOCATION` | 현재 체크아웃한 커밋(`HEAD`) | 다른 소스를 쓰려면 끝에 `#브랜치`나 `#태그`를 붙인 Git URL, `git archive`로 만든 로컬 zip, 또는 그 파일의 S3 URI를 지정한다. 스크립트가 Git 체크아웃 밖에 있으면 소스 위치를 묻는다 |
 | `--admin-email`, `--admin-username` | 묻는다, 메일의 `@` 앞 | 첫 로그인. 빌드가 만들고 Cognito가 초대 메일(앱 주소, 임시 비밀번호 `TempPass123!`)을 보낸다. 첫 로그인에서 바꾼다. 이미 있으면 그대로 둔다 |
 | `--env-file FILE` | 없음 | `KNORIA_NAME=value` 줄로 기본 설정을 덮는다(local.env 형식, `KNORIA_INITIAL_*`는 무시) |
 | `--mcp-allowed-origins` | 빈 값 | MCP 브라우저 origin. 빈 값은 모두 거절 |
@@ -112,6 +112,9 @@ CloudShell이나 별도로 준비한 Bash 4 이상을 사용한다. 지원하지
 | `--region` | 묻는다 | 앱 리전. 주면 묻지 않는다(터미널 없이 돌릴 때) |
 | `--install-id` | 묻는다(기본: 리전 약칭) | 설치 ID. 주면 묻지 않는다(아래 "설치 ID") |
 | `--yes` | 묻는다 | 확인 없이 진행 |
+
+터미널 없이 실행할 때는 `--yes`를 지정하고, 새 설치라면 `--admin-email EMAIL`도 지정한다.
+zip에서 풀어 놓은 스크립트라면 `--source LOCATION`도 필요하다.
 
 ### 기본 설정
 
@@ -188,8 +191,7 @@ KNORIA_REMOTE_MCP=0
    `knoria:region=<리전>`이 붙고, 태그를 받는 리소스에 전파된다.
 
 기존 설치를 갱신하려면 CloudShell에서 처음 복제한 `main` 체크아웃으로 이동해
-`git pull --ff-only origin main`으로 배포 스크립트를 갱신한다. 변경 내용을 검토한 뒤
-`bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main'`을
+`git pull --ff-only origin main`으로 최신 커밋을 받는다. 변경 내용을 검토한 뒤 `bash deploy.sh`를
 실행하고 처음과 같은 리전·설치 ID를 고른다.
 
 ### 리전 고르기

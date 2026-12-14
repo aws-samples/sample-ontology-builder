@@ -262,20 +262,20 @@ DynamoDB Streams -> 팬아웃 Lambda -> API Gateway WebSocket API -> 구독한 �
 
 ### 빠른 배포(CloudShell)
 
-Knoria를 설치할 AWS 계정에서 CloudShell을 엽니다. 스크립트에는 Bash 4 이상이 필요합니다. 저장소가 비공개라면 CloudShell에서 저장소를 읽을 수 있는 GitHub 계정으로 Git을 인증하세요. `you@example.com`은 첫 관리자의 이메일 주소로 바꾸세요.
+Knoria를 설치할 AWS 계정에서 CloudShell을 엽니다. 스크립트에는 Bash 4 이상이 필요합니다. 비공개 포크를 사용한다면 CloudShell에서 읽기 권한이 있는 계정으로 Git을 인증하세요. 새로 설치할 때는 이메일을 묻는 항목에 첫 관리자의 주소를 입력하세요.
 
 ```bash
 git clone --depth 1 --branch main https://github.com/aws-samples/sample-ontology-builder.git
 cd sample-ontology-builder
 bash deploy.sh --preflight
-bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
+bash deploy.sh
 ```
 
 ```
 CloudShell: deploy.sh --preflight
   -> 읽기 전용 점검 (리전의 서비스, 권한, Bedrock 모델, 할당량, CDK 부트스트랩, 설치 ID)
-CloudShell: deploy.sh --source
-  -> GitHub에서 main을 복제하고 소스 압축 파일을 계정의 S3 배포 버킷에 업로드
+CloudShell: deploy.sh
+  -> 체크아웃한 커밋을 압축해 계정의 S3 배포 버킷에 업로드
   -> CodeBuild 프로젝트 (arm64)
        +- 컨테이너 이미지와 웹 앱을 빌드
        '- cdk deploy: Edge (us-east-1), Data, Graph, Ontop (선택 사항), App

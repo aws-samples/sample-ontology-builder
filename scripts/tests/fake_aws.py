@@ -17,6 +17,7 @@ A --query naming one tag (Tags[?Key=='k']) is answered with that tag's value, or
 import json
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,25 @@ def main(argv: list[str]) -> int:
 
     def save() -> None:
         STATE.write_text(json.dumps(state))
+
+    if service == "sts" and operation == "get-caller-identity":
+        print("000000000000")
+        return 0
+    if "deploy_artifacts" in state:
+        artifacts = Path(state["deploy_artifacts"])
+        if (service, operation) == ("s3api", "head-bucket"):
+            return 0
+        if (service, operation) == ("s3", "cp"):
+            source, target = rest[-2:]
+            if source.startswith("s3://"):
+                shutil.copyfile(artifacts / Path(source).name, target)
+            else:
+                shutil.copyfile(source, artifacts / Path(target).name)
+            return 0
+        if (service, operation) == ("cloudformation", "deploy"):
+            shutil.copyfile(opt["template-file"], artifacts / "submitted.yml")
+            # The source and the stack template have both reached the deploy boundary.
+            return 42
 
     if service == "cloudformation":
         if key in state.get("unreadable", []):

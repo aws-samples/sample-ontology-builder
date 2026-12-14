@@ -91,10 +91,12 @@ The preflight (`preflight.sh`) checks that the account is ready before you deplo
 ### Step 3. Run the Deploy
 
 ```bash
-bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
+bash deploy.sh
 ```
 
-Replace `you@example.com` with the email for the first sign-in. The script asks for the region, install ID and [search backend](#choosing-the-search-backend). It fetches the current `main` from the GitHub URL in `--source`, packages that commit and uploads it to the account's S3 deploy bucket for CodeBuild. The build records the commit ID in `KNORIA_COMMIT`.
+The script asks for the region, install ID, [search backend](#choosing-the-search-backend) and, for a new install, the email address that should receive the first sign-in invitation.
+
+By default, `deploy.sh` archives the commit checked out in the repository containing the script (`HEAD`). This includes local commits and works with a checked-out tag or commit ID. Commit any local changes you want to deploy, including new files. CodeBuild reads the archive from the account’s S3 deploy bucket and records the commit ID in `KNORIA_COMMIT`.
 
 ### Step 4. Confirm
 
@@ -128,7 +130,7 @@ These are the options of `deploy.sh`. "Asked" in the Default column means that t
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--source LOCATION` | Asked | Git URL with a branch or tag, such as `https://github.com/aws-samples/sample-ontology-builder.git#main`. Also accepts a local zip from `git archive` or its S3 object URL. |
+| `--source LOCATION` | Checked-out commit (`HEAD`) | Override the source with a Git URL ending in `#branch` or `#tag`, a local `git archive` zip, or the zip’s S3 URI. When the script is outside a Git checkout, it prompts for the source. |
 | `--admin-email EMAIL` | Asked. A new install needs one | The first sign-in's email. An update may skip it |
 | `--admin-username NAME` | The part of the email before `@` | The first sign-in's user name: letters, digits, `.`, `_` and `-` |
 | `--env-file FILE` | None | A file of `KNORIA_NAME=value` lines that override the default settings |
@@ -146,7 +148,7 @@ These are the options of `deploy.sh`. "Asked" in the Default column means that t
 | `--yes` | Asked | Go on without asking for confirmation |
 | `--help`, `-h` | | Show the usage text |
 
-Where the script has no terminal to ask in, pass `--source`, `--yes` and, for a new install, `--admin-email`. What it could not ask then takes its default: the region falls back to the shell's region, the install ID to the region's short code, and the search backend to the preselected one.
+For a noninteractive deployment from a Git checkout, pass `--yes` and, for a new install, `--admin-email EMAIL`. If you extracted the scripts from a zip, also pass `--source LOCATION`. The region defaults to the shell's region, the install ID to the region's short code, and the search backend to the preselected one.
 
 ---
 
@@ -285,13 +287,13 @@ The temporary password is the same for every install, so sign in as soon as the 
 
 ## Updating an Install
 
-In the original CloudShell checkout on `main`, run `git pull --ff-only origin main` to update the deployment scripts. Review the changes, then run the deployment command.
+In the original CloudShell checkout on `main`, run `git pull --ff-only origin main` to get the latest commit. Review the changes, then run the deployment command.
 
 ```bash
-bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main'
+bash deploy.sh
 ```
 
-Choose the same region and install ID and confirm the update. Press Enter at the optional admin email prompt to keep the existing sign-ins. The build runs `cdk deploy --require-approval never` without a `cdk diff`. To deploy a specific release, use its published tag for both the clone’s `--branch` option and the part of the source URL after `#`.
+Choose the same region and install ID and confirm the update. Press Enter at the optional admin email prompt to keep the existing sign-ins. The build runs `cdk deploy --require-approval never` without a `cdk diff`. To deploy a specific release, use its published tag in the clone’s `--branch` option, then run `bash deploy.sh`.
 
 ---
 
@@ -356,7 +358,7 @@ The diagram shows, in order, what one run of `deploy.sh` does.
 
 ```
 deploy.sh (CloudShell)
-  ├─ Clone the GitHub source at the selected branch or tag
+  ├─ Archive the checked-out commit
   ├─ Upload source.zip and settings.env
   │   → s3://knoria-deploy-src-<account>-<region>/<id>/deploy/<timestamp>/
   ├─ Create the stack knoria-<id>-codebuild-deploy
