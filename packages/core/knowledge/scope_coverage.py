@@ -31,6 +31,7 @@ from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TableKnowledge, TermRef
 from core.knowledge.read_budget import ReadBudget
 from core.knowledge.sql import newest_partition
+from core.query.join_contract import measured_coverage
 
 # Why a join's coverage was not measured when the publish's time for its measurements was
 # spent (application/analysis/publish_measures.py).
@@ -117,7 +118,8 @@ def _parent_query(snapshot: KnowledgeSnapshot, join: JoinKnowledge, ref: TermRef
 def coverage_key(snapshot: KnowledgeSnapshot, join: JoinKnowledge, scope: str) -> str:
     """A join's coverage under a scope as what is measured of it is kept (`done`): the
     join, the scope, and what the join and its tables are."""
-    digest = hashlib.sha256()
+    # An older in-progress publish cached shares rounded to zero or one.
+    digest = hashlib.sha256(b"scope-coverage-exact-endpoints-v2")
     for part in (join, snapshot.table(join.child_table), snapshot.table(join.parent_table)):
         digest.update(part.model_dump_json().encode())
     return f"{join.id}|{scope}|{digest.hexdigest()[:16]}"
@@ -259,4 +261,4 @@ def _measured(
     if rows == 0:
         # The scope holds no row of the table's newest data: nothing measured of the join.
         return None, read.model_copy(update={"outcome": EMPTY})
-    return round(found / rows, 4), read
+    return measured_coverage(found, rows), read

@@ -374,3 +374,15 @@ def test_a_figure_of_older_data_or_another_source_is_not_carried():
     elsewhere = dated(snapshot(join("member", "team", "team"), terms=[OURS]), "1001", "s2")
     other, _ = measure_scope_coverage(elsewhere, [SCOPE], within, 0, previous=before)
     assert other.joins[0].scope_coverage == {}
+
+
+def test_rare_matches_and_rare_orphans_keep_their_coverage():
+    from core.query.join_contract import measured_coverage
+
+    assert measured_coverage(0, 25_001) == 0.0
+    assert measured_coverage(25_001, 25_001) == 1.0
+    assert measured_coverage(0, 0) == 0.0
+    assert measured_coverage(1, 3) == 0.3333
+    assert measured_coverage(1, 25_001) == 1 / 25_001
+    assert measured_coverage(25_000, 25_001) == 25_000 / 25_001
+    assert measured_coverage(2**60 - 1, 2**60) < 1.0

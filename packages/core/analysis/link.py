@@ -316,6 +316,7 @@ def discover(
                 child_scope=filters.get(rel.child_table, ""),
                 parent_scope=filters.get(rel.parent_table, ""),
                 child_sampled=not complete,
+                all_child_rows_matched=(values[2] == values[0] if complete and values[0] else None),
                 parent_partition=parent_profile.partition.values
                 if parent_profile is not None and parent_profile.partition
                 else {},

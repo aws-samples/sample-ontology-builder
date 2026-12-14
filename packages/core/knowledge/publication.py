@@ -45,7 +45,7 @@ _MEASUREMENTS = {
     "JoinKnowledge": {"scope_coverage"},
     "ConceptBinding": {"coverage"},
     "ConceptRelation": {"coverage"},
-    "JoinVerification": {"measured_at"},
+    "JoinVerification": {"measured_at", "all_child_rows_matched"},
 }
 
 

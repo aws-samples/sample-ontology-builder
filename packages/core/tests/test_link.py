@@ -1,6 +1,7 @@
 import re
 from collections import Counter
 
+import pytest
 import sqlglot
 
 from core.analysis.athena import QueryResult
@@ -103,6 +104,7 @@ def test_structural_parent_candidate_with_one_key_is_still_measured():
 
     [rel] = discover([parent, child], {}, query, provided=[candidate]).relationships
     assert called and rel.status == "join" and rel.cardinality == "N:1"
+    assert rel.verification is not None and rel.verification.all_child_rows_matched is True
     assert candidate.status == "unmeasured"
     [bad] = discover(
         [parent, child],
@@ -1521,3 +1523,31 @@ def test_a_key_unique_only_in_a_few_small_groups_of_a_master_is_not_grouped():
         pairs=[Pair(child="gender", parent="gender")], evidence=[],
     )  # fmt: skip
     assert group_of(rel, providers, table_rows, candidate_columns(profiles)) is None
+
+
+@pytest.mark.parametrize(
+    ("profiled_rows", "measured_rows", "matched", "expected"),
+    [
+        (25_001, 25_001, 25_001, True),
+        (25_001, 25_001, 25_000, False),
+        (25_002, 25_001, 25_001, None),
+    ],
+)
+def test_complete_child_witness_uses_integer_counts(
+    profiled_rows, measured_rows, matched, expected
+):
+    parent = table("parent", [column("_record_id", ["opaque"])], rows=1)
+    child = table(
+        "child", [column("_parent_id", ["opaque"], counts=[profiled_rows])], rows=profiled_rows
+    )
+    candidate = Relationship(
+        child_table="db.child",
+        parent_table="db.parent",
+        pairs=[Pair(child="_parent_id", parent="_record_id")],
+        evidence=[],
+    )
+    result = QueryResult([], [[measured_rows, 1, matched, 1, matched, 1, matched, 0, 1, 0]], 0)
+    [link] = discover([parent, child], {}, lambda _: result, provided=[candidate]).relationships
+    assert link.verification is not None
+    assert link.verification.all_child_rows_matched is expected
+    assert ("all_child_rows_matched" in link.verification.model_dump()) is (expected is not None)

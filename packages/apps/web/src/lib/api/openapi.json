@@ -27318,6 +27318,17 @@
       "title": "Child Sampled",
       "default": true
      },
+     "all_child_rows_matched": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "All Child Rows Matched"
+     },
      "parent_complete": {
       "type": "boolean",
       "title": "Parent Complete",

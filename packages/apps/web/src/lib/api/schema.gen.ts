@@ -9889,6 +9889,8 @@ export interface components {
              * @default true
              */
             child_sampled: boolean;
+            /** All Child Rows Matched */
+            all_child_rows_matched?: boolean | null;
             /**
              * Parent Complete
              * @default true

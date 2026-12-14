@@ -30,7 +30,7 @@ from core.analysis.link_relationships import (
     judge,
 )
 from core.knowledge.model import ColumnKnowledge, JoinKnowledge, KnowledgeSnapshot, TableKnowledge
-from core.query.join_contract import comparison_supported
+from core.query.join_contract import comparison_supported, measured_coverage
 from core.sources.json_files import SYSTEM
 
 # The share of the child rows naming a key that must find it: the evidence beside the
@@ -180,7 +180,7 @@ def measure_described_joins(
                 pairs=[(pair.child, pair.parent)],
                 cardinality="1:1" if rel.cardinality == "1:1" else "N:1",
                 inner_safe=bool(rel.inner_safe),
-                coverage=round(m.child_containment, 4),
+                coverage=measured_coverage(m.child_matched_rows, m.child_rows),
                 parent_unique=True,
             )
         )
