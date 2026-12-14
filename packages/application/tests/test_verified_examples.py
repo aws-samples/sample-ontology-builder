@@ -257,6 +257,18 @@ def shown_for(cases, index, question: str, asker=None, **given) -> list[Verified
 # ---- what a case keeps (§1)
 
 
+@pytest.mark.parametrize("pinned", [None, date(2026, 10, 1)])
+def test_confirming_later_keeps_the_date_of_the_answer(pinned):
+    from application.questions.verified_reference import reference_of
+
+    question = answered().model_copy(
+        update={"asked_at": datetime(2026, 11, 19, 16, 30, tzinfo=UTC), "reference_day": pinned}
+    )
+    expected = pinned or date(2026, 11, 20)
+    assert reference_of(question).as_of == expected
+    assert kept(question).reference_day == expected
+
+
 def test_a_case_keeps_its_spec_only_where_the_queryspec_computed_the_answer_whole():
     case = kept()
     assert case.spec == RATE and case.written == RATE and case.format == 2
