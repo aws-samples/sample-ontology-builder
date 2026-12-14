@@ -119,3 +119,11 @@ def test_format_cannot_use_a_hidden_column_or_a_previous_turns_words():
     scope = DataScope(denied_columns=frozenset({f"{STAGES.id}.receiving"}))
     with told_with([dict(term="Link Label", meaning=REPLY)]):
         assert _asked_pair(sp, visible(SNAP, scope), TASK) is None
+
+
+def test_new_display_does_not_approve_a_compound_output_replacement():
+    from core.query.row_text import _replacing_outputs
+
+    assert _replacing_outputs("Instead of showing QW and duration, show the Link Label.")
+    assert not _replacing_outputs("Also show the link label for each handoff.")
+    assert not _replacing_outputs("For those same handoffs, show the Link Label.")

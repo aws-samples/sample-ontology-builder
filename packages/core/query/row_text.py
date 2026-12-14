@@ -227,6 +227,21 @@ def _project_sql(
     return query.sql(dialect="trino")
 
 
+def _replacing_outputs(question: str) -> bool:
+    """A single new projection cannot prove that every field the asker asked to
+    replace has disappeared. Leave that joint request to the existing answer path.
+    Adding or formatting a field in a follow-up does not itself replace any field.
+    """
+    return bool(
+        re.search(
+            r"\binstead of (?:showing|displaying|listing) [^.!?;]+?,\s*"
+            r"(?:please )?(?:show|display|list)\b",
+            question,
+            re.I,
+        )
+    )
+
+
 def projected(
     answer: Answer, snapshot: KnowledgeSnapshot, spec: QuerySpec, raw: QueryResult
 ) -> tuple[Answer, QuerySpec]:
@@ -235,6 +250,8 @@ def projected(
     if not pair or not schema or not raw.rows or (answer.read and answer.read.ratios):
         return answer, spec
     cols = answer.columns
+    if _replacing_outputs(answer.question):
+        return answer, spec
     if (
         len({c.casefold() for c in cols}) != len(cols)
         or any(cols.count(n) != 1 for n in [pair.first, pair.second])
