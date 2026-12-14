@@ -1,16 +1,21 @@
 """A number in a measured, scoped column name is distinct from a user's numeric constraint."""
 
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
 
+from core.analysis.interpret import Filter
+from core.knowledge.model import MetricKnowledge
+from core.query.answer import answer
 from core.query.firewall import DataScope, visible
-from core.query.spec import Condition, Dimension, Measure, QuerySpec, RelativePeriod
+from core.query.spec import Condition, ConditionTree, Dimension, Measure, QuerySpec, RelativePeriod
 from core.query.told_parts import spec_unheld, told_with
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_query_semantics import column, snapshot, table
+from test_query import FakeModel
+from test_query_semantics import column, on_duck, snapshot, table
 
 SITE = "dw.sensor"
 FIELD = column(
@@ -72,12 +77,87 @@ def test_the_same_number_outside_the_complete_name_is_still_due():
     assert missing(
         "Use 24-hour temperature variation for the last 24 hours.", spec(top={"n": 24})
     ) == ["24"]
+
     gate = Condition(table=SITE, column="osc24h", op=">", value="24")
     assert missing("Use 24-hour temperature variation above 24.", spec(filters=[gate])) == []
     assert missing(
         "Use 24-hour temperature variation above 24.",
         spec(filters=[gate.model_copy(update={"value": "25"})]),
     ) == ["24"]
+
+
+MEAN = MetricKnowledge(
+    id=f"{SITE}.variation",
+    name="variation",
+    label="Average variation",
+    table=SITE,
+    aggregation="avg",
+    target_column=FIELD.name,
+    time_column=None,
+)
+
+
+def test_a_published_average_reads_its_measured_column_on_the_first_writer_response():
+    view = snapshot(VIEW.tables, metrics=[MEAN])
+    named = QuerySpec(answerable=True, measures=[Measure(metric=MEAN.id, label=MEAN.label)])
+    model = FakeModel(named.model_dump(mode="json", exclude_defaults=True))
+    got = answer(
+        "What is the average temperature variation?",
+        view,
+        client=model,
+        model_id="test",
+        today=date(2026, 12, 1),
+        response_language="en",
+        run_sql=on_duck(view, {SITE: [("A", 12, 3), ("B", 22, 7)]}),
+        answered=[{"term": "variation", "meaning": f"Use the {WORD}."}],
+    )
+    assert (got.status, got.engine, got.rows) == ("answered", "queryspec", [["17.0"]])
+    assert len(model.calls) == 1
+    assert missing(f"Use the {WORD} above 24.", named, view) == ["24"]
+    denied = visible(view, DataScope(denied_columns=frozenset({f"{SITE}.{FIELD.name}"})))
+    assert missing(f"Use the {WORD}.", named, denied) == ["24"]
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"target_column": "pressure"},
+        {"table": "dw.other"},
+        {"target_column": None},
+        {"divide_by": "dw.sensor.other"},
+        {"status": "invalid"},
+        {"unverified": "interrupted"},
+        {"aggregation": "count_distinct"},
+        {"filters": [Filter(column="pressure", op=">", value="0")]},
+    ],
+)
+def test_another_or_unverified_computation_cannot_vouch_for_a_measurement_name(update):
+    named = QuerySpec(answerable=True, measures=[Measure(metric=MEAN.id, label=MEAN.label)])
+    view = snapshot(VIEW.tables, metrics=[MEAN.model_copy(update=update)])
+    assert missing(f"Use the {WORD}.", named, view) == ["24"]
+
+
+def test_duration_after_a_measurement_name_must_bind_to_the_observed_column_threshold():
+    reply = "Temperature variation over 24 hours is more than 3."
+    gate = Condition(table=SITE, column=FIELD.name, op=">", value="3")
+    assert missing(reply, spec(filters=[gate])) == []
+    other_gate = Condition(table=SITE, column="pressure", op="<", value="8")
+    assert missing(reply, spec(filters=[ConditionTree(any_of=[gate, other_gate])])) == []
+    assert "24" in missing(reply, spec(filters=[ConditionTree(none_of=[gate])]))
+    for change in ({"value": "2"}, {"column": "pressure"}, {"op": ">="}):
+        assert "24" in missing(reply, spec(filters=[gate.model_copy(update=change)]))
+    for other in (
+        "Pressure over 24 hours is more than 3.",
+        "Temperature variation over the past 24 hours is more than 3.",
+        "Temperature variation over 24 hours is more than 3,000.",
+        "Temperature variation over 24 hours is more than 3%.",
+        "Temperature variation over 24 hours is more than 3/4.",
+        reply + " Keep the last 24 hours.",
+        reply + " Also require pressure below 24.",
+    ):
+        assert "24" in missing(other, spec(filters=[gate]))
+    duplicate = snapshot([*VIEW.tables, table("dw.backup", [FIELD])])
+    assert "24" in missing(reply, spec(filters=[gate]), duplicate)
 
 
 @pytest.mark.parametrize(

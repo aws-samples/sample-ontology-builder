@@ -11,7 +11,7 @@ from typing import Any
 
 from core.knowledge.concept_inference import numeric_columns
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.spec import InnerQuery, QuerySpec, condition_columns
+from core.query.spec import Condition, ConditionTree, InnerQuery, QuerySpec, condition_columns
 
 _UNITS = {
     "h": r"(?:hours?|hrs?|h)",
@@ -43,6 +43,33 @@ def _duration_pattern(n: str, unit: str) -> str:
 
 def _spelling(words: str) -> str:
     return r"\s+".join(re.escape(w) for w in words.split())
+
+
+_BOUND_WORDS = {
+    "<": ("<", "below", "under", "less than"),
+    "<=": ("<=", "at most", "no more than"),
+    ">": (">", "above", "over", "greater than", "more than"),
+    ">=": (">=", "at least", "no less than"),
+}
+_SIGNS = {word: sign for sign, words in _BOUND_WORDS.items() for word in words}
+_BOUND_AFTER = re.compile(
+    r"\s+(?:is\s+)?("
+    + "|".join(re.escape(word) for word in sorted(_SIGNS, key=len, reverse=True))
+    + r")\s*([+-]?\d+(?:\.\d+)?)(?![\w%/]|[.,]\d)",
+    re.I,
+)
+
+
+def _positive_bounds(filters: list[Condition | ConditionTree]) -> set[tuple[str, str, str, str]]:
+    bounds: set[tuple[str, str, str, str]] = set()
+    for item in filters:
+        if isinstance(item, Condition):
+            if item.op in _BOUND_WORDS and isinstance(item.value, str):
+                bounds.add((item.table, item.column, item.op, item.value))
+        else:
+            # A column under none_of applies the opposite comparison.
+            bounds.update(_positive_bounds(item.all_of or item.any_of))
+    return bounds
 
 
 def _confirmed(n: str, unit: str, tail: str, description: str) -> bool:
@@ -85,6 +112,7 @@ def held_windows(
         return words, set()
     sizes = {_key(m) for m in uses}
     read: set[tuple[str, str]] = set()
+    metrics = {metric.id: metric for metric in snapshot.metrics}
     queries: list[QuerySpec | InnerQuery] = [spec]
     if spec.over is not None:
         queries.append(spec.over)
@@ -95,7 +123,23 @@ def held_windows(
             if dim.column and not dim.rows_in and not dim.labels:
                 read.add((dim.table, dim.column))
         for measure in query.measures:
-            if measure.metric or measure.derive or measure.labels or not measure.aggregation:
+            if measure.metric:
+                metric = metrics.get(measure.metric)
+                if (
+                    metric is not None
+                    and metric.status == "valid"
+                    and not metric.unverified
+                    and metric.aggregation in {"sum", "avg", "min", "max"}
+                    and metric.target_column
+                    and not metric.filters
+                    and not metric.divide_by
+                    and not measure.model_dump(
+                        exclude_defaults=True, exclude={"metric", "label", "decimals"}
+                    )
+                ):
+                    read.add((metric.table, metric.target_column))
+                continue
+            if measure.derive or measure.labels or not measure.aggregation:
                 continue
             if measure.expression:
                 read.update(measure.expression.columns())
@@ -126,21 +170,30 @@ def held_windows(
                 # when it describes the same named quantity and duration together.
                 if _confirmed(n, u, tail, col.source_description or col.description):
                     measured.add((key, physical))
+    bounds = _positive_bounds(spec.filters) if measured else set()
     result = []
     masked = set()
     last = 0
     for m in uses:
         n, u = _key(m)
-        matches = {
-            physical
-            for (key, physical) in measured
-            if key[:2] == (n, u)
-            and candidates[key] == {physical}
-            and re.match(r"\s+" + _spelling(key[2]) + r"(?!\w)", words[m.end() :], re.I)
-        }
+        matches = set()
+        before, after = words[: m.start()], words[m.end() :]
+        for key, physical in measured:
+            if key[:2] != (n, u) or candidates[key] != {physical}:
+                continue
+            name = _spelling(key[2])
+            if re.match(r"\s+" + name + r"(?!\w)", after, re.I) and not _OPERATOR.search(before):
+                matches.add(physical)
+            # “Variation over 24 hours is above 3” describes the stored observation
+            # only if that same field is actually compared to 3. A rolling row
+            # period (“last 24 hours”) or a limit/threshold on another field cannot pay it.
+            elif re.search(r"(?<!\w)" + name + r"\s+over\s+$", before, re.I):
+                bound = _BOUND_AFTER.match(after)
+                if bound and (*physical, _SIGNS[bound[1].casefold()], bound[2]) in bounds:
+                    matches.add(physical)
         result.append(words[last : m.start("n")])
         # Unmatched "24h" must still expose the number, as "24 hours" does.
-        if len(matches) == 1 and not _OPERATOR.search(words[: m.start()]):
+        if len(matches) == 1:
             result.append(" ")
             masked.add(float(n))
         else:
@@ -152,20 +205,12 @@ def held_windows(
     return "".join(result), masked
 
 
-_COMPARATOR = {
-    "<": ("<", "below", "under", "less than"),
-    "<=": ("<=", "at most", "no more than"),
-    ">": (">", "above", "over", "greater than", "more than"),
-    ">=": (">=", "at least", "no less than"),
-}
-
-
 def numerical_operand(obj: Any, number: float, words: str, spec: QuerySpec) -> bool:
     """Require a separate executable literal when the person's number occurs again."""
     n = rf"{number:g}(?!\w|\.\d)"
     operators = {
         op
-        for op, terms in _COMPARATOR.items()
+        for op, terms in _BOUND_WORDS.items()
         if any(re.search(rf"(?<![\w<>=]){re.escape(term)}\s*{n}", words, re.I) for term in terms)
     }
     # A distinct rolling row period cannot borrow the length of a measured column,
