@@ -44,7 +44,7 @@ CloudShell이나 별도로 준비한 Bash 4 이상을 사용한다. 지원하지
    보여도 첫 빌드가 `Cannot have more than 0 builds in queue`로 거절되는 일이 있다. 그때는
    Service Quotas에서 ARM/Large 증가를 요청하거나 AWS Support에 연다.
 3. **Lambda 동시 실행.** 스택이 함수들에 예약 동시성을 둔다(합계는 preflight가 소스에서
-   센다, 지금 87). Lambda는 100을 예약하지 않고 남기므로 계정 한도가 그 합 + 100 이상이어야
+   센다, 지금 100). Lambda는 100을 예약하지 않고 남기므로 계정 한도가 그 합 + 100 이상이어야
    한다. 새 계정의 한도가 10인 경우가 있다: `L-B99A9384` 증가를 요청한다.
 4. **Bedrock 모델.** 앱은 Claude만 쓴다: `global.anthropic.claude-sonnet-5-5`(기본),
    `global.anthropic.claude-opus-5-5`, `global.anthropic.claude-haiku-5-5`. 문서 임베딩은
