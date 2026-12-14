@@ -1405,9 +1405,22 @@ def own_time_key(rows: Part, axis: str) -> tuple[GrainKey, GrainKey] | None:
 
 
 def consumed(plan: Part) -> frozenset[SpecPath]:
-    """Each node's source, and the branches it reads of the trees, cases and labels it holds
-    (read_paths)."""
-    return frozenset(path for part in walk(plan) for path in (*part.source, *read_paths(part)))
+    """The fields read by this plan in the coordinate system of its QuerySpec.
+
+    An InnerRows node itself belongs to the outer question (including an outer period
+    propagated inside or a top share). Its query was bound as a separate QuerySpec.
+    Only that query's nodes and branch paths live under the outer spec's `over`.
+    """
+
+    def paths(part: Part, prefix: str) -> Iterator[SpecPath]:
+        for path in (*part.source, *read_paths(part)):
+            # time_sense belongs to QuerySpec, even where its inner measure consumed it.
+            yield path if path == "time_sense" else prefix + path
+        for child in children(part):
+            nested = isinstance(part, InnerRows) and child is part.query
+            yield from paths(child, prefix + "over." if nested else prefix)
+
+    return frozenset(paths(plan, ""))
 
 
 # The places a tree, a case or labels holds a branch at (definition table cond.tree,

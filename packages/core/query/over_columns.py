@@ -8,7 +8,7 @@ than guessing again."""
 import re
 
 from core.query.notes import Note, note
-from core.query.spec import Condition, ConditionTree, InnerQuery, QuerySpec
+from core.query.spec import Condition, ConditionTree, Dimension, InnerQuery, QuerySpec
 
 _OUTPUT = re.compile(r"^([dm])(\d+)$")
 # What an outer query names its inner result's columns by (d0, m0): the spec's words.
@@ -34,6 +34,24 @@ class OverColumnMisnamed(ValueError):
             "hint": hint,
         }
         super().__init__(SAID.format(**self.params))
+
+
+def direct_dimensions(inner: InnerQuery) -> dict[str, Dimension]:
+    """Inner output positions which still identify the unmodified, directly read source column."""
+    return {
+        f"d{i}": dim
+        for i, dim in enumerate(inner.dimensions)
+        if dim.column
+        and not (
+            dim.via
+            or dim.time_grain
+            or dim.bins
+            or dim.labels
+            or dim.membership
+            or dim.rows_in
+            or dim.fill
+        )
+    }
 
 
 def _named(over: InnerQuery, column: str | None) -> bool:

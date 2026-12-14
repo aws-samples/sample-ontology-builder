@@ -12,14 +12,17 @@ from pathlib import Path
 
 import pytest
 
+from core.query.firewall import DataScope, visible
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.plan.check import check_i1
 from core.query.plan.errors import PlanBug
-from core.query.plan.nodes import InnerRows, Keep, Limit, walk
+from core.query.plan.nodes import Filter, InnerRows, Keep, Limit, consumed, walk
 from core.query.plan.resolve import resolve
 from core.query.spec import QuerySpec
+from core.query.untold_values import spec_conditions
 
 sys.path.insert(0, str(Path(__file__).parent))
+from test_plan_decimals import _swapped
 from test_query_semantics import _ran, column, join, loaded, snapshot, table
 
 T = date(2026, 7, 31)
@@ -266,3 +269,118 @@ def test_an_inner_comparison_is_said_by_the_inner_figures_own_labels():
     )
     [said] = [n for n in planned.notes if n.code == "compare.kept"]
     assert said.params["measure"] == "paid" and said.params["other"] == "minutes"
+
+
+def condition(column, op, value, table="over"):
+    return {"table": table, "column": column, "op": op, "value": value}
+
+
+def listing():
+    return dict(
+        answerable=True,
+        over=dict(
+            dimensions=[MEMBER, CITY],
+            measures=[PAID],
+            filters=[condition("amount", ">=", "90", "club.payments")],
+        ),
+        measures=[],
+        filters=[{"any_of": [condition("d1", "=", "east"), condition("m0", ">", "250")]}],
+        dimensions=[
+            dict(table="over", column="d0", label="Member ID"),
+            dict(table="over", column="m0", label="Total paid"),
+            dict(
+                table="over",
+                label="Band",
+                labels=dict(
+                    branches=[
+                        dict(
+                            when={
+                                "all_of": [
+                                    condition("m0", ">=", "250"),
+                                    condition("d1", "=", "west"),
+                                ]
+                            },
+                            label="Featured",
+                        )
+                    ],
+                    otherwise="Other",
+                ),
+            ),
+        ],
+        outputs=[dict(asked="Member ID", column="Member ID", identifier=True)],
+    )
+
+
+def test_rows_filters_and_labels_read_distinct_subject_and_aggregate_slots():
+    spec = QuerySpec.model_validate(listing())
+    assert QuerySpec.model_validate_json(spec.model_dump_json()) == spec
+    cmp = compile_plan(KNOWN, spec, today_is=T)
+    # A second payment changes member a's aggregate to 300. A NULL-city subject
+    # above the threshold remains eligible, without qualifying for the west label.
+    data = {
+        **ROWS,
+        "club.members": [*ROWS["club.members"], ("e", None)],
+        "club.payments": [*ROWS["club.payments"], ("p5", "a", 200, T), ("p6", "e", 350, T)],
+    }
+    rows, _ = answer_rows(cmp, _ran(loaded(KNOWN, data), cmp.sql))
+    assert sorted(tuple(r) for r in rows) == [
+        ("a", 300, "Other"),
+        ("b", 300, "Other"),
+        ("d", 300, "Featured"),
+        ("e", 350, "Other"),
+    ]
+    filters = spec_conditions(KNOWN, spec)
+    assert {(t.id, c.name, k.texts, k.numbers) for k in filters for t, c in k.columns} == {
+        ("club.members", "city", ("east",), ()),
+        ("club.payments", "amount", (), ("90",)),
+    }
+    # Classifying by west is independent of restricting which members may appear.
+    assert not any("west" in c.texts or "250" in c.numbers for c in filters)
+
+
+def test_both_outer_and_inner_paths_must_be_present_even_when_their_indices_match():
+    spec = QuerySpec.model_validate(listing())
+    p = compile_plan(KNOWN, spec, today_is=T)
+    bound = resolve(KNOWN, spec, today=T)
+    used = consumed(p.plan)
+    assert "over.filters[0]" in used and "filters[0].any_of[1]" in used
+    inner = next(n for n in walk(p.plan) if isinstance(n, InnerRows))
+    inner_keep = next(
+        n for n in walk(inner.query) if isinstance(n, Filter) and "filters[0]" in n.source
+    )
+    with pytest.raises(PlanBug) as dropped_inner:
+        check_i1(_swapped(p.plan, inner_keep, inner_keep.input), bound)
+    assert "filters[0]" in dropped_inner.value.params["fields"]
+    outer_keep = next(n for n in walk(p.plan) if isinstance(n, Filter) and n is not inner_keep)
+    with pytest.raises(PlanBug) as dropped_outer:
+        check_i1(_without(p.plan, outer_keep), bound)
+    assert "filters[0]" in dropped_outer.value.params["fields"]
+    predicate = outer_keep.predicate
+    reduced = replace(predicate, items=predicate.items[:1])
+    with pytest.raises(PlanBug) as branch:
+        check_i1(_swapped(p.plan, outer_keep, replace(outer_keep, predicate=reduced)), bound)
+    assert "filters[0].any_of[1]" in branch.value.params["fields"]
+
+
+@pytest.mark.parametrize("bad", ["m4", "d7", "city", "d00"])
+def test_unsafe_virtual_positions_do_not_fall_back_to_a_physical_column(bad):
+    raw = listing()
+    raw["filters"][0]["any_of"][0]["column"] = bad
+    with pytest.raises(PlanRefusal):
+        compile_plan(KNOWN, QuerySpec.model_validate(raw), today_is=T)
+
+
+def test_hidden_keys_columns_foreign_branches_and_unverified_ids_are_refused():
+    spec = QuerySpec.model_validate(listing())
+    for denied in ("club.members.member_id", "club.members.city", "club.payments.amount"):
+        scope = DataScope(denied_columns=frozenset({denied}))
+        with pytest.raises(PlanRefusal):
+            compile_plan(visible(KNOWN, scope), spec, today_is=T)
+    raw = listing()
+    raw["dimensions"][-1]["labels"]["branches"][0]["when"]["all_of"][0]["table"] = "club.payments"
+    with pytest.raises(PlanRefusal):
+        compile_plan(KNOWN, QuerySpec.model_validate(raw), today_is=T)
+    raw = listing()
+    raw["outputs"][0]["identifier"] = False
+    with pytest.raises(PlanRefusal):
+        compile_plan(KNOWN, QuerySpec.model_validate(raw), today_is=T)

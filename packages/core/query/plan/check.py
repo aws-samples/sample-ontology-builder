@@ -122,13 +122,13 @@ def unconsumed(plan: Part, spec: BoundSpec) -> list[str]:
 def check_i1(plan: Part, spec: BoundSpec) -> None:
     """I1, and of a question over an inner one, I1 of the inner query on its own plan: the
     outer reads every inner field by reading the inner rows (definition table over.inner_cut)."""
-    left = unconsumed(plan, spec)
-    if left:
-        raise PlanBug("bug.unconsumed", fields=", ".join(left))
     if spec.inner is not None:
         for n in walk(plan):
             if isinstance(n, InnerRows):
                 check_i1(n.query, spec.inner)
+    left = unconsumed(plan, spec)
+    if left:
+        raise PlanBug("bug.unconsumed", fields=", ".join(left))
 
 
 def _question_rows(rows: Plan, figures: frozenset[str]) -> Plan:

@@ -467,14 +467,28 @@ def spec_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Kept]:
     concept a person defined (Condition.defined) is the definition's, not read. A value is
     a text where its column holds texts, else a number."""
     from core.query.default_filter import _conditions
+    from core.query.over_columns import direct_dimensions
 
     by_id = {t.id: t for t in snapshot.tables}
+    projected = direct_dimensions(spec.over) if spec.over else {}
+    # _conditions also traverses labels and local measure filters; those do not
+    # establish that the outer report filtered this source dimension.
+    outer_rows = {id(c) for c in _conditions(spec.filters)} if projected else set()
     found: list[Kept] = []
     for c in _conditions(spec):
         if c.defined is not None or c.code_set is not None:
             continue
-        table = by_id.get(snapshot.table_aliases.get(c.table, c.table))
-        column = next((x for x in table.columns if x.name == c.column), None) if table else None
+        table_id, name = c.table, c.column
+        if (
+            table_id == "over"
+            and id(c) in outer_rows
+            and name in projected
+            and not (c.via or c.reading)
+        ):
+            dim = projected[name]
+            table_id, name = dim.table, dim.column
+        table = by_id.get(snapshot.table_aliases.get(table_id, table_id))
+        column = next((x for x in table.columns if x.name == name), None) if table else None
         if table is None or column is None:
             continue
         values = [str(v) for v in (c.value if isinstance(c.value, list) else [c.value]) if v]
