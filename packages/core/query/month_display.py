@@ -144,6 +144,26 @@ def _source_names(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> tuple[set[str
         return set(), set()
     fields = {n.strip().casefold() for n in (col.name, col.label, *col.synonyms) if n.strip()}
 
+    # A report may refer to the captured field "received on" as "the received on date".
+    # A matching name or synonym elsewhere in the visible catalog makes that reading ambiguous.
+    others = {
+        " ".join(name.casefold().replace("_", " ").split())
+        for source in snapshot.tables
+        for other in source.columns
+        if source.id != table.id or other.name != col.name
+        for name in (other.name, other.label, *other.synonyms)
+        if name
+    }
+    for field in tuple(fields):
+        name = " ".join(field.replace("_", " ").split())
+        if (
+            re.fullmatch(r"[a-z]+(?: [a-z]+)*", name)
+            and name.split()[-1] not in {"date", "time", "timestamp"}
+            and name not in others
+            and f"{name} date" not in others
+        ):
+            fields.add(f"{name} date")
+
     # A possessive identifies the owner of the date. Match it to this table, including
     # a named part of a composite label, only when it is unique across the catalog.
     def owners(label: str, name: str) -> set[str]:

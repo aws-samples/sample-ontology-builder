@@ -283,3 +283,28 @@ def test_rank_membership_and_chronological_order_remain_on_the_original_columns(
             ("2030-01", 82),
         ]
         assert db.execute(query).fetchall()[0][0].isoformat() == "2029-11-01"
+
+
+def test_date_type_after_a_visible_field_name():
+    bookings = VIEW.tables[0]
+    source = SOURCE.model_copy(update={"label": "Received on", "synonyms": ["Landed on"]})
+    bookings = bookings.model_copy(update={"columns": [source, bookings.columns[1]]})
+    words = "Use the received on date for the month, displayed as year-month."
+
+    def matches(view, instruction=words):
+        fields, owners = _source_names(SPEC, view)
+        return _asked([instruction], fields, "Booking month", owners)
+
+    assert matches(snapshot([bookings]))
+    assert matches(snapshot([bookings]), words.replace("received", "landed"))
+    assert not matches(snapshot([bookings]), words.replace("received", "ordered"))
+    # A separately named field can belong to the same source, or to a joined table.
+    other = column("received_on_date", "date", "time", label="Arrival")
+    assert not matches(
+        snapshot([bookings.model_copy(update={"columns": [*bookings.columns, other]})])
+    )
+    assert not matches(snapshot([bookings, table("studio.arrivals", [other])]))
+    alternative = other.model_copy(update={"name": "alternative", "synonyms": ["Received on"]})
+    assert not matches(snapshot([bookings, table("studio.arrivals", [alternative])]))
+    numeric = source.model_copy(update={"type": "bigint", "role": "identifier"})
+    assert not matches(snapshot([bookings.model_copy(update={"columns": [numeric]})]))
