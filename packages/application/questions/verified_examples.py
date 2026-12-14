@@ -221,10 +221,11 @@ def kept_case(
     assert found is not None and found.sql
     rev = answer_rev(question)
     day = asked_on(question)
+    request = found.corrected_request or question.question
     case = VerifiedQuery(
         id=case_id(question.id, rev),
         project_id=question.project_id,
-        question=question.question,
+        question=request,
         sql=found.sql,
         tables=sorted(read_only_tables(found.sql)),
         engine=found.engine,
@@ -247,7 +248,7 @@ def kept_case(
     if then is None or not spec_kept(question):
         return case
     assert found.spec is not None
-    sql, _, error = compiled(_within(then, case), found.spec, question.question, day)
+    sql, _, error = compiled(_within(then, case), found.spec, request, day)
     if error or not sql:
         log.info("verified_examples.uncompiled case=%s error=%s", case.id, error[:200])
         return case

@@ -189,19 +189,30 @@ def _outer_entity_list(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
     )
 
 
-def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec, outer_entity_list: bool) -> None:
+def _unplanned(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, outer_entity_list: bool, question: str | None
+) -> None:
     labels_checked(spec)
     trees = _trees(spec)
     inner = spec.over
     if inner is not None:
         if outer_entity_list and not (spec.during or spec.top_share or spec.funnel):
             trees = []
+        # The inner query binds each row's numeric CASE before its aggregate. Its
+        # result can feed ordinary outer aggregates. Keep approximate percentiles
+        # and other outer operations on their existing path.
+        from core.query.plan.nested_order import supported as supports_nested_order
+
         trees += [
             f"over.measures[{i}]"
             for i, m in enumerate(inner.measures)
             if any(isinstance(c, ConditionTree) for c in m.filters)
             or m.labels is not None
-            or (m.expression is not None and _cased(m.expression))
+            or (
+                m.expression is not None
+                and _cased(m.expression)
+                and not supports_nested_order(spec, question)
+            )
         ]
         trees += [f"over.dimensions[{i}]" for i, d in enumerate(inner.dimensions) if d.labels]
     if trees and (spec.over or spec.funnel or spec.during or spec.top_share):
@@ -282,7 +293,7 @@ def _resolved(
         # readings of one spec, refused by both compilers alike.
         raise ResolveError("spec.parts_answerable")
     outer_entity_list = _outer_entity_list(snapshot, spec)
-    _unplanned(snapshot, spec, outer_entity_list)
+    _unplanned(snapshot, spec, outer_entity_list, question)
     _populations_stated(spec, question)
     for code, values in reading_problems(snapshot, spec):
         raise ResolveError(code, **values)

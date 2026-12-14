@@ -296,6 +296,7 @@ SAID_ANSWER = frozenset(
         "written",
         "conversation_definitions",
         "document_definitions",
+        "corrected_request",
     }
 )
 COMPUTED_SPEC = frozenset(

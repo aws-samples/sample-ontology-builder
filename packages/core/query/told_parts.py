@@ -304,6 +304,14 @@ def reply_of(meaning: str) -> str:
     return meaning.strip()
 
 
+def current_replies() -> tuple[str, ...]:
+    """This question's replies in the person's own words, excluding selected proposals."""
+    current = [a for a in _answered.get() if not a.earlier and a.meaning]
+    if any(a.offered or a.assumption for a in current):
+        return ()
+    return tuple(dict.fromkeys(reply_of(a.meaning) for a in current))
+
+
 def in_hand(
     snapshot: KnowledgeSnapshot, *, documents: bool = True, earlier: bool = True
 ) -> list[Told]:

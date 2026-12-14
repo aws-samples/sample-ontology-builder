@@ -555,6 +555,27 @@ class Uncomputed:
     asked: bool = False
 
 
+def formula_question(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None) -> str:
+    """Which named formulas the written answer is for after an explicit change of report."""
+    if not snapshot._document_definitions:
+        return question
+    from core.query.replaced_report import replacement
+
+    revised = replacement(snapshot, question, spec)
+    if revised:
+        original, _ = _formula_reading(snapshot, question)
+        if (
+            original
+            and not _usable(snapshot, question)
+            and not _listings(snapshot, question)
+            and not any(
+                said_at(snapshot, form, revised) for d in original for form in word_forms(d.word)
+            )
+        ):
+            return revised
+    return question
+
+
 def uncomputed_formulas(
     snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec
 ) -> list[Uncomputed]:
@@ -579,7 +600,7 @@ def uncomputed_formulas(
     key is a word prose says too). One whose word is the catalog's own name of a column,
     a JSON field or a group of fields (_describes) is the document's words on that column:
     held to nothing."""
-    said, built_on = _formula_reading(snapshot, question)
+    said, built_on = _formula_reading(snapshot, formula_question(snapshot, question, spec))
     if not said:
         return []
     every = [*said, *built_on]
@@ -853,7 +874,9 @@ def compares_columns(snapshot: KnowledgeSnapshot, question: str) -> bool:
     )
 
 
-def used_definition_notes(snapshot: KnowledgeSnapshot, question: str) -> list[Note]:
+def used_definition_notes(
+    snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None = None
+) -> list[Note]:
     """What an answer read with a document's definition says: whose, and that it is the
     document's, not approved (figure.document_definition_used)."""
     return [
@@ -866,7 +889,7 @@ def used_definition_notes(snapshot: KnowledgeSnapshot, question: str) -> list[No
         for d in [
             *_usable(snapshot, question),
             *_listings(snapshot, question),
-            *formulas_of(snapshot, question),
+            *formulas_of(snapshot, formula_question(snapshot, question, spec)),
         ]
     ]
 

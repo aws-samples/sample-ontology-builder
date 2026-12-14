@@ -301,7 +301,7 @@ mutation:
           - resolve_fields # ~14 h
           - single # ~14 h
           - check,derived # ~10 h
-          - resolve,resolve_tables # ~8.5 h
+          - resolve,resolve_tables,nested_order # ~8.5 h
           - lower_nodes # ~8 h
           - render,lower_calendar # ~8 h
           - membership,lower_membership # 1,173 mutants in 680 s on the Mac (2026-11-09)

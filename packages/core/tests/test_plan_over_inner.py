@@ -113,6 +113,73 @@ def answered(s: QuerySpec):
 CITY_OUT = [{"table": "over", "column": "d1", "label": "city"}]
 
 
+def test_outer_aggregates_read_conditional_minutes_once_per_member():
+    condition = {"table": "club.visits", "column": "minutes", "op": ">=", "value": "30"}
+    minutes = {"column": {"table": "club.visits", "column": "minutes"}}
+    score = {
+        "table": "club.visits",
+        "aggregation": "sum",
+        "label": "long-visit minutes",
+        "expression": {
+            "case": {"branches": [{"when": condition, "then": minutes}], "otherwise": {"number": 0}}
+        },
+    }
+    shown = [outer("avg", "m0", "mean"), outer("max", "m0", "maximum")]
+    from core.query.requested_entity import entity_reply_words
+    from core.query.spec import Sort, Top
+
+    query = over(score, outer=shown, dimensions=CITY_OUT).model_copy(
+        update={"sort": Sort(measure=0)}
+    )
+    # A member with no qualifying visit has zero; multiple visits of one member
+    # are summed before the city average. A member without visits adds no row.
+    ordered = "Sort by mean, highest to lowest."
+    planned = compile_plan(KNOWN, query, today_is=T, question=ordered)
+    got, _ = answer_rows(planned, _ran(loaded(KNOWN, ROWS), planned.sql))
+    assert [tuple(row) for row in got] == [("west", 60, 60), ("east", 40, 80)]
+    for unsupported in (
+        "Sort by city.",
+        "Sort by maximum, highest to lowest.",
+        "Sort by mean, lowest to highest.",
+        "Sort by mean, highest to lowest. Order by city.",
+        "Sort by mean, highest to lowest, then by city.",
+        "Sort by mean, highest to lowest. Show only 5 rows.",
+        "Do not sort by mean, highest to lowest.",
+        "城市名降順。Sort by mean, highest to lowest.",
+        "Show the top results.",
+    ):
+        with pytest.raises(PlanRefusal, match=r"over\.measures"):
+            compile_plan(KNOWN, query, today_is=T, question=unsupported)
+    mislabeled = query.model_copy(
+        update={
+            "measures": [
+                query.measures[0].model_copy(update={"aggregation": "max"}),
+                query.measures[1],
+            ]
+        }
+    )
+    with pytest.raises(PlanRefusal, match=r"over\.measures"):
+        compile_plan(KNOWN, mislabeled, today_is=T, question=ordered)
+    with entity_reply_words([ordered], question="Show the top results."):
+        compile_plan(KNOWN, query, today_is=T, question="Show the top results.")
+    with (
+        entity_reply_words(["Order by city."], question=ordered),
+        pytest.raises(PlanRefusal, match=r"over\.measures"),
+    ):
+        compile_plan(KNOWN, query, today_is=T, question=ordered)
+    cut = query.model_copy(update={"top": Top(n=1)})
+    with pytest.raises(PlanRefusal, match=r"over\.measures"):
+        compile_plan(KNOWN, cut, today_is=T, question=ordered)
+    scalar = over(score, outer=[outer("max", "m0", "maximum")])
+    assert answered(scalar)[1] == [(80,)]
+    restricted = DataScope(denied_columns=frozenset({"club.visits.minutes"}))
+    with pytest.raises(PlanRefusal):
+        compile_plan(visible(KNOWN, restricted), query, today_is=T, question=ordered)
+    with pytest.raises(PlanRefusal) as approximate:
+        answered(over(score, outer=[outer("median", "m0", "middle")], dimensions=CITY_OUT))
+    assert approximate.value.code == "plan.unplanned"
+
+
 def test_the_average_per_city_of_each_member_s_payment_per_visit_across_two_tables():
     planned, got = answered(
         over(
