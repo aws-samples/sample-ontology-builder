@@ -1,5 +1,5 @@
 ---
-title: "Knoria"
+title: "Knoria 개요"
 description: "데이터베이스, 문서, 개념 정의에서 온톨로지를 만들고, 그 온톨로지를 바탕으로 검증된 쿼리 계획을 거쳐 근거와 함께 질문에 답합니다."
 ---
 
@@ -13,8 +13,6 @@ description: "데이터베이스, 문서, 개념 정의에서 온톨로지를 �
   <img src="https://img.shields.io/badge/AWS_CDK-2.x-FF9900?logo=amazonaws&logoColor=white" alt="AWS CDK 2.x" />
   <img src="https://img.shields.io/badge/Amazon_Bedrock-Claude-FF9900?logo=amazonaws&logoColor=white" alt="Amazon Bedrock" />
 </p>
-
-## 개요
 
 Knoria는 프로젝트 데이터의 **온톨로지**를 만들고, 그 온톨로지를 바탕으로 자연어 질문에 답합니다. 온톨로지에는 업무 개념과 개념 사이의 관계, 그 개념이 들어 있는 테이블과 컬럼, 테이블이 조인되는 방식, 각 지표가 계산하는 것, 프로젝트에서 쓰는 용어의 뜻, 그리고 수를 셀 때 어떤 행을 빼는지가 담깁니다.
 
@@ -260,23 +258,20 @@ DynamoDB Streams -> 팬아웃 Lambda -> API Gateway WebSocket API -> 구독한 �
 
 ### 빠른 배포(CloudShell)
 
-새 AWS 계정에는 AWS CloudShell에서 Knoria를 설치합니다. `deploy.sh`는 소스를 계정의 배포 버킷에 업로드하고, 모든 스택을 배포하는 CodeBuild 프로젝트를 만듭니다. Bash 4 이상이 필요합니다.
+Knoria를 설치할 AWS 계정에서 CloudShell을 엽니다. 스크립트에는 Bash 4 이상이 필요합니다. 저장소가 비공개라면 CloudShell에서 저장소를 읽을 수 있는 GitHub 계정으로 Git을 인증하세요. `you@example.com`은 첫 관리자의 이메일 주소로 바꾸세요.
 
 ```bash
-# On your machine: a zip of the commit to deploy
-git archive --format=zip HEAD -o knoria.zip
-
-# In CloudShell, after uploading the zip
-unzip -q knoria.zip -d knoria && cd knoria
+git clone --depth 1 --branch main https://github.com/aws-samples/sample-ontology-builder.git
+cd sample-ontology-builder
 bash deploy.sh --preflight
-bash deploy.sh --source ../knoria.zip --admin-email you@example.com
+bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
 ```
 
 ```
 CloudShell: deploy.sh --preflight
   -> 읽기 전용 점검 (리전의 서비스, 권한, Bedrock 모델, 할당량, CDK 부트스트랩, 설치 ID)
 CloudShell: deploy.sh --source
-  -> 소스 zip -> S3 배포 버킷
+  -> GitHub에서 main을 복제하고 소스 압축 파일을 계정의 S3 배포 버킷에 업로드
   -> CodeBuild 프로젝트 (arm64)
        +- 컨테이너 이미지와 웹 앱을 빌드
        '- cdk deploy: Edge (us-east-1), Data, Graph, Ontop (선택 사항), App
@@ -287,7 +282,7 @@ CloudShell: deploy.sh --source
 
 ### 설치 업데이트
 
-새 zip을 만들어 업로드하고, 같은 리전과 설치 ID로 `deploy.sh`를 다시 실행합니다. 스크립트는 기존 설치를 찾아 업데이트할지 묻습니다. 스크립트는 새 소스를 배포된 것과 비교해 주지 않으므로, 새 커밋이 무엇을 바꾸는지 먼저 검토하세요([빠른 배포 가이드](./deployment.md#설치-업데이트)).
+CloudShell에서 처음 복제한 저장소로 이동해 `git pull --ff-only origin main`으로 변경 사항을 가져와 검토하세요. 위 배포 명령을 다시 실행하고 같은 리전과 설치 ID를 선택하면 해당 설치를 업데이트합니다. [빠른 배포 가이드](./deployment.md#설치-업데이트)
 
 ### 설치 삭제
 

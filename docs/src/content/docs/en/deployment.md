@@ -62,25 +62,16 @@ The app calls Claude models only, through the inference profiles in the table, a
 
 ## Deployment Steps
 
-### Step 1. Make the Source Zip
+### Step 1. Clone Knoria in CloudShell
 
-On the machine that holds the Knoria repository, archive the commit to deploy as a zip file. `git archive` records the commit ID as the zip's comment, and the build puts it in an environment variable of the functions (`KNORIA_COMMIT`), so a function shows which commit is deployed.
-
-```bash
-git archive --format=zip HEAD -o knoria.zip
-```
-
-### Step 2. Upload It to CloudShell
-
-Open CloudShell in the console of the target account, choose **Actions**, then **Upload file**, and upload `knoria.zip`. Unzip it and use the scripts inside.
+Open AWS CloudShell in the console of the account where you want to install Knoria. If the GitHub repository is private, authenticate Git in CloudShell with an account that can read it.
 
 ```bash
-unzip -q knoria.zip -d knoria && cd knoria
+git clone --depth 1 --branch main https://github.com/aws-samples/sample-ontology-builder.git
+cd sample-ontology-builder
 ```
 
-<!-- screenshot: CloudShell with the Actions menu open on Upload file -->
-
-### Step 3. Run the Preflight
+### Step 2. Run the Preflight
 
 ```bash
 bash deploy.sh --preflight
@@ -97,15 +88,15 @@ The preflight (`preflight.sh`) checks that the account is ready before you deplo
 | 4. Quotas | Whether the three quotas in the Service Quotas table above are high enough |
 | 5. CDK bootstrap and existing names | Whether CDK is bootstrapped (the bucket and roles CDK deploys with exist), which names the install takes, and whether an earlier install of the same ID left an Athena workgroup or a Cognito domain behind |
 
-### Step 4. Run the Deploy
+### Step 3. Run the Deploy
 
 ```bash
-bash deploy.sh --source ../knoria.zip --admin-email you@example.com
+bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
 ```
 
-The script asks for the region, the install ID and the search backend ([Choosing the search backend](#choosing-the-search-backend)). `--admin-email` is the email of the first sign-in. Without it the script asks for the email too: a new install needs one.
+Replace `you@example.com` with the email for the first sign-in. The script asks for the region, install ID and [search backend](#choosing-the-search-backend). It fetches the current `main` from the GitHub URL in `--source`, packages that commit and uploads it to the account's S3 deploy bucket for CodeBuild. The build records the commit ID in `KNORIA_COMMIT`.
 
-### Step 5. Confirm
+### Step 4. Confirm
 
 Review what is about to be deployed and answer `y`. The settings, the approval note and the cost estimate are left out of this example.
 
@@ -125,7 +116,7 @@ Deploy? (y/N): y
 The build runs `cdk deploy` with `--require-approval never`, so it deploys every change without asking again. Your `y` here approves the IAM roles, policies and security groups of every stack at once.
 :::
 
-### Step 6. Wait for the Invitation
+### Step 5. Wait for the Invitation
 
 Once every stack is deployed, the build creates the first sign-in. If that sign-in already exists, it is left as it is and no email is sent. Cognito emails the invitation: the app's address, the user name and a temporary password that must be changed at the first sign-in. The email arrives even if your CloudShell session ended.
 
@@ -137,7 +128,7 @@ These are the options of `deploy.sh`. "Asked" in the Default column means that t
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--source LOCATION` | Asked | Where the source to deploy is: a local zip (`./knoria.zip`), an S3 object (`s3://bucket/key.zip`) or a public Git URL (`https://host/repo.git#ref`) |
+| `--source LOCATION` | Asked | Git URL with a branch or tag, such as `https://github.com/aws-samples/sample-ontology-builder.git#main`. Also accepts a local zip from `git archive` or its S3 object URL. |
 | `--admin-email EMAIL` | Asked. A new install needs one | The first sign-in's email. An update may skip it |
 | `--admin-username NAME` | The part of the email before `@` | The first sign-in's user name: letters, digits, `.`, `_` and `-` |
 | `--env-file FILE` | None | A file of `KNORIA_NAME=value` lines that override the default settings |
@@ -193,7 +184,7 @@ The search backend is the service that stores the search index and runs the sear
 | `lancedb` | An S3 Express One Zone directory bucket, a DynamoDB commit lock and a search service function (a container image) | No hourly charge, paid for storage and use |
 | `opensearch` | An OpenSearch Serverless vector search collection | About $0.59 an hour while in use. It scales to zero when idle |
 
-For `lancedb`, `deploy.sh` looks for an Availability Zone that offers S3 Express One Zone before the confirmation of step 5: it tries the region's zones one by one, creating and at once deleting an empty probe bucket. To name the zone yourself, set `KNORIA_SEARCH_AZ_ID` in the `--env-file`. On an update, the preselected backend is the one the install has now. Choosing another backend at the prompt changes the install's search index, so `deploy.sh` warns. With `--search-backend` it does not warn. See [Search](./search.md).
+For `lancedb`, `deploy.sh` looks for an Availability Zone that offers S3 Express One Zone before you [confirm the deployment](#step-4-confirm). It tries the region's zones one by one, creating and at once deleting an empty probe bucket. To name the zone yourself, set `KNORIA_SEARCH_AZ_ID` in the `--env-file`. On an update, the preselected backend is the one the install has now. Choosing another backend at the prompt changes the install's search index, so `deploy.sh` warns. With `--search-backend` it does not warn. See [Search](./search.md).
 
 ---
 
@@ -254,7 +245,7 @@ The CodeBuild console shows the build's progress too. Open the project `knoria-<
 | You run `deploy.sh` again while a build is running | Nothing is started twice. The script stops and tells you to run with `--follow` | Run with `--follow` |
 
 ```bash
-cd knoria && bash deploy.sh --follow --region <region> --install-id <id>
+cd sample-ontology-builder && bash deploy.sh --follow --region <region> --install-id <id>
 ```
 
 ### Print the Install's Information Again
@@ -294,7 +285,13 @@ The temporary password is the same for every install, so sign in as soon as the 
 
 ## Updating an Install
 
-To update an install to a new commit, make a new zip, upload it and run `deploy.sh` again with the same region and install ID. The script says that the install is already there and asks whether to update it, choose another ID or abort. `--admin-email` is optional on an update: press Enter at the email prompt without typing anything and the install's sign-ins stay as they are. Like a first deploy, an update has no step that reviews the changes: the build compares nothing with what is deployed (no `cdk diff`) and runs with `--require-approval never`. So review yourself what the new commit changes before you update an install that people use.
+In the original CloudShell checkout on `main`, run `git pull --ff-only origin main` to update the deployment scripts. Review the changes, then run the deployment command.
+
+```bash
+bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main'
+```
+
+Choose the same region and install ID and confirm the update. Press Enter at the optional admin email prompt to keep the existing sign-ins. The build runs `cdk deploy --require-approval never` without a `cdk diff`. To deploy a specific release, use its published tag for both the clone’s `--branch` option and the part of the source URL after `#`.
 
 ---
 
@@ -359,6 +356,7 @@ The diagram shows, in order, what one run of `deploy.sh` does.
 
 ```
 deploy.sh (CloudShell)
+  ├─ Clone the GitHub source at the selected branch or tag
   ├─ Upload source.zip and settings.env
   │   → s3://knoria-deploy-src-<account>-<region>/<id>/deploy/<timestamp>/
   ├─ Create the stack knoria-<id>-codebuild-deploy

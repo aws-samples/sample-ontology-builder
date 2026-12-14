@@ -334,23 +334,20 @@ A change that widens IAM permissions or a trust relationship is recorded with it
 
 ### Quick Deploy (CloudShell)
 
-Knoria is installed in a new AWS account from AWS CloudShell. `deploy.sh` uploads the source to a deploy bucket in the account and creates a CodeBuild project that deploys every stack. It needs Bash 4 or later.
+Open AWS CloudShell in the account where you want to install Knoria. The scripts require Bash 4 or later. If the repository is private, authenticate Git in CloudShell with a GitHub account that can read it. Replace `you@example.com` with the email address for the first administrator.
 
 ```bash
-# On your machine: a zip of the commit to deploy
-git archive --format=zip HEAD -o knoria.zip
-
-# In CloudShell, after uploading the zip
-unzip -q knoria.zip -d knoria && cd knoria
+git clone --depth 1 --branch main https://github.com/aws-samples/sample-ontology-builder.git
+cd sample-ontology-builder
 bash deploy.sh --preflight
-bash deploy.sh --source ../knoria.zip --admin-email you@example.com
+bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
 ```
 
 ```
 CloudShell: deploy.sh --preflight
   -> read-only checks (services in the Region, permissions, Bedrock models, quotas, CDK bootstrap, install ID)
 CloudShell: deploy.sh --source
-  -> source zip -> S3 deploy bucket
+  -> clone main from GitHub and upload the source archive to the account's S3 deploy bucket
   -> CodeBuild project (arm64)
        +- container images and the web app are built
        '- cdk deploy: Edge (us-east-1), Data, Graph, Ontop (optional), App
@@ -361,7 +358,7 @@ CloudShell: deploy.sh --source
 
 ### Updating an Install
 
-Make a new zip, upload it and run `deploy.sh` again with the same Region and install ID. The script finds the install and asks whether to update it. The script does not compare the new source with what is deployed, so review what the new commit changes first ([Quick Deploy Guide](docs/src/content/docs/en/deployment.md#updating-an-install)).
+In your CloudShell checkout, run `git pull --ff-only origin main` and review the changes. Run the deployment command above with the same Region and install ID to update that install. [Quick Deploy Guide](docs/src/content/docs/en/deployment.md#updating-an-install)
 
 ### Cleanup
 

@@ -64,10 +64,9 @@ Usage: ./deploy.sh [OPTIONS]
 
   Requires Bash 4+; macOS's default Bash 3.2 is not supported.
 
-  --source LOCATION         What to deploy, made by \`git archive --format=zip HEAD\`:
-                              s3://bucket/key.zip         an S3 object
-                              https://host/repo.git#ref   a public Git URL
-                              ./knoria.zip                a local zip
+  --source LOCATION         Git repository and branch or tag to deploy, for example
+                              https://github.com/aws-samples/sample-ontology-builder.git#main
+                            Also accepts a git archive zip at ./knoria.zip or s3://bucket/key.zip.
   --admin-email EMAIL       The first sign-in (skipped when it exists): the build creates
                               it once the stacks are up and Cognito mails it the app's
                               address and its temporary password $TEMP_PASSWORD,
@@ -391,8 +390,9 @@ start_new_build() {
 # --------------------------------------------------------------------------
 if [[ -z "$SOURCE" ]]; then
   echo ""
-  echo "The source to deploy (a zip made by git archive):"
-  echo "  s3://bucket/path/knoria.zip | https://host/repo.git#ref | ./knoria.zip"
+  echo "Enter the Git URL to deploy, including its branch or tag, for example:"
+  echo "  https://github.com/aws-samples/sample-ontology-builder.git#main"
+  echo "A local git archive zip or its S3 URI also works."
   read -r -p "Source: " SOURCE
 fi
 [[ -n "$SOURCE" ]] || die "no source given"

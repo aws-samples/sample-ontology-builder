@@ -1,5 +1,5 @@
 ---
-title: "Knoria"
+title: "Knoriaの概要"
 description: "データベース、文書、概念の定義からオントロジーを構築し、そのオントロジーに基づいて、検証済みのクエリプランを通じて、根拠とともに質問に回答します。"
 ---
 
@@ -13,8 +13,6 @@ description: "データベース、文書、概念の定義からオントロジ
   <img src="https://img.shields.io/badge/AWS_CDK-2.x-FF9900?logo=amazonaws&logoColor=white" alt="AWS CDK 2.x" />
   <img src="https://img.shields.io/badge/Amazon_Bedrock-Claude-FF9900?logo=amazonaws&logoColor=white" alt="Amazon Bedrock" />
 </p>
-
-## 概要
 
 Knoriaは、プロジェクトのデータの**オントロジー**を構築し、そのオントロジーに基づいて、自然言語の質問に回答します。オントロジーは、業務概念とその間の関係、それらが存在するテーブルと列、テーブルどうしがどう結合するか、各指標が何を計算するか、プロジェクト独自の用語が何を意味するか、数えるときにどの行を除くかを保持します。
 
@@ -260,23 +258,20 @@ DynamoDB Streams -> ファンアウトLambda -> API Gateway WebSocket API -> 購
 
 ### クイックデプロイ（CloudShell）
 
-新しいAWSアカウントには、AWS CloudShellからKnoriaをインストールします。`deploy.sh`は、ソースをアカウント内のデプロイバケットにアップロードし、すべてのスタックをデプロイするCodeBuildプロジェクトを作成します。Bash 4以降が必要です。
+KnoriaをインストールするAWSアカウントでCloudShellを開きます。スクリプトの実行にはBash 4以降が必要です。リポジトリが非公開の場合は、読み取り権限のあるGitHubアカウントでCloudShellのGitを認証してください。`you@example.com`は初期管理者のメールアドレスに置き換えてください。
 
 ```bash
-# On your machine: a zip of the commit to deploy
-git archive --format=zip HEAD -o knoria.zip
-
-# In CloudShell, after uploading the zip
-unzip -q knoria.zip -d knoria && cd knoria
+git clone --depth 1 --branch main https://github.com/aws-samples/sample-ontology-builder.git
+cd sample-ontology-builder
 bash deploy.sh --preflight
-bash deploy.sh --source ../knoria.zip --admin-email you@example.com
+bash deploy.sh --source 'https://github.com/aws-samples/sample-ontology-builder.git#main' --admin-email you@example.com
 ```
 
 ```
 CloudShell: deploy.sh --preflight
   -> 読み取り専用のチェック（リージョンのサービス、権限、Bedrockモデル、クォータ、CDKブートストラップ、インストールID）
 CloudShell: deploy.sh --source
-  -> ソースzip -> S3デプロイバケット
+  -> GitHubのmainをクローンし、ソースアーカイブをアカウントのS3デプロイバケットにアップロード
   -> CodeBuildプロジェクト（arm64）
        +- コンテナーイメージとWebアプリをビルド
        '- cdk deploy: Edge（us-east-1）、Data、Graph、Ontop（オプション）、App
@@ -287,7 +282,7 @@ CloudShell: deploy.sh --source
 
 ### インストールの更新
 
-新しいzipを作成してアップロードし、同じリージョンとインストールIDで`deploy.sh`をもう一度実行します。スクリプトは、そのインストールを見つけ、更新するかどうかを尋ねます。スクリプトは、新しいソースをデプロイ済みの内容と比較しません。そのため、先に、新しいコミットが何を変更するかを確認してください（[クイックデプロイガイド](./deployment.md#インストールの更新)）。
+CloudShellで最初にクローンしたリポジトリに移動し、`git pull --ff-only origin main`で変更を取得して内容を確認します。上記のデプロイコマンドを再実行し、同じリージョンとインストールIDを選択すると、そのインストールが更新されます。[クイックデプロイガイド](./deployment.md#インストールの更新)
 
 ### クリーンアップ
 
