@@ -89,6 +89,7 @@ from application.questions.verified_examples import (
     sql_examples,
     worked,
 )
+from application.questions.verified_reference import asked_on
 from application.questions.verified_store import (
     InMemoryVerifiedRepository,
     VerifiedQuery,
@@ -819,6 +820,9 @@ class QuestionRunner(TermLearning, NewestData):
             setattr(error, SPENT, (spent.tokens, billed.bytes))
             raise
 
+    def _reference_day(self, question: Question | None = None) -> date:
+        return asked_on(question) if question is not None else datetime.now(LOCAL_ZONE).date()
+
     def _answered(
         self,
         question: Question,
@@ -963,6 +967,7 @@ class QuestionRunner(TermLearning, NewestData):
         logical_task = question.agent_turn_id or (
             chain[0][1].id if chain else question.parent_id or question.id
         )
+        reference_day = self._reference_day(question)
         reuse = (
             CalculationReuse(
                 self.artifacts,
@@ -973,7 +978,7 @@ class QuestionRunner(TermLearning, NewestData):
                 fingerprint(
                     [
                         snapshot.model_dump(mode="json"),
-                        str(question.reference_day),
+                        str(reference_day),
                         *([current_sources] if current_sources else []),
                     ]
                 ),
@@ -1009,7 +1014,14 @@ class QuestionRunner(TermLearning, NewestData):
             # The path that wrote the answer before it, first: it edits what it wrote. Set
             # aside, the QuerySpec is not asked, and the model's SQL alone reads it.
             later = preferred(
-                self.later(question.project_id, scope, earlier, billed=billed, stop=stop)
+                self.later(
+                    question.project_id,
+                    scope,
+                    earlier,
+                    today=reference_day,
+                    billed=billed,
+                    stop=stop,
+                )
             )
             with (
                 metric_reply.set(metric_reply_of(turns, question, snapshot)),
@@ -1037,13 +1049,7 @@ class QuestionRunner(TermLearning, NewestData):
                     later=[p for p in later if p.engine == "direct"] if aside else later,
                     on_path=on_path,
                     on_step=on_step,
-                    # A part reads the day its question was asked on, and is not split again.
-                    today=question.reference_day
-                    or (
-                        question.asked_at.astimezone(LOCAL_ZONE).date()
-                        if question.parent_id
-                        else None
-                    ),
+                    today=reference_day,
                     split=self.split_questions and not question.parent_id,
                     part=bool(question.parent_id),
                     chosen=chosen,
@@ -1662,7 +1668,7 @@ class QuestionRunner(TermLearning, NewestData):
                         enabled=self.membership_writes,
                     ),
                     run_sql=self.sql_runner(project_id, snapshot, scope, billed, stop),
-                    today=today or datetime.now(LOCAL_ZONE).date(),
+                    today=today or self._reference_day(),
                     history=history,
                     answered=answered,
                     told_earlier=told_earlier,
@@ -1904,7 +1910,7 @@ class QuestionRunner(TermLearning, NewestData):
         deployed, then SQL the model writes. `today`: the day relative dates count from
         (an evaluation's run day); None: today where the users are. `billed`: where their
         queries are billed (the question's). `stop`: the question they answer."""
-        today = today or datetime.now(LOCAL_ZONE).date()
+        today = today or self._reference_day()
         run_sql = self.later_runner(project_id, scope, billed, stop)
 
         def shown(run: PathRun) -> PathRun:
