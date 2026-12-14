@@ -24,7 +24,7 @@ from core.knowledge.model import (
     TableKnowledge,
 )
 from core.query.default_filter import defaulted_by
-from core.query.over_columns import as_inner_columns
+from core.query.over_columns import as_inner_columns, direct_dimensions
 from core.query.plan.bound import (
     Additivity,
     BoundDimension,
@@ -148,11 +148,54 @@ def _cased(e: Expression) -> bool:
     return any(_cased(x) for x in (e.left, e.right, e.sqrt) if x is not None)
 
 
-def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
+def _outer_entity_list(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
+    """An outer record list with an identified inner key and filters and labels on those rows."""
+    inner = spec.over
+    if not inner or spec.measures or not any(isinstance(c, ConditionTree) for c in spec.filters):
+        return False
+    labels = [d.labels for d in spec.dimensions if d.labels]
+    if not labels or any(d.table != "over" for d in spec.dimensions):
+        return False
+    identified = {o.column for o in spec.outputs if o.identifier and o.form == "value"}
+    keys = {
+        (t.id, t.key_columns[0])
+        for t in snapshot.tables
+        if t.key_verified and len(t.key_columns) == 1
+    }
+    direct = direct_dimensions(inner)
+    if not any(
+        d.label in identified
+        and d.column in direct
+        and (direct[d.column].table, direct[d.column].column) in keys
+        and not (d.labels or d.via or d.bins or d.time_grain or d.rows_in or d.membership or d.fill)
+        for d in spec.dimensions
+    ):
+        return False
+    outputs = {f"d{i}" for i in range(len(inner.dimensions))} | {
+        f"m{i}" for i in range(len(inner.measures))
+    }
+
+    def on_result(c: Condition | ConditionTree) -> bool:
+        if isinstance(c, ConditionTree):
+            return bool(c.items) and all(on_result(item) for item in c.items)
+        return (
+            c.table == "over"
+            and c.column in outputs
+            and not (c.via or c.code_set or c.reading or c.defined)
+        )
+
+    return all(on_result(c) for c in spec.filters) and all(
+        on_result(branch.when) for label in labels for branch in label.branches
+    )
+
+
+def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec, outer_entity_list: bool) -> None:
     labels_checked(spec)
     trees = _trees(spec)
     inner = spec.over
     if inner is not None:
+        if outer_entity_list and not (spec.during or spec.top_share or spec.funnel):
+            trees = []
         trees += [
             f"over.measures[{i}]"
             for i, m in enumerate(inner.measures)
@@ -238,7 +281,8 @@ def _resolved(
         # Parts are a question split, never a figure's (answer._split): both at once is two
         # readings of one spec, refused by both compilers alike.
         raise ResolveError("spec.parts_answerable")
-    _unplanned(snapshot, spec)
+    outer_entity_list = _outer_entity_list(snapshot, spec)
+    _unplanned(snapshot, spec, outer_entity_list)
     _populations_stated(spec, question)
     for code, values in reading_problems(snapshot, spec):
         raise ResolveError(code, **values)
@@ -260,10 +304,9 @@ def _resolved(
     check_asked(spec)
     overall_checked(spec)
     if spec.over is not None:
-        # Definition table over.inner: the inner rows are never shown, only counted again (a list of
-        # them with no figure over them is no answer), and an outer figure is of the inner
-        # result, which has no period to move (shift.period's exception).
-        if not spec.measures:
+        # Count the inner rows again, or list the dimensions selected by an explicit
+        # outer predicate or classification. An inner result has no period to shift.
+        if not spec.measures and not outer_entity_list:
             raise ResolveError("measures.none")
         if any(m.period_shift for m in spec.measures):
             raise ResolveError("shift.over_unsupported")
