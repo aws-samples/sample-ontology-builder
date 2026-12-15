@@ -83,7 +83,7 @@ The first three groups are the sources of the ontology. The groups after them ar
 
 - **[Data sources](https://aws-samples.github.io/sample-ontology-builder/en/sources/)**
   - Reads Athena and the Glue Data Catalog of another AWS account through an IAM role with a per-project External ID
-  - Reads Glue, S3 Tables, JDBC and custom connector catalogs in the account Knoria is installed in. It discovers the Aurora, RDS and Redshift databases of that account and creates an Athena federated connector for each connection
+  - Connects to AWS Glue databases, S3 Tables and relational databases. When managed connections are enabled, project owners can discover supported Aurora, RDS and Redshift databases in the installation account and set up an Athena connector
   - Imports CSV and JSON files as tables
   - Takes schema workbooks and glossaries as source context, and uses only the descriptions a person has reviewed
 

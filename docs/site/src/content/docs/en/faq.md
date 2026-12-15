@@ -86,7 +86,7 @@ Not when the warehouse is connected in place. It depends on the kind of source:
 
 | Source kind | Where the data is |
 |---|---|
-| `athena_glue`: a Glue Data Catalog, S3 Tables, a relational database or another Athena connector | It stays where it is. Knoria queries it through Athena with read-only SQL |
+| `athena_glue`: a Glue Data Catalog, S3 Tables or a relational database | It stays where it is. Knoria queries it through Athena with read-only SQL |
 | `csv_upload`, `file_upload`: files you upload | In the install's data lake bucket |
 | `warehouse_copy`: a warehouse that an operator copied once into the install's account | In the install's copies bucket. The **Connect data** dialog cannot make one |
 

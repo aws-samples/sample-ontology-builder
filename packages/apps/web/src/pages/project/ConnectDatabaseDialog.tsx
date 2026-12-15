@@ -70,14 +70,9 @@ const EMPTY_ACCESS: AthenaGlueAccess = {
   catalog: '',
 };
 
-/**
- * Every way but CSV uses Athena, with current-account credentials or an external role:
- * the account's Glue catalog, an S3 table bucket's, or a catalog made in Athena
- * (a JDBC data source, a connector).
- */
-type Catalog = 'glue' | 's3tables' | 'jdbc' | 'connector';
+type Catalog = 'glue' | 's3tables' | 'jdbc';
 
-const METHODS = (['glue', 's3tables', 'jdbc', 'connector', 'csv'] as const).map((id) => ({
+const METHODS = (['glue', 's3tables', 'jdbc', 'csv'] as const).map((id) => ({
   id,
   icon: CONNECTION_ICON[id],
 }));
@@ -237,7 +232,7 @@ export function ConnectDatabaseDialog({
       chosenBudget >= budgetInfo.min_bytes &&
       chosenBudget <= budgetInfo.max_bytes);
   const tables = catalog === 's3tables';
-  const named = catalog === 'jdbc' || catalog === 'connector';
+  const named = catalog === 'jdbc';
   const Intro = CONNECTION_ICON[catalog ?? 'glue'];
   // Namespaces are the databases of a table bucket.
   const unit = tables ? t('connect.namespace') : t('connect.database');

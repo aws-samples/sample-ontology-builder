@@ -154,3 +154,35 @@ test("an editor re-imports a CSV source's tables from its files", async () => {
   await userEvent.click(screen.getByRole('button', { name: '다시 가져오기' }));
   expect(screen.getByRole('dialog', { name: '테이블 다시 가져오기' })).toBeInTheDocument();
 });
+
+test('a previously saved federated connector still opens and recaptures by source ID', async () => {
+  const stored = {
+    ...source,
+    config: { ...source.config, connection: 'connector', catalog: 'saved_federation' },
+  };
+  const requests: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const path = String(url);
+      if (path.endsWith('/sources/s1/capture')) {
+        requests.push(init?.method ?? 'GET');
+        return Response.json(stored);
+      }
+      if (path.endsWith('/sources/s1')) return Response.json(stored);
+      if (path.endsWith('/catalog')) return Response.json(catalog);
+      if (path.includes('/analyses')) return Response.json({ analyses: [run] });
+      return Response.json({ detail: 'unused' }, { status: 404 });
+    }),
+  );
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <SourceDetail projectId="p1" sourceId="s1" canEdit />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/Athena 커넥터/)).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole('button', { name: '테이블 다시 가져오기' }));
+  expect(requests).toEqual(['POST']);
+});

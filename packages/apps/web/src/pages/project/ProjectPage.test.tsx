@@ -89,8 +89,6 @@ function renderPage(
     vi.fn(async (url: string, init?: RequestInit) => {
       const side = sideKnowledge(url);
       if (side) return side;
-      if (failing && url.includes('/fallthroughs'))
-        return Response.json({ detail: 'down' }, { status: 500 });
       if (failing && url.endsWith('/knowledge/versions')) return new Promise<Response>(() => {});
       if (url.endsWith('/sources')) {
         if (holdSources) await holdSources;
@@ -119,6 +117,7 @@ function renderPage(
       if (listed) return Response.json(listed);
       if (url.endsWith('/sources/source-1')) return Response.json(source);
       if (url.endsWith('/knowledge/pages')) {
+        if (holdKnowledge) await holdKnowledge;
         return sources.length
           ? knowledgePage({
               version: { version: 3, applied: 'automatic', created_at: '2026-09-24T00:00:00Z' },
@@ -225,6 +224,7 @@ let questionOptions = {
 let holdAsk: Promise<void> | null = null;
 // The sources' read waits here, when set.
 let holdSources: Promise<void> | null = null;
+let holdKnowledge: Promise<void> | null = null;
 let holdOptions: Promise<void> | null = null;
 let optionsFail = false;
 // When set, what the page reads on the side fails or never answers.
@@ -242,6 +242,7 @@ afterEach(() => {
   sessionStorage.removeItem('knoria-draft:p1:c1');
   holdAsk = null;
   holdSources = null;
+  holdKnowledge = null;
   holdOptions = null;
   optionsFail = false;
   failing = false;
@@ -413,18 +414,39 @@ test('slow supporting reads do not delay the conversation or knowledge panel', a
   ).toHaveLength(0);
 });
 
-test('the conversation and panel wait together for the source read without claiming an empty project', async () => {
+test('project access reveals the workspace while sources are pending without declaring it empty', async () => {
   let release = () => {};
   holdSources = new Promise((done) => (release = done));
   renderPage([source]);
-  await waitUntil(() =>
-    expect(screen.getByLabelText('질문', { exact: true }).closest('form')).toHaveAttribute('inert'),
-  );
+  const box = screen.getByLabelText('질문', { exact: true });
+  await waitUntil(() => expect(box.closest('form')).not.toHaveAttribute('inert'));
   expect(screen.queryByRole('heading', { name: '먼저 데이터를 이어 주세요' })).toBeNull();
-  expect(screen.getByLabelText('질문', { exact: true })).toBeDisabled();
+  expect(box).toBeDisabled();
+  expect(screen.queryByText('질문하면 대화가 여기에 남습니다.')).toBeNull();
   release();
-  await waitUntil(() => expect(screen.getByLabelText('질문', { exact: true })).toBeEnabled());
+  await waitUntil(() => expect(box).toBeEnabled());
   expect(screen.queryByRole('heading', { name: '먼저 데이터를 이어 주세요' })).toBeNull();
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/fallthroughs'))).toBe(
+    false,
+  );
+});
+
+test('a slow knowledge read permits a draft without submitting against an unready project', async () => {
+  let release = () => {};
+  holdKnowledge = new Promise((done) => (release = done));
+  renderPage([source]);
+  const box = screen.getByLabelText('질문', { exact: true });
+  await waitUntil(() => expect(box).toBeEnabled());
+  await userEvent.type(box, '7월 매출{Enter}');
+  expect(screen.getByRole('button', { name: '질문 보내기' })).toBeDisabled();
+  expect(asks).toEqual([]);
+  expect(box).toHaveValue('7월 매출');
+  release();
+  await waitUntil(() => expect(screen.getByRole('button', { name: '질문 보내기' })).toBeEnabled());
+  expect(box).toHaveValue('7월 매출');
+  expect(asks).toEqual([]);
+  await userEvent.type(box, '{Enter}');
+  await waitUntil(() => expect(asks).toHaveLength(1));
 });
 
 test('the sources open from the knowledge panel, and a source on what its analysis learned', async () => {

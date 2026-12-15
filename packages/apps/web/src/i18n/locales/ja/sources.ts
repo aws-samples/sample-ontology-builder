@@ -572,12 +572,12 @@ export default {
     introCurrent:
       'Knoria の実行権限で接続します。このプロジェクトに許可されたデータのテーブル・カラム情報のみを取得し、データはコピーしません。',
     title: 'データ接続',
-    choose: '接続するデータを選んでください。',
+    choose: 'Knoria はこれらのデータに対する SQL クエリを Athena で実行します。',
     back: '戻る',
     method: {
       glue: {
         title: 'AWS Glue Data Catalog',
-        caption: 'Athena で照会する Glue データベース',
+        caption: 'AWS Glue に登録されたデータベースとテーブル',
       },
       s3tables: {
         title: 'S3 Tables',
@@ -585,12 +585,10 @@ export default {
       },
       jdbc: {
         title: 'リレーショナルDB',
-        caption:
-          'PostgreSQL・MySQL・SQL Server・Redshift を Athena フェデレーテッドクエリで読みます',
+        caption: 'PostgreSQL・MySQL・SQL Server・Redshift',
       },
       connector: {
-        title: 'その他の Athena コネクタ',
-        caption: 'Snowflake・Databricks など、Athena フェデレーテッドコネクタで',
+        title: 'Athena コネクタ',
       },
       file: {
         title: 'ファイルをアップロード',
@@ -610,8 +608,6 @@ export default {
       s3tables:
         'S3 テーブルバケットを Athena で照会します。バケットが AWS 分析サービスと統合されている必要があり（Glue の s3tablescatalog）、ロールにそのカタログを読む権限が必要です。',
       jdbc: 'PostgreSQL・MySQL・SQL Server・Redshift などアカウントのリレーショナルDBを Athena フェデレーテッドクエリで読みます。DB には Athena コネクタが接続します。直接入力するときは、お客様アカウントの Athena でデータソースを作成したうえで（Glue 接続、マネージドコネクタ）、そのカタログ名を入力してください。',
-      connector:
-        'Snowflake・Databricks など、その他の Athena フェデレーテッドコネクタ（Lambda）で作成したカタログを照会します。ロールにそのコネクタ Lambda を呼び出す権限が必要です。',
     },
     introCommon:
       'お客様アカウントの IAM ロールで接続し、データはコピーせず、テーブル・列の情報だけを取得します。',

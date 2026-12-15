@@ -138,11 +138,14 @@ export function ProjectPage() {
     documentData !== undefined &&
     (collectionData !== undefined || isAbsent(collections.error)) &&
     (webData !== undefined || isAbsent(webSources.error));
-  // The conversation and deck enter together after the same essential reads.
-  // Decisions, history and document counts fill in independently: a slow secondary
-  // endpoint must not leave the entire knowledge column empty.
-  const workspaceLoading =
-    arriving || knowledgeRealtime === 'connecting' || knowledge.isPending || sources.isPending;
+  const workspaceLoading = arriving || knowledgeRealtime === 'connecting';
+  const deckLoading = workspaceLoading || panelLoading || sources.isPending;
+  const setupKnown =
+    sources.isSuccess &&
+    (sources.data.sources.length > 0 ||
+      (libraryReady &&
+        !knowledge.isPending &&
+        !(sourceKnowledge.isPending && sourceKnowledge.isFetching)));
   const headerReady =
     !workspaceLoading &&
     ![registrySettings, documents, collections, webSources].some((query) => query.isPending);
@@ -181,15 +184,14 @@ export function ProjectPage() {
           <div className="glass-workspace" data-arriving={workspaceLoading || undefined}>
             <Conversation
               knowledgePanel={
-                <div className="arrival-part" inert={workspaceLoading}>
+                <div className="arrival-part" inert={deckLoading}>
                   <KnowledgePanel
                     key={projectId}
                     projectName={projectName}
                     onOpenReview={() => setRegistryOpen(true)}
                     sourceKnowledge={sourcePage}
                     loading={
-                      workspaceLoading ||
-                      panelLoading ||
+                      deckLoading ||
                       (sourceKnowledge.isPending && sourceKnowledge.fetchStatus === 'fetching')
                     }
                     snapshot={retainedData(knowledge)?.snapshot}
@@ -208,7 +210,7 @@ export function ProjectPage() {
               documentReady={documentsReady || Boolean(sourcePage?.has_usable_knowledge)}
               hasDocuments={hasDocuments}
               sourceCount={sources.data?.sources.length ?? 0}
-              sourcesKnown={sources.isSuccess}
+              setupKnown={setupKnown}
               running={activity.running[0]}
               canConnect={role !== 'viewer'}
               onAskReady={(send) => {

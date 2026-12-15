@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { showcase } from './showcase';
 
 for (const first of ['history', 'review'] as const) {
-  test(`core panels arrive together while secondary reads wait, ${first} control read first`, async ({
+  test(`authorized workspace opens while knowledge and secondary reads wait, ${first} control read first`, async ({
     page,
     request,
   }) => {
@@ -63,9 +63,11 @@ for (const first of ['history', 'review'] as const) {
       const deck = page.locator('.knowledge-deck');
       const slot = page.locator('.workspace-project-controls');
       await expectQuietDeck(deck);
-      await expect(page.locator('.glass-workspace')).toHaveAttribute('data-arriving', 'true');
+      await expect(page.locator('.glass-workspace')).not.toHaveAttribute('data-arriving', 'true');
+      await expect(page.locator('.question-composer')).toHaveCSS('opacity', '1');
+      await expect(deck).toHaveAttribute('aria-busy', 'true');
       await expect(page.locator('.global-header')).toHaveCount(0);
-      // The whole supplementary set is still blocked; core knowledge is enough to enter.
+      // The knowledge card can settle while its supplementary reads are still pending.
       core.release();
       await expect(page.locator('.glass-workspace')).not.toHaveAttribute('data-arriving', 'true');
       await expect(page.getByLabel('질문', { exact: true })).toBeEnabled();

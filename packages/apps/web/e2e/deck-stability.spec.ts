@@ -201,6 +201,8 @@ test('refresh reveals the deck after realtime authority and keeps it during back
     // Wait for authority before starting work that would otherwise be discarded.
     await expect.poll(() => subscribed).toBe(true);
     expect(reads).toBe(0);
+    await expect(page.locator('.question-loading-status')).toHaveText('프로젝트를 불러오는 중');
+    await expect(page.locator('.question-loading-status')).toHaveCSS('opacity', '1');
     await expect(page.getByLabel('질문', { exact: true })).toBeDisabled();
     await expectQuietDeck(deck);
     // Before the project's access is confirmed the card says only what it is.

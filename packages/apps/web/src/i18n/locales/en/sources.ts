@@ -590,12 +590,12 @@ export default {
     introCurrent:
       'Uses Knoria’s runtime permissions. Only table and column metadata for data granted to this project is imported; data is not copied.',
     title: 'Connect data',
-    choose: 'Choose what to connect.',
+    choose: 'Knoria runs SQL queries for these sources in Athena.',
     back: 'Back',
     method: {
       glue: {
         title: 'AWS Glue Data Catalog',
-        caption: 'Glue databases queried with Athena',
+        caption: 'Databases and tables registered in AWS Glue',
       },
       s3tables: {
         title: 'S3 Tables',
@@ -603,11 +603,10 @@ export default {
       },
       jdbc: {
         title: 'Relational database',
-        caption: 'PostgreSQL · MySQL · SQL Server · Redshift, read with Athena federated query',
+        caption: 'PostgreSQL, MySQL, SQL Server, or Redshift',
       },
       connector: {
-        title: 'Other Athena connectors',
-        caption: 'Snowflake, Databricks and more, through an Athena federated connector',
+        title: 'Athena connector',
       },
       file: {
         title: 'Upload files',
@@ -627,8 +626,6 @@ export default {
       s3tables:
         'Queries an S3 table bucket with Athena. The bucket must be integrated with AWS analytics services (s3tablescatalog in Glue), and the role needs permission to read that catalog.',
       jdbc: 'Reads a relational database of the account, such as PostgreSQL, MySQL, SQL Server or Redshift, with Athena federated query; the Athena connector connects to the database. To enter one yourself, create the data source in Athena in your account (a Glue connection with a managed connector), then enter its catalog name.',
-      connector:
-        'Queries a catalog made with another Athena federated connector (Snowflake, Databricks and more, on Lambda). The role needs permission to invoke that connector Lambda.',
     },
     introCommon:
       'Knoria connects with an IAM role in your account and copies no data: only table and column information.',

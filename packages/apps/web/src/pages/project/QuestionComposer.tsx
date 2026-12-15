@@ -14,6 +14,8 @@ import { ModelPicker } from './ModelPicker';
  */
 export function QuestionComposer({
   arriving,
+  canDraft = false,
+  loading = false,
   ready,
   answering,
   followUp,
@@ -32,6 +34,9 @@ export function QuestionComposer({
 }: {
   /** The page is still being read: the box is in its place, not to be used yet. */
   arriving: boolean;
+  /** A local draft can be written while project knowledge is loading. */
+  canDraft?: boolean;
+  loading?: boolean;
   /** The project has knowledge to ask of. */
   ready: boolean;
   /** A question is being answered: the next waits for it. */
@@ -72,7 +77,7 @@ export function QuestionComposer({
       className="question-composer"
       onSubmit={(event) => {
         event.preventDefault();
-        if (fits) onSend(text);
+        if (ready && fits) onSend(text);
       }}
     >
       {status}
@@ -84,19 +89,18 @@ export function QuestionComposer({
           id="question"
           rows={1}
           ref={grow}
-          // Not to be written in before the page has come in: what is sent then is lost.
-          disabled={!ready || arriving}
+          disabled={arriving || (!ready && !canDraft)}
           value={text}
           onChange={(event) => onText(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              if (fits) onSend(text);
+              if (ready && fits) onSend(text);
             }
           }}
           placeholder={
-            !ready
-              ? t('page.notReady')
+            !ready && !canDraft
+              ? t(loading ? 'page.loadingProject' : 'page.notReady')
               : answering
                 ? t('page.answering')
                 : followUp

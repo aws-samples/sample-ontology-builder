@@ -3108,7 +3108,7 @@
 }
 
 .glass-workspace[data-arriving] .question-composer,
-.question-welcome[data-unread] > :not(.question-mark) {
+.question-welcome[data-unread] > :not(.question-mark, .question-loading-status) {
   opacity: 0;
   translate: 0 8px;
 }

@@ -560,12 +560,12 @@ export default {
     introCurrent:
       'Knoria의 실행 권한으로 접속합니다. 이 프로젝트에 허용된 데이터의 테이블·컬럼 정보만 가져오며 데이터는 복사하지 않습니다.',
     title: '데이터 연결',
-    choose: '어떤 데이터를 연결할지 고르세요.',
+    choose: 'Knoria는 이 데이터의 SQL 쿼리를 Athena에서 실행합니다.',
     back: '이전',
     method: {
       glue: {
         title: 'AWS Glue Data Catalog',
-        caption: 'Athena로 조회하는 Glue 데이터베이스',
+        caption: 'AWS Glue에 등록된 데이터베이스와 테이블',
       },
       s3tables: {
         title: 'S3 Tables',
@@ -573,11 +573,10 @@ export default {
       },
       jdbc: {
         title: '관계형 DB',
-        caption: 'PostgreSQL · MySQL · SQL Server · Redshift를 Athena 연합 쿼리로 읽습니다',
+        caption: 'PostgreSQL · MySQL · SQL Server · Redshift',
       },
       connector: {
-        title: '기타 Athena 커넥터',
-        caption: 'Snowflake·Databricks 등, Athena 연합 커넥터로',
+        title: 'Athena 커넥터',
       },
       file: {
         title: '파일 업로드',
@@ -597,8 +596,6 @@ export default {
       s3tables:
         'S3 테이블 버킷을 Athena로 조회합니다. 버킷이 AWS 분석 서비스와 통합돼 있어야 하고(Glue의 s3tablescatalog), 역할에 그 카탈로그를 읽을 권한이 필요합니다.',
       jdbc: 'PostgreSQL · MySQL · SQL Server · Redshift 같은 계정의 관계형 DB를 Athena 연합 쿼리로 읽습니다. DB에는 Athena 커넥터가 접속합니다. 직접 입력할 때는 고객 계정의 Athena에서 데이터 소스를 만든 뒤(Glue 연결, 관리형 커넥터) 그 카탈로그 이름을 입력하세요.',
-      connector:
-        'Snowflake·Databricks 등 기타 Athena 연합 커넥터(Lambda)로 만든 카탈로그를 조회합니다. 역할에 그 커넥터 Lambda를 호출할 권한이 필요합니다.',
     },
     introCommon:
       '고객 계정의 IAM 역할로 접속하며, 데이터는 복사하지 않고 테이블·컬럼 정보만 가져옵니다.',
