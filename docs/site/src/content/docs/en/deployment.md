@@ -273,7 +273,7 @@ When the build succeeds, `deploy.sh` deletes the CodeBuild stack and prints a su
 
 1. Open the URL on the **App** line of the summary.
 2. Sign in with the user name (by default the part of the email before `@`) or the email, and the temporary password from the invitation.
-3. Set a new password when asked: at least 12 characters with a lowercase letter, an uppercase letter, a digit and a symbol.
+3. Set a new password when asked: at least 8 characters with a lowercase letter, an uppercase letter, a digit and a symbol.
 4. Confirm the SNS subscription email. Alarm emails are not delivered until you do.
 5. Connect a first data source. For that, a role in the data's account must trust the ARN on the **Worker** line of the summary, with the project's External ID as a condition. See [Data Sources](./sources.md) for how.
 

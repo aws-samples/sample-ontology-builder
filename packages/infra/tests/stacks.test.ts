@@ -1058,11 +1058,11 @@ describe('app', () => {
     }
   });
 
-  test('a password is twelve characters of four kinds; a temporary one lapses when the invitation says', () => {
+  test('a password needs at least eight characters of four kinds; a temporary one lapses when the invitation says', () => {
     const [pool] = Object.values(app.findResources('AWS::Cognito::UserPool'));
     const policy = pool.Properties.Policies.PasswordPolicy;
     expect(policy).toEqual({
-      MinimumLength: 12,
+      MinimumLength: 8,
       RequireLowercase: true,
       RequireUppercase: true,
       RequireNumbers: true,
