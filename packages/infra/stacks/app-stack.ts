@@ -310,11 +310,11 @@ export class AppStack extends Stack {
       signInAliases: { username: true, email: true },
       signInCaseSensitive: false,
       accountRecovery: AccountRecovery.EMAIL_ONLY,
-      // Twelve characters of all four kinds, checked when a password is set (one set before
+      // Eight characters of all four kinds, checked when a password is set (one set before
       // stands until it is changed). A temporary password lapses in the 7 days the
       // invitation says (InviteMessageTemplate below).
       passwordPolicy: {
-        minLength: 12,
+        minLength: 8,
         requireLowercase: true,
         requireUppercase: true,
         requireDigits: true,

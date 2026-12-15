@@ -39,7 +39,7 @@ People sign in to Knoria with an account in an Amazon Cognito user pool. The poo
 |---|---|
 | Accounts | Sign-in accounts are created by an administrator of the AWS account with Cognito's `AdminCreateUser`, outside the app: Knoria's stacks (the CloudFormation stacks a deploy creates) grant that action to no role. The deploy build creates the first sign-in when it is given an email address, and Cognito mails the invitation with a temporary password. There is no self sign-up |
 | Sign-in name | A username. The email address is an alias, so a person can also sign in with it. Not case sensitive |
-| Password | At least 12 characters with lowercase, uppercase, digits and symbols. A temporary password lapses after 7 days |
+| Password | At least 8 characters with lowercase, uppercase, digits and symbols. A temporary password lapses after 7 days |
 | Threat protection | The Plus feature plan in audit-only mode: risks are logged and no sign-in is blocked |
 | Multi-factor authentication | Not configured by the stack |
 | Web client | Authorization code grant, no client secret. Access and ID tokens last 1 hour, the refresh token 30 days |

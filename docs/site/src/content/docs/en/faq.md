@@ -272,7 +272,7 @@ With the user name (or email address) and password of an account that an adminis
 | Accounts | Created by an administrator. There is no self sign-up, and the app itself creates no users |
 | Invitation | Cognito emails the app's address, the user name and a temporary password that must be changed at the first sign-in. It expires after 7 days |
 | Sign-in name | The user name or the email address |
-| Password | At least 12 characters with a lowercase letter, an uppercase letter, a digit and a symbol |
+| Password | At least 8 characters with a lowercase letter, an uppercase letter, a digit and a symbol |
 
 The deploy build creates the first sign-in from `--admin-email`. An administrator creates further users outside the app, in the same user pool: `bash deploy.sh --info` prints its ID. See [Security](./security.md).
 
