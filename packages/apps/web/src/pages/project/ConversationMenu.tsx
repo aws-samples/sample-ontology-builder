@@ -262,7 +262,7 @@ export function ConversationMenu({
                 </li>
               ))}
             </ul>
-            {!shown.length && (
+            {ready && !shown.length && (
               <p className="sidebar-history-empty">
                 {t(conversations.length ? 'conversations.none' : 'conversations.empty')}
               </p>

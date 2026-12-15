@@ -3,10 +3,8 @@
 The caller runs as our DB access role; the customer role trusts that role, not the user.
 An S3 table bucket is the same path: AWS lists it in Glue as the catalog
 `s3tablescatalog/<bucket>` (its namespaces are the databases) and Athena queries it
-there, so only the catalog differs. So is any other catalog the customer made in
-Athena: a JDBC data source (PostgreSQL, MySQL … federated through Glue), a connector
-(Databricks …) or another account's catalog. Those are read with Athena's own
-metadata API, which lists every kind of catalog the same way.
+there. For a named catalog already registered in Athena, including a federated
+JDBC catalog, Knoria reads its databases and tables with the Athena metadata API.
 """
 
 import logging

@@ -47,7 +47,7 @@ test('a project that knows nothing yet shows the way to its first answer, its fi
   expect(gone.ok()).toBe(true);
 });
 
-test('opening a project waits in one place, never showing the way to begin before its sources are read', async ({
+test('opening a project reveals the workspace while onboarding waits for the source list', async ({
   page,
   request,
 }) => {
@@ -66,13 +66,10 @@ test('opening a project waits in one place, never showing the way to begin befor
   await expect(card).toContainText('업데이트');
   await card.click();
 
-  await expect(
-    page.getByRole('status').filter({ hasText: '프로젝트를 불러오는 중' }),
-  ).toBeAttached();
-  await page.waitForTimeout(400);
+  await expect(page.locator('.question-composer')).toHaveCSS('opacity', '1');
+  await expect(page.getByRole('heading', { name: '연결된 지식에서 답을 찾으세요.' })).toBeVisible();
   await expect(page.getByRole('region', { name: '먼저 데이터를 이어 주세요' })).toHaveCount(0);
-  // Laid out in its places, not to be sent until its sources are read (the
-  // panel is not held inert for them).
+  // Source discovery still controls setup and asking.
   await expect(page.getByLabel('질문', { exact: true })).toBeDisabled();
   release();
   await expect(page.getByRole('region', { name: '먼저 데이터를 이어 주세요' })).toBeVisible();

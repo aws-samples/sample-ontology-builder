@@ -1,7 +1,6 @@
 import { useCollections, useWebSources } from '../documents/useDocumentLibrary';
 import { useQuery } from '@tanstack/react-query';
 import { isAbsent } from '../../components/LoadError';
-import { fallthroughsApi } from '../../lib/fallthroughs';
 import { knowledgeApi } from '../../lib/knowledge';
 import { projectsApi } from '../../lib/projects';
 import { keys } from '../../lib/query-keys';
@@ -11,7 +10,7 @@ import { useKnowledgeRead } from '../../lib/useKnowledge';
 
 /**
  * What the project page reads: the project, its sources, knowledge, documents, changes,
- * versions and recent reach, and for editors the questions the QuerySpec passed on.
+ * versions and recent reach.
  * Project access gates the page; secondary reads keep their own loading and error states.
  */
 export function useProjectReads(projectId: string) {
@@ -30,12 +29,6 @@ export function useProjectReads(projectId: string) {
   const collections = useCollections(projectId, project.isSuccess);
   const webSources = useWebSources(projectId, project.isSuccess);
   const canImprove = project.data !== undefined && project.data.role !== 'viewer';
-  // Questions the QuerySpec passed on: editors see what it should learn next.
-  const passedOn = useQuery({
-    queryKey: keys.fallthroughs(projectId),
-    queryFn: ({ signal }) => fallthroughsApi.report(projectId, false, signal),
-    enabled: canImprove,
-  });
   const changes = useQuery({
     queryKey: keys.knowledge.changes(projectId),
     queryFn: ({ signal }) => knowledgeApi.changes(projectId, signal),
@@ -70,7 +63,6 @@ export function useProjectReads(projectId: string) {
     documents,
     collections,
     webSources,
-    passedOn,
     changes,
     recent,
     versions,

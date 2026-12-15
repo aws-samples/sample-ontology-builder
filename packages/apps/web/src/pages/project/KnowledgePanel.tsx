@@ -193,18 +193,20 @@ export function KnowledgePanel({
       >
         <GitBranch size={16} aria-hidden="true" />
         <strong>{t('panel.knowledge')}</strong>
-        <span>
-          {sourceKnowledge?.indexed?.nodes
-            ? t('panel.sourceCounts', {
-                nodes: sourceKnowledge.indexed.nodes,
-                edges: sourceKnowledge.indexed.edges,
-              })
-            : t('panel.counts', {
-                concepts: graph?.concepts.length ?? 0,
-                metrics: metrics.length,
-                terms: snapshot?.terms?.length ?? 0,
-              })}
-        </span>
+        {!loading && (
+          <span>
+            {sourceKnowledge?.indexed?.nodes
+              ? t('panel.sourceCounts', {
+                  nodes: sourceKnowledge.indexed.nodes,
+                  edges: sourceKnowledge.indexed.edges,
+                })
+              : t('panel.counts', {
+                  concepts: graph?.concepts.length ?? 0,
+                  metrics: metrics.length,
+                  terms: snapshot?.terms?.length ?? 0,
+                })}
+          </span>
+        )}
         <ChevronDown size={15} aria-hidden="true" />
       </button>
       <div id={bodyId} className="deck-body">

@@ -11,7 +11,7 @@ For a connected warehouse the rows stay where they are. Every query runs in Athe
 
 | Path | Table data copied into Knoria's account | Notes |
 |---|---|---|
-| AWS Glue Data Catalog, S3 Tables, Athena catalogs | No | Read in place, through an assumed role when the catalog is in another account |
+| AWS Glue Data Catalog, S3 Tables, existing relational database catalogs | No | Read in place, through an assumed role when the catalog is in another account |
 | Managed JDBC connection | No | The database is read through an Athena connector in the install's own account |
 | File upload (CSV, JSON) | Yes | The files are the data: they are converted to Parquet tables in a Glue database that Knoria owns |
 | Warehouse copy | Yes | A one-time copy made by an operator (a person who deploys and administers Knoria); not offered in the connect dialog |
@@ -26,41 +26,33 @@ A stored source has one of four kinds. The kind tells where the tables are and w
 
 | `kind` | Tables | Where queries run |
 |---|---|---|
-| `athena_glue` | Read in place through Athena: Glue databases, namespaces of an S3 table bucket, or the databases of an Athena catalog | The source's own workgroup and result location |
+| `athena_glue` | Read in place through Athena using the catalog saved with the connection | The source's own workgroup and result location |
 | `csv_upload` | CSV files uploaded to Knoria, one table per file | Knoria's Athena workgroup for file sources |
 | `file_upload` | CSV and JSON files uploaded to Knoria | Same as `csv_upload` |
 | `warehouse_copy` | A warehouse copied once into Knoria's account by an operator | Knoria's Athena workgroup for copies |
 
-The **Connect data** dialog offers five choices. The first four are saved as `athena_glue`, with a `connection` value that records how the catalog is reached.
+The **Connect data** dialog offers four choices. Athena runs SQL queries for each source, including uploaded files.
 
-| Choice in the dialog | Saved as | Catalog read from |
+| Choice | Source kind | What to select |
 |---|---|---|
-| AWS Glue Data Catalog | `athena_glue`, `connection: glue` | Glue databases |
-| S3 Tables | `athena_glue`, `connection: s3tables` | Namespaces of an S3 table bucket (`s3tablescatalog/<bucket>`) |
-| Relational database | `athena_glue`, `connection: jdbc` | An Athena catalog on a PostgreSQL, MySQL, SQL Server or Redshift database |
-| Other Athena connectors | `athena_glue`, `connection: connector` | An Athena catalog made with a federated connector |
-| Upload files (CSV files when JSON upload is off) | `file_upload` (`csv_upload`) | The uploaded files |
+| AWS Glue Data Catalog | `athena_glue`, `connection: glue` | Databases in the account's Glue catalog |
+| S3 Tables | `athena_glue`, `connection: s3tables` | An S3 table bucket and its namespaces (`s3tablescatalog/<bucket>`) |
+| Relational database | `athena_glue`, `connection: jdbc` | A supported AWS database in the installation account, or the name of an existing JDBC catalog |
+| Upload files (CSV files when JSON upload is off) | `file_upload` (`csv_upload`) | Local files to import |
 
-```
-Connect data
-  ├─ AWS Glue Data Catalog ───┐
-  ├─ S3 Tables ───────────────┤
-  ├─ Relational database ─────┼→ Which AWS account? → 1. Data list → 2. Choose databases to import
-  ├─ Other Athena connectors ─┘
-  └─ Upload files → preview table names and column types → import to Parquet
-                                   ↓
-        Catalog captured → source saved → first analysis starts
-```
+- **AWS Glue Data Catalog and S3 Tables.** Choose the AWS account and region. For S3 Tables, enter the table bucket name. Fetch the available databases or namespaces and select the ones to analyze.
+- **Relational database.** A project owner can select a discovered database, choose database credentials, review the proposed changes and create its connector when managed connections are enabled. Select schemas to start analysis. If you already have a JDBC catalog, choose **Advanced (enter manually)**. Installations without managed connections show the catalog form directly.
+- **Upload files.** Select files, review the table names and columns, and import. Knoria converts the data to Parquet and queries the new tables in Athena.
 
 Connecting and capturing are one step: a source whose catalog cannot be captured is not saved. A source gets an ID of the form `source-<12 hex>` and a name of up to 80 characters. Each capture is written as a new file (`projects/<project_id>/sources/<source_id>/catalog/<stamp>.json`) and never overwrites an earlier one. **Capture tables again** reads the catalog of an `athena_glue` source again; if that fails, the previous catalog stays in use and the error is recorded on the source.
 
-![The Connect data dialog with its five choices](../assets/connect-source.png)
+![Connect data with choices for Glue, S3 Tables, a relational database and file uploads](../assets/connect-source.png)
 
 ---
 
 ## Connecting Another AWS Account
 
-Choose **Another AWS account** to read a Glue catalog, an S3 table bucket or an Athena catalog that belongs to a different account. Knoria reads it by assuming an IAM role created in that account. This page calls that account the customer account and that role the customer role.
+Choose **Another AWS account** to read a Glue catalog, an S3 table bucket or a relational database with an existing JDBC catalog in another account. Knoria reads it by assuming an IAM role created in that account. This page calls that account the customer account and that role the customer role.
 
 1. In **Connect data**, choose the method, then **Another AWS account**. The dialog shows two values to copy: **Role to trust** (the ARN of the install's worker role, the IAM role with which Knoria assumes the customer role) and **External ID** (`knoria-<project_id>`).
 2. In the account that owns the data, create an IAM role with the trust policy below, using those two values.

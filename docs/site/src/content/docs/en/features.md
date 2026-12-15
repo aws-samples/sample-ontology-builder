@@ -51,9 +51,9 @@ The tables of a database are the first kind of source. A project connects them, 
 
 ### Connecting Data
 
-A data source is a set of tables that a project reads. A connected warehouse is read where it is: every query runs in Athena in the account that owns the data, through an IAM role that the account controls.
+A data source is a set of tables that a project reads. Knoria runs SQL in Athena for every source, including uploaded files. Connected tables stay in place.
 
-- The **Connect data** dialog offers the AWS Glue Data Catalog, S3 Tables, a relational database (PostgreSQL, MySQL, SQL Server or Redshift, through an Athena connector), other Athena connectors, and a file upload
+- Use **Connect data** to choose AWS Glue Data Catalog, S3 Tables, a relational database or a file upload
 - A catalog in another AWS account is read through an assumed role with a per-project External ID
 - Uploaded CSV and JSON files become Parquet tables in a Glue database that Knoria owns
 - Documents that describe the data (schema workbooks, glossaries) can be attached as source context, and the analysis then interprets the tables with their descriptions. Only the descriptions a person has reviewed are used

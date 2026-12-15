@@ -74,7 +74,7 @@ export function Conversation({
   documentReady = false,
   hasDocuments = false,
   sourceCount,
-  sourcesKnown,
+  setupKnown,
   running,
   canEdit,
   canConnect,
@@ -92,8 +92,8 @@ export function Conversation({
   hasDocuments?: boolean;
   /** How many sources the project has, and an analysis under way: for its first steps. */
   sourceCount: number;
-  /** Whether its sources have been read yet: until then, nothing is said of what it lacks. */
-  sourcesKnown: boolean;
+  /** Only offer setup once the project’s sources and document libraries establish it is needed. */
+  setupKnown: boolean;
   running: AnalysisRun | undefined;
   /** Who may join data to the project (an editor). */
   canConnect: boolean;
@@ -386,8 +386,11 @@ export function Conversation({
     ((knowledge.isSuccess && (!hasDocuments || Boolean(knowledge.data?.snapshot.tables.length))) ||
       (useAgent && (knowledge.isSuccess || documentReady))) &&
     routeReady;
-  // No source yet, or no knowledge applied from them yet.
-  const starting = !hasDocuments && (!enabled || (knowledge.isError && isAbsent(knowledge.error)));
+  const preparing = enabled && (knowledge.isPending || options.isPending);
+  const canDraft =
+    enabled && knowledge.isPending && !readUnavailable && (!current || questions.isSuccess);
+  const starting =
+    setupKnown && !hasDocuments && (!enabled || (knowledge.isError && isAbsent(knowledge.error)));
   // One question at a time: the next waits for this one's answer.
   const answering =
     availability.busy ||
@@ -500,13 +503,9 @@ export function Conversation({
     onAskReady?.(send);
   });
 
-  // Not read yet, the page or this conversation: neither the way to begin nor a greeting,
-  // only that it comes.
+  // A new conversation has no history to wait for. A selected thread waits for its own read.
   const unread =
-    arriving ||
-    (!sourcesKnown && !documentReady) ||
-    (enabled && knowledge.isPending && !documentReady) ||
-    Boolean(current && questions.isPending && !pending);
+    arriving || Boolean(current && !pending && questions.isPending && (enabled || !setupKnown));
   const showRefreshFailure = Boolean(
     current &&
     questions.isError &&
@@ -525,7 +524,7 @@ export function Conversation({
         knowledgePanel={knowledgePanel}
         key={readUnavailable ? 'blocked' : 'readable'}
         projectId={projectId}
-        ready={!arriving && (!enabled || !conversations.isPending)}
+        ready={!arriving && (enabled ? conversations.isSuccess : setupKnown)}
         conversations={conversations.data?.conversations ?? []}
         current={current}
         onPick={setCurrent}
@@ -577,11 +576,12 @@ export function Conversation({
               <>
                 <KnowledgeMark className="question-mark" drawing={unread} />
                 <h1 aria-hidden={unread || undefined}>{t('page.welcome')}</h1>
-                <p aria-hidden={unread || undefined}>{t('page.welcomeCaption')}</p>
-                {unread && (
-                  <p className="visually-hidden" role="status">
+                {unread ? (
+                  <p className="question-loading-status" role="status">
                     {t('page.loadingProject')}
                   </p>
+                ) : (
+                  <p>{t('page.welcomeCaption')}</p>
                 )}
               </>
             ) : (
@@ -763,6 +763,8 @@ export function Conversation({
               ) : undefined
             }
             arriving={arriving}
+            canDraft={canDraft}
+            loading={(!setupKnown && !enabled) || preparing}
             ready={ready}
             answering={answering}
             followUp={Boolean(current)}
