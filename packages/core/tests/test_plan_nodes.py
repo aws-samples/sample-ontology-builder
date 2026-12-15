@@ -1,5 +1,5 @@
 """The invariants that are types: a constructor refuses the plan that breaks one
-(COMPILER-DESIGN.md §2.2, §2.4: I2, I4, I7, I8), and what a plan consumed is read from
+(query-compiler.md, I2, I4, I7, I8), and what a plan consumed is read from
 its nodes' sources."""
 
 import sys

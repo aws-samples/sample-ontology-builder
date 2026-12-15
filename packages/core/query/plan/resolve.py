@@ -1,4 +1,4 @@
-"""resolve: QuerySpec + KnowledgeSnapshot -> BoundSpec (COMPILER-DESIGN.md §2.1).
+"""resolve: QuerySpec + KnowledgeSnapshot -> BoundSpec (query-compiler.md).
 
 Every name becomes a knowledge object; what the knowledge does not bind to one thing is
 a coded ResolveError, never a guess. A measure's time dimension is its metric's own

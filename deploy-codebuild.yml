@@ -30,7 +30,7 @@ Resources:
       # assumes the bootstrap roles. Instead of the managed PowerUserAccess, the policy
       # names the services the Knoria stacks hold, and IAM only for the bootstrap roles and
       # the install's (Knoria-<id>-Worker and the stacks' Knoria-<id>-*). It is
-      # docs/deployment/iam/codebuild-policy.json, statement for statement
+      # docs/operations/iam/codebuild-policy.json, statement for statement
       # (scripts/tests/test_cloudshell_deploy.py keeps the three the same).
       Policies:
         - PolicyName: knoria-deploy

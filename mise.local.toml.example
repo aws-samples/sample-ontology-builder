@@ -8,5 +8,5 @@
 # KNORIA_ANSWER_STREAM = "1"
 
 # Enable stopping questions only once the rollback release reads cancelled
-# questions (docs/RUNBOOK.md); unset or "0" leaves it off.
+# questions (docs/operations/runbook.md); unset or "0" leaves it off.
 # KNORIA_STOP_QUESTIONS = "1"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Knoria: deploy every stack into this AWS account, from AWS CloudShell
-# (docs/DEPLOY-CLOUDSHELL.md). Made for a first deploy into a new, empty account;
+# (docs/operations/deployment.md). Made for a first deploy into a new, empty account;
 # run again, it updates what is there.
 #
 # Flow:
@@ -178,7 +178,7 @@ if [[ -n "$SHOW_INFO" ]]; then
     echo "MCP URL:       $mcp"
     echo "MCP client ID: $(app_output McpClientId)"
   else
-    echo "Remote MCP:    off (KNORIA_REMOTE_MCP=0; docs/MCP.md)"
+    echo "Remote MCP:    off (KNORIA_REMOTE_MCP=0; docs/engineering/mcp.md)"
   fi
   exit 0
 fi
@@ -522,7 +522,7 @@ echo ""
 echo "cdk deploys every change without asking (--require-approval never): the roles,"
 echo "policies and security groups of all the stacks are approved by answering yes here."
 echo "Fixed monthly cost before use: Neptune Serverless (1 NCU floor) and the WAF, about"
-echo "\$140-160${WITH_ONTOP:+, and Ontop about \$100 more} (docs/DEPLOY-STAGES.md)."
+echo "\$140-160${WITH_ONTOP:+, and Ontop about \$100 more} (docs/operations/deployment.md)."
 if [[ -z "$ASSUME_YES" ]]; then
   read -r -p "Deploy? (y/N): " answer
   [[ "${answer:0:1}" == [yY] ]] || { echo "Not deployed."; exit 0; }

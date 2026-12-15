@@ -1,4 +1,4 @@
-"""Resolve a docs/SECURITY-CHANGES.md merge conflict when both sides only appended entries:
+"""Merge append-only entries in docs/operations/security-changes.md:
 every hunk keeps HEAD's lines, then the other side's lines not already in HEAD's.
 Anything else in a hunk (a changed or removed row) is refused: exit 1, file untouched."""
 

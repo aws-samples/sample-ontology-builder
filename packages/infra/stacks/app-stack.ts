@@ -206,13 +206,13 @@ export interface AppStackProps extends StackProps {
    */
   originCheck?: 'off' | 'report' | 'enforce';
   /**
-   * The OriginVerify version CloudFront and the API take (docs/RUNBOOK.md, rotating it):
+   * The OriginVerify version CloudFront and the API take (docs/operations/security.md, rotating it):
    * a new one given, both are updated with it; none, the current one.
    */
   originSecretVersion?: string;
   /**
    * The key generations of the new DB user password's field-level encryption kept, and
-   * the one CloudFront encrypts with (docs/RUNBOOK.md, replacing the key). An install's
+   * the one CloudFront encrypts with (docs/operations/security.md, replacing the key). An install's
    * only, as the managed connections are.
    */
   passwordKeyGenerations?: string[];
@@ -412,7 +412,7 @@ export class AppStack extends Stack {
     apiFunction.addEnvironment('KNORIA_REALTIME', props.realtime ? '1' : '0');
     apiFunction.addEnvironment('KNORIA_REALTIME_TABLE_NAME', realtime.table.tableName);
     apiFunction.addEnvironment('KNORIA_REALTIME_URL', realtime.url);
-    // What their calls need (docs/aws-calls.txt), no more: CDK's grantReadWriteData and
+    // What their calls need (docs/operations/iam/aws-calls.txt), no more: CDK's grantReadWriteData and
     // grantReadWrite add streams, table descriptions and object locks and tags.
     grantItems(props.table, apiRole);
     grantItems(props.table, workerRole, [...ITEMS, 'dynamodb:Scan']);
@@ -634,7 +634,7 @@ export class AppStack extends Stack {
     // Its own role: the graph's only writer. It reads the published Turtle and records
     // whether the version loaded.
     const graphLoaderRole = graphLoader.role!;
-    // Exactly what it does (docs/narrow-roles.json): reads a version's record and its
+    // Exactly what it does (docs/operations/iam/narrow-roles.json): reads a version's record and its
     // Turtle, says whether it loaded; no more of the table or the buckets.
     grantItems(props.table, graphLoaderRole, [
       'dynamodb:GetItem',
@@ -1444,7 +1444,7 @@ export class AppStack extends Stack {
     // share, at least its turn's floor of 30 // lanes) and reads twice that many, so a
     // long document widens as the other lanes finish and narrows as they fill. Each call
     // reserves its input and its maxTokens from Sonnet's tokens-a-minute quota as it
-    // starts: 30 at once are well inside it (docs/DOCUMENT-COLLECTIONS.md).
+    // starts: 30 at once are well inside it (docs/engineering/sources-and-documents.md).
     const inWaves = (name: string, items: string, map: MapState, then: IChainable) => {
       const wave = stage(
         `${name}Wave`,
@@ -2477,7 +2477,7 @@ export class AppStack extends Stack {
         resources: this.modelArns([props.llmModelId]),
       }),
     );
-    // Exactly what it does (docs/narrow-roles.json): the stores it reads and writes
+    // Exactly what it does (docs/operations/iam/narrow-roles.json): the stores it reads and writes
     // through the API's code, knowledge it publishes, and document analyses it reads
     // (kept beside the documents); no deletion of files, no member changes.
     grantItems(props.table, steward.role, [
@@ -2737,7 +2737,7 @@ export class AppStack extends Stack {
     const searchers = [apiRole, workerRole, ...(mcp ? [mcp.role] : []), answerer.role];
     if (searchBackend === 's3vectors') {
       // The vector bucket and its indexes: each role what its adapter class asks of them
-      // (s3vectors_search.py RUNS_AS, docs/aws-calls.txt). A query returning or filtering
+      // (s3vectors_search.py RUNS_AS, docs/operations/iam/aws-calls.txt). A query returning or filtering
       // by metadata needs GetVectors beside QueryVectors.
       const bucket = this.formatArn({
         service: 's3vectors',

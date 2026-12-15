@@ -13,7 +13,7 @@ const RUNTIME = Runtime.PYTHON_3_14;
 const BUNDLING = 'uv-no-cache-2';
 
 // The libraries every app's bundle installs beside the app: packages/<name>, each its
-// folder (docs/ARCHITECTURE.md).
+// folder (docs/engineering/architecture.md).
 const LIBRARIES = ['core', 'application', 'adapters'];
 // A library only the apps that name it install (workspacePackages): the MCP contract, so
 // that the MCP SDK and its server stack stay out of every other bundle.

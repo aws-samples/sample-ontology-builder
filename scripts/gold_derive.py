@@ -15,8 +15,8 @@ answer, or the gold written before:
   where they differ and B is right is a defect of it.
 The project's data goes to Claude models only: A and B are one model family with
 different prompts, and every gold says so.
-Both read the definitions of meaning (docs/COMPILER-DESIGN.md §2.3). The sampling
-setting is the model's own (the models refuse `temperature`); each prompt's digest and
+Both read the compiler semantics in scripts/gold_inputs/compiler_semantics.ko.txt.
+The sampling setting is the model's own (the models refuse `temperature`); each prompt's digest and
 each model id are kept with its SQL.
 
 `agree` runs both SQLs where the project's data lives (the deployed worker's source
@@ -127,9 +127,9 @@ given."""
 
 
 def _definitions() -> str:
-    text = (ROOT / "docs" / "COMPILER-DESIGN.md").read_text(encoding="utf-8")
-    start = text.index("### 2.3")
-    return text[start : text.index("### 2.4", start)]
+    # The writer prompt separates the definitions and the catalog with a blank line.
+    rules = ROOT / "scripts" / "gold_inputs" / "compiler_semantics.ko.txt"
+    return rules.read_text(encoding="utf-8") + "\n"
 
 
 def published(snapshot: Any) -> dict[str, Any]:

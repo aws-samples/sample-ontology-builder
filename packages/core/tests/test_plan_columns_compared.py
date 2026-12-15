@@ -1,4 +1,4 @@
-"""Two columns of the same row compared (COMPILER-DESIGN.md definition table cond.columns): an
+"""Two columns of the same row compared (compiler_semantics.ko.txt, cond.columns): an
 origin and a destination that differ, a day sent before the day received, a column of the row
 with one an N:1 join reaches; their SQL run on DuckDB as Trino runs it and counted alike by
 the interpreter (tests/oracle), a row of no value on either side in no comparison, and two

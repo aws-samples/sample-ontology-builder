@@ -20,7 +20,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).parents[2]
-IAM = ROOT / "docs/deployment/iam"
+IAM = ROOT / "docs/operations/iam"
 
 
 class _CloudFormationLoader(yaml.SafeLoader):
@@ -281,7 +281,7 @@ def test_an_installs_search_bucket_carries_its_account_and_a_deployed_one_keeps_
 def test_an_install_names_no_development_host_and_no_git_host_of_ours():
     """A CloudShell install fetches nothing from our GitLab (its sources: a zip, S3, a public
     Git URL), and registers no localhost callback."""
-    for name in (*CLOUDSHELL_FILES, "docs/DEPLOY-CLOUDSHELL.md"):
+    for name in (*CLOUDSHELL_FILES, "docs/operations/deployment.md"):
         assert "gitlab" not in (ROOT / name).read_text().lower(), name
     assert "localhost" not in "\n".join(_code_lines("deploy.sh"))
 
@@ -455,12 +455,10 @@ def test_the_app_region_reaches_cdk_from_the_build_and_main_ts_fixes_only_the_ed
 
 
 def test_the_deploy_guide_lists_the_menus_regions():
-    guide = (ROOT / "docs/DEPLOY-CLOUDSHELL.md").read_text()
-    listed = guide[guide.index("### 리전 고르기") :]
-    listed = listed[: listed.index("\n## ")]
-    assert _REGION_NAME.findall(listed.split("(2026-10-28에 읽음):")[1].split("preflight")[0]) == (
-        _region_list()
-    )
+    guide = (ROOT / "docs/operations/deployment.md").read_text()
+    section = guide.split("### Region menu\n", 1)[1].split("\n## ", 1)[0]
+    menu = section.split("```text\n", 1)[1].split("\n```", 1)[0]
+    assert _REGION_NAME.findall(menu) == _region_list()
 
 
 # --------------------------------------------------------------------------

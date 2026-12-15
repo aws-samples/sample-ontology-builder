@@ -1,4 +1,4 @@
-"""Which buckets of a time breakdown are its rows (COMPILER-DESIGN empty.zero, 2026-12-08
+"""Which buckets of a time breakdown are its rows (compiler_semantics.ko.txt empty.zero, 2026-12-08
 user ruling): those a group has rows in, as GROUP BY keeps them, unless the question asks
 for every bucket of the calendar (fill: a bucket of no rows a 0). A figure read along time
 reads the calendar either way, and the rows are cut after it. The review's minimal case:

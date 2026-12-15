@@ -1,5 +1,5 @@
-"""A value an exact comparison writes, read as the column stores it (COMPILER-DESIGN.md
-definition table cond.stored_value, core/query/stored_values.py): its SQL run on DuckDB as
+"""A value an exact comparison writes, read as the column stores it (compiler_semantics.ko.txt,
+cond.stored_value, core/query/stored_values.py): its SQL run on DuckDB as
 Trino runs it over values stored padded, unpadded and padded differently, each answer held
 to the interpreter's count (tests/oracle, D42), and what the answer says of it."""
 

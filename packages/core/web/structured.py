@@ -1,5 +1,5 @@
-"""A web page of a structured tier read by code, no model (docs/web-sources/STRATEGY.md
-§3): release notes, knowledge base articles and FAQs (tier C), references, code and API
+"""A web page of a structured tier read by code, no model (docs/engineering/web-sources.md):
+release notes, knowledge base articles and FAQs (tier C), references, code and API
 specifications (tier D).
 
 Such a page says its facts in its structure: a version or a question as a heading, its

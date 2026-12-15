@@ -26734,7 +26734,7 @@
      "name"
     ],
     "title": "Individual",
-    "description": "A named thing definitions speak of (\"스타벅스\", \"강남역\"): one item every definition\nnaming it points to, with its own other words and languages, later bound to a value\nof the data. `kind_of`: the concept or defined concept it is one of (a brand), when\nsaid (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md, decisions)."
+    "description": "A named thing definitions speak of (\"스타벅스\", \"강남역\"): one item every definition\nnaming it points to, with its own other words and languages, later bound to a value\nof the data. `kind_of`: the concept or defined concept it is one of (a brand), when\nsaid (docs/engineering/architecture.md)."
    },
    "IndividualAdd": {
     "properties": {
@@ -30591,7 +30591,7 @@
      "text"
     ],
     "title": "NarrationView",
-    "description": "A narration line as served with its turn (docs/AGENT-PROGRESS-EVENTS.md): its\nsentence in the turn's language, as the stream's `narration` event said it."
+    "description": "A narration line as served with its turn (docs/engineering/agents.md): its\nsentence in the turn's language, as the stream's `narration` event said it."
    },
    "Near": {
     "properties": {
@@ -35257,7 +35257,7 @@
      "unit"
     ],
     "title": "RelationParameter",
-    "description": "The value a relation holds when it is used (\"근처\": a distance in metres): its name,\nits unit, and the value a person set as its default, offered (never applied unasked)\nwherever the relation is used (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4)."
+    "description": "The value a relation holds when it is used (\"근처\": a distance in metres): its name,\nits unit, and the value a person set as its default, offered (never applied unasked)\nwherever the relation is used (docs/engineering/architecture.md)."
    },
    "RelationProposal": {
     "properties": {
@@ -35328,7 +35328,7 @@
      "range_table"
     ],
     "title": "RelationRealization",
-    "description": "How the data says a relation holds (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4, §7),\nreviewed like a join: `distance_within`, a row of `domain_table` is in the relation\nwith a row of `range_table` when the straight-line distance on the sphere between their\ncoordinates (each table's TableKnowledge.geo) is within the value a use of the relation\nholds, in metres. One relation may be realized between several pairs of tables (근처:\napartments to stations, apartments to stores); a use reads the pair of its own."
+    "description": "How the data says a relation holds (docs/engineering/architecture.md),\nreviewed like a join: `distance_within`, a row of `domain_table` is in the relation\nwith a row of `range_table` when the straight-line distance on the sphere between their\ncoordinates (each table's TableKnowledge.geo) is within the value a use of the relation\nholds, in metres. One relation may be realized between several pairs of tables (근처:\napartments to stations, apartments to stores); a use reads the pair of its own."
    },
    "RelationRealize": {
     "properties": {
@@ -36533,7 +36533,7 @@
      "value"
     ],
     "title": "RowsHaving",
-    "description": "What a subject's rows in the other table come to, compared with a number (bought\n100 or more over a period, held 500 or more on a day): whom a population keeps\n(COMPILER-DESIGN.md §2.3 정의 표 `rows_in.having`)."
+    "description": "What a subject's rows in the other table come to, compared with a number (bought\n100 or more over a period, held 500 or more on a day): whom a population keeps\n(compiler_semantics.ko.txt, `rows_in.having`)."
    },
    "RowsIn": {
     "properties": {
@@ -39965,7 +39965,7 @@
      "percents"
     ],
     "title": "TopShare",
-    "description": "Of an inner query's rows, those in the top percents by an inner figure, within each\nouter group, each percent a row of the answer (COMPILER-DESIGN.md §2.3 정의 표\n`over.top_share`): the measures ranked_by that figure count only them."
+    "description": "Of an inner query's rows, those in the top percents by an inner figure, within each\nouter group, each percent a row of the answer (compiler_semantics.ko.txt,\n`over.top_share`): the measures ranked_by that figure count only them."
    },
    "TranslationRecord": {
     "properties": {

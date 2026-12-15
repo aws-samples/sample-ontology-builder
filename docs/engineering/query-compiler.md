@@ -1,0 +1,63 @@
+# QuerySpec compiler
+
+A QuerySpec describes the population, dimensions, measures and conditions of an answer. The compiler binds those references to a project’s knowledge snapshot, checks that the operations have a defined meaning, and renders read-only Trino SQL. The returned plan also records its reads, output roles and interpretation notes.
+
+## From a question to a query
+
+| Stage | Responsibility |
+| --- | --- |
+| Resolve | Bind tables, fields, metrics, sources, relationship paths, units and periods. Return a diagnostic when a choice is ambiguous. |
+| Plan | Build an immutable logical plan. Each node retains the source field in the spec so a diagnostic can identify the failed operation. |
+| Check | Validate grain, rules, comparison scopes, date windows and joins across nodes. Each requested operation must be accounted for. |
+| Rewrite | Share compatible scans, push predicates into the correct scope and restrict physical partitions to the read range. |
+| Lower and render | Generate the SQL, column order, public explanation and notes from the plan. The execution firewall checks the actual SQL against the visible catalog. |
+
+The planner lives in `packages/core/query/plan`. Record listings use their declared record source. An aggregate over multiple facts computes each measure at its own grain before joining results on their common dimensions. For example, joining order lines directly to multiple payments per order could count a payment once per line. A plan that sums payments must preserve the grain of the payment records through the join.
+
+## Predicates, populations and arithmetic
+
+- A measure's own conditions restrict the rows contributing to that measure. A question-wide condition restricts the population for all its measures. Moving a condition across this boundary can change another column even when the row labels stay the same.
+- Negative value filters such as `!=` and `not in` retain NULL values under the complement semantics of QuerySpec. An explicit `is null` selects missing values. Column-to-column comparisons, numeric expressions and grouped conditions retain their own defined NULL behavior.
+- A row-level exclusion applies to its table. An entity exclusion follows verified relationships to referring records. Apply row rules before windows, ranks, gaps and membership tests. A NULL membership key cannot establish either presence or absence in the related data.
+- A sum or row count can be added across disjoint groups. Distinct counts require proof that group membership is disjoint at the counted key. An average, ratio or percentile must use its underlying observations when reaggregated.
+- A conditional measure evaluates each row's condition before aggregation. A grouped comparison evaluates the group result. Nested plans retain the inner measure's grain. Values of zero, missing measurements, missing periods and groups outside the read range each have different meanings.
+- For row exclusion on fallback SQL, follow columns through aliases, CTEs, subqueries and corresponding positions of UNION branches. Window outputs used for ordering or selection also contribute dependencies. If different aggregates require incompatible exclusions, the scoped executor refuses the query. `COUNT(*)` depends on every eligible input row.
+
+## Dates, grouping and selection
+
+A measure uses its own event or state date. Date partition pruning is a physical optimization and must preserve the meaning of that date. Snapshot measures distinguish a state on one day from events across a period. A related daily snapshot must correspond to the date of the measured row when the plan relies on that relationship.
+
+A report's date range controls the rows displayed. A preceding period may be read to compute a comparison or rolling statistic. Empty buckets within covered data can be shown explicitly with `fill`. Counts and sums for those empty buckets are zero, while an undefined statistic such as an empty average is NULL. A bucket outside observed coverage does not gain a measurement from the calendar alone.
+
+The compiler applies rank, top, offset and display limits at their declared stage. Rounding for presentation can create ties in the visible numbers, so the ranking expression and the number of decimals shown have separate roles. See [Answer contracts](answer-contracts.md).
+
+## Explicit relationship paths
+
+An explicit `via` names the relationships the writer used. A `path.invalid` failure may qualify for one rewrite when the failing field, source and destination are known, it is the only explicit reference to the destination, and exactly one eligible directed path exists before coverage-based filtering. The path must pass the normal relationship and reachability checks. A replay or a relationship confirmed by a person retains its existing checks.
+
+The diagnostic supplies the affected field and current catalog references. The writer may correct the specified path or ask which role the person means. Acceptance checks that the new path equals the eligible path and that other executable fields stayed the same. Recompilation, the firewall and answer review still apply. Ambiguous roles can therefore lead to a clarification even when the graph has a structurally valid path.
+
+## Current membership counts
+
+For a question such as “Count last month’s distinct orders by each customer's current program,” the event period applies to orders and the membership lookup uses current program records. The supported shape follows facts to an entity, then through a bridge to a classification. It requires a verified single fact key and classification key, verified relationships within one source, and a distinct count grouped on that classification.
+
+The plan first obtains every eligible fact, then deduplicates `(fact key, classification key)` pairs. Multiple memberships can put the same fact in different categories. Unclassified facts remain a separate group and the answer notes their count even when a top-N display hides the group. A request for membership at event time needs historical relationships. The current-membership writer preserves that request for a supported plan or a refusal.
+
+| Installation setting | Function |
+| --- | --- |
+| `KNORIA_SPEC_ENGINE=llm` | Standard writer. |
+| `KNORIA_SPEC_ENGINE=llm_membership` | Writer for explicit version 1 membership declarations including `time_basis` and `null_policy`. |
+| `KNORIA_MEMBERSHIP_WRITES=0` or `1` | Deployment switch for writing and executing newly authored membership specs. The deployment tools accept these exact values. |
+
+Deploy readers with writes off first. Check the live Lambda readers, active AgentCore version and any installed MCP reader before enabling the writer with `deploy-app`. The first activation creates the `membership-writes-v1` tag in the remote repository. Preserve this tag through partial deployments. After activation, rollback requires a version that can read version 1 even if writes are disabled again. A compatible reader with writes disabled can still read existing answers.
+
+## Verification
+
+The independent interpreter under `packages/core/tests/oracle` computes expected answers from rows and knowledge. Differential tests compare those values to compiled SQL. Metamorphic tests check properties such as additivity for a verified key, preservation under partition pruning, empty calendar buckets and the effect of exclusions on funnels.
+
+```sh
+KNORIA_ORACLE=1 uv run pytest packages/core/tests/oracle
+uv run pytest packages/core/tests/test_definition_premises.py scripts/tests/test_gold_derive.py
+```
+
+The two reference-SQL writers in `scripts/gold_derive.py` share a frozen evaluation input. Its original UTF-8 text preserves identical requests when historical runs are replayed. The definition table records which metamorphic relations rely on each named premise. [Evaluation input](../../scripts/gold_inputs/compiler_semantics.ko.txt)

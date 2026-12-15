@@ -200,7 +200,7 @@ class Gap(BaseModel):
 class RowsHaving(BaseModel):
     """What a subject's rows in the other table come to, compared with a number (bought
     100 or more over a period, held 500 or more on a day): whom a population keeps
-    (COMPILER-DESIGN.md §2.3 정의 표 `rows_in.having`)."""
+    (compiler_semantics.ko.txt, `rows_in.having`)."""
 
     aggregation: Literal["sum", "count", "count_distinct", "avg", "min", "max"]
     column: str | None = Field(default=None, description="그 테이블의 컬럼. 행 수(count)면 null")
@@ -298,7 +298,7 @@ class RowsIn(BaseModel):
     )
     # A range of days after this row's date (`of`), not a period later: the other rows' `date` from
     # start_days (in) to end_days (out) days after it ("within 7 days of the subject's signup": 0,
-    # 7). Read by the plan compiler only (COMPILER-DESIGN.md §2.3 definition table,
+    # 7). Read by the plan compiler only (compiler_semantics.ko.txt,
     # `rows_in.range`): the model's schema leaves it out until it is widened for it (a prompt change
     # of its own).
     start_days: SkipJsonSchema[int | None] = None
@@ -1239,7 +1239,7 @@ class MeasureCompare(BaseModel):
 
 class TopShare(BaseModel):
     """Of an inner query's rows, those in the top percents by an inner figure, within each
-    outer group, each percent a row of the answer (COMPILER-DESIGN.md §2.3 정의 표
+    outer group, each percent a row of the answer (compiler_semantics.ko.txt,
     `over.top_share`): the measures ranked_by that figure count only them."""
 
     percents: list[FiniteFloat] = Field(

@@ -2,13 +2,10 @@
 characters each, model calls at one a section (core.documents.prepare's
 MAX_SECTION_CHARS), and the price under each scenario's model and depth per tier.
 
-The prices are core.bedrock's (per million tokens, STRATEGY.md §0's too). The depth of a
-reading is its output tokens per token of page text. The document reading (read_segment)
-was measured on 90 pages (STRATEGY.md §10): Sonnet 5.5 writes about 3.3 times what it
-reads, Haiku 5.5 about 6.6; a summary with its key statements is assumed a third. Every
-call also sends the fixed prompt (system prompt, tool schema, the ontology), about 6,800
-tokens, and the reading path sends it with no cache point: at the input price unless
-`prompt_cached`."""
+Prices come from core.bedrock. The default output estimates are 3.3 tokens per token
+of page text for Sonnet and 6.6 for Haiku. The summary scenario uses one third. A call
+also sends the fixed system prompt, tool schema and ontology. The estimate prices that
+prefix as fresh input unless `prompt_cached` is set. See docs/engineering/web-sources.md."""
 
 from dataclasses import asdict, dataclass, field
 from math import ceil
@@ -17,7 +14,8 @@ from core.bedrock import Price, price_of
 from core.documents.prepare import MAX_SECTION_CHARS
 
 CHARS_PER_TOKEN = 4
-# Before a page is fetched its length is unknown: STRATEGY.md §0's mean source page.
+# Before a page is fetched its length is unknown: the estimator uses an initial page-size
+# assumption.
 ASSUMED_PAGE_CHARS = 4800
 
 
@@ -46,7 +44,8 @@ class Reading:
 
 
 # What the document reading (read_segment) writes per token of page text, by model, as
-# measured (STRATEGY.md §10: tiers A, B and C, 30 pages each): the depth a configured
+# measured (docs/engineering/web-sources.md: tiers A, B and C, 30 pages each): the depth a
+# configured
 # tier is estimated at.
 DEPTH = {"sonnet": 3.3, "haiku": 6.6}
 FULL = DEPTH["sonnet"]

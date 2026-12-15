@@ -15,7 +15,7 @@ said by templates.
 
 A data question's result is shown before the final answer once nothing left in the turn
 can change it (`settled`); the stream reads its rows through the public question filter
-(docs/AGENT-PROGRESS-EVENTS.md).
+(docs/engineering/agents.md).
 """
 
 import re
@@ -1020,7 +1020,7 @@ def narrate_data(
 
 
 def narration_event(turn: AgentTurn, line: NarrationLine) -> dict[str, Any]:
-    """The stream's `narration` event for one line (docs/AGENT-PROGRESS-EVENTS.md)."""
+    """The stream's `narration` event for one line (docs/engineering/agents.md)."""
     language = turn.response_language or "ko"
     return {
         "type": "narration",

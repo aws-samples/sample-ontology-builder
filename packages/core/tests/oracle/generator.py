@@ -1,4 +1,4 @@
-"""A grammar of synthetic knowledge, rows and specs (COMPILER-DESIGN.md §5.2 item 2).
+"""A grammar of synthetic knowledge, rows and specs (query-compiler.md).
 
 One grammar, two ways to draw from it: a seeded `random.Random` for the survey (fast,
 reproducible) and Hypothesis `draw` for search and shrinking. Options are listed

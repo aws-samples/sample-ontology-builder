@@ -23,7 +23,7 @@ from pathlib import Path
 from types import ModuleType
 
 OLD = "knoria_core"
-# The libraries, each a folder of packages/ with its __init__.py (docs/ARCHITECTURE.md).
+# The libraries, each a folder of packages/ with its __init__.py (docs/engineering/architecture.md).
 LIBRARIES = ("core", "application", "adapters")
 # Each module moved, by its name now -> its name in the layout before the move. An adapters
 # module holds what was split out of the module named (its other names stayed there).

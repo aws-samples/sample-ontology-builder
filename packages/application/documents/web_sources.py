@@ -1,4 +1,4 @@
-"""A web site added as a document source, end to end (docs/web-sources/STRATEGY.md §2).
+"""A web site added as a document source, end to end (docs/engineering/web-sources.md).
 
 1. `create` (the API): the start URL checked (the fetcher's guard: http(s), a public
    address) and recorded; its preview runs in the worker.

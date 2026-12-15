@@ -1,5 +1,5 @@
 """resolve: a spec's names, dates and joins bound to the knowledge, or a coded refusal
-(COMPILER-DESIGN.md §2.1)."""
+(query-compiler.md)."""
 
 import sys
 from datetime import date

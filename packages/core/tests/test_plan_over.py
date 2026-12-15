@@ -1,5 +1,5 @@
-"""A question over an inner one through the plan compiler (COMPILER-DESIGN.md §2.3, definition
-table `over.inner`): the inner query's rows, counted again."""
+"""A question over an inner one through the plan compiler (compiler_semantics.ko.txt,
+`over.inner`): the inner query's rows, counted again."""
 
 import sys
 from datetime import date

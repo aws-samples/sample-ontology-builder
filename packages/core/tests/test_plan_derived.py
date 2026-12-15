@@ -1,7 +1,7 @@
 """Figures made from aggregated ones through the plan compiler (M2), run on rows: the
 calendar and its empty buckets, what is read back and where it is cut, the figures of
 the answer's rows, the first n of each group, comparisons, and what does not add up
-(COMPILER-DESIGN.md §2.2-§2.4)."""
+(query-compiler.md)."""
 
 import sys
 from datetime import date, timedelta
@@ -702,7 +702,7 @@ def test_a_ratio_of_two_tables_names_both_in_its_note_not_a_meeting_of_dates():
 
 
 def test_a_breakdown_on_the_bucketed_column_itself_walks_no_calendar():
-    """COMPILER-DESIGN §2.3 (oracle seed 5319): the calendar's groups by buckets run over
+    """compiler_semantics.ko.txt (oracle seed 5319): the calendar's groups by buckets run over
     the breakdowns apart from its time column; one on the column itself (its raw day
     beside its month) decides the bucket, and a calendar would make groups no row is of (a
     day of none in a month of rows, 0). The rows' groups, then, and no calendar."""

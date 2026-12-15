@@ -14,7 +14,7 @@ import { ContextPreparation } from './ContextPreparation';
 import { SourceContextPanel } from './SourceContextPanel';
 import { useSourceRecord } from './SourceDetail';
 
-// The seven polling sites left after the popup work (docs/REALTIME.md), and the popup's
+// The seven polling sites left after the popup work (docs/engineering/realtime.md), and the popup's
 // per-document view: live, each reads on its own changes and not on a clock; off or
 // disconnected, each reads as often as it did before.
 

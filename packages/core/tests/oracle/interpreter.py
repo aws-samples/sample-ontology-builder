@@ -1,6 +1,6 @@
 """The spec interpreter: a QuerySpec's answer counted by definition, with no plan and no SQL.
 
-COMPILER-DESIGN.md §5.1. It reads the QuerySpec contract (query/spec.py), the knowledge
+query-compiler.md. It reads the QuerySpec contract (query/spec.py), the knowledge
 MODEL fields (roles, keys, joins, exclusion columns, partitions) and the rows, and counts:
 rows are enumerated per group, table rules and row conditions are applied first, the
 calendar is walked bucket by bucket, gaps are taken per subject by sorting, funnel chains

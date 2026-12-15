@@ -1,5 +1,5 @@
 """Every metamorphic relation names the definitions it relies on (the rows of the
-definition table, COMPILER-DESIGN.md §2.3), and the table names each relation relying on
+definition table in the compiler semantics fixture), and the table names each relation relying on
 each: a definition changed, the relations to review are known."""
 
 import ast
@@ -7,13 +7,13 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).parents[3]
-DESIGN = ROOT / "docs" / "COMPILER-DESIGN.md"
+DEFINITIONS = ROOT / "scripts" / "gold_inputs" / "compiler_semantics.ko.txt"
 RELATIONS = Path(__file__).parent / "oracle" / "test_metamorphic.py"
 
 
 def _table() -> dict[str, set[str]]:
     """definition name -> the relations the table says rely on it."""
-    text = DESIGN.read_text(encoding="utf-8")
+    text = DEFINITIONS.read_text(encoding="utf-8")
     section = text.split("#### 정의 표", 1)[1].split("\n### ", 1)[0]
     found = {}
     for line in section.splitlines():
@@ -30,9 +30,7 @@ def _premises() -> dict[str, set[str]]:
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and (m := re.match(r"test_m(\d+)_", node.name)):
             doc = ast.get_docstring(node) or ""
-            said = re.search(
-                r"Premises \(COMPILER-DESIGN\.md §2\.3 정의 표\): (.+?)\.$", doc, re.M | re.S
-            )
+            said = re.search(r"Premises \(compiler semantics\): (.+?)\.$", doc, re.M | re.S)
             assert said, f"{node.name} names no premise"
             names = set(re.findall(r"`([\w.]+)`", said.group(1)))
             found.setdefault(f"M{m.group(1)}", set()).update(names)

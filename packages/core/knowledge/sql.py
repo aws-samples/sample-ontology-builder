@@ -262,7 +262,7 @@ def partition_pin(
 
 @dataclass(frozen=True)
 class SpineRange:
-    """The days a calendar of a time-bucketed answer spans (COMPILER-DESIGN §2.3), the
+    """The days a calendar of a time-bucketed answer spans (compiler_semantics.ko.txt), the
     compilers taking the bucket each end is in whole: the question's period, a period
     its data does not cover being a row of no value with its note (compiler/empty.py);
     without one, what the tables' data covers. None at an end: not known here, the rows'

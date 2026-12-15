@@ -1,5 +1,5 @@
-"""A condition tree, a case and labels as they are bound and lowered (COMPILER-DESIGN.md
-definition table cond.tree, expression.case, measure.labels): what each refusal names (the
+"""A condition tree, a case and labels as they are bound and lowered (compiler_semantics.ko.txt,
+cond.tree, expression.case, measure.labels): what each refusal names (the
 field and the measure a person is told), the type a case's numbers take together, the joins
 a case's columns need, the notes a case's conditions bring, and the SQL a tree of a group's
 figures and a tree on the rows are; and a membership breakdown, which plans no tree yet,

@@ -680,7 +680,7 @@ class MetricAnalysisObservation(Persisted):
 class RelationParameter(Persisted):
     """The value a relation holds when it is used ("근처": a distance in metres): its name,
     its unit, and the value a person set as its default, offered (never applied unasked)
-    wherever the relation is used (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4)."""
+    wherever the relation is used (docs/engineering/architecture.md)."""
 
     name: str
     unit: str
@@ -688,7 +688,7 @@ class RelationParameter(Persisted):
 
 
 class RelationRealization(Persisted):
-    """How the data says a relation holds (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4, §7),
+    """How the data says a relation holds (docs/engineering/architecture.md),
     reviewed like a join: `distance_within`, a row of `domain_table` is in the relation
     with a row of `range_table` when the straight-line distance on the sphere between their
     coordinates (each table's TableKnowledge.geo) is within the value a use of the relation
@@ -730,7 +730,7 @@ class Individual(Persisted):
     """A named thing definitions speak of ("스타벅스", "강남역"): one item every definition
     naming it points to, with its own other words and languages, later bound to a value
     of the data. `kind_of`: the concept or defined concept it is one of (a brand), when
-    said (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md, decisions)."""
+    said (docs/engineering/architecture.md)."""
 
     name: str
     description: str = ""

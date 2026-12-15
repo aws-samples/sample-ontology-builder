@@ -1,4 +1,4 @@
-"""The layers' boundaries (docs/ARCHITECTURE.md), read from the sources: every import, a
+"""The layers' boundaries (docs/engineering/architecture.md), read from the sources: every import, a
 lazy one inside a function included. core imports none of application, adapters, an app
 or the AWS SDK; application imports neither adapters nor an app, nor the AWS SDK (their
 ports are Protocols, their AWS implementations adapters'); adapters import no app, nor the

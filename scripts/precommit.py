@@ -44,90 +44,84 @@ APPS = "packages/apps"
 # The binary files a commit may hold: each one path (no folder, no pattern) and why it
 # is binary (a web icon, a font).
 BINARY_ALLOWED: dict[str, str] = {
-    "docs/architecture/architecture.png": (
+    "docs/engineering/diagrams/architecture.png": (
         "the architecture diagram's image, exported from knoria-architecture-dark.drawio"
     ),
     # The screenshots of the README and the docs site, taken from a local build of the web
     # app over made-up data.
-    "docs/src/content/docs/assets/add-documents.png": (
+    "docs/site/src/content/docs/assets/add-documents.png": (
         "a docs screenshot: the Add documents dialog"
     ),
-    "docs/src/content/docs/assets/agent-turn.png": (
+    "docs/site/src/content/docs/assets/agent-turn.png": (
         "a docs screenshot: a conversation while an agent turn runs"
     ),
-    "docs/src/content/docs/assets/analysis-progress.png": (
+    "docs/site/src/content/docs/assets/analysis-progress.png": (
         "a docs screenshot: the Analysis tab of a source while an analysis runs"
     ),
-    "docs/src/content/docs/assets/answer.png": (
+    "docs/site/src/content/docs/assets/answer.png": (
         "a docs screenshot: an answer with how it was made"
     ),
-    "docs/src/content/docs/assets/app-connections.png": (
+    "docs/site/src/content/docs/assets/app-connections.png": (
         "a docs screenshot: the page that lists a person's app connections"
     ),
-    "docs/src/content/docs/assets/before-connecting.png": (
+    "docs/site/src/content/docs/assets/before-connecting.png": (
         "a docs screenshot: the checklist before a database is connected"
     ),
-    "docs/src/content/docs/assets/clarification.png": (
+    "docs/site/src/content/docs/assets/clarification.png": (
         "a docs screenshot: a question asked back with its choices"
     ),
-    "docs/src/content/docs/assets/connect-source.png": (
+    "docs/site/src/content/docs/assets/connect-source.png": (
         "a docs screenshot: the Connect data dialog"
     ),
-    "docs/src/content/docs/assets/define-concept.png": (
+    "docs/site/src/content/docs/assets/define-concept.png": (
         "a docs screenshot: the Define a concept window with a sentence laid out"
     ),
-    "docs/src/content/docs/assets/documents.png": (
+    "docs/site/src/content/docs/assets/documents.png": (
         "a docs screenshot: a document with its definitions and rules"
     ),
-    "docs/src/content/docs/assets/evaluation.png": (
+    "docs/site/src/content/docs/assets/evaluation.png": (
         "a docs screenshot: an evaluation run over the reference questions"
     ),
-    "docs/src/content/docs/assets/knoria-ai-proposal.png": (
+    "docs/site/src/content/docs/assets/knoria-ai-proposal.png": (
         "a docs screenshot: the Knoria AI panel with a proposal"
     ),
-    "docs/src/content/docs/assets/knowledge-detail.png": (
+    "docs/site/src/content/docs/assets/knowledge-detail.png": (
         "a docs screenshot: the columns of a table grouped by role"
     ),
-    "docs/src/content/docs/assets/knowledge-graph.png": (
+    "docs/site/src/content/docs/assets/knowledge-graph.png": (
         "a docs screenshot: the knowledge graph with a concept selected"
     ),
-    "docs/src/content/docs/assets/knowledge-review.png": (
+    "docs/site/src/content/docs/assets/knowledge-review.png": (
         "a docs screenshot: a candidate knowledge version under review"
     ),
-    "docs/src/content/docs/assets/knowledge-version-list.png": (
+    "docs/site/src/content/docs/assets/knowledge-version-list.png": (
         "a docs screenshot: the version list of the knowledge"
     ),
-    "docs/src/content/docs/assets/knowledge-versions.png": (
+    "docs/site/src/content/docs/assets/knowledge-versions.png": (
         "a docs screenshot: the changes of an earlier knowledge version"
     ),
-    "docs/src/content/docs/assets/landing.png": (
+    "docs/site/src/content/docs/assets/landing.png": (
         "a docs screenshot: the landing a visitor sees before signing in"
     ),
-    "docs/src/content/docs/assets/main-screen.png": (
+    "docs/site/src/content/docs/assets/main-screen.png": (
         "a docs screenshot: a project page with a conversation"
     ),
-    "docs/src/content/docs/assets/mcp-connections.png": (
+    "docs/site/src/content/docs/assets/mcp-connections.png": (
         "a docs screenshot: the dialog that connects another app over MCP"
     ),
-    "docs/src/content/docs/assets/overview-flow-en.png": (
+    "docs/site/src/content/docs/assets/overview-flow-en.png": (
         "a docs diagram: sources, the ontology and questions, in English"
     ),
-    "docs/src/content/docs/assets/overview-flow-ja.png": (
-        "a docs diagram: sources, the ontology and questions, in Japanese"
-    ),
-    "docs/src/content/docs/assets/overview-flow-ko.png": (
-        "a docs diagram: sources, the ontology and questions, in Korean"
-    ),
-    "docs/src/content/docs/assets/projects.png": (
+    "docs/site/src/content/docs/assets/projects.png": (
         "a docs screenshot: the project list after sign-in"
     ),
-    "docs/src/content/docs/assets/registration-assistant.png": (
+    "docs/site/src/content/docs/assets/registration-assistant.png": (
         "a docs screenshot: reference questions prepared from a file"
     ),
-    "docs/src/content/docs/assets/scope-selection.png": (
+    "docs/site/src/content/docs/assets/scope-selection.png": (
         "a docs screenshot: the card that confirms what to query"
     ),
-    "docs/src/content/docs/assets/search-content.png": (
+    "docs/site/src/content/docs/assets/search-content.png": (
         "a docs screenshot: a content search in a document collection"
     ),
 }

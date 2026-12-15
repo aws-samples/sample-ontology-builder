@@ -1,6 +1,6 @@
 """Two models reading the same web pages the way documents are read (one call a segment,
 core.documents.reading.read_segment, its quotes checked by core.documents.extract's
-validate), for docs/web-sources/STRATEGY.md §8: which model reads which tier.
+validate), for docs/engineering/web-sources.md: which model reads which tier.
 
 The pages are a web-probe's (knoria_ops web-probe): a seeded sample of each tier, from
 its collection folder, each prepared as the collection import prepares it (front matter,
@@ -205,7 +205,7 @@ def run(args: argparse.Namespace) -> None:
     print(f"spent ${client.spent:.2f} in {client.calls} calls")
 
 
-# The scoring (STRATEGY.md §8's rule, written before the readings were made).
+# The scoring (see docs/engineering/web-sources.md).
 
 
 def _norm(text: str) -> str:

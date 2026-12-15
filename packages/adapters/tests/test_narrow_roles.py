@@ -1,5 +1,5 @@
-"""The roles narrower than their code's classes (docs/narrow-roles.json) cannot drift:
-every AWS call their entry points reach through a name the code references needs actions
+"""Check the role-specific grants in docs/operations/iam/narrow-roles.json.
+Each AWS call their entry points reach through a name the code references needs actions
 the role is granted, or a person has said it is not made. It may say too much, never too
 little: a flagged call is decided, the action added or the call named not made."""
 
@@ -12,11 +12,8 @@ import aws_sites
 from test_aws_calls import listed
 
 ROOT = Path(__file__).parents[3]
-NARROW = {
-    role: spec
-    for role, spec in json.loads((ROOT / "docs/narrow-roles.json").read_text()).items()
-    if role != "_"
-}
+ROLE_FILE = ROOT / "docs/operations/iam/narrow-roles.json"
+NARROW = {role: spec for role, spec in json.loads(ROLE_FILE.read_text()).items() if role != "_"}
 
 
 def matches(pattern: str, action: str) -> bool:

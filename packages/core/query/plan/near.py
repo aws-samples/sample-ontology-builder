@@ -1,6 +1,6 @@
 """The counted rows near another table's (spec Near, plan node Nearby): a relation a person
-defined a concept by, realized by the data as a distance (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md
-§4, §7; knowledge RelationRealization).
+defined a concept by, realized by the data as a distance (RelationRealization in
+docs/engineering/architecture.md).
 
 A counted row is near when a row of the other table, as that table counts its rows (its
 rules, the conditions on it, its newest partition), lies within the distance of it: the

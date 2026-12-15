@@ -1,5 +1,5 @@
 """render: what an answer says about how it was computed, derived from the plan's nodes
-(COMPILER-DESIGN.md §2.6, I12), and the plan explained for a person and for the web.
+(query-compiler.md, I12), and the plan explained for a person and for the web.
 
 The head of an answer says the days it was counted over (always, when there is a
 period), how far the data covers them, and the clock a relative period was found by.

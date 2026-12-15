@@ -533,7 +533,7 @@ class CallView(BaseModel):
 
 
 class NarrationView(BaseModel):
-    """A narration line as served with its turn (docs/AGENT-PROGRESS-EVENTS.md): its
+    """A narration line as served with its turn (docs/engineering/agents.md): its
     sentence in the turn's language, as the stream's `narration` event said it."""
 
     sequence: int

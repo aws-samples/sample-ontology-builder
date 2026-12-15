@@ -1,5 +1,5 @@
 """The single-table shape through the plan compiler, run on rows: what it counts, what
-it reads, what it says, and how it explains itself (COMPILER-DESIGN.md §2.2-§2.6)."""
+it reads, what it says, and how it explains itself (query-compiler.md)."""
 
 import sys
 from dataclasses import replace
@@ -315,7 +315,7 @@ def test_a_member_s_checked_query_keeping_a_rule_they_may_not_see_is_refused_as_
     compile_plan(WHOLE, REVENUE, today_is=T)  # nothing hidden: nothing to compare
 
 
-# The migration item (COMPILER-DESIGN.md §6.7): the data ends on 2026-07-29, today is
+# The migration item (query-compiler.md): the data ends on 2026-07-29, today is
 # 2026-09-27. Phase 1's model resolves relative dates against the newest data day (the
 # intent prompt: "resolve relative dates ... against the newest data date ... never
 # against today"): last month is June, the last 7 days end on 07-29. The plan compiler

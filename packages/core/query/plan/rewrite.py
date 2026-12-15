@@ -1,5 +1,5 @@
-"""rewrite: a checked plan into one that computes the same, cheaper (COMPILER-DESIGN.md
-§2.5). Only rules whose sameness is shown are applied, each on its own conditions, and
+"""rewrite: a checked plan into one that computes the same, cheaper (query-compiler.md). Only
+rules whose sameness is shown are applied, each on its own conditions, and
 every one is checked with it on and off (the adapter and the oracle, compile_plan's
 `rewrite`).
 

@@ -1,4 +1,4 @@
-"""BoundSpec: a QuerySpec whose every name is a knowledge object (COMPILER-DESIGN.md §2.1).
+"""BoundSpec: a QuerySpec whose every name is a knowledge object (query-compiler.md).
 
 What resolve makes and plan reads. Everything is frozen; a knowledge model is carried
 beside the bound values for reading, never compared or hashed.

@@ -1,4 +1,4 @@
-"""rewrite (COMPILER-DESIGN.md §2.5): a lookback's two readings of one table are one scan
+"""rewrite (query-compiler.md): a lookback's two readings of one table are one scan
 where that computes the same, and each rewrite answers as the plan without it."""
 
 import sys

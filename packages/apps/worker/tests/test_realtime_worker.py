@@ -13,7 +13,8 @@ from application.realtime import PROTOCOL, Gone, Service, issue_ticket
 from application.refusals import Refused
 from knoria_worker import realtime_worker
 
-NARROW = json.loads((Path(__file__).parents[4] / "docs/narrow-roles.json").read_text())
+ROLE_FILE = Path(__file__).parents[4] / "docs/operations/iam/narrow-roles.json"
+NARROW = json.loads(ROLE_FILE.read_text())
 
 
 def request(route, body="", **headers):
@@ -137,8 +138,8 @@ ITEM_ACTIONS = {
 
 
 def test_each_entry_point_makes_exactly_the_dynamodb_actions_its_own_role_is_granted(monkeypatch):
-    """The routes and delivery run as two roles (docs/narrow-roles.json): every path of
-    each, through the real adapters, needs the actions its role is granted, and each of
+    """The routes and delivery have separate roles in docs/operations/iam/narrow-roles.json.
+    Every path through the real adapters needs the actions its role is granted, and each of
     them. The routes list no subscribers; delivery registers nothing."""
     monkeypatch.setenv("AWS_DEFAULT_REGION", "ap-northeast-2")
     monkeypatch.delenv("AWS_PROFILE", raising=False)

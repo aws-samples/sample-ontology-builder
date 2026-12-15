@@ -1,6 +1,6 @@
 """What a failure of an outside system says, read without its SDK. The adapters raise the
 AWS SDK's own errors (botocore's ClientError, BotoCoreError); core and application, which
-import no SDK (docs/ARCHITECTURE.md), read them by what they carry: a service's answer
+import no SDK (docs/engineering/architecture.md), read them by what they carry: a service's answer
 carries its error code and message (`response["Error"]`), the SDK's own failures (a
 connection lost, a read timed out) are botocore's classes, named."""
 

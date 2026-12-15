@@ -1,5 +1,5 @@
 """LogicalPlan: an immutable tree of nodes, each with the spec fields it was made from
-(COMPILER-DESIGN.md §2.2).
+(query-compiler.md).
 
 Four invariants are types: a constructor refuses the plan that breaks them.
 
@@ -1382,7 +1382,7 @@ def walk_own(node: Part) -> Iterator[Part]:
 def own_time_key(rows: Part, axis: str) -> tuple[GrainKey, GrainKey] | None:
     """A figure's time bucket `axis` and a key beside it on the column that bucket is on
     (its raw value, or another bucket of it), which decides the bucket: crossed with a
-    calendar it makes groups no row can be of (COMPILER-DESIGN §2.3). Each figure is
+    calendar it makes groups no row can be of (compiler_semantics.ko.txt). Each figure is
     bucketed on its own date (rule 1), so any figure's (oracle 4302, 6817)."""
     for aggregate in (n for n in walk_own(rows) if isinstance(n, Aggregate)):
         on = next((k for k in aggregate.grain if k.name == axis), None)

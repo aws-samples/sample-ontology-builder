@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Knoria: delete one install of Knoria in this account, and what its stacks keep on
-# purpose (run from AWS CloudShell; docs/DEPLOY-CLOUDSHELL.md).
+# purpose (run from AWS CloudShell; docs/operations/deployment.md).
 #
 # The region is asked (the ones Knoria is in preselected), then the install: a menu of the
 # install IDs found there, or --install-id. A CodeBuild project (destroy-codebuild.yml)

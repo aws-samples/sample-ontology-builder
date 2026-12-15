@@ -1,7 +1,7 @@
 import type { Question } from './questions';
 import { observeCalculationPreview } from './calculation-preview-clock';
 
-// The agent stream's two additive events (docs/AGENT-PROGRESS-EVENTS.md): what the turn is
+// The agent stream's two additive events (docs/engineering/agents.md): what the turn is
 // doing now, and a data result nothing left in the turn can change. A connection that
 // reconnects is sent both again; what the screen holds is the same either way.
 

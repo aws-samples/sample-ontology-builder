@@ -1,5 +1,5 @@
-"""A population picked first, then measured elsewhere (COMPILER-DESIGN.md §2.3, definition
-table `rows_in.period`, `rows_in.having`, `period.from_day`): the subjects whose rows in other
+"""A population picked first, then measured elsewhere (compiler_semantics.ko.txt,
+`rows_in.period`, `rows_in.having`, `period.from_day`): the subjects whose rows in other
 tables, read in days of their own, meet conditions on what they come to; a figure of
 another table, over its own period, of those subjects alone."""
 

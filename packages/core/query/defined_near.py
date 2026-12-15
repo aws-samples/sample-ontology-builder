@@ -1,5 +1,5 @@
-"""The relations a defined concept is made of, read onto the data (docs/CONCEPT-DEFINITIONS-
-ONTOLOGY.md §4, §5, §7): a relation a person realized between two tables (RelationRealization,
+"""Read the relations of a defined concept onto data (docs/engineering/architecture.md).
+A relation a person realized between two tables (RelationRealization,
 reviewed like a join) is computed; any other is undecidable, as before.
 
 A use of a relation (DefinitionRelation: 근처, 역, 500m) is the definition's rows near a

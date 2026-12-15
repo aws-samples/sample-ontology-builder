@@ -1,4 +1,4 @@
-"""lower: LogicalPlan -> one sqlglot tree (COMPILER-DESIGN.md §2.6).
+"""lower: LogicalPlan -> one sqlglot tree (query-compiler.md).
 
 One function per node kind, aliases from one Names issuer walked in the plan's order
 (the same plan, the same SQL), output positions counted from the Project's outputs, and

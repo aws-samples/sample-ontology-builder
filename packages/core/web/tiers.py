@@ -1,4 +1,4 @@
-"""A page's processing tier (docs/web-sources/STRATEGY.md §3), by general signals: its
+"""A page's processing tier (docs/engineering/web-sources.md), by general signals: its
 length, how much of it is tables, code and links, and how its sections are made (headings
 that are versions or dates, headings that are questions, terms each with what it is).
 

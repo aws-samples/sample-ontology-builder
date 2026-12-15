@@ -1,4 +1,4 @@
-"""The agent stream's additive events (docs/AGENT-PROGRESS-EVENTS.md): `progress`, one
+"""The agent stream's additive events (docs/engineering/agents.md): `progress`, one
 current step with its history, and `result_ready`, a data result shown before the final
 answer only once nothing left in the turn can change it. Old events are as they were."""
 

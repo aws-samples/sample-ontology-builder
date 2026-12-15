@@ -5,7 +5,7 @@
 # Deploys, model-smoke and the rollback read against the deployed release need AWS; they
 # come with OIDC (a role that trusts this project's ID tokens) once the remote exists.
 # The nightly jobs at the end (oracle 10k, the full mutation run) run only in a scheduled
-# pipeline of main, and the gate's jobs never do (docs/RUNBOOK.md "밤마다 도는 CI").
+# pipeline of main, and the gate's jobs never do (docs/operations/runbook.md, CI and build inputs).
 workflow:
   rules:
     # A merge request's pipeline is cancelled by a newer push to it: only the newest
@@ -244,7 +244,7 @@ e2e-b:
     E2E_SHARD: 2/2
   cache: [*uv-cache, *pnpm-cache, *playwright-cache]
 
-# The nightly (a pipeline schedule of main, 03:00 KST: docs/RUNBOOK.md "밤마다 도는 CI"): the
+# The nightly (a pipeline schedule of main, 03:00 KST: docs/operations/runbook.md, CI and build inputs): the
 # two gates too long for a push to wait on. Scheduled pipelines only, never a push's or a
 # merge request's. They write no baseline and commit nothing: a job fails only when the
 # gate it runs does (an oracle difference not named known, a module under
@@ -289,7 +289,7 @@ oracle-10k:
 # packages/mutants/ (the CI clone has none), each module at or above its baseline. Every
 # plan module is in one shard exactly once (scripts/tests/test_ci_gate.py). A module is
 # scored whole, so no shard splits one: the largest are shards of their own. Estimated
-# hours on the assumed runner (docs/RUNBOOK.md "밤마다 도는 CI"): a surviving mutant runs
+# hours on the assumed runner (docs/operations/runbook.md, CI and build inputs): a surviving mutant runs
 # every test reaching it, a killed one stops at the first that fails, so a module's time
 # is mostly its survivors'.
 mutation:

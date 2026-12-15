@@ -52,7 +52,7 @@ def test_multiline_product_import_and_app_tests_are_selected(tmp_path):
         "from core.query import (\n    spec as query_spec,\n)\n",
     )
     assert select_tests(["packages/core/query/spec.py"], tmp_path) == [selected]
-    assert select_tests(["docs/RUNBOOK.md"], tmp_path) == []
+    assert select_tests(["docs/operations/runbook.md"], tmp_path) == []
 
 
 def test_fully_qualified_test_imports_are_followed(tmp_path):
