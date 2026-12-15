@@ -1,4 +1,4 @@
-"""Values and days as SQL (part of lower, COMPILER-DESIGN.md §2.6): a literal of a
+"""Values and days as SQL (part of lower, query-compiler.md): a literal of a
 column's type, a date or time column as a DATE or a TIMESTAMP however its form writes days,
 the rows of a period, a time bucket, a predicate as §2.3 reads it: the complements
 (`!=`, `not in`, `not like`) keep NULL rows, and a number computed on each row.

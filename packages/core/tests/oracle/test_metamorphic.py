@@ -156,7 +156,7 @@ CODES = [(PAY, "platform", "aos"), (PAY, "status", "PAID"), (PLAYERS, "country",
 def test_m1_equals_and_not_equals_make_the_whole(data, code, period):
     """M1 (§2.3): `= v` + `!= v` = everything, NULL rows included.
 
-    Premises (COMPILER-DESIGN.md §2.3 정의 표): `pred.null`.
+    Premises (compiler semantics): `pred.null`.
     """
     w = world(DrawChooser(data.draw))
     table, column, value = code
@@ -194,7 +194,7 @@ def test_m2_an_additive_figure_by_a_breakdown_sums_to_its_total(data, dim, measu
     is on (§2.1, D12), so where the table has two (a partition key and an event date,
     the total counted by the event date, C3b) the total names the bucket's date too.
 
-    Premises (COMPILER-DESIGN.md §2.3 정의 표): `time.own`, `add`.
+    Premises (compiler semantics): `time.own`, `add`.
     """
     w = world(DrawChooser(data.draw))
     p = Period(start=date(2026, 6, 1), end=date(2026, 8, 31))
@@ -215,7 +215,7 @@ def _keyed(rows, keys: int, column: int) -> dict:
 def test_m3_adding_a_figure_changes_no_other(data):
     """M3: a figure's values do not move when another figure is asked beside it.
 
-    Premises (COMPILER-DESIGN.md §2.3 정의 표): `fig.own`, `time.own`, `empty.zero`,
+    Premises (compiler semantics): `fig.own`, `time.own`, `empty.zero`,
     `spine.kept_days`.
     """
     c = DrawChooser(data.draw)
@@ -237,7 +237,7 @@ def test_m3_adding_a_figure_changes_no_other(data):
 def test_m4_the_order_of_the_figures_changes_only_the_columns(data):
     """M4: measures in another order give the same values in other columns.
 
-    Premises (COMPILER-DESIGN.md §2.3 정의 표): `fig.own`.
+    Premises (compiler semantics): `fig.own`.
     """
     c = DrawChooser(data.draw)
     w = world(c)
@@ -264,7 +264,7 @@ def test_m4_the_order_of_the_figures_changes_only_the_columns(data):
 def test_m5_settling_twice_is_settling_once(data):
     """M5: settle is idempotent.
 
-    Premises (COMPILER-DESIGN.md §2.3 정의 표): `settle.fixed`.
+    Premises (compiler semantics): `settle.fixed`.
     """
     ex = example(DrawChooser(data.draw))
     once = settle(ex.world.snapshot, ex.spec)
@@ -280,7 +280,7 @@ def test_m5_settling_twice_is_settling_once(data):
 def test_m6_two_halves_of_a_period_add_up_to_the_period(data, measure):
     """M6: an additive figure over [a, m] plus (m, b] is the figure over [a, b].
 
-    Premises (COMPILER-DESIGN.md §2.3 정의 표): `add`, `time.own`, `prune.read`.
+    Premises (compiler semantics): `add`, `time.own`, `prune.read`.
     """
     w = world(DrawChooser(data.draw))
     whole = answer(
@@ -301,7 +301,7 @@ def test_m6_two_halves_of_a_period_add_up_to_the_period(data, measure):
 def test_m7_a_snapshot_s_distinct_subjects_never_shrink_as_the_period_widens(data):
     """M7: count_distinct over a snapshot's days grows with the period.
 
-    Premises (COMPILER-DESIGN.md §2.3 정의 표): `snap.day`.
+    Premises (compiler semantics): `snap.day`.
     """
     w = world(DrawChooser(data.draw))
     m = Measure(table=DAILY, aggregation="count_distinct", column="player_id", label="유저")
@@ -337,7 +337,7 @@ def test_m8_deleting_the_rows_a_rule_leaves_out_changes_nothing(data):
     """M8 (k_gap class): gaps, funnels, rows_in and figures are the same without the rows
     the rules exclude.
 
-    Premises (COMPILER-DESIGN.md §2.3 정의 표): `rule.first`, `snap.day`, `rows_in.range`.
+    Premises (compiler semantics): `rule.first`, `snap.day`, `rows_in.range`.
     """
     ex = example(DrawChooser(data.draw))
     w = ex.world
@@ -389,7 +389,7 @@ def test_m9_a_figure_read_back_along_time_leaves_every_other_value(data):
     """M9: adding previous or moving_average leaves every other value, share and rank
     included, where it was, and adds no row (F3).
 
-    Premises (COMPILER-DESIGN.md §2.3 정의 표): `range.report`, `empty.zero`.
+    Premises (compiler semantics): `range.report`, `empty.zero`.
     """
     c = DrawChooser(data.draw)
     w = world(c)
@@ -409,7 +409,7 @@ def test_m9_through_the_plan_a_figure_read_back_leaves_every_other_value(data, f
     rank or a per-group top beside it is as it was without it, and no row is added;
     with the calendar filled too.
 
-    Premises (COMPILER-DESIGN.md §2.3 정의 표): `range.report`, `empty.zero`.
+    Premises (compiler semantics): `range.report`, `empty.zero`.
     """
     c = DrawChooser(data.draw)
     w = world(c)
@@ -468,7 +468,7 @@ def test_m10_a_column_the_question_does_not_read_moves_no_funnel(data, key):
     reads, first in its table whatever its values, or that column as the table's verified
     key, changes no count: on the interpreter and the compiler.
 
-    Premises (COMPILER-DESIGN.md §2.3 정의 표): `funnel.identity`.
+    Premises (compiler semantics): `funnel.identity`.
     """
     c = DrawChooser(data.draw)
     drawn = world(c)

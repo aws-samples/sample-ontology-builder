@@ -1,0 +1,26 @@
+# Selecting knowledge for a question
+
+The QuerySpec writer receives a selection from the knowledge the caller can read. The compiler and execution firewall still validate the result against the scoped catalog. Reducing the writer's input changes neither the underlying project snapshot nor the caller's permissions.
+
+## Names, search and table selection
+
+1. Match the question's wording to approved names, aliases and terms supplied in this conversation. A name shared by many items is weak evidence for reading a new table.
+2. When knowledge search is enabled, use the permitted index results alongside BM25 table rankings. A search hit provides a candidate. Source permissions still apply. The deployment's `KNORIA_SEARCH_BACKEND` setting selects `s3vectors` (the infrastructure default), `lancedb` or `opensearch`.
+3. When table selection calls the model, show compact cards with the name, description, role, service and region. The writer can distinguish similarly named tables in separate services. Short table numbers resolve only within that request. The QuerySpec prompt similarly uses scoped aliases for generated identifiers and restores the original IDs in the returned spec.
+4. Add the relationships needed to connect the selected tables, relevant regional copies and tables required by row rules. Source identity and approved relationships still govern compilation. A missing table or ambiguous service can require clarification.
+
+`KNORIA_KNOWLEDGE_SELECTION=all` applies selection at every project size. `large` enables it above the catalog threshold. The default linking mode, `KNORIA_KNOWLEDGE_LINKING=wide`, includes the top BM25 tables and any model-selected tables with their columns. In `lean` mode the main tables retain their detail. Connecting tables can be represented by their keys and relevant columns. If model table selection fails, the regular BM25 and name-based paths remain available. A retry can widen the selection.
+
+## Service scope and context
+
+A service explicitly named by the person narrows candidate table roles while allowing shared joins and approved denominators. Without that choice, comparable roles in several services can require a clarification. Present service options with their supporting table references. Choosing a service does not also approve a proposed metric filter or formula.
+
+When an agent reformulates a request, pass the person's original wording so the writer can recover explicit dates, numbers and names. If guides for different products describe different procedures, a clarification can establish which guide applies. The shared evidence must still be visible to the requesting user.
+
+## Measuring selection
+
+`scripts/knowledge_access_gold.py` extracts the tables and columns used by a reference SQL query. `scripts/knowledge_access_recall.py --pick` measures their presence in the final rendered prompt and reports token use. Partitioned families verified by analysis can use a representative member. Also measure final answer accuracy. A prompt containing every required column can still lack the context to clarify the intended service or definition.
+
+### Prompt cache
+
+The default `ExecutionPolicy.cache=baseline` retains the reusable table-list cache point. The selected details often vary by question and are not cached by default. When assessing caching, compare repeated reads against the cost of writing new prefixes using the same project and permissions.

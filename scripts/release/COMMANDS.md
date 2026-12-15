@@ -107,4 +107,4 @@ mise run --dry-run release:postcheck sample 12
 ```
 
 ShellCheck runs in lint when installed; an absent ShellCheck is silently skipped.
-See `docs/RUNBOOK.md` for configuration and invocation.
+See `docs/operations/runbook.md` for configuration and invocation.

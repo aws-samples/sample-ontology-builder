@@ -21,7 +21,7 @@ export interface PasswordFieldEncryptionProps {
   /**
    * The key generations kept (each a KMS key, its CloudFront public key and profile), and
    * the one CloudFront encrypts with. More than one only while a key is replaced
-   * (docs/RUNBOOK.md): the provisioner reads every one kept.
+   * (docs/operations/security.md): the provisioner reads every one kept.
    */
   readonly generations?: string[];
   readonly activeGeneration?: string;

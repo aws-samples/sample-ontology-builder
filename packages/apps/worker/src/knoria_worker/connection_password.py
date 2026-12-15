@@ -117,7 +117,7 @@ class PasswordKeys:
     """The keys CloudFront encrypts the password with, as the stack names them: the
     profile's provider ID (KNORIA_PASSWORD_PROVIDER) and each key generation's public key
     name with its KMS key (KNORIA_PASSWORD_KEYS: name=arn, comma separated; more than one
-    while a key is replaced, docs/RUNBOOK.md)."""
+    while a key is replaced, docs/operations/security.md)."""
 
     def __init__(self, provider_id: str, keys: dict[str, str], kms: Any) -> None:
         self._provider = _InstallKeys()

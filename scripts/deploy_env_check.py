@@ -126,7 +126,8 @@ def main() -> int:
         problems.append(
             "stopping questions is on in the deployed app but local.env does not turn it on"
         )
-    # File uploads: turned on in local.env (FILE-SOURCES.md), as split questions are. On
+    # File uploads: turned on in local.env (docs/engineering/sources-and-documents.md), as split
+    # questions are. On
     # only after the readers are deployed: an API that has the key at all was deployed
     # with them, one without it was not.
     api = _api_env()
@@ -152,7 +153,8 @@ def main() -> int:
             "local.env turns file uploads on but the deployed app cannot read file sources yet:"
             " deploy the release with them off first"
         )
-    # Source context: turned on in local.env (SOURCE-CONTEXT.md), as file uploads are. On
+    # Source context: turned on in local.env (docs/engineering/sources-and-documents.md), as
+    # file uploads are. On
     # only after a release reading knowledge schema 2 is deployed with it off: an API that
     # has the key at all was deployed with those readers, one without it was not.
     context_was = api.get("KNORIA_SOURCE_CONTEXT", "0") == "1"
@@ -167,7 +169,8 @@ def main() -> int:
             "local.env turns source context on but the deployed app cannot read its knowledge"
             " yet: deploy the release with it off first"
         )
-    # Realtime notifications: turned on in local.env (REALTIME.md), as source context is.
+    # Realtime notifications: turned on in local.env (docs/engineering/realtime.md), as source
+    # context is.
     # On only after a release with the WebSocket API, its readers and the data stream's
     # consumer is deployed with it off: an API that has the key at all was deployed with
     # them, one without it was not (the ticket route, the fanout, the answerer's waiter).

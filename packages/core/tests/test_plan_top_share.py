@@ -1,4 +1,4 @@
-"""The top percents of an inner query's rows (COMPILER-DESIGN.md §2.3, definition table
+"""The top percents of an inner query's rows (compiler_semantics.ko.txt,
 `over.top_share`): each percent a row of the answer, each ranked figure counting only the
 inner rows in its own top share, ranked among the rows its conditions keep whose figure is
 above 0, the cut rounded up, ties broken by the inner dimensions."""

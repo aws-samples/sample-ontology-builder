@@ -1,4 +1,4 @@
-"""Release 1.2: the definitions of COMPILER-DESIGN.md §2.1 and §2.3 phase 1 still answered
+"""Release 1.2: compiler semantics that the earlier implementation answered
 with other numbers, run on rows over synthetic knowledge. A moving average over periods
 the data does not cover, a snapshot's periods on another table's axis, a metric's own date
 beside a breakdown by the partition key, the time axis of figures met across tables, the

@@ -1,9 +1,8 @@
-"""The phase 2 compiler: QuerySpec -> resolve -> plan -> check -> lower -> render
-(COMPILER-DESIGN.md §2). M1: the single-table shape; M2: the figures made from its
-aggregated ones (a calendar, figures read along it, derived values, ranks within groups,
-comparisons).
+"""Compile a QuerySpec through resolution, planning, checks, lowering and rendering.
 
-The answer path's only compiler (phase 1, query/compiler, is gone).
+See docs/engineering/query-compiler.md for the pipeline. The original §2.3 referenced
+by invariant comments is preserved in scripts/gold_inputs/compiler_semantics.ko.txt.
+The single-table plan also supports derived measures, calendar windows and group ranks.
 """
 
 from collections.abc import Sequence

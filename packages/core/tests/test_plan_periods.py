@@ -1,4 +1,4 @@
-"""Relative periods on the calendar and a stated period's quote (COMPILER-DESIGN.md §2.1):
+"""Relative periods on the calendar and a stated period's quote (query-compiler.md):
 each row of the definition table, today = T, a week starting on Monday."""
 
 import calendar

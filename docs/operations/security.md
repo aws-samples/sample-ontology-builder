@@ -1,0 +1,58 @@
+# Security controls and key rotation
+
+The [security guide](../site/src/content/docs/en/security.md) describes the threat model, identity, member scopes, SQL firewall, engine sessions, retention and supply chain. The [permissions guide](../site/src/content/docs/en/permissions.md) lists the services and responsibilities of each role. Record a reviewed infrastructure change in the [security change ledger](security-changes.md) before deploying it.
+
+## Identity and authorization
+
+Cognito authenticates people. API, chat and MCP operations check the project's current membership, role and data scope. Scope applies when compiling and running queries and again before showing previously stored answers, source material or streaming sections. Scoped readers use temporary credentials and enforce the applicable SQL and storage restrictions. Customer-account access uses the trusted worker role and the project's external ID. Apply the project allowlist and scoped reader rules for current-account connections described in the [runbook](runbook.md#current-account-sources).
+
+Restrict runtime IAM to the approved services and resources. An IAM change needs a synthesized security diff against the actual deployment. Compare new actions, ARN patterns, principals and conditions, including both expanded and reduced permissions. Inspect the source of each AWS call and its declared runtime role. Build artifacts and image digests stay pinned. Access, authorization and metrics logs exclude bearer tokens, refresh tokens, passwords, SQL results and original document content.
+
+Review [the AWS call inventory](iam/aws-calls.txt) and [the narrow role definitions](iam/narrow-roles.json) together. `packages/adapters/tests/test_aws_calls.py` checks callers and declared owners, and `test_narrow_roles.py` verifies allowed and explicitly unused calls. The infra stack tests independently compare synthesized IAM policies against both inventories. Keep customer identifiers and credentials out of commits and logs. The precommit check uses the local identifier list without printing matched values. Keep profile configuration and secret settings outside version control.
+
+## MCP authorization server
+
+Knoria issues its own MCP tokens for the canonical HTTPS resource. Clients discover metadata, register and request the authorization-code flow with PKCE S256. The issuer is the configured origin. Require the exact registered redirect and audience, bind the code to the client, redirect, resource and challenge, and reject scope expansion. Refresh requests can omit the resource only to reuse that connection's stored resource. Browser consent uses a separate upstream Cognito confidential client with state, nonce and PKCE. Require fresh authentication, verified browser binding and CSRF checks. Redirect only to an already validated client URI. Use secure, HTTP-only SameSite=Lax cookies scoped to the authorization path, with a ten-minute lifetime and eight bounded slots.
+
+Each current, selected-project or all-project connection belongs to an owner. Recheck active membership and privileges on every request. Access JWTs use `typ=at+jwt`, a pinned RS256 algorithm, known signing key, issuer, audience and scope. Their lifetime is ten minutes with at most 30 seconds of clock skew. A code is single-use and expires after 60 seconds. Opaque refresh tokens rotate on use, have a seven-day idle timeout and a 30-day absolute lifetime. Store digests of random credentials, never the original secrets. Conditional transactions consume a code or refresh generation and record its successor. Verify the relevant client and binding before treating a replay as compromising the connection. A lost refresh response can require another login. Retired keys, revoked connections and changed owner epochs are checked even during rollback.
+
+Consent reserves a slot transactionally, including pending code exchanges, with an account limit of 50 active connections. Expiration and revocation reconcile the count once. Treat a full account as a 409 requiring connection management. For throttles, return the applicable 429 and Retry-After. The authorization store is authoritative and its TTL provides cleanup only. Enforce expirations and revocation during reads. Protect token exchange and registration with shared rate limits and acquisition budgets. Never log untrusted redirect URLs with credentials.
+
+Public clients register through DCR, a configured first-party registration, or CIMD enabled for exact hosts and document URLs. Enforce redirect and outbound destination rules, DNS/address checks, content and fetch limits, DNS rebinding protections and reserved client-name validation. Mark unverified clients and show their redirect and selected projects before consent. Use the [MCP client guide](../site/src/content/docs/en/mcp.md) for endpoint discovery, compatible clients and revocation.
+
+The authorization Lambda can sign with its active key, use a separate symmetric encryption key for transient secrets, read upstream credentials and update the authorization table. The MCP resource verifies the public key and current connection state. The web API calls a narrowly scoped management Lambda for list/revoke operations. The management path cannot grant or expand access, issue new tokens or invoke query execution. Keep its concurrency separate, validate exact action fields, and use the authenticated owner's identity on each transaction. Retain the audit queue and alarms for failed deliveries.
+
+### Authentication cutover and verification
+
+1. Review CI, the security difference, recovery plan and the Data stack's new authorization table/keys. Verify the Cognito user pool and web client survive the App change set.
+2. Enable `KNORIA_MCP_AUTH_MAINTENANCE=1` at the edge. Verify that MCP returns 503 and the maintenance header, and that origin verification is enforced.
+3. Deploy Data, then App. Confirm issuer, scope, signing key ID and running commit. Review cleanup of the legacy shared MCP Cognito client, resource server and branding after a successful update. A failed update can restore the old authentication route, so keep maintenance enabled until verification finishes. A deleted client cannot be recreated with the same ID.
+4. Review the read-only inventory from `scripts/mcp_authorization_migrate.py`, then use `--apply` for the approved migration. Test fresh tokens, individual and account-wide revocation, keys and audit delivery. Remove maintenance and ask users to sign in again after checks pass. Legacy scoped Cognito client cleanup is a separate operator action.
+5. Configure `KNORIA_MCP_ALLOWED_ORIGINS` explicitly, with an empty value when no direct browser origins are allowed. Check an approved origin and rejection of an unlisted one. Test login, authorized tools and revocation before connecting external agents. Wait for API, answerer and MCP to update and pre-existing questions to finish. Under one user, two outstanding top-level questions are admitted, the third returns 429, and a slot returns when a question and any children have ended.
+6. To disable the remote HTTP service, set `KNORIA_REMOTE_MCP=0` and redeploy. Internal chat and stdio MCP continue through their own paths. During an unsuccessful migration keep maintenance enabled and recover the new issuer before reopening traffic.
+
+### Signing-key rotation
+
+Set `KNORIA_MCP_SIGNING_GENERATIONS` to include the new generation and deploy Data first. Leave the existing KMS key intact. Publish both public keys through `KNORIA_MCP_PUBLISHED_SIGNING_GENERATIONS`, leaving `KNORIA_MCP_ACTIVE_SIGNING_GENERATION` on the old key. Check JWKS availability and cache propagation, then switch the active generation. Verify signing permission is limited to the new active key. Keep both public keys until the last old token's lifetime, clock allowance and deployment/cache margin have elapsed. Then remove the old published generation and review the retirement plan with the operator command below.
+
+```bash
+uv run python scripts/mcp_retire_signing_key.py \
+  --table "$AUTH_TABLE" --retire "$OLD_KID" --active-kid "$CURRENT_KID"
+```
+
+Apply with `--apply` after reviewing the plan. Retirement atomically writes the verification block and audit entry. The Data key remains retained. Deleting it requires a separate recovery/retention review. Restore an authorization-table backup only under maintenance. Recheck owner epochs and retired keys before reopening traffic.
+
+## CloudFront origin verification
+
+CloudFront adds `x-knoria-origin` to the API origin request. API, MCP resource and authorization Lambdas use the SHA-256 digest of the same pinned Secrets Manager version, with no runtime secret-read grant. On first enablement, deploy in `KNORIA_ORIGIN_CHECK=report`, exercise web and MCP login, queries and revocation, and check for zero `origin.unverified`, `mcp.origin_unverified` and `oauth.origin_unverified` events. Redeploy in enforce mode. Direct execute-api health access must return 403 and CloudFront health must return 200.
+
+For rotation, generate a secret securely and write a new version of `OriginVerify`. Retain the version label and record its VersionId. Enable MCP maintenance where applicable. Deploy `KNORIA_ORIGIN_CHECK=report KNORIA_ORIGIN_SECRET_VERSION=<VersionId>`, test the CloudFront paths, then deploy with the same pinned version in enforce mode. Check all three logs and that the `OriginVerificationDisabled` alarm returns to OK. Verify MCP authorization and revocation before removing maintenance. Setting a secret value alone does not refresh the dynamic references on resources that were not updated. Keep report/off intervals short. Unverified traffic shares rate limits and the HTTP API stage quota.
+
+## Database password encryption
+
+For a named installation's provisioned JDBC connection, CloudFront encrypts the form's `password` field on `POST /api/projects/{id}/connections/start`. The field-specific behavior must precede `/api/*`. Its profile permits only the configured form encoding and provider ID. The asymmetric RSA-2048 private key stays in KMS. Its key policy denies decrypt and re-encrypt to every principal except the provisioner role. That role's IAM allow for decrypt requires RSAES_OAEP_SHA_256. A deployment function obtains only the public key. Unexpected key, provider, format or plaintext fails as `password_unreadable` and the connection record is removed.
+
+1. Add a generation, for example `KNORIA_PASSWORD_KEY_GENERATIONS='["1","2"]' KNORIA_ACTIVE_PASSWORD_KEY_GENERATION=2 mise run deploy-app`. Verify the new CloudFront public key/profile and selected form encryption config. The provisioner can handle both generations.
+2. Wait for CloudFront propagation across edges, allowing 30 minutes before removing the previous generation. Deploy `KNORIA_PASSWORD_KEY_GENERATIONS='["2"]' KNORIA_ACTIVE_PASSWORD_KEY_GENERATION=2 mise run deploy-app`. Keep both settings in subsequent deployment configuration. Removing them restores default generation 1.
+3. Verify `aws cloudfront list-field-level-encryption-configs`, the active profile with `get-field-level-encryption-profile`, the behavior order and encryption ID using `get-distribution-config`, and the principal condition via `aws kms get-key-policy`. With a synthetic project ID, no token and a dummy password, JSON must fail at the edge while the valid form reaches the authentication check and returns 401. Verify runtime commits without printing secret material.
+4. Removing a generation starts the 30-day KMS deletion window. An operator can use `aws kms cancel-key-deletion` within it if recovery requires the key.

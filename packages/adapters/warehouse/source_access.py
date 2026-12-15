@@ -71,7 +71,7 @@ def _as_current_reader(source: Source, policy: str) -> boto3.Session:
 
 def _as_copy_reader(project_id: str, policy: str) -> boto3.Session:
     # Its own function, not the CSV reader's: what each role reaches is decided apart
-    # (docs/narrow-roles.json), and one reader's call is not the other's.
+    # (docs/operations/iam/narrow-roles.json), and one reader's call is not the other's.
     role = get_settings().copy_scoped_reader_role_arn
     assumed = boto3.client("sts").assume_role(
         RoleArn=role,

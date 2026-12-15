@@ -9565,7 +9565,7 @@ export interface components {
          * @description A named thing definitions speak of ("봄날카페", "강남역"): one item every definition
          *     naming it points to, with its own other words and languages, later bound to a value
          *     of the data. `kind_of`: the concept or defined concept it is one of (a brand), when
-         *     said (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md, decisions).
+         *     said (docs/engineering/architecture.md).
          */
         Individual: {
             /** Name */
@@ -11332,7 +11332,7 @@ export interface components {
         };
         /**
          * NarrationView
-         * @description A narration line as served with its turn (docs/AGENT-PROGRESS-EVENTS.md): its
+         * @description A narration line as served with its turn (docs/engineering/agents.md): its
          *     sentence in the turn's language, as the stream's `narration` event said it.
          */
         NarrationView: {
@@ -13599,7 +13599,7 @@ export interface components {
          * RelationParameter
          * @description The value a relation holds when it is used ("근처": a distance in metres): its name,
          *     its unit, and the value a person set as its default, offered (never applied unasked)
-         *     wherever the relation is used (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4).
+         *     wherever the relation is used (docs/engineering/architecture.md).
          */
         RelationParameter: {
             /** Name */
@@ -13628,7 +13628,7 @@ export interface components {
         };
         /**
          * RelationRealization
-         * @description How the data says a relation holds (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4, §7),
+         * @description How the data says a relation holds (docs/engineering/architecture.md),
          *     reviewed like a join: `distance_within`, a row of `domain_table` is in the relation
          *     with a row of `range_table` when the straight-line distance on the sphere between their
          *     coordinates (each table's TableKnowledge.geo) is within the value a use of the relation
@@ -14173,7 +14173,7 @@ export interface components {
          * RowsHaving
          * @description What a subject's rows in the other table come to, compared with a number (bought
          *     100 or more over a period, held 500 or more on a day): whom a population keeps
-         *     (COMPILER-DESIGN.md §2.3 정의 표 `rows_in.having`).
+         *     (compiler_semantics.ko.txt, `rows_in.having`).
          */
         RowsHaving: {
             /**
@@ -15749,7 +15749,7 @@ export interface components {
         /**
          * TopShare
          * @description Of an inner query's rows, those in the top percents by an inner figure, within each
-         *     outer group, each percent a row of the answer (COMPILER-DESIGN.md §2.3 정의 표
+         *     outer group, each percent a row of the answer (compiler_semantics.ko.txt,
          *     `over.top_share`): the measures ranked_by that figure count only them.
          */
         TopShare: {

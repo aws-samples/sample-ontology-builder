@@ -1,4 +1,4 @@
-"""The concepts people defined, published as ontology (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §8): an
+"""The concepts people defined, published as ontology (docs/engineering/architecture.md): an
 OWL 2 DL graph of their class expressions and the named things they speak of, and a SHACL graph
 of what OWL's open world cannot say (rows that must, or must not, exist).
 

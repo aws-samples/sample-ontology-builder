@@ -1,6 +1,6 @@
 """Rows elsewhere (rows_in) through the plan compiler: a SemiJoin on the question, a
 measure or a breakdown, the other rows read by their own rules (I10), and over a range
-of days after the subject's date (COMPILER-DESIGN.md §2.3, definition table
+of days after the subject's date (compiler_semantics.ko.txt,
 `rows_in.range`)."""
 
 import sys

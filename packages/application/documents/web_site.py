@@ -1,4 +1,4 @@
-"""A web site read as a document source, by code alone (docs/web-sources/STRATEGY.md):
+"""A web site read as a document source, by code alone (docs/engineering/web-sources.md):
 
 1. `discover`: robots.txt, then the sitemaps it lists and the site's `/sitemap.xml`
    (sitemap indexes followed), each page kept when it is on the start URL's host, under

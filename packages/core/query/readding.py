@@ -1,4 +1,4 @@
-"""I5 (COMPILER-DESIGN.md §2.4, §3): a figure that does not add up across its groups is
+"""I5 (query-compiler.md): a figure that does not add up across its groups is
 not added up again. One rule for the plan's refusal (plan/derived._refuse_readding) and
 its check pass (plan/check.check_i5); each gives it what it read of the question.
 

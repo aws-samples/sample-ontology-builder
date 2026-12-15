@@ -7,9 +7,9 @@
 #      there (scripts/cloudshell/region.sh KNORIA_REGION_SERVICES, from AWS's public
 #      parameters), and Neptune Serverless at graph-stack.ts' engine version.
 #   1. The caller may run deploy.sh / destroy.sh: iam:SimulatePrincipalPolicy over the
-#      actions they take themselves (docs/deployment/iam/deploy-user-policy.json).
+#      actions they take themselves (docs/operations/iam/deploy-user-policy.json).
 #   2. No organization policy (SCP) denies what the CodeBuild role does
-#      (docs/deployment/iam/codebuild-policy.json): the same simulation, read for the
+#      (docs/operations/iam/codebuild-policy.json): the same simulation, read for the
 #      Organizations decision only (the caller need not hold these itself).
 #   3. Bedrock answers this account: the Claude inference profiles the app uses, active
 #      in the region and each asked one short synthetic message, and the Nova embeddings
@@ -186,7 +186,7 @@ simulate_on() {  # resource action... ; each action on that resource, as the cal
     if [[ "$decision" == allowed ]]; then ok "$action"; else bad "$action ($decision)"; fi
   done <<<"$result"
 }
-# The names deploy.sh and destroy.sh use (and docs/deployment/iam/deploy-user-policy.json scopes).
+# The names deploy.sh and destroy.sh use (and docs/operations/iam/deploy-user-policy.json scopes).
 BUILD_STACK=$DEPLOY_PROJECT
 simulate_on "arn:aws:cloudformation:$REGION:$ACCOUNT_ID:stack/$BUILD_STACK/x" \
   cloudformation:CreateChangeSet cloudformation:ExecuteChangeSet cloudformation:DescribeStacks \
@@ -365,6 +365,6 @@ fi
 echo "Preflight found ${#FAILED[@]} problem(s):"
 printf '  - %s\n' "${FAILED[@]}"
 echo ""
-echo "Fix these before deploying (docs/DEPLOY-CLOUDSHELL.md). A deny can also come from"
+echo "Fix these before deploying (docs/operations/deployment.md). A deny can also come from"
 echo "a permissions boundary or an organization policy."
 exit 2

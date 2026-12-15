@@ -123,7 +123,8 @@ def test_a_deploy_that_would_turn_source_context_off_is_refused(monkeypatch, cap
 
 
 def test_source_context_is_not_turned_on_before_its_readers_are_deployed(monkeypatch, capsys):
-    """The first deploy is made with it off (SOURCE-CONTEXT.md): an API without the key is
+    """The first deploy is made with it off (docs/engineering/sources-and-documents.md): an API
+    without the key is
     a release whose readers do not know knowledge schema 2."""
     _operator(monkeypatch, {"KNORIA_FILE_UPLOADS": "0"})
     monkeypatch.setenv("KNORIA_SOURCE_CONTEXT", "1")
@@ -150,7 +151,8 @@ def test_a_deploy_that_would_turn_realtime_off_is_refused(monkeypatch, capsys, l
 
 
 def test_realtime_is_not_turned_on_before_its_endpoint_is_deployed(monkeypatch, capsys):
-    """The first app deploy after the data stream is made with it off (REALTIME.md): an
+    """The first app deploy after the data stream is made with it off
+    (docs/engineering/realtime.md): an
     API without the key is a release with no WebSocket API, fanout or ticket route."""
     _operator(monkeypatch, {"KNORIA_FILE_UPLOADS": "0"})
     monkeypatch.setenv("KNORIA_REALTIME", "1")

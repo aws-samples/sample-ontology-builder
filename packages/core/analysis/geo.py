@@ -1,6 +1,6 @@
 """A table's coordinates: its one pair of latitude and longitude columns, as the analysis
 read the columns (ColumnMeaning.coordinate) and as the ranges of the values the profile
-sampled bear out (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §4, a relation realized as a
+sampled bear out (docs/engineering/architecture.md, a relation realized as a
 distance).
 
 A column is a latitude when the model read it as one and every sampled value is a number

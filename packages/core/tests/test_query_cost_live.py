@@ -2,7 +2,7 @@
 committed: it names a customer's tables; skipped without it): the tables each reads and
 the EXISTS checks the row rules add, against the release deployed before 1.1.
 
-Release 1.1 applies every ancestor's rule (COMPILER-DESIGN.md 2.3), which reads more by
+Release 1.1 applies every ancestor's rule (query-compiler.md), which reads more by
 definition: one check per reference to an entity whose rule passes down, its tables read
 together. It must not read the same rule twice along one path (which made 37 table reads
 and 29 EXISTS in one question, the same exclusion ten times).

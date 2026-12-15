@@ -1,5 +1,5 @@
-"""What the answer says of a condition tree, a case and labels (COMPILER-DESIGN.md definition
-table cond.tree, expression.case, dim.labels, measure.labels), word for word: each group
+"""What the answer says of a condition tree, a case and labels (compiler_semantics.ko.txt,
+cond.tree, expression.case, dim.labels, measure.labels), word for word: each group
 joined by its own word and bracketed only inside another, a row of no value said where a
 `none_of` holds it, each case numbered in order and said apart, each label's condition in
 order with what is left; and the explain tree's text of the same. Made-up schemas

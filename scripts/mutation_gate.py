@@ -1,4 +1,4 @@
-"""The plan compiler's mutation gate, a ratchet (COMPILER-DESIGN.md §5.2 item 5).
+"""The plan compiler's mutation gate, a ratchet (query-compiler.md).
 
 mutmut changes the plan compiler's code (packages/core/query/plan) one
 mutation at a time and runs the plan's tests that reach the changed function

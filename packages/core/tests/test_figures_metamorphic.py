@@ -1,4 +1,4 @@
-"""Adding a figure leaves the other figures' rows as they were (COMPILER-DESIGN §2.3
+"""Adding a figure leaves the other figures' rows as they were (compiler_semantics.ko.txt
 rule 1): a breakdown's groups are the question's rows', never those of the figures
 asked, so a figure with its own condition shows the same groups and values alone and
 beside an unconditioned one. Held for the plan compiler, on DuckDB.

@@ -109,7 +109,7 @@ def test_the_python_parts_are_the_root_run_each_test_once():
         assert len(holding) == 1, f"{path} runs in {holding or 'no part'}"
 
 
-# The nightly (a pipeline schedule of main, docs/RUNBOOK.md): oracle 10k and the full
+# The nightly (a pipeline schedule of main, docs/operations/runbook.md): oracle 10k and the full
 # mutation run, in scheduled pipelines only, the gate in none of them.
 SCHEDULE = '$CI_PIPELINE_SOURCE == "schedule"'
 NIGHTLY = {"oracle-10k", "mutation"}

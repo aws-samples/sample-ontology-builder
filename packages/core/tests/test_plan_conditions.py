@@ -1,5 +1,6 @@
-"""Conditions as a tree, a case in a number computed on each row, and labels (COMPILER-DESIGN.md
-definition table cond.tree, expression.case, dim.labels, measure.labels): their SQL run on
+"""Conditions as a tree, a case in a number computed on each row, and labels
+(compiler_semantics.ko.txt, cond.tree, expression.case, dim.labels, measure.labels): their SQL
+run on
 DuckDB as Trino runs it, their refusals by code, and what the answer says of them."""
 
 import sys
@@ -476,7 +477,7 @@ def test_the_conditions_a_list_requires_are_never_its_alternatives():
 
 # ======================================================================================
 # The contracts each reading of a tree keeps, each shown by data a one-word change of the
-# question answers apart (COMPILER-DESIGN D36-D39).
+# question answers apart (compiler_semantics.ko.txt D36-D39).
 # ======================================================================================
 
 

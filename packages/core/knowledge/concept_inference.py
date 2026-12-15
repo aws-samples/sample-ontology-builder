@@ -1,4 +1,4 @@
-"""What the concepts people defined say of one another (docs/CONCEPT-DEFINITIONS-ONTOLOGY.md §6):
+"""What the concepts people defined say of one another (docs/engineering/architecture.md):
 which is a kind of which, which two say the same, and which says what no thing can be. Read by
 the engine from the definitions' structures alone, never by a model: deterministic and small, a
 structural classifier over each definition's parts (its own and those of the concepts it is

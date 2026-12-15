@@ -1,6 +1,6 @@
 """Where a bound spec's rows come from: the tables a question names, the chain of joins
 each is reached by, the rules those tables carry (§2.3) and the question's conditions on
-them (COMPILER-DESIGN.md §2.1, part of resolve).
+them (query-compiler.md, part of resolve).
 
 Joins follow a unique shortest chain. Coverage measures missing parents, not the meaning
 of a relationship: two paths are ambiguous even when their coverage differs. What the

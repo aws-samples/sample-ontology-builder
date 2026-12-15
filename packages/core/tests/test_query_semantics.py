@@ -1539,7 +1539,7 @@ def test_a_breakdown_by_rows_elsewhere_does_not_hang_on_the_master_row_either():
     assert run(PLAYED, spec, PLAYED_ROWS) == [("있음", 2)]
 
 
-# A breakdown's groups are the question's rows' (COMPILER-DESIGN §2.3 rule 1): a figure's
+# A breakdown's groups are the question's rows' (compiler_semantics.ko.txt): a figure's
 # own condition is part of the figure, so a group it counts no
 # row of is a row of 0 (it adds up) and no group is left out for it.
 LARGE = Measure(

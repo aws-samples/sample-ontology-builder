@@ -1,5 +1,6 @@
-"""Release 1.1: the definitions of COMPILER-DESIGN.md §2.3 the deployed release answered
-with other numbers, run on rows. A table's rules and the ones it inherits, a group or a
+"""Release 1.1 regressions for the definitions in compiler_semantics.ko.txt.
+
+A table's rules and the ones it inherits, a group or a
 total of no rows, a sum of unknown values, the time since a subject's row before, a
 period on another date than the partition key, and whether a counted row's subject has
 rows of its own table.

@@ -1,5 +1,6 @@
 """Collections of files already in our copies bucket made a project's file source, as a
-person's uploads would be (docs/FILE-SOURCES.md), by the operator (file-import):
+person's uploads would be (docs/engineering/sources-and-documents.md), by the operator
+(file-import):
 
     attach   each collection of a plan composed into one upload by the worker (file_attach),
              then prepared on the JSON worker by the preview's path (begin_preparation),

@@ -99,8 +99,8 @@ class Settings(BaseSettings):
     # The models a question may be answered with, comma-separated (model_choices: the
     # default first, then these).
     question_models: Annotated[tuple[str, ...], NoDecode] = QUESTION_MODELS
-    # The model a web page's tier is read by when not llm_model_id (docs/web-sources/
-    # STRATEGY.md §9: decided by the phase 1 bench); tiers C and D are read by code.
+    # The model a web page's tier is read by when not llm_model_id
+    # (docs/engineering/web-sources.md); tiers C and D are read by code.
     # JSON, e.g. {"B": "global.anthropic.claude-haiku-5-5"}.
     document_tier_models: dict[str, str] = {}
     # The model saying what a web page read by code (tiers C and D) is about, in the

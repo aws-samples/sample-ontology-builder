@@ -536,7 +536,7 @@ async def stream(
         }
         seen: tuple[int, str] | None = None
         pending: TurnView | None = None
-        # The additive events this connection sent (docs/AGENT-PROGRESS-EVENTS.md).
+        # The additive events this connection sent (docs/engineering/agents.md).
         progressed = ""
         sent_sequence = 0
         narrated = 0

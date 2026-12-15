@@ -1,6 +1,6 @@
 """A remote MCP client with browser login, PKCE and in-memory credentials.
 
-Run through the workspace's locked environment; see docs/MCP.md.
+Run through the workspace's locked environment; see docs/engineering/mcp.md.
 The default action lists accessible projects. A question runs only with --question.
 """
 

@@ -1,5 +1,5 @@
 """A web site's summary, built from what its pages were read to say, never from the pages
-again (docs/web-sources/STRATEGY.md §2, the last row): each section's pages summarized
+again (docs/engineering/web-sources.md): each section's pages summarized
 by the document overview (core.documents.overview.summarize_document, the same call
 and grounding as a long document's), each page a "segment" made of its summary and its
 statements' exact quotes; then the site from its sections' findings. Every finding keeps

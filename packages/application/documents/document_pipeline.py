@@ -295,8 +295,8 @@ class DocumentPipeline:
     # document's overview (core.documents.reading.read_segment, the model's by default).
     read_text: Callable[[Segment, dict[str, Any], bool], SegmentReading] | None = None
     # The model a web page's tier is read by, when not the pipeline's (model_id): its
-    # tier is the document's source.reading (core.web.tiers, docs/web-sources/STRATEGY.md
-    # §9). Tiers C and D are read by code (core.web.structured), no model.
+    # tier is the document's source.reading (core.web.tiers, docs/engineering/web-sources.md).
+    # Tiers C and D are read by code (core.web.structured), no model.
     tier_models: dict[str, str] = field(default_factory=dict)
     # The model saying what a document read by code is about, in the project's language
     # (core.documents.about): its summary. Empty: its own first lines are.

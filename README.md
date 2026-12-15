@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/src/content/docs/assets/logo.svg" alt="Knoria" width="120">
+  <img src="docs/site/src/content/docs/assets/logo.svg" alt="Knoria" width="120">
 </p>
 <h1 align="center">Knoria</h1>
 
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="https://aws-samples.github.io/sample-ontology-builder/en/">English</a> | <a href="https://aws-samples.github.io/sample-ontology-builder/ko/">한국어</a> | <a href="https://aws-samples.github.io/sample-ontology-builder/ja/">日本語</a>
+  <a href="https://aws-samples.github.io/sample-ontology-builder/en/">Documentation</a>
 </p>
 
 <p align="center">
@@ -44,7 +44,7 @@
 Knoria builds an **ontology** of a project's data and answers natural-language questions on it. The ontology holds the business concepts and the relations between them, the tables and columns where they live, how tables join, what each metric computes, what the project's own terms mean, and which rows a count leaves out.
 
 <p align="center">
-  <img src="docs/src/content/docs/assets/landing.png" alt="The Knoria landing before sign-in" width="900">
+  <img src="docs/site/src/content/docs/assets/landing.png" alt="The Knoria landing before sign-in" width="900">
 </p>
 
 The ontology is built from three kinds of sources.
@@ -56,7 +56,7 @@ The ontology is built from three kinds of sources.
 | **Concept definitions** | A business concept that a person writes in one sentence. An LLM turns the sentence into conditions on the tables, required rows and relations, the person confirms the draft, and it is applied through the same review as any other change |
 
 <p align="center">
-  <img src="docs/src/content/docs/assets/overview-flow-en.png" alt="Knoria builds the ontology (project knowledge: versions and review, knowledge graph, search) from databases, documents and concept definitions, and answers questions from web chat, agents and MCP through the answer paths QuerySpec, Ontop (optional) and model-written SQL" width="900">
+  <img src="docs/site/src/content/docs/assets/overview-flow-en.png" alt="Knoria builds the ontology (project knowledge: versions and review, knowledge graph, search) from databases, documents and concept definitions, and answers questions from web chat, agents and MCP through the answer paths QuerySpec, Ontop (optional) and model-written SQL" width="900">
 </p>
 
 Each version of the ontology is stored as a snapshot and written in standard forms: OWL and SKOS for concepts, relations, tables, columns, terms and metrics, and R2RML for the mapping from tables to that vocabulary. It is loaded into a knowledge graph on Amazon Neptune, where SHACL shapes check it. A change that a person makes is shown with what it reaches before it is applied, and earlier versions stay available to restore. In the product and in the rest of the documentation, a project's ontology is called its **knowledge**.
@@ -67,9 +67,9 @@ Knoria is made of a Python application, a React web app, a Rust search service a
 
 | | |
 | :---: | :---: |
-| ![An answer with how it was made](docs/src/content/docs/assets/answer.png) | ![A candidate knowledge version and the impact of applying it](docs/src/content/docs/assets/knowledge-review.png) |
+| ![An answer with how it was made](docs/site/src/content/docs/assets/answer.png) | ![A candidate knowledge version and the impact of applying it](docs/site/src/content/docs/assets/knowledge-review.png) |
 | An answer with how it was made: the reading of the question, the query criteria and the SQL | A candidate knowledge version reviewed before it is applied: what it changes and which earlier answers differ |
-| ![A document with its definitions and rules](docs/src/content/docs/assets/documents.png) | ![An evaluation run over the reference questions](docs/src/content/docs/assets/evaluation.png) |
+| ![A document with its definitions and rules](docs/site/src/content/docs/assets/documents.png) | ![An evaluation run over the reference questions](docs/site/src/content/docs/assets/evaluation.png) |
 | Documents analyzed into cited entities, relations, definitions and rules | An evaluation run over the reference questions, with the verdict of each check |
 
 > [!NOTE]
@@ -167,7 +167,7 @@ The first three groups are the sources of the ontology. The groups after them ar
 
 ## Architecture
 
-![Knoria architecture](docs/architecture/architecture.png)
+![Knoria architecture](docs/engineering/diagrams/architecture.png)
 
 > [!NOTE]
 > The diagram shows an install in the Seoul Region (ap-northeast-2) with the LanceDB search backend.
@@ -312,14 +312,14 @@ The web app (`http://localhost:4400`) and a development API (`http://localhost:8
 | `mise run e2e` | Browser tests over the in-memory API |
 | `mise run ci` | The whole merge gate (runs without AWS) |
 
-Ordinary tests block the network and real AWS credentials. Evaluations that call a real model and the release tasks are described in `docs/RUNBOOK.md`.
+Ordinary tests block the network and real AWS credentials. Evaluations that call a real model and the release tasks are described in `docs/operations/runbook.md`.
 
 > [!NOTE]
 > The full local run reads a corpus of real questions that is never committed (`docs/local/golden/live-r7.json`). In a fresh clone the tests that read it fail, and CI skips them and says why.
 
 ### Release Tasks
 
-Merges and deploys go through gated tasks. Their order and conditions are in `docs/RUNBOOK.md`.
+Merges and deploys go through gated tasks. Their order and conditions are in `docs/operations/runbook.md`.
 
 | Command | What it does |
 | --- | --- |
@@ -328,7 +328,7 @@ Merges and deploys go through gated tasks. Their order and conditions are in `do
 | `mise run deploy-app` | Deploys only the App stack (a commit that passed the model smoke) |
 | `mise run rollback-to <ref> <tree>` | Returns the App stack to `<ref>`. It first discards knowledge candidates that are waiting, so read the runbook before running it |
 
-A change that widens IAM permissions or a trust relationship is recorded with its security diff in `docs/SECURITY-CHANGES.md` before it is deployed.
+A change that widens IAM permissions or a trust relationship is recorded with its security diff in `docs/operations/security-changes.md` before it is deployed.
 
 ## Deployment
 
@@ -487,9 +487,9 @@ knoria/
 │   └── infra/                CDK stacks and constructs
 ├── scripts/                  Operations tool (knoria_ops), evaluation, release, CloudShell build, commit hooks
 ├── docs/
-│   ├── src/content/docs/     Product documentation in English, Korean and Japanese (Astro Starlight)
-│   ├── architecture/         Architecture diagram and its source
-│   └── *.md                  Design notes and runbooks (Korean)
+│   ├── engineering/          Architecture, data processing, query contracts and evaluation
+│   ├── operations/           Deployment, security, IAM and release procedures
+│   └── site/                 Product guides and the documentation site
 ├── deploy.sh                 Install from CloudShell
 ├── destroy.sh                Remove an install from CloudShell
 ├── preflight.sh              Read-only checks before a deploy
@@ -497,7 +497,7 @@ knoria/
 └── .gitlab-ci.yml            The merge gate
 ```
 
-Design notes and runbooks written during development (in Korean) are indexed in [docs/README.md](docs/README.md).
+See the [documentation index](docs/README.md) for user guides, engineering references and operations.
 
 ## Documentation
 
@@ -522,7 +522,6 @@ Design notes and runbooks written during development (in Korean) are indexed in 
 | [Required Permissions](https://aws-samples.github.io/sample-ontology-builder/en/permissions/) | The permissions and quotas a deploy needs |
 | [FAQ](https://aws-samples.github.io/sample-ontology-builder/en/faq/) | Common questions |
 
-The same pages are available in [Korean](https://aws-samples.github.io/sample-ontology-builder/ko/) and [Japanese](https://aws-samples.github.io/sample-ontology-builder/ja/).
 
 ## License
 

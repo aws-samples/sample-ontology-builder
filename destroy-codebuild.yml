@@ -34,7 +34,7 @@ Resources:
             Action: sts:AssumeRole
       # The deploy role's policy (deploy-codebuild.yml): a stack is deleted by the role it
       # was deployed with, and what the stacks retain is deleted with these services.
-      # docs/deployment/iam/codebuild-policy.json, statement for statement.
+      # docs/operations/iam/codebuild-policy.json, statement for statement.
       Policies:
         - PolicyName: knoria-deploy
           PolicyDocument:

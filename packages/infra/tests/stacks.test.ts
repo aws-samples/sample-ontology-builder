@@ -2554,10 +2554,10 @@ const CDK_OWN = new Set([
 ]);
 
 describe('the worker and the API are granted every AWS call their code makes', () => {
-  // docs/aws-calls.txt lists each call, its IAM actions and who makes it; the Python
+  // docs/operations/iam/aws-calls.txt lists each call, its IAM actions and who makes it; the Python
   // test keeps it complete against the code. moto enforces no IAM, so this is where a
   // permission missing is seen: before a deploy, not by the first cycle that needs it.
-  const lines = readFileSync(path.join(repoRoot, 'docs/aws-calls.txt'), 'utf-8')
+  const lines = readFileSync(path.join(repoRoot, 'docs/operations/iam/aws-calls.txt'), 'utf-8')
     .split('\n')
     .filter((l) => l.trim() && !l.startsWith('#'))
     .map((l) => l.split('|').map((part) => part.trim()));
@@ -2648,7 +2648,7 @@ describe('the worker and the API are granted every AWS call their code makes', (
   });
 });
 
-// The roles narrower than their code's classes: granted docs/narrow-roles.json's actions
+// The roles narrower than their code's classes: granted docs/operations/iam/narrow-roles.json's actions
 // and CDK's own for the construct, and nothing else (packages/adapters/tests/test_narrow_roles.py
 // keeps the file up with the code).
 test('realtime observes retained data and keeps ephemeral subscriptions in its own table', () => {
@@ -2728,7 +2728,9 @@ test('realtime observes retained data and keeps ephemeral subscriptions in its o
   }
 });
 
-const narrow = JSON.parse(readFileSync(path.join(repoRoot, 'docs/narrow-roles.json'), 'utf-8'));
+const narrow = JSON.parse(
+  readFileSync(path.join(repoRoot, 'docs/operations/iam/narrow-roles.json'), 'utf-8'),
+);
 test.each([
   'graph',
   'steward',

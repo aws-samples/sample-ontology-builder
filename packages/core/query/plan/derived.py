@@ -1,8 +1,7 @@
 """Figures made from aggregated ones: BoundSpec -> LogicalPlan, a pure function over the
-single-table part, or over parts met on the breakdown (COMPILER-DESIGN.md §2.2, §2.3;
-M2, M3).
+single-table part, or over parts met on the breakdown (query-compiler.md).
 
-§2.3's order is the plan's shape, and the node types keep it:
+The plan nodes preserve this order:
 
 1. the part: rules and row conditions first, then the measures by the grain over the
    question's period; figures of several tables (or of several dates of one along a
@@ -739,13 +738,13 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
     base = _across(spec) if spec.parts else _single(spec, inner)
     keys, axis, types = base.keys, base.axis, base.types
     # A time bucket of each figure's own date has a row for each period its data covers
-    # within the question's (COMPILER-DESIGN §2.3), as phase 1's; a bucket of another
+    # within the question's (compiler_semantics.ko.txt), as phase 1's; a bucket of another
     # date, or one of two, is a calendar of no figure's data, walked only when fill or a
     # figure read along time asks for it. An inner query's result has no dated columns
     # (D9, the interpreter's dated_columns): a bucket of one is not its figures' time.
     # A breakdown on the bucketed column itself (its raw value, its date, another bucket
     # of it) decides the bucket: crossed with the calendar it makes groups no row can be
-    # of (COMPILER-DESIGN §2.3; oracle seed 5319). The bucket is each figure's own
+    # of (compiler_semantics.ko.txt; oracle seed 5319). The bucket is each figure's own
     # date, and one calendar serves them all: any figure's (oracle seeds 4302, 6817). Then no
     # calendar: the rows'.
     own_grouped = own_time_key(base.rows, axis.name) if axis is not None else None

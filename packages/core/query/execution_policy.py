@@ -11,7 +11,8 @@ from typing import Literal
 class ExecutionPolicy:
     # baseline: no checkpoint after a linked prompt's selected detail. The detail is the question's
     # own: almost every answer prompt writes it and only a retry of the same question reads it back,
-    # so caching it costs more than it saves (docs/KNOWLEDGE-ACCESS.md, 5.7). The table list before
+    # so caching it costs more than it saves (docs/engineering/knowledge-access.md). The table
+    # list before
     # it stays cached, read by every question of the project.
     cache: Literal["baseline", "detail", "stable"] = "baseline"
     ttl: Literal["5m", "1h"] = "5m"

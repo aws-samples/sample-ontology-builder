@@ -44,7 +44,7 @@ if ! git merge --no-ff --no-commit "$sha" >"$logs/merge.log" 2>&1; then
   [ -n "$conflicts" ] || { cat "$logs/merge.log"; exit 2; }
   while IFS= read -r file; do
     case "$file" in
-      docs/SECURITY-CHANGES.md)
+      docs/operations/security-changes.md)
         mise exec -- uv run python scripts/release/append_union.py "$file" || {
           git merge --abort; exit 2; } ;;
       *) echo "MERGE FAILED $branch: $file"; git merge --abort; exit 2 ;;

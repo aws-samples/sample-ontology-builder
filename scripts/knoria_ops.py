@@ -85,7 +85,7 @@ their S3 keys; promote --compare keeps that comparison, its condition included, 
 promotion record.
 
 An evaluation case is one JSON line: {"id", "question", "gold_sql", "gold_by", "as_of",
-"tags", "notes"} (docs/EVALUATION.md). A case without gold_sql is listed, not scored.
+"tags", "notes"} (docs/engineering/evaluation.md). A case without gold_sql is listed, not scored.
 
 Settings are read from the deployed API function's environment, so the script acts
 on exactly what the API sees. Runs with the operator's AWS credentials (AWS_PROFILE).

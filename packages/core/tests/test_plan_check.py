@@ -1,4 +1,4 @@
-"""check: the invariants that cross nodes (COMPILER-DESIGN.md §2.4), each shown to catch
+"""check: the invariants that cross nodes (query-compiler.md), each shown to catch
 the plan that breaks it; and every refusal code, made once."""
 
 import sys

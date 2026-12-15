@@ -1,6 +1,7 @@
 """Where this code base's Python sources are, and each file's module: the API's and the
 worker's (packages/apps/{api,worker}/src) and the libraries that are their folders
-(packages/application, packages/adapters; docs/ARCHITECTURE.md). The guards that read the
+(packages/application, packages/adapters; docs/engineering/architecture.md). The guards that
+read the
 sources read them all, wherever a module moved."""
 
 from pathlib import Path

@@ -1,7 +1,7 @@
 """A document, the pieces it is cut into, and what its analysis asserts, with evidence.
 
 Every assertion points back at the words it rests on: a quote that is an exact
-substring of one segment's text, and where it sits. See docs/DOCUMENTS-DESIGN.md.
+substring of one segment's text, and where it sits. See docs/engineering/sources-and-documents.md.
 """
 
 from datetime import datetime

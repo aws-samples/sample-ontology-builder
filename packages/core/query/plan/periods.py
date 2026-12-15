@@ -1,4 +1,4 @@
-"""A question's period on the calendar (COMPILER-DESIGN.md §2.1).
+"""A question's period on the calendar (query-compiler.md).
 
 A relative period is found on the calendar, today in LOCAL_ZONE, whatever day the data
 reaches (one clock for every project). A week starts on Monday; the last n days are the n

@@ -1,4 +1,4 @@
-"""check: the invariants that cross nodes (COMPILER-DESIGN.md §2.4).
+"""check: the invariants that cross nodes (query-compiler.md).
 
 A plan that breaks one is the plan function's mistake (PlanBug); what the knowledge
 cannot answer (a date whose form is not known) is refused (Unsupported).
@@ -915,7 +915,7 @@ def _check_membership_copy(
 def check_spine_groups(plan: Part) -> None:
     """A calendar crosses its buckets only with groups apart from its time column: a key
     on that column itself (its raw value, another bucket of it) decides the bucket, and
-    crossed with the calendar makes groups no row can be of (COMPILER-DESIGN §2.3), the
+    crossed with the calendar makes groups no row can be of (compiler_semantics.ko.txt), the
     column of any figure's bucket (nodes.own_time_key)."""
     for spine in (n for n in walk(plan) if isinstance(n, TimeSpine)):
         found = own_time_key(spine.input, spine.axis)

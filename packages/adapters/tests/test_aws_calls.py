@@ -1,7 +1,6 @@
-"""Every AWS operation the code makes is in docs/aws-calls.txt, with the IAM actions it
-needs and the roles that make it, so that a new call is matched to a permission on
-purpose (moto enforces no IAM: a test cannot see a permission missing; the infra test
-checks each line against the synthesized policies)."""
+"""Check AWS operations and their callers against docs/operations/iam/aws-calls.txt.
+The infrastructure tests compare these entries with the synthesized policies. Moto does
+not enforce IAM, so a successful mock call alone cannot verify the permission."""
 
 import re
 import sys
@@ -37,7 +36,7 @@ SERVICES = [
 
 def listed() -> dict[str, tuple[str, str]]:
     found = {}
-    for line in (ROOT / "docs/aws-calls.txt").read_text().splitlines():
+    for line in (ROOT / "docs/operations/iam/aws-calls.txt").read_text().splitlines():
         if line.strip() and not line.startswith("#"):
             call, actions, roles = (part.strip() for part in line.split("|"))
             found[call] = (actions, roles)
@@ -93,7 +92,7 @@ def called() -> dict[str, set[str]]:
 
 def test_every_aws_call_the_code_makes_is_listed_with_its_permission():
     missing = {call: sorted(files) for call, files in called().items() if call not in listed()}
-    assert not missing, f"not in docs/aws-calls.txt: {missing}"
+    assert not missing, f"not in docs/operations/iam/aws-calls.txt: {missing}"
 
 
 def test_every_listed_line_names_its_actions_and_known_roles():
@@ -143,7 +142,7 @@ def test_the_list_s_roles_are_those_its_callers_declare_no_more_no_fewer():
         listed_roles = set(roles.split()) - {"operator"}
         if call in by_call and listed_roles != by_call[call]:
             wrong[call] = {"listed": sorted(listed_roles), "declared": sorted(by_call[call])}
-    assert not wrong, f"docs/aws-calls.txt and RUNS_AS disagree: {wrong}"
+    assert not wrong, f"docs/operations/iam/aws-calls.txt and RUNS_AS disagree: {wrong}"
 
 
 def test_a_caller_reached_by_a_role_s_entry_points_is_declared_no_role_it_is_not():

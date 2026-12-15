@@ -1,6 +1,6 @@
 """The search index on OpenSearch Serverless (one NextGen vector collection, Knoria-Data's
 SearchCollection): each capability of application.search.search_index.SearchIndex a class
-of its own, so each role runs, and is granted, only what it does (docs/aws-calls.txt).
+of its own. Each role receives the permissions listed in docs/operations/iam/aws-calls.txt.
 
 Requests are signed with SigV4 for the service `aoss` by botocore (the SDK every adapter
 already carries; the collection's data API is plain HTTPS). An index is created with its
