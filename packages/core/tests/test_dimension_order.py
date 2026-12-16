@@ -60,8 +60,10 @@ def test_dimension_order_refuses_out_of_range_and_conflicting_saved_fields():
         _asked(dimension_order=DimensionOrder(dimension=4)),
         _asked(dimension_order=DimensionOrder(dimension=0), sort=Sort(measure=1)),
     ):
-        with pytest.raises(PlanRefusal):
+        with pytest.raises(PlanRefusal) as error:
             compile_plan(SHOP, spec)
+        assert error.value.code == "plan.unplanned"
+        assert error.value.params == {"field": "dimension_order"}
 
 
 def test_explicit_direction_overrides_an_unrequested_measure_sort():
@@ -112,3 +114,47 @@ def test_numeric_dimension_order_selects_the_displayed_page_before_truncation():
     data = {source.id: [(n,) for n in range(ROWS_SHOWN + 4)]}
     values = [r[0] for r in run(known, given, data)]
     assert values[:ROWS_SHOWN] == list(range(ROWS_SHOWN + 3, 3, -1))
+
+
+def test_dimension_sort_preserves_ordered_bins_and_resolves_ties_by_other_groups():
+    from test_query_semantics import column, snapshot, table
+
+    source = table(
+        "db.readings",
+        [column("score", "bigint", "dimension"), column("name", "string", "dimension")],
+    )
+    spec = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "dimensions": [
+                {"table": source.id, "column": "name", "label": "Name"},
+                {"table": source.id, "column": "score", "label": "Band", "bins": [2, 10, 20]},
+            ],
+            "measures": [{"table": source.id, "aggregation": "count", "label": "Rows"}],
+            "dimension_order": {"dimension": 1, "descending": True},
+        }
+    )
+    values = {source.id: [(22, "B"), (22, "A"), (11, "C"), (3, "D"), (0, "E")]}
+    assert [r[:2] for r in run(snapshot([source]), spec, values)] == [
+        ("A", "≥ 20"),
+        ("B", "≥ 20"),
+        ("C", "10~20"),
+        ("D", "2~10"),
+        ("E", "< 2"),
+    ]
+
+
+def test_sort_rejects_a_dimension_absent_from_the_emitted_group_keys():
+    from dataclasses import replace
+
+    from core.query.plan.resolve import resolve
+    from core.query.plan.single import ordered, part
+
+    spec = _asked().model_copy(update={"measures": _asked().measures[:2]})
+    bound = resolve(SHOP, spec, today=TODAY, question=None)
+    projection, keys = part(bound)
+    assert keys
+    with pytest.raises(PlanRefusal) as error:
+        ordered(replace(bound, dimension_order=DimensionOrder(dimension=0)), projection, [])
+    assert error.value.code == "plan.unplanned"
+    assert error.value.params == {"field": "dimension_order"}
