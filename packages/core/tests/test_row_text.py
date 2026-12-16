@@ -212,3 +212,35 @@ def test_confirmed_pair_resolves_only_a_formatting_gap():
     )
     with told_with(replies):
         assert _asked_pair(src.model_copy(update={"outputs": [unknown]}), SNAP, TASK) is None
+
+
+def test_only_implicit_keys_and_a_duplicate_sort_measure_may_be_hidden():
+    from core.query.row_text import Projection, _internal_columns
+
+    spec = QuerySpec.model_validate(
+        {
+            **SPEC,
+            "outputs": [
+                {"asked": "handoff", "column": "Handoff", "identifier": True},
+                {"asked": "Link Label"},
+            ],
+            "measures": [
+                {
+                    "table": STAGES.id,
+                    "column": "stage_id",
+                    "aggregation": "min",
+                    "label": "Handoff sort key",
+                }
+            ],
+        }
+    )
+    pair = Projection("Link Label", "Sender", "Receiver", " -> ", (1,))
+    extras = ("Dispatch reference",)
+    question = "List each handoff and the Link Label."
+    assert _internal_columns(question, spec, pair, extras, SNAP) == {*extras, "Handoff sort key"}
+    assert (
+        _internal_columns(question + " Also show the other IDs.", spec, pair, extras, SNAP) == set()
+    )
+    assert _internal_columns("List the Link Label.", spec, pair, extras, SNAP) == set()
+    with told_with([{"term": "output", "meaning": "Show Dispatch reference."}]):
+        assert _internal_columns(question, spec, pair, extras, SNAP) == {"Handoff sort key"}
