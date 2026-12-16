@@ -206,3 +206,33 @@ def test_a_reviewed_nonempty_fallback_still_recovers_the_original_doubt(monkeypa
     assert recovered.status == "answered" and recovered.engine == "direct"
     assert recovered.rows == [["device-1"]] and recovered.sql == LEDGER
     assert unresolved_empty_answer(recovered) is recovered
+
+
+@pytest.mark.parametrize(
+    "rows,expected",
+    [
+        ([], False),
+        ([[None, None]], False),
+        ([["0", None]], True),
+        ([[None, "0"]], True),
+    ],
+)
+def test_sql_result_values_do_not_depend_on_projection_order(rows, expected):
+    from core.query.answer import _has_result_values
+    from core.query.column_schema import unknown_schema
+
+    result = PathAnswer(
+        status="answered", columns=["a", "b"], rows=rows, column_schema=unknown_schema(2)
+    )
+    assert _has_result_values(result) is expected
+
+
+def test_group_keys_alone_do_not_establish_a_measure_value():
+    from core.query.answer import _has_result_values
+    from core.query.column_schema import ColumnRole, ColumnSchema
+
+    roles = ColumnSchema(columns=(ColumnRole(role="measure"), ColumnRole(role="dimension")))
+    result = PathAnswer(
+        status="answered", columns=["value", "group"], rows=[[None, "A"]], column_schema=roles
+    )
+    assert not _has_result_values(result)

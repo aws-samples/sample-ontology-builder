@@ -4922,7 +4922,7 @@ def _cascade(
                 if kept is None:
                     kept, kept_doubt = (path, got, cut), None
                 continue
-            if got.status == "answered" and got.rows and not _all_empty(got.rows, 1):
+            if got.status == "answered" and _has_result_values(got):
                 doubt = None
                 if check:
                     step("review")
@@ -5370,6 +5370,16 @@ def _period_column_read(
     return got, f"기간을 {label} 대신 {used}에 걸었습니다."
 
 
+def _has_result_values(result: PathAnswer) -> bool:
+    """Use declared measure roles when available. SQL paths can return columns in any order."""
+    if result.column_schema:
+        roles = result.column_schema.columns
+        measures = [i for i, col in enumerate(roles) if col.role == "measure"]
+        if measures and all(col.role != "unknown" for col in roles):
+            return any(i < len(row) and row[i] is not None for row in result.rows for i in measures)
+    return any(value is not None for row in result.rows for value in row)
+
+
 def _unmet_read(
     snapshot: KnowledgeSnapshot, question: str, got: PathAnswer, used: list[str]
 ) -> Refusal | None:
@@ -5377,7 +5387,7 @@ def _unmet_read(
     read that was measured to meet none of the rows it counts (dead_joins: under the
     default filters the SQL holds, or none at all); None when no such join was read, or
     rows came back."""
-    if got.read is None or (got.rows and not _all_empty(got.rows, 1)):
+    if got.read is None or _has_result_values(got):
         return None
     tables = _tables_of(got.read)
     held = [s["term"] for s in sql_scope(snapshot, question, tables, got.sql, used)]
