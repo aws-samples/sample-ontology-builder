@@ -1,0 +1,48 @@
+"""Writer guidance for observation order and date differences in confirmed definitions."""
+
+import re
+
+from core.knowledge.model import KnowledgeSnapshot
+from core.prompts import text
+from core.query.logarithm_base import logarithm_system
+from core.query.told_parts import in_hand
+
+_OBSERVATION = re.compile(
+    r"\b(?:latest|most recent)\s+(?:\w+[ -]){0,2}"
+    r"(?:readings?|observations?|measurements?|records?|assessments?)\b"
+    r"|(?:가장\s*최근|최신)\s*(?:센서\s*)?(?:측정|관측|기록)",
+    re.IGNORECASE,
+)
+
+
+_PER_SUBJECT = re.compile(
+    r"\b(?:each|per|every)\b|\b[\w-]+[\u2019']s\s+(?:most recent|latest)"
+    r"|(?:각|별로|마다)",
+    re.IGNORECASE,
+)
+
+
+def _per_subject_observation(words: str) -> bool:
+    return any(
+        _OBSERVATION.search(clause) and _PER_SUBJECT.search(clause)
+        for clause in re.split(r"[.!?;。\uff01\uff1f\n]", words)
+    )
+
+
+_FIXED_DAY = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_DAY_DIFFERENCE = re.compile(
+    r"\bdays? (?:overdue|elapsed|between)\b|\b(?:number of )?days? (?:since|until)\b",
+    re.IGNORECASE,
+)
+
+
+def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> str:
+    system = logarithm_system(system, question, snapshot)
+    definitions = in_hand(snapshot)
+    if _per_subject_observation(question) or any(
+        _per_subject_observation(t.words) for t in definitions
+    ):
+        system = system.rstrip() + "\n" + text("query/semantics/observation-order")
+    if any(_FIXED_DAY.search(t.words) and _DAY_DIFFERENCE.search(t.words) for t in definitions):
+        system = system.rstrip() + "\n" + text("query/semantics/fixed-day-difference")
+    return system
