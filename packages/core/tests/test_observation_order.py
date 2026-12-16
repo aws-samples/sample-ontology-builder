@@ -178,3 +178,42 @@ def test_current_precision_request_in_a_ranked_report():
         assert writer_system("system", "Count the devices.", known) == "system"
         assert writer_system("system", "Sort by rank.", known) == "system"
     assert writer_system("system", question, known) == "system"
+
+
+def test_related_display_name_follows_the_requested_table_and_verified_role():
+    from datetime import UTC, datetime
+
+    from test_query_semantics import column, join, table
+
+    from core.query.join_contract import JoinVerification, signature
+
+    subjects = table("d.shipments", [column("department_ref", "string", "identifier")])
+    parent = table(
+        "d.departments",
+        [
+            column("id", "string", "identifier"),
+            column(
+                "caption",
+                "string",
+                "attribute",
+                description="A descriptive name of the department.",
+            ),
+        ],
+    )
+    edge = join(subjects.id, parent.id, ("department_ref", "id"))
+    proof = JoinVerification(
+        project_id="p",
+        source_id="s",
+        signature=signature(edge.pairs, []),
+        measured_at=datetime.now(UTC),
+        child_sampled=False,
+        parent_complete=True,
+    )
+    edge = edge.model_copy(update={"verification": proof, "parent_unique": True})
+    known = snapshot([subjects, parent], [edge])
+    requested = "List shipments and their details."
+    assert "d.departments.caption" in writer_system("system", requested, known)
+    assert writer_system("system", "List shipment patterns and their details.", known) == "system"
+    assert writer_system("system", "List shipments by ID.", known) == "system"
+    known._scoped = True
+    assert writer_system("system", requested, known) == "system"
