@@ -228,4 +228,6 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
             system = system.rstrip() + "\n" + text("query/semantics/rank-before-rounding")
     if re.search(r"\byears since (?:setup|installation|commissioning)\b", question, re.I):
         system = system.rstrip() + "\n" + text("query/semantics/service-years")
+    if re.search(r"\b[\w-]+[- ]related details\b", question, re.I):
+        system = system.rstrip() + "\n" + text("query/semantics/related-details")
     return system

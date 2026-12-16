@@ -234,3 +234,10 @@ def test_years_since_installation_distinguishes_anniversaries_and_elapsed_days()
     guide = writer_system("system", "Show years since installation for each device.", known)
     assert "completed service anniversaries or fractional elapsed years" in guide
     assert writer_system("system", "Show installations by year.", known) == "system"
+
+
+def test_measure_related_details_can_require_an_output_clarification():
+    known = snapshot([])
+    question = "List posting frequency-related details for each account."
+    assert "confirm which fields to return" in writer_system("system", question, known)
+    assert writer_system("system", "Show posting frequency for each account.", known) == "system"
