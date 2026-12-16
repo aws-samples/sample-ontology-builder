@@ -252,6 +252,17 @@ def compile_plan(
             # requested population to the child. The direct path may express it.
             raise Unsupported("plan.unplanned", field="records_from") from error
         raise
+    if spec.dimension_order is not None:
+        if (
+            spec.dimension_order.dimension >= len(spec.dimensions)
+            or spec.newest_period_first
+            or spec.sort is not None
+            or spec.top_per_group
+            or spec.top_share
+            or spec.funnel
+        ):
+            raise Unsupported("plan.unplanned", field="dimension_order")
+        bound = replace(bound, dimension_order=spec.dimension_order)
     if spec.newest_period_first:
         if (
             len(bound.dimensions) != 1

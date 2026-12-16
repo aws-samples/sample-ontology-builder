@@ -485,6 +485,8 @@ def tool_spec(
 
     schema = membership_schema() if membership else QuerySpec.model_json_schema()
     schema.pop("title", None)
+    schema["properties"].pop("dimension_order", None)
+    schema.get("$defs", {}).pop("DimensionOrder", None)
     if not period_order:
         schema["properties"].pop("newest_period_first", None)
     # API readers need the server's relationship-choice metadata; the model cannot
@@ -942,6 +944,21 @@ def written(
                 raw=json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000],
                 code=membership_failure if membership_declared else "intent",
             )
+        from core.query.dimension_order import requested_dimension_order
+
+        prior = (
+            previous.spec
+            if previous
+            and edit
+            and edit.edits_previous
+            and not any(c.part in ("order", "grain") for c in edit.changed)
+            else None
+        )
+        order = requested_dimension_order(question, spec, prior)
+        if spec.dimension_order is not None and spec.dimension_order != order:
+            raise IntentError("A dimension order must be grounded in the current request.")
+        if order:
+            spec = spec.model_copy(update={"dimension_order": order, "sort": None})
         return spec, tokens, edit
     except ValidationError as error:
         raw = json.dumps(tool["input"], ensure_ascii=False, default=str)[:4000]
