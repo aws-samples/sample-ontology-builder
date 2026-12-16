@@ -63,3 +63,13 @@ def test_rate_scale_uses_an_explicit_unit_endpoint():
         )
         with told_with([{"term": "score", "meaning": definition}]):
             assert ("scale established" in writer_system("system", question, knowledge)) == expected
+
+
+def test_before_after_means_preserve_requested_cohort_on_follow_up():
+    knowledge = snapshot([])
+    definition = "Show average score before and after treatment and average change."
+    with told_with([{"term": "analysis", "meaning": definition}]):
+        prompt = writer_system("system", "Group the same analysis by clinic.", knowledge)
+        assert "each endpoint over its observed values" in prompt
+        assert "matched cases for all measures" in prompt
+    assert writer_system("system", "Show change in average revenue.", knowledge) == "system"
