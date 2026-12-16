@@ -120,3 +120,17 @@ def test_signed_total_guidance_requires_a_negative_total_and_magnitude():
         writer_system("system", "Show the absolute value of the variance.", knowledge) == "system"
     )
     assert writer_system("system", "Show the sum of negative amounts.", knowledge) == "system"
+
+
+def test_direct_median_guidance_preserves_explicit_estimates_and_other_queries():
+    from core.query.direct import system_for
+
+    knowledge = snapshot([])
+    normal = system_for(knowledge)
+    assert system_for(knowledge, "What is the average reading?") == normal
+    assert "A median or percentile is approx_percentile" in normal
+    for question in ("Report the median.", "중앙값을 보여 줘", "中央値を集計"):
+        prompt = system_for(knowledge, question)
+        assert "average of the two middle values" in prompt
+        assert "explicitly approximate median" in prompt
+        assert "A median or percentile is approx_percentile" not in prompt
