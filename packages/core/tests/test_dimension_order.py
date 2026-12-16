@@ -158,3 +158,22 @@ def test_sort_rejects_a_dimension_absent_from_the_emitted_group_keys():
         ordered(replace(bound, dimension_order=DimensionOrder(dimension=0)), projection, [])
     assert error.value.code == "plan.unplanned"
     assert error.value.params == {"field": "dimension_order"}
+
+
+@pytest.mark.parametrize(
+    ("words", "descending"),
+    [
+        ("Return only country and revenue, sorted by country.", False),
+        ("Show revenue, ordered by country descending.", True),
+        ("Sort by country.", False),
+    ],
+)
+def test_returned_dimension_sort_defaults_to_ascending(words, descending):
+    given = _asked(sort=Sort(measure=1)).model_copy(deep=True)
+    given.dimensions[0].label = "Country"
+    model = Model(given.model_dump(mode="json", exclude_none=True))
+    got, _ = to_spec(words, SHOP, model, "fixture", TODAY)
+    assert got.dimension_order == DimensionOrder(dimension=0, descending=descending)
+    assert got.sort is None
+    expected = ["US", "KR", "JP", None] if descending else ["JP", "KR", "US", None]
+    assert [row[0] for row in run(SHOP, got, SHOP_ROWS)] == expected
