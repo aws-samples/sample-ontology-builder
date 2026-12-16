@@ -87,3 +87,36 @@ def test_existing_fact_withheld_cancelled_and_unread_answers_trigger_no_load():
     unknown = question("unknown").model_copy(update={"answer": None})
     questions = [original, withheld, cancelled, unknown]
     assert with_population(questions, lambda *_: pytest.fail("no metadata load")) == questions
+
+
+def test_stored_currency_evidence_formats_the_visible_historical_amount_only():
+    from core.documents.evidence import DocumentEvidence
+    from core.knowledge.model import ColumnKnowledge
+
+    data = known()
+    data.table("dw.devices").columns.append(
+        ColumnKnowledge(name="price", type="decimal(12,2)", role="measure")
+    )
+    before = question()
+    before.answer.sql = "SELECT SUM(price) AS Revenue, COUNT(*) AS Sales FROM dw.devices"
+    before.answer.read = None
+    before.answer.columns = ["Revenue", "Sales"]
+    before.answer.rows = [["1220.85", "42"]]
+    rule = "Show all monetary amounts in US dollars to two decimal places."
+    before.answer.evidence = [
+        DocumentEvidence(
+            document_id="doc",
+            document="Reporting rules",
+            kind="rule",
+            text=rule,
+            quote=rule,
+            segment=1,
+        )
+    ]
+    original = stored_json(before)
+    [visible] = with_population([before], lambda *_: data)
+    assert visible.answer.column_readings == ["usd", ""]
+    assert visible.answer.rows == before.answer.rows and stored_json(before) == original
+    before.answer.evidence = []
+    [plain] = with_population([before], lambda *_: pytest.fail("no evidence to render"))
+    assert not plain.answer.column_readings

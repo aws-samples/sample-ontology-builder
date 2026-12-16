@@ -23,5 +23,13 @@ test("a comparison's reason is said in the reader's language, its names and figu
   expect(reasonText('비교 보류: 정의를 구조로 읽지 못함', 'en')).toBe(
     'Comparison pending: the definition could not be read as a structure',
   );
+  expect(
+    reasonText(
+      '문서는 조건을 더합니다: shop.sales의 행 (최근 90일, paid_at); shop.returns의 행 없음',
+      'en',
+    ),
+  ).toBe(
+    'The document adds conditions: matching rows in shop.sales (last 90 days, paid_at); no matching rows in shop.returns',
+  );
   expect(reasonText('', 'en')).toBe('');
 });

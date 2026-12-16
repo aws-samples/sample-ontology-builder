@@ -538,6 +538,7 @@ COMPUTED_NOTES = frozenset(
         "condition.otherwise",
         "condition.no_value",
         "condition.no_label",
+        "ratio.expression_all_rows",
         "ratio.defined_rows",  # the measures a denominator counted only where they hold one
         "condition.entries",
         "condition.holders",
@@ -699,6 +700,7 @@ COMPUTED_NOTES = frozenset(
 SAID_NOTES = frozenset(
     {
         # Words as they were written.
+        "relative.data_month",  # includes the earlier scope's latest data date
         "text",
         "metric.caveat",
         "answer.retried",  # the model's reason, as it was stored before kinds

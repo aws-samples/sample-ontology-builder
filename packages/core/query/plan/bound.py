@@ -328,6 +328,7 @@ class TimedMeasure:
     window: BoundWindow | None = None
     # Aggregates a number computed on each row (definition table measure.expression).
     expression: BoundExpression | None = None
+    count_all_inputs: bool = False
     # Counted over the question's rows, not each group's (definition table measure.overall).
     overall: BoundOverall | None = None
 
@@ -361,6 +362,7 @@ class TimelessMeasure:
     between: BoundBetween | None = None
     window: BoundWindow | None = None
     expression: BoundExpression | None = None
+    count_all_inputs: bool = False
     overall: BoundOverall | None = None
 
 

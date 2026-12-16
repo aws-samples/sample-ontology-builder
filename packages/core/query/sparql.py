@@ -217,8 +217,11 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 **shown_availability(snapshot, table.id),
                 **(
                     {"partition": table.temporal_partition_keys[0], "newest": latest}
-                    if table.temporal_partition_keys
+                    if not table._month_clock_hidden
+                    and table.temporal_partition_keys
                     and (latest := table.latest_partition.get(table.temporal_partition_keys[0]))
+                    else {"newest": table.newest_date}
+                    if not table._month_clock_hidden and table.newest_date
                     else {}
                 ),
                 "columns": [
@@ -431,7 +434,7 @@ def to_sparql(
         **selection_payload(snapshot),
         **partitioned_payload(snapshot),
         **({"periods": [p.payload() for p in periods]} if periods else {}),
-        **previous_payload("sparql"),
+        **previous_payload("sparql", for_literals=True),
     }
     told = [json.dumps(beside, ensure_ascii=False, default=str)]
     was_given = given(snapshot, question, told)

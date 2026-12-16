@@ -58,6 +58,8 @@ export default {
       '{{names}} and others, {{n}} groups in all: no rows in the question’s period, so left out. Start the period at {{start}} to see them.',
   },
   ratio: {
+    expression_all_rows:
+      '{{measure}} sums the available values and divides by the number of all input records for this measure.',
     defined_rows:
       '{{measure}}: the denominator counts only rows with a value in {{columns}} (a row without one cannot be compared, so it is in neither side).',
   },
@@ -111,7 +113,7 @@ export default {
     mapped:
       '{{measure}}: {{column}} read as numbers ({{numbers}}). Any other value, and rows without one, count as {{otherwise}}.',
     mapped_unlisted:
-      '{{measure}}: {{column}} read as numbers ({{numbers}}). Rows of any other value, or none, have no number and are left out of the calculation.',
+      '{{measure}}: {{column}} read as numbers ({{numbers}}). Rows of any other value, or none, have no mapped number.',
     divided: '{{measure}}: rows that would divide by 0 have no value.',
   },
   condition: {
@@ -484,6 +486,7 @@ export default {
     named_day: '{{month}}/{{day}}',
     named_range: '{{month}}/{{day}}–{{to_month}}/{{to_day}}',
     month_last_week: 'the last week of month {{month}}',
+    data_month: '{{asked}} relative to the latest data ({{day}})',
     from_day: '{{asked}} from {{day}}',
   },
   scan: {

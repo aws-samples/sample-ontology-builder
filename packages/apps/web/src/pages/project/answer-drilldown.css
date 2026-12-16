@@ -156,9 +156,6 @@
 .answer-drill-overview .infographic-branches {
   height: 44px;
 }
-.answer-drill-overview .infographic-orb > strong {
-  font-size: clamp(19px, 5.5cqi, 29px);
-}
 .answer-drill-overview .infographic-footer {
   padding-top: 10px;
 }

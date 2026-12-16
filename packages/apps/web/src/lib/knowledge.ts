@@ -663,6 +663,7 @@ export type Reached = {
     | 'term';
   id: string;
   label: string;
+  labels?: Record<string, string>;
   how: 'added' | 'removed' | 'changed' | 'depends';
   through: string;
 };
@@ -1062,7 +1063,7 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
     const found = snapshot.tables.find((t) => t.id === id);
     return found ? tableTitle(found) : id;
   };
-  const metric = (id: string) => snapshot.metrics.find((m) => m.id === id)?.label ?? id;
+  const metric = (id: string) => shownLabel(snapshot.metrics.find((m) => m.id === id) ?? {}, id);
   const concept = (name: string) => snapshot.concepts?.find((c) => c.name === name)?.label ?? name;
   const none = t('knowledge:change.none');
   switch (change.kind) {
@@ -1122,8 +1123,27 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
       // What it changes, in the metric's own terms: a proposal is read before it is accepted.
       const found = snapshot.metrics.find((m) => m.id === change.metric);
       const on = snapshot.tables.find((t) => t.id === found?.table);
+      // The localized aliases describe the set, not a one-to-one translation.
+      // When that whole set is retained, show its form and any new names verbatim.
+      const aliases = change.synonyms;
+      const translatedAliases = found?.i18n?.[locale()]?.synonyms;
+      const displayAliases =
+        aliases &&
+        found?.synonyms.length &&
+        translatedAliases?.length &&
+        found.synonyms.every((s) => aliases.includes(s))
+          ? [
+              ...new Set([
+                ...translatedAliases,
+                ...aliases.filter((s) => !found.synonyms.includes(s)),
+              ]),
+            ]
+          : aliases;
       const parts = [
-        change.label && t('knowledge:change.nameTo', { label: change.label }),
+        change.label &&
+          t('knowledge:change.nameTo', {
+            label: change.label === found?.label ? metric(change.metric) : change.label,
+          }),
         change.aggregation &&
           t('knowledge:change.aggregationTo', { aggregation: AGGREGATION[change.aggregation] }),
         change.target_column &&
@@ -1143,7 +1163,8 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
         change.divide_by &&
           t('knowledge:change.denominatorTo', { metric: metric(change.divide_by) }),
         change.clear_divide_by && t('knowledge:change.denominatorCleared'),
-        change.synonyms && t('knowledge:change.otherNamesTo', { list: change.synonyms.join(', ') }),
+        displayAliases &&
+          t('knowledge:change.otherNamesTo', { list: displayAliases.join(', ') || none }),
         change.description && t('knowledge:change.descriptionEdited'),
       ].filter(Boolean);
       return t('knowledge:change.metricUpdate', {
@@ -1231,10 +1252,19 @@ export function describeChange(change: Change, snapshot: KnowledgeSnapshot): str
               ? concept(change.id)
               : change.id;
       const cleared = !change.label && !change.description && !change.synonyms?.length;
-      return t(cleared ? 'knowledge:change.formCleared' : 'knowledge:change.formSet', {
+      const title = t(cleared ? 'knowledge:change.formCleared' : 'knowledge:change.formSet', {
         what: named,
         language: t(`knowledge:languages.${change.lang}`),
       });
+      if (change.target !== 'metric' || cleared) return title;
+      return [
+        title,
+        change.label && t('knowledge:change.nameTo', { label: change.label }),
+        change.synonyms &&
+          t('knowledge:change.otherNamesTo', { list: change.synonyms.join(', ') || none }),
+      ]
+        .filter(Boolean)
+        .join(' · ');
     }
     case 'meaning.link':
     case 'meaning.unlink': {

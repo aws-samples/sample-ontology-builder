@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, test, vi } from 'vitest';
+import i18n, { locale } from '../../i18n';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
 import type { Source } from '../../lib/sources';
 import { TableExplorer } from './TableExplorer';
@@ -65,6 +66,78 @@ const snapshot = {
   ],
   metrics: [{ id: 'shop.orders:revenue', table: 'shop.orders', label: 'Revenue', status: 'valid' }],
 } as unknown as KnowledgeSnapshot;
+
+test('column labels, descriptions, search results and value dialogs follow the screen language', async () => {
+  const original = locale();
+  const actorForm = {
+    label: 'Actor ID',
+    description: 'Identifies a performer',
+    synonyms: [],
+    basis: '',
+    origin: 'generated' as const,
+    needs_review: false,
+  };
+  const actor = {
+    ...snapshot.tables[0].columns[0],
+    name: 'actor_id',
+    label: '배우 ID',
+    description: '배우 식별자',
+    i18n: { en: actorForm },
+  };
+  const physical = {
+    ...catalog.tables[0],
+    columns: [
+      column('actor_id', 'varchar'),
+      ...Array.from({ length: 8 }, (_, i) => column(`field_${i}`, 'varchar')),
+    ],
+    partition_keys: [],
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      url.endsWith('/catalog')
+        ? Response.json({ ...catalog, tables: [physical] })
+        : Response.json({ analyses: [] }),
+    ),
+  );
+  try {
+    await i18n.changeLanguage('en');
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <TableExplorer
+          projectId="p1"
+          source={source}
+          snapshot={{
+            ...snapshot,
+            tables: [{ ...snapshot.tables[0], columns: [actor] }],
+          }}
+        />
+      </QueryClientProvider>,
+    );
+    const panel = await screen.findByRole('tabpanel', { name: /Columns/ });
+    expect(within(panel).getByText('Actor ID')).toHaveAttribute('title', 'Identifies a performer');
+    expect(within(panel).getByText('actor_id')).toBeInTheDocument();
+    expect(within(panel).getByText('field_0')).toBeInTheDocument();
+    expect(within(panel).queryByText('배우 ID')).not.toBeInTheDocument();
+    await userEvent.type(
+      screen.getByRole('searchbox', { name: 'Search tables or columns' }),
+      'Actor ID',
+    );
+    expect(screen.getByText('column Actor ID')).toBeInTheDocument();
+    await userEvent.type(within(panel).getByRole('searchbox'), 'performer');
+    expect(within(panel).getByText('Actor ID')).toBeInTheDocument();
+    expect(within(panel).queryByText('field_0')).not.toBeInTheDocument();
+    await userEvent.click(
+      within(panel).getByRole('button', { name: 'See the 2 values of Actor ID' }),
+    );
+    expect(screen.getByRole('dialog', { name: 'The values of Actor ID' })).toHaveTextContent('web');
+    await userEvent.keyboard('{Escape}');
+    await act(() => i18n.changeLanguage('ko'));
+    expect(within(panel).getByText('배우 ID')).toHaveAttribute('title', '배우 식별자');
+  } finally {
+    await act(() => i18n.changeLanguage(original));
+  }
+});
 
 test('scoped table IDs still attach labels and analysis to their physical catalog table', async () => {
   vi.stubGlobal(

@@ -71,6 +71,7 @@ KO = {
         "고른 소속 전체로는 중복 없이 {distinct}건입니다. 소속별 건수를 더하면 {summed}건으로, "
         "여러 소속에 함께 든 건은 소속마다 셌습니다."
     ),
+    "ratio.expression_all_rows": "{measure}: 값의 합을 전체 입력 행 수로 나눴습니다.",
     "ratio.defined_rows": "{measure}: 분모는 {columns} 값이 있는 행만 셌습니다(값이 없는 행은 "
     "비교할 수 없어 분자에도 들지 않습니다).",
     "metric.read_as": "{metric}: {sense} 기준으로 셌습니다. {others} 기준 지표도 있습니다.",
@@ -134,7 +135,7 @@ KO = {
     ),
     "expression.mapped_unlisted": (
         "{measure}: {column}의 값을 수로 읽었습니다({numbers}). 그 밖의 값과 값이 없는 행은 "
-        "수가 없어 계산에서 빠졌습니다."
+        "수로 대응되지 않습니다."
     ),
     "expression.divided": "{measure}: 0으로 나누는 행은 값이 없는 것으로 보았습니다.",
     # A condition tree said in words (definition table cond.tree), a case's branches
@@ -645,6 +646,7 @@ KO = {
     "relative.named_day": "{month}월 {day}일",
     "relative.named_range": "{month}월 {day}일~{to_month}월 {to_day}일",
     "relative.month_last_week": "{month}월 마지막 주",
+    "relative.data_month": "데이터 최신일 {day} 기준 {asked}",
     "relative.from_day": "{day}로부터 {asked}",
     "period.range": "{start}~{end} 기준입니다.",
     "period.month_last_week": (

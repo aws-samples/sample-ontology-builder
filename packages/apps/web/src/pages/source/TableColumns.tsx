@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '../../components/Dialog';
 import { locale } from '../../i18n';
+import { formWords, shown } from '../../lib/knowledge';
 import type {
   CodeDomain,
   ColumnKnowledge,
@@ -64,17 +65,19 @@ export function TableColumns({
   const [find, setFind] = useState('');
   const columns = tableColumns(table, known);
   const words = find.trim().toLocaleLowerCase(locale());
-  const shown = columns.filter(({ name, about }) =>
-    [name, about?.label, about?.description].some((text) =>
-      text?.toLocaleLowerCase(locale()).includes(words),
-    ),
-  );
+  const matches = words
+    ? columns.filter(({ name, about }) =>
+        [name, about?.label, about?.description, ...(about ? formWords(about) : [])].some((text) =>
+          text?.toLocaleLowerCase(locale()).includes(words),
+        ),
+      )
+    : columns;
   const groups = known
     ? GROUPS.map((group) => ({
         group,
-        list: shown.filter((c) => GROUP_OF[c.about?.role ?? 'other'] === group),
+        list: matches.filter((c) => GROUP_OF[c.about?.role ?? 'other'] === group),
       })).filter((g) => g.list.length)
-    : [{ group: null, list: shown }];
+    : [{ group: null, list: matches }];
   const row = (column: Column) => (
     <ColumnRow
       key={column.name}
@@ -101,7 +104,7 @@ export function TableColumns({
           />
         </div>
       )}
-      {shown.length === 0 && <p className="field-hint">{t('explore.noColumnMatch')}</p>}
+      {matches.length === 0 && <p className="field-hint">{t('explore.noColumnMatch')}</p>}
       {groups.map(({ group, list }) =>
         group ? (
           <section key={group} className="explorer-column-group" data-group={group}>
@@ -126,7 +129,8 @@ function ColumnRow({ column, domain }: { column: Column; domain?: CodeDomain }) 
   const { t } = useTranslation('sources');
   const { name, type, about, partition } = column;
   const Icon = ROLE_ICON[about?.role ?? 'other'];
-  const label = about?.label || name;
+  const words = shown(about ?? {});
+  const label = words.label || name;
   return (
     <li data-role={about?.role}>
       <span
@@ -137,7 +141,7 @@ function ColumnRow({ column, domain }: { column: Column; domain?: CodeDomain }) 
         <Icon size={12} />
       </span>
       <span className="explorer-column">
-        <strong title={about?.description || undefined}>{label}</strong>
+        <strong title={words.description || undefined}>{label}</strong>
         <small>
           {label !== name && (
             <>
@@ -157,7 +161,7 @@ function ColumnRow({ column, domain }: { column: Column; domain?: CodeDomain }) 
           </em>
         )}
       </span>
-      {about && <ColumnValues column={about} domain={domain} />}
+      {about && <ColumnValues column={about} label={label} domain={domain} />}
     </li>
   );
 }
@@ -167,7 +171,15 @@ function ColumnRow({ column, domain }: { column: Column; domain?: CodeDomain }) 
  * knowledge has a code list for it: behind a button that says how many, in a window of
  * their own (there may be very many), found by what one types.
  */
-function ColumnValues({ column, domain }: { column: ColumnKnowledge; domain?: CodeDomain }) {
+function ColumnValues({
+  column,
+  label,
+  domain,
+}: {
+  column: ColumnKnowledge;
+  label: string;
+  domain?: CodeDomain;
+}) {
   const { t } = useTranslation('sources');
   const [open, setOpen] = useState(false);
   const [find, setFind] = useState('');
@@ -179,21 +191,20 @@ function ColumnValues({ column, domain }: { column: ColumnKnowledge; domain?: Co
   const shown = pairs.filter(([code, label]) =>
     `${code} ${label ?? ''}`.toLocaleLowerCase(locale()).includes(words),
   );
-  const name = column.label || column.name;
   return (
     <>
       <button
         type="button"
         className="explorer-values-open"
         aria-haspopup="dialog"
-        aria-label={t('explore.valuesOf', { column: name, count: pairs.length })}
+        aria-label={t('explore.valuesOf', { column: label, count: pairs.length })}
         onClick={() => setOpen(true)}
       >
         {t('explore.values', { count: pairs.length })}
       </button>
       <Dialog
         open={open}
-        title={t('explore.valuesTitle', { column: name })}
+        title={t('explore.valuesTitle', { column: label })}
         onClose={() => setOpen(false)}
         className="explorer-values-dialog"
       >
@@ -218,7 +229,7 @@ function ColumnValues({ column, domain }: { column: ColumnKnowledge; domain?: Co
             // A code list reads as a dictionary: each code, then what it means.
             <ol
               className="explorer-codes"
-              aria-label={name}
+              aria-label={label}
               style={{
                 ['--code' as string]: `${Math.min(18, Math.max(4, ...shown.map(([c]) => c.length)))}ch`,
               }}
@@ -232,7 +243,7 @@ function ColumnValues({ column, domain }: { column: ColumnKnowledge; domain?: Co
               ))}
             </ol>
           ) : (
-            <ul className="explorer-seen" aria-label={name}>
+            <ul className="explorer-seen" aria-label={label}>
               {shown.map(([code], i) => (
                 <li key={code} style={{ ['--i' as string]: i }}>
                   {code}

@@ -345,6 +345,35 @@ def test_the_same_document_registered_again_with_its_words_writes_no_new_candida
     assert held[ids[0]].forms["en"].label == f"{WORD}[en]"
 
 
+def test_document_connections_read_prepared_forms_for_the_observed_words():
+    from application.knowledge.document_definitions import compared_in
+
+    found = intake()
+    [candidate] = found.document(document(), analysis(), comparer=COMPARER)
+
+    def compared():
+        [row] = compared_in(found.registry, document())
+        return row["definition"]
+
+    assert compared().meaning == MEANING
+    assert compared().i18n == {}
+    translated, _ = prepared(TextPreparer(Translator(), "m"), analysis(), LANGUAGES)
+    assert found.document(document(), translated, comparer=COMPARER) == [candidate]
+    assert compared().i18n["en"].description == f"{MEANING}[en]"
+    assert compared().i18n["ja"].label == f"{WORD}[ja]"
+
+    changed = basis(WORD, "Another definition", ())
+    existing = compared().i18n["en"]
+    candidate_texts.put(
+        found.registry.records,
+        PROJECT,
+        candidate,
+        changed,
+        {"en": existing.model_copy(update={"basis": changed})},
+    )
+    assert compared().i18n == {}
+
+
 def test_a_proposals_kept_words_are_never_written_over_by_other_words():
     records = InMemoryExpansionRepository()
     now = basis(WORD, MEANING, ())

@@ -19,7 +19,7 @@ test('a small fraction is never shown as 0: significant digits below 1', () => {
   expect(compactKo(0.0457)).toBe('0.0457');
   expect(compactKo(0.004)).toBe('0.004');
   expect(compactKo(-0.00123456)).toBe('-0.00123');
-  expect(fullKo(0.0457123456)).toBe('0.0457123');
+  expect(fullKo(0.0457123456)).toBe('0.0457123456');
   expect(compactKo(1.25)).toBe('1.25');
   expect(compactKo(0)).toBe('0');
 });
@@ -35,7 +35,7 @@ test('a zero reads 0, never -0, and a value below zero keeps its sign', () => {
   expect(compactKo(-0.00123456)).toBe('-0.00123');
   expect(compactKo(-1.004)).toBe('-1');
   expect(compactKo(-12345678)).toBe('-1230만');
-  expect(fullKo(-1234.4)).toBe('-1,234');
+  expect(fullKo(-1234.4)).toBe('-1,234.4');
 });
 
 test('a share reads as a percentage, with the precision its size needs', () => {

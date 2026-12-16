@@ -265,3 +265,27 @@ test('a numeric-looking group key is never formatted as an omitted sort measure 
   });
   expect(malformed).toEqual(legacy);
 });
+
+test('USD amount cells retain their cents and numeric ordering across table and overview views', async () => {
+  const previous = i18n.language;
+  await act(() => i18n.changeLanguage('en'));
+  try {
+    const answerWithAmounts = answer({
+      columns: ['Revenue', 'Payment count'],
+      column_readings: ['usd', 'number'],
+      column_types: ['decimal(38,2)', 'bigint'],
+      rows: [['1220.85', '12']],
+    });
+    const [amount, count] = answerColumns(answerWithAmounts);
+    expect(cellText('1220.85', amount)).toBe('$1,220.85');
+    expect(cellText('1220.85', amount, true)).toBe('$1,220.85');
+    expect(cellText('0', amount)).toBe('$0.00');
+    expect(cellText(null, amount)).toBe('-');
+    expect(cellText('9007199254740993.01', amount, true)).toBe('$9,007,199,254,740,993.01');
+    expect(cellText('12', count)).toBe('12');
+    expect(compareCells('11.50', '9.10', amount)).toBeGreaterThan(0);
+    expect(csvCell('1220.85', amount)).toBe('1220.85');
+  } finally {
+    await act(() => i18n.changeLanguage(previous));
+  }
+});

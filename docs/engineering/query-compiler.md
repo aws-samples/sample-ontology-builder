@@ -17,6 +17,7 @@ The planner lives in `packages/core/query/plan`. Record listings use their decla
 ## Predicates, populations and arithmetic
 
 - A measure's own conditions restrict the rows contributing to that measure. A question-wide condition restricts the population for all its measures. Moving a condition across this boundary can change another column even when the row labels stay the same.
+- For an average of a row expression, an explicit `denominator_scope: all_rows` divides the sum of its available values by all eligible input records. The default average counts only defined values. Both return NULL when every contribution is missing. A per-entity result needs one input record per entity.
 - Negative value filters such as `!=` and `not in` retain NULL values under the complement semantics of QuerySpec. An explicit `is null` selects missing values. Column-to-column comparisons, numeric expressions and grouped conditions retain their own defined NULL behavior.
 - A row-level exclusion applies to its table. An entity exclusion follows verified relationships to referring records. Apply row rules before windows, ranks, gaps and membership tests. A NULL membership key cannot establish either presence or absence in the related data.
 - A sum or row count can be added across disjoint groups. Distinct counts require proof that group membership is disjoint at the counted key. An average, ratio or percentile must use its underlying observations when reaggregated.
@@ -27,9 +28,13 @@ The planner lives in `packages/core/query/plan`. Record listings use their decla
 
 A measure uses its own event or state date. Date partition pruning is a physical optimization and must preserve the meaning of that date. Snapshot measures distinguish a state on one day from events across a period. A related daily snapshot must correspond to the date of the measured row when the plan relies on that relationship.
 
+An unqualified previous month is the complete calendar month before the latest measured month of the report's facts. For example, when payments end on October 28, a December question about last month's revenue uses September 1 through 30. An explicit reference date takes precedence. If the visible report has no usable measurement, the question's calendar reference day is used.
+
 A report's date range controls the rows displayed. A preceding period may be read to compute a comparison or rolling statistic. Empty buckets within covered data can be shown explicitly with `fill`. Counts and sums for those empty buckets are zero, while an undefined statistic such as an empty average is NULL. A bucket outside observed coverage does not gain a measurement from the calendar alone.
 
-The compiler applies rank, top, offset and display limits at their declared stage. Rounding for presentation can create ties in the visible numbers, so the ranking expression and the number of decimals shown have separate roles. See [Answer contracts](answer-contracts.md).
+The compiler applies rank, top, offset and display limits at their declared stage. Selecting a winner per category can use a previously calculated global rank. A request for a rank within each category partitions the ranking itself. A numeric CASE over an inner result can compare two rank columns and compute their absolute difference before the outer aggregation. Rounding for presentation can create ties in the visible numbers, so the ranking expression and the number of decimals shown have separate roles. See [Answer contracts](answer-contracts.md).
+
+When a follow-up asks for a subset of a displayed top list, the previous order and limit select the input rows before the new filter is applied. If the user asks for a new top list among records meeting a revised condition, that condition applies before ranking.
 
 ## Explicit relationship paths
 

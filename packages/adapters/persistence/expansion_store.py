@@ -16,7 +16,7 @@ from application.knowledge.expansion_store import ExpansionConflict, Row, valida
 
 RUNS_AS = {
     "DynamoExpansionRepository": ("api", "worker"),
-    "DynamoExpansionReader": ("api", "worker"),
+    "DynamoExpansionReader": ("api", "evaluator", "worker"),
     "moved": ("api", "worker"),
 }
 

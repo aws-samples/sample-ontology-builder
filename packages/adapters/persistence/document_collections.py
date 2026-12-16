@@ -14,7 +14,7 @@ from application.documents.collection_serialization import pack, unpack
 from application.documents.collection_store import Collection, CollectionChanged, CollectionImport
 
 RUNS_AS = {
-    "DynamoCollectionReader": ("api", "worker", "mcp", "steward", "answerer"),
+    "DynamoCollectionReader": ("api", "evaluator", "worker", "mcp", "steward", "answerer"),
     "DynamoCollectionRepository": ("api", "worker"),
 }
 

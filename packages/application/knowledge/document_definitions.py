@@ -1251,6 +1251,8 @@ def compared_in(registry: ExpansionRegistry, document: Document) -> list[dict[st
     `compared`) and where its candidate stands now (open, adopted, rejected, separate)
     with its case's state. Read off the registry's observations of the document (no model
     call): a document analysed before registration or of no definition has none."""
+    from application.knowledge import candidate_texts
+
     project, run = (
         document.project_id,
         f"document:{document.id}:analysis:{document.analysis_version}",
@@ -1300,6 +1302,16 @@ def compared_in(registry: ExpansionRegistry, document: Document) -> list[dict[st
         if following is None or len(found) >= MOST_DEFINITIONS:
             break
         after = following
+    # Observations deliberately omit translations. A later translation/backfill
+    # stores them beside the candidate without changing the observation's identity.
+    for candidate_id, stored in candidate_texts.read(registry.records, project, found).items():
+        definition = found[candidate_id]["definition"]
+        words = basis(definition.word, definition.meaning, ())
+        if stored.basis == words:
+            forms = {lang: form for lang, form in stored.forms.items() if form.basis == words}
+            found[candidate_id]["definition"] = definition.model_copy(
+                update={"i18n": {**definition.i18n, **forms}}
+            )
     return list(found.values())
 
 

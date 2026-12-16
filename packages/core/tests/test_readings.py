@@ -131,3 +131,84 @@ def test_an_answer_says_how_its_share_reads_and_keeps_its_value():
     )  # fmt: skip
     assert got.status == "answered"
     assert got.column_readings == ["percent"] and got.rows == [["0.3949"]]
+
+
+def test_usd_rule_applies_to_the_projected_amount_across_sql_paths():
+    from test_query_semantics import column, snapshot, table
+
+    from core.knowledge.document_definitions import DocumentDefinition
+    from core.query.answer import Answer, _read_as
+    from core.query.money_display import usd_columns
+    from core.query.readings import display_text
+
+    revenue = metric("studio.checkout", "receipts", "Revenue", aggregation="sum").model_copy(
+        update={"target_column": "amount"}
+    )
+    data = snapshot(
+        [
+            table(
+                "studio.checkout",
+                [
+                    column("amount", "decimal(38,2)", "measure", label="Payment amount"),
+                    column("units", "bigint", "measure"),
+                    column("reserved", "decimal(12,2)", "measure", unit="EUR"),
+                ],
+            )
+        ],
+        metrics=[revenue],
+    )
+    sql = (
+        "SELECT SUM(t.amount) AS revenue, COUNT(t.amount) AS payments, "
+        "SUM(t.units) AS units, SUM(t.reserved) AS reserved, "
+        "SUM(t.amount)/SUM(t.units) AS ratio FROM studio.checkout t"
+    )
+    cols = ["Revenue", "Payments", "Units", "Reserved", "Ratio"]
+    assert not usd_columns(data, sql, cols)
+    for rule in (
+        "Amounts are displayed in US dollars to two decimal places.",
+        "금액은 달러(USD) 기준이며 소수 둘째 자리까지 씁니다.",
+        "Revenue is reported in USD to two decimal places.",
+    ):
+        data._document_rules = [{"kind": "rule", "says": rule, "about": "DVD"}]
+        result = Answer(
+            question="Revenue",
+            knowledge_version=1,
+            status="answered",
+            engine="direct",
+            columns=cols,
+            rows=[["1220.85", "15", "9", "1", "2"]],
+            sql=sql,
+        )
+        shown = _read_as(data, result)
+        assert shown.column_readings == ["usd", "", "", "", ""]
+        assert shown.rows == result.rows
+    data._document_rules = []
+    data._document_definitions = [
+        DocumentDefinition(
+            document_id="d", word="Revenue", meaning="US dollars to two decimal places"
+        )
+    ]
+    assert usd_columns(data, sql, cols) == {0}
+    data._document_definitions = []
+    data._document_rules = [
+        {"kind": "rule", "says": "Do not display amounts in USD to two decimal places."}
+    ]
+    assert not usd_columns(data, sql, cols)
+    data.table("studio.checkout").columns[0].unit = "USD"
+    assert usd_columns(data, sql, cols) == {0}
+    for expression in (
+        "COALESCE(SUM(amount), SUM(units))",
+        "CAST(amount AS VARCHAR)",
+        "COUNT(amount)",
+        "NTILE(5) OVER (ORDER BY amount)",
+    ):
+        assert not usd_columns(data, f"SELECT {expression} FROM studio.checkout", ["figure"])
+    assert usd_columns(
+        data,
+        "WITH r AS (SELECT SUM(amount) AS revenue FROM studio.checkout) SELECT * FROM r",
+        ["Revenue"],
+    ) == {0}
+    assert display_text("1220.85", "usd") == "$1,220.85"
+    assert display_text("0", "usd") == "$0.00"
+    assert display_text("-1.235", "usd") == "-$1.24"
+    assert display_text("9007199254740993.01", "usd") == "$9,007,199,254,740,993.01"

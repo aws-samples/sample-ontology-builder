@@ -1250,11 +1250,11 @@ def _cases(e: contract.Expression | None) -> Iterator[contract.Case]:
     yield from _cases(e.right)
 
 
-def _treed(measures: Iterable[Measure], filters: Iterable[Written]) -> bool:
+def _treed(measures: Iterable[Measure], filters: Iterable[Written], *, cases: bool = True) -> bool:
     """D36-D39: a tree, a case or labels written anywhere among these."""
     return any(not isinstance(c, Condition) for c in filters) or any(
         m.labels is not None
-        or any(True for _ in _cases(m.expression))
+        or (cases and any(True for _ in _cases(m.expression)))
         or any(not isinstance(c, Condition) for c in m.filters)
         for m in measures
     )
@@ -1324,7 +1324,14 @@ def _with_trees(spec: QuerySpec) -> QuerySpec:
     if any(x in labelled for x in used if x is not None):
         raise Undefined("labels.as_figure", "a label is no figure")
     if (
-        spec.over is not None
+        (
+            spec.over is not None
+            and (
+                inner
+                or any(d.labels for d in dims)
+                or _treed(spec.measures, spec.filters, cases=False)
+            )
+        )
         or spec.funnel is not None
         or spec.during is not None
         or spec.top_share is not None
@@ -1453,6 +1460,7 @@ class Figure:
     # AVG's DECIMAL input is read as binary64 before adding; SUM remains exact.
     decimal_average: bool = False
     expression: contract.Expression | None = None  # D33
+    count_all_inputs: bool = False
     expression_kind: str = ""  # D33: integer, decimal or double
 
 
@@ -1739,11 +1747,26 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         )
         or (agg == "avg" and kind == "decimal"),
         expression=m.expression,
+        count_all_inputs=agg == "avg"
+        and m.expression is not None
+        and m.denominator_scope == "all_rows",
         expression_kind=kind,
     )
+    if figure.count_all_inputs:
+        reads = [*_expression_columns(m.expression)]
+        for condition in (*m.filters, *spec.filters):
+            reads.extend(_condition_columns(condition))
+        reads.extend((d.table, d.column, d.via) for d in spec.dimensions)
+        for other, _, via in reads:
+            if any(j.parent_unique is not True for j in data.path(table, other, via) or []):
+                raise Undefined("denominator_scope.unsupported", "a joined member may repeat")
     if divide and any(not isinstance(c, Condition) for c in conditions):
         raise uncovered("plan.unplanned", "a tree beside a denominator")
-    if m.denominator_scope is not None and not divide:
+    if (
+        m.denominator_scope is not None
+        and not divide
+        and not (m.aggregation == "avg" and m.expression is not None and not m.metric)
+    ):
         raise Undefined("denominator_scope.unsupported", "a population needs a denominator")
     if divide:
         other = _metric(data.snapshot, divide)
@@ -2897,6 +2920,8 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
                 return sum(values)
         return sum(values)
     if agg == "avg":
+        if f.count_all_inputs:
+            return sum(float(v) for v in values) / len(counted)
         if f.decimal_average:
             return sum(float(v) for v in values) / len(values)
         if any(isinstance(v, float) for v in values):

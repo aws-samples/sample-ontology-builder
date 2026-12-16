@@ -20,14 +20,15 @@ from core.documents.model import Document
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
+    "DynamoDocumentReader": ("answerer", "api", "evaluator", "steward", "worker", "mcp"),
     "DynamoDocumentRepository": ("answerer", "api", "steward", "worker", "mcp"),
     "S3DocumentFiles": ("api", "evaluator", "steward", "worker", "mcp"),
     "S3CollectionFiles": ("worker",),
 }
 
 
-class DynamoDocumentRepository:
-    """PK PROJECT#{project}, SK DOCUMENT#{id}; `extracted` is a counter beside the record."""
+class DynamoDocumentReader:
+    """Metadata for current project documents, without write or batch permissions."""
 
     def __init__(self, table_name: str) -> None:
         self._dynamo = boto3.resource("dynamodb")
@@ -36,6 +37,42 @@ class DynamoDocumentRepository:
     def _key(self, project_id: str, document_id: str) -> dict[str, str]:
         prefix = "COLLECTION_DOCUMENT" if document_id.startswith("bundle-document-") else "DOCUMENT"
         return {"PK": f"PROJECT#{project_id}", "SK": f"{prefix}#{document_id}"}
+
+    def _read(self, item: dict[str, Any]) -> Document:
+        document = Document.model_validate_json(item["document"])
+        return document.model_copy(update={"extracted": int(item.get("extracted", 0))})
+
+    def get(self, project_id: str, document_id: str) -> Document | None:
+        item = self._table.get_item(
+            Key=self._key(project_id, document_id), ConsistentRead=True
+        ).get("Item")
+        return self._read(item) if item and not item.get("withdrawn") else None
+
+    def list(self, project_id: str, *, standalone: bool = False) -> builtins.list[Document]:
+        found = self._listed(project_id, "DOCUMENT#")
+        if not standalone:
+            found.extend(self._listed(project_id, "COLLECTION_DOCUMENT#"))
+        return sorted(found, key=lambda d: d.uploaded_at, reverse=True)
+
+    def _listed(
+        self, project_id: str, prefix: str, *, withdrawn: bool = False
+    ) -> builtins.list[Document]:
+        query: dict[str, Any] = {
+            "ConsistentRead": True,
+            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
+            & Key("SK").begins_with(prefix),
+        }
+        found: builtins.list[Document] = []
+        while True:
+            page = self._table.query(**query)
+            found += [self._read(i) for i in page["Items"] if bool(i.get("withdrawn")) == withdrawn]
+            if "LastEvaluatedKey" not in page:
+                return sorted(found, key=lambda d: d.uploaded_at, reverse=True)
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+
+class DynamoDocumentRepository(DynamoDocumentReader):
+    """PK PROJECT#{project}, SK DOCUMENT#{id}; `extracted` is a counter beside the record."""
 
     def _withdrawn_key(self, project_id: str, document_id: str) -> dict[str, str]:
         return {"PK": f"PROJECT#{project_id}", "SK": f"WITHDRAWN_DOCUMENT#{document_id}"}
@@ -218,16 +255,6 @@ class DynamoDocumentRepository:
                 raise DocumentBusy(document.id) from error
             raise
 
-    def _read(self, item: dict[str, Any]) -> Document:
-        document = Document.model_validate_json(item["document"])
-        return document.model_copy(update={"extracted": int(item.get("extracted", 0))})
-
-    def get(self, project_id: str, document_id: str) -> Document | None:
-        item = self._table.get_item(
-            Key=self._key(project_id, document_id), ConsistentRead=True
-        ).get("Item")
-        return self._read(item) if item and not item.get("withdrawn") else None
-
     def get_many(self, project_id: str, ids: builtins.list[str]) -> builtins.list[Document]:
         ids = list(dict.fromkeys(ids))
         found: dict[str, Document] = {}
@@ -251,28 +278,6 @@ class DynamoDocumentRepository:
             if pending:
                 raise TimeoutError("Document page could not be read completely")
         return [found[id] for id in ids if id in found]
-
-    def list(self, project_id: str, *, standalone: bool = False) -> builtins.list[Document]:
-        found = self._listed(project_id, "DOCUMENT#")
-        if not standalone:
-            found.extend(self._listed(project_id, "COLLECTION_DOCUMENT#"))
-        return sorted(found, key=lambda d: d.uploaded_at, reverse=True)
-
-    def _listed(
-        self, project_id: str, prefix: str, *, withdrawn: bool = False
-    ) -> builtins.list[Document]:
-        query: dict[str, Any] = {
-            "ConsistentRead": True,
-            "KeyConditionExpression": Key("PK").eq(f"PROJECT#{project_id}")
-            & Key("SK").begins_with(prefix),
-        }
-        found: builtins.list[Document] = []
-        while True:
-            page = self._table.query(**query)
-            found += [self._read(i) for i in page["Items"] if bool(i.get("withdrawn")) == withdrawn]
-            if "LastEvaluatedKey" not in page:
-                return sorted(found, key=lambda d: d.uploaded_at, reverse=True)
-            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
     def delete(self, project_id: str, document_id: str) -> None:
         self._table.delete_item(Key=self._key(project_id, document_id))

@@ -618,7 +618,11 @@ def rows_of(
         source=(frozenset({"period"}) if isinstance(days, Within) else frozenset())
         | (frozenset({"records_from"}) if "records_from.table" in spec.set_fields else frozenset()),
     )
+    count_all = next((m for m in _figures(spec) if m.count_all_inputs), None)
     for chain in _chains(spec, keys):
+        if count_all and chain[-1].evidence.parent_unique is not True:
+            # A joined row cannot stand for one denominator record if a parent may repeat.
+            raise Unsupported("plan.unplanned", field=f"{count_all.source}.denominator_scope")
         plan = JoinN1(input=plan, via=chain)
     if (every or gap) and table.partition_keys:
         reason: Literal["elsewhere", "gap"] = "gap" if gap else "elsewhere"

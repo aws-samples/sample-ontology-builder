@@ -23,6 +23,23 @@ test('grouped values use one scale across all pages and preserve the original ro
   expect(data.values[0]).toMatchObject({ label: '001', row: 0, number: 10 });
 });
 
+test('the full value below a revenue bubble preserves the returned decimals', () => {
+  const data = boardValues({
+    ...answer,
+    column_types: ['varchar', 'decimal(38,6)'],
+    rows: [
+      ['Downtown', '1220.85'],
+      ['Riverside', '1189.03'],
+      ['Other', '9007199254740993.123456'],
+    ],
+  });
+  const [downtown, riverside, other] = data.values;
+  expect([downtown.value, downtown.exact]).toEqual(['1,220.85', '1,220.85']);
+  expect([riverside.value, riverside.exact]).toEqual(['1,189.03', '1,189.03']);
+  expect(other.exact).toBe('9,007,199,254,740,993.123456');
+  expect(other.exact).not.toBe(other.value);
+});
+
 test('numeric identifiers in record results never become quantitative towers', () => {
   const data = boardValues({ ...answer, spec: null, column_types: ['int', 'int'] });
   expect(data.comparable).toBe(false);

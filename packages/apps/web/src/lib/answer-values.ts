@@ -143,7 +143,7 @@ export function measureReadings(answer: Answer, snapshot?: KnowledgeSnapshot): (
   const told = answer.column_readings ?? [];
   return answer.columns.map((_, index) => {
     // The server's reading, whichever path answered (a share in SQL another path wrote).
-    if (told[index] === 'percent') return 'percent';
+    if (told[index] === 'percent' || told[index] === 'usd') return told[index];
     const measure = measureAt(answer, index);
     if (!measure) return null;
     const op = measure.derive?.op;

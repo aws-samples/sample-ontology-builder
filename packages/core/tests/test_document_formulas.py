@@ -203,3 +203,30 @@ def test_a_formula_the_spec_computes_on_each_row_is_compiled_and_a_part_of_it_is
     found = _through_the_answer({"answerable": True, "measures": [{**measure, "expression": part}]})
     assert found.sql == ""
     assert any(f.shape == "definition.formula" for f in found.fallthrough)
+
+
+def test_initialism_keeps_its_final_letter_when_selecting_formulas():
+    metric = _said("Output Range Score (ORS)", "ORS is SnrDb minus 0.1.")
+    rms = _said("Run Metric Score (RMS)", "RMS is SnrDb minus 0.2.")
+    ids = _said("Record identifiers (IDs)", "IDs means SignalId.")
+    vendors = _said("Active vendors", "Active vendors means SnrDb.")
+    rates = _said("RATES", "A rate is SnrDb.")
+    stations = _said("Weather STATIONS", "Weather stations measure SnrDb.")
+    exports = _said("EXPORTS", "Exports measure SnrDb.")
+    view = _asked(metric, rms, ids, vendors, rates, stations, exports)
+
+    def words(question):
+        return [t.term for t in document_terms(view, question)]
+
+    assert metric.word not in words("Show either pink or brown.")
+    assert metric.word in words("Show the ORS.")
+    assert metric.word in words("Show the ors.")
+    assert metric.word in words("Show the Output Range Score.")
+    assert rms.word not in words("Give the sample its RM value.")
+    assert rms.word in words("Give the sample its rms value.")
+    assert rms.word in words("Give the sample its Run Metric Score.")
+    assert ids.word in words("Give every record ID.")
+    assert vendors.word in words("Show the active vendor.")
+    assert rates.word in words("Show the rates.")
+    assert exports.word in words("Show the export.")
+    assert stations.word in words("Show the weather station.")

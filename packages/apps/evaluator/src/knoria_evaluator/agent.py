@@ -22,11 +22,16 @@ from application.knowledge.evaluation_import_models import (
 from application.knowledge.evaluation_import_service import Registration
 from application.knowledge.evaluation_models import EvaluationCheck
 from core.prompts import text
+from core.response_language import ResponseLanguage, response_instruction
 from core.untrusted import RULE
+from knoria_evaluator.project_definitions import ProjectDefinitions
 
 
-def system() -> str:
-    return text("evaluation/reference-drafts/system") + RULE
+def system(language: ResponseLanguage | None = None) -> str:
+    prompt = text("evaluation/reference-drafts/system")
+    if language:
+        prompt += "\n" + response_instruction(language)
+    return prompt + RULE
 
 
 class ProposedDraft(BaseModel):
@@ -120,9 +125,11 @@ class Desk:
         task: str,
         sources: dict[str, ImportSource],
         files_only: bool = False,
+        documents: ProjectDefinitions | None = None,
     ) -> None:
         self.services, self.session, self.task, self.sources = services, session, task, sources
         self.files_only = files_only
+        self.documents = documents
         self.changed: set[str] = set()
         self._lock = threading.RLock()
 
@@ -247,7 +254,14 @@ class Desk:
         }
 
 
-def build_agent(desk: Desk, model_id: str, region: str, model: Any = None) -> Agent:
+def build_agent(
+    desk: Desk,
+    model_id: str,
+    region: str,
+    model: Any = None,
+    *,
+    language: ResponseLanguage | None = None,
+) -> Agent:
     @tool
     def read_source(file_id: str, offset: int = 0) -> dict[str, Any]:
         """Read this conversation's file as located rows. Continue using next until done."""
@@ -294,6 +308,18 @@ def build_agent(desk: Desk, model_id: str, region: str, model: Any = None) -> Ag
         """
         return desk.propose([ProposedDraft.model_validate(c) for c in cases])
 
+    tools = [read_source, list_drafts, get_draft, propose_cases]
+    if desk.documents is not None and not desk.files_only:
+
+        @tool
+        def read_project_definitions(document_id: str = "", offset: int = 0) -> dict[str, Any]:
+            """List project documents, or read one document's definitions and business rules."""
+            desk.check()
+            assert desk.documents is not None
+            return desk.documents.read(desk.session.project_id, document_id, offset)
+
+        tools.append(read_project_definitions)
+
     if model is None:
         drop_foreign_key()
     return Agent(
@@ -309,8 +335,8 @@ def build_agent(desk: Desk, model_id: str, region: str, model: Any = None) -> Ag
                 retries={"mode": "standard", "total_max_attempts": 1},
             ),
         ),
-        system_prompt=system(),
-        tools=[read_source, list_drafts, get_draft, propose_cases],
+        system_prompt=system(language),
+        tools=tools,
         hooks=[CallBudget()],
         callback_handler=None,
     )

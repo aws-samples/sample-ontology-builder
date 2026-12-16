@@ -514,14 +514,13 @@ def test_a_spec_given_again_is_not_asked_its_days_again():
         ("this_week", {}),
         ("last_week", {}),
         ("this_month", {}),
-        ("last_month", {}),
         ("this_year", {}),
         ("last_year", {}),
         ("last_n_days", {"n": 7}),
         ("last_n_months", {"n": 3}),
     ],
 )
-def test_every_relative_period_uses_the_same_calendar_clock(kind, fields):
+def test_other_relative_periods_use_the_question_clock(kind, fields):
     asked = D(2026, 10, 5)
     r = RelativePeriod(relative=kind, **fields)
     found = clock_of(r, SNAPSHOT, by_country(period_relative=r), asked)
@@ -1287,3 +1286,88 @@ def test_a_relative_word_quoted_with_the_code_s_own_days_for_it_is_read_as_the_w
     )  # fmt: skip
     assert found.status == "answered" and len(model.calls) == 1
     assert found.spec.period == Period(start=D(2026, 9, 23), end=D(2026, 9, 23))
+
+
+def test_previous_month_uses_the_report_data_and_preserves_an_explicit_anchor():
+    view = SNAPSHOT.model_copy(deep=True)
+    sales = view.table("dw.sales")
+    sales.latest_partition = {"base_dt": "2026-10-28"}
+    sales.temporal_partition_keys = ["base_dt"]
+    asked = D(2026, 12, 15)
+    spec = by_country(period_relative=rel("last_month"))
+    found, notes = resolved(view, spec, asked, "Revenue last month")
+    assert found.period == Period(start=D(2026, 9, 1), end=D(2026, 9, 30))
+    assert notes[0].params["asked"].code == "relative.data_month"
+    assert "2026-10-28" in notes[0].text
+
+    for words in ("the previous calendar month from today", "지금 기준 지난달 매출"):
+        stated_today, _ = resolved(view, spec, asked, words)
+        assert stated_today.period == Period(start=D(2026, 11, 1), end=D(2026, 11, 30))
+    view._document_rules = [{"says": "Last month means the previous calendar month."}]
+    assert resolved(view, spec, asked, "Revenue last month")[0].period == found.period
+    view._document_rules = [{"says": "Calculate last month from today."}]
+    assert resolved(view, spec, asked, "Revenue last month")[0].period.start == D(2026, 11, 1)
+    assert (
+        resolved(view, spec, asked, "last month relative to the latest data")[0].period
+        == found.period
+    )
+    view._document_rules = []
+    calendar_question = "Revenue last month relative to today"
+    calendar_answer = answer(
+        calendar_question,
+        view,
+        client=FakeModel(
+            by_country(dimensions=[], period_relative=rel("last_month")).model_dump(mode="json")
+        ),
+        model_id="m",
+        today=asked,
+        run_sql=lambda *a: QueryResult(["m0"], [[None]], 0),
+        count_to_the_data=True,
+    )
+    assert calendar_answer.status == "not_answerable"
+    assert calendar_answer.spec.period.start == D(2026, 11, 1)
+    assert all(f.kind != "period.data_clock" for f in calendar_answer.fallthrough)
+
+    fixed = D(2026, 12, 2)
+    stated = RelativePeriod(
+        relative="last_month", from_day=Period(start=fixed, end=fixed, quote="2026-12-02")
+    )
+    found, _ = resolved(
+        view, by_country(period_relative=stated), asked, "last month as of 2026-12-02"
+    )
+    assert found.period == Period(start=D(2026, 11, 1), end=D(2026, 11, 30))
+
+    sales.latest_partition = {}
+    sales.temporal_partition_keys = []
+    sales.newest_date = None
+    assert clock_of(rel("last_month"), view, spec, asked) == asked
+
+
+def test_month_clock_needs_measurements_for_the_readers_rows_and_date_column():
+    from core.knowledge.model import ColumnKnowledge
+    from core.query.firewall import DataScope, visible
+    from core.query.row_scope import RowScope
+
+    data = SNAPSHOT.model_copy(deep=True)
+    sales = data.table("dw.sales")
+    sales.temporal_partition_keys = []
+    sales.latest_partition = {}
+    sales.newest_date = "2026-10-28"
+    sales.columns.append(ColumnKnowledge(name="paid_at", type="date", role="time"))
+    data.metrics = [
+        m.model_copy(update={"time_column": "paid_at"}) if m.table == sales.id else m
+        for m in data.metrics
+    ]
+    month = rel("last_month")
+    spec = by_country(period_relative=month)
+    asked = D(2026, 12, 15)
+    for scope in (
+        DataScope(rows=(RowScope(table=sales.id, column="country", values=frozenset({"US"})),)),
+        DataScope(denied_columns=frozenset({"dw.sales.paid_at"})),
+    ):
+        seen = visible(data, scope)
+        assert seen.table(sales.id)._month_clock_hidden
+        assert clock_of(month, seen, spec, asked) == asked
+    # A table-level grant still sees every row of that table.
+    seen = visible(data, DataScope(tables=frozenset({sales.id})))
+    assert clock_of(month, seen, spec, asked) == D(2026, 10, 28)

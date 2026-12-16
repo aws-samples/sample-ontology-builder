@@ -1,0 +1,45 @@
+.dialog.review-draft-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
+}
+
+.review-draft-dialog > .review-draft-details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 14px;
+  min-height: 0;
+  max-height: none;
+  padding: 12px 20px 18px;
+  overflow: auto;
+}
+
+.review-draft-dialog .draft-list li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.review-draft-dialog .draft-list li > button {
+  flex: none;
+}
+
+.review-draft-dialog > .edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.impact[data-empty-history] {
+  border-color: var(--line);
+  background: rgb(var(--well-rgb) / 6%);
+}
+
+.impact[data-empty-history] .impact-verdict {
+  align-items: baseline;
+  color: var(--ink);
+}

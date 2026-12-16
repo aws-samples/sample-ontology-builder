@@ -137,7 +137,7 @@ export default {
     relations: '관계',
     concepts: '개념',
     tables: '테이블',
-    joins: '확인된 조인',
+    joins: '이 지식 버전의 조인',
     metrics: '지표',
     codes: '코드 목록',
     terms: '정의한 개념',

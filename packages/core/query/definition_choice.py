@@ -16,6 +16,7 @@ comparison is pending: then the answer says a document defines the word too
 """
 
 import json
+import re
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -129,14 +130,7 @@ def _held_by_word(
         # Said as a word of the question (said_at: at its edges, a particle after it), or
         # as a name of a metric it is held against.
         # By any form a text says it by ("Confirmation Confidence Score (CCS)": "CCS").
-        own = next(
-            (
-                at
-                for f in word_forms(held[0].word)
-                if (at := said_at(snapshot, f, question)) is not None
-            ),
-            None,
-        )
+        own = definition_said_at(snapshot, held[0].word, question)
         by_name = [
             at
             for n in (n for m in named for n in names_of(m))
@@ -399,7 +393,7 @@ def _formula_reading(
             d
             for d in every
             if canon(d.word) not in words
-            and any(said_at(snapshot, f, meanings) is not None for f in word_forms(d.word))
+            and definition_said_at(snapshot, d.word, meanings) is not None
         ]
         if not more:
             break
@@ -423,6 +417,42 @@ def word_forms(word: str) -> list[str]:
     if head.strip() and inner:
         found += [head.strip(), inner]
     return [f for f in dict.fromkeys(found) if len(f) >= 2]
+
+
+def definition_said_at(
+    snapshot: KnowledgeSnapshot,
+    word: str,
+    text: str,
+    *,
+    names: dict[str, set[str]] | None = None,
+) -> tuple[int, int] | None:
+    """Where any spelling of a document definition appears in text.
+
+    Keep the final S of a confirmed initialism: the alias ORS of Output Range
+    Score is distinct from OR. Other names keep their normal singular forms.
+    """
+    head, _, rest = word.partition("(")
+    alias = rest.partition(")")[0].strip()
+    initials = "".join(w[0].upper() for w in re.findall(r"[a-zA-Z]+", head))
+    for form in word_forms(word):
+        exact = form == alias and alias.endswith("S") and alias == initials
+        at = said_at(snapshot, form, text, exact=exact, names=names)
+        if at is not None:
+            return at
+    # In a named Y-X slope the order matters: the slope of X on Y is different.
+    metric = re.fullmatch(
+        r"([A-Z][A-Z0-9]{1,8})[-\u2013]([A-Z][A-Z0-9]{1,8}) Regression Slope", word
+    )
+    if metric and metric[1] != metric[2]:
+        y, x = map(re.escape, metric.groups())
+        mention = re.search(
+            rf"\bregression slope (?:of|for) {y} (?:versus|vs\.?|on|against) {x}\b",
+            _norm(text),
+            re.I,
+        )
+        if mention:
+            return mention.span()
+    return None
 
 
 def document_terms(snapshot: KnowledgeSnapshot, question: str) -> list[TermKnowledge]:
@@ -568,9 +598,7 @@ def formula_question(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec
             original
             and not _usable(snapshot, question)
             and not _listings(snapshot, question)
-            and not any(
-                said_at(snapshot, form, revised) for d in original for form in word_forms(d.word)
-            )
+            and not any(definition_said_at(snapshot, d.word, revised) for d in original)
         ):
             return revised
     return question
@@ -742,7 +770,7 @@ def _built_on(
             for e in every
             if e not in found
             and not _describes(e, names)
-            and any(said_at(snapshot, f, meaning) is not None for f in word_forms(e.word))
+            and definition_said_at(snapshot, e.word, meaning) is not None
         ]
         at += 1
     return found

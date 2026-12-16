@@ -10,7 +10,7 @@ import { panelId, TabList, tabId } from '../../components/Tabs';
 import { locale } from '../../i18n';
 import { compactKo, fullKo } from '../../lib/format';
 import type { KnowledgeSnapshot, TableKnowledge } from '../../lib/knowledge';
-import { tableOwnTitle, tableTitle } from '../../lib/knowledge';
+import { formWords, shownLabel, tableOwnTitle, tableTitle } from '../../lib/knowledge';
 import { laneOf } from '../../lib/knowledge-map';
 import { keys } from '../../lib/query-keys';
 import type { TableResult } from '../../lib/analyses';
@@ -109,12 +109,13 @@ export function TableExplorer({
     const { table, known } = row;
     if (!search) return { row, columns: [] as string[] };
     const own = has(table.name) || has(table.description) || has(known?.label);
-    const columns = [...table.columns, ...table.partition_keys]
-      .filter((c) => {
-        const about = known?.columns.find((k) => k.name === c.name);
-        return has(c.name) || has(c.description) || has(about?.label) || has(about?.description);
-      })
-      .map((c) => known?.columns.find((k) => k.name === c.name)?.label || c.name);
+    const columns = [...table.columns, ...table.partition_keys].flatMap((c) => {
+      const about = known?.columns.find((k) => k.name === c.name);
+      const matches =
+        [c.name, c.description, about?.label, about?.description].some(has) ||
+        (about && formWords(about).some(has));
+      return matches ? [shownLabel(about ?? {}, c.name)] : [];
+    });
     return own || columns.length ? { row, columns: own ? [] : columns } : null;
   });
   const matches = found.filter((f) => f !== null);

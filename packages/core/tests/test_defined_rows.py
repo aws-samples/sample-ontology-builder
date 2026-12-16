@@ -513,3 +513,94 @@ def test_an_explicit_defined_population_compared_on_another_table_is_refused_by_
         _defined_rows(TRIPS, numerator, TRIPS_N, "defined_rows")
     assert refused.value.code == "plan.unplanned"
     assert refused.value.params == {"field": "denominator_scope"}
+
+
+def test_expression_average_uses_its_stated_population_in_each_measure():
+    from oracle.interpreter import interpret
+
+    from core.query.spec import Expression
+
+    known = snapshot([TRIPS])
+    expression = Expression(column={"table": TRIPS.id, "column": "late"})
+    avg = Measure(table=TRIPS.id, label="Ordinary", aggregation="avg", expression=expression)
+    all_rows = avg.model_copy(update={"label": "All trips", "denominator_scope": "all_rows"})
+    defined = avg.model_copy(
+        update={"label": "Measured trips", "denominator_scope": "defined_rows"}
+    )
+    selected = all_rows.model_copy(
+        update={
+            "label": "Selected trips",
+            "filters": [Condition(table=TRIPS.id, column="seats", op=">=", value="2")],
+        }
+    )
+    spec = QuerySpec(answerable=True, measures=[avg, all_rows, defined, selected])
+    plan = compile_plan(known, spec)
+    expected = (2 / 3, 0.5, 2 / 3, -1.0)
+    assert _ran(loaded(known, ROWS), plan.sql)[0] == pytest.approx(expected)
+    assert interpret(known, spec, ROWS).rows[0].values == pytest.approx(expected)
+    notes = [n.params["measure"] for n in plan.notes if n.code == "ratio.expression_all_rows"]
+    assert sorted(notes) == ["All trips", "Selected trips"]
+
+
+@pytest.mark.parametrize("values", [[], [None], [2**62, 2**62, None]])
+def test_all_row_average_handles_empty_unknown_and_large_inputs(values):
+    from oracle.interpreter import interpret
+
+    from core.query.spec import Expression
+
+    known = snapshot([TRIPS])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table=TRIPS.id,
+                label="Delay",
+                aggregation="avg",
+                expression=Expression(column={"table": TRIPS.id, "column": "late"}),
+                denominator_scope="all_rows",
+            )
+        ],
+    )
+    rows = {TRIPS.id: [(str(i), value, 1) for i, value in enumerate(values)]}
+    expected = None if not any(v is not None for v in values) else 2**63 / 3
+    plan = compile_plan(known, spec)
+    assert _ran(loaded(known, rows), plan.sql)[0][0] == expected
+    assert interpret(known, spec, rows).rows[0].values[0] == expected
+
+
+def test_all_row_average_keeps_an_unmatched_record_and_checks_parent_cardinality():
+    from oracle.interpreter import Undefined, interpret
+    from test_query_semantics import join
+
+    from core.query.plan import PlanRefusal
+    from core.query.spec import Expression
+
+    readings = table(
+        "d.readings", [column("id", "string", "identifier"), column("value", "double", "measure")]
+    )
+    edge = join(TRIPS.id, readings.id, ("id", "id"))
+    numbers = {TRIPS.id: ROWS[TRIPS.id], readings.id: [("a", 12.0)]}
+    spec = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(
+                table=TRIPS.id,
+                label="Per trip",
+                aggregation="avg",
+                expression=Expression(column={"table": readings.id, "column": "value"}),
+                denominator_scope="all_rows",
+            )
+        ],
+    )
+    unique = snapshot([TRIPS, readings], [edge.model_copy(update={"parent_unique": True})])
+    assert _ran(loaded(unique, numbers), compile_plan(unique, spec).sql) == [(3.0,)]
+    assert interpret(unique, spec, numbers).rows[0].values == (3.0,)
+
+    repeated = snapshot(
+        [TRIPS, readings], [edge.model_copy(update={"parent_unique": False, "parent_repeats": 1})]
+    )
+    numbers[readings.id].append(("a", 30.0))
+    with pytest.raises(PlanRefusal, match=r"plan\.unplanned"):
+        compile_plan(repeated, spec)
+    with pytest.raises(Undefined, match=r"denominator_scope\.unsupported"):
+        interpret(repeated, spec, numbers)

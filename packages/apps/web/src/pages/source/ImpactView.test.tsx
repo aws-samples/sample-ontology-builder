@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { overlapping, type ChangeSet } from '../../lib/knowledge';
 import { ImpactView } from './ImpactView';
 import { VersionChanges } from './VersionChanges';
+import i18n from '../../i18n';
 import { waitUntil } from '../../test-wait';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -57,6 +58,50 @@ test('a confirmed question that would answer differently holds applying until it
   expect(allowed).toHaveBeenLastCalledWith(true);
 });
 
+test('changed metric displays its stored English name and switches back to Korean', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      Response.json(
+        url.includes('/evaluations/latest?')
+          ? null
+          : {
+              base_version: 4,
+              reached: [
+                {
+                  kind: 'metric',
+                  id: 'payment.total',
+                  label: '총 결제 금액',
+                  labels: { en: 'Total payment amount' },
+                  how: 'changed',
+                },
+              ],
+              reached_total: 1,
+              questions_read: 0,
+              counts: { same: 0, changes: 0, breaks: 0, mends: 0 },
+              differing: [],
+              safe: false,
+            },
+      ),
+    ),
+  );
+  await i18n.changeLanguage('en');
+  try {
+    render(
+      <QueryClientProvider client={client()}>
+        <ImpactView projectId="p1" changes={[]} />
+      </QueryClientProvider>,
+    );
+    const badge = await screen.findByRole('listitem');
+    expect(badge).toHaveTextContent('Total payment amount');
+    expect(badge).not.toHaveTextContent('총 결제 금액');
+    await act(() => i18n.changeLanguage('ko'));
+    expect(badge).toHaveTextContent('총 결제 금액');
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
+
 test('no reference questions is unverified even when a legacy response calls it safe', async () => {
   vi.stubGlobal(
     'fetch',
@@ -83,6 +128,10 @@ test('no reference questions is unverified even when a legacy response calls it 
     </QueryClientProvider>,
   );
   expect(await screen.findByText('기존 답변을 비교할 확인 기록이 없습니다.')).toBeInTheDocument();
+  expect(
+    screen.getByRole('checkbox', { name: '과거 답변과 비교하지 않고 이 변경을 반영합니다.' }),
+  ).not.toBeChecked();
+  expect(document.querySelector('.impact-coverage')).toBeNull();
   expect(allowed).toHaveBeenLastCalledWith(false);
   expect(screen.queryByText('확인한 계산식·결과에서 차이가 없습니다.')).toBeNull();
 });

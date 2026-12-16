@@ -1,6 +1,6 @@
 import i18n from '../i18n';
 import { measureReadings, returnedRole } from './answer-values';
-import { compactKo, fullKo, toNumber, type Reading } from './format';
+import { compactKo, fullKo, fullNumber, toNumber, usd, type Reading } from './format';
 import type { KnowledgeSnapshot } from './knowledge';
 import type { Answer } from './questions';
 
@@ -58,7 +58,7 @@ export function answerColumns(
     const told = engineTypes[index];
     const role = returnedRole(answer, index);
     const measure = role && role !== 'unknown' ? role === 'measure' : index >= firstMeasure;
-    if (spec && measure) {
+    if ((spec && measure) || readings[index] === 'usd') {
       return {
         kind: 'measure',
         numeric: told ? engineNumber(told) : true,
@@ -108,6 +108,8 @@ export function cellText(value: string | null, format: ColumnFormat, full = fals
   if (format.kind === 'time') return timeText(value, format.grain);
   const number = figure(value, format);
   if (number === null) return value;
+  if (format.reading === 'usd') return usd(value);
+  if (full && format.reading === 'number') return fullNumber(value);
   return full ? fullKo(number, format.reading) : compactKo(number, format.reading);
 }
 

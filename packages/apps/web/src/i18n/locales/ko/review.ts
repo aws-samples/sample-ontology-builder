@@ -377,6 +377,7 @@ export default {
   noBaseline: '기존 답변을 비교할 확인 기록이 없습니다.',
   coverage: '계획 {{plans}}건 · 확인된 질문 {{confirmed}}건 · 결과 비교 {{compared}}건',
   unchecked: '결과 미검증 {{count}}건',
+  acknowledgeNoHistory: '과거 답변과 비교하지 않고 이 변경을 반영합니다.',
   acknowledge: '확인한 범위와 미검증 항목을 이해하고 이 변경을 반영합니다.',
   more: '{{count}}건 더 보기',
   noResult: '아직 결과를 비교하지 않았습니다.',

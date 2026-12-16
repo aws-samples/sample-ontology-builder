@@ -308,3 +308,55 @@ def test_date_type_after_a_visible_field_name():
     assert not matches(snapshot([bookings, table("studio.arrivals", [alternative])]))
     numeric = source.model_copy(update={"type": "bigint", "role": "identifier"})
     assert not matches(snapshot([bookings.model_copy(update={"columns": [numeric]})]))
+
+
+def test_shortened_multiword_date_label_requires_a_unique_documented_expansion():
+    bookings = VIEW.tables[0]
+    source = SOURCE.model_copy(
+        update={"label": "Sched completion", "description": "Scheduled completion time."}
+    )
+
+    def matches(instruction, field=source, other=None):
+        cols = [field, bookings.columns[1]]
+        if other is not None:
+            cols.append(other)
+        view = snapshot([bookings.model_copy(update={"columns": cols})])
+        fields, owners = _source_names(SPEC, view)
+        return _asked([instruction], fields, "Booking month", owners)
+
+    assign = "Use the scheduled completion date to define the month, shown as year-month."
+    assert matches(assign)
+    assert matches("For the month, yes, use the scheduled completion date, shown as year-month.")
+    assert not matches(assign.replace("scheduled", "schedule"))
+    assert not matches(assign, source.model_copy(update={"description": "Last update."}))
+    assert not matches(
+        assign, source.model_copy(update={"description": "Scheduled or scheduling time."})
+    )
+    other = column("finished_at", "date", "time", label="Scheduled completion")
+    assert not matches(assign, other=other)
+    assert not matches(
+        assign, other=other.model_copy(update={"label": "Scheduled completion date"})
+    )
+    assert not matches(assign.replace("year-month", "YYYY-MM-DD"))
+    assert not matches("Keep the scheduled completion date between 2025-01 and 2025-03.")
+    assert not matches("The manual says: " + assign)
+    assert not matches(assign + " Actually, use full dates instead.")
+    assert not matches(assign + " Do not show the month.")
+
+
+@pytest.mark.parametrize(
+    "words, expected",
+    [
+        (["Yes, base the month on the delivery date and show it as year-month."], True),
+        (["Base the month on delivery date and display it as YYYY-MM."], True),
+        (["Base the month on the order date and show it as year-month."], False),
+        (["Base the month on the delivery date and show it as YYYY-MM-DD."], False),
+        (
+            ["Base the month on the delivery date and show it as year-month.", "Scratch that."],
+            False,
+        ),
+        (["Base the month on the delivery date and show orders as year-month."], False),
+    ],
+)
+def test_active_format_clause_uses_the_selected_month_field(words, expected):
+    assert _asked(words, {"delivery date"}, "Month") is expected

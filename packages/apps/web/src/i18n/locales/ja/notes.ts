@@ -57,6 +57,8 @@ export default {
       '{{names}}など{{n}}個のグループは質問期間に行がないため除きました。期間を{{start}}からにすると表示されます。',
   },
   ratio: {
+    expression_all_rows:
+      '{{measure}} は値の合計を、この指標の対象となる全レコード数で割って計算しました。',
     defined_rows:
       '{{measure}}: 分母は {{columns}} に値がある行だけを数えました(値のない行は比較できず、分子にも入りません)。',
   },
@@ -110,7 +112,7 @@ export default {
     mapped:
       '{{measure}}: {{column}}の値を数として読みました({{numbers}})。それ以外の値と値のない行は{{otherwise}}です。',
     mapped_unlisted:
-      '{{measure}}: {{column}}の値を数として読みました({{numbers}})。それ以外の値と値のない行は数がなく、計算から外しました。',
+      '{{measure}}: {{column}}の値を数として読みました({{numbers}})。それ以外の値と値のない行は数値に対応しません。',
     divided: '{{measure}}: 0で割る行は値がないものとしました。',
   },
   condition: {
@@ -465,6 +467,7 @@ export default {
     named_day: '{{month}}月{{day}}日',
     named_range: '{{month}}月{{day}}日〜{{to_month}}月{{to_day}}日',
     month_last_week: '{{month}}月の最終週',
+    data_month: 'データの最新日（{{day}}）を基準とした{{asked}}',
     from_day: '{{day}}から{{asked}}',
   },
   scan: {

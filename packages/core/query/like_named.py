@@ -35,13 +35,15 @@ path falls through (answer: definition.like_named_column) so a later path comput
 """
 
 import re
-from collections.abc import Callable, Set
+from collections.abc import Callable, Sequence, Set
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.optimizer.scope import build_scope
 
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
+from core.query.asked_outputs import AskedOutput
 from core.query.spec import InnerQuery, QuerySpec
 from core.query.told_parts import Told, Unheld, column_names_read, in_hand
 
@@ -71,6 +73,18 @@ def _said(question: set[str], d: DocumentDefinition) -> set[str]:
         if own and len(shared) >= min(_SHARED, len(own)):
             found |= shared
     return found
+
+
+def _named_in_form(question: str, form: str) -> bool:
+    """A whole abbreviation, or two ordered words of the figure asked together."""
+    words = re.findall(r"[a-z0-9]+", form.casefold())
+    if len(words) == 1:
+        return bool(re.search(rf"(?<!\w){words[0]}(?!\w)", question, re.I))
+    return any(
+        re.search(rf"(?<![a-z0-9]){first}[\s_-]+{last}(?![a-z0-9])", question, re.I)
+        for i, first in enumerate(words)
+        for last in words[i + 1 :]
+    )
 
 
 def _documented(column: ColumnKnowledge, d: DocumentDefinition) -> bool:
@@ -104,18 +118,97 @@ def _formulas(snapshot: KnowledgeSnapshot, held: list[Told]) -> list[DocumentDef
     ]
 
 
+def _requested_attributes(question: str, outputs: Sequence[AskedOutput]) -> set[str]:
+    """The English possessive noun phrases, bound to a separately declared value."""
+    words = question.casefold().replace("\u2019", "'")
+    claimed = [out.column.casefold() for out in outputs if out.column]
+    result = set()
+    for out in outputs:
+        label = out.column.casefold()
+        if (
+            not re.fullmatch(r"[a-z]+(?: [a-z]+)*", label)
+            or out.form != "value"
+            or out.needs
+            or claimed.count(label) != 1
+        ):
+            continue
+        matcher = rf"(?<![a-z])([a-z]+(?:'s|s')\s+{re.escape(label)})(?![a-z])"
+        phrase = re.search(matcher, words)
+        if phrase and phrase[1] in out.asked.casefold().replace("\u2019", "'"):
+            result.add(label)
+    return result
+
+
+def _direct_attributes(
+    sql: str, snapshot: KnowledgeSnapshot, labels: set[str]
+) -> set[tuple[str, str]]:
+    """Pair an explicitly requested attribute with its bare physical projection."""
+    if not labels:
+        return set()
+    try:
+        root = sqlglot.parse_one(sql, read="trino")
+    except sqlglot.errors.ParseError:
+        return set()
+    scope = build_scope(root)
+    if not isinstance(root, exp.Select) or scope is None:
+        return set()
+    physical = [(f"{t.database}.{t.name}".casefold(), t.id) for t in snapshot.tables]
+    reads = [c.name.casefold() for c in root.find_all(exp.Column)]
+    output_names = [item.alias_or_name.casefold() for item in root.expressions]
+    found = set()
+    for item, name in zip(root.expressions, output_names, strict=True):
+        column = item.this if isinstance(item, exp.Alias) else item
+        if (
+            name not in labels
+            or output_names.count(name) != 1
+            or not isinstance(column, exp.Column)
+        ):
+            continue
+        table = scope.sources.get(column.table)
+        if (
+            not isinstance(table, exp.Table)
+            or not table.db
+            or reads.count(column.name.casefold()) != 1
+        ):
+            continue
+        ids = [owner for key, owner in physical if key == f"{table.db}.{table.name}".casefold()]
+        if len(ids) == 1:
+            found.add((f"{ids[0]}.{column.name.casefold()}", name))
+    return found
+
+
 def _misread(
     snapshot: KnowledgeSnapshot,
     question: str,
     read: list[ColumnKnowledge],
     held: list[Told],
     apart: Callable[[str, set[str]], bool],
+    attributes: set[tuple[str, str]],
 ) -> list[Unheld]:
     """`apart(column, own)`: whether the answer reads the like-named `column` apart from
     the formula's `own` columns (casefolded names), not as a term of it."""
     asked = _tokens(question)
     # What the person answered when asked back: a column they name is theirs to read.
     replied = " ".join(t.words for t in in_hand(snapshot, documents=False)).casefold()
+    # A unique physical field directly displayed under the requested attribute
+    # name can satisfy that output. Ambiguous physical labels cannot certify it.
+    attributes_by_id = dict(attributes)
+    labeled = (
+        {
+            id(c): label
+            for t in snapshot.tables
+            for c in t.columns
+            if c.role in {"attribute", "dimension", "code"}
+            and c.type.casefold().startswith(("string", "varchar", "char"))
+            and (label := attributes_by_id.get(f"{t.id}.{c.name.casefold()}"))
+            and (
+                label in {name.casefold() for name in (c.name, c.label, *c.synonyms)}
+                or label in c.label.casefold().split()
+            )
+        }
+        if attributes
+        else {}
+    )
     found: list[Unheld] = []
     for d in _formulas(snapshot, held):
         said = _said(asked, d)
@@ -126,6 +219,12 @@ def _misread(
             c
             for c in read
             if _tokens(" ".join([c.name, c.label, *c.synonyms])) & said
+            and not (
+                d.word.isascii()
+                and id(c) in labeled
+                and _tokens(labeled[id(c)]) <= said
+                and not any(_named_in_form(question, f) for f in _forms(d))
+            )
             and not _documented(c, d)
             and not _named_in(c, replied)
             and apart(c.name.casefold(), own)
@@ -175,7 +274,11 @@ def _columns(
 
 
 def sql_misread(
-    snapshot: KnowledgeSnapshot, question: str, sql: str, held: list[Told]
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    sql: str,
+    held: list[Told],
+    outputs: Sequence[AskedOutput] = (),
 ) -> list[Unheld]:
     """The documents' formulas the question names that `sql` reads as a like-named column
     (module docstring). `held`: the definitions in hand, checked by told_parts."""
@@ -194,7 +297,14 @@ def sql_misread(
         # it is read with none of the others.
         return bool(others) and any(not others & unit for unit in _units(sql, column))
 
-    return _misread(snapshot, question, _columns(snapshot, names, tables or None), held, apart)
+    return _misread(
+        snapshot,
+        question,
+        _columns(snapshot, names, tables or None),
+        held,
+        apart,
+        _direct_attributes(sql, snapshot, _requested_attributes(question, outputs)),
+    )
 
 
 def spec_misread(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec) -> list[Unheld]:
@@ -245,4 +355,13 @@ def spec_misread(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec) ->
     # no stored figure read in place of the formula, so it is no like-named column; it stays
     # among `names`, the columns `apart` finds read.
     figures = [c for c in read if c.role != "identifier"]
-    return _misread(snapshot, question, figures, [], apart)
+    labels = _requested_attributes(question, spec.outputs)
+    attributes = {
+        (f"{dim.table}.{dim.column.casefold()}", dim.label.casefold())
+        for dim in spec.dimensions
+        if dim.label.casefold() in labels
+        and dim.table in by_id
+        and dim.column
+        and not dim.model_dump(exclude_defaults=True, exclude={"table", "column", "label"})
+    }
+    return _misread(snapshot, question, figures, [], apart, attributes)

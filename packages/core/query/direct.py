@@ -78,6 +78,7 @@ from core.query.grounding import check as grounding_check
 from core.query.joined_text import in_sql as joined_in
 from core.query.like_named import sql_misread
 from core.query.log_base import base_notes
+from core.query.logarithm_base import logarithm_system
 from core.query.notes import Note, note, plain, texts
 from core.query.path import UNDEFINED_FIELD, PathAnswer, StatedPeriod, Undefined, types_for
 from core.query.previous_answer import (
@@ -239,6 +240,8 @@ def _partition(table: TableKnowledge) -> dict[str, Any] | None:
     if not table.temporal_partition_keys:
         return None
     key = table.temporal_partition_keys[0]
+    if table._month_clock_hidden:
+        return {"key": key}
     # The partitions it holds, first to newest, as measured: without them the model read a
     # table whose key showed one day as holding that day alone, and declined the period.
     held = {
@@ -286,7 +289,9 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 # never by a column that names several of them.
                 **({"key": table.key_columns} if table.key_verified and table.key_columns else {}),
                 **({"not_unique": table.counted_not_unique} if table.counted_not_unique else {}),
-                "newest_data": table.latest_partition
+                "newest_data": None
+                if table._month_clock_hidden
+                else table.latest_partition
                 or ({"date": table.newest_date} if table.newest_date else None),
                 **shown_availability(snapshot, table.id),
                 "columns": [
@@ -471,13 +476,15 @@ def tool_spec() -> dict[str, Any]:
     }
 
 
-def fitted_catalog(snapshot: KnowledgeSnapshot) -> Fitted:
+def fitted_catalog(snapshot: KnowledgeSnapshot, *, question: str = "") -> Fitted:
     """The CATALOG block the model is sent: cut toward the target when past it."""
     return fit(
         "direct",
         snapshot,
         lambda shown, taken: "CATALOG " + json.dumps(catalog(shown), ensure_ascii=False),
-        system_for(snapshot) + BLOCK["text"] + json.dumps(tool_spec(), ensure_ascii=False),
+        logarithm_system(system_for(snapshot), question, snapshot)
+        + BLOCK["text"]
+        + json.dumps(tool_spec(), ensure_ascii=False),
         kinds=tuple(k for k in TRIM_ORDER if k != "alike"),
     )
 
@@ -503,10 +510,13 @@ def write_sql(
     shown (asked_outputs), said as it is. `fitted`: the catalog, fitted already
     (fitted_catalog). `periods`: the question's relative periods with the days code found
     (path.StatedPeriod)."""
+    from core.query.fallback_columns import catalog_matches, requested_score_fields
+
+    fitted = fitted or fitted_catalog(snapshot, question=question)
     system = [
-        {"text": system_for(snapshot)},
+        {"text": logarithm_system(system_for(snapshot), question, snapshot)},
         BLOCK,
-        *(fitted or fitted_catalog(snapshot)).blocks(),
+        *fitted.blocks(),
     ]
     from core.query.alike_tables import selection_payload
     from core.query.asked_words import reader_payload
@@ -520,6 +530,7 @@ def write_sql(
         **selection_payload(snapshot),
         **partitioned_payload(snapshot),
         **population_payload(snapshot),
+        **catalog_matches(snapshot, fitted),
         # The answer shown before it, when there is one: what an edit of it starts from.
         **previous_payload("sql"),
     }
@@ -529,6 +540,7 @@ def write_sql(
         payload["told"] = [d.payload() for d in told]
     if examples:
         payload["examples"] = examples
+    payload.update(requested_score_fields(question, fitted))
     messages = []
     for turn in history or []:
         messages.append({"role": "user", "content": [{"text": turn["question"]}]})
@@ -668,7 +680,7 @@ def _given(
     beside = {
         **selection_payload(snapshot),
         **partitioned_payload(snapshot),
-        **previous_payload("sql"),
+        **previous_payload("sql", for_literals=True),
         **({"periods": [p.payload() for p in periods]} if periods else {}),
         **({"told": [d.payload() for d in told]} if told else {}),
         **({"history": history} if history else {}),
@@ -770,7 +782,7 @@ def _answer_once(
     failed_axis: str | None = None
     last_error = ""
     failure_code = ""
-    fitted = fitted_catalog(snapshot)
+    fitted = fitted_catalog(snapshot, question=question)
     semantic = False
     order_body: str | None = None
     axis_sql_hash: str | None = None
@@ -861,6 +873,9 @@ def _answer_once(
                 scanned_bytes=scanned_bytes,
             )
         sql = written.sql.strip().rstrip(";")
+        from core.query.fixed_char_list import displayed as display_fixed_char_ids
+
+        sql = display_fixed_char_ids(sql, question, snapshot)
         if (
             failed is not None
             and sql == failed[0]
@@ -917,7 +932,7 @@ def _answer_once(
                 u for u in unheld(told, written.told_parts, sql, snapshot) if u.kind != "declined"
             ]
             # A document's formula the question names, read as a like-named column instead.
-            missing += sql_misread(snapshot, question, sql, told)
+            missing += sql_misread(snapshot, question, sql, told, written.outputs)
             names = _output_names(sql)
             # An output not there, or one its SQL writes in another form than asked (joined
             # text as JSON, by another separator; a JSON value as joined text): before it runs.

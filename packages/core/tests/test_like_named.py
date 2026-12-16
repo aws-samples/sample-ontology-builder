@@ -300,3 +300,70 @@ def test_a_column_the_person_named_when_asked_back_is_theirs_to_read():
         assert sql_misread(_snapshot(), QUESTION, STORED, []) == []
     with told_with([{"term": "steadiness score", "meaning": "The newest reading."}]):
         assert [u.missing for u in sql_misread(_snapshot(), QUESTION, STORED, [])] == ["steadidx"]
+
+
+def test_a_named_scalar_attribute_is_not_an_unrelated_document_formula():
+    from core.query.asked_outputs import AskedOutput
+
+    table = READINGS.model_copy(
+        update={
+            "columns": [
+                *READINGS.columns,
+                ColumnKnowledge(
+                    name="brname", type="string", label="Branch name", role="attribute"
+                ),
+            ]
+        }
+    )
+    formula = FORMULA.model_copy(update={"word": "Branch Value Facility (BVF)"})
+    known = SNAPSHOT.model_copy(update={"tables": [table]})
+    known._document_definitions = [formula]
+    sql = 'SELECT r.brname AS "Branch" FROM dw.readings AS r'
+    question = "Also show each facility\u2019s branch and the address."
+    outputs = [AskedOutput(asked="each facility's branch", column="Branch")]
+    assert sql_misread(known, question, sql, [], outputs) == []
+    # A formula separately requested, including its acronym, must still be checked.
+    for request in (" Show the Branch Value too.", " List the BVF."):
+        assert [x.term for x in sql_misread(known, question + request, sql, [], outputs)] == [
+            formula.word
+        ]
+    # A computed value or a second use of the field lacks the proof of direct projection.
+    computed = sql.replace("r.brname AS", "UPPER(r.brname) AS")
+    filtered = sql + " WHERE r.brname IS NOT NULL"
+    for query in (computed, filtered):
+        assert sql_misread(known, question, query, [], outputs)
+    # A fabricated label using another column's name and an ambiguous output are unproven.
+    assert sql_misread(known, question, sql, [], [])
+    assert sql_misread(known, question, sql, [], outputs * 2)
+    assert sql_misread(
+        known, question, sql, [], [AskedOutput(asked="some identifier", column="Branch")]
+    )
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[Dimension(table=table.id, column="brname", label="Branch")],
+        outputs=outputs,
+    )
+    assert spec_misread(known, question, spec) == []
+    assert spec_misread(known, question + " List BVF too.", spec)
+    # A physical warehouse name can differ from the immutable knowledge id.
+    scoped_table = table.model_copy(update={"id": "scope-a"})
+    scoped = known.model_copy(update={"tables": [scoped_table]})
+    assert sql_misread(scoped, question, sql, [], outputs) == []
+    mirror = scoped_table.model_copy(update={"id": "scope-b"})
+    ambiguous = scoped.model_copy(update={"tables": [scoped_table, mirror]})
+    assert sql_misread(ambiguous, question, sql, [], outputs)
+    projected = 'WITH q AS (SELECT r.brname AS n FROM dw.readings r) SELECT q.n AS "Branch" FROM q'
+    assert sql_misread(known, question, projected, [], outputs)
+    for kind, role in (("double", "measure"), ("string", "measure"), ("bigint", "attribute")):
+        numeric = table.columns[-1].model_copy(update={"type": kind, "role": role})
+        different = table.model_copy(update={"columns": [*table.columns[:-1], numeric]})
+        assert sql_misread(
+            known.model_copy(update={"tables": [different]}), question, sql, [], outputs
+        )
+    denied = table.model_copy(update={"columns": table.columns[:-1]})
+    import pytest
+
+    from core.query.firewall import Refused, guard_sql, source_columns
+
+    with pytest.raises(Refused):
+        guard_sql(sql, source_columns(known.model_copy(update={"tables": [denied]})))

@@ -175,3 +175,38 @@ test('what it is connected to is said in the screen’s language where it was pr
     await i18n.changeLanguage('ko');
   }
 });
+
+test('compared metric definitions and stored row-count reasons follow the screen language', async () => {
+  const { default: i18n } = await import('../../i18n');
+  await i18n.changeLanguage('en');
+  try {
+    vi.spyOn(projectGraphApi, 'documentConnections').mockResolvedValue({
+      ...read,
+      metrics: [
+        {
+          ...read.metrics[0],
+          word: '매출',
+          meaning: 'Revenue는 결제 금액입니다',
+          i18n: { en: { label: 'Revenue', description: 'Revenue is the payment amount.' } },
+          compared: [
+            {
+              metric: 'm1',
+              label: '총 결제 금액',
+              verdict: 'equivalent',
+              reason: '같은 행 수를 셉니다',
+              i18n: { en: { label: 'Total payment amount', description: '' } },
+            },
+          ],
+        },
+      ],
+    });
+    show();
+    const panel = await screen.findByRole('region', { name: /Compared with metrics/ });
+    expect(panel).toHaveTextContent('Revenue is the payment amount.');
+    expect(panel).toHaveTextContent('Total payment amount');
+    expect(panel).toHaveTextContent('Both definitions count the same rows');
+    expect(panel).not.toHaveTextContent('결제 금액');
+  } finally {
+    await i18n.changeLanguage('ko');
+  }
+});

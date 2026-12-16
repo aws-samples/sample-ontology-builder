@@ -81,7 +81,7 @@ export default {
     files: '파일',
     fact: {
       tables: '테이블',
-      joins: '조인',
+      joins: '이번 분석에서 찾은 조인',
       metrics: '지표',
       scanned: '스캔 / 예산',
       knowledge: '지식',
@@ -640,6 +640,7 @@ export default {
     aggregation: '집계가 다릅니다: 문서 ',
     metricSide: ', 지표 ',
     same: '정의가 같습니다',
+    sameRowCount: '같은 행 수를 셉니다',
     otherColumn: '같은 조건의 다른 컬럼: 문서 ',
     measuredSame: '데이터로 측정해 같습니다 ',
     measuredDifferent: '데이터로 측정해 다릅니다: 문서 ',
@@ -652,5 +653,10 @@ export default {
     unknownScan: '읽을 양을 미리 알 수 없음',
     overLimit: '읽을 양이 한도를 넘음 ',
     failed: '측정 실패',
+  },
+  relatedRows: {
+    some: '{{table}}의 행',
+    none: '{{table}}의 행 없음',
+    within: '{{text}} (최근 {{days}}일, {{column}})',
   },
 } as const;

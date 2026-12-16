@@ -126,7 +126,7 @@ def _as_counted(snapshot: KnowledgeSnapshot, base: Measure, name: str) -> object
     return own.get(name, value)
 
 
-def _trees(spec: QuerySpec) -> list[SpecPath]:
+def _trees(spec: QuerySpec, *, outer_expressions: bool = False) -> list[SpecPath]:
     """Where a spec writes a condition tree or labels (definition table cond.tree,
     dim.labels, measure.labels), or a case in a number computed on the row
     (expression.case)."""
@@ -136,7 +136,7 @@ def _trees(spec: QuerySpec) -> list[SpecPath]:
             found.append(f"measures[{i}].filters")
         if m.labels is not None:
             found.append(f"measures[{i}].labels")
-        if m.expression is not None and _cased(m.expression):
+        if m.expression is not None and _cased(m.expression) and not outer_expressions:
             found.append(f"measures[{i}].expression")
     found += [f"dimensions[{i}].labels" for i, d in enumerate(spec.dimensions) if d.labels]
     return found
@@ -193,8 +193,12 @@ def _unplanned(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, outer_entity_list: bool, question: str | None
 ) -> None:
     labels_checked(spec)
-    trees = _trees(spec)
     inner = spec.over
+    # An outer measure reads the typed columns of the inner result. Its numeric
+    # CASE selects a value on each of those rows before the outer aggregation.
+    # Filters and labels have their own checks.
+    outer_expressions = inner is not None and not (spec.funnel or spec.during or spec.top_share)
+    trees = _trees(spec, outer_expressions=outer_expressions)
     if inner is not None:
         if outer_entity_list and not (spec.during or spec.top_share or spec.funnel):
             trees = []
@@ -240,7 +244,9 @@ def _unplanned(
             if extra:
                 raise ResolveError("derive.fields", measure=m.label, fields=", ".join(extra))
             continue
-        if m.denominator_scope is not None:
+        if m.denominator_scope is not None and not (
+            m.aggregation == "avg" and m.expression is not None and not m.metric and not m.divide_by
+        ):
             metric = next((x for x in snapshot.metrics if x.id == m.metric), None)
             denominator = _denominator(snapshot, m, metric)
             if denominator is None or _metric(snapshot, denominator).aggregation not in (

@@ -7,9 +7,9 @@ test_trino_conformance.py):
 
 - MIN_BY/MAX_BY keep a NULL value at the smallest (largest) key: DuckDB's arg_min skips
   it, arg_min_null does not.
-- DATE_DIFF in days, hours, minutes, seconds counts complete units (a day of timestamps
-  too): DuckDB's date_diff counts the boundaries crossed, datesub complete units. Months
-  and longer, date_diff answers as Trino does.
+- DATE_DIFF in years, days, hours, minutes, seconds counts complete units (a day of timestamps
+  too): DuckDB's date_diff counts the boundaries crossed, datesub complete units.
+  Month-end behavior is pinned separately.
 - An integer cast of a computed number rounds half away from zero: DuckDB's cast rounds
   half to even, its ROUND away from zero.
 - SEQUENCE holds at most 10,000 entries on Trino (INVALID_FUNCTION_ARGUMENT past it);
@@ -43,11 +43,21 @@ from sqlglot import exp
 
 SEQUENCE_MOST = 10_000  # Trino's (lower_calendar.SEQUENCE_MOST)
 EARTH_RADIUS_M = 6_371_010.0  # Trino's (GeoFunctions.EARTH_RADIUS_KM * 1000)
-_COMPLETE_UNITS = {"DAY", "HOUR", "MINUTE", "SECOND"}
+_COMPLETE_UNITS = {"YEAR", "DAY", "HOUR", "MINUTE", "SECOND"}
 _COMPUTED = (exp.AggFunc, exp.Binary, exp.Case, exp.If, exp.Paren, exp.Neg)
 
 
 def _rewrite(node: exp.Expression) -> exp.Expression:
+    if (
+        isinstance(node, exp.Struct)
+        and node.expressions
+        and all(not isinstance(field, (exp.PropertyEQ, exp.Alias)) for field in node.expressions)
+    ):
+        return exp.Anonymous(this="ROW", expressions=list(node.expressions))
+    if type(node) is exp.Cast and node.to.is_type("JSON"):
+        # Trino serializes a SQL value, including a VARCHAR containing JSON-looking text.
+        # DuckDB's CAST parses that text. TO_JSON preserves the source value's type.
+        return exp.Anonymous(this="TO_JSON", expressions=[node.this])
     if isinstance(node, exp.ArgMin | exp.ArgMax):
         name = "ARG_MIN_NULL" if isinstance(node, exp.ArgMin) else "ARG_MAX_NULL"
         return exp.Anonymous(this=name, expressions=[node.this, node.expression])

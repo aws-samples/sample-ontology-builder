@@ -192,3 +192,23 @@ def percent_text(value: str | None) -> str | None:
         return "0%"
     text = f"{shown:.2f}".rstrip("0").rstrip(".") if abs(shown) >= 1 else f"{shown:.3g}"
     return f"{text}%"
+
+
+def display_text(value: str, reading: str) -> str:
+    """Render a stored cell for a textual answer while leaving numeric data unchanged."""
+    if reading == "percent":
+        return percent_text(value) or value
+    if reading == "usd":
+        from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
+
+        try:
+            amount = Decimal(value)
+            if amount.is_finite() and amount.adjusted() < 100:
+                with localcontext() as context:
+                    context.rounding = ROUND_HALF_UP
+                    magnitude = f"{amount.copy_abs():,.2f}"
+                    sign = "-" if amount < 0 and magnitude != "0.00" else ""
+                    return f"{sign}${magnitude}"
+        except InvalidOperation, ValueError:
+            pass
+    return value

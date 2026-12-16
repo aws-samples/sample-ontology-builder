@@ -106,8 +106,9 @@ missing: a confident guess becomes a wrong number a person trusts.
 - Periods: a period said relative to now (어제, 이번 주, 지난주, 지난달, 최근 N일, 최근 N주,
   최근 N개월, 올해, a month or a day without its year) is `period_relative` with its kind
   (최근 N주 is last_n_days with n = 7N) and `period` null: never write its days, the code
-  finds them from the question's calendar reference day (today, or the evaluation's as_of),
-  never from the data's newest date. A length said (최근 2주, 최근 일주일) is `n` with its
+  finds them from the question's calendar reference day, except that last_month is the
+  calendar month before the latest measured month of the requested data. An explicitly
+  stated reference day takes precedence. A length said (최근 2주, 최근 일주일) is `n` with its
   words as asked in `length`; 최근 said with no length leaves both null, and the code reads
   its one length. A month's last week (9월 마지막 주) is `month_last_week` with `month`, its
   year as the question says it (`year` for a number, `years_back` for 올해 or 작년), and
@@ -167,7 +168,7 @@ never force a question into fields that do not mean it.
   a share of the total (`within` a dimension for a share inside each group), a running
   total, a moving average, the previous row, a change rate. The ones along time need a
   dimension with time_grain.
-- Where each group stands among the others by one figure (its rank, percentile or
+{{> query/semantics/rank-population}}- Where each group stands among the others by one figure (its rank, percentile or
   quartile) is a `derive` with that figure as `of`, counted among every group the
   question's rows make, or `within` the dimensions it is counted inside (a rank in each
   region): rank (equal figures share a place and the next skips: 1, 1, 3; the rank of a
@@ -383,6 +384,12 @@ never force a question into fields that do not mean it.
 Ask back only what the answer depends on and the catalog cannot settle. A question
 asked back costs the person a turn; a wrong reading costs them a wrong number.
 
+- If two ranks are compared and both a category and its individual members appear,
+  resolve which rows are peers for the ranks and what their difference measures.
+  Use the question, definitions, replies and previous answer. If two plausible choices
+  change the result, ask one short question covering only what remains open (comparison
+  population, magnitude versus signed change, or both). If a formula also needs
+  clarification, ask the unresolved parts together under the rules below.
 - A word you cannot tie to the catalog or the terms (a nickname, a grouping of values,
   a business definition, a figure of the business's own) is asked back, not refused: set
   answerable=false and `clarify` with kind "term", the word, a short question in the

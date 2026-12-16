@@ -8,13 +8,18 @@ from typing import Any
 from bedrock_agentcore.runtime import BedrockAgentCoreApp, RequestContext
 
 from adapters.persistence.artifacts import S3ArtifactStore
-from adapters.persistence.document_store import S3DocumentFiles
+from adapters.persistence.document_collections import DynamoCollectionReader
+from adapters.persistence.document_store import DynamoDocumentReader, S3DocumentFiles
 from adapters.persistence.evaluation_import_store import DynamoImportRepository
+from adapters.persistence.expansion_store import DynamoExpansionReader
 from adapters.persistence.repository import DynamoProjectRepository
+from application.documents.collection_store import VisibleDocuments
 from application.knowledge.evaluation_import_service import Registration
 from application.settings import get_settings
+from core.response_language import ResponseLanguage
 from knoria_api.auth import Authenticator, Unauthenticated, build_authenticator
 from knoria_evaluator.conversation import turn
+from knoria_evaluator.project_definitions import ProjectDefinitions
 
 app = BedrockAgentCoreApp()
 
@@ -28,6 +33,19 @@ def services() -> Registration:
         None,
         S3DocumentFiles(settings.document_bucket),
         DynamoProjectRepository(settings.table_name),
+    )
+
+
+@cache
+def project_definitions(language: ResponseLanguage) -> ProjectDefinitions:
+    settings = get_settings()
+    return ProjectDefinitions(
+        VisibleDocuments(
+            DynamoDocumentReader(settings.table_name), DynamoCollectionReader(settings.table_name)
+        ),
+        S3DocumentFiles(settings.document_bucket),
+        DynamoExpansionReader(settings.table_name),
+        language,
     )
 
 
@@ -50,6 +68,7 @@ async def invoke(payload: dict[str, Any], context: RequestContext) -> AsyncItera
         principal.sub,
         payload,
         model_id=settings.llm_model_id,
+        project_definitions=project_definitions,
         region=os.environ.get("AWS_REGION", "ap-northeast-2"),
     ):
         yield event

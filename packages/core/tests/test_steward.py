@@ -1,10 +1,17 @@
+import json
 from datetime import UTC, date, datetime
 
 import pytest
 from pydantic import ValidationError
 
 from core.analysis.athena import QueryResult
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+    TextForm,
+)
 from core.knowledge.steward import (
     LookUp,
     MeasureInput,
@@ -106,12 +113,40 @@ def test_the_knowledge_goes_to_the_model_once_cached_with_every_exclusion():
     assert system[1] == BLOCK
     assert system[2]["text"].startswith("KNOWLEDGE ") and "cachePoint" in system[3]
     assert '"excluded_from_every_figure": {"dw.sales": {"expt_yn": "Y"}}' in system[2]["text"]
+    assert '"base_language": "ko"' in system[2]["text"]
     assert "v3" in system[4]["text"]
 
 
 def test_looking_up_what_is_not_there_says_what_is():
     found = look_up(SNAPSHOT, LookUp(kind="table", id="dw.nope"))
     assert found["tables"] == ["dw.sales"]
+
+
+def test_steward_sees_the_selected_metric_wording_separately_from_the_base_words():
+    revenue = MetricKnowledge(
+        id="dw.sales:revenue",
+        name="revenue",
+        label="매출",
+        table="dw.sales",
+        aggregation="count",
+        target_column=None,
+        time_column=None,
+        status="valid",
+        i18n={"en": TextForm(label="Revenue", synonyms=["Sales"], origin="edited", basis="basis")},
+    )
+    view = SNAPSHOT.model_copy(update={"metrics": [revenue]})
+
+    def metric(lang):
+        payload = context_of(view, date(2026, 7, 30), lang)[2]["text"]
+        return json.loads(payload.removeprefix("KNOWLEDGE "))["metric_definitions"][0]
+
+    assert metric("en")["display_words"] == {
+        "language": "en",
+        "label": "Revenue",
+        "synonyms": ["Sales"],
+    }
+    assert "display_words" not in metric("ja")
+    assert look_up(view, LookUp(kind="metric", id=revenue.id))["label"] == "매출"
 
 
 def test_the_knowledge_past_the_target_is_cut_as_a_question_s_is(monkeypatch, caplog):

@@ -170,6 +170,7 @@ button.infographic-group[aria-pressed='true'] {
 }
 .infographic-orb {
   position: relative;
+  container-type: inline-size;
   display: grid;
   place-items: center;
   width: 100%;
@@ -186,11 +187,12 @@ button.infographic-group[aria-pressed='true'] {
 .infographic-orb > strong {
   position: relative;
   max-width: 92%;
-  font-size: clamp(19px, 6cqi, 34px);
+  /* Size the number against its own circle as the panel and label length change. */
+  font-size: min(34px, 22cqi, calc(126cqi / var(--value-length)));
   font-weight: 550;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 .infographic-selection-ring {
   opacity: 0;
@@ -223,7 +225,8 @@ button.infographic-group[aria-pressed='true'] {
   margin-top: 6px;
   color: var(--muted);
   font-size: 10px;
-  overflow-wrap: anywhere;
+  overflow-x: auto;
+  white-space: nowrap;
 }
 .infographic-footer {
   display: flex;

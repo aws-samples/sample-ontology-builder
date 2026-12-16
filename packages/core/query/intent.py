@@ -26,6 +26,7 @@ from core.query.grounding import catalog_context
 from core.query.held import held_answered, is_document, is_session, with_references
 from core.query.held import reference as held_reference
 from core.query.held import shown as shown_held
+from core.query.logarithm_base import logarithm_system
 from core.query.prompt_knowledge import description_shown
 from core.query.spec import AlsoAsked, QuerySpec
 from core.query.spec_edit import SpecEdit, edit_of
@@ -81,6 +82,7 @@ def _newest_data(snapshot: KnowledgeSnapshot) -> str:
     days = [
         value[:10]
         for table in snapshot.tables
+        if not table._month_clock_hidden
         for value in [table.newest_date or "", *table.latest_partition.values()]
         if len(value) >= 8 and value[:4].isdigit()
     ]
@@ -143,7 +145,9 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
                 "label": shown_labels[table.id],
                 "role": table.role,
                 "grain": table.grain,
-                "newest_data": table.latest_partition
+                "newest_data": None
+                if table._month_clock_hidden
+                else table.latest_partition
                 or ({"date": table.newest_date} if table.newest_date else None),
                 **shown_availability(snapshot, table.id),
                 "columns": columns,
@@ -440,6 +444,7 @@ def square_root_for(
 def fitted_catalog(
     snapshot: KnowledgeSnapshot,
     *,
+    question: str = "",
     membership: bool = False,
     square_root: bool = False,
     period_order: bool = False,
@@ -457,7 +462,7 @@ def fitted_catalog(
         "intent",
         snapshot,
         shown_catalog,
-        system_for(snapshot)
+        logarithm_system(system_for(snapshot), question, snapshot)
         + BLOCK["text"]
         + (rules() if membership else "")
         + json.dumps(
@@ -678,7 +683,7 @@ def question_payload(
         }
     newest = _newest_data(snapshot)
     if newest:
-        # Relative dates ("this year", "last month") count from here, not from today.
+        # Measured coverage of the catalog. The resolver uses the requested facts for last month.
         payload["data_until"] = newest
     if answered:
         payload["answered"] = held_answered(snapshot, answered)
@@ -806,7 +811,7 @@ def written(
     period_grain = newest_grain(question)
     square_root = square_root_for(snapshot, question, answered)
     system = [
-        {"text": system_for(snapshot)},
+        {"text": logarithm_system(system_for(snapshot), question, snapshot)},
         BLOCK,
         *([{"text": rules()}] if membership else []),
         *compact_catalog_blocks(
@@ -814,6 +819,7 @@ def written(
                 fitted
                 or fitted_catalog(
                     snapshot,
+                    question=question,
                     membership=membership,
                     square_root=square_root,
                     period_order=bool(period_grain),

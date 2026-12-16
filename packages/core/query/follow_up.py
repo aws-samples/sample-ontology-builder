@@ -36,6 +36,43 @@ _BACK = re.compile(
     r"(?:それ|その|先ほど|前の|同じ)",
     re.IGNORECASE,
 )
+# An explicit withdrawal of the whole report takes precedence over the reference
+# to that report. A withdrawal of just one field still extends it.
+_DISMISS_REPORT = re.compile(
+    r"(?:^|[.!?。;]\s*|\n)\s*(?:(?:no,\s*)?(?:please )?(?:ignore|forget|disregard|withdraw|"
+    r"cancel|discard|do not use|don't use) (?:my |the |that )?(?:previous|prior|last|"
+    r"earlier|original) (?:request|question|report)"
+    r'(?:\s+(?:(?:named|titled)\s+)?(?:“[^”\n]+”|"[^"\n]+"))?'
+    r"(?=\s*(?:[.!?。;,:]|$|and\b))|"
+    r"(?:이전|앞선|원래)\s*(?:요청|질문|보고서)(?:은|는|을|를)?\s*(?:무시|취소|철회)"
+    r"(?:해(?:\s*주(?:세요|십시오))?|하고|합니다|할게요)(?=[.!?。;,\s]|$)|"
+    r"(?:先ほど|最初|前)の(?:依頼|質問|レポート)(?:を|は)"
+    r"(?:(?:撤回|無視)(?:します|してください|する)|取り消(?:します|してください|す))(?=[。.!?、,\s]|$))",
+    re.IGNORECASE,
+)
+
+
+# These phrases explicitly refer to an earlier output even when they name it by
+# its kind ("the groups you just listed") rather than with a demonstrative.
+_EARLIER_OUTPUT = re.compile(
+    r"\s*(?:(?:from|for|of|among|in) (?:each |the )?(?:[\w-]+ ){0,3}"
+    r"(?:results?|rows?|groups?|reports?|checks?|lists?|analysis) (?:that )?"
+    r"you just (?:ran|listed|produced|showed|returned)\b"
+    r"|additionally,?\s+(?:include|show|display|add)\b"
+    r"[^.!?;\n]*\b(?:in|to) the (?:(?:JSON|CSV|printed) )?(?:output|report|results?|list)"
+    r"(?=\s*(?:[,;.!?]|$)))",
+    re.IGNORECASE,
+)
+
+
+def continues_unanswered(text: str) -> bool:
+    """Whether to send a failed report when the current question refers to it."""
+    words = own_words(text)
+    return not _DISMISS_REPORT.search(words) and (
+        refers_back(text) or bool(_EARLIER_OUTPUT.match(words))
+    )
+
+
 # A bracketed label of the person's (a test case's), lower case with a digit: "(abc-test-07)".
 TEST_LABEL = re.compile(r"[(\[]\s*(?=[a-z0-9_-]*\d)[a-z0-9]+(?:[-_][a-z0-9]+)+\s*[)\]]")
 # A turn this short (letters and digits, the asker and labels aside) leaves out what it
