@@ -241,3 +241,11 @@ def test_measure_related_details_can_require_an_output_clarification():
     question = "List posting frequency-related details for each account."
     assert "confirm which fields to return" in writer_system("system", question, known)
     assert writer_system("system", "Show posting frequency for each account.", known) == "system"
+
+
+def test_classification_framework_with_a_score_checks_both_definitions():
+    known = snapshot([])
+    guidance = writer_system("system", "Apply our classification framework and rank sites.", known)
+    assert "category labels and their assignment rules" in guidance
+    assert "Use definitions the person has already supplied" in guidance
+    assert writer_system("system", "Rank the sites by area.", known) == "system"
