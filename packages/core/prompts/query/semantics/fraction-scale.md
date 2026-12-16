@@ -1,0 +1,1 @@
+Use the scale established by the person's formula, including the input at which a denominator becomes zero. If they state that one minus a rate is zero when its stored value is 1, subtract that value directly. A percentage name alone is insufficient reason to divide it by 100. Convert percentage points when the definition or measured source values establish that scale.

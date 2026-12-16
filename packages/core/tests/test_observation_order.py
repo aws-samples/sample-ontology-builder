@@ -45,3 +45,21 @@ def test_quartile_numbering_is_independent_of_display_order():
         prompt = writer_system("system", question, knowledge)
         assert "Q4 for the highest" in prompt
         assert "explicit bucket numbering" in prompt
+
+
+def test_rate_scale_uses_an_explicit_unit_endpoint():
+    knowledge = snapshot([])
+    question = "Which positions have the highest score?"
+    for endpoint, expected in [
+        ("1.", True),
+        ("1.0.", True),
+        ("1 percent.", False),
+        ("1%.", False),
+        ("100.", False),
+    ]:
+        definition = (
+            "Score is the amount divided by (1 - rate). It is undefined when the rate is "
+            + endpoint
+        )
+        with told_with([{"term": "score", "meaning": definition}]):
+            assert ("scale established" in writer_system("system", question, knowledge)) == expected

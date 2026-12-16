@@ -29,6 +29,11 @@ def _per_subject_observation(words: str) -> bool:
     )
 
 
+_COMPLEMENT = re.compile(r"\b(?:1\s*[-\u2212]|one minus\b)", re.IGNORECASE)
+_UNIT_ENDPOINT = re.compile(
+    r"\b(?:undefined|zero)\s+(?:if|when)\b[^.!?;\n]{1,100}\b(?:is|equals?|reaches)\s+1(?:\.0+)?(?!\d|\.\d|\s*(?:%|percent\b|percentage\b))",
+    re.IGNORECASE,
+)
 _QUARTILE = re.compile(r"\bquartiles?\b|사분위|四分位", re.IGNORECASE)
 _FIXED_DAY = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 _DAY_DIFFERENCE = re.compile(
@@ -50,4 +55,6 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         _QUARTILE.search(t.words) for t in in_hand(snapshot, documents=False)
     ):
         system = system.rstrip() + "\n" + text("query/semantics/quartile-order")
+    if any(_COMPLEMENT.search(t.words) and _UNIT_ENDPOINT.search(t.words) for t in definitions):
+        system = system.rstrip() + "\n" + text("query/semantics/fraction-scale")
     return system
