@@ -54,6 +54,40 @@ def _before_after_means(words: str) -> bool:
     )
 
 
+_SCORE_THRESHOLD = re.compile(
+    r"\b([a-z][a-z-]+\s+[a-z][a-z-]+)\s+score\s+(?:(?:is|must be)\s+)?"
+    r"(?:above|below|over|under|[<>])\s*\d",
+    re.I,
+)
+
+
+def _score_index_threshold(snapshot: KnowledgeSnapshot) -> bool:
+    subjects = {
+        " ".join(match[1].lower().split())
+        for definition in in_hand(snapshot, documents=False)
+        for match in _SCORE_THRESHOLD.finditer(definition.words)
+    }
+    if not subjects:
+        return False
+    descriptions = (
+        " ".join(
+            (
+                column.name.replace("_", " "),
+                column.label or "",
+                column.description or "",
+                column.source_description or "",
+            )
+        ).lower()
+        for table in snapshot.tables
+        for column in table.columns
+    )
+    return any(
+        re.search(rf"\b{re.escape(subject)}\s+index\b", words)
+        for words in descriptions
+        for subject in subjects
+    )
+
+
 def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> str:
     system = logarithm_system(system, question, snapshot)
     definitions = in_hand(snapshot)
@@ -87,4 +121,6 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         for words in (question, *(t.words for t in in_hand(snapshot, documents=False)))
     ):
         system = system.rstrip() + "\n" + text("query/semantics/signed-component")
+    if _score_index_threshold(snapshot):
+        system = system.rstrip() + "\n" + text("query/semantics/score-threshold")
     return system

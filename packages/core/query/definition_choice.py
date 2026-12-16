@@ -108,6 +108,28 @@ def defined_words(snapshot: KnowledgeSnapshot) -> set[str]:
     }
 
 
+def _listed_classification(question: str, subject: str) -> bool:
+    """A category report that lists the short subject as a separate output."""
+    if re.search(
+        r"\b(?:don't|do not|never|without|instead of)\s+"
+        r"(?:categorizing|classifying|categorize|classify)\b",
+        question,
+        re.I,
+    ):
+        return False
+    for sentence in re.split(r"[.!?;\n]", question):
+        if re.search(r"\b(?:omit|exclude|skip|remove|not|without|ignore)\b", sentence, re.I):
+            continue
+        if re.search(
+            rf"(?:,\s*(?:and\s+)?|\b(?:show|include|display|return)\s+(?:the\s+)?)"
+            rf"{re.escape(subject)}\s*(?=,|$)",
+            sentence.strip(),
+            re.I,
+        ):
+            return True
+    return False
+
+
 def _held_by_word(
     snapshot: KnowledgeSnapshot, question: str
 ) -> list[tuple[str, list[DocumentDefinition]]]:
@@ -122,6 +144,7 @@ def _held_by_word(
     by_word: dict[str, list[DocumentDefinition]] = defaultdict(list)
     for d in definitions:
         by_word[canon(d.word)].append(d)
+    classify = re.search(r"\b(?:categorizing|classifying|categorize|classify)\b", question, re.I)
     spans = []
     for word, held in by_word.items():
         if word in defined:
@@ -131,6 +154,19 @@ def _held_by_word(
         # as a name of a metric it is held against.
         # By any form a text says it by ("Confirmation Confidence Score (CCS)": "CCS").
         own = definition_said_at(snapshot, held[0].word, question)
+        if own is None and classify and held[0].read_as_words:
+            base = held[0].word.removesuffix(" Classification")
+            if base != held[0].word and len(base.split()) >= 2:
+                key = canon(base)
+                competing = key in defined or any(
+                    other != word and other.startswith(key) for other in by_word
+                )
+                if (
+                    not competing
+                    and not any(canon(n) == key for m in valid.values() for n in names_of(m))
+                    and _listed_classification(question, base)
+                ):
+                    own = said_at(snapshot, base, question, exact=True)
         by_name = [
             at
             for n in (n for m in named for n in names_of(m))

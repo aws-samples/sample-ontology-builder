@@ -134,3 +134,17 @@ def test_direct_median_guidance_preserves_explicit_estimates_and_other_queries()
         assert "average of the two middle values" in prompt
         assert "explicitly approximate median" in prompt
         assert "A median or percentile is approx_percentile" not in prompt
+
+
+def test_score_threshold_uses_a_related_index_in_the_visible_catalog():
+    from test_query_semantics import column, table
+
+    sensor = table("db.sensor", [column("temperature_stability_index", "double", "measure")])
+    finance = table("db.market", [column("market_price_index", "double", "measure")])
+    words = [{"term": "eligible", "meaning": "Require a Temperature Stability Score above 0.9."}]
+    with told_with(words):
+        assert "similar label" in writer_system(
+            "system", "List eligible sensors.", snapshot([sensor])
+        )
+        assert writer_system("system", "List eligible sensors.", snapshot([finance])) == "system"
+    assert writer_system("system", "List all sensors.", snapshot([sensor])) == "system"

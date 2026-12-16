@@ -75,6 +75,25 @@ def _measure(
     if measure.metric:
         metric = next((m for m in snapshot.metrics if m.id == measure.metric), None)
         base = _metric(snapshot, metric, dividing)
+    elif measure.aggregation == "count" and measure.table:
+        if any(
+            (
+                measure.window,
+                measure.period_shift,
+                measure.overall,
+                measure.gap,
+                measure.between,
+                measure.expression,
+                measure.ranked_by,
+                measure.reading,
+            )
+        ):
+            return None
+        # Only identical row predicates can establish a shared population. Keep paths,
+        # code sets and entry/holder readings in a count's predicate identity.
+        conditions = {f.model_dump_json(exclude_defaults=True) for f in measure.filters}
+        conditions.update(f"rows_in {r.model_dump_json()}" for r in measure.rows_in)
+        return f"row-count:{measure.column or '*'}", measure.table, frozenset(conditions)
     elif measure.aggregation == "count_distinct" and measure.table and measure.column:
         base = (_subject(snapshot, measure.table, measure.column), measure.table, frozenset())
     else:

@@ -212,3 +212,41 @@ def test_usd_rule_applies_to_the_projected_amount_across_sql_paths():
     assert display_text("0", "usd") == "$0.00"
     assert display_text("-1.235", "usd") == "-$1.24"
     assert display_text("9007199254740993.01", "usd") == "$9,007,199,254,740,993.01"
+
+
+def test_filtered_row_count_share_requires_the_same_counted_rows_and_filters():
+    from core.query.spec import Condition
+
+    data = known(ALL)
+    state = Condition(table="d.gadget", column="state", op="=", value="on")
+    active = Measure(
+        label="Active", table="d.gadget", aggregation="count", column="id", filters=[state]
+    )
+    total = Measure(label="All", table="d.gadget", aggregation="count", column="id")
+    ratio = Measure(label="Share", derive=Derived(op="ratio", of=0, other=1))
+
+    def reading(num, den):
+        spec = QuerySpec(answerable=True, measures=[num, den, ratio])
+        return spec_readings(data, spec, ["Active", "All", "Share"])[-1]
+
+    assert reading(active, total) == "percent"
+    assert (
+        reading(
+            active.model_copy(update={"column": None}), total.model_copy(update={"column": None})
+        )
+        == "percent"
+    )
+    assert reading(active, total.model_copy(update={"table": "d.log"})) == "number"
+    assert reading(active, total.model_copy(update={"column": "other"})) == "number"
+    assert reading(active, total.model_copy(update={"aggregation": "count_distinct"})) == "number"
+    assert reading(active, total.model_copy(update={"filters": [state]})) == "number"
+    vendor = state.model_copy(update={"via": ["vendor"]})
+    buyer = state.model_copy(update={"via": ["buyer"]})
+    assert (
+        reading(
+            active.model_copy(update={"filters": [vendor, state]}),
+            total.model_copy(update={"filters": [buyer]}),
+        )
+        == "number"
+    )
+    assert reading(active, total.model_copy(update={"period_shift": "previous"})) == "number"

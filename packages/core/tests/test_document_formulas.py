@@ -230,3 +230,24 @@ def test_initialism_keeps_its_final_letter_when_selecting_formulas():
     assert rates.word in words("Show the rates.")
     assert exports.word in words("Show the export.")
     assert stations.word in words("Show the weather station.")
+
+
+def test_short_classification_subject_requires_a_requested_output_and_one_definition():
+    category = _said(
+        "Signal Quality Classification", "Three groups based on signal quality."
+    ).model_copy(update={"kind": "definition", "read_as_words": True})
+    question = "Categorize observations. Show station, Signal Quality."
+    shot = _asked(category)
+    assert [t.term for t in document_terms(shot, question)] == [category.word]
+    for other in (
+        "Show station, Signal Quality.",
+        "Do not classify observations. Show Signal Quality.",
+        "Classify stations. Exclude Signal Quality.",
+        "Categorize stations. Display the Signal Quality score.",
+    ):
+        assert document_terms(shot, other) == []
+    competitor = category.model_copy(
+        update={"word": "Signal Quality Index", "meaning": "A separate index."}
+    )
+    assert document_terms(_asked(category, competitor), question) == []
+    assert not within_view(SHOT, category)
