@@ -227,3 +227,10 @@ def test_named_score_display_precision_in_a_grouped_ranking():
         assert "rank by that rounded score" in guide
         assert writer_system("system", "Rank by weight within each zone.", known) == "system"
         assert writer_system("system", "Show the safety score.", known) == "system"
+
+
+def test_years_since_installation_distinguishes_anniversaries_and_elapsed_days():
+    known = snapshot([])
+    guide = writer_system("system", "Show years since installation for each device.", known)
+    assert "completed service anniversaries or fractional elapsed years" in guide
+    assert writer_system("system", "Show installations by year.", known) == "system"
