@@ -213,6 +213,7 @@ def review(
     client: Any,
     model_id: str,
     told: list[dict[str, str]] | None = None,
+    require_confirmation: bool = False,
 ) -> tuple[Review, dict[str, int]]:
     """`told`: what the person answered to the questions asked back about this question
     ({"term", "meaning"}): the question is judged as the dialogue settled it, not as first
@@ -233,10 +234,13 @@ def review(
 
     # A follow-up keeps what it does not change of the answer before it: asked, not added.
     payload |= previous_payload("review")
+    instructions = system()
+    if require_confirmation:
+        instructions += "\n" + text("query/review/confirm-empty")
     try:
         response = client.converse(
             modelId=model_id,
-            system=[{"text": system()}, BLOCK],
+            system=[{"text": instructions}, BLOCK],
             messages=[
                 {"role": "user", "content": [{"text": json.dumps(payload, ensure_ascii=False)}]}
             ],
@@ -245,19 +249,28 @@ def review(
         )
     except Exception:  # a reader that fails lets the answer be
         log.exception("review failed")
-        return Review(answers=True), {}
+        return Review(answers=not require_confirmation), {}
     usage = response.get("usage", {})
     tokens = tokens_of(usage)
     blocks = response.get("output", {}).get("message", {}).get("content", [])
     tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
+    if require_confirmation and (
+        response.get("stopReason") != "tool_use"
+        or tool is None
+        or tool.get("name") != "record_review"
+        or len([block for block in blocks if "toolUse" in block]) != 1
+    ):
+        return Review(answers=False), tokens
     try:
-        found = Review.model_validate(decoded(tool["input"]) if tool else {})
+        found = Review.model_validate(decoded(tool.get("input", {})) if tool else {})
     except ValidationError:
-        return Review(answers=True), tokens
+        return Review(answers=not require_confirmation), tokens
+    if require_confirmation and found.answers and (found.problem.strip() or found.kind):
+        return Review(answers=False), tokens
     if not found.answers and not found.problem.strip():
         # A doubt that names nothing is not one.
-        return Review(answers=True), tokens
+        return Review(answers=not require_confirmation), tokens
     if not found.answers and _of_default_scope(found, read):
         log.info("review doubted the default scope only: %s", found.column)
-        return Review(answers=True), tokens
+        return Review(answers=not require_confirmation), tokens
     return found, tokens

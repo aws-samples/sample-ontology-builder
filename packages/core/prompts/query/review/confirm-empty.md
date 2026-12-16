@@ -1,0 +1,1 @@
+This query returned zero rows. Confirm only if the SQL implements the requested population, conditions, time range and outputs. Check every restriction and calculation against the question and the supplied definitions. When the evidence is insufficient, return answers=false and explain what cannot be established.

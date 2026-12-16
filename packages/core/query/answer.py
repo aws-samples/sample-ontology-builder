@@ -4953,12 +4953,32 @@ def _cascade(
                 )
                 data_refusal = unmet
                 break
-            if (
-                held_empty is None
-                and got.status == "answered"
-                and sql_scope(seen, question, _logical_reads(seen, got.sql), got.sql, used)
-            ):
-                held_empty, held_at = (path, got, cut), len(passed)
+            if held_empty is None and got.status == "answered":
+                scope = sql_scope(seen, question, _logical_reads(seen, got.sql), got.sql, used)
+                confirmed = bool(scope)
+                if (
+                    not confirmed
+                    and first.status != "answered"
+                    and check
+                    and path.engine == "direct"
+                    and _filtered_empty_rows(got)
+                ):
+                    verdict, spent = review(
+                        question,
+                        {"path": path.engine, "empty_result": True},
+                        got.sql,
+                        [*texts([Note.model_validate(n) for n in got.notes]), *texts(cut)],
+                        got.columns,
+                        [],
+                        client=client,
+                        model_id=model_id,
+                        told=answered,
+                        require_confirmation=True,
+                    )
+                    tokens = {k: tokens.get(k, 0) + spent.get(k, 0) for k in {*tokens, *spent}}
+                    confirmed = verdict.answers
+                if confirmed:
+                    held_empty, held_at = (path, got, cut), len(passed)
             kind = {"not_answerable": "not_answerable", "answered": "empty"}.get(
                 got.status, "failed"
             )
@@ -5368,6 +5388,22 @@ def _period_column_read(
         # table's created_at reads alike.
         return got, f"기간을 건 {used}이(가) {label}인지 SQL에서 확인하지 못했습니다."
     return got, f"기간을 {label} 대신 {used}에 걸었습니다."
+
+
+def _filtered_empty_rows(result: PathAnswer) -> bool:
+    """Whether a single-table filtered query finished with a known, empty row set."""
+    read = result.read
+    return bool(
+        result.sql
+        and result.columns
+        and not result.rows
+        and not result.unshown
+        and read
+        and len(read.tables) == 1
+        and read.joins_complete
+        and not read.joins
+        and read.filters
+    )
 
 
 def _has_result_values(result: PathAnswer) -> bool:
