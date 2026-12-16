@@ -1,0 +1,1 @@
+Group on the attributes the person specifies. Grouping by a name combines records with the same name. Add an entity ID to those keys only when the person requests separate entities or includes the ID in the grouping. In a regrouped report, return the requested grouping columns and summary measures. Carry forward the population and its filters.

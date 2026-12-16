@@ -73,3 +73,12 @@ def test_before_after_means_preserve_requested_cohort_on_follow_up():
         assert "each endpoint over its observed values" in prompt
         assert "matched cases for all measures" in prompt
     assert writer_system("system", "Show change in average revenue.", knowledge) == "system"
+
+
+def test_grouping_by_name_honors_the_requested_group_keys():
+    knowledge = snapshot([])
+    question = "For the qualifying records, group by venue name and show the count."
+    guidance = writer_system("system", question, knowledge)
+    assert "combines records with the same name" in guidance
+    assert "includes the ID in the grouping" in guidance
+    assert writer_system("system", "Group by venue ID and display its name.", knowledge) == "system"
