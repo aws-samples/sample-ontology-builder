@@ -1,0 +1,1 @@
+When the person orders a report by a measure, sort the full result including its grand total by that measure. If the person specifies a position for the total, such as a footer or the last row, honor it. When regrouping the same report, retain the requested ordering and any explicit placement.

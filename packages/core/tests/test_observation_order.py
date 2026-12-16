@@ -82,3 +82,21 @@ def test_grouping_by_name_honors_the_requested_group_keys():
     assert "combines records with the same name" in guidance
     assert "includes the ID in the grouping" in guidance
     assert writer_system("system", "Group by venue ID and display its name.", knowledge) == "system"
+
+
+def test_grand_total_order_follows_the_confirmed_sort_request():
+    knowledge = snapshot([])
+    question = "Compare the regions and add a grand total row."
+    assert writer_system("system", question, knowledge) == "system"
+    with told_with(
+        [
+            {
+                "term": "report",
+                "meaning": "Include a grand total. Sort by average cost, highest first.",
+            }
+        ]
+    ):
+        guidance = writer_system("system", "Regroup by district.", knowledge)
+        assert "sort the full result including its grand total" in guidance
+        assert "such as a footer or the last row" in guidance
+    assert writer_system("system", "List the highest totals first.", knowledge) == "system"

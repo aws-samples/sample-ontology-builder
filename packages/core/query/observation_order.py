@@ -75,4 +75,10 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         system = system.rstrip() + "\n" + text("query/semantics/before-after-means")
     if re.search(r"\bgroup(?:ed|ing)? by (?:[\w-]+ ){0,3}names?\b", question, re.I):
         system = system.rstrip() + "\n" + text("query/semantics/named-groups")
+    if any(
+        re.search(r"\b(?:grand total|total row)\b", words, re.I)
+        and re.search(r"\b(?:highest|lowest|ascending|descending)\b", words, re.I)
+        for words in (question, *(t.words for t in in_hand(snapshot, documents=False)))
+    ):
+        system = system.rstrip() + "\n" + text("query/semantics/total-row-order")
     return system
