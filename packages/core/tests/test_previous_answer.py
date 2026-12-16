@@ -634,3 +634,21 @@ def test_a_follow_up_writing_its_joined_text_as_json_is_sent_back_once(monkeypat
     assert [(n.code, n.params) for n in sent] == [
         ("sent_back.unkept", {"part": "'Orders' as text joined by ', '"})
     ]
+
+
+@pytest.mark.parametrize(
+    ("previous", "question", "expected"),
+    [
+        (BEFORE, "Give the count of valid observations by region.", True),
+        (None, "Give the count of valid observations by region.", False),
+        (BEFORE, "Count sites by region.", False),
+    ],
+)
+def test_observation_population_guidance_requires_a_previous_report(previous, question, expected):
+    model = Model({"answerable": True, "sql": "SELECT 1"})
+    with following(previous):
+        direct.write_sql(question, snapshot(), model, "test", TODAY)
+    sent = _sent(model.calls[0])
+    assert ("observation_population" in sent) == expected
+    if expected:
+        assert "one row per entity" in sent["observation_population"]
