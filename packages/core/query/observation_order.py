@@ -115,6 +115,46 @@ def _stored_difference(snapshot: KnowledgeSnapshot) -> bool:
     )
 
 
+def _related_names(question: str, snapshot: KnowledgeSnapshot) -> list[str]:
+    if snapshot._scoped:
+        return []
+    tables = {table.id: table for table in snapshot.tables}
+    subjects = {
+        t.id for t in snapshot.tables if re.search(rf"\b{re.escape(t.name)}\b", question, re.I)
+    }
+    routes = []
+    for join in snapshot.joins:
+        if (
+            join.child_table not in subjects
+            or join.parent_table not in tables
+            or not join.parent_unique
+            or not join.verification
+            or join.verification.child_sampled
+            or not join.verification.parent_complete
+            or len(join.pairs) != 1
+            or join.parent_conditions
+            or join.aligned_on
+        ):
+            continue
+        parent = tables[join.parent_table]
+        source_key, target_key = join.pairs[0]
+        label = parent.names.get(target_key)
+        if not label:
+            labels = [
+                c.name
+                for c in parent.columns
+                if re.match(r"^(?:a |the )?descriptive (?:name|label)\b", c.description or "", re.I)
+            ]
+            if len(labels) != 1:
+                continue
+            label = labels[0]
+        routes.append(
+            f"{join.child_table}.{source_key} references {parent.id}.{target_key}. "
+            f"The descriptive name is {parent.id}.{label}."
+        )
+    return routes
+
+
 def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> str:
     system = logarithm_system(system, question, snapshot)
     definitions = in_hand(snapshot)
@@ -168,4 +208,8 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         for t in in_hand(snapshot, documents=False, earlier=False)
     ):
         system = system.rstrip() + "\n" + text("query/semantics/rounded-output")
+    if re.search(r"\b(?:their|its) details\b", question, re.I):
+        routes = _related_names(question, snapshot)
+        if routes:
+            system = "\n".join([system.rstrip(), text("query/semantics/related-display"), *routes])
     return system

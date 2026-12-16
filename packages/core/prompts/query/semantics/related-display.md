@@ -1,0 +1,1 @@
+When listing entity details, show each related entity's descriptive name once. Use its foreign key in the join. Include that key in the output only if the person asks for the related ID. The subject's own ID still identifies each row. Preserve unmatched subjects and honor the person's list of requested columns.
