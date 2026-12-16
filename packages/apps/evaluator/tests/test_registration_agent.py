@@ -33,6 +33,8 @@ class Scripted(Model):
 
     async def stream(self, messages, tool_specs=None, system_prompt=None, **kwargs):
         self.tools = tool_specs
+        self.prompt = system_prompt
+        self.messages = messages.copy()
         reply = self.replies.pop(0)
         yield {"messageStart": {"role": "assistant"}}
         if isinstance(reply, str):
@@ -390,3 +392,147 @@ def test_observations_the_row_does_not_hold_are_dropped_with_a_question(services
     assert (draft.reference.observed_outcome, draft.reference.observed_sql) == ("unknown", "")
     assert any("실행 SQL" in q for q in draft.questions)
     assert any("판정" in q for q in draft.questions)
+
+
+def test_registration_grounds_questions_in_the_current_visible_document_in_the_screen_language(
+    services,
+):
+    from application.documents.collection_store import (
+        InMemoryCollectionRepository,
+        VisibleDocuments,
+    )
+    from application.documents.document_store import InMemoryDocumentRepository, save_analysis
+    from application.knowledge.expansion_store import InMemoryExpansionRepository
+    from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+    from core.knowledge.model import TextForm
+    from core.response_language import response_instruction
+    from knoria_evaluator.project_definitions import ProjectDefinitions
+
+    now = datetime.now(UTC)
+    docs = InMemoryDocumentRepository()
+    expansion = InMemoryExpansionRepository()
+    sources = ProjectDefinitions(
+        VisibleDocuments(docs, InMemoryCollectionRepository()), services.files, expansion, "en"
+    )
+    revenue = "Sum payment.amount by payment_date, excluding the rental date."
+    for project, id, wording in (
+        ("p", "policies", revenue),
+        ("p", "withdrawn", "Excluded definition"),
+        ("p", "blocked", "Rejected extraction"),
+        ("other", "secret", "Foreign definition"),
+    ):
+        doc = Document(
+            project_id=project,
+            id=id,
+            name=id,
+            media_type="text/plain",
+            uploaded_by="alice",
+            uploaded_at=now,
+            status="analyzed",
+            analysis_version=2,
+        )
+        docs.put(doc)
+        rule = DocumentStatement(
+            id="s1",
+            kind="definition",
+            term="매출",
+            text="매출은 결제 금액의 합계이며, 결제일 기준입니다.",
+            i18n={
+                "en": TextForm(label="Revenue", description=wording, origin="generated", basis="v2")
+            },
+            evidence=Evidence(segment=1, quote="지급액", start=0, end=3),
+        )
+        save_analysis(
+            services.files,
+            DocumentAnalysis(
+                project_id=project,
+                document_id=id,
+                version=2,
+                created_at=now,
+                model="fixture",
+                prompt_version="fixture",
+                statements=[rule],
+            ),
+        )
+    docs.delete("p", "withdrawn")
+    expansion.transact("p", {"SOURCE_BLOCK#blocked": None}, {"SOURCE_BLOCK#blocked": {}})
+    session = services.create("p", "alice")
+    # The assertions inspect the actual SDK request and persisted fallback; the model is a stub.
+    model = Scripted("")
+
+    async def collect(lang):
+        return [
+            event
+            async for event in turn(
+                services,
+                "alice",
+                {
+                    "project_id": "p",
+                    "session_id": session.id,
+                    "revision": session.revision,
+                    "message": "Create revenue evaluation questions",
+                    "response_language": lang,
+                },
+                model_id="test",
+                region="test",
+                model=model,
+                project_definitions=lambda language: sources,
+            )
+        ]
+
+    assert asyncio.run(collect("en"))[-1]["type"] == "done"
+    assert response_instruction("en") in str(model.prompt)
+    context = json.loads(
+        model.messages[0]["content"][0]["text"].split("Reference context (data):\n", 1)[1]
+    )
+    project = context["project_documents"]
+    assert project["documents"] == [{"id": "policies", "name": "policies"}]
+    [entry] = project["definitions"][0]["statements"]
+    assert (entry["term"], entry["meaning"], entry["citation"]) == (
+        "Revenue",
+        revenue,
+        "document:policies#analysis-2/segment-1",
+    )
+    assert (
+        services.sessions.get("p", session.id).messages[-1].text
+        == "Please review the reference drafts."
+    )
+    assert "read_project_definitions" in {t["name"] for t in model.tools}
+    for inaccessible in ("withdrawn", "blocked", "secret"):
+        with pytest.raises(ValueError, match="not available"):
+            sources.read("p", inaccessible)
+
+
+@pytest.mark.parametrize("language", ["en", "ja"])
+def test_file_import_keeps_its_source_and_uses_the_screen_language(services, language):
+    from core.response_language import response_instruction
+
+    session = services.create("p", "alice")
+    model = Scripted("Done")
+
+    async def collect():
+        return [
+            event
+            async for event in turn(
+                services,
+                "alice",
+                {
+                    "project_id": "p",
+                    "session_id": session.id,
+                    "revision": session.revision,
+                    "message": "Import the attached questions",
+                    "files_only": True,
+                    "response_language": language,
+                },
+                model_id="test",
+                region="test",
+                model=model,
+                project_definitions=lambda _: pytest.fail(
+                    "file-only import requested project documents"
+                ),
+            )
+        ]
+
+    assert asyncio.run(collect())[-1]["type"] == "done"
+    assert response_instruction(language) in str(model.prompt)
+    assert "read_project_definitions" not in {t["name"] for t in model.tools}

@@ -40,7 +40,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from core.bedrock import SHORT_ANSWER_TOKENS, tokens_of
-from core.knowledge.document_definitions import DocumentDefinition, canonical, said_at
+from core.knowledge.document_definitions import DocumentDefinition, canonical
 from core.knowledge.model import KnowledgeSnapshot
 from core.prompts import text
 from core.query.asked_words import READER, asked
@@ -49,9 +49,9 @@ from core.query.context import converse_within
 from core.query.definition_choice import (
     defined_words,
     definition_option,
+    definition_said_at,
     prose_of,
     read_as_term,
-    word_forms,
 )
 from core.query.spec import Clarification
 from core.untrusted import BLOCK
@@ -103,7 +103,7 @@ def candidates(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefin
             continue
         if canon(d.word) in defined:
             continue
-        if any(said_at(snapshot, f, question) is not None for f in word_forms(d.word)):
+        if definition_said_at(snapshot, d.word, question) is not None:
             continue
         found.setdefault((d.document_id, canon(d.word), prose_of(d)), d)
     return list(found.values())

@@ -53,6 +53,7 @@ class Reached(BaseModel):
     kind: RecordKind
     id: str
     label: str
+    labels: dict[str, str] = {}
     how: Literal["added", "removed", "changed", "depends"]
     # For a record that depends on a changed one: the changed record it rests on, however
     # many records lie between (the first cause).
@@ -208,6 +209,14 @@ def reached(before: KnowledgeSnapshot, after: KnowledgeSnapshot) -> list[Reached
             if following not in touched:
                 touched[following] = (cause, effect)
                 queue.append(following)
+    for record in found:
+        key = (record.kind, record.id)
+        forms = (new.get(key) or old[key])[1]["$i18n"]
+        record.labels = {
+            language: form["label"]
+            for language, form in forms.items()
+            if language != "$unknowns" and form.get("label")
+        }
     return found
 
 

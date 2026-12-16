@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import i18n from '../i18n';
 import { questionsApi } from './questions';
+import { registrationApi, type RegistrationSession } from './evaluation-imports';
 import { talk } from './knowledgeChat';
 import * as agentcore from './agentcore';
 
@@ -35,4 +36,15 @@ test('the knowledge conversation follows a language change within an existing ch
   await i18n.changeLanguage('ja');
   await talk({ projectId: 'p', chatId: 'chat', message: '이어서 알려줘' }, vi.fn());
   expect(invoke.mock.calls[1][2]).toMatchObject({ chat_id: 'chat', response_language: 'ja' });
+});
+
+test('registration sends the current screen language for both conversation and file intake', async () => {
+  const invoke = vi.spyOn(agentcore, 'invokeRuntime').mockResolvedValue();
+  const session = { id: 'private-draft', revision: 1 } as RegistrationSession;
+  await i18n.changeLanguage('en');
+  await registrationApi.talk('p', session, 'Prepare revenue questions', vi.fn(), '');
+  expect(invoke.mock.calls[0][2]).toMatchObject({ response_language: 'en', files_only: false });
+  await i18n.changeLanguage('ja');
+  await registrationApi.talk('p', session, 'Extract the sheet', vi.fn(), '', true);
+  expect(invoke.mock.calls[1][2]).toMatchObject({ response_language: 'ja', files_only: true });
 });

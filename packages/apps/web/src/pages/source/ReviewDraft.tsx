@@ -8,6 +8,7 @@ import { ImpactView } from './ImpactView';
 import { baseShown, movedOn, staleDecisions } from './knowledge-draft';
 import { useDraftSend } from './useDraftSend';
 import { EvaluationButton } from '../evaluation/EvaluationDialog';
+import './review-draft-dialog.css';
 
 /** The same draft review, inline beside decisions or in the graph's dialog. */
 export function ReviewDraft({
@@ -30,6 +31,25 @@ export function ReviewDraft({
   const signature = JSON.stringify([snapshot.version, draft.changes, draft.fingerprints]);
   const moved = movedOn(draft.base, snapshot.version);
   const stale = staleDecisions(draft, snapshot).length > 0;
+  const actions = (
+    <div className="edit-actions">
+      {presentation === 'dialog' && (
+        <Button variant="secondary" onClick={() => setReviewing(false)}>
+          {t('draft.keepEditing')}
+        </Button>
+      )}
+      <Button
+        disabled={send.isPending || stale || (draft.canApply && allowedFor !== signature)}
+        onClick={() => send.mutate()}
+      >
+        {send.isPending
+          ? t('draft.saving')
+          : draft.canApply
+            ? t('draft.apply', { version: snapshot.version + 1 })
+            : t('draft.send')}
+      </Button>
+    </div>
+  );
   const content = (
     <div className="review-draft-details">
       {moved && (
@@ -89,23 +109,7 @@ export function ReviewDraft({
           {send.error.message}
         </p>
       )}
-      <div className="edit-actions">
-        {presentation === 'dialog' && (
-          <Button variant="secondary" onClick={() => setReviewing(false)}>
-            {t('draft.keepEditing')}
-          </Button>
-        )}
-        <Button
-          disabled={send.isPending || stale || (draft.canApply && allowedFor !== signature)}
-          onClick={() => send.mutate()}
-        >
-          {send.isPending
-            ? t('draft.saving')
-            : draft.canApply
-              ? t('draft.apply', { version: snapshot.version + 1 })
-              : t('draft.send')}
-        </Button>
-      </div>
+      {presentation === 'inline' && actions}
     </div>
   );
   return (
@@ -133,9 +137,10 @@ export function ReviewDraft({
           open={reviewing}
           onClose={() => setReviewing(false)}
           title={draft.canApply ? t('draft.reviewTitleApply') : t('draft.reviewTitlePropose')}
-          className="edit-dialog"
+          className="edit-dialog review-draft-dialog"
         >
-          {reviewing && content}
+          {content}
+          {actions}
         </Dialog>
       ) : (
         reviewing && content

@@ -2456,6 +2456,7 @@ export class AppStack extends Stack {
         resources: [
           props.artifacts.arnForObjects('projects/*/evaluation-imports/*'),
           props.documents.arnForObjects('projects/*/evaluation-imports/*'),
+          props.documents.arnForObjects('projects/*/documents/*/analysis/v*.json'),
         ],
       }),
     );

@@ -88,17 +88,27 @@ class PreviousAnswer:
     rank_words: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class UnansweredRequest:
+    question: str
+    clarifications: tuple[tuple[str, str], ...]
+
+
+_unanswered: ContextVar[UnansweredRequest | None] = ContextVar("unanswered_request", default=None)
 _previous: ContextVar[PreviousAnswer | None] = ContextVar("previous_answer", default=None)
 
 
 @contextmanager
-def following(previous: PreviousAnswer | None) -> Iterator[None]:
-    """`previous`, the answer the question is read on, while it is answered; None: a
-    question with no answer before it."""
+def following(
+    previous: PreviousAnswer | None, *, unanswered: UnansweredRequest | None = None
+) -> Iterator[None]:
+    """Provide the last successful result or the prior request whose report failed."""
     token = _previous.set(previous)
+    request = _unanswered.set(unanswered if previous is None else None)
     try:
         yield
     finally:
+        _unanswered.reset(request)
         _previous.reset(token)
 
 
@@ -106,13 +116,33 @@ def previous_answer() -> PreviousAnswer | None:
     return _previous.get()
 
 
-def payload(reader: Reader) -> dict[str, Any]:
+def payload(reader: Reader, *, for_literals: bool = False) -> dict[str, Any]:
     """What a model request says of the previous answer, beside the question: nothing for
     a question with none (its request as before). The QuerySpec writer reads its spec when
     the QuerySpec wrote it, Ontop's its SPARQL when Ontop did; else each reads the SQL."""
     previous = _previous.get()
     if previous is None:
-        return {}
+        request = _unanswered.get()
+        # The normal history summarizes the preceding assistant turns, omitting the
+        # final failed turn that holds the last clarification reply from the participant.
+        if request is None:
+            return {}
+        if for_literals:
+            # A value in a clarifying question can be an alternative the reader declined.
+            return {"previous_request": [request.question, *(r for _, r in request.clarifications)]}
+        return {
+            "previous_request": {
+                "question": request.question,
+                "clarifications": [
+                    {"question": asked, "reply": reply} for asked, reply in request.clarifications
+                ],
+                "rule": (
+                    "This earlier request produced no result. If the current question extends "
+                    "it, retain its requested outputs and conditions except where the person "
+                    "changed them in their replies or the current question."
+                ),
+            }
+        }
     said: dict[str, Any] = {"question": previous.question}
     if reader == "spec" and previous.spec is not None:
         from core.query.plan.held import collapsed

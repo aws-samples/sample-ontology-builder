@@ -382,6 +382,7 @@ export default {
   noBaseline: '比較に使える過去の回答の確認記録がありません。',
   coverage: '計画 {{plans}}件 · 確認済み質問 {{confirmed}}件 · 結果比較 {{compared}}件',
   unchecked: '結果未検証 {{count}}件',
+  acknowledgeNoHistory: '過去の回答と比較せずに、この変更を適用します。',
   acknowledge: '確認範囲と未検証項目を理解し、この変更を反映します。',
   more: 'あと{{count}}件を表示',
   noResult: '結果はまだ比較していません。',

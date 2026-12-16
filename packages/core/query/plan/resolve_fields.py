@@ -8,6 +8,7 @@ on, else the time bucket of its table, else a snapshot's day, else the table's o
 a dated partition is the meaning of a period only when the table has no other date.
 """
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -562,6 +563,9 @@ def _measure(
         between=between,
         window=window,
         expression=expression,
+        count_all_inputs=agg == "avg"
+        and expression is not None
+        and m.denominator_scope == "all_rows",
         source=source,
         metric=metric.id if metric else None,
         metric_filters=metric_filters,
@@ -618,6 +622,104 @@ def _expression(
     bound = bound_expression(snapshot, counted, m.expression, m.label, f"{source}.expression")
     kind_of(bound, m.label)  # refused here when past what a decimal holds
     return bound
+
+
+def _requested_parent_name(
+    snapshot: KnowledgeSnapshot, dimension: Dimension, column: BoundColumn, question: str | None
+) -> BoundColumn | None:
+    """One requested associated entity, bound to a measured unique parent and name."""
+    from core.query.requested_entity import current_display_words
+
+    if not question or snapshot._hidden or snapshot._scoped:
+        return None
+    words = current_display_words(question)
+    if not words:
+        return None
+    from core.query.previous_answer import previous_answer
+    from core.query.shown_values import label_name
+
+    previous = previous_answer()
+    carried = bool(
+        previous
+        and previous.spec
+        and len(words) == 1
+        and re.fullmatch(
+            r"(?:also show|also include|additionally,? (?:show|include)|add) [^.!?]+[.!]?",
+            words[0].strip(),
+            re.I,
+        )
+        and not re.search(r"\b(?:only|instead|except|omit|exclude|without)\b", words[0], re.I)
+        and label_name(dimension.label) in previous.columns
+        and any(
+            d.table == dimension.table
+            and d.column == dimension.column
+            and d.label == dimension.label
+            and d.via == dimension.via
+            for d in previous.spec.dimensions
+        )
+    )
+    if not carried and not any(re.search(r"\bassociated\b", w, re.I) for w in words):
+        return None
+    found = []
+    for join in snapshot.joins:
+        if (
+            join.child_table != dimension.table
+            or len(join.pairs) != 1
+            or join.pairs[0][0] != dimension.column
+            or join.parent_conditions
+            or not join.parent_unique
+            or join.coverage != 1.0
+            or not join.verification
+            or join.verification.child_sampled
+            or not join.verification.parent_complete
+        ):
+            continue
+        parent = _table(snapshot, join.parent_table)
+        if parent.key_columns != [join.pairs[0][1]] or not parent.key_verified:
+            continue
+        labels = {n.casefold() for n in (parent.name, parent.label) if n}
+        forms = labels | {n[:-1] for n in labels if n.endswith("s") and not n.endswith("ss")}
+        target = "(?:" + "|".join(re.escape(n) for n in forms) + ")"
+        said = re.compile(
+            rf"\bassociated {target}\b(?![- ]?(?:id|ids|code|key|identifier|registry)\b)", re.I
+        )
+        latest = next((w for w in reversed(words) if re.search(rf"\b{target}\b", w, re.I)), "")
+        if re.search(
+            r"\b(?:instead|rather than|ignore|disregard|scratch that|never mind|without a name)\b",
+            words[-1],
+            re.I,
+        ):
+            continue
+        if (not said.search(latest) and not (carried and not latest)) or re.search(
+            rf"\b(?:not|without|except|omit|exclude) (?:the )?associated {target}\b|"
+            rf"\b{target} (?:id|code|key|identifier) only\b",
+            latest,
+            re.I,
+        ):
+            continue
+        name = parent.names.get(join.pairs[0][1])
+        if not name:
+            matches = [
+                c.name
+                for c in parent.columns
+                if c.type.lower().startswith(("char", "varchar", "string"))
+                and re.match(
+                    r"^(?:a |the )?descriptive name or label for\b", c.description or "", re.I
+                )
+            ]
+            if len(matches) != 1:
+                continue
+            name = matches[0]
+        found.append((parent, name, join))
+    if len(found) != 1:
+        return None
+    parent, name, join = found[0]
+    try:
+        proven = _bound_join(snapshot, join)
+    except PlanRefusal:
+        # A presentation-only companion cannot expand an unverified join.
+        return None
+    return bound_column(parent, name, (*column.via, proven), via_selected=column.via_selected)
 
 
 def _name_beside(
@@ -731,6 +833,8 @@ def _dimension(
             x.column for x in spec.dimensions if x.table == d.table and x.column and x.via == d.via
         }
         name = _name_beside(snapshot, d, column, grouped)
+        if name is None:
+            name = _requested_parent_name(snapshot, d, column, question)
         if name is not None and name.name in name.table.knowledge._name_declarations:
             output_labels = [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
             if not document_name_permitted(

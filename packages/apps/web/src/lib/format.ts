@@ -13,7 +13,7 @@ const decimal = () => numberFormat({ maximumFractionDigits: 2 });
 const significant = (digits: number) => numberFormat({ maximumSignificantDigits: digits });
 
 /** How a value reads: a number as it is, or a share of a whole as a percentage. */
-export type Reading = 'number' | 'percent';
+export type Reading = 'number' | 'percent' | 'usd';
 
 /**
  * A share as a percentage: `digits` significant digits below 100% (0.0457 -> "4.57%",
@@ -25,6 +25,30 @@ function percentText(share: number, digits: number, fraction: number): string {
       ? { style: 'percent', maximumFractionDigits: fraction }
       : { style: 'percent', maximumSignificantDigits: digits },
   ).format(share);
+}
+
+/** Keep the source decimal string for Intl, including values above Number.MAX_SAFE_INTEGER. */
+const numericText = (value: string): value is `${number}` => toNumber(value) !== null;
+
+/** Format a returned decimal before converting it to a binary JS number. */
+export function fullNumber(value: number | string): string {
+  if (typeof value === 'string' && !numericText(value)) return value;
+  // Keep the engine's notation if the significant fraction exceeds Intl's
+  // fixed-point limit (for example 1e-120).
+  const [mantissa, exponent = '0'] = String(value).trim().toLowerCase().split('e');
+  const fraction = (mantissa.split('.')[1] ?? '').replace(/0+$/, '');
+  if (fraction.length - Number(exponent) > 100) return String(value);
+  return numberFormat({ maximumFractionDigits: 100 }).format(value);
+}
+
+export function usd(value: number | string): string {
+  if (typeof value === 'string' && !numericText(value)) return value;
+  return numberFormat({
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value);
 }
 
 export function toNumber(value: string | null | undefined): number | null {
@@ -39,6 +63,7 @@ export function toNumber(value: string | null | undefined): number | null {
  * below 1, three significant digits, so no value other than 0 reads as 0: 0.0457 -> "0.0457".
  */
 export function compactKo(value: number, reading: Reading = 'number'): string {
+  if (reading === 'usd') return usd(value);
   if (reading === 'percent') return percentText(value, 3, 0);
   if (Math.abs(value) >= 1e5) {
     return numberFormat({ notation: 'compact', maximumSignificantDigits: 3 }).format(value);
@@ -49,9 +74,9 @@ export function compactKo(value: number, reading: Reading = 'number'): string {
 
 /** Full digits with separators, for a tooltip or a table cell. */
 export function fullKo(value: number, reading: Reading = 'number'): string {
+  if (reading === 'usd') return usd(value);
   if (reading === 'percent') return percentText(value, 6, 2);
-  if (Number.isInteger(value) || Math.abs(value) >= 1000) return whole().format(value);
-  return Math.abs(value) >= 1 ? decimal().format(value) : significant(6).format(value);
+  return fullNumber(value);
 }
 
 export function percent(share: number): string {

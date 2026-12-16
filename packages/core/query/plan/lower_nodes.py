@@ -443,14 +443,21 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
         if measure.expression is not None
         else ""
     )
-    figure = _aggregate(
-        measure.agg,
-        target,
-        by,
-        input_type=input_type,
-        descending=measure.descending,
-        separator=measure.separator,
-    )
+    if measure.count_all_inputs:
+        assert target is not None and measure.agg == "avg"
+        # An explicit ratio of a sum to all its input records. Both aggregates
+        # share the eligible rows; SUM keeps SQL NULL for no measured contribution.
+        count = exp.Count(this=exp.Star()) if kept is None else exp.CountIf(this=kept.copy())
+        figure = fragment("SUM(CAST(:x AS DOUBLE)) / NULLIF(:n, 0)", x=target, n=count)
+    else:
+        figure = _aggregate(
+            measure.agg,
+            target,
+            by,
+            input_type=input_type,
+            descending=measure.descending,
+            separator=measure.separator,
+        )
     return _empty_as_said(q, m, figure, kept)
 
 

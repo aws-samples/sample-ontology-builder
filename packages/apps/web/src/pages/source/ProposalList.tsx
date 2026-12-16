@@ -10,6 +10,7 @@ import {
   proposalFingerprint,
   proposalTable,
   proposedBy,
+  shownLabel,
   tableTitle,
   type ColumnKnowledge,
   type MetricKnowledge,
@@ -143,7 +144,7 @@ function Card({
           onDecided={onDecided}
           proposal={proposal}
           kind={t('lists.metricDefinition', { table: table ? tableTitle(table) : metric.table })}
-          title={<strong>{metric.label}</strong>}
+          title={<strong>{shownLabel(metric, metric.name)}</strong>}
           onOpen={() =>
             onFocus({ kind: 'table', id: metric.table, tab: 'metrics', item: metric.id })
           }

@@ -2,7 +2,8 @@
 calendar by code, never written by the model (days the model wrote came out a week early or a day
 late). The model names its kind (QuerySpec.period_relative); this resolves it, on the answer path
 before either compiler, with plan.periods.relative_days (the definition table of §2.1), against the
-calendar day the question was asked (`clock_of`). Availability never changes what "yesterday" means.
+calendar day the question was asked, except that last month uses the newest measured month
+of the report (`clock_of`). Availability never changes what "yesterday" means.
 The spec the compilers read, and the one stored, says its days; the answer says them with the words
 asked ("지난주(07-20~07-26) 기준입니다"), and of a period by name the data does not wholly hold, the
 part it does.
@@ -173,13 +174,69 @@ def data_clock(snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> dat
     return today
 
 
-def clock_of(r: RelativePeriod, snapshot: KnowledgeSnapshot, spec: QuerySpec, today: date) -> date:
-    """The user's calendar day, or the evaluator's explicitly pinned reference day.
+_TODAY_REFERENCE = re.compile(
+    r"\b(?:as of|from|relative to|based on|anchored (?:at|to)) "
+    r"(?:today(?:'s date)?|the current date)\b"
+    r"|(?:오늘|현재일|지금)\s*(?:날짜?\s*)?(?:을|를)?\s*기준|(?:今日|本日)(?:の日付)?を基準",
+    re.I,
+)
 
-    A stated from_day is resolved separately by clock_from. Freshness belongs to
-    coverage; it must not silently move a request to an older period or a different
-    day for each measure.
+
+def current_month_anchor(question: str, snapshot: KnowledgeSnapshot) -> bool:
+    if _TODAY_REFERENCE.search(question):
+        return True
+    if re.search(r"\b(?:latest|newest) data|데이터\s*최신|最新データ", question, re.I):
+        return False
+    return any(
+        _TODAY_REFERENCE.search(rule.get("says", ""))
+        and re.search(
+            r"\b(?:last|previous) (?:calendar )?month\b|지난달|지난 달|先月",
+            rule.get("says", ""),
+            re.I,
+        )
+        for rule in snapshot._document_rules
+    )
+
+
+def clock_of(
+    r: RelativePeriod,
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    today: date,
+    question: str | None = None,
+) -> date:
+    """Use the measured report's latest month for an unqualified previous month.
+
+    Other relative periods keep the request's reference day. An explicit from_day
+    is validated and applied separately by clock_from.
     """
+    if (
+        r.relative == "last_month"
+        and r.from_day is None
+        and not current_month_anchor(question or "", snapshot)
+    ):
+        if r.column is not None:
+            table = next((t for t in snapshot.tables if t.id == r.column.table), None)
+            return (
+                newest_day(table) if table is not None and not table._month_clock_hidden else None
+            ) or today
+        source = spec.over if spec.over is not None else spec
+        metrics = {m.id: m for m in snapshot.metrics}
+        owners = {
+            metrics[m.metric].table if m.metric in metrics else m.table for m in source.measures
+        }
+        if spec.over is None and spec.records_from:
+            owners.add(spec.records_from.table)
+        if not any(owners):
+            owners = {d.table for d in source.dimensions}
+        # Use one period across facts. An unrelated lookup table's refresh cannot
+        # move it, and an unknown clock gives no evidence for a different month.
+        counted = [table for table in snapshot.tables if table.id in owners]
+        if any(table._month_clock_hidden for table in counted):
+            return today
+        measured = [day for table in counted if (day := newest_day(table))]
+        if measured:
+            return max(measured)
     return today
 
 
@@ -326,7 +383,7 @@ def month_last_week(
     if measures is None:
         # The writer's own ranges, read as it wrote them: the week is never laid over them.
         return spec.model_copy(update={"period_relative": None}), []
-    weeks = {None: (start, end)}
+    weeks: dict[str | None, tuple[date, date]] = {None: (start, end)}
     if len(said) > 1:
         weeks["previous"] = (start - timedelta(days=7), start - timedelta(days=1))
     measures = [_relabelled(m, weeks) for m in measures]
@@ -564,12 +621,16 @@ def resolved(
     r = spec.period_relative
     if r is None:
         return spec, []
-    start, end = relative_days(r, clock_from(r, clock_of(r, snapshot, spec, today), question))
+    clock = clock_of(r, snapshot, spec, today, question)
+    start, end = relative_days(r, clock_from(r, clock, question))
     held = _in_data_year(snapshot, spec, r, start, chosen)
     if held is not None:
         start, end, year_said = held
         recent = [*recent, year_said]
-    said = [*recent, note("period.relative", asked=_asked(r), start=str(start), end=str(end))]
+    asked = _asked(r)
+    if clock != today:
+        asked = note("relative.data_month", asked=asked, day=str(clock))
+    said = [*recent, note("period.relative", asked=asked, start=str(start), end=str(end))]
     if covered := coverage(start, end, data_clock(snapshot, spec, today)):
         # A requested period past the data's newest day: the part it holds (the one cover
         # note, knowledge.sql.coverage), kept unless the compiler says its own (answer).

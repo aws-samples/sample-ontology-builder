@@ -1,8 +1,7 @@
 """A question's period on the calendar (query-compiler.md).
 
-A relative period is found on the calendar, today in LOCAL_ZONE, whatever day the data
-reaches (one clock for every project). A week starts on Monday; the last n days are the n
-whole days before today.
+A relative period is found against the reference day supplied by its caller. A week starts
+on Monday. The last n days are the n whole days before that reference day.
 A stated period's `quote` must be the question's own words and state a year: a month, a
 day or a range of days said without one is a `named` or `named_range` relative period,
 whose year the calendar decides.

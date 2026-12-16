@@ -531,6 +531,8 @@ def _expression_notes(said: Said, n: TimedAgg | TimelessAgg, e: BoundExpression)
     formula = formula_text(e, cases=cases)
     said.add(n, note("measure.expression", measure=label, formula=formula))
     _cases_notes(said, n, label, cases)
+    if n.measure.count_all_inputs:
+        said.add(n, note("ratio.expression_all_rows", measure=label))
     for m in dict.fromkeys(mapped_of(e)):
         numbers = ", ".join(f"{value} = {format(number, 'f')}" for value, number in m.numbers)
         column = _column_label(m.column)

@@ -43,6 +43,7 @@ from application.questions.conversation_state import (
     history_of,
     metric_reply_of,
     previous_of,
+    unanswered_before,
     with_documents,
 )
 from application.questions.evidence import EarlyEvidence, Evidence, partial_note
@@ -963,6 +964,7 @@ class QuestionRunner(TermLearning, NewestData):
         snapshot = with_documents(snapshot, question.question)
 
         chain = self._replies(question, snapshot) if question.term_answer else []
+        unanswered = unanswered_before(turns, question, chain) if previous is None else None
         entity_words = entity_replies(turns, question, chain)
         logical_task = question.agent_turn_id or (
             chain[0][1].id if chain else question.parent_id or question.id
@@ -1025,7 +1027,7 @@ class QuestionRunner(TermLearning, NewestData):
             )
             with (
                 metric_reply.set(metric_reply_of(turns, question, snapshot)),
-                following(previous),
+                following(previous, unanswered=unanswered),
                 entity_reply_words(
                     None if question.agent_turn_id or question.parent_id else entity_words,
                     question=question.question,
@@ -1161,6 +1163,15 @@ class QuestionRunner(TermLearning, NewestData):
 
             evidence_read = early.read(result.spec, on_wait=waiting_for_evidence)
             result.evidence = evidence_read.found
+            if result.evidence:
+                from core.query.money_display import usd_columns, with_usd
+
+                # Some formatting rules arrive with final, authorized document evidence.
+                dollars = usd_columns(snapshot, result.sql, result.columns, result.evidence)
+                if dollars:
+                    result.column_readings = with_usd(
+                        result.column_readings, len(result.columns), dollars
+                    )
             result.notes += partial_note(evidence_read)
         elif early is not None:
             early.close()
@@ -1840,7 +1851,7 @@ class QuestionRunner(TermLearning, NewestData):
             spent.append(wider.tokens)
             first, picked = found, len(wider.tables)
             budget = _retry_budget()
-            bounded = within_budget(snapshot, tables, wider, self._fits(), budget)
+            bounded = within_budget(snapshot, tables, wider, self._fits(text), budget)
             # A retry's reason is read beside the answer: in the asker's language too.
             from core.knowledge.forms import question_language
 
@@ -1880,7 +1891,7 @@ class QuestionRunner(TermLearning, NewestData):
         found = found.model_copy(update={"tokens": tokens, "elapsed_ms": elapsed})
         return unmeasured(found)
 
-    def _fits(self) -> tuple[Callable[[KnowledgeSnapshot], object], ...]:
+    def _fits(self, question: str = "") -> tuple[Callable[[KnowledgeSnapshot], object], ...]:
         """Each path's catalog as it is fitted to its prompt (trim.fit), for the paths this
         runner asks: a widened retry is sent only as all of them fit (within_budget)."""
         from functools import partial
@@ -1889,11 +1900,11 @@ class QuestionRunner(TermLearning, NewestData):
 
         return (
             (
-                partial(intent.fitted_catalog, membership=True)
+                partial(intent.fitted_catalog, membership=True, question=question)
                 if self.spec_engine == "llm_membership"
-                else intent.fitted_catalog
+                else partial(intent.fitted_catalog, question=question)
             ),
-            *((direct.fitted_catalog,) if self.direct else ()),
+            *((partial(direct.fitted_catalog, question=question),) if self.direct else ()),
             *((sparql.fitted_vocabulary,) if self.translate is not None else ()),
         )
 

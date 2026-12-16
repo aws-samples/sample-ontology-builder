@@ -88,7 +88,7 @@ export default {
     files: 'Files',
     fact: {
       tables: 'Tables',
-      joins: 'Joins',
+      joins: 'Joins found in this run',
       metrics: 'Metrics',
       scanned: 'Scanned / budget',
       knowledge: 'Knowledge',
@@ -657,6 +657,7 @@ export default {
     create: 'Connect and import',
   },
   definitionReason: {
+    sameRowCount: 'Both definitions count the same rows',
     pending: 'Comparison pending: ',
     notMapped: 'the definition could not be mapped to the catalog',
     notRead: 'the definition could not be read as a structure',
@@ -679,5 +680,10 @@ export default {
     unknownScan: 'how much would be read is not known beforehand',
     overLimit: 'more would be read than the limit allows ',
     failed: 'measurement failed',
+  },
+  relatedRows: {
+    some: 'matching rows in {{table}}',
+    none: 'no matching rows in {{table}}',
+    within: '{{text}} (last {{days}} days, {{column}})',
   },
 } satisfies Messages<typeof ko>;

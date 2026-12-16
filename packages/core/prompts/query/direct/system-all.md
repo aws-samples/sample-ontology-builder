@@ -36,9 +36,10 @@ Rules:
   days the data holds, never refused for the days it lacks: the answer says which days
   its values are of.
 - `periods`, when given, are the question's relative periods with their days, found
-  from the question's calendar reference day: filter those days as written, never read
-  those words again. Any other relative date: resolve it against `today`, the question's
-  calendar reference day, never the newest date of a table. Do not substitute older days
+  resolved by the host. Filter those days as written. Without supplied days, last month
+  is the calendar month before the requested data's latest measured month. Use the
+  latest known date of the measured facts, or `today` when unavailable. An explicitly
+  stated reference day takes precedence. Other relative dates use `today`. Do not substitute older days
   when the requested period has no data.
 - A table with a `partition` is split into dated partitions on its `key`. A period on
   a date of its rows filters that date, and reads the same days on `key`: never its
@@ -85,7 +86,7 @@ Rules:
   metric's or a document's definition, the person's answers); with nothing given defining
   it, never guess a value or a cut-off for it, and never leave it out: it is a word
   undefined (below). The host holds each one to the SQL's conditions.
-- If the question explicitly requests an order, top/bottom N, or an offset, write that
+{{> query/semantics/rank-population}}- If the question explicitly requests an order, top/bottom N, or an offset, write that
   ORDER BY and its requested LIMIT/OFFSET.
 - A ranked subset (the first or last rows by an order) asked with no size, when no
   earlier turn, `terms` or reply of the person gave one, has its size undefined: never

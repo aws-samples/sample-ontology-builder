@@ -12,7 +12,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import ParseError
 
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
 from core.knowledge.sql import date_form
 from core.query.requested_entity import current_display_words
 from core.query.shown_values import NO_VALUE
@@ -76,8 +76,8 @@ def _asked(words: Sequence[str], names: set[str], label: str, owners: Collection
         owner = rf"(?:(?:the )?(?:{qualified})'s )?{owner}"
     bucket = r"(?:calendar month|year and month|month)"
     source = (
-        rf"(?:for the month,? use {owner}|group (?:the )?months by {owner}|"
-        rf"use {owner} for the month|by month i mean (?:the )?{bucket} of {owner})"
+        rf"(?:for the month,? (?:yes, )?use {owner}|group (?:the )?months by {owner}|"
+        rf"use {owner} (?:for|to define) the month|by month i mean (?:the )?{bucket} of {owner})"
     )
     style = r"(?:shown|displayed|formatted|written)"
     # A passive output request targets this single monthly dimension; an illustration
@@ -90,6 +90,7 @@ def _asked(words: Sequence[str], names: set[str], label: str, owners: Collection
         rf"(?:(?:{source},? {style}|{target}) as {_FORMAT}"
         rf"(?: instead|, like {_EXAMPLE}| {_PAREN_EXAMPLE})?|"
         rf"(?:{source},? {style}|{target}) like {_EXAMPLE})"
+        rf"|base (?:the )?month on {owner} and (?:show|display|format) it as {_FORMAT}"
         rf"|(?:(?:월|연월|{re.escape(label.casefold())})(?:은|을|는|를)\s*)?"
         rf"yyyy-mm(?:\s*형식)?(?:으)?로\s*(?:표시|출력)(?:해\s*주세요|하세요)?"
         rf"|(?:각\s*)?(?:월|연월|{re.escape(label.casefold())})(?:은|을|는|를)\s*"
@@ -142,18 +143,44 @@ def _source_names(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> tuple[set[str
         col.type.casefold().startswith(("date", "timestamp")) or date_form(table, col)
     ):
         return set(), set()
-    fields = {n.strip().casefold() for n in (col.name, col.label, *col.synonyms) if n.strip()}
 
     # A report may refer to the captured field "received on" as "the received on date".
     # A matching name or synonym elsewhere in the visible catalog makes that reading ambiguous.
+    # A shortened word in a multiword catalog label can have one spelled-out form
+    # in this field's description. Keep its other words and reject competing labels.
+    def labels(column: ColumnKnowledge, prefixes: set[str] | None = None) -> set[str]:
+        names = {
+            " ".join(name.casefold().replace("_", " ").split())
+            for name in (column.name, column.label, *column.synonyms)
+            if name
+        }
+        words = column.label.casefold().split()
+        if (
+            len(words) > 1
+            and (prefixes is None or any(w[:4] in prefixes for w in words))
+            and all(w.isascii() and w.isalpha() for w in words)
+        ):
+            described = set(re.findall(r"[a-z]+", column.description.casefold()))
+            for i, word in enumerate(words):
+                if len(word) < 4 or word in described:
+                    continue
+                matches = [w for w in described if w.startswith(word) and len(w) >= len(word) + 2]
+                if len(matches) == 1:
+                    names.add(" ".join([*words[:i], matches[0], *words[i + 1 :]]))
+        return names
+
+    prefixes = {w[:4] for w in col.label.casefold().split() if len(w) >= 4}
     others = {
-        " ".join(name.casefold().replace("_", " ").split())
+        name
         for source in snapshot.tables
         for other in source.columns
         if source.id != table.id or other.name != col.name
-        for name in (other.name, other.label, *other.synonyms)
-        if name
+        for name in labels(other, prefixes)
     }
+    fields = {n.strip().casefold() for n in (col.name, col.label, *col.synonyms) if n.strip()}
+    fields.update(
+        name for name in labels(col) - fields if name not in others and f"{name} date" not in others
+    )
     for field in tuple(fields):
         name = " ".join(field.replace("_", " ").split())
         if (

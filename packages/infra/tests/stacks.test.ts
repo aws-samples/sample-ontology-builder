@@ -1558,7 +1558,7 @@ describe('app', () => {
     expect(roles.some((r) => r.Properties.RoleName === 'text2sql-api-role')).toBe(false);
   });
 
-  test('registration can read only its file prefixes without listing either bucket', () => {
+  test('registration can read session uploads and versioned document analyses without listing either bucket', () => {
     const statements = statementsOf('EvaluatorExecutionRole');
     const actions = statements.flatMap((s) => [s.Action].flat());
     expect(actions.filter((a) => a.startsWith('s3:List'))).toEqual([]);
@@ -1566,9 +1566,14 @@ describe('app', () => {
     const reads = statements
       .filter((s) => [s.Action].flat().some((a) => a.startsWith('s3:GetObject')))
       .flatMap((s) => [s.Resource].flat());
-    expect(reads).toHaveLength(3);
-    for (const resource of reads)
-      expect(JSON.stringify(resource)).toContain('/projects/*/evaluation-imports/*');
+    const paths = reads.map((resource) => JSON.stringify(resource));
+    expect(paths).toHaveLength(4);
+    expect(paths.filter((path) => path.includes('/projects/*/evaluation-imports/*'))).toHaveLength(
+      3,
+    );
+    expect(
+      paths.filter((path) => path.includes('/projects/*/documents/*/analysis/v*.json')),
+    ).toHaveLength(1);
   });
   test('a trusted role reaches the worker with the one project it serves', () => {
     app.hasResourceProperties('AWS::Lambda::Function', {

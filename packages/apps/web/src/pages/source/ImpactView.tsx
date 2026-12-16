@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Radar } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { locale } from '../../i18n';
 import { jobError } from '../../lib/jobs';
 import {
   knowledgeApi,
@@ -223,13 +224,24 @@ export function ImpactView({
   const retriable = data!.differing.some(
     (r) => r.how === 'changes' && r.compared != null && r.compared.same == null,
   );
+  const compared =
+    data!.results_compared ?? data!.differing.filter((r) => r.compared?.same != null).length;
+  const hasHistory =
+    data!.questions_read > 0 || baseline || compared > 0 || data!.differing.length > 0;
+  const emptyHistory =
+    !hasHistory &&
+    !focus &&
+    !evaluated &&
+    !(data!.results_unchecked ?? 0) &&
+    !assessment.isError &&
+    !conflicts.length;
   return (
-    <div className="impact" data-safe={data!.safe}>
+    <div className="impact" data-safe={data!.safe} data-empty-history={emptyHistory || undefined}>
       <p className="impact-head">
         <Radar size={14} aria-hidden="true" />
         {t('impact.title', { version: data!.base_version + 1 })}
       </p>
-      <p className="field-hint">{tr('recompile')}</p>
+      {hasHistory && <p className="field-hint">{tr('recompile')}</p>}
       {data!.focus && <FocusAnswer reading={data!.focus} />}
       {data!.reached_total > 0 && (
         <ul className="impact-reach" aria-label={t('impact.reach')}>
@@ -240,7 +252,7 @@ export function ImpactView({
               title={r.through && t('impact.through', { through: r.through })}
             >
               <em>{t(`impact.how.${r.how}`)}</em>
-              {t(`impact.kind.${r.kind}`)} {r.label}
+              {t(`impact.kind.${r.kind}`)} {r.labels?.[locale()] || r.label}
             </li>
           ))}
           {data!.reached_total > SHOWN_REACH && (
@@ -250,24 +262,26 @@ export function ImpactView({
           )}
         </ul>
       )}
-      <p className="impact-questions">
-        {t('impact.questions', {
-          read: data!.questions_read,
-          same: counts.same,
-          changes: counts.changes,
-          breaks: counts.breaks,
-          mends: counts.mends,
-        })}
-      </p>
-      <p className="impact-coverage">
-        {tr('coverage', {
-          plans: data!.questions_read,
-          confirmed: data!.confirmed_read ?? data!.questions_read,
-          compared:
-            data!.results_compared ??
-            data!.differing.filter((r) => r.compared?.same != null).length,
-        })}
-      </p>
+      {hasHistory && (
+        <>
+          <p className="impact-questions">
+            {t('impact.questions', {
+              read: data!.questions_read,
+              same: counts.same,
+              changes: counts.changes,
+              breaks: counts.breaks,
+              mends: counts.mends,
+            })}
+          </p>
+          <p className="impact-coverage">
+            {tr('coverage', {
+              plans: data!.questions_read,
+              confirmed: data!.confirmed_read ?? data!.questions_read,
+              compared,
+            })}
+          </p>
+        </>
+      )}
       {data!.results && Object.values(data!.results).some(Boolean) && (
         <p className="impact-results" aria-label={t('impact.resultsTitle')}>
           <strong>{t('impact.resultsTitle')}</strong>
@@ -278,7 +292,9 @@ export function ImpactView({
           ))}
         </p>
       )}
-      {!baseline && <p className="impact-error">{tr('noBaseline')}</p>}
+      {!baseline && (
+        <p className={emptyHistory ? 'impact-questions' : 'impact-error'}>{tr('noBaseline')}</p>
+      )}
       {(data!.results_unchecked ?? 0) > 0 && (
         <p className="field-hint">{tr('unchecked', { count: data!.results_unchecked })}</p>
       )}
@@ -360,11 +376,11 @@ export function ImpactView({
             checked={meant}
             onChange={(e) => setConsent(e.target.checked ? identity : null)}
           />
-          <AlertTriangle size={14} aria-hidden="true" />
-          {tr('acknowledge')}
+          {!emptyHistory && <AlertTriangle size={14} aria-hidden="true" />}
+          {tr(emptyHistory ? 'acknowledgeNoHistory' : 'acknowledge')}
         </label>
       ) : null}
-      <p className="field-hint">{tr('noProof')}</p>
+      {!emptyHistory && <p className="field-hint">{tr('noProof')}</p>}
     </div>
   );
 }

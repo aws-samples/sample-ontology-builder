@@ -298,8 +298,8 @@ class Answer(BaseModel):
     # contract, never permission to reconstruct roles from labels or an old spec.
     column_schema: ColumnSchema | None = Field(default=None, exclude_if=lambda value: value is None)
     # How each column reads (readings.py), in the columns' order: "percent" a share of a
-    # whole (its value a fraction, shown as a percentage), "number", "" not told. Empty:
-    # none a share (or an answer stored before it was kept). The rows keep the values.
+    # whole, "usd" a dollar amount displayed to cents, "number", or "" when unknown.
+    # Display metadata never changes the raw returned cells.
     column_readings: list[str] = []
     rows: list[list[str | None]] = []
     # Of rows cut at those shown (answer.truncated): how many its SQL returns in all, as
@@ -2050,6 +2050,13 @@ def _spec_path(
         from core.query.row_text import projected as row_text_projected
 
         found, display_spec = row_text_projected(found, state.snapshot, spec, rows)
+        from core.query.delimited_output import confirmed_text_spec
+
+        corrected = confirmed_text_spec(display_spec, question)
+        if corrected is not display_spec:
+            display_spec = corrected
+            found = found.model_copy(update={"spec": display_spec})
+
         if (unshown_by := _spec_unshown(display_spec, compiled, found)) is not None:
             # An output the question asks that its result does not show as asked: a
             # column it named that is not there is sent back once (this refusal kept should
@@ -4781,10 +4788,14 @@ def _cascade(
     seen = fresh(snapshot) if fresh is not None else snapshot
     used = first.spec.used_terms if first.spec else []
     periods, stated = _periods_on(snapshot, first, question, today)
-    begun = _Begun(later, question, seen, periods, start_by)
+    from core.query.fallback_columns import clarified_outputs
+
     # Every path begun ends before the answer does, however it ends (a stop, a failure):
     # what each spent is billed to the question it ran for.
-    with begun:
+    with (
+        clarified_outputs(question, first.spec),
+        _Begun(later, question, seen, periods, start_by) as begun,
+    ):
         for i, path in enumerate(later):
             check_stopped(stopped)
             if start_by is not None and time.monotonic() > start_by:
@@ -5065,7 +5076,7 @@ def _spec_unsaid(
         return [], []
     beside = {
         **question_payload(question, snapshot, today, answered, tuple(chosen)),
-        **previous_payload("spec"),
+        **previous_payload("spec", for_literals=True),
         **({"history": history} if history else {}),
         **({"chosen": list(chosen)} if chosen else {}),
     }
@@ -5791,7 +5802,8 @@ def _refusal_said(status: str, message: str, language: str | None = None) -> str
 
 def _read_as(snapshot: KnowledgeSnapshot, found: Answer) -> Answer:
     """The answer with how each of its columns reads (readings.py): a spec's by its
-    measures, another path's by its SQL; kept only where one is a share."""
+    measures, another path's by its SQL, with any supported monetary display."""
+    from core.query.money_display import usd_columns, with_usd
     from core.query.readings import spec_readings, sql_readings
 
     if found.status != "answered" or not found.columns:
@@ -5800,9 +5812,12 @@ def _read_as(snapshot: KnowledgeSnapshot, found: Answer) -> Answer:
         readings = spec_readings(snapshot, found.spec, found.columns)
     else:
         readings = sql_readings(found.sql, len(found.columns))
-    if "percent" not in readings:
+    dollars = usd_columns(snapshot, found.sql, found.columns)
+    if "percent" not in readings and not dollars:
         return found
-    return found.model_copy(update={"column_readings": list(readings)})
+    return found.model_copy(
+        update={"column_readings": with_usd(readings, len(found.columns), dollars)}
+    )
 
 
 def _clarification_checked(asked: Clarification, checked: Callable[[str], str]) -> Clarification:
@@ -6041,7 +6056,12 @@ def _sql_to_the_data(
     from datetime import timedelta
 
     from core.knowledge.sql import table_cover
+    from core.query.relative_days import current_month_anchor
 
+    if current_month_anchor(given.question, snapshot) or (
+        given.spec is not None and given.spec.period is not None and given.spec.period.quote
+    ):
+        return None
     run_sql = options.get("run_sql")
     if run_sql is None or given.engine == "queryspec":
         return None
@@ -6171,6 +6191,10 @@ def _to_the_data(
         return None
     asked = relative.params.get("asked")
     if not isinstance(asked, Note) or not asked.code.startswith("relative."):
+        return None
+    from core.query.relative_days import current_month_anchor
+
+    if asked.code == "relative.last_month" and current_month_anchor(question, snapshot):
         return None
     newest = date.fromisoformat(str(empty.params["newest"]))
     try:

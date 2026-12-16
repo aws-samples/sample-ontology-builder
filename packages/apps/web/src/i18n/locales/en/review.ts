@@ -403,6 +403,7 @@ export default {
   noBaseline: 'There are no confirmed past answers to compare.',
   coverage: '{{plans}} plans · {{confirmed}} confirmed questions · {{compared}} results compared',
   unchecked: '{{count}} results unchecked',
+  acknowledgeNoHistory: 'Apply this change without comparing past answers.',
   acknowledge: 'I understand the checked scope and unchecked items and want to apply this change.',
   more: 'Show {{count}} more',
   noResult: 'Results have not been compared yet.',

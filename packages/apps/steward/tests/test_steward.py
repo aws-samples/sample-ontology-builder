@@ -344,7 +344,7 @@ def test_each_step_of_a_turn_reads_what_came_before_from_the_cache(monkeypatch):
 
     from knoria_steward import agent as steward
 
-    monkeypatch.setattr(steward, "context_of", lambda snapshot, today: [{"text": "k"}])
+    monkeypatch.setattr(steward, "context_of", lambda snapshot, today, language: [{"text": "k"}])
     monkeypatch.setattr(steward, "tools_for", lambda desk, source: [])
     made = steward.steward_agent(
         type("Desk", (), {"snapshot": None})(),

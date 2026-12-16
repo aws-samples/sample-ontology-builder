@@ -127,7 +127,7 @@ def steward_agent(
             cache_config=CacheConfig(strategy="auto"),
         ),
         system_prompt=[
-            *context_of(desk.snapshot, today),
+            *context_of(desk.snapshot, today, response_language),
             *([{"text": response_instruction(response_language)}] if response_language else []),
         ],
         tools=tools_for(desk, source),

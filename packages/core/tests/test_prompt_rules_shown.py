@@ -131,10 +131,11 @@ PLAIN = snapshot(
 # exactly; none named, the default ', '; CSV's quoting neither written nor checked
 # (asked_outputs.joins_as_asked; the decision after BIRD-Interact lf1/lf2). Direct's
 # tab and line break as CHR(9) and CHR(10).
+# Ranking repairs distinguish the peer population from the groups selecting winners.
 BEFORE = {
-    intent: "32e774ee11597912eb1b56393583d5c06f8d4383d72353fffaefbbf18c31e93c",
-    sparql: "2fae89e6cc7837cd0f04d7a7722e2de0e1b61feb7d14ff56ae876ebbf9a0a2ba",
-    direct: "60ebb7eed1d08515650383e0cc749de64082dae493e2d795293db1be006d9bc3",
+    intent: "828dbadd979bebd34d41f4eacb8fadea5980bcd896a8235ab48a3f1df8c0e184",
+    sparql: "44ba3f504956e5dd7325532f418615bdf3f617d1e1600580be8dfa84643749bf",
+    direct: "6b9996b14aaad7212937a8db142aaac5913269e869816474a29cd16898399499",
 }
 PATHS = [intent, sparql, direct]
 STICKY = text("query/semantics/sticky")
@@ -177,6 +178,13 @@ def test_each_writer_is_told_the_separator_in_the_same_words(path):
     # characters between values, a mark named alone as running text writes it, those
     # the person fixes exactly (the 2026-12-10 decision after lf1/lf2).
     assert SEPARATOR in path.system()
+
+
+def test_rank_peer_population_is_shared_by_the_query_authors():
+    passage = text("query/semantics/rank-population")
+    for path in (intent, direct):
+        assert passage in path.system_for(PLAIN)
+    assert "what remains open" in intent.system_for(PLAIN)
 
 
 def test_a_mark_named_alone_is_exemplified_as_running_text_writes_it():

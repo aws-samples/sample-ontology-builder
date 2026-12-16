@@ -37,3 +37,19 @@ def test_a_result_carries_them_unless_its_rows_are_cut_and_keeps_them_compacted(
     assert compacted(shown)["column_extremes"] == shown["column_extremes"]
     cut = {**question, "answer": {**question["answer"], "truncated": True}}
     assert answer_view("p", cut)["column_extremes"] is None
+
+
+def test_displayed_mcp_amounts_keep_the_usd_rule_in_rows_and_extremes():
+    question = {
+        "id": "q",
+        "status": "answered",
+        "answer": {
+            "columns": ["Market", "Revenue", "Sales"],
+            "rows": [["A", "1220.85", "2"], ["B", "912.0", "1"]],
+            "column_readings": ["", "usd", "number"],
+        },
+    }
+    result = answer_view("p", question)
+    assert result["rows"] == [["A", "$1,220.85", "2"], ["B", "$912.00", "1"]]
+    assert result["column_extremes"][0]["highest"] == "$1,220.85"
+    assert question["answer"]["rows"][0][1] == "1220.85"

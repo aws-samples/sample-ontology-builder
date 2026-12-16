@@ -3,7 +3,7 @@
 import json
 from typing import Any
 
-from core.query.readings import percent_text
+from core.query.readings import display_text
 from core.query.refusals import UNRESOLVED_EMPTY
 from mcp_contract.api import MAX_TOOL_BYTES, bounded, segment
 
@@ -15,6 +15,7 @@ def column_extremes(
     columns: list[Any],
     rows: list[list[Any]],
     shares: set[int] = frozenset(),  # type: ignore[assignment]
+    dollars: frozenset[int] = frozenset(),
 ) -> list[dict[str, Any]]:
     """Of each column every row holds a number in, its highest and lowest value and the
     first row holding each, the row named by its first column that is no number; a
@@ -29,8 +30,10 @@ def column_extremes(
         except InvalidOperation, ValueError:
             return None
 
-    def shown(value: Any, share: bool) -> str:
-        return (percent_text(str(value)) or str(value)) if share else str(value)
+    def shown(value: Any, index: int) -> str:
+        return display_text(
+            str(value), "percent" if index in shares else "usd" if index in dollars else ""
+        )
 
     if not rows:
         return []
@@ -46,9 +49,9 @@ def column_extremes(
         found.append(
             {
                 "column": str(columns[i])[:200],
-                "highest": shown(rows[high][i], i in shares),
+                "highest": shown(rows[high][i], i),
                 "highest_row": None if label is None else str(rows[high][label])[:200],
-                "lowest": shown(rows[low][i], i in shares),
+                "lowest": shown(rows[low][i], i),
                 "lowest_row": None if label is None else str(rows[low][label])[:200],
                 "rows": len(rows),
             }
@@ -240,6 +243,7 @@ def answer_view(
     # words written from this view say 39.49%, never 0.3949; the data keeps the value.
     readings = answer.get("column_readings") or []
     shares = {i for i, r in enumerate(readings) if r == "percent"}
+    dollars = frozenset(i for i, r in enumerate(readings) if r == "usd")
     rows: list[list[str | None]] = []
     clipped = len(columns) > 40
     budget = 32_000
@@ -247,7 +251,7 @@ def answer_view(
         cells = [
             None
             if value is None
-            else ((percent_text(str(value)) or "") if i in shares else str(value))[:MAX_CELL]
+            else display_text(str(value), readings[i] if i < len(readings) else "")[:MAX_CELL]
             for i, value in enumerate(row[:40])
         ]
         clipped |= len(row) > 40 or any(
@@ -276,7 +280,7 @@ def answer_view(
         # reply says is highest or lowest is this, never read off the rows by a model
         # (2026-12-03: 81 rows held, the wrong trader called highest). None when the rows
         # are cut: their extremes are unknown here.
-        column_extremes=None if data_cut else column_extremes(columns, original, shares),
+        column_extremes=None if data_cut else column_extremes(columns, original, shares, dollars),
         row_offset=offset,
         rows_available=len(original),
         total_rows=counted if data_cut else len(original),

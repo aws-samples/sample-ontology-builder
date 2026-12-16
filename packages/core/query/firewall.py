@@ -18,6 +18,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.tokens import TokenType
 
 from core.analysis.athena import QueryFailed
+from core.knowledge.days import clock_column
 from core.knowledge.identifiers import binding_key
 from core.knowledge.json_columns import field_name, own_columns
 from core.knowledge.model import (
@@ -27,7 +28,7 @@ from core.knowledge.model import (
     TermKnowledge,
 )
 from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules, with_row_rules
-from core.query.row_scope import RowScope, fenced_tables, kept_values
+from core.query.row_scope import RowScope, kept_values, restrictions
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 
 # Statements that change something, wherever they appear in the tree.
@@ -626,7 +627,8 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         & {*t.temporal_partition_keys, *(c.name for c in t.columns if c.partition_key)}
     }
     # Of a row scope: a table it cannot say whose rows are is out (row_scope.restrictions).
-    shown -= fenced_tables(snapshot, scope.rows)
+    row_restrictions, fenced = restrictions(snapshot, scope.rows)
+    shown -= fenced
 
     def ok(table: str | None, *columns: str | None) -> bool:
         if table is None:
@@ -641,10 +643,17 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     ]
     domain_ids = {d.id for d in domains}
     tables = []
+    hidden_clocks = set(row_restrictions)
     for table in snapshot.tables:
         if table.id not in shown:
             continue
         denied = scope.denied_in(table.id)
+        if (
+            denied
+            and not table.temporal_partition_keys
+            and clock_column(snapshot.metrics, table) in denied
+        ):
+            hidden_clocks.add(table.id)
         columns = [
             c.model_copy(
                 update={
@@ -851,6 +860,8 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     seen = _known_only(seen)
     if scope.rows:
         seen = _rows_kept(seen, kept_values(snapshot, scope.rows))
+    for table in seen.tables:
+        table._month_clock_hidden = table.id in hidden_clocks
     seen._source_context = None
     seen._row_rules = _rules_seen(snapshot, {t.id: t for t in tables})
     # One person's view: nothing measured on it is shared (value_probe's kept answers).

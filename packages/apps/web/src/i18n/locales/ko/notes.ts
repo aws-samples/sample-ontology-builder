@@ -66,6 +66,7 @@ export default {
       '{{names}} 등 {{n}}개 그룹은 질문 기간에 행이 없어 뺐습니다. 기간을 {{start}}부터로 잡으면 보입니다.',
   },
   ratio: {
+    expression_all_rows: '{{measure}}: 값의 합을 전체 입력 행 수로 나눴습니다.',
     defined_rows:
       '{{measure}}: 분모는 {{columns}} 값이 있는 행만 셌습니다(값이 없는 행은 비교할 수 없어 분자에도 들지 않습니다).',
   },
@@ -118,7 +119,7 @@ export default {
     mapped:
       '{{measure}}: {{column}}의 값을 수로 읽었습니다({{numbers}}). 그 밖의 값과 값이 없는 행은 {{otherwise}}입니다.',
     mapped_unlisted:
-      '{{measure}}: {{column}}의 값을 수로 읽었습니다({{numbers}}). 그 밖의 값과 값이 없는 행은 수가 없어 계산에서 빠졌습니다.',
+      '{{measure}}: {{column}}의 값을 수로 읽었습니다({{numbers}}). 그 밖의 값과 값이 없는 행은 수로 대응되지 않습니다.',
     divided: '{{measure}}: 0으로 나누는 행은 값이 없는 것으로 보았습니다.',
   },
   condition: {
@@ -473,6 +474,7 @@ export default {
     named_day: '{{month}}월 {{day}}일',
     named_range: '{{month}}월 {{day}}일~{{to_month}}월 {{to_day}}일',
     month_last_week: '{{month}}월 마지막 주',
+    data_month: '데이터 최신일 {{day}} 기준 {{asked}}',
     from_day: '{{day}}로부터 {{asked}}',
   },
   scan: {

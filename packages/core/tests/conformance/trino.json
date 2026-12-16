@@ -2,6 +2,55 @@
  "recorded": "2026-10-01, Athena (engine of workgroup knoria), read-only VALUES",
  "probes": [
   {
+   "name": "row.literal_index",
+   "sql": "SELECT (ROW('left','right'))[2]",
+   "trino": {
+    "rows": [
+     [
+      "right"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "row.filtered_array",
+   "sql": "SELECT array_join(transform(filter(ARRAY[ROW('a','High'),ROW('b','Low')], x -> x[2] = 'High'),x -> x[1]), ', ')",
+   "trino": {
+    "rows": [
+     [
+      "a"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "row.named_cast",
+   "sql": "SELECT (CAST(ROW('a', 2) AS ROW(label VARCHAR, amount INTEGER))).label",
+   "trino": {
+    "rows": [
+     [
+      "a"
+     ]
+    ]
+   }
+  },
+  {
+   "name": "json.cast_sql_values",
+   "sql": "SELECT json_format(CAST('Entertainment' AS JSON)),\njson_format(CAST('{\"a\":1}' AS JSON)), json_format(json_parse('{\"a\":1}')),\njson_format(CAST(TRUE AS JSON)), json_format(CAST(42 AS JSON)),\njson_format(CAST(CAST(NULL AS VARCHAR) AS JSON))",
+   "trino": {
+    "rows": [
+     [
+      "\"Entertainment\"",
+      "\"{\\\"a\\\":1}\"",
+      "{\"a\":1}",
+      "true",
+      "42",
+      null
+     ]
+    ]
+   }
+  },
+  {
    "name": "min_by.null_value",
    "sql": "SELECT MIN_BY(x, y) FROM (VALUES (CAST(NULL AS VARCHAR), 1), ('a', 2)) AS t (x, y)",
    "trino": {
@@ -2661,6 +2710,20 @@
     ]
    },
    "recording": "met-null-key-2026-12-11"
+  },
+  {
+   "name": "date_diff.complete_years",
+   "sql": "SELECT date_diff('year', DATE '2025-12-31', DATE '2026-01-01'), date_diff('year', DATE '2026-01-01', DATE '2025-12-31'), date_diff('year', DATE '2024-02-29', DATE '2025-02-28'), date_diff('year', DATE '2020-06-15', DATE '2026-06-15')",
+   "trino": {
+    "rows": [
+     [
+      "0",
+      "0",
+      "1",
+      "6"
+     ]
+    ]
+   }
   }
  ],
  "additional_recordings": [

@@ -1,3 +1,4 @@
+import { locale } from '../i18n';
 import { authorization, request } from './api';
 import { invocationsOf, invokeRuntime, runtimeSession } from './agentcore';
 import type { components } from './api/schema.gen';
@@ -105,6 +106,7 @@ export const registrationApi = {
         revision: session.revision,
         message,
         files_only: filesOnly,
+        response_language: locale(),
       },
       onEvent,
       unreachable,

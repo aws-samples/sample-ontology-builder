@@ -7,6 +7,7 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
+    TextForm,
 )
 from core.query.spec import Measure, QuerySpec
 
@@ -43,6 +44,18 @@ SNAPSHOT = KnowledgeSnapshot(
         )
     ],
 )
+
+
+def test_changed_and_removed_metric_carry_their_stored_display_names():
+    metric = SNAPSHOT.metrics[0].model_copy(
+        update={"i18n": {"en": TextForm(label="Revenue", origin="edited", basis="saved")}}
+    )
+    translated = SNAPSHOT.model_copy(update={"metrics": [metric]})
+    removed = SNAPSHOT.model_copy(update={"metrics": []})
+    for before, after in [(SNAPSHOT, translated), (translated, removed)]:
+        [change] = reached(before, after)
+        assert change.label == "매출"
+        assert change.labels == {"en": "Revenue"}
 
 
 def test_a_column_s_new_label_changes_words_and_reaches_nothing_resting_on_it():

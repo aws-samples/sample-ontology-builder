@@ -348,6 +348,8 @@ class GeoColumns(Persisted):
 
 
 class TableKnowledge(Persisted):
+    # A whole-table measurement cannot establish the newest month of a restricted view.
+    _month_clock_hidden: bool = PrivateAttr(default=False)
     id: str  # database.table
     source_id: str
     source_name: str = Field(default="", exclude_if=lambda value: not value)

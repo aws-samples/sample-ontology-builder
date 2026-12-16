@@ -184,7 +184,12 @@ export function AnswerInfographic({
                         strokeDasharray="2 5"
                       />
                     </svg>
-                    <strong title={value.exact}>{value.value}</strong>
+                    <strong
+                      title={value.exact}
+                      style={{ '--value-length': Math.max(1, value.value.length) } as CSSProperties}
+                    >
+                      {value.value}
+                    </strong>
                   </span>
                   <span className="infographic-result-label">
                     <i aria-hidden="true" />

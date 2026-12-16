@@ -4,9 +4,9 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from strands.types.content import ContentBlock
@@ -19,8 +19,11 @@ from application.knowledge.evaluation_store import EvaluationConflict
 from application.questions import cost_metrics
 from application.refusals import Refused
 from core.bedrock import tokens_of
+from core.knowledge.forms import question_language
+from core.response_language import ResponseLanguage
 from knoria_api.streaming import HEARTBEAT, beating
 from knoria_evaluator.agent import Desk, build_agent
+from knoria_evaluator.project_definitions import ProjectDefinitions
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +35,7 @@ class TurnInput(BaseModel):
     revision: int = Field(ge=1)
     message: str = Field(min_length=1, max_length=16000)
     files_only: bool = False
+    response_language: ResponseLanguage | None = None
 
 
 async def turn(
@@ -42,6 +46,7 @@ async def turn(
     model_id: str,
     region: str,
     model: Any = None,
+    project_definitions: Callable[[ResponseLanguage], ProjectDefinitions] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     try:
         request = TurnInput.model_validate(payload)
@@ -55,6 +60,9 @@ async def turn(
             "message": str(error)[:500],
         }
         return
+    language = request.response_language or cast(
+        ResponseLanguage, question_language(request.message, "ko")
+    )
     history = [{"role": m.role, "text": m.text[:8000]} for m in session.messages[-10:]]
     session.messages = [
         *session.messages[-38:],
@@ -74,12 +82,22 @@ async def turn(
             yield {"type": "progress", "message": file.name}
             data = await asyncio.to_thread(services.files.read, file.key, file.version)
             if hashlib.sha256(data).hexdigest() != file.digest:
-                raise ValueError("업로드한 원본이 바뀌었습니다. 파일을 새로 추가하세요.")
+                raise ValueError(
+                    {
+                        "ko": "업로드한 원본이 바뀌었습니다. 파일을 새로 추가하세요.",
+                        "en": "The uploaded file changed. Add the file again.",
+                        "ja": "アップロードしたファイルが変わりました。もう一度追加してください。",
+                    }[language]
+                )
             source = await asyncio.to_thread(read_source, file, data)
             sources[file.id] = source
             if source.clipped:
                 session.warnings.append(
-                    f"{file.name}: 원문 일부만 읽었습니다. 남은 부분은 파일을 나누어 추가하세요."
+                    {
+                        "ko": f"{file.name}: 일부만 읽었습니다. 나머지는 나눠서 추가하세요.",
+                        "en": f"Part of {file.name} was read. Add the rest as smaller files.",
+                        "ja": f"{file.name} の残りを小さなファイルに分けて追加してください。",
+                    }[language]
                 )
             if source.vision:
                 native.append(
@@ -93,10 +111,24 @@ async def turn(
                 )
         services.held(session, task)
         services.write(session)
-        desk = Desk(services, session, task, sources, files_only=request.files_only)
-        agent = build_agent(desk, model_id, region, model)
+        documents = (
+            project_definitions(language)
+            if project_definitions and not request.files_only
+            else None
+        )
+        context_documents = (
+            await asyncio.to_thread(documents.context, session.project_id, request.message)
+            if documents
+            else {}
+        )
+        services.held(session, task)
+        desk = Desk(
+            services, session, task, sources, files_only=request.files_only, documents=documents
+        )
+        agent = build_agent(desk, model_id, region, model, language=language)
         context = {
             "conversation_history": history,
+            **({"project_documents": context_documents} if context_documents else {}),
             "draft_count": len(session.drafts),
             # Rows already drafted: a continued turn reads on from the first one missing
             # instead of the whole file again.
@@ -146,7 +178,12 @@ async def turn(
         session.messages.append(
             ImportMessage(
                 role="assistant",
-                text=text or "작성된 기준 초안을 확인해 주세요.",
+                text=text
+                or {
+                    "ko": "작성된 기준 초안을 확인해 주세요.",
+                    "en": "Please review the reference drafts.",
+                    "ja": "作成された評価基準の下書きを確認してください。",
+                }[language],
                 at=datetime.now(UTC),
             )
         )
@@ -157,17 +194,20 @@ async def turn(
         try:
             services.held(session, task)
             session.status, session.task_id = "failed", ""
-            session.error = (
-                "등록 도우미가 작업을 마치지 못했습니다. 저장된 초안을 확인하고 이어서 요청하세요."
-            )
+            session.error = {
+                "ko": "등록을 마치지 못했습니다. 저장된 초안을 확인하고 이어서 요청하세요.",
+                "en": "Review the saved drafts and ask the assistant to continue.",
+                "ja": "登録は未完了です。保存された下書きを確認し、続行してください。",
+            }[language]
             if isinstance(error, ValueError):
                 session.error = str(error)[:500]
             if isinstance(error, MaxTokensReachedException):
                 # One call grew past the model's output: the drafts saved before it stay.
-                session.error = (
-                    "한 번에 작성한 초안이 너무 길어 멈췄습니다. 저장된 초안을 확인하고 "
-                    "이어서 요청하면 더 적게 나눠 작성합니다."
-                )
+                session.error = {
+                    "ko": "초안이 너무 길어 멈췄습니다. 더 적게 나눠 이어서 요청하세요.",
+                    "en": "The draft was too long. Review the saved drafts and ask for fewer.",
+                    "ja": "下書きが長すぎました。保存分を確認し、件数を減らしてください。",
+                }[language]
             services.write(session)
         except EvaluationConflict, Refused, LookupError:
             pass  # A cancelled or superseded turn cannot overwrite its newer state.

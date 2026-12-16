@@ -956,6 +956,7 @@ class Measure(BaseModel):
         "전체 모집단), defined_rows(분자가 비교하거나 합산하는 값이 있는 행만). "
         "예: '전체 운행 중 지연 비율'은 all_rows. '전체 기간'이나 "
         "'모든 숫자를 소수점 둘째 자리로 표시'는 분모 범위가 아니므로 null. "
+        "행별 expression을 avg로 집계할 때 all_rows는 합을 이 측정값의 전체 입력 행 수로 나눈다. "
         "null이면 등록된 분모 정의와 측정값의 유효 범위를 따른다",
     )
     overall: Overall | None = Field(

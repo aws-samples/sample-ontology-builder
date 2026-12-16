@@ -10960,7 +10960,7 @@ export interface components {
             divide_by?: string | null;
             /**
              * Denominator Scope
-             * @description 비율의 분모 범위를 질문이 명시할 때만: all_rows(값이 없는 행도 포함한 전체 모집단), defined_rows(분자가 비교하거나 합산하는 값이 있는 행만). 예: '전체 운행 중 지연 비율'은 all_rows. '전체 기간'이나 '모든 숫자를 소수점 둘째 자리로 표시'는 분모 범위가 아니므로 null. null이면 등록된 분모 정의와 측정값의 유효 범위를 따른다
+             * @description 비율의 분모 범위를 질문이 명시할 때만: all_rows(값이 없는 행도 포함한 전체 모집단), defined_rows(분자가 비교하거나 합산하는 값이 있는 행만). 예: '전체 운행 중 지연 비율'은 all_rows. '전체 기간'이나 '모든 숫자를 소수점 둘째 자리로 표시'는 분모 범위가 아니므로 null. 행별 expression을 avg로 집계할 때 all_rows는 합을 이 측정값의 전체 입력 행 수로 나눈다. null이면 등록된 분모 정의와 측정값의 유효 범위를 따른다
              */
             denominator_scope?: ("all_rows" | "defined_rows") | null;
             /** @description 그룹의 값 옆에 같은 값을 질문의 모든 행(또는 within 그룹의 행)으로 센 값 (예: 전체 평균, 그 지역 전체 합계). 비교(compare)나 파생(derive)에 쓴다. 집계나 지표일 때만, 순위의 기준은 아니다 */
@@ -12800,6 +12800,13 @@ export interface components {
             id: string;
             /** Label */
             label: string;
+            /**
+             * Labels
+             * @default {}
+             */
+            labels: {
+                [key: string]: string;
+            };
             /**
              * How
              * @enum {string}

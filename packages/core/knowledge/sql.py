@@ -277,6 +277,8 @@ class SpineRange:
 def table_cover(table: TableKnowledge) -> tuple[date | None, date | None]:
     """The days a table's data covers: its first dated partition to its latest, or its
     time column's oldest day to its newest (measured with it); None where not known."""
+    if table._month_clock_hidden:
+        return None, None
     firsts = [_day(table.earliest_partition.get(k)) for k in table.temporal_partition_keys]
     lasts = [_day(table.latest_partition.get(k)) for k in table.temporal_partition_keys]
     first = next((d for d in firsts if d), None) or _day(table.earliest_date)

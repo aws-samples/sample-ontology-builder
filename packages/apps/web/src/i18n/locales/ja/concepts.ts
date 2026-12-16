@@ -139,7 +139,7 @@ export default {
     relations: '関係',
     concepts: '概念',
     tables: 'テーブル',
-    joins: '確認済みの結合',
+    joins: 'このナレッジバージョンの結合',
     metrics: '指標',
     codes: 'コード一覧',
     terms: '定義した概念',

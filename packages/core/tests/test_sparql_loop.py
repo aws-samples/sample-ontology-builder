@@ -205,7 +205,7 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-10: the separator said in the passage the three paths share
         # (query/semantics/separator): the characters between values and whether the
         # person fixed them (`separator_exact`), the list measure's the same characters.
-        == "7e1a442eb4bdd1bdc3c012b79000072a991f29045cadc33d828cf82ff581fffa"
+        == "35b73ffe0b8483f52df16c7a2fb2e83d755e485f56a35e7bfde589189713dbd1"
     )
 
 

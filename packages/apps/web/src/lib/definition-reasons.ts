@@ -15,6 +15,26 @@ const phrases = (
  */
 export function reasonText(reason: string, language: string = locale()): string {
   if (!reason || language === 'ko') return reason;
+  if (reason.startsWith(ko.definitionReason.documentAdds)) {
+    // Related-row conditions in old comparisons store the table, absence flag
+    // and optional time window as a phrase rather than separate API fields.
+    const parts = reason.slice(ko.definitionReason.documentAdds.length).split('; ');
+    const rows = parts.map((part) => /^(.+)의 행( 없음)?(?: \(최근 (\d+)일, (.+)\))?$/.exec(part));
+    if (rows.every((row) => row !== null)) {
+      const describe = rows.map(([, table, absent, count, column]) => {
+        const text = i18n.t(absent ? 'sources:relatedRows.none' : 'sources:relatedRows.some', {
+          lng: language,
+          table,
+        });
+        return count
+          ? i18n.t('sources:relatedRows.within', { lng: language, text, days: count, column })
+          : text;
+      });
+      return (
+        i18n.t('sources:definitionReason.documentAdds', { lng: language }) + describe.join('; ')
+      );
+    }
+  }
   let said = reason;
   for (const [key, phrase] of phrases)
     if (said.includes(phrase))

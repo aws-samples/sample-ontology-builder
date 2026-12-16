@@ -3,6 +3,7 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import { StewardDock, useSteward } from './StewardDock';
+import { StewardChat } from './StewardChat';
 import { sideKnowledge, knowledgePage } from '../../test-knowledge';
 import { waitUntil } from '../../test-wait';
 import i18n from '../../i18n';
@@ -80,6 +81,85 @@ function streamed(events: unknown[]) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+test('a metric proposal shows the saved translation and the exact names being edited', async () => {
+  const metric = {
+    id: 'db.payments:amount',
+    name: 'amount',
+    label: '총 결제 금액',
+    synonyms: ['매출액', '총매출'],
+    i18n: { en: { label: 'Total payment amount', synonyms: ['Gross sales', 'Revenue'] } },
+  };
+  const stored = chat('idle', [
+    {
+      ...reply(proposal),
+      checks: [],
+      proposal: {
+        ...proposal,
+        decided: 'review',
+        applies: [],
+        replaces: [],
+        changes: [
+          { kind: 'metric.update', metric: metric.id, synonyms: ['총매출', '매출액', 'Turnover'] },
+          { kind: 'metric.update', metric: metric.id, synonyms: ['인가된 새 명칭'] },
+          {
+            kind: 'form.set',
+            target: 'metric',
+            id: metric.id,
+            lang: 'en',
+            synonyms: ['Rental revenue'],
+          },
+        ],
+      },
+    },
+  ]);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const side = sideKnowledge(url);
+      if (side) return side;
+      if (url.endsWith('/knowledge/pages'))
+        return knowledgePage({
+          version: { version: 14 },
+          snapshot: { version: 14, tables: [], metrics: [metric] },
+        });
+      if (url.endsWith('/knowledge/chats/chat-1')) return Response.json(stored);
+      return Response.json({ chats: [], changes: [] });
+    }),
+  );
+  await i18n.changeLanguage('en');
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StewardChat
+          projectId="p1"
+          start={{}}
+          canEdit
+          chatId="chat-1"
+          onChatId={vi.fn()}
+          onDragStart={vi.fn()}
+          onFold={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText(
+        'Metric Total payment amount: other names → Gross sales, Revenue, Turnover',
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText('Metric Total payment amount: other names → 인가된 새 명칭'),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Total payment amount: English wording edited.*Rental revenue/),
+    ).toBeVisible();
+    await act(() => i18n.changeLanguage('ko'));
+    expect(screen.getByText(/지표 총 결제 금액.*총매출, 매출액/)).toBeVisible();
+  } finally {
+    await act(() => i18n.changeLanguage('ko'));
+  }
+});
 
 /** Opens the steward about a document, as the document's detail does. */
 function Opener() {

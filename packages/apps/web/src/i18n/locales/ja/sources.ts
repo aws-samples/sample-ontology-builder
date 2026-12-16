@@ -86,7 +86,7 @@ export default {
     files: 'ファイル',
     fact: {
       tables: 'テーブル',
-      joins: '結合',
+      joins: '今回の分析で検出した結合',
       metrics: '指標',
       scanned: 'スキャン / 予算',
       knowledge: 'ナレッジ',
@@ -639,6 +639,7 @@ export default {
     create: '接続して取り込む',
   },
   definitionReason: {
+    sameRowCount: 'どちらの定義でも同じ行を数えます',
     pending: '比較保留: ',
     notMapped: '定義をカタログに対応付けられませんでした',
     notRead: '定義を構造として読み取れませんでした',
@@ -661,5 +662,10 @@ export default {
     unknownScan: '読み取る量を事前に把握できません',
     overLimit: '読み取る量が上限を超えます ',
     failed: '測定に失敗しました',
+  },
+  relatedRows: {
+    some: '{{table}} に一致する行あり',
+    none: '{{table}} に一致する行なし',
+    within: '{{text}}（直近 {{days}} 日、{{column}}）',
   },
 } satisfies Messages<typeof ko>;

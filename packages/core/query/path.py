@@ -209,7 +209,7 @@ class Fallthrough(BaseModel):
 
 @dataclass(frozen=True)
 class StatedPeriod:
-    """A relative period resolved from the question's calendar reference day. Every
+    """A relative period with its reference day and resulting bounds resolved by the host. Every
     later path receives the same days, even when its tables have different freshness."""
 
     said: str  # the question's words for it, as the intent named its kind ("어제")

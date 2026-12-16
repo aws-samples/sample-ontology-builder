@@ -60,7 +60,9 @@ class MeasureInput(BaseModel):
 
 
 class Proposal(BaseModel):
-    summary: str = Field(description="한국어 한두 문장: 이 변경이 무엇을 하는지")
+    summary: str = Field(
+        description="One or two sentences in the response language explaining this change."
+    )
     changes: list[ModelChange] = []
     applies: list[str] = Field(
         default=[], description="ids of waiting change sets to apply as they are, with it"
@@ -189,7 +191,9 @@ def stamped(raw: dict[str, Any], author: str, source: str) -> dict[str, Any]:
     return {**raw, "changes": changes}
 
 
-def context_of(snapshot: KnowledgeSnapshot, today: date) -> list[dict[str, Any]]:
+def context_of(
+    snapshot: KnowledgeSnapshot, today: date, response_language: str | None = None
+) -> list[dict[str, Any]]:
     """The knowledge as the steward starts from it: the catalog, every metric's
     definition, and what is left out of each table's figures. Cached per version. Past
     the target it is cut as a question's catalog is (trim.fit); past the model's budget
@@ -204,6 +208,17 @@ def context_of(snapshot: KnowledgeSnapshot, today: date) -> list[dict[str, Any]]
                 "target": m.target_column,
                 "filters": [f.model_dump(mode="json") for f in m.filters],
                 "time": m.time_column,
+                **(
+                    {
+                        "display_words": {
+                            "language": response_language,
+                            "label": form.label,
+                            "synonyms": form.synonyms,
+                        }
+                    }
+                    if response_language and (form := m.i18n.get(response_language))
+                    else {}
+                ),
             }
             for m in shown.metrics
             if m.status == "valid"
@@ -215,6 +230,7 @@ def context_of(snapshot: KnowledgeSnapshot, today: date) -> list[dict[str, Any]]
         }
         knowledge = {
             **catalog(shown, alike_grouped="alike" in taken),
+            "base_language": snapshot.base_language,
             "metric_definitions": definitions,
             "excluded_from_every_figure": exclusions,
         }

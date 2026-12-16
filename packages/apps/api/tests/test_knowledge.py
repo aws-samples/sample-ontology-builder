@@ -312,7 +312,7 @@ def _retrying(app, client, project_id, as_user, monkeypatch, *answers, fits=None
 
     monkeypatch.setattr(running, "answer", answered)
     if fits is not None:
-        monkeypatch.setattr(type(runner), "_fits", lambda self: fits)
+        monkeypatch.setattr(type(runner), "_fits", lambda self, question: fits)
     return runner.ask(project_id, "q", snapshot), picks, sent, snapshot
 
 

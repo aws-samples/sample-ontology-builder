@@ -141,7 +141,7 @@ export default {
     relations: 'Relationships',
     concepts: 'Concepts',
     tables: 'Tables',
-    joins: 'Confirmed joins',
+    joins: 'Joins in this knowledge version',
     metrics: 'Metrics',
     codes: 'Code lists',
     terms: 'Defined concepts',

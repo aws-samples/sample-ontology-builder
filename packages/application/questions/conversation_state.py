@@ -10,7 +10,9 @@ from core.knowledge.edit import EditError, TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.semantics import _norm
 from core.query.alike_tables import EACH
-from core.query.previous_answer import PreviousAnswer
+from core.query.follow_up import continues_unanswered
+from core.query.previous_answer import PreviousAnswer, UnansweredRequest
+from core.query.question_limit import QUESTION_CHARACTERS
 from core.query.relative_days import YEAR_PICKED, picked_year
 from core.query.spec import Clarification, Option
 from core.query.terms import term_from_option
@@ -93,6 +95,68 @@ def _previous_display_words(
         if immediate or not adding_outputs(last.question):
             break
     return tuple(word for exchange in reversed(exchanges) for word in exchange)
+
+
+def unanswered_before(
+    turns: list[Question], question: Question, chain: list[tuple[Question, Question]]
+) -> UnansweredRequest | None:
+    """The visible request this follow-up extends when no earlier result was available."""
+    if question.parent_id or question.agent_turn_id or not continues_unanswered(question.question):
+        return None
+    first = chain[0][1] if chain else question
+    if first.term_answer is not None:
+        return None
+    internal = {part for q in turns if q.status == "chat" for part in q.parts}
+    own = {
+        turn.id: turn
+        for turn in turns
+        if turn.asked_at < first.asked_at
+        and turn.asked_by == question.asked_by
+        and turn.conversation_id == question.conversation_id
+        and turn.project_id == question.project_id
+        and not turn.parent_id
+        and not turn.agent_turn_id
+        and turn.id not in internal
+    }
+    last = max(own.values(), key=lambda t: t.asked_at, default=None)
+    if last is None or last.status not in {"not_answerable", "failed"}:
+        return None
+    current = last
+    exchanges: list[tuple[str, str]] = []
+    size = len(current.question)
+    # A redacted link may have lost a correction. Never send a partial dialogue.
+    while (
+        not current.withheld
+        and not current.projection_scope
+        and not current.cancel_requested
+        and size <= QUESTION_CHARACTERS
+    ):
+        reply = current.term_answer
+        if reply is None:
+            return UnansweredRequest(last.question, tuple(reversed(exchanges)))
+        asked = own.get(reply.question_id)
+        if (
+            asked is None
+            or asked.asked_at >= current.asked_at
+            or asked.question != current.question
+            or asked.status != "clarified"
+            or asked.answer is None
+            or asked.answer.clarification is None
+        ):
+            return None
+        if reply.text and reply.option is None:
+            said = reply.text
+        elif reply.option is not None and 0 <= reply.option < len(
+            asked.answer.clarification.options
+        ):
+            said = asked.answer.clarification.options[reply.option].label
+        else:
+            return None
+        prompt = asked.answer.clarification.question
+        exchanges.append((prompt, said))
+        size += len(prompt) + len(said)
+        current = asked
+    return None
 
 
 def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | None:

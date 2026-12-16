@@ -451,3 +451,92 @@ def test_hidden_keys_columns_foreign_branches_and_unverified_ids_are_refused():
     raw["outputs"][0]["identifier"] = False
     with pytest.raises(PlanRefusal):
         compile_plan(KNOWN, QuerySpec.model_validate(raw), today_is=T)
+
+
+def test_outer_conditional_gap_preserves_direction_ties_and_missing_values():
+    from core.tests.oracle.engine import compare
+    from core.tests.oracle.interpreter import interpret
+
+    readings = table(
+        "studio.readings",
+        [
+            column("device", "string", "identifier"),
+            column("a", "bigint", "measure"),
+            column("b", "bigint", "measure"),
+        ],
+    )
+    view = snapshot([readings])
+    rows = {"studio.readings": [("low", 2, 7), ("high", 7, 2), ("tie", 4, 4), ("missing", None, 2)]}
+    first = {"table": "over", "column": "m0"}
+    second = {"table": "over", "column": "m1"}
+    signed = {"op": "-", "left": {"column": first}, "right": {"column": second}}
+    reversed_gap = {"op": "-", "left": {"column": second}, "right": {"column": first}}
+    conditional = {
+        "case": {
+            "branches": [
+                {
+                    "when": {"columns": {"column": first, "op": ">=", "other": second}},
+                    "then": signed,
+                }
+            ],
+            "otherwise": reversed_gap,
+        }
+    }
+    spec = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "over": {
+                "dimensions": [{"table": "studio.readings", "column": "device", "label": "device"}],
+                "measures": [
+                    {"table": "studio.readings", "column": c, "aggregation": "max", "label": c}
+                    for c in ("a", "b")
+                ],
+            },
+            "dimensions": [{"table": "over", "column": "d0", "label": "device"}],
+            "measures": [
+                {"table": "over", "aggregation": "max", "expression": signed, "label": "signed"},
+                {
+                    "table": "over",
+                    "aggregation": "max",
+                    "expression": conditional,
+                    "label": "distance",
+                },
+            ],
+        }
+    )
+    planned = compile_plan(view, spec, today_is=T)
+    actual, _ = answer_rows(planned, _ran(loaded(view, rows), planned.sql))
+    assert {r[0]: list(r[1:]) for r in actual} == {
+        "low": [-5, 5],
+        "high": [5, 5],
+        "tie": [0, 0],
+        "missing": [None, None],
+    }
+    assert compare(interpret(view, spec, rows), [tuple(r) for r in actual]) is None
+
+
+def test_outer_case_validates_the_compared_inner_columns():
+    reference = {"table": "over", "column": "m0"}
+    for other, code in (
+        ({"table": "over", "column": "m8"}, "column.unknown"),
+        ({"table": "club.members", "column": "city"}, "path.none"),
+        ({"table": "over", "column": "d1"}, "compare.unlike"),
+    ):
+        case = {
+            "case": {
+                "branches": [
+                    {
+                        "when": {"columns": {"column": reference, "op": ">", "other": other}},
+                        "then": {"number": 1},
+                    }
+                ],
+                "otherwise": {"number": 0},
+            }
+        }
+        spec = over(
+            MINUTES,
+            outer=[{"table": "over", "aggregation": "sum", "expression": case, "label": "above"}],
+        )
+        with pytest.raises(PlanRefusal) as err:
+            compile_plan(KNOWN, spec, today_is=T)
+        assert err.value.code == code

@@ -29,9 +29,10 @@ Rules:
 - A join property reaches the parent's row of the same day, or of the parent's newest
   day: do not filter the parent's day.
 - Periods: `periods`, when given, are the question's relative periods with their days,
-  found from the question's calendar reference day: filter those days as written, never
-  read those words again. Any other relative date: resolve it against `today`, the
-  question's calendar reference day, never the newest data date. Do not substitute older
+  resolved by the host. Filter those days as written. Without supplied days, last month
+  is the calendar month before the requested data's latest measured month. Use the
+  latest known date of the measured facts, or `today` when unavailable. An explicitly
+  stated reference day takes precedence. Other relative dates use `today`. Do not substitute older
   days when the requested period has no data.
 {{> query/semantics/covered}}
 - Rows no figure counts (the knowledge's exclusion rules) are not in the graph: never

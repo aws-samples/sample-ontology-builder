@@ -30,6 +30,8 @@ def day_of(text: str) -> date | None:
 
 def newest_day(table: TableKnowledge) -> date | None:
     """The newest day the table holds: its dated partition's, or its time column's."""
+    if table._month_clock_hidden:
+        return None
     for key in table.temporal_partition_keys:
         found = day_of(table.latest_partition.get(key, ""))
         if found:
@@ -40,6 +42,8 @@ def newest_day(table: TableKnowledge) -> date | None:
 def earliest_day(table: TableKnowledge) -> date | None:
     """The first day the table holds: its first dated partition's, or its time column's
     oldest (measured with its newest), when known."""
+    if table._month_clock_hidden:
+        return None
     for key in table.temporal_partition_keys:
         found = day_of(table.earliest_partition.get(key, ""))
         if found:
