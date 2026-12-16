@@ -161,3 +161,54 @@ def test_named_format_orders_operands_independently_of_the_writer(declaration, v
 def test_conflicting_or_withdrawn_declarations_are_not_applied(reply):
     with told_with([dict(term="Link Label", meaning=reply)]):
         assert _asked_pair(QuerySpec.model_validate(SPEC), SNAP, TASK) is None
+
+
+def test_confirmed_pair_resolves_only_a_formatting_gap():
+    declaration = (
+        "The Link Label is the sending desk and the receiving desk "
+        'written as "sending -> receiving".'
+    )
+    confirmation = (
+        'It is the sending desk and the receiving desk joined together as "sending -> receiving". '
+        'For example, "Dock -> Office".'
+    )
+    needs = (
+        "The label must be written as one 'sending -> receiving' string, which this spec "
+        "cannot build; sending and receiving desks are shown as separate columns."
+    )
+    src = QuerySpec.model_validate(SPEC)
+    request = src.outputs[1].model_copy(update={"needs": needs})
+    spec = src.model_copy(update={"outputs": [src.outputs[0], request, src.outputs[2]]})
+    replies = [
+        {"term": "handoff", "meaning": declaration},
+        {"term": "Link Label", "meaning": confirmation},
+    ]
+    with told_with(replies):
+        pair = _asked_pair(spec, SNAP, TASK)
+        assert pair and (pair.first, pair.second, pair.separator) == ("Sender", "Receiver", " -> ")
+    for changes in (
+        [{"term": "Link Label", "meaning": confirmation}],
+        [replies[0], {"term": "another label", "meaning": confirmation}],
+        [replies[0], {"term": "Link Label", "meaning": confirmation + " Actually, use a slash."}],
+        [
+            replies[0],
+            {
+                "term": "Link Label",
+                "meaning": confirmation.replace("Dock -> Office", "Dock / Office"),
+            },
+        ],
+        [
+            dict(
+                replies[0],
+                meaning=declaration.replace("sending -> receiving", "receiving -> sending"),
+            ),
+            replies[1],
+        ],
+    ):
+        with told_with(changes):
+            assert _asked_pair(spec, SNAP, TASK) is None
+    unknown = request.model_copy(
+        update={"needs": needs + " The timezone still needs clarification."}
+    )
+    with told_with(replies):
+        assert _asked_pair(src.model_copy(update={"outputs": [unknown]}), SNAP, TASK) is None

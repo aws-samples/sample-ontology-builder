@@ -26,8 +26,40 @@ class Projection:
     outputs: tuple[int, ...]
 
 
+def _confirmed_format(reply: str, needs: str) -> tuple[str, str, str, str, str] | None:
+    """A current answer naming both fields, their order and their literal separator."""
+    match = re.fullmatch(
+        r"""(?:it's|it is) the ([\w -]+?) and the ([\w -]+?) joined together as """
+        r'"([\w]+)( (?:->|→|/|\|) )([\w]+)"\.'
+        r'(?: for example, "[\w -]+?\4[\w -]+?"\.)?'
+        r'(?:(?: it is| it\'s) just those two values with "\4" in between\.)?',
+        reply.strip().casefold(),
+    )
+    if not match:
+        return None
+    left, right, short_left, separator, short_right = match.groups()
+    if (
+        short_left not in left.split()
+        or short_right not in right.split()
+        or short_left == short_right
+    ):
+        return None
+    if needs:
+        # Resolve only the stated formatting limitation. A missing definition or
+        # another unresolved calculation still belongs to the ordinary answer path.
+        literal = re.escape(short_left + separator + short_right)
+        if not re.fullmatch(
+            rf"the [\w ]+ must be written as one '{literal}' string, which this spec cannot build; "
+            r"[\w ]+ are shown as separate columns\.",
+            needs.casefold(),
+        ):
+            return None
+    return left, right, separator, short_left, short_right
+
+
 def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> Projection | None:
-    replies = [r.words for r in in_hand(snapshot, documents=False, earlier=False)]
+    told = in_hand(snapshot, documents=False, earlier=False)
+    replies = [r.words for r in told]
     if not replies or not spec.outputs or snapshot._hidden or snapshot._scoped:
         return None
     # These fields are actually selected, as plain text dimensions of the same row.
@@ -40,13 +72,17 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
         ):
             continue
         col = next((c for c in table.columns if c.name == d.column), None)
-        if col and col.role == "dimension" and col.type.casefold() in {"string", "varchar", "text"}:
+        if (
+            col
+            and col.role in {"dimension", "attribute"}
+            and col.type.casefold() in {"string", "varchar", "text"}
+        ):
             fields.append((d, {s.casefold() for s in (col.name, col.label, *col.synonyms) if s}))
     if len(fields) < 2:
         return None
     matches = []
     for n, output in enumerate(spec.outputs):
-        if output.form != "value" or not output.asked or output.needs:
+        if output.form != "value" or not output.asked:
             continue
         label = output.asked.split(" (", 1)[0].strip()
         if len(label) > 75 or not re.fullmatch(r"[\w -]+", label):
@@ -65,9 +101,22 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
         ):
             continue
         duplicates = tuple(i for i, o in enumerate(spec.outputs) if o.asked == output.asked)
-        if n != duplicates[0] or len(duplicates) > 2:
+        if (
+            n != duplicates[0]
+            or len(duplicates) > 2
+            or any(spec.outputs[i].needs != output.needs for i in duplicates)
+        ):
             continue
         # A complete affirmative direction for this output, quoted by the current speaker.
+        confirmed = (
+            _confirmed_format(replies[-1], output.needs)
+            if told[-1].term.casefold() == label.casefold()
+            and not told[-1].assumption
+            and not told[-1].offered
+            else None
+        )
+        if output.needs and not confirmed:
+            continue
         name = re.escape(label.casefold())
         starts = (
             rf"(?:by {name},? i mean |{name} (?:should be |means )"
@@ -81,6 +130,9 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
             r'(?:written|joined) as ["“]([^"”]+)["”]\.?'
         )
         clauses = [s for s in statements if re.match(starts, s) or re.fullmatch(named_pair, s)]
+        if confirmed:
+            # The last reply answers a clarification specifically about this output.
+            clauses = [replies[-1].casefold()]
         if len(clauses) != 1:
             continue
         statement = clauses[0]
@@ -112,7 +164,10 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
         if any(t in statement for t in (" as an example", " a draft", " for next", " for another")):
             continue
         declared = re.fullmatch(named_pair, clause)
-        if declared:
+        if confirmed:
+            left_name, right_name, separator, short_left, short_right = confirmed
+            examples = [left_name + separator + right_name]
+        elif declared:
             # Later replies may replace the format. Only a final declaration binds it.
             if statement != statements[-1]:
                 continue
@@ -141,8 +196,25 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
                     or declared[2] not in bn | {b.label.casefold()}
                 ):
                     continue
-                for left in an:
-                    for right in bn:
+                left_names, right_names = an, bn
+                if confirmed and (left_name not in an or right_name not in bn):
+                    # The earlier declaration must bind the same labels to the physical
+                    # source fields. Matching a writer's proposed labels alone is unsafe.
+                    if not (
+                        (a.label.casefold(), b.label.casefold()) == (left_name, right_name)
+                        or (a.column.casefold(), b.column.casefold()) == (short_left, short_right)
+                    ):
+                        continue
+                    source_pair = a.column.casefold() + separator + b.column.casefold()
+                    if not any(
+                        (earlier := re.fullmatch(named_pair, s))
+                        and earlier.groups() == (left_name, right_name, source_pair)
+                        for s in statements
+                    ):
+                        continue
+                    left_names, right_names = {left_name}, {right_name}
+                for left in left_names:
+                    for right in right_names:
                         pair = (
                             rf"(?<!\w){re.escape(left)}( (?:->|→|/|\|) )"
                             rf"{re.escape(right)}(?!\w)"
@@ -329,7 +401,7 @@ def projected(
     if answer.column_readings:
         return answer, spec
     outputs = [
-        o.model_copy(update={"column": pair.label}) if i == pair.outputs[0] else o
+        o.model_copy(update={"column": pair.label, "needs": ""}) if i == pair.outputs[0] else o
         for i, o in enumerate(spec.outputs)
         if i not in pair.outputs[1:]
     ]
