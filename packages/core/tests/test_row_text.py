@@ -244,3 +244,43 @@ def test_only_implicit_keys_and_a_duplicate_sort_measure_may_be_hidden():
     assert _internal_columns("List the Link Label.", spec, pair, extras, SNAP) == set()
     with told_with([{"term": "output", "meaning": "Show Dispatch reference."}]):
         assert _internal_columns(question, spec, pair, extras, SNAP) == {"Handoff sort key"}
+    with told_with(
+        [
+            {
+                "term": "limit",
+                "meaning": (
+                    "I also only want the top 10 records, sorted by handoff from lowest to highest."
+                ),
+            }
+        ]
+    ):
+        assert _internal_columns(question, spec, pair, extras, SNAP) == {
+            *extras,
+            "Handoff sort key",
+        }
+    with told_with(
+        [
+            {
+                "term": "limit",
+                "meaning": "I also only want the top 10 records. Also show Dispatch reference.",
+            }
+        ]
+    ):
+        assert _internal_columns(question, spec, pair, extras, SNAP) == set()
+
+
+def test_named_pair_allows_one_concrete_example_after_the_declaration():
+    declaration = (
+        'Link Label is the Sender and the Receiver joined together as "sending -> receiving". '
+        'For example, "Warehouse -> Shop".'
+    )
+    got, db = run(DATA, declaration)
+    assert got.columns == ["Handoff", "Link Label", "Duration"]
+    assert got.rows[0] == ["2", "Hub -> Shop", "45"]
+    assert [[str(v) for v in row] for row in db.execute(to_duckdb(got.sql)).fetchall()] == got.rows
+    for reply in (
+        declaration + " Actually, show them separately.",
+        declaration.replace("Warehouse -> Shop", "Warehouse / Shop"),
+    ):
+        with told_with([dict(term="Link Label", meaning=reply)]):
+            assert _asked_pair(QuerySpec.model_validate(SPEC), SNAP, TASK) is None

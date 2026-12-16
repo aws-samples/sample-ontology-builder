@@ -127,7 +127,7 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
         ]
         named_pair = (
             rf"(?:the )?{name} is (?:the )?([\w -]+?) and (?:the )?([\w -]+?) "
-            r'(?:written|joined) as ["“]([^"”]+)["”]\.?'
+            r'(?:written|joined(?: together)?) as ["“]([^"”]+)["”]\.?'
         )
         clauses = [s for s in statements if re.match(starts, s) or re.fullmatch(named_pair, s)]
         if confirmed:
@@ -169,7 +169,17 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
             examples = [left_name + separator + right_name]
         elif declared:
             # Later replies may replace the format. Only a final declaration binds it.
-            if statement != statements[-1]:
+            later_statements = statements[statements.index(statement) + 1 :]
+            separator = re.search(r" (?:->|→|/|\|) ", declared[3])
+            example_only = (
+                len(later_statements) == 1
+                and separator is not None
+                and re.fullmatch(
+                    rf'for example, "[\w -]+{re.escape(separator[0])}[\w -]+"\.',
+                    later_statements[0],
+                )
+            )
+            if later_statements and not example_only:
                 continue
             examples = [declared[3]]
         elif clause.startswith("your reading of "):
@@ -348,7 +358,14 @@ def _internal_columns(
         re.sub(r"^(?:the |each )", "", s.strip())
         for s in re.split(r",\s*(?:and\s+)?|\s+and\s+", listed[1])
     ]
-    if items != outputs or len(set(outputs)) != len(outputs):
+
+    # "Each records ID" and "record ID" identify the same requested column.
+    def item_name(item: str) -> str:
+        return re.sub(r"\brecords(?:'|\u2019)? id\b", "record id", item)
+
+    if list(map(item_name, items)) != list(map(item_name, outputs)) or len(set(outputs)) != len(
+        outputs
+    ):
         return set()
     requested = {o.column for o in spec.outputs if o.column} | {pair.first, pair.second}
     if any(not o.column and i not in pair.outputs for i, o in enumerate(spec.outputs)):
@@ -373,8 +390,15 @@ def _internal_columns(
             internal.add(m.label)
     words = (question, *(t.words for t in in_hand(snapshot, documents=False, earlier=False)))
     if any(
-        re.search(r"\b(?:also|additionally|as well as|all (?:fields|keys|columns))\b", w, re.I)
-        for w in words
+        re.search(r"\b(?:also|additionally|as well as|all (?:fields|keys|columns))\b", clause, re.I)
+        for words_of_turn in words
+        for clause in re.split(r"[.!?;\n]", words_of_turn)
+        if not re.fullmatch(
+            r"\s*i also only want the top \d+ (?:rows|records),? sorted by [\w -]+"
+            r" from (?:lowest to highest|highest to lowest)\s*",
+            clause,
+            re.I,
+        )
     ):
         return set()
     return {k for k in internal if not _separately_requested(k, words)}
