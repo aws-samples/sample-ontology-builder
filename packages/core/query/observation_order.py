@@ -152,4 +152,20 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         system = system.rstrip() + "\n" + text("query/semantics/score-threshold")
     if _stored_difference(snapshot):
         system = system.rstrip() + "\n" + text("query/semantics/stated-difference")
+    ordered = re.search(
+        r"\b(?:sort|order)(?:ed)?(?: the (?:[\w-]+ ){0,2}[\w-]+)? by (?:the )?"
+        r"([\w -]+?)(?= from | in (?:ascending|descending)|[.,;!?]|$)",
+        question,
+        re.I,
+    )
+    if ordered and any(
+        re.search(rf"\b{re.escape(ordered[1].strip())}\s+(?:is|equals|means)\b", t.words, re.I)
+        and re.search(
+            r"\bround (?:it|this|the (?:value|ratio|score)) to (?:\d+|one|two|three) decimals?\b",
+            t.words,
+            re.I,
+        )
+        for t in in_hand(snapshot, documents=False, earlier=False)
+    ):
+        system = system.rstrip() + "\n" + text("query/semantics/rounded-output")
     return system
