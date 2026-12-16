@@ -1873,6 +1873,7 @@ def _spec_path(
                 spec, made, reading, left_out = rest
                 result.spec = spec
                 scoped.append(left_out)
+            added_keys: tuple[str, ...] = ()
             if (
                 made.ready is not None
                 and (keyed := with_row_keys(state.snapshot, spec, question))
@@ -1880,6 +1881,7 @@ def _spec_path(
             ):
                 # The other keys of each row whose id was asked, shown beside it
                 # (query/row_keys.py); the spec as written where those do not compile.
+                added_keys = tuple(d.label for d in keyed.dimensions[len(spec.dimensions) :])
                 spec, made = keyed, beside
                 result.spec = spec
             unmet = made.refusal is not None and made.refusal.code in DATA_UNMET
@@ -2049,7 +2051,9 @@ def _spec_path(
             found = found.model_copy(update={"notes": [*found.notes, *picked_said, *matched]})
         from core.query.row_text import projected as row_text_projected
 
-        found, display_spec = row_text_projected(found, state.snapshot, spec, rows)
+        found, display_spec = row_text_projected(
+            found, state.snapshot, spec, rows, added_keys=added_keys
+        )
         from core.query.delimited_output import confirmed_text_spec
 
         corrected = confirmed_text_spec(display_spec, question)

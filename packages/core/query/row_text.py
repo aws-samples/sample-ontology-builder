@@ -330,8 +330,63 @@ def _replacing_outputs(question: str) -> bool:
     )
 
 
+def _internal_columns(
+    question: str,
+    spec: QuerySpec,
+    pair: Projection,
+    added_keys: tuple[str, ...],
+    snapshot: KnowledgeSnapshot,
+) -> set[str]:
+    """Only narrow an exhaustive list the person asked to see, in its stated order."""
+    from core.query.display_outputs import _separately_requested
+
+    outputs = [o.asked.casefold() for o in spec.outputs]
+    listed = re.search(r"(?:^|[.!?]\s+)list (?:each )?([^.!?]+)[.!?]?", question.casefold())
+    if not listed:
+        return set()
+    items = [
+        re.sub(r"^(?:the |each )", "", s.strip())
+        for s in re.split(r",\s*(?:and\s+)?|\s+and\s+", listed[1])
+    ]
+    if items != outputs or len(set(outputs)) != len(outputs):
+        return set()
+    requested = {o.column for o in spec.outputs if o.column} | {pair.first, pair.second}
+    if any(not o.column and i not in pair.outputs for i, o in enumerate(spec.outputs)):
+        return set()
+    internal = set(added_keys) - requested
+    ids = {o.column for o in spec.outputs if o.identifier}
+    for i, m in enumerate(spec.measures):
+        if (
+            m.label not in requested
+            and m.aggregation in {"min", "max"}
+            and not m.model_dump(
+                exclude_defaults=True, exclude={"label", "table", "column", "aggregation"}
+            )
+            and any(order and order.measure == i for order in (spec.sort, spec.top))
+            and any(
+                d.label in ids
+                and (d.table, d.column) == (m.table, m.column)
+                and not d.model_dump(exclude_defaults=True, exclude={"label", "table", "column"})
+                for d in spec.dimensions
+            )
+        ):
+            internal.add(m.label)
+    words = (question, *(t.words for t in in_hand(snapshot, documents=False, earlier=False)))
+    if any(
+        re.search(r"\b(?:also|additionally|as well as|all (?:fields|keys|columns))\b", w, re.I)
+        for w in words
+    ):
+        return set()
+    return {k for k in internal if not _separately_requested(k, words)}
+
+
 def projected(
-    answer: Answer, snapshot: KnowledgeSnapshot, spec: QuerySpec, raw: QueryResult
+    answer: Answer,
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    raw: QueryResult,
+    *,
+    added_keys: tuple[str, ...] = (),
 ) -> tuple[Answer, QuerySpec]:
     pair = _asked_pair(spec, snapshot, answer.question)
     schema = answer.column_schema
@@ -370,11 +425,31 @@ def projected(
         if a not in raw_positions or b not in raw_positions:
             return answer, spec
         raw_a, raw_b = raw_positions.index(a), raw_positions.index(b)
-    sql = _project_sql(answer.sql, list(raw.columns), raw_a, raw_b, pair.separator)
+    hidden: set[int] = set()
+    sql_source, names = answer.sql, list(raw.columns)
+    if len(names) == len(cols):
+        from core.query.display_outputs import _visible_sql
+
+        internal = _internal_columns(answer.question, spec, pair, added_keys, snapshot)
+        hidden = {i for i, name in enumerate(cols) if name in internal}
+        if hidden and not any(c.of in hidden for c in schema.columns):
+            retained = [i for i in range(len(cols)) if i not in hidden]
+            reduced_sql = _visible_sql(sql_source, names, retained)
+            if reduced_sql is not None:
+                sql_source = reduced_sql.sql("trino")
+                names = [names[i] for i in retained]
+            else:
+                hidden.clear()
+        else:
+            hidden.clear()
+    projected_a = raw_a - sum(i < raw_a for i in hidden)
+    projected_b = raw_b - sum(i < raw_b for i in hidden)
+    sql = _project_sql(sql_source, names, projected_a, projected_b, pair.separator)
     if sql is None:
         return answer, spec
     slot, removed = sorted((a, b))
-    keep = [i for i in range(len(cols)) if i != removed]
+    keep = [i for i in range(len(cols)) if i != removed and i not in hidden]
+    slot = keep.index(slot)
     reduced = project_schema(schema, keep)
     if reduced is None:
         return answer, spec
