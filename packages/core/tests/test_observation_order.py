@@ -217,3 +217,13 @@ def test_related_display_name_follows_the_requested_table_and_verified_role():
     assert writer_system("system", "List shipments by ID.", known) == "system"
     known._scoped = True
     assert writer_system("system", requested, known) == "system"
+
+
+def test_named_score_display_precision_in_a_grouped_ranking():
+    known = snapshot([])
+    with told_with([{"term": "safety", "meaning": "Round the safety score to 2 decimals."}]):
+        guide = writer_system("system", "Rank by safety score within each zone.", known)
+        assert "full calculated score" in guide
+        assert "rank by that rounded score" in guide
+        assert writer_system("system", "Rank by weight within each zone.", known) == "system"
+        assert writer_system("system", "Show the safety score.", known) == "system"

@@ -1,0 +1,1 @@
+For a score displayed with a given precision, rank within each requested group by the full calculated score. Apply display rounding after the window calculation. Two scores that look equal at the requested display precision can have different ranks. If the person defines a rounded score for ranking or asks to treat display ties as equal, rank by that rounded score.
