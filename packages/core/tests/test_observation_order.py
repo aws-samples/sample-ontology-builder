@@ -148,3 +148,14 @@ def test_score_threshold_uses_a_related_index_in_the_visible_catalog():
         )
         assert writer_system("system", "List eligible sensors.", snapshot([finance])) == "system"
     assert writer_system("system", "List all sensors.", snapshot([sensor])) == "system"
+
+
+def test_stated_difference_requires_a_matching_stored_metric():
+    from test_query_semantics import column, table
+
+    balances = snapshot([table("db.balances", [column("net_amount", "double", "measure")])])
+    with told_with([{"term": "report", "meaning": "Show net amount (gross minus fees)."}]):
+        assert "stated operands" in writer_system("system", "Show balances.", balances)
+        assert writer_system("system", "Show balances.", snapshot([])) == "system"
+    with told_with([{"term": "report", "meaning": "Show net amount as recorded."}]):
+        assert writer_system("system", "Show balances.", balances) == "system"

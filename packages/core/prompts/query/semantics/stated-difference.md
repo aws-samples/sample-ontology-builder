@@ -1,0 +1,1 @@
+When the person defines a requested metric by subtracting two amounts, calculate that difference from the stated operands. A stored total with the metric's name may differ from the calculation. Use the stored amount if the person specifically requests the recorded value. Preserve the metric's requested grouping and precision.

@@ -88,6 +88,33 @@ def _score_index_threshold(snapshot: KnowledgeSnapshot) -> bool:
     )
 
 
+_DEFINED_DIFFERENCE = re.compile(
+    r"\b(?P<name>[a-z][a-z -]{0,60})\s+\([^()\n]{1,75}\bminus\b[^()\n]{1,75}\)", re.I
+)
+
+
+def _stored_difference(snapshot: KnowledgeSnapshot) -> bool:
+    phrases = [
+        m["name"].strip().lower().split()
+        for d in in_hand(snapshot, documents=False)
+        for m in _DEFINED_DIFFERENCE.finditer(d.words)
+    ]
+    if not phrases:
+        return False
+    names = {
+        re.sub(r"[ _-]", "", name.lower())
+        for table in snapshot.tables
+        for col in table.columns
+        for name in (col.name, col.label or "", *col.synonyms)
+        if name
+    }
+    return any(
+        "".join(words[i:]) in names
+        for words in phrases
+        for i in range(max(0, len(words) - 5), len(words))
+    )
+
+
 def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> str:
     system = logarithm_system(system, question, snapshot)
     definitions = in_hand(snapshot)
@@ -123,4 +150,6 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         system = system.rstrip() + "\n" + text("query/semantics/signed-component")
     if _score_index_threshold(snapshot):
         system = system.rstrip() + "\n" + text("query/semantics/score-threshold")
+    if _stored_difference(snapshot):
+        system = system.rstrip() + "\n" + text("query/semantics/stated-difference")
     return system
