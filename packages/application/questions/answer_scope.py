@@ -319,6 +319,7 @@ COMPUTED_SPEC = frozenset(
         "top_share",
         "compare",
         "top",
+        "dimension_order",
         "sort",
         "newest_period_first",
         "offset",

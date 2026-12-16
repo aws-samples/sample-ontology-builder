@@ -1318,6 +1318,13 @@ class Sort(BaseModel):
     lowest: bool = Field(default=False, description="true: 낮은 값부터")
 
 
+class DimensionOrder(BaseModel):
+    """Display the groups in the order of a returned dimension."""
+
+    dimension: int = Field(ge=0, description="Zero-based index in dimensions.")
+    descending: bool = False
+
+
 class StatedScope(BaseModel):
     """What the question says of a whole kind of thing, in its own words (query/stated_scopes.py):
     every one of the kind at once ("전체 고객사", "서비스별", "all regions"), one left out ("우리
@@ -1572,6 +1579,11 @@ class QuerySpec(BaseModel):
         default=None,
         description="질문이 상위·하위 n개를 물을 때만. 없으면 모든 그룹을 보여 준다 "
         "(순서: sort가 있으면 그 순, 없으면 시간 기준이면 시간 순, 아니면 첫 측정값이 큰 순)",
+    )
+    dimension_order: DimensionOrder | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Display groups by this dimension after any top selection by measure.",
     )
     sort: Sort | None = Field(
         default=None,

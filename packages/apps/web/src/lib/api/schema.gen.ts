@@ -7138,6 +7138,22 @@ export interface components {
             /** @description 행마다 조건으로 고르는 이름표로 나누거나 보일 때(구간·등급의 이름): branches의 when은 행의 조건. 이때 column은 비우고 table은 세는 테이블 */
             labels?: components["schemas"]["Labels"] | null;
         };
+        /**
+         * DimensionOrder
+         * @description Display the groups in the order of a returned dimension.
+         */
+        DimensionOrder: {
+            /**
+             * Dimension
+             * @description Zero-based index in dimensions.
+             */
+            dimension: number;
+            /**
+             * Descending
+             * @default false
+             */
+            descending: boolean;
+        };
         /** DiscardInput */
         DiscardInput: {
             /**
@@ -12681,6 +12697,8 @@ export interface components {
             compare: components["schemas"]["MeasureCompare"][];
             /** @description 질문이 상위·하위 n개를 물을 때만. 없으면 모든 그룹을 보여 준다 (순서: sort가 있으면 그 순, 없으면 시간 기준이면 시간 순, 아니면 첫 측정값이 큰 순) */
             top?: components["schemas"]["Top"] | null;
+            /** @description Display groups by this dimension after any top selection by measure. */
+            dimension_order?: components["schemas"]["DimensionOrder"] | null;
             /** @description 질문이 행을 보일 순서를 한 측정값으로 정할 때만 (예: 'X 순으로 정렬', 'X가 높은 순으로'): 그 측정값과 방향. top이 있으면 top의 n개를 고른 뒤 이 순서로 보인다. 상위·하위 n개를 고를 순위는 top.measure */
             sort?: components["schemas"]["Sort"] | null;
             /**

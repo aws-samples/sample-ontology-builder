@@ -1190,6 +1190,22 @@ def ordered(spec: BoundSpec, shown: Project, keys: list[GrainKey]) -> Plan:
         if spec.sort is not None
         else None
     )
+    if spec.dimension_order is not None:
+        name = f"d{spec.dimension_order.dimension}"
+        key = next((k for k in keys if k.name == name), None)
+        if key is None:
+            raise Unsupported("plan.unplanned", field="dimension_order")
+        first_key = SortKey(
+            name,
+            desc=spec.dimension_order.descending,
+            nulls_first=False,
+            among=among(key) if key.bins or key.labels else (),
+        )
+        asked = Sort(
+            input=shown,
+            keys=TotalOrder((first_key, *(SortKey(n) for n in grain if n != name)), grain),
+            source=frozenset({"dimension_order"}),
+        )
     cut_source = frozenset({*(["top"] if spec.top else []), *(["offset"] if spec.offset else [])})
     if spec.top or spec.offset:
         assert rank is not None

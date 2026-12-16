@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Literal
 
 from core.knowledge.model import TableKnowledge
-from core.query.spec import RANK_OPS, RelativeKind, RelativePeriod
+from core.query.spec import RANK_OPS, DimensionOrder, RelativeKind, RelativePeriod
 
 # A spec field's path: measures[1].filters[0], period, top.
 SpecPath = str
@@ -771,6 +771,7 @@ class BoundSpec:
     # table order.asked).
     ranked: int = 0
     sort: BoundSort | None = None
+    dimension_order: DimensionOrder | None = None
     newest_period_first: bool = False
     # Figures made from the aggregated ones, groups kept after (M2).
     derived: tuple[BoundDerived, ...] = ()

@@ -21287,6 +21287,27 @@
     ],
     "title": "Dimension"
    },
+   "DimensionOrder": {
+    "properties": {
+     "dimension": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Dimension",
+      "description": "Zero-based index in dimensions."
+     },
+     "descending": {
+      "type": "boolean",
+      "title": "Descending",
+      "default": false
+     }
+    },
+    "type": "object",
+    "required": [
+     "dimension"
+    ],
+    "title": "DimensionOrder",
+    "description": "Display the groups in the order of a returned dimension."
+   },
    "DiscardInput": {
     "properties": {
      "remember": {
@@ -33386,6 +33407,17 @@
        }
       ],
       "description": "질문이 상위·하위 n개를 물을 때만. 없으면 모든 그룹을 보여 준다 (순서: sort가 있으면 그 순, 없으면 시간 기준이면 시간 순, 아니면 첫 측정값이 큰 순)"
+     },
+     "dimension_order": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/DimensionOrder"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "description": "Display groups by this dimension after any top selection by measure."
      },
      "sort": {
       "anyOf": [

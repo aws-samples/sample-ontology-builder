@@ -94,6 +94,10 @@ def _shown(spec: QuerySpec, metrics: dict[str, MetricKnowledge]) -> str:
     """The ranked rows the answer keeps, in words, from the rules that cut them: the
     ranks of the whole answer (ranks.rank_window) and the first n of each group."""
     said = ["최신 기간부터"] if spec.newest_period_first else []
+    order = spec.dimension_order
+    if order is not None and order.dimension < len(spec.dimensions):
+        direction = "내림차순" if order.descending else "오름차순"
+        said.append(f"{spec.dimensions[order.dimension].label} {direction}")
     window = rank_window(spec)
     ranked = spec.top.measure if spec.top else 0
     if window and 0 <= ranked < len(spec.measures):

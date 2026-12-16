@@ -120,6 +120,14 @@ def _said_period(spec: QuerySpec) -> str:
 
 def _order(spec: QuerySpec) -> Hashable:
     """The measure its rows are ranked by and which way: its sort's, else its top's."""
+    if spec.dimension_order is not None:
+        order = spec.dimension_order
+        if order.dimension < len(spec.dimensions):
+            return (
+                "dimension",
+                _key(spec.dimensions[order.dimension], leave={"label"}),
+                order.descending,
+            )
     if spec.newest_period_first:
         return ("calendar", "newest_first")
     if spec.sort is not None:
