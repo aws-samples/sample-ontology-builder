@@ -212,4 +212,18 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         routes = _related_names(question, snapshot)
         if routes:
             system = "\n".join([system.rstrip(), text("query/semantics/related-display"), *routes])
+    if re.search(
+        r"\b(?:classif(?:ied|ication)|categor(?:y|ies)|within each)\b", question, re.I
+    ) and re.search(
+        r"\brank(?:ed|ing)?\b|\b(?:restrict|limit) (?:the|this) report\b", question, re.I
+    ):
+        specified = [
+            m[1]
+            for t in in_hand(snapshot, documents=False)
+            for m in re.finditer(
+                r"\bround (?:the )?([\w-]+(?: [\w-]+){0,5}) score to \d+ decimals?\b", t.words, re.I
+            )
+        ]
+        if any(re.search(rf"\b{re.escape(name)}\b", question, re.I) for name in specified):
+            system = system.rstrip() + "\n" + text("query/semantics/rank-before-rounding")
     return system
