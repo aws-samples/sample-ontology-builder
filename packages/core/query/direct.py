@@ -72,6 +72,7 @@ from core.query.entity_grain import repair as grain_repair
 from core.query.entity_grain import unheld as grain_unheld
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.exact_numbers import exact_numbers, final_rounding, narrowing_ranked_report
+from core.query.filtered_ranking import rerank_filtered_report
 from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
@@ -993,6 +994,8 @@ def _answer_once(
             if any(t.lower() not in known for t in tables):
                 raise StopIteration("Unknown or ambiguous physical table")
             # A text's containment whatever its letters' case, as the compiler reads it.
+            if previous is not None and written.edits_previous and not written.changed:
+                sql = rerank_filtered_report(sql, previous, question)
             sql = insensitive_like(sql)
             repair_sql = sql
             raw_base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
