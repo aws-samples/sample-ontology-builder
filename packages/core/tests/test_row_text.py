@@ -127,3 +127,37 @@ def test_new_display_does_not_approve_a_compound_output_replacement():
     assert _replacing_outputs("Instead of showing QW and duration, show the Link Label.")
     assert not _replacing_outputs("Also show the link label for each handoff.")
     assert not _replacing_outputs("For those same handoffs, show the Link Label.")
+
+
+@pytest.mark.parametrize(
+    ("declaration", "values"),
+    [
+        (
+            'The Link Label is the Sender and the Receiver written as "sending -> receiving".',
+            ["Hub -> Shop", "Warehouse -> Shop", "Hub -> Hub"],
+        ),
+        (
+            'The Link Label is the Receiver and the Sender written as "receiving -> sending".',
+            ["Shop -> Hub", "Shop -> Warehouse", "Hub -> Hub"],
+        ),
+    ],
+)
+def test_named_format_orders_operands_independently_of_the_writer(declaration, values):
+    got, db = run(DATA, declaration)
+    assert got.status == "answered"
+    assert got.columns == ["Handoff", "Link Label", "Duration"]
+    assert [row[1] for row in got.rows] == values
+    assert [[str(v) for v in row] for row in db.execute(to_duckdb(got.sql)).fetchall()] == got.rows
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        'The Link Label is the Sender and the Receiver written as "receiving -> sending".',
+        'The Link Label is the Sender and the Receiver written as "sending -> receiving". '
+        "Actually, keep the source layout.",
+    ],
+)
+def test_conflicting_or_withdrawn_declarations_are_not_applied(reply):
+    with told_with([dict(term="Link Label", meaning=reply)]):
+        assert _asked_pair(QuerySpec.model_validate(SPEC), SNAP, TASK) is None
