@@ -55,9 +55,7 @@ Rules:
   fiscal year or quarter of a date table), or an example's or a rule's definition. Never
   from a convention you know (a well-known dataset's, an industry's): with none in the
   catalog, set answerable=false and say, in the question's language, which definition is missing.
-- A median or percentile is approx_percentile(x, 1, p, 0.0001): Athena's default
-  accuracy drifts between runs.
-- Name every output column for a reader, in the language the question is asked in (AS "국가"
+{{> query/direct/approx-percentiles}}- Name every output column for a reader, in the language the question is asked in (AS "국가"
   for a Korean question, AS "country" for an English one). A value the SQL writes itself
   (a CASE label, a category) is the catalog's or the documents' own word for it, as they
   write it: never translated.

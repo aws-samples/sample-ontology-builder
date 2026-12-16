@@ -11,6 +11,7 @@ model, not compiled from a spec, and a table's rule the SQL seems to leave out i
 
 import json
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
@@ -177,19 +178,22 @@ def _shows_json_fields(snapshot: KnowledgeSnapshot) -> bool:
     return any(c.json_fields for t in snapshot.tables for c in t.columns)
 
 
-def system_for(snapshot: KnowledgeSnapshot) -> str:
+def system_for(snapshot: KnowledgeSnapshot, question: str = "") -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
     column shows `dynamics`, the code sets' only where its catalog lists some, the JSON
     fields' only where a column holds some, the told definitions' only where the question
     is answered with some (told_parts.in_hand). A rule about what no column shows is one
     more thing to read wrongly."""
-    return without(
+    median = re.search(r"\bmedians?\b|중앙값|中央値", question, re.I)
+    rules = without(
         "query/direct/system-all",
         *([] if shows_dynamics(snapshot) else ["query/direct/lifecycle"]),
         *([] if _code_sets(snapshot) else ["query/direct/code-sets"]),
         *([] if _shows_json_fields(snapshot) else ["query/direct/json-fields"]),
         *([] if in_hand(snapshot) else ["query/direct/told"]),
+        *(["query/direct/approx-percentiles"] if median else []),
     )
+    return rules.rstrip() + "\n" + text("query/semantics/median") if median else rules
 
 
 class WrittenSql(BaseModel):
@@ -483,7 +487,7 @@ def fitted_catalog(snapshot: KnowledgeSnapshot, *, question: str = "") -> Fitted
         "direct",
         snapshot,
         lambda shown, taken: "CATALOG " + json.dumps(catalog(shown), ensure_ascii=False),
-        writer_system(system_for(snapshot), question, snapshot)
+        writer_system(system_for(snapshot, question), question, snapshot)
         + BLOCK["text"]
         + json.dumps(tool_spec(), ensure_ascii=False),
         kinds=tuple(k for k in TRIM_ORDER if k != "alike"),
@@ -515,7 +519,7 @@ def write_sql(
 
     fitted = fitted or fitted_catalog(snapshot, question=question)
     system = [
-        {"text": writer_system(system_for(snapshot), question, snapshot)},
+        {"text": writer_system(system_for(snapshot, question), question, snapshot)},
         BLOCK,
         *fitted.blocks(),
     ]
