@@ -159,3 +159,22 @@ def test_stated_difference_requires_a_matching_stored_metric():
         assert writer_system("system", "Show balances.", snapshot([])) == "system"
     with told_with([{"term": "report", "meaning": "Show net amount as recorded."}]):
         assert writer_system("system", "Show balances.", balances) == "system"
+
+
+def test_current_precision_request_in_a_ranked_report():
+    known = snapshot([])
+    question = "Order the devices by efficiency."
+    with told_with(
+        [
+            {
+                "term": "efficiency",
+                "meaning": "Efficiency is output divided by input. Round it to two decimals.",
+            }
+        ]
+    ):
+        prompt = writer_system("system", question, known)
+        assert "include the rounded measure" in prompt
+        assert "Respect a request to hide it" in prompt
+        assert writer_system("system", "Count the devices.", known) == "system"
+        assert writer_system("system", "Sort by rank.", known) == "system"
+    assert writer_system("system", question, known) == "system"

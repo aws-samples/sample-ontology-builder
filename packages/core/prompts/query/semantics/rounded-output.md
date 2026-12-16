@@ -1,0 +1,1 @@
+When a person gives a display precision for a calculated measure, include the rounded measure in the returned columns, even when also used to filter or order the rows. Apply thresholds and sorting to the original value unless they specify otherwise. Respect a request to hide it, to return only named columns, or to round an intermediate calculation.
