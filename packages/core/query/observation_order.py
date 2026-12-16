@@ -226,4 +226,6 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         ]
         if any(re.search(rf"\b{re.escape(name)}\b", question, re.I) for name in specified):
             system = system.rstrip() + "\n" + text("query/semantics/rank-before-rounding")
+    if re.search(r"\byears since (?:setup|installation|commissioning)\b", question, re.I):
+        system = system.rstrip() + "\n" + text("query/semantics/service-years")
     return system
