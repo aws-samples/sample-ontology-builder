@@ -539,6 +539,10 @@ def write_sql(
         # The answer shown before it, when there is one: what an edit of it starts from.
         **previous_payload("sql"),
     }
+    if "previous_answer" in payload and re.search(
+        r"\b(?:count|number) of (?:valid |qualifying )?observations?\b", question, re.I
+    ):
+        payload["observation_population"] = text("query/semantics/observation-population")
     if periods:
         payload["periods"] = [p.payload() for p in periods]
     if told := in_hand(snapshot):
