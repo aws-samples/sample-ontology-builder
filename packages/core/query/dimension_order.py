@@ -6,9 +6,10 @@ from core.query.requested_entity import current_display_words
 from core.query.spec import DimensionOrder, QuerySpec
 
 _ORDER = re.compile(
-    r"(?:please )?(?:sort|order)(?: (?:the )?(?:results|rows|groups|output|report|them))?"
-    r" by (?:the )?(?P<label>[\w -]+?) (?:from |in )?"
-    r"(?P<direction>lowest to highest|highest to lowest|(?:ascending|descending)(?: order)?)",
+    r"(?:please )?(?:sort(?:ed)?|order(?:ed)?)"
+    r"(?: (?:the )?(?:results|rows|groups|output|report|them))?"
+    r" by (?:the )?(?P<label>[\w -]+?)(?: (?:from |in )?"
+    r"(?P<direction>lowest to highest|highest to lowest|(?:ascending|descending)(?: order)?))?",
     re.IGNORECASE,
 )
 
@@ -48,6 +49,11 @@ def requested_dimension_order(
             # or direction is ambiguous, leave the authored order alone.
             parts = re.split(r",\s*and\s+|\s+and\s+(?=sort\b|order\b)", clause.strip(), flags=re.I)
             final = parts[-1].strip()
+            # A trailing participial phrase can specify how the returned rows are sorted.
+            if re.match(r"^(?:return|show|list|display)\b", final, re.I):
+                final = re.split(r",\s*(?=(?:sorted|ordered) by )", final, maxsplit=1, flags=re.I)[
+                    -1
+                ]
             found = _ORDER.fullmatch(final) or _LOCAL_ORDER.fullmatch(final)
             if found is None or re.search(
                 r'["“”]|\b(?:if|suppose|example|instead of|never|not|unless)\b', clause, re.I
@@ -58,7 +64,7 @@ def requested_dimension_order(
             if len(indexes) == 1 and not any(m.label.casefold() == label for m in spec.measures):
                 return DimensionOrder(
                     dimension=indexes[0],
-                    descending=found["direction"]
+                    descending=(found["direction"] or "ascending")
                     .lower()
                     .startswith(("highest", "descending", "내림차순", "降順")),
                 )
