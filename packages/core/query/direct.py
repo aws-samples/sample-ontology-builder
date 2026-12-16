@@ -78,8 +78,8 @@ from core.query.grounding import check as grounding_check
 from core.query.joined_text import in_sql as joined_in
 from core.query.like_named import sql_misread
 from core.query.log_base import base_notes
-from core.query.logarithm_base import logarithm_system
 from core.query.notes import Note, note, plain, texts
+from core.query.observation_order import writer_system
 from core.query.path import UNDEFINED_FIELD, PathAnswer, StatedPeriod, Undefined, types_for
 from core.query.previous_answer import (
     Change,
@@ -482,7 +482,7 @@ def fitted_catalog(snapshot: KnowledgeSnapshot, *, question: str = "") -> Fitted
         "direct",
         snapshot,
         lambda shown, taken: "CATALOG " + json.dumps(catalog(shown), ensure_ascii=False),
-        logarithm_system(system_for(snapshot), question, snapshot)
+        writer_system(system_for(snapshot), question, snapshot)
         + BLOCK["text"]
         + json.dumps(tool_spec(), ensure_ascii=False),
         kinds=tuple(k for k in TRIM_ORDER if k != "alike"),
@@ -514,7 +514,7 @@ def write_sql(
 
     fitted = fitted or fitted_catalog(snapshot, question=question)
     system = [
-        {"text": logarithm_system(system_for(snapshot), question, snapshot)},
+        {"text": writer_system(system_for(snapshot), question, snapshot)},
         BLOCK,
         *fitted.blocks(),
     ]

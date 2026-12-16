@@ -26,7 +26,7 @@ from core.query.grounding import catalog_context
 from core.query.held import held_answered, is_document, is_session, with_references
 from core.query.held import reference as held_reference
 from core.query.held import shown as shown_held
-from core.query.logarithm_base import logarithm_system
+from core.query.observation_order import writer_system
 from core.query.prompt_knowledge import description_shown
 from core.query.spec import AlsoAsked, QuerySpec
 from core.query.spec_edit import SpecEdit, edit_of
@@ -462,7 +462,7 @@ def fitted_catalog(
         "intent",
         snapshot,
         shown_catalog,
-        logarithm_system(system_for(snapshot), question, snapshot)
+        writer_system(system_for(snapshot), question, snapshot)
         + BLOCK["text"]
         + (rules() if membership else "")
         + json.dumps(
@@ -811,7 +811,7 @@ def written(
     period_grain = newest_grain(question)
     square_root = square_root_for(snapshot, question, answered)
     system = [
-        {"text": logarithm_system(system_for(snapshot), question, snapshot)},
+        {"text": writer_system(system_for(snapshot), question, snapshot)},
         BLOCK,
         *([{"text": rules()}] if membership else []),
         *compact_catalog_blocks(
