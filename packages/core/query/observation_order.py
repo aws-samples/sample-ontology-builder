@@ -42,6 +42,18 @@ _DAY_DIFFERENCE = re.compile(
 )
 
 
+def _before_after_means(words: str) -> bool:
+    return all(
+        re.search(pattern, words, re.IGNORECASE)
+        for pattern in (
+            r"\b(?:average|mean)\b",
+            r"\b(?:before|previous|baseline)\b",
+            r"\b(?:after|current|follow-up)\b",
+            r"\b(?:change|difference|delta)\b",
+        )
+    )
+
+
 def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> str:
     system = logarithm_system(system, question, snapshot)
     definitions = in_hand(snapshot)
@@ -57,4 +69,8 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         system = system.rstrip() + "\n" + text("query/semantics/quartile-order")
     if any(_COMPLEMENT.search(t.words) and _UNIT_ENDPOINT.search(t.words) for t in definitions):
         system = system.rstrip() + "\n" + text("query/semantics/fraction-scale")
+    if _before_after_means(question) or any(
+        _before_after_means(t.words) for t in in_hand(snapshot, documents=False)
+    ):
+        system = system.rstrip() + "\n" + text("query/semantics/before-after-means")
     return system
