@@ -230,4 +230,8 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         system = system.rstrip() + "\n" + text("query/semantics/service-years")
     if re.search(r"\b[\w-]+[- ]related details\b", question, re.I):
         system = system.rstrip() + "\n" + text("query/semantics/related-details")
+    if re.search(r"\bclassification framework\b", question, re.I) and re.search(
+        r"\b(?:score|scores|rank|ranking)\b", question, re.I
+    ):
+        system = system.rstrip() + "\n" + text("query/semantics/classification-clarification")
     return system
