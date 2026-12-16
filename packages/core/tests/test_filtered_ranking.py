@@ -31,6 +31,13 @@ def test_filter_qualifies_rows_before_the_report_limit():
     [
         (FILTERED, QUESTION.replace("active accounts", "those previously shown accounts")),
         (FILTERED, "Which of those two accounts is active?"),
+        (
+            FILTERED,
+            QUESTION.replace("active accounts", "active accounts in the current result set"),
+        ),
+        (FILTERED, QUESTION.replace("active accounts", "active accounts on this page")),
+        (FILTERED, QUESTION.replace("active accounts", "active accounts from this list")),
+        (FILTERED.replace("ranked AS", "ranked(balance, id, active) AS"), QUESTION),
         (FILTERED.replace("id LIMIT 2", "id LIMIT 1"), QUESTION),
         (FILTERED + " LIMIT 1", QUESTION),
         (

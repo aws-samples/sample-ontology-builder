@@ -13,7 +13,10 @@ _FILTER_REPORT = re.compile(
 )
 _PRIOR_SELECTION = re.compile(
     r"\b(?:those|these|previous(?:ly)?|shown|displayed|original|top|bottom|first|last|among"
-    r"|within|except|instead|already|earlier|returned)\b",
+    r"|within|except|instead|already|earlier|returned|visible|listed)\b"
+    r"|\b(?:in|on|from) (?:this|that|the (?:current|same)) "
+    r"(?:list|report|results?|selection|page|screen|table)\b"
+    r"|\bon (?:the )?screen\b",
     re.IGNORECASE,
 )
 
@@ -65,7 +68,7 @@ def rerank_filtered_report(sql: str, previous: PreviousAnswer, question: str) ->
     ):
         return sql
     cte = next((c for c in after.ctes if c.alias == source.this.name), None)
-    if not cte or not isinstance(cte.this, exp.Select):
+    if not cte or cte.alias_column_names or not isinstance(cte.this, exp.Select):
         return sql
     inner = cte.this
     if (
