@@ -73,4 +73,6 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         _before_after_means(t.words) for t in in_hand(snapshot, documents=False)
     ):
         system = system.rstrip() + "\n" + text("query/semantics/before-after-means")
+    if re.search(r"\bgroup(?:ed|ing)? by (?:[\w-]+ ){0,3}names?\b", question, re.I):
+        system = system.rstrip() + "\n" + text("query/semantics/named-groups")
     return system
