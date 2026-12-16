@@ -81,4 +81,10 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         for words in (question, *(t.words for t in in_hand(snapshot, documents=False)))
     ):
         system = system.rstrip() + "\n" + text("query/semantics/total-row-order")
+    if any(
+        re.search(r"\babsolute (?:value|amount)\b", words, re.I)
+        and re.search(r"\b(?:sum|total)\b[^.!?\n]{0,40}\bnegative\b", words, re.I)
+        for words in (question, *(t.words for t in in_hand(snapshot, documents=False)))
+    ):
+        system = system.rstrip() + "\n" + text("query/semantics/signed-component")
     return system

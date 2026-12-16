@@ -100,3 +100,23 @@ def test_grand_total_order_follows_the_confirmed_sort_request():
         assert "sort the full result including its grand total" in guidance
         assert "such as a footer or the last row" in guidance
     assert writer_system("system", "List the highest totals first.", knowledge) == "system"
+
+
+def test_signed_total_guidance_requires_a_negative_total_and_magnitude():
+    knowledge = snapshot([])
+    question = "Show realized amounts by account."
+    with told_with(
+        [
+            {
+                "term": "ratio",
+                "meaning": "Divide gains by the absolute value of the total negative amounts.",
+            }
+        ]
+    ):
+        guidance = writer_system("system", question, knowledge)
+        assert "Display that signed total" in guidance
+        assert "explicitly requests the magnitude" in guidance
+    assert (
+        writer_system("system", "Show the absolute value of the variance.", knowledge) == "system"
+    )
+    assert writer_system("system", "Show the sum of negative amounts.", knowledge) == "system"
