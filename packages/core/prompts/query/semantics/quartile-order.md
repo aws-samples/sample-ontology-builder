@@ -1,0 +1,1 @@
+When reporting the quartile of a numeric value, the conventional numbering is Q1 for the lowest quarter and Q4 for the highest. Compute quartiles in ascending value order (ntile with lowest=true); display the requested highest values first independently. Follow a person's or document's explicit bucket numbering if it differs.

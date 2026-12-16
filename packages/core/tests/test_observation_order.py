@@ -33,3 +33,15 @@ def test_fixed_day_difference_requires_a_reference_date_in_the_definition():
         [{"term": "overdue", "meaning": "Days overdue is 2025-04-01 minus the due date."}]
     ):
         assert "signed calendar-day difference" in writer_system("system", question, knowledge)
+
+
+def test_quartile_numbering_is_independent_of_display_order():
+    knowledge = snapshot([])
+    question = "Show the ten largest totals."
+    assert writer_system("system", question, knowledge) == "system"
+    with told_with(
+        [{"term": "ranking", "meaning": "Include the score quartile for each account."}]
+    ):
+        prompt = writer_system("system", question, knowledge)
+        assert "Q4 for the highest" in prompt
+        assert "explicit bucket numbering" in prompt

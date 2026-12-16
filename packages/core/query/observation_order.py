@@ -29,6 +29,7 @@ def _per_subject_observation(words: str) -> bool:
     )
 
 
+_QUARTILE = re.compile(r"\bquartiles?\b|사분위|四分位", re.IGNORECASE)
 _FIXED_DAY = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 _DAY_DIFFERENCE = re.compile(
     r"\bdays? (?:overdue|elapsed|between)\b|\b(?:number of )?days? (?:since|until)\b",
@@ -45,4 +46,8 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         system = system.rstrip() + "\n" + text("query/semantics/observation-order")
     if any(_FIXED_DAY.search(t.words) and _DAY_DIFFERENCE.search(t.words) for t in definitions):
         system = system.rstrip() + "\n" + text("query/semantics/fixed-day-difference")
+    if _QUARTILE.search(question) or any(
+        _QUARTILE.search(t.words) for t in in_hand(snapshot, documents=False)
+    ):
+        system = system.rstrip() + "\n" + text("query/semantics/quartile-order")
     return system
