@@ -76,7 +76,11 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
         statements = [
             c.strip() for r in replies for c in re.split(r"(?<=[.!?])\s+|[\n;]+", r.casefold())
         ]
-        clauses = [s for s in statements if re.match(starts, s)]
+        named_pair = (
+            rf"(?:the )?{name} is (?:the )?([\w -]+?) and (?:the )?([\w -]+?) "
+            r'(?:written|joined) as ["“]([^"”]+)["”]\.?'
+        )
+        clauses = [s for s in statements if re.match(starts, s) or re.fullmatch(named_pair, s)]
         if len(clauses) != 1:
             continue
         statement = clauses[0]
@@ -107,7 +111,13 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
         clause = statement.split(", for example", 1)[0]
         if any(t in statement for t in (" as an example", " a draft", " for next", " for another")):
             continue
-        if clause.startswith("your reading of "):
+        declared = re.fullmatch(named_pair, clause)
+        if declared:
+            # Later replies may replace the format. Only a final declaration binds it.
+            if statement != statements[-1]:
+                continue
+            examples = [declared[3]]
+        elif clause.startswith("your reading of "):
             examples = [clause.partition(":")[2].strip().removesuffix(".")]
         else:
             # The literal format must consist only of the two named fields. Its
@@ -125,6 +135,11 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
         for a, an in fields:
             for b, bn in fields:
                 if a is b or a.table != b.table or a.via != b.via or a.column == b.column:
+                    continue
+                if declared and (
+                    declared[1] not in an | {a.label.casefold()}
+                    or declared[2] not in bn | {b.label.casefold()}
+                ):
                     continue
                 for left in an:
                     for right in bn:
@@ -222,8 +237,9 @@ def _project_sql(
         this=exp.DPipe(this=projections[first].copy(), expression=exp.Literal.string(separator)),
         expression=projections[second].copy(),
     )
-    pieces[first] = exp.alias_(expr, "displayed_pair", quoted=True)
-    query.set("expressions", [p for i, p in enumerate(pieces) if i != second])
+    slot, removed = sorted((first, second))
+    pieces[slot] = exp.alias_(expr, "displayed_pair", quoted=True)
+    query.set("expressions", [p for i, p in enumerate(pieces) if i != removed])
     return query.sql(dialect="trino")
 
 
@@ -259,11 +275,7 @@ def projected(
     ):
         return answer, spec
     a, b = cols.index(pair.first), cols.index(pair.second)
-    if (
-        a >= b
-        or any(len(r) != len(raw.columns) for r in raw.rows)
-        or len(raw.rows) != len(answer.rows)
-    ):
+    if any(len(r) != len(raw.columns) for r in raw.rows) or len(raw.rows) != len(answer.rows):
         return answer, spec
     if (
         schema.columns[a].role != "dimension"
@@ -289,14 +301,15 @@ def projected(
     sql = _project_sql(answer.sql, list(raw.columns), raw_a, raw_b, pair.separator)
     if sql is None:
         return answer, spec
-    keep = [i for i in range(len(cols)) if i != b]
+    slot, removed = sorted((a, b))
+    keep = [i for i in range(len(cols)) if i != removed]
     reduced = project_schema(schema, keep)
     if reduced is None:
         return answer, spec
     roles = list(reduced.columns)
-    roles[a] = ColumnRole(role="unknown")
-    columns = [c for i, c in enumerate(cols) if i != b]
-    columns[a] = pair.label
+    roles[slot] = ColumnRole(role="unknown")
+    columns = [cols[i] for i in keep]
+    columns[slot] = pair.label
     rows = []
     for x, y in zip(raw.rows, answer.rows, strict=True):
         vals = [y[i] for i in keep]
@@ -308,11 +321,11 @@ def projected(
             or not right.strip()
         ):
             return answer, spec
-        vals[a] = left + pair.separator + right
+        vals[slot] = left + pair.separator + right
         rows.append(vals)
     types = [answer.column_types[i] for i in keep] if answer.column_types else []
     if types:
-        types[a] = "varchar"
+        types[slot] = "varchar"
     if answer.column_readings:
         return answer, spec
     outputs = [
