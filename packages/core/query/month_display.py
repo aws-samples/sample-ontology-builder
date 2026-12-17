@@ -77,7 +77,8 @@ def _asked(words: Sequence[str], names: set[str], label: str, owners: Collection
     bucket = r"(?:calendar month|year and month|month)"
     source = (
         rf"(?:for the month,? (?:yes, )?use {owner}|group (?:the )?months by {owner}|"
-        rf"use {owner} (?:for|to define) the month|by month i mean (?:the )?{bucket} of {owner})"
+        rf"define (?:the )?month by {owner}|use {owner} (?:for|to define) the month|"
+        rf"by month i mean (?:the )?{bucket} of {owner})"
     )
     style = r"(?:shown|displayed|formatted|written)"
     # A passive output request targets this single monthly dimension; an illustration
