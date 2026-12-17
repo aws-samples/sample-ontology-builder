@@ -961,6 +961,7 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
     definitions, written, metrics = held_to
     held = set(numbers(json.dumps([written, metrics], ensure_ascii=False)))
     from core.query.measurement_windows import held_windows, numerical_operand
+    from core.query.percent_conditions import holds_percentage
 
     missing = []
     for told in definitions:
@@ -971,7 +972,9 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
             else:
                 satisfied = n in held or n in numbers(told.term)
             if not satisfied:
-                missing.append(Unheld("number", told.term, _piece(told.words, n), f"{n:g}"))
+                clause = _piece(told.words, n)
+                if not holds_percentage(snapshot, spec, clause, n):
+                    missing.append(Unheld("number", told.term, clause, f"{n:g}"))
     return missing
 
 
