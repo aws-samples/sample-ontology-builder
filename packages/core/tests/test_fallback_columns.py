@@ -141,3 +141,20 @@ def test_writer_receives_only_the_requested_pair_on_the_same_visible_record():
     assert requested_score_fields(question, fitted_catalog(ambiguous)) == {}
     denied = visible(known, DataScope(denied_columns=frozenset({"warehouse.stock.inspection"})))
     assert requested_score_fields(question, fitted_catalog(denied)) == {}
+
+
+def test_only_current_explicit_category_labels_are_highlighted_for_direct_sql():
+    from core.query.told_parts import told_with
+
+    model = FakeModel({"answerable": True, "sql": "SELECT item_id FROM warehouse.stock"})
+    replies = [
+        {"term": "previous label", "meaning": "Label those 'Old'."},
+        {
+            "term": "condition",
+            "meaning": "Do not label those 'Example'. Label those 'Replacement'.",
+        },
+    ]
+    with told_with(replies, earlier=["previous label"]):
+        write_sql("Which items qualify?", KNOWN, model, "m", date(2026, 12, 15))
+    payload = json.loads(model.calls[0]["messages"][-1]["content"][0]["text"])
+    assert payload["clarified_output_labels"]["statements"] == ["Label those 'Replacement'."]

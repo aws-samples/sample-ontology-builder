@@ -137,6 +137,7 @@ from core.query.told_parts import (
     formulas_asked,
     in_hand,
     mapping_sent,
+    quoted,
     repair,
     unheld,
     unsourced,
@@ -547,6 +548,28 @@ def write_sql(
         payload["periods"] = [p.payload() for p in periods]
     if told := in_hand(snapshot):
         payload["told"] = [d.payload() for d in told]
+    label_choices = list(
+        dict.fromkeys(
+            clause.strip()
+            for reply in in_hand(snapshot, documents=False, earlier=False)
+            for clause in re.split(r"(?<=[.!?])\s+|\n+", reply.words)
+            if re.match(
+                r"\s*(?:please\s+)?label\s+(?:those|these|everything|them|all|each|the)\b",
+                clause,
+                re.I,
+            )
+            and quoted(clause)
+        )
+    )
+    if label_choices:
+        payload["clarified_output_labels"] = {
+            "statements": label_choices,
+            "rule": (
+                "Use the participant's clarified display labels for the "
+                "corresponding categories. An explicit later change to those labels "
+                "takes precedence."
+            ),
+        }
     if examples:
         payload["examples"] = examples
     payload.update(requested_score_fields(question, fitted))
