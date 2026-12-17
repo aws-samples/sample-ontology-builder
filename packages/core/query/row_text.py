@@ -129,7 +129,15 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
             rf"(?:the )?{name} is (?:the )?([\w -]+?) and (?:the )?([\w -]+?) "
             r'(?:written|joined(?: together)?) as ["“]([^"”]+)["”]\.?'
         )
-        clauses = [s for s in statements if re.match(starts, s) or re.fullmatch(named_pair, s)]
+        ordered_pair = (
+            rf'show (?:the )?{name} as one value: ([\w -]+?), then "( (?:->|→|/|\|) )", '
+            r"then ([\w -]+?)\."
+        )
+        clauses = [
+            s
+            for s in statements
+            if re.match(starts, s) or re.fullmatch(named_pair, s) or re.fullmatch(ordered_pair, s)
+        ]
         if confirmed:
             # The last reply answers a clarification specifically about this output.
             clauses = [replies[-1].casefold()]
@@ -164,7 +172,23 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
         if any(t in statement for t in (" as an example", " a draft", " for next", " for another")):
             continue
         declared = re.fullmatch(named_pair, clause)
-        if confirmed:
+        ordered = re.fullmatch(ordered_pair, clause)
+        if ordered:
+            # The example supplies the physical field names independently of the output labels.
+            following = statements[statements.index(statement) + 1 :]
+            example = re.fullmatch(r'for example, "([^"]+)"\.', following[0]) if following else None
+            if not example or any(
+                label.casefold() in s
+                or re.search(
+                    r"\b(?:actually|never mind|scratch that|cancel|disregard|forget that|"
+                    r"keep them apart|two columns|change the separator)\b",
+                    s,
+                )
+                for s in following[1:]
+            ):
+                continue
+            examples = [example[1]]
+        elif confirmed:
             left_name, right_name, separator, short_left, short_right = confirmed
             examples = [left_name + separator + right_name]
         elif declared:
@@ -204,6 +228,12 @@ def _asked_pair(spec: QuerySpec, snapshot: KnowledgeSnapshot, question: str) -> 
                 if declared and (
                     declared[1] not in an | {a.label.casefold()}
                     or declared[2] not in bn | {b.label.casefold()}
+                ):
+                    continue
+                if ordered and (
+                    ordered[1] != a.label.casefold()
+                    or ordered[3] != b.label.casefold()
+                    or examples[0] != a.column.casefold() + ordered[2] + b.column.casefold()
                 ):
                     continue
                 left_names, right_names = an, bn

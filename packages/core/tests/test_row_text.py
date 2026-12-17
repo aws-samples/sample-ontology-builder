@@ -284,3 +284,30 @@ def test_named_pair_allows_one_concrete_example_after_the_declaration():
     ):
         with told_with([dict(term="Link Label", meaning=reply)]):
             assert _asked_pair(QuerySpec.model_validate(SPEC), SNAP, TASK) is None
+
+
+ORDERED_DESKS = 'Show the Link Label as one value: Sender, then " -> ", then Receiver.'
+
+
+@pytest.mark.parametrize(
+    "example,expected",
+    [
+        ("sending -> receiving", True),
+        ("receiving -> sending", False),
+        ("sending / receiving", False),
+    ],
+)
+def test_ordered_pair_and_physical_example_must_agree(example, expected):
+    reply = f'{ORDERED_DESKS} For example, "{example}".'
+    with told_with([dict(term="handoff", meaning=reply)]):
+        pair = _asked_pair(QuerySpec.model_validate(SPEC), SNAP, TASK)
+    assert bool(pair) == expected
+
+
+@pytest.mark.parametrize(
+    "revision", ["Never mind.", "Scratch that.", "Actually, keep them apart.", "Use two columns."]
+)
+def test_withdrawing_an_explicit_ordered_pair_restores_the_original_columns(revision):
+    reply = f'{ORDERED_DESKS} For example, "sending -> receiving".'
+    with told_with([dict(term="handoff", meaning=f"{reply} {revision}")]):
+        assert _asked_pair(QuerySpec.model_validate(SPEC), SNAP, TASK) is None
