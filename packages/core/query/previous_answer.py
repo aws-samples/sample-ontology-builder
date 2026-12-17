@@ -112,6 +112,11 @@ def following(
         _previous.reset(token)
 
 
+def unanswered_question() -> str:
+    request = _unanswered.get()
+    return request.question if request else ""
+
+
 def previous_answer() -> PreviousAnswer | None:
     return _previous.get()
 
