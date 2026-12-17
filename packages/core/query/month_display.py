@@ -77,9 +77,15 @@ def _asked(words: Sequence[str], names: set[str], label: str, owners: Collection
     bucket = r"(?:calendar month|year and month|month)"
     source = (
         rf"(?:for the month,? (?:yes, )?use {owner}|group (?:the )?months by {owner}|"
-        rf"define (?:the )?month by {owner}|use {owner} (?:for|to define) the month|"
+        rf"define (?:the )?month by {owner}|grouping by {owner} is fine|"
+        rf"use {owner} (?:for|to define) the month|"
         rf"by month i mean (?:the )?{bucket} of {owner})"
     )
+    if qualified:
+        source = (
+            rf"(?:{source}|(?:a|an|the) (?:{qualified})'s month "
+            rf"(?:comes from|is based on) its {field})"
+        )
     style = r"(?:shown|displayed|formatted|written)"
     # A passive output request targets this single monthly dimension; an illustration
     # is meaningful only after explicit presentation language, never as a predicate.
@@ -103,6 +109,18 @@ def _asked(words: Sequence[str], names: set[str], label: str, owners: Collection
     )
     accepted = False
     for raw in words:
+        # Resolve "it" only across two adjacent sentences that identify the month
+        # and explicitly request an output format. A new subject breaks the link.
+        raw = re.sub(
+            rf"(?im)(^|(?<=[.!?])\s+)((?:the )?{field}) is fine for the month\.\s+"
+            rf"(?:show|display|format) it as ({_FORMAT})(?:, for example ({_EXAMPLE}))?\.",
+            lambda m: (
+                f"{m[1]}use {m[2]} for the month, shown as {m[3]}"
+                + (f", like {m[4]}" if m[4] else "")
+                + "."
+            ),
+            raw,
+        )
         for part in re.split(r"(?<=[.!?])\s+|[。\uff01\uff1f\n;]+", raw):
             clause = (
                 part.strip()
@@ -197,10 +215,26 @@ def _source_names(spec: QuerySpec, snapshot: KnowledgeSnapshot) -> tuple[set[str
     def owners(label: str, name: str) -> set[str]:
         return {name.casefold(), *re.split(r"\s+(?:and|&)\s+", label.strip().casefold())}
 
-    subjects = owners(table.label, table.name)
+    table_names = {source.name.casefold() for source in snapshot.tables}
+
+    def subject_names(source) -> set[str]:
+        names = owners(source.label, source.name)
+        # An unspaced compound name may end in another complete catalog table name.
+        # Use its first component only if there is one unambiguous decomposition.
+        name = source.name.casefold()
+        parts = {
+            name[: -len("and" + tail)]
+            for tail in table_names
+            if name.endswith("and" + tail) and len(name) - len(tail) - 3 >= 3
+        }
+        if len(parts) == 1:
+            names.update(parts)
+        return names
+
+    subjects = subject_names(table)
     for other in snapshot.tables:
         if other.id != table.id:
-            subjects -= owners(other.label, other.name)
+            subjects -= subject_names(other)
     return fields, subjects
 
 
