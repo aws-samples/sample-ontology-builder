@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from application.knowledge.project_graph_store import GraphChanged
 from application.projects.access import Role, require, require_whole_data
+from core.languages import Language
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.documents import permitted_document
 from knoria_api.projects import Repository as ProjectRepo
@@ -87,7 +88,7 @@ def document_connections(
     response: Response,
     principal: CurrentPrincipal,
     projects: ProjectRepo,
-    language: Literal["ko", "en", "ja"] = "ko",
+    language: Language = "ko",
 ) -> dict[str, Any]:
     """What one document is connected to: the data it names and the documents that name
     the same data, things or terms (core.project_graph.document_links), its definitions as
@@ -231,7 +232,7 @@ def data_connections(
 class MeaningAsked(BaseModel):
     other: str = Field(min_length=1, max_length=200)
     term: str = Field(min_length=1, max_length=200)
-    language: Literal["ko", "en", "ja"] = "ko"
+    language: Language = "ko"
     # The two statements compared (their graph nodes, as the connections show them): of a
     # term the other document states twice in other words, the pair the reader asked of.
     own: str = Field(default="", max_length=500)

@@ -21,13 +21,11 @@ from application.mcp_oauth.state import Change, Key, Snapshot, StateStore
 from application.mcp_oauth.tokens import SCOPE, Tokens, secret_digest
 from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
+from core.languages import LANGUAGES, Language
 from knoria_mcp.oauth_clients import Clients, RegisteredClient, metadata_hash
 
 FLOW_SECONDS = 600
 SESSION_SECONDS = 1800
-
-
-LANGUAGES = ("ko", "en", "ja")
 
 
 class Cipher(Protocol):
@@ -75,7 +73,7 @@ class LoginFlow(Record):
     upstream_digest: str | None = None
     upstream_started_at: int | None = None
     owner: str | None = None
-    language: Literal["ko", "en", "ja"] = "en"
+    language: Language = "en"
     owner_label: str | None = None
     project_hint: str | None = None
 
@@ -112,7 +110,7 @@ class Logins:
         client: RegisteredClient,
         params: AuthorizationParams,
         *,
-        language: Literal["ko", "en", "ja"] = "en",
+        language: Language = "en",
         project_hint: str | None = None,
         browser_slot: int = 0,
     ) -> str:

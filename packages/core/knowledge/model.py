@@ -33,6 +33,9 @@ from core.analysis.json_text import JsonField, read_apart, written_apart
 from core.analysis.time_character import TimeCharacter
 from core.knowledge.identifiers import IdentifierFormat
 from core.knowledge.reference_reviews import ReferenceCase, ReferenceReview
+from core.languages import LANGUAGE_NAMES as LANGUAGE_NAMES
+from core.languages import LANGUAGES as LANGUAGES
+from core.languages import Language as Language
 from core.query.join_contract import JoinVerification
 from core.sources.value_semantics import Meaning as ValueMeaning
 from core.sources.value_semantics import (
@@ -79,19 +82,6 @@ class Persisted(BaseModel):
         self.__pydantic_extra__ = {}
         self.__pydantic_fields_set__.difference_update(extra)
         return self
-
-
-# The languages knowledge is written in: a project's own (application/projects) and each
-# item's forms (TextForm). Kept as text where it is stored (KnowledgeSnapshot.base_language,
-# the keys of `i18n`), so a release that knows fewer reads one written in more.
-LANGUAGES = ("ko", "en", "ja")
-# Each language as a prompt (in English) and a schema written in Korean name it.
-LANGUAGE_NAMES = {
-    "ko": ("Korean", "한국어"),
-    "en": ("English", "영어"),
-    "ja": ("Japanese", "일본어"),
-}
-Language = Literal["ko", "en", "ja"]
 
 
 class TextForm(Persisted):

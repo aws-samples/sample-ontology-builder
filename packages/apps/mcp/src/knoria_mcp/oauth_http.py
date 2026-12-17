@@ -9,7 +9,7 @@ import logging
 import re
 import secrets
 from collections.abc import Awaitable, Callable
-from typing import Any, Literal, cast
+from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from mcp.server.auth.handlers.authorize import AuthorizationHandler
@@ -38,6 +38,7 @@ from application.mcp_oauth.rate_limits import RateLimited, ingress_limits
 from application.mcp_oauth.state import Change, Key
 from application.mcp_oauth.tokens import SCOPE, InvalidGrant
 from application.refusals import Refused
+from core.languages import Language
 from knoria_mcp.oauth_client_cache import MetadataUnavailable
 from knoria_mcp.oauth_login import BadLogin
 from knoria_mcp.oauth_pages import consent_page, failure_page
@@ -110,7 +111,7 @@ PUBLIC_CORS = {
 LANGUAGE_COOKIE = "__Host-knoria-language"
 
 
-def language(request: Request) -> Literal["ko", "en", "ja"]:
+def language(request: Request) -> Language:
     # Chosen on this page, then the person's choice kept in this browser (here or in the
     # web app, LANGUAGE_COOKIE), then the app's hint, then the browser's own language.
     preference = (

@@ -4,7 +4,6 @@ changes go into the person's draft, reviewed with their impact (knowledge_impact
 `focus`) and applied or proposed like every edit."""
 
 from datetime import UTC, datetime
-from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -14,6 +13,7 @@ from application.knowledge.knowledge_store import load_snapshot
 from application.projects.access import Role, require_whole_data
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import QuestionRepository
+from core.languages import Language
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge import Knowledge
 from knoria_api.projects import Repository as ProjectRepo
@@ -27,7 +27,7 @@ class FixInput(BaseModel):
     # What the person saw is wrong, in their words (optional): read before the answer.
     note: str = Field(default="", max_length=1000)
     # The screen's language: what the filler says when the note tells none.
-    language: Literal["ko", "en", "ja"] | None = None
+    language: Language | None = None
 
 
 @router.post("/{question_id}/fix")

@@ -19,6 +19,7 @@ import json
 import re
 from pathlib import Path
 
+from core.languages import LANGUAGES
 from core.query.code_values import SAID as VALUE_UNCHECKED
 from core.query.notes import KO as NOTES
 from core.query.over_columns import SAID as OVER_COLUMN
@@ -721,7 +722,6 @@ PERSON = frozenset(
     }
 )
 
-LANGUAGES = ("ko", "en", "ja")
 SAID: dict[str, dict[str, str]] = {
     language: json.loads(
         (Path(__file__).with_name("refusal_texts") / f"{language}.json").read_text("utf-8")

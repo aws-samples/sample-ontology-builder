@@ -16,13 +16,13 @@ from pydantic import BaseModel, Field
 from application.artifacts import ArtifactStore
 from core import prompts
 from core.knowledge.proposal_identity import fingerprint
+from core.languages import LANGUAGE_NAMES
 from core.response_language import ResponseLanguage
 
 # Who calls the model here (adapters/tests/test_aws_calls): the API, on a person's asking.
 RUNS_AS = {"TermMeanings": ("api",)}
 VERSION = "term-meaning-1"
 TOOL = "record_meaning"
-LANGUAGES = {"en": "English", "ja": "Japanese", "ko": "Korean"}
 # A definition is a statement's text: bounded as the graph shows it.
 MOST_CHARS = 2000
 
@@ -57,7 +57,7 @@ def request(model: str, term: str, a: str, b: str, language: ResponseLanguage) -
                     {
                         "text": json.dumps(
                             {
-                                "language": LANGUAGES[language],
+                                "language": LANGUAGE_NAMES[language][0],
                                 "term": term[:200],
                                 "definitions": [a[:MOST_CHARS], b[:MOST_CHARS]],
                             },

@@ -267,13 +267,12 @@ def asked(
     """What the question finds: the cases in order, the wanted one's rank, its best word
     rank and cosine against the nearest other case's, the cases shown and how long."""
     from application.knowledge.knowledge_search import EXAMPLE
-    from application.questions.verified_examples import NEAR, Current, Reader
+    from application.questions.verified_examples import NEAR, Current, Reader, ranked_cases
     from application.search.search_index import KNOWLEDGE, All, Eq, In, SearchQuery
 
     began = time.monotonic()
-    found = index.found(project, question)
-    found_ms = round((time.monotonic() - began) * 1000)
-    order = [by_case.get(case, case) for case, _ in found]
+    from core.search.fusion import fuse
+
     vector = index.embed(question, "TEXT_RETRIEVAL")
     raw = index.index_records.search(
         KNOWLEDGE,
@@ -285,6 +284,47 @@ def asked(
             size=20,
         ),
     )
+
+    found_ms = round((time.monotonic() - began) * 1000)
+    records = {case.id: case for case in examples.cases.list(project)}
+    near = [hit for hit in raw.meaning if hit.score >= NEAR]
+    channels = {"words": raw.words, "meaning": near}
+    cases_by_key = {hit.key: hit.fields["item_id"] for hits in channels.values() for hit in hits}
+    baseline = {}
+    for hit in fuse({name: [h.key for h in hits] for name, hits in channels.items()}):
+        baseline.setdefault(cases_by_key[hit.key], []).append(hit.key)
+    candidate = ranked_cases(
+        raw.words, raw.meaning, lambda case: records[case].indexed if case in records else ()
+    )
+
+    def valid(ranking):
+        return [
+            by_case[case]
+            for case, keys in ranking
+            if case in records
+            and not examples.excluded(records[case], keys, asker, Current(snapshot, []))
+        ]
+
+    order = valid(candidate)
+    comparison = {}
+    for arm, ordered in (("before", valid(baseline.items())), ("after", order)):
+        rank = ordered.index(wanted) + 1 if wanted in ordered else None
+        comparison[arm] = {
+            "valid_candidates": len(ordered),
+            "rank": rank,
+            "recall_at_6": int(bool(rank and rank <= 6)) if wanted else None,
+            "reciprocal_rank": (1 / rank if rank else 0) if wanted else None,
+            "every_case_recall_at_3": int(bool(rank and rank <= 3)) if wanted else None,
+        }
+    channel_counts = {}
+    for name, hits in (("words", raw.words), ("meaning", raw.meaning)):
+        unique = len({hit.fields["item_id"] for hit in hits})
+        channel_counts[name] = {
+            "records": len(hits),
+            "unique_cases": unique,
+            "eligible_records": len(channels[name]),
+            "duplicate_rate": 1 - unique / len(hits) if hits else None,
+        }
 
     def best(hits: list[Any], mine: bool) -> tuple[int | None, float | None]:
         for rank, hit in enumerate(hits, start=1):
@@ -303,6 +343,8 @@ def asked(
     return {
         "question": question,
         "wanted": wanted,
+        "comparison": comparison,
+        "channels": channel_counts,
         "found": order,
         "rank": order.index(wanted) + 1 if wanted in order else None,
         "words_rank": words_rank,

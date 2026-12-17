@@ -3,7 +3,6 @@
 import asyncio
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Literal
 
 from mcp.server.auth.provider import (
     AccessToken,
@@ -21,6 +20,7 @@ from pydantic import AnyUrl
 from application.mcp_oauth.connections import AuditContext
 from application.mcp_oauth.rate_limits import Limit, RateLimits, client_limit
 from application.mcp_oauth.tokens import SCOPE, InvalidGrant, Tokens
+from core.languages import Language
 from knoria_mcp.oauth_clients import Clients, RegisteredClient
 from knoria_mcp.oauth_login import BadLogin, Logins
 from knoria_mcp.oauth_names import ReservedName
@@ -33,7 +33,7 @@ class RequestContext:
     parameters: dict[str, str]
     audit: AuditContext
     ip_fingerprint: str
-    language: Literal["ko", "en", "ja"] = "en"
+    language: Language = "en"
     project_hint: str | None = None
     browser_slot: int = 0
     charged_clients: set[str] = field(default_factory=set)

@@ -215,6 +215,9 @@ class EvaluationExamples:
     def get(self, project_id: str, verified_id: str) -> VerifiedQuery | None:
         return None if self.held_out else self.source.get(project_id, verified_id)
 
+    def get_many(self, project_id: str, ids: tuple[str, ...]) -> dict[str, VerifiedQuery]:
+        return {} if self.held_out else self.source.get_many(project_id, ids)
+
     def create(self, verified: VerifiedQuery) -> VerifiedQuery:
         raise RuntimeError("평가는 학습 예시를 저장하지 않습니다.")
 

@@ -408,6 +408,8 @@ def test_verified_queries_read_back_newest_first_and_go_when_deleted(kind):
 
     assert unwritten(verified.get("p", "verified-1")) == made[0]
     assert verified.get("p", "verified-2") is None
+    group = verified.get_many("p", ("verified-3", "verified-2", "verified-3"))
+    assert {key: unwritten(case) for key, case in group.items()} == {"verified-3": made[2]}
     assert [v.id for v in verified.list("p")] == ["verified-3", "verified-1"]
 
 

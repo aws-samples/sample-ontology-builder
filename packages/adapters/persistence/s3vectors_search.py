@@ -18,6 +18,7 @@ search of many documents at their versions is a filter on `current`, which the d
 search keeps on every record (SearchIndex.marks_current), not a list of every version.
 """
 
+import logging
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable
@@ -119,10 +120,20 @@ def japanese(text: str) -> bool:
     return bool(_JAPANESE.search(text)) or (bool(_HAN.search(text)) and not _HANGUL.search(text))
 
 
+def _validate_text_keys(keys: list[str], context: str) -> None:
+    if len(keys) > MAX_TEXT_FIELDS or len(set(keys)) != len(keys):
+        logging.getLogger(__name__).error(
+            "s3vectors.invalid_text_keys context=%s count=%d", context, len(keys)
+        )
+        raise ValueError(f"{context} requires at most {MAX_TEXT_FIELDS} distinct metadata keys")
+
+
 def configuration(name: str) -> dict[str, Any]:
     """The index's metadata configuration: its text fields kept out of filters (they are
     larger than a filterable value) and searched as words by their analyzers."""
     texts = [key for field in TEXTS[name].values() for key, _ in field]
+    _validate_text_keys(texts, f"{name} non-filterable keys")
+    _validate_text_keys([*texts, *EXACT[name]], f"{name} text search configurations")
     return {
         "nonFilterableMetadataKeys": texts,
         "textSearchConfigurations": [
@@ -408,6 +419,7 @@ class S3VectorsQuery:
         if texts:
             asked["words"] = {"queryTexts": texts, "returnScores": True, "filter": scope}
         if query.exact:
+            _validate_text_keys(list(query.exact_fields), f"{name} exact query")
             exact = translated(All((query.filter, AnyOf(tuple(
                 In(f, tuple(query.exact)) for f in query.exact_fields
             )))))  # fmt: skip
@@ -457,7 +469,8 @@ class S3VectorsQuery:
                 for key, language in copies
                 if language != "ja" or written_in_japanese
             ]
-        return texts[:MAX_TEXT_FIELDS]
+        _validate_text_keys([item["metadataKey"] for item in texts], f"{name} query")
+        return texts
 
     def _ranked(
         self, name: str, index: str, kind: str, arguments: dict[str, Any], size: int
