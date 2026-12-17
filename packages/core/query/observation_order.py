@@ -156,6 +156,18 @@ def _related_names(question: str, snapshot: KnowledgeSnapshot) -> list[str]:
     return routes
 
 
+def _documented_route(snapshot: KnowledgeSnapshot, name: str) -> bool:
+    definitions = [
+        item for item in snapshot._document_definitions if item.word.casefold() == name.casefold()
+    ]
+    meanings = {item.meaning for item in definitions}
+    return (
+        len(meanings) == 1
+        and any(item.citations for item in definitions)
+        and bool(re.search(r"""['"]\w+ (?:->|→|/|\|) \w+['"]""", definitions[0].meaning))
+    )
+
+
 def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> str:
     system = logarithm_system(system, question, snapshot)
     if re.search(
@@ -165,12 +177,14 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         re.I,
     ):
         system = system.rstrip() + "\n" + text("query/semantics/ranked-string")
-    if re.search(
-        r"\b(?:list|show|display|include|return)\b[^.!?;\n]{0,180}"
-        r"\b(?:transfer|delivery|travel|shipment) (?:path|route)\b",
+    route = re.search(
+        r"\b(?:list|show|display|include|return)\b[^.!?;\n]{0,180}?"
+        r"\b(?P<name>(?:transfer|delivery|travel|shipment) (?:path|route))\b"
+        r"(?P<string> as (?:a |one )?single string\b)?",
         question,
         re.I,
-    ):
+    )
+    if route and not (route["string"] and _documented_route(snapshot, route["name"])):
         system = system.rstrip() + "\n" + text("query/semantics/route-display")
     definitions = in_hand(snapshot)
     if _per_subject_observation(question) or any(

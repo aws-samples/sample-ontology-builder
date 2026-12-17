@@ -279,3 +279,23 @@ def test_discrete_age_groups_require_a_yearly_grouping_request():
         assert "numeric count of anniversaries" in writer_system("base", "Compare panels.", known)
     assert writer_system("base", "Group by region and show fractional age.", known) == "base"
     assert writer_system("base", "Show age in whole years for one item.", known) == "base"
+
+
+def test_cited_unambiguous_route_format_already_answers_the_format_question():
+    from core.knowledge.document_definitions import DocumentDefinition
+
+    known = snapshot([])
+    definition = DocumentDefinition(
+        word="Shipment route",
+        meaning="Use 'sender -> receiver'.",
+        document_id="guide",
+        document_name="Guide",
+        citations=["guide:1"],
+    )
+    question = "List the shipment route as a single string."
+    known._document_definitions = [definition]
+    assert writer_system("base", question, known) == "base"
+    known._document_definitions.append(
+        definition.model_copy(update={"meaning": "Use 'receiver -> sender'."})
+    )
+    assert "endpoint order and separator" in writer_system("base", question, known)
