@@ -23,7 +23,7 @@ Synthetic words only. The account the profile answers as must be `account`.
 import json
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
@@ -290,14 +290,14 @@ def asked(
     near = [hit for hit in raw.meaning if hit.score >= NEAR]
     channels = {"words": raw.words, "meaning": near}
     cases_by_key = {hit.key: hit.fields["item_id"] for hits in channels.values() for hit in hits}
-    baseline = {}
+    baseline: dict[str, list[str]] = {}
     for hit in fuse({name: [h.key for h in hits] for name, hits in channels.items()}):
         baseline.setdefault(cases_by_key[hit.key], []).append(hit.key)
     candidate = ranked_cases(
         raw.words, raw.meaning, lambda case: records[case].indexed if case in records else ()
     )
 
-    def valid(ranking):
+    def valid(ranking: Iterable[tuple[str, Iterable[str]]]) -> list[str]:
         return [
             by_case[case]
             for case, keys in ranking
