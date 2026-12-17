@@ -758,3 +758,45 @@ def test_square_root_keeps_the_inner_table_and_the_order_of_aggregation_in_the_o
     assert got.actual[0][0] == pytest.approx(
         ((10 * 0.5) ** 0.5 + (25 * 0.25) ** 0.5 + (1 * 0.5) ** 0.5) / 3
     )
+
+
+def test_root_preserves_positive_float_bits_and_omits_values_outside_its_domain():
+    import math
+    import struct
+
+    source = table(
+        "net.sessions",
+        [
+            column("session_id", "string", "identifier"),
+            column("reading", "double", "measure"),
+        ],
+    )
+    values = {
+        "ordinary": 0.12345678901234567,
+        "large": 1.7976931348623157e308,
+        "tiny": 5e-324,
+        "zero": 0.0,
+        "negative_zero": -0.0,
+        "negative": -1.0,
+        "nan": float("nan"),
+        "infinity": float("inf"),
+        "negative_infinity": float("-inf"),
+        "missing": None,
+    }
+    known = snapshot([source])
+    single = {"sqrt": col("reading")}
+    nested = {"sqrt": {"sqrt": single}}
+    written = spec(
+        figure(single, label="once"),
+        figure(nested, label="nested"),
+        dimensions=BY_SESSION,
+    )
+    _, rows = answered(written, known, {"net.sessions": list(values.items())})
+    assert {name for name, *_ in rows} == set(values)
+    for name, once, three in rows:
+        x = values[name]
+        if x is None or math.isnan(x) or x < 0:
+            assert once is None and three is None
+        else:
+            assert struct.pack(">d", once) == struct.pack(">d", math.sqrt(x))
+            assert struct.pack(">d", three) == struct.pack(">d", math.sqrt(math.sqrt(math.sqrt(x))))

@@ -376,11 +376,28 @@ def expression_sql(
             default=number_of(e.otherwise) if e.otherwise is not None else None,
         )
     if isinstance(e, BoundSquareRoot):
-        value = expression_sql(ref, e.value, condition)
-        # Negative inputs yield NaN in Trino. A NULLIF after the root leaves one
-        # copy of its operand, even for nested roots. TRY also handles engines
-        # that report the negative argument as an evaluation error.
-        return fragment("NULLIF(TRY(SQRT(CAST(:v AS DOUBLE))), CAST('NaN' AS DOUBLE))", v=value)
+        # A nested root propagates an invalid operand through every outer root.
+        # Keep the actual sequence of SQRT operations and guard its result once.
+        operand = e.value
+        levels = 1
+        while isinstance(operand, BoundSquareRoot):
+            levels += 1
+            operand = operand.value
+        value = cast(expression_sql(ref, operand, condition), "DOUBLE")
+        if isinstance(operand, BoundColumn | BoundNumber):
+            value = fragment("IF(:v BETWEEN 0E0 AND CAST('Infinity' AS DOUBLE), :v)", v=value)
+            for _ in range(levels):
+                value = fragment("SQRT(:v)", v=value)
+            return value
+        value = fragment("TRY(SQRT(:v))", v=value)
+        for _ in range(levels - 1):
+            value = fragment("SQRT(:v)", v=value)
+        # Athena compares NaN unequal to itself. Use the engine's own spelling;
+        # finite DOUBLEs round-trip through VARCHAR, including subnormal values.
+        return fragment(
+            "CAST(NULLIF(CAST(:v AS VARCHAR), CAST(CAST('NaN' AS DOUBLE) AS VARCHAR)) AS DOUBLE)",
+            v=value,
+        )
     left = expression_sql(ref, e.left, condition)
     right = expression_sql(ref, e.right, condition)
     if e.op == "/":
