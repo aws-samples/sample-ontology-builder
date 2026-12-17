@@ -215,7 +215,13 @@ def test_related_display_name_follows_the_requested_table_and_verified_role():
     assert "d.departments.caption" in writer_system("system", requested, known)
     assert writer_system("system", "List shipment patterns and their details.", known) == "system"
     assert writer_system("system", "List shipments by ID.", known) == "system"
-    known._scoped = True
+    from core.query.previous_answer import UnansweredRequest, following
+
+    with following(None, unanswered=UnansweredRequest(requested, ())):
+        assert "d.departments.caption" in writer_system("system", "Also show shipping cost.", known)
+        assert writer_system("system", "Start over and count invoices.", known) == "system"
+        known._scoped = True
+        assert writer_system("system", "Also show shipping cost.", known) == "system"
     assert writer_system("system", requested, known) == "system"
 
 

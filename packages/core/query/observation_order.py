@@ -5,6 +5,7 @@ import re
 from core.knowledge.model import KnowledgeSnapshot
 from core.prompts import text
 from core.query.logarithm_base import logarithm_system
+from core.query.previous_answer import unanswered_question
 from core.query.told_parts import in_hand
 
 _OBSERVATION = re.compile(
@@ -208,8 +209,14 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         for t in in_hand(snapshot, documents=False, earlier=False)
     ):
         system = system.rstrip() + "\n" + text("query/semantics/rounded-output")
-    if re.search(r"\b(?:their|its) details\b", question, re.I):
-        routes = _related_names(question, snapshot)
+    details = re.compile(r"\b(?:their|its) details\b", re.I)
+    detail_request = question
+    if not details.search(question) and re.match(
+        r"\s*(?:also (?:show|include|add)|in addition)\b", question, re.I
+    ):
+        detail_request = unanswered_question()
+    if details.search(detail_request):
+        routes = _related_names(detail_request, snapshot)
         if routes:
             system = "\n".join([system.rstrip(), text("query/semantics/related-display"), *routes])
     if re.search(
