@@ -271,3 +271,11 @@ def test_request_for_route_output_distinguishes_a_path_from_its_endpoint_columns
     assert "endpoint order and separator" in asked
     assert "separate columns" in asked
     assert writer_system("base", "Filter by shipment route. List the order IDs.", known) == "base"
+
+
+def test_discrete_age_groups_require_a_yearly_grouping_request():
+    known = snapshot([])
+    with told_with([{"term": "age", "meaning": "Groups by panel age in whole years."}]):
+        assert "numeric count of anniversaries" in writer_system("base", "Compare panels.", known)
+    assert writer_system("base", "Group by region and show fractional age.", known) == "base"
+    assert writer_system("base", "Show age in whole years for one item.", known) == "base"
