@@ -68,7 +68,20 @@ def test_words_of_other_readings_are_asked_together_by_the_writer_s_question_wit
     assert [w.term for w in found.clarification.also] == [THIRD]
     # An option answers one word: asking several, each is answered in words.
     assert found.clarification.options == []
-    assert found.message == f"How are {WORD} and the others computed?"
+    assert found.message == (
+        f"How are {WORD} and the others computed? Please also clarify what you mean by '{THIRD}'."
+    )
+
+
+def test_mixed_question_keeps_terms_already_named_and_adds_missing_terms_once():
+    raw = _clarify([{"term": THIRD}, {"term": OTHER, "reads_as": "computed"}])
+    original = f"How is {WORD} measured for STEADY   SIGNALS?"
+    raw["clarify"]["question"] = original
+    found = as_asked(QuerySpec.model_validate(raw), None)
+    assert found.clarify.question.startswith(original)
+    assert found.clarify.question.count(OTHER) == 1
+    assert found.clarify.question.casefold().count("steady") == 1
+    assert as_asked(found, None).clarify.question == found.clarify.question
 
 
 def test_a_choice_and_a_proposal_are_asked_alone():
