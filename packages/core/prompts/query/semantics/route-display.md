@@ -1,0 +1,1 @@
+A requested route may be one display value assembled from endpoint fields. Determine its output shape, endpoint order and separator from the participant or a visible definition. If that formatting is unresolved, clarify it together with the other unresolved conditions. Preserve a request for separate columns when stated.

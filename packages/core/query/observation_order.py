@@ -165,6 +165,13 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         re.I,
     ):
         system = system.rstrip() + "\n" + text("query/semantics/ranked-string")
+    if re.search(
+        r"\b(?:list|show|display|include|return)\b[^.!?;\n]{0,180}"
+        r"\b(?:transfer|delivery|travel|shipment) (?:path|route)\b",
+        question,
+        re.I,
+    ):
+        system = system.rstrip() + "\n" + text("query/semantics/route-display")
     definitions = in_hand(snapshot)
     if _per_subject_observation(question) or any(
         _per_subject_observation(t.words) for t in definitions
