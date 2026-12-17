@@ -247,6 +247,16 @@ def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> st
         ]
         if any(re.search(rf"\b{re.escape(name)}\b", question, re.I) for name in specified):
             system = system.rstrip() + "\n" + text("query/semantics/rank-before-rounding")
+    if any(
+        re.search(
+            r"\b(?:group(?:s|ed|ing)? by [^.?!;\n]{0,60}?(?:whole|completed|full) years?"
+            r"|each (?:whole |completed |full )?year of age is (?:its own|a separate) group)\b",
+            words,
+            re.I,
+        )
+        for words in (question, *(t.words for t in in_hand(snapshot, documents=False)))
+    ):
+        system = system.rstrip() + "\n" + text("query/semantics/whole-year-groups")
     if re.search(r"\byears since (?:setup|installation|commissioning)\b", question, re.I):
         system = system.rstrip() + "\n" + text("query/semantics/service-years")
     if re.search(r"\b[\w-]+[- ]related details\b", question, re.I):
