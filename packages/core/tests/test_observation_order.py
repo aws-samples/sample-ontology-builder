@@ -263,3 +263,11 @@ def test_ranked_subjects_joined_into_a_string_use_the_inner_ranking():
     assert "inside the list aggregate" in writer_system("base", ask, known)
     separate = "List each store and its tags joined into one string. Show the top 4 stores."
     assert writer_system("base", separate, known) == "base"
+
+
+def test_request_for_route_output_distinguishes_a_path_from_its_endpoint_columns():
+    known = snapshot([])
+    asked = writer_system("base", "List the shipment route for each order.", known)
+    assert "endpoint order and separator" in asked
+    assert "separate columns" in asked
+    assert writer_system("base", "Filter by shipment route. List the order IDs.", known) == "base"
