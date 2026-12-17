@@ -137,6 +137,23 @@ def test_writer_receives_only_the_requested_pair_on_the_same_visible_record():
         "Use my thresholds to assign a grade to the QC-7 score.",
     ):
         assert requested_score_fields(text, fitted_catalog(known)) == {}
+    for words, reminder in (
+        (question, True),
+        ("Use my thresholds to assign a grade to the QC-7 score.", False),
+        ("Show the QC-7 score without its grade.", False),
+    ):
+        retry = FakeModel({"answerable": True, "sql": "SELECT 1"})
+        write_sql(
+            words,
+            known,
+            retry,
+            "m",
+            date(2026, 12, 16),
+            failed=("SELECT missing_name", "Unknown column"),
+        )
+        feedback = retry.calls[0]["messages"][-1]["content"][0]["text"]
+        assert ("Return the single requested category" in feedback) is reminder
+        assert ("$.audit.qc7_grade" in feedback) is reminder
     ambiguous = snapshot([source, table("warehouse.another", [col])])
     assert requested_score_fields(question, fitted_catalog(ambiguous)) == {}
     denied = visible(known, DataScope(denied_columns=frozenset({"warehouse.stock.inspection"})))

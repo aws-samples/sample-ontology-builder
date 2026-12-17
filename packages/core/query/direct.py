@@ -582,6 +582,15 @@ def write_sql(
     )
     if failed:
         sql, error = failed
+        if pair := payload.get("stored_score_fields"):
+            error += (
+                "\nThe catalog pairs these two fields on the same record: "
+                f"{pair['score']} and {pair['classification']}. Keep both in the "
+                "corrected report when the person requests the recorded score and its category. "
+                "Return the single requested category from that record. Only add a separately "
+                "calculated category when the person asked for both. If their requested "
+                "classification uses custom thresholds, apply those thresholds."
+            )
         # Its turn as it answered; never an empty block (Bedrock refuses one).
         messages.append({"role": "assistant", "content": [{"text": sql.strip() or "(빈 SQL)"}]})
         messages.append(
