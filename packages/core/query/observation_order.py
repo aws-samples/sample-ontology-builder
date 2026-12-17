@@ -158,6 +158,13 @@ def _related_names(question: str, snapshot: KnowledgeSnapshot) -> list[str]:
 
 def writer_system(system: str, question: str, snapshot: KnowledgeSnapshot) -> str:
     system = logarithm_system(system, question, snapshot)
+    if re.search(
+        r"\b(?:top|bottom)[ -]+\d+\s+[^.!?;]{1,120}?\s+by\s+[^.!?;]{1,120}?,?\s+joined into"
+        r" (?:a |one )?(?:single )?(?:comma[- ]separated |delimited )?string\b",
+        question,
+        re.I,
+    ):
+        system = system.rstrip() + "\n" + text("query/semantics/ranked-string")
     definitions = in_hand(snapshot)
     if _per_subject_observation(question) or any(
         _per_subject_observation(t.words) for t in definitions

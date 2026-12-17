@@ -255,3 +255,11 @@ def test_classification_framework_with_a_score_checks_both_definitions():
     assert "category labels and their assignment rules" in guidance
     assert "Use definitions the person has already supplied" in guidance
     assert writer_system("system", "Rank the sites by area.", known) == "system"
+
+
+def test_ranked_subjects_joined_into_a_string_use_the_inner_ranking():
+    known = snapshot([])
+    ask = "List the top 4 stores by average sales, joined into a single comma-separated string."
+    assert "inside the list aggregate" in writer_system("base", ask, known)
+    separate = "List each store and its tags joined into one string. Show the top 4 stores."
+    assert writer_system("base", separate, known) == "base"

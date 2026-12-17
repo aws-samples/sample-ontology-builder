@@ -1,0 +1,1 @@
+When the ranked subjects are joined into a single string, preserve the requested ranking inside the list aggregate. For an inner measure use by=mN and its requested direction. Follow any explicit order for the displayed names.
