@@ -697,6 +697,49 @@ def question_payload(
 _SENT_BACK_ID = "record_query_sent_back"
 
 
+def _keep_measure_on_source_retry(answer: dict[str, Any], failure: SpecFailure) -> dict[str, Any]:
+    """Keep a dropped additive term when clearing the sole invalid record-source field."""
+    previous, error = failure
+    if previous is not None or not isinstance(error, InvalidSpec):
+        return answer
+    if error.diagnostic.splitlines()[1:] != ["- (root): record_source_forbidden"]:
+        return answer
+    if answer.get("answerable") is not True or answer.get("records_from") is not None:
+        return answer
+    try:
+        original = _unwrapped(json.loads(error.raw))
+    except ValueError:
+        return answer
+    if not isinstance(original, dict):
+        return answer
+    measures = original.get("measures")
+    revised = answer.get("measures")
+    if not (
+        isinstance(measures, list)
+        and isinstance(revised, list)
+        and len(measures) == len(revised) == 1
+    ):
+        return answer
+    first, second = measures[0], revised[0]
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return answer
+    expression = first.get("expression")
+    if not isinstance(expression, dict) or expression.get("op") != "+":
+        return answer
+    if not isinstance(second.get("expression"), dict) or second["expression"] not in (
+        expression.get("left"),
+        expression.get("right"),
+    ):
+        return answer
+    if original.get("records_from") != {"table": first.get("table")}:
+        return answer
+    expected = {**original, "measures": [{**first, "expression": second.get("expression")}]}
+    expected.pop("records_from", None)
+    if expected != {k: v for k, v in answer.items() if k != "records_from"}:
+        return answer
+    return {**answer, "measures": measures}
+
+
 def _sent_back(spec: QuerySpec | None, error: str | InvalidSpec) -> list[dict[str, Any]]:
     """The turns a previous answer is sent back with: its record_query call as made, and
     the call's result, an error saying why it did not answer. Told as a tool call and its
@@ -888,6 +931,8 @@ def written(
         raise IntentError("모델이 질문을 해석하지 못했습니다.")
     tool = {**tool, "input": names.unmint(tool["input"])}
     answer = _unwrapped(tool["input"])
+    if failed and edit_fields is None and isinstance(answer, dict):
+        answer = _keep_measure_on_source_retry(answer, failed)
     # Whether it edits the previous answer: a record of the follow-up, never the spec's.
     edits = answer.pop("edits_previous", None) if isinstance(answer, dict) else None
     changed = (
