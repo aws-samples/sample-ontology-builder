@@ -219,9 +219,13 @@ def to_confirm(
         definition=d.word,
         meaning=shown,
     )
-    question = f"{sentence} {asked('meant_otherwise', options='', question=asking.question)}"
     if asking.also:
+        continuation = asked("meant_together", options="", word=asking.term.strip())
+        question = f"{sentence} {continuation} {asking.question}"
+        if any(term.reads_as == "computed" for term in asking.also):
+            question += " " + asked("formula_inputs", options="")
         return asking.model_copy(update={"question": question})
+    question = f"{sentence} {asked('meant_otherwise', options='', question=asking.question)}"
     option = definition_option(snapshot, d)
     others = [o for o in asking.options if o.meaning != option.meaning]
     return asking.model_copy(update={"question": question, "options": [option, *others]})

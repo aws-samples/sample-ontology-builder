@@ -132,6 +132,16 @@ def as_asked(spec: QuerySpec, answered: Sequence[Mapping[str, str]] | None) -> Q
             asking = asking.model_copy(
                 update={"question": asked("formulas", options="", words=listed)}
             )
+        else:
+            visible = " ".join(asking.question.casefold().split())
+            missing = [
+                word.term.strip()
+                for word in asking.also
+                if " ".join(word.term.casefold().split()) not in visible
+            ]
+            if missing:
+                reminder = asked("also_clarify", options="", words=quoted_words(missing))
+                asking = asking.model_copy(update={"question": f"{asking.question} {reminder}"})
         return spec.model_copy(update={"clarify": asking})
     if not asks_formula(asking):
         return spec if asking is spec.clarify else spec.model_copy(update={"clarify": asking})

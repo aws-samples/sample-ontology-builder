@@ -423,7 +423,8 @@ def test_one_word_keeps_its_other_options_after_the_definition_and_several_offer
     )
     asked_together = to_confirm(SHOT, several, LAGGING)
     assert asked_together.options == [] and asked_together.also == several.also
-    assert asked_together.question.endswith("아니라면: Which?")  # the reader's: ko by default
+    assert "나머지 질문에 답해 주세요. Which?" in asked_together.question
+    assert asked_together.question.endswith("식에 함께 적어 주세요.")
 
 
 @pytest.mark.parametrize(

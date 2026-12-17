@@ -122,6 +122,11 @@ _SAID: dict[str, dict[str, str]] = {
     },
     # Several such figures asked in one question back (computed_terms.as_asked): each how
     # it is computed, in one turn. `words`: each word quoted, as the language quotes it.
+    "also_clarify": {
+        "ko": "다음 표현도 어떻게 해석하면 될지 알려 주세요: {words}.",
+        "en": "Please also clarify what you mean by {words}.",
+        "ja": "次の表現の意味も教えてください\uff1a{words}。",
+    },
     "formulas": {
         "ko": (
             "다음은 각각 어떻게 계산하나요? {words}. 말마다 어떤 값들로 계산하는지, 그 값들을 "
@@ -308,6 +313,19 @@ _SAID: dict[str, dict[str, str]] = {
         "ko": "아니라면: {question}",
         "en": "If not: {question}",
         "ja": "違う場合: {question}",
+    },
+    "meant_together": {
+        "ko": "이 정의가 맞으면 '{word}' 설명은 건너뛰고 나머지 질문에 답해 주세요.",
+        "en": (
+            "If this definition fits, skip the question about '{word}' "
+            "and answer the remaining questions."
+        ),
+        "ja": "この定義で合っていれば、「{word}」の説明は省いて残りの質問に答えてください。",
+    },
+    "formula_inputs": {
+        "ko": "계산식에 사용하는 열 이름을 아시면 식에 함께 적어 주세요.",
+        "en": "If you know the column names used in a formula, please include them in the formula.",
+        "ja": "計算式に使う列名が分かる場合は、式に含めてください。",
     },
     "same_definition": {
         "ko": " (데이터의 '{word}'와 같음)",
