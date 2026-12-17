@@ -1,10 +1,11 @@
 """A host-selected conversation language, independent of the knowledge's base language."""
 
-from typing import Any, Literal
+from typing import Any
 
+from core.languages import LANGUAGE_NAMES, Language
 from core.prompts import text
 
-type ResponseLanguage = Literal["ko", "en", "ja"]
+type ResponseLanguage = Language
 
 RUNS_AS = {
     "ResponseLanguageClient": ("api", "worker", "answerer"),
@@ -13,7 +14,7 @@ RUNS_AS = {
 
 
 def response_instruction(language: ResponseLanguage) -> str:
-    name = {"ko": "Korean", "en": "English", "ja": "Japanese"}[language]
+    name = LANGUAGE_NAMES[language][0]
     return text("question/response-language/instruction").format(name=name)
 
 

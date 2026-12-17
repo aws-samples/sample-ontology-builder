@@ -86,6 +86,7 @@ from application.search.search_index import (
     Filter,
     In,
     Not,
+    SearchHit,
     SearchIndex,
     SearchQuery,
 )
@@ -483,6 +484,30 @@ def forget_cases(cases: VerifiedRepository, index: ExampleIndex, project_id: str
 # ---- the index
 
 
+def ranked_cases(
+    words: Sequence[SearchHit],
+    meaning: Sequence[SearchHit],
+    current_keys: Callable[[str], Collection[str]] | None = None,
+) -> list[tuple[str, tuple[str, ...]]]:
+    """Fuse current case IDs, retaining the record keys for the later validity check."""
+    keys: dict[str, dict[str, None]] = {}
+    channels: dict[str, list[str]] = {}
+    for channel, hits in (("words", words), ("meaning", meaning)):
+        ranked = []
+        for hit in hits:
+            case = hit.fields.get("item_id")
+            if not isinstance(case, str) or not case or hit.fields.get("kind") != EXAMPLE:
+                continue
+            if channel == "meaning" and hit.score < NEAR:
+                continue
+            if current_keys is not None and hit.key not in current_keys(case):
+                continue
+            keys.setdefault(case, {})[hit.key] = None
+            ranked.append(case)
+        channels[channel] = ranked
+    return [(hit.key, tuple(keys[hit.key])) for hit in fuse(channels)]
+
+
 @dataclass
 class ExampleIndex:
     """The cases' records in the knowledge index (KNOWLEDGE, kind EXAMPLE): one a language,
@@ -535,7 +560,11 @@ class ExampleIndex:
             self.index_records.delete(KNOWLEDGE, gone)
 
     def found(
-        self, project_id: str, question: str, hidden_tables: Iterable[str] = ()
+        self,
+        project_id: str,
+        question: str,
+        hidden_tables: Iterable[str] = (),
+        load_cases: Callable[[tuple[str, ...]], dict[str, VerifiedQuery]] | None = None,
     ) -> list[tuple[str, tuple[str, ...]]]:
         """The cases the question's words and meaning find, best first, each by its id
         and the keys of its records found, best first; none when the search fails."""
@@ -562,16 +591,21 @@ class ExampleIndex:
         except Exception as error:  # a help: the question is written without cases
             log.warning("verified_examples.search_failed error=%s", type(error).__name__)
             return []
-        near = [h for h in hits.meaning if h.score >= NEAR]
-        items = {h.key: h.fields for h in (*hits.words, *near)}
-        fused = fuse({"words": [h.key for h in hits.words], "meaning": [h.key for h in near]})
-        keys: dict[str, list[str]] = {}
-        for hit in fused:
-            fields = items[hit.key]
-            case = str(fields.get("item_id", ""))
-            if fields.get("kind") == EXAMPLE and case:
-                keys.setdefault(case, []).append(hit.key)
-        return [(case, tuple(found)) for case, found in keys.items()]
+        if load_cases is None:
+            return ranked_cases(hits.words, hits.meaning)
+        ids = tuple(
+            dict.fromkeys(
+                case
+                for hit in (*hits.words, *(h for h in hits.meaning if h.score >= NEAR))
+                if hit.fields.get("kind") == EXAMPLE
+                and isinstance(case := hit.fields.get("item_id"), str)
+                and case
+            )
+        )
+        cases = load_cases(ids)
+        return ranked_cases(
+            hits.words, hits.meaning, lambda case: cases[case].indexed if case in cases else ()
+        )
 
 
 # ---- picked for a question
@@ -816,11 +850,20 @@ class VerifiedExamples:
         if self.index is None:
             return PickedCases()
         deadline = deadline or Deadline(PICK_S)
+        cases: dict[str, VerifiedQuery] = {}
+        search_until = time.monotonic() + SEARCH_S
+
+        def load_cases(ids: tuple[str, ...]) -> dict[str, VerifiedQuery]:
+            if deadline.over() or time.monotonic() >= search_until:
+                raise _Unbegun()
+            cases.update(self.cases.get_many(project_id, ids))
+            return cases
+
         searching = _begun_by(deadline, self.index.found)
         try:
             hits = _by(
                 deadline,
-                _SEARCHES.submit(searching, project_id, question, tuple(hidden_tables)),
+                _SEARCHES.submit(searching, project_id, question, tuple(hidden_tables), load_cases),
                 SEARCH_S,
             )
         except FutureTimeout, _Unbegun:
@@ -836,7 +879,7 @@ class VerifiedExamples:
         for found, keys in hits:
             if len(left) >= MOST_LISTED:
                 break
-            case = self.cases.get(project_id, found)
+            case = cases.get(found)
             if case is None:
                 reasons.append("gone")
                 continue

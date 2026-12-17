@@ -117,6 +117,7 @@ class VerifiedRepository(Protocol):
         kept anew since. A late job never writes back what was changed or taken away."""
 
     def get(self, project_id: str, verified_id: str) -> VerifiedQuery | None: ...
+    def get_many(self, project_id: str, ids: tuple[str, ...]) -> dict[str, VerifiedQuery]: ...
     def delete(self, project_id: str, verified_id: str) -> None: ...
     def list(self, project_id: str) -> builtins.list[VerifiedQuery]:
         """Newest first."""
@@ -155,6 +156,14 @@ class InMemoryVerifiedRepository:
     def get(self, project_id: str, verified_id: str) -> VerifiedQuery | None:
         found = self._items.get((project_id, verified_id))
         return self._read(found) if found is not None else None
+
+    def get_many(self, project_id: str, ids: tuple[str, ...]) -> dict[str, VerifiedQuery]:
+        with self._lock:
+            return {
+                key: self._read(raw)
+                for key in ids
+                if (raw := self._items.get((project_id, key))) is not None
+            }
 
     def delete(self, project_id: str, verified_id: str) -> None:
         with self._lock:

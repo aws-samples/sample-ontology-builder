@@ -1593,3 +1593,48 @@ def test_a_failed_or_slow_search_shows_no_case(monkeypatch):
     late = ExampleIndex(SearchIndex(search=slow), embed_of([]))
     assert shown_for(cases, late, "고객 A 재방문율") == []
     stalled.set()
+
+
+def test_case_fusion_uses_current_translations_before_ranking():
+    from application.search.search_index import SearchHit
+
+    def hit(case, key, score=1.0):
+        return SearchHit(key, score, {"kind": EXAMPLE, "item_id": case})
+
+    words = [hit("b", "old"), hit("a", "ko"), hit("b", "b-en")]
+    meaning = [hit("a", "en"), hit("b", "b-en"), hit("a", "ja", 0.1)]
+    current = {"a": ["ko", "en", "ja"], "b": ["b-en"]}
+    assert verified_examples.ranked_cases(words, meaning, current.__getitem__) == [
+        ("a", ("ko", "en")),
+        ("b", ("b-en",)),
+    ]
+
+
+def test_seven_matching_cases_list_six_and_show_the_first_three():
+    made = [
+        kept(answered(text=f"고객 '{letter}'의 재방문율", question_id=f"question-{letter}"))
+        for letter in "ABCDEFG"
+    ]
+    cases = store_with(*made)
+    index, _ = indexed(cases, *(case.id for case in made), languages=("ko",))
+    model = CaseReader()
+    shown = shown_for(cases, index, "고객 재방문율", model=model)
+    [call] = model.calls
+    listed = CaseReader.listed(call)
+    assert len(listed) == 6
+    assert [case.question for case in shown] == [item["question"] for item in listed[:3]]
+
+
+def test_picking_uses_one_repository_read_for_all_distinct_hits(monkeypatch):
+    cases, index, ids = three_alike()
+    reads = []
+    get_many = cases.get_many
+
+    def read(project, keys):
+        reads.append((project, set(keys)))
+        return get_many(project, keys)
+
+    monkeypatch.setattr(cases, "get_many", read)
+    monkeypatch.setattr(cases, "get", lambda *_: pytest.fail("duplicate single-case read"))
+    assert len(shown_for(cases, index, "고객 재방문율")) == 3
+    assert reads == [("p", set(ids.values()))]

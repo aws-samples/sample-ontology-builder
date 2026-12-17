@@ -271,3 +271,29 @@ def test_a_search_is_held_to_one_project_and_an_index_name_is_the_services():
         s3v.index_name(DOCUMENTS, "Bad_Project")
     assert s3v.japanese("再訪問率は") and s3v.japanese("ひらがな")
     assert not s3v.japanese("재방문율") and not s3v.japanese("Return rate")
+
+
+@pytest.mark.parametrize("count,duplicate", [(10, False), (11, False), (2, True)])
+def test_expanded_metadata_keys_checked_before_index_creation_and_query(
+    monkeypatch, count, duplicate
+):
+    keys = ["same" if duplicate else f"field{i}" for i in range(count)]
+    monkeypatch.setitem(s3v.TEXTS, KNOWLEDGE, {"labels": [(key, None) for key in keys]})
+    monkeypatch.setitem(s3v.EXACT, KNOWLEDGE, ())
+    query = SearchQuery(filter=Eq("project_id", "test"), text="example", text_fields=("labels",))
+    if count == 10:
+        assert s3v.configuration(KNOWLEDGE)["nonFilterableMetadataKeys"] == keys
+        assert [item["metadataKey"] for item in s3v.S3VectorsQuery._texts(KNOWLEDGE, query)] == keys
+    else:
+        with pytest.raises(ValueError, match="distinct metadata keys"):
+            s3v.configuration(KNOWLEDGE)
+        with pytest.raises(ValueError, match="distinct metadata keys"):
+            s3v.S3VectorsQuery._texts(KNOWLEDGE, query)
+
+
+@pytest.mark.parametrize("fields", [("aliases", "aliases"), tuple(f"key{i}" for i in range(11))])
+def test_exact_query_validates_all_metadata_keys_before_search(service, fields):
+    query = SearchQuery(filter=Eq("project_id", "p"), exact=("term",), exact_fields=fields)
+    with pytest.raises(ValueError, match="distinct metadata keys"):
+        s3v.S3VectorsQuery("bucket")(KNOWLEDGE, query)
+    assert service.calls == []

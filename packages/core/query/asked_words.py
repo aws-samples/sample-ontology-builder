@@ -9,6 +9,8 @@ question's language when none was selected (`READER`, answer.answer).
 from contextvars import ContextVar
 from typing import Any
 
+from core.languages import LANGUAGE_NAMES
+
 READER: ContextVar[str] = ContextVar("question_reader", default="ko")
 
 _SAID: dict[str, dict[str, str]] = {
@@ -622,18 +624,15 @@ def asked(
     )
 
 
-_LANGUAGE_NAMES = {"en": "English", "ja": "Japanese", "ko": "Korean"}
-
-
 def reader_payload() -> dict[str, Any]:
     """What a model request says of the reader's language, beside the question: nothing
     for a Korean question (the prompts' examples are Korean); for another, the language
     every word to the reader is written in. A prompt's rule alone was followed now and then
     (2026-12-03: English questions asked back in Korean)."""
     language = READER.get()
-    if language == "ko" or language not in _LANGUAGE_NAMES:
+    if language == "ko" or language not in LANGUAGE_NAMES:
         return {}
-    name = _LANGUAGE_NAMES[language]
+    name = LANGUAGE_NAMES[language][0]
     return {
         "reader_language": {
             "language": name,

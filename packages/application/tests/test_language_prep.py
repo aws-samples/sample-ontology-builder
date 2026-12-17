@@ -794,3 +794,25 @@ def test_registering_again_on_a_record_that_does_not_validate_says_its_fields_ne
         }
     ]
     assert "Active Vendor Policy" not in caplog.text
+
+
+def test_web_language_choices_and_translations_cover_project_languages():
+    import re
+    from pathlib import Path
+
+    from core.languages import LANGUAGES as supported
+    from core.response_language import response_instruction
+
+    web = Path(__file__).resolve().parents[2] / "apps/web/src"
+    choices = (
+        (web / "lib/knowledge.ts").read_text().split("export const KNOWLEDGE_LANGUAGES:", 1)[1]
+    )
+    assert tuple(re.findall(r"'([^']+)'", choices.split(";", 1)[0])) == supported
+    dialog = (web / "pages/projects/CreateProjectDialog.tsx").read_text()
+    for language in supported:
+        assert response_instruction(language)
+        key = f"language{language.capitalize()}"
+        assert f"'create.{key}'" in dialog
+        for locale in supported:
+            labels = (web / f"i18n/locales/{locale}/projects.ts").read_text()
+            assert re.search(rf"{key}:\s*'[^']+'", labels)

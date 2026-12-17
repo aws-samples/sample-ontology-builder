@@ -77,6 +77,26 @@ class DynamoVerifiedRepository:
         ).get("Item")
         return VerifiedQuery.model_validate_json(item["verified"], context=STORED) if item else None
 
+    def get_many(self, project_id: str, ids: tuple[str, ...]) -> dict[str, VerifiedQuery]:
+        """Strongly read the search hits in batches. Skip keys still throttled after a retry."""
+        keys = [
+            {"PK": f"PROJECT#{project_id}", "SK": f"VERIFIED#{key}"} for key in dict.fromkeys(ids)
+        ]
+        result = {}
+        for start in range(0, len(keys), 100):
+            pending = {
+                self._table.name: {"Keys": keys[start : start + 100], "ConsistentRead": True}
+            }
+            for _ in range(2):
+                page = self._table.meta.client.batch_get_item(RequestItems=pending)
+                for item in page.get("Responses", {}).get(self._table.name, []):
+                    case = VerifiedQuery.model_validate_json(item["verified"], context=STORED)
+                    result[case.id] = case
+                pending = page.get("UnprocessedKeys", {})
+                if not pending:
+                    break
+        return result
+
     def delete(self, project_id: str, verified_id: str) -> None:
         self._table.delete_item(
             Key={"PK": f"PROJECT#{project_id}", "SK": f"VERIFIED#{verified_id}"}
