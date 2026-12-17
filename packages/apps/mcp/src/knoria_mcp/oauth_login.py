@@ -288,7 +288,7 @@ class Logins:
             .rstrip("=")
         )
         # The language the person chose on the page carries to Cognito and the consent step.
-        chosen = language if language in LANGUAGES else flow.language
+        chosen = language if language is not None and language in LANGUAGES else flow.language
         redirect = self.identity.authorize_url(state, nonce, challenge, language=chosen)
         new_cookie = secrets.token_urlsafe(32)
         new_session = BrowserSession(expires_at=self.now() + SESSION_SECONDS)
