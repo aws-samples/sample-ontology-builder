@@ -363,3 +363,35 @@ def test_shortened_multiword_date_label_requires_a_unique_documented_expansion()
 )
 def test_active_format_clause_uses_the_selected_month_field(words, expected):
     assert _asked(words, {"delivery date"}, "Month") is expected
+
+
+def test_owner_month_origin_must_resolve_to_its_visible_date():
+    fields = {"delivery date"}
+    owners = {"shipment"}
+    phrase = "A shipment's month comes from its delivery date, shown as year-month."
+    assert _asked([phrase], fields, "Month", owners)
+    assert not _asked([phrase.replace("shipment", "payment")], fields, "Month", owners)
+    assert not _asked([phrase.replace("delivery", "billing")], fields, "Month", owners)
+    assert not _asked([phrase + " Actually, use the full date."], fields, "Month", owners)
+
+
+@pytest.mark.parametrize(
+    "words, expected",
+    [
+        ("Grouping by delivery date is fine, shown as year-month.", True),
+        ("Delivery date is fine for the month. Show it as year-month, for example 2024-05.", True),
+        ("Billing date is fine for the month. Show it as year-month, for example 2024-05.", False),
+        (
+            "Delivery date is fine for the month. Also show billing date. Show it as year-month.",
+            False,
+        ),
+        (
+            "Delivery date is fine for the month. Show it as year-month. "
+            "Actually, use full dates instead.",
+            False,
+        ),
+        ("The guide says delivery date is fine for the month. Show it as year-month.", False),
+    ],
+)
+def test_adjacent_month_reference_binds_the_named_date(words, expected):
+    assert _asked([words], {"delivery date"}, "Month") is expected
