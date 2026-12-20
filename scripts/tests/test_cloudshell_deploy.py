@@ -23,23 +23,9 @@ ROOT = Path(__file__).parents[2]
 IAM = ROOT / "docs/operations/iam"
 
 
-class _CloudFormationLoader(yaml.SafeLoader):
-    """Reads !Ref, !Sub, !GetAtt and the other short forms as their plain values."""
-
-
-def _tag(loader: yaml.SafeLoader, _suffix: str, node: yaml.Node) -> Any:
-    if isinstance(node, yaml.ScalarNode):
-        return loader.construct_scalar(node)
-    if isinstance(node, yaml.SequenceNode):
-        return loader.construct_sequence(node)
-    return loader.construct_mapping(node)  # type: ignore[arg-type]
-
-
-_CloudFormationLoader.add_multi_constructor("!", _tag)
-
-
 def _template(name: str) -> dict[str, Any]:
-    loaded: dict[str, Any] = yaml.load((ROOT / name).read_text(), _CloudFormationLoader)
+    loaded = yaml.safe_load((ROOT / name).read_text())
+    assert isinstance(loaded, dict), f"Expected a CloudFormation template in {name}"
     return loaded
 
 
