@@ -189,8 +189,8 @@ Resources:
   CodeBuildProject:
     Type: AWS::CodeBuild::Project
     Properties:
-      Name: !Ref AWS::StackName
-      ServiceRole: !GetAtt CodeBuildServiceRole.Arn
+      Name: {Ref: 'AWS::StackName'}
+      ServiceRole: {Fn::GetAtt: [CodeBuildServiceRole, Arn]}
       Artifacts:
         Type: NO_ARTIFACTS
       TimeoutInMinutes: 180
@@ -203,11 +203,11 @@ Resources:
         PrivilegedMode: true
         EnvironmentVariables:
           - Name: SOURCE_BUCKET
-            Value: !Ref SourceBucket
+            Value: {Ref: SourceBucket}
           - Name: SOURCE_KEY
-            Value: !Ref SourceKey
+            Value: {Ref: SourceKey}
           - Name: SETTINGS_KEY
-            Value: !Ref SettingsKey
+            Value: {Ref: SettingsKey}
       Source:
         Type: NO_SOURCE
         BuildSpec: |
@@ -243,4 +243,4 @@ Resources:
 
 Outputs:
   ProjectName:
-    Value: !Ref CodeBuildProject
+    Value: {Ref: CodeBuildProject}
