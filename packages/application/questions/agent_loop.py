@@ -1287,12 +1287,15 @@ class AgentLoop:
                     contract = agent_commentary.offered(schemas, use["name"])
                     arguments = use["input"]
                     commentary = None
-                    if contract and isinstance(arguments, dict):
+                    if isinstance(arguments, dict):
                         arguments = dict(arguments)
                         if agent_commentary.FIELD in arguments:
                             value = arguments.pop(agent_commentary.FIELD)
                             # Invalid notes remain repairable tool errors, not model crashes.
-                            commentary = value if isinstance(value, str) else ""
+                            # One given to a tool that takes none is let go: it says nothing
+                            # of the call, and refusing it had a whole answer written again.
+                            if contract:
+                                commentary = value if isinstance(value, str) else ""
                     call = ToolCall(
                         id=use["toolUseId"],
                         name=use["name"],

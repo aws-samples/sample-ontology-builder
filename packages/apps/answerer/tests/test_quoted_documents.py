@@ -1,5 +1,6 @@
-"""A section may cite a document one of the turn's data results quotes: the host reads it
-then, so its access and revision are checked as for a document the model read."""
+"""A section may cite what the turn's data results brought with them: a document one of them
+quotes, which the host reads then, so its access and revision are checked as for a document
+the model read; and a part of a split question, whose own result came with it."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
@@ -9,6 +10,7 @@ import pytest
 from mcp_contract.agent import QUOTED_READS, ModelTools
 from mcp_contract.client import McpCallError
 
+from application.questions.agent_context import compacted
 from application.questions.agent_models import AgentTurn, ToolCall
 from application.questions.agent_words import untrusted
 from application.questions.answer_grounding import GroundedAnswer
@@ -132,6 +134,47 @@ def test_a_document_this_reader_may_not_open_is_not_cited(status):
     said, turn, client = composed(answered("guide"), ["guide"], refused=status)
     assert said["tool_error"] and "Read the evidence" in said["message"]
     assert len(client.calls) == 1 and turn.source_revisions == {}
+
+
+def split(*parts: dict[str, Any], listed: tuple[str, ...] = ()) -> dict[str, Any]:
+    return {
+        "question_id": "figure",
+        "status": "split",
+        "parts": [*(p["question_id"] for p in parts), *listed],
+        "part_results": list(parts),
+    }
+
+
+def test_the_parts_a_split_question_came_with_are_cited_at_once():
+    first, second = answered(question="one"), answered(question="two")
+    result, _, client = composed(
+        split(first, second), ["one", "two"], asked=("figure", "one", "two")
+    )
+    assert result["status"] == "grounded_answer" and client.calls == []
+    assert [s["kinds"] for s in result["sections"]] == [["calculation"]] * 3
+    assert [s["references"][0]["id"] for s in result["sections"]] == ["figure", "one", "two"]
+
+
+def test_they_still_are_once_their_rows_were_compacted():
+    kept = compacted(split(answered(question="one")))
+    assert kept["part_results"] and "rows" not in kept["part_results"][0]
+    result, *_ = composed(kept, ["one"], asked=("figure", "one"))
+    assert result["status"] == "grounded_answer"
+
+
+@pytest.mark.parametrize(
+    "parted",
+    [
+        split(listed=("one",)),  # named, its result not here
+        split({"question_id": "one", "status": "running"}),
+        split(answered(question="someone-else")),
+    ],
+)
+def test_a_part_whose_result_did_not_come_is_still_to_be_read_first(parted):
+    cited = parted["parts"][0]
+    said, _, client = composed(parted, [cited], asked=("figure", "one"))
+    assert said["tool_error"] and "Read the evidence" in said["message"]
+    assert client.calls == []
 
 
 def test_an_answer_that_cites_only_its_results_reads_nothing():

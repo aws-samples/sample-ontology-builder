@@ -75,7 +75,29 @@ def references(turn) -> dict[str, dict]:
                 "kind": "calculation",
                 "knowledge_version": version,
             }
+    for part in parts_read(turn):
+        found.setdefault(
+            part,
+            {"id": part, "kind": "calculation", "knowledge_version": turn.knowledge_version},
+        )
     return found
+
+
+def parts_read(turn) -> list[str]:
+    """The parts of a split data question whose own results came with it. Each is a result
+    this turn read as get_question would have given it, so a section may cite it by its ID
+    at once. Until 2026-12-23 only the question asked could be cited: five of the six split
+    turns kept had their answer refused, read each part again and wrote the same answer. A
+    part listed without its result has not been read."""
+    messages = getattr(turn, "messages", None) or []
+    results = [r for r in tool_results(messages) if isinstance(r, dict)]
+    parts = [p for r in results for p in r.get("part_results") or [] if isinstance(p, dict)]
+    return [
+        str(part["question_id"])
+        for part in parts
+        if part.get("question_id") in turn.question_ids
+        and part.get("status") not in {None, "running"}
+    ]
 
 
 def quoted_by_results(turn) -> dict[str, int]:

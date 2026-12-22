@@ -133,6 +133,41 @@ def test_model_chooses_mcp_and_original_results_and_turn_survive_reconnection(
     assert phases[0] == "understand" and "knowledge" in phases and "query" in phases
 
 
+def test_a_note_beside_the_final_answer_does_not_have_it_written_again(
+    app, client, as_user, connected, model, enabled
+):
+    """Every research tool asks for a commentary; the final answer's takes none, and a model
+    that wrote one there had its whole answer refused (2026-12-23)."""
+    model.spec = COUNTED
+    receipt = create(client, as_user, connected)
+    asked = enabled.get(connected, receipt["turn"]["id"], "alice").question_id_for("call-1")
+    sections = [{"text": "결제는 1건입니다.", "references": [asked]}]
+    final = ModelReply(
+        [
+            {
+                "toolUse": {
+                    "toolUseId": "call-2",
+                    "name": "compose_answer",
+                    "input": {"commentary": "결과를 정리합니다.", "sections": sections},
+                }
+            }
+        ]
+    )
+    routing = Model(tool("ask", {"question": "결제 건수"}), final)
+    events = run(app, routing, connected, receipt["turn"]["id"])
+    assert events[-1]["type"] == "done"
+    turn = enabled.get(connected, receipt["turn"]["id"], "alice")
+    assert (turn.status, turn.model_calls) == ("completed", 2)
+    assert "결제는 1건입니다." in turn.text
+    composed = turn.calls[-1]
+    assert (composed.name, composed.status, composed.commentary) == (
+        "compose_answer",
+        "completed",
+        None,
+    )
+    assert composed.arguments == {"sections": sections}
+
+
 def test_final_answer_keeps_measured_dates_after_tool_results_move_to_transcript(
     app, client, as_user, connected, model, enabled, monkeypatch
 ):
