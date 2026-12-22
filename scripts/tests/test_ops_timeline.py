@@ -4,11 +4,15 @@ import json
 import sys
 from pathlib import Path
 
-import knoria_ops
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parents[2] / "packages" / "application" / "tests"))
-from test_timeline import WAITED, trace
+from application.tests.test_timeline import WAITED, trace
+
+sys.path.insert(0, str(Path(__file__).parents[1]))
+try:
+    import knoria_ops
+finally:
+    sys.path.pop(0)
 
 
 def run(monkeypatch, capsys, *argv: str) -> str:
