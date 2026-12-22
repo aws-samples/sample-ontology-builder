@@ -61,10 +61,18 @@ def test_the_loop_repairs_a_slip_with_one_short_call_only_when_one_is_found():
         id="t1", model_id="m", response_language=None, answer_sections=[],
         messages=[{"role": "user", "content": [{"text": "기기가 어느 서비스에 등록돼 있는지"}]}],
         text="该기기는 **3개 서비스**에 등록돼 있습니다. 서비스 이름은 데이터에 있습니다.",
+        model_calls=2, limits=SimpleNamespace(model_calls=3),
+        input_tokens=10, output_tokens=5, model_usd=0.5,
     )  # fmt: skip
+    slipped = SimpleNamespace(**vars(turn))
     asyncio.run(loop._script_checked(turn))
     assert turn.text.startswith("해당 기기는 **3개 서비스**")
     assert len(loop.model.calls) == 1 and loop.model.calls[0][1] == "record_hangul"
+    # It is one of the turn's calls: counted with them, and not made past their limit.
+    assert (turn.model_calls, turn.input_tokens, turn.output_tokens) == (3, 11, 6)
+    slipped.model_calls = 3
+    asyncio.run(loop._script_checked(slipped))
+    assert slipped.text.startswith("该") and len(loop.model.calls) == 1
     # A reply with no slip costs no call.
     clean = SimpleNamespace(
         **{**vars(turn), "text": "해당 기기는 3개 서비스에 등록돼 있습니다. 확인했습니다."}

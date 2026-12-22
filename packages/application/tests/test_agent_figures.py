@@ -1,0 +1,280 @@
+"""An agent's final words are held to its data results (agent_figures): one short call, and
+only when something they say is in doubt; what stays in doubt is left out, never shown."""
+
+import asyncio
+import json
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from mcp_contract.views import answer_view
+
+from application.questions.agent_context import compact, model_result
+from application.questions.agent_figures import (
+    EARLIER_BYTES,
+    REVIEW_TOOL,
+    UNSAID,
+    earlier_results,
+    hold,
+    results_read,
+    shown_so_far,
+    stored_table,
+)
+from application.questions.agent_models import AgentTurn, ToolCall
+from application.questions.agent_words import untrusted
+from application.questions.answer_grounding import references
+from application.questions.question_store import AnsweredScope
+from core.query.firewall import EVERYTHING
+from core.tests.test_said_figures import ABOVE, BELOW, COLUMNS, ROWS
+
+RIGHT = f"판매자는 81명이고, above {ABOVE}명, below {BELOW}명입니다."
+WRONG = "반품률이 가장 높은 판매자는 SP0817이며 0.6071입니다."
+MENDED = "반품률이 가장 높은 판매자는 SP0452이며 0.654입니다."
+
+
+def question(rows=ROWS, columns=COLUMNS, id="q1", **answer):
+    """A data question as the API serves it once answered."""
+    return {
+        "id": id,
+        "status": "answered",
+        "question": "내부 계산 문장",
+        "answer": {
+            "status": "answered",
+            "message": "계산했습니다.",
+            "columns": columns,
+            "rows": rows,
+            "knowledge_version": 3,
+            **answer,
+        },
+    }
+
+
+def transcript(*results, before=None):
+    """A turn's messages: what the host put before the question, then each tool's result."""
+    said = [{"text": untrusted(before)}] if before else []
+    messages = [{"role": "user", "content": [*said, {"text": "판매자별 반품률을 보여줘"}]}]
+    for n, result in enumerate(results):
+        messages += [
+            {"role": "assistant", "content": [{"toolUse": {"toolUseId": f"t{n}", "name": "ask"}}]},
+            {
+                "role": "user",
+                "content": [
+                    {"toolResult": {"toolUseId": f"t{n}", "content": [{"text": untrusted(result)}]}}
+                ],
+            },
+        ]
+    return messages
+
+
+def turn(text, messages=None, **fields):
+    now = datetime.now(UTC)
+    return AgentTurn(
+        id="turn", project_id="p", user="u", request_id="r" * 16, conversation_id="c",
+        question="판매자별 반품률을 보여줘", model_id="claude", scope=AnsweredScope.of(EVERYTHING),
+        created_at=now, deadline=now + timedelta(minutes=5), text=text,
+        messages=transcript(answer_view("p", question())) if messages is None else messages,
+        **fields,
+    )  # fmt: skip
+
+
+class Writer:
+    """The turn's model asked again: `back` is what its tool call says, by sentence."""
+
+    def __init__(self, back):
+        self.back, self.requests = back, []
+
+    async def __call__(self, request, tool, tokens):
+        assert tool is REVIEW_TOOL and tokens
+        self.requests.append(request)
+        if self.back is None:
+            return None
+        return {
+            "sentences": [
+                {"number": n, "text": text, "arithmetic": arithmetic}
+                for n, (text, arithmetic) in enumerate(self.back, 1)
+            ]
+        }
+
+
+def read(messages, question=""):
+    """What the transcript gives, each result as far as it is there."""
+    return results_read(messages, question)[0]
+
+
+def held(turn, back=None):
+    writer = Writer(back)
+    asyncio.run(hold(turn, read(turn.messages, turn.question), writer))
+    return writer
+
+
+def test_words_the_results_bear_out_cost_no_call_and_are_left_as_they_are():
+    said = turn(f"{RIGHT}\n\n**{MENDED}**")
+    before = said.model_dump()
+    assert held(said).requests == [] and said.model_dump() == before
+
+
+def test_only_the_wrong_sentence_goes_back_once_with_the_facts_and_comes_back_right():
+    said = turn(f"{RIGHT}\n\n- {WRONG}\n- 판매자마다 다릅니다.")
+    writer = held(said, [(MENDED, "")])
+    assert said.text == f"{RIGHT}\n\n- {MENDED}\n- 판매자마다 다릅니다."
+    (request,) = writer.requests
+    listed = json.loads(request.rsplit("<untrusted_tool_result>\n", 1)[1].split("\n<", 1)[0])
+    (sentence,) = listed
+    assert sentence["text"] == WRONG
+    (doubt,) = sentence["doubts"]
+    assert (doubt["why"], doubt["said"]) == ("chosen", "SP0817")
+    rate = next(c for c in doubt["columns"] if c["column"] == "return_rate")
+    assert (rate["place"], rate["highest_row"], rate["highest"]) == (2, "SP0452", "0.654")
+
+
+@pytest.mark.parametrize(
+    "back",
+    [
+        None,  # no call left, or it failed
+        [("", "")],  # its writer takes it back
+        [("반품률이 가장 높은 판매자는 SP0943이며 0.5656입니다.", "")],  # wrong again, another way
+        [("반품률이 가장 높은 판매자는 SP0452이며 0.6071입니다.", "")],
+        [("반품률은 평균의 세 배인 0.9021입니다.", "")],  # a figure nothing holds
+    ],
+)
+def test_what_stays_in_doubt_is_left_out_and_the_rest_is_kept(back):
+    said = turn(f"{RIGHT}\n\n- {WRONG}\n- 판매자마다 다릅니다.")
+    held(said, back)
+    assert said.text == f"{RIGHT}\n\n- 판매자마다 다릅니다."
+
+
+def test_a_row_its_writer_stands_by_is_said_as_an_example():
+    said = turn(f"{RIGHT} 예를 들어 SP0817의 반품률은 0.6071입니다.")
+    assert len(held(said, [("예를 들어 SP0817의 반품률은 0.6071입니다.", "")]).requests) == 1
+    assert said.text.endswith("예를 들어 SP0817의 반품률은 0.6071입니다.")
+
+
+def test_a_figure_worked_out_is_kept_with_its_calculation_and_left_out_without():
+    rate = "가장 높은 두 판매자의 반품률 평균은 0.631입니다."
+    for arithmetic, kept in (
+        ("(0.654 + 0.6071) / 2", True),
+        ("(0.654 + 0.6071) / 3", False),  # gives another figure
+        ("0.654 - 0.023", False),  # of a number its writer was never given
+        ("", False),
+    ):
+        said = turn(f"{RIGHT}\n{rate}")
+        held(said, [(rate, arithmetic)])
+        assert (rate in said.text) is kept, arithmetic
+
+
+def test_when_nothing_is_left_the_results_speak_for_themselves():
+    said = turn(WRONG)
+    held(said)
+    assert said.text == "계산했습니다."
+    # An earlier turn's result is not this one's to repeat: what is left out is said.
+    follow = turn(WRONG, transcript(before={"earlier_conversation": []}), response_language="en")
+    results = replace(read(follow.messages), tables=read(turn("").messages).tables)
+    asyncio.run(hold(follow, results, Writer(None)))
+    assert follow.text == UNSAID["en"]
+
+
+def test_each_section_is_held_and_one_with_nothing_left_goes():
+    section = {"kinds": ["calculation"], "references": [{"id": "q1"}]}
+    said = turn("", answer_sections=[{"text": RIGHT, **section}, {"text": WRONG, **section}])
+    held(said)
+    assert [s["text"] for s in said.answer_sections] == [RIGHT]
+    assert said.text == f"**계산 결과**\n{RIGHT}"
+    said = turn("", answer_sections=[{"text": RIGHT, **section}, {"text": WRONG, **section}])
+    held(said, [(MENDED, "")])
+    assert [s["text"] for s in said.answer_sections] == [RIGHT, MENDED]
+    assert said.text == f"**계산 결과**\n{RIGHT}\n\n**계산 결과**\n{MENDED}"
+
+
+def test_words_are_shown_as_they_are_written_but_for_what_is_in_doubt():
+    results = read(turn("").messages)
+    whole = f"{RIGHT}\n\n{WRONG} 판매자마다 다릅니다."
+    seen = [shown_so_far(whole[:end], results) for end in range(1, len(whole) + 1)]
+    # A name said of no first row is not seen for a moment; the rest is, as it comes.
+    assert not any("SP0817" in text for text in seen)
+    assert seen[len(RIGHT) - 1] == RIGHT and seen[-1].endswith("판매자마다 다릅니다.")
+    # A number still being written is not judged: 0.6 is not yet 0.654.
+    assert "0.6" in shown_so_far("반품률이 가장 높은 판매자는 SP0452이며 0.6", results)
+    assert shown_so_far(WRONG, read(transcript())) == WRONG
+
+
+def test_a_writer_s_own_words_and_the_host_s_ids_are_no_evidence():
+    result = {**answer_view("p", question()), "elapsed_ms": {"total": 777}, "question_id": "q-888"}
+    own = {"status": "grounded_answer", "message": "평균은 999입니다."}
+    definition = {"id": "rate", "description": "반품률은 최근 45일 기준"}
+    results = read(transcript(result, own, definition), "목표 0.25")
+    said = [d.said for d in results.doubts("목표 0.25, 최근 45일. 777, 888, 999.")]
+    assert said == ["777", "888", "999"]
+
+
+def test_a_result_the_transcript_no_longer_holds_whole_is_read_as_it_is_stored():
+    asked = question()
+    whole = answer_view("p", asked)
+    compacted_since = transcript(whole, {"status": "completed"})
+    compact(compacted_since, 100_000, keep_last=False)
+    cut_to_its_bound = transcript(model_result(whole, 3_000))
+    one_page = transcript(answer_view("p", asked, offset=20, limit=20))
+    for messages in (compacted_since, cut_to_its_bound, one_page):
+        results, cut = results_read(messages, "")
+        assert results.tables == [] and list(cut) == ["q1"]
+    assert results_read(transcript(whole), "")[1] == {}
+    # Read again whole after a page of it: nothing of it is missing.
+    both = [*one_page, *transcript(whole)[1:]]
+    assert results_read(both, "")[1] == {} and len(read(both).tables) == 1
+    # Every row of it, past the page a view of it holds.
+    rows = [[f"SP{n:05}", str(n)] for n in range(700)]
+    table = stored_table("p", question(rows, ["seller", "orders"]))
+    assert table.whole and [row[0] for row in table.rows] == [row[0] for row in rows]
+    assert stored_table("p", question(rows, ["seller", "orders"], truncated=True)).whole is False
+    assert stored_table("p", {**asked, "status": "failed", "answer": None}) is None
+
+
+def test_an_earlier_turn_s_results_are_given_as_facts_within_the_room_there_is():
+    big = question()
+    small = question([["Harbor", "3"], ["Mill", "9"]], ["store", "orders"], "q2")
+    given = earlier_results("p", [big, small], EARLIER_BYTES)
+    assert [r["question_id"] for r in given] == ["q1", "q2"]
+    assert given[0]["total_rows"] == 81 and "rows" not in given[0]
+    rate = next(f for f in given[0]["column_extremes"] if f["column"] == "return_rate")
+    assert (rate["highest_row"], rate["lowest_tied"]["rows"]) == ("SP0452", 2)
+    assert given[0]["value_counts"][0]["counts"] == {"above": ABOVE, "below": BELOW}
+    assert given[1]["rows"] == [["Harbor", "3"], ["Mill", "9"]]
+    # What was asked of the engine within the turn is no message of the person's.
+    assert "내부 계산 문장" not in json.dumps(given, ensure_ascii=False)
+    # With less room, less of each; its id is what the rest is read by.
+    assert earlier_results("p", [big], 100) == [{"question_id": "q1"}]
+    assert earlier_results("p", [big], 10) == []
+
+
+def test_what_this_person_may_not_see_or_was_never_answered_is_not_given():
+    withheld = {**question(), "withheld": "access.narrowed"}
+    failed = {**question(), "status": "failed", "answer": None, "error": "실패"}
+    assert earlier_results("p", [withheld, failed], EARLIER_BYTES) == []
+
+
+def test_earlier_results_are_told_and_the_person_s_words_are_asked():
+    given = earlier_results("p", [question()], EARLIER_BYTES)
+    before = {
+        "earlier_conversation": [
+            {"question": "SP0943도 봐줘", "answer": "0.6071이 최고입니다.", "results": given}
+        ]
+    }
+    fresh = answer_view("p", question(ROWS[:30], id="q9"))
+    results = read(transcript(fresh, before=before), "그럼 앞의 30명은?")
+    assert "SP0943" in results.asked and "0.654" in results.told and "q1" not in results.told
+    assert [len(table.rows) for table in results.tables] == [30]
+
+
+def test_a_result_read_again_is_cited_with_the_version_it_was_computed_on():
+    def again(id):
+        now = datetime.now(UTC)
+        return ToolCall(
+            id=f"call-{id}", name="get_question", arguments={"question_id": id},
+            status="completed", started_at=now, finished_at=now,
+        )  # fmt: skip
+
+    said = turn(
+        "", knowledge_version=7, question_ids=["mine"], earlier_results={"earlier": 5},
+        calls=[again("mine"), again("earlier"), again("another's")],
+    )  # fmt: skip
+    cited = references(said)
+    assert {id: ref["knowledge_version"] for id, ref in cited.items()} == {"mine": 7, "earlier": 5}

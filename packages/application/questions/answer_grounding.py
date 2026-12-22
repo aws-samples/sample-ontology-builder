@@ -60,17 +60,19 @@ def references(turn) -> dict[str, dict]:
         }
     )
     for call in turn.calls:
-        question_id = call.question_id or (
-            call.arguments.get("question_id", "")
-            if call.name == "get_question"
-            and call.arguments.get("question_id") in turn.question_ids
-            else ""
-        )
+        question_id, version = call.question_id, turn.knowledge_version
+        if not question_id and call.name == "get_question":
+            again = call.arguments.get("question_id", "")
+            if again in turn.question_ids:
+                question_id = again
+            elif again in turn.earlier_results:
+                # An earlier turn's result keeps the version it was computed on.
+                question_id, version = again, turn.earlier_results[again]
         if question_id and call.status == "completed":
             found[question_id] = {
                 "id": question_id,
                 "kind": "calculation",
-                "knowledge_version": turn.knowledge_version,
+                "knowledge_version": version,
             }
     return found
 

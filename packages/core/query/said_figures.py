@@ -1,0 +1,561 @@
+"""The figures a description says of its results are the results'.
+
+A correct table of 81 traders was described with the second highest called the highest
+(2026-12-03). The name and the value were both right; the standing given to them was not.
+What such words claim is not read from them here: that would guess at each language's words
+for "highest". It is read from the result. A row singled out of many has a reason the result
+shows, or none:
+
+- the person named it;
+- the rows above it (or below it) in a column are named as well: the second highest is said
+  only beside the highest;
+- the rows before it (or after it), in the order given, are named as well;
+- every row sharing one of its values is named (all those marked late), or every row is;
+- of rows that are periods, it is one where a figure rose or fell the most.
+
+A row named for none of these is a doubt, as is one standing first with others that hold the
+same value and are not named. So is a number said of a row that is another row's, a count said
+of a value that is another value's, and a number nothing holds: no cell, no count of rows,
+nothing the person, the definitions or the SQL say, and nothing one step of arithmetic gives
+from those said (a sum, a share, a change).
+
+A doubt is not a verdict: the words are looked at again with the result's facts beside them
+(application.questions.agent_figures), and a description with no doubt costs nothing. What
+cannot be read is no doubt: a name the words translate, a date, a number within a word.
+"""
+
+import re
+from bisect import bisect_left, bisect_right
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from functools import cached_property
+from itertools import pairwise
+from typing import Any, Literal
+
+from core.query.result_facts import empty, naming_columns, row_name
+from core.query.text_figures import (
+    Number,
+    calendar_spans,
+    named,
+    numbers,
+    shown_number,
+    sizes,
+    units,
+    worked,
+)
+
+Kind = Literal["chosen", "tied", "paired", "counted", "unfounded"]
+# More rows than this named without a reason are a listing, not one called the highest.
+SINGLED_OUT = 5
+# A name and a number with no more letters than this beside them say it of that name ("7건").
+A_UNIT = 4
+_PERIOD = re.compile(r"\d{4}(?:(?:[-/.]\d{1,2}){1,2}(?:[ T].*)?|[-/ ]?Q[1-4]|[-/ ]?W\d{1,2})?")
+
+
+@dataclass(frozen=True)
+class Table:
+    """A result as its description may speak of it, its cells as they are shown."""
+
+    columns: Sequence[str]
+    rows: Sequence[Sequence[Any]]
+    # result_facts.column_extremes and value_counts, computed over every row.
+    extremes: Sequence[Mapping[str, Any]] = ()
+    counts: Sequence[Mapping[str, Any]] = ()
+    # Whether every row is here: of a result cut short, the highest here is not its own.
+    whole: bool = True
+
+    @cached_property
+    def values(self) -> dict[int, dict[int, float]]:
+        """The columns of numbers (an amount or a share shown as one among them): each
+        row's number, the rows left empty aside."""
+        found = {}
+        for i in range(len(self.columns)):
+            cells = [row[i] if i < len(row) else None for row in self.rows]
+            shown = {k: n for k, c in enumerate(cells) if (n := shown_number(c)) is not None}
+            if shown and all(k in shown or empty(c) for k, c in enumerate(cells)):
+                found[i] = shown
+        return found
+
+    @cached_property
+    def held(self) -> list[tuple[float, int]]:
+        """The size of every number with its row, the smallest first."""
+        return sorted((abs(v), k) for column in self.values.values() for k, v in column.items())
+
+    @cached_property
+    def words(self) -> dict[str, dict[int, set[int]]]:
+        """Each text the rows hold: the columns holding it, each with its rows."""
+        found: dict[str, dict[int, set[int]]] = {}
+        for k, row in enumerate(self.rows):
+            for i, value in enumerate(row[: len(self.columns)]):
+                if i not in self.values and not empty(value) and 2 <= len(str(value)) <= 200:
+                    found.setdefault(str(value).strip(), {}).setdefault(i, set()).add(k)
+        return found
+
+    @cached_property
+    def rows_of(self) -> dict[str, set[int]]:
+        return {word: set().union(*held.values()) for word, held in self.words.items()}
+
+    @cached_property
+    def naming(self) -> list[int]:
+        return naming_columns(len(self.columns), self.rows, self.values)
+
+    @cached_property
+    def first_and_last(self) -> set[str]:
+        """The rows its facts name, wherever their own rows are."""
+        found = set()
+        for facts in self.extremes:
+            for side in ("highest", "lowest"):
+                tied = (facts.get(f"{side}_tied") or {}).get("named", [])
+                found |= {str(name) for name in [facts.get(f"{side}_row"), *tied]}
+        return found
+
+    @cached_property
+    def totals(self) -> list[float]:
+        """The counts the result bears: its rows, a value's rows, a tie's, the empty."""
+        found = {float(len(self.rows))} if self.whole else set()
+        for facts in self.extremes:
+            tied = [facts[key]["rows"] for key in ("highest_tied", "lowest_tied") if key in facts]
+            found |= {float(n) for n in [facts["rows"], facts.get("empty", 0), *tied]}
+        for facts in self.counts:
+            found |= {float(n) for n in facts["counts"].values()} | {float(len(facts["counts"]))}
+        return sorted(found)
+
+    @cached_property
+    def summed(self) -> list[float]:
+        """Each column's sum and average, over every row and over each counted value's."""
+        groups = [set(range(len(self.rows)))] if self.whole else []
+        if self.whole:
+            groups += [self.rows_of.get(v, set()) for facts in self.counts for v in facts["counts"]]
+        found = []
+        for column in self.values.values():
+            for rows in groups:
+                among = [column[k] for k in rows if k in column]
+                if among:
+                    found += [abs(sum(among)), abs(sum(among) / len(among))]
+        return sorted(found)
+
+    def name(self, row: int) -> str:
+        return row_name(self.rows[row], self.naming) or ""
+
+    def places(self, row: int) -> set[int]:
+        """Where a row stands: in the order given, and from each end of each column."""
+        found = {row + 1}
+        for column in self.values.values() if self.whole else ():
+            if (mine := column.get(row)) is not None:
+                found.add(1 + sum(1 for v in column.values() if v > mine))
+                found.add(1 + sum(1 for v in column.values() if v < mine))
+        return found
+
+    def holding(self, number: Number) -> set[int]:
+        """The rows with a cell this number says, to the digits it is said in."""
+        found: set[int] = set()
+        for value, half in number.readings:
+            low = bisect_left(self.held, (value - half,))
+            high = bisect_right(self.held, (value + half, len(self.rows)))
+            found |= {k for _, k in self.held[low:high]}
+        return found
+
+
+@dataclass(frozen=True)
+class Doubt:
+    """Words (`start` to `end`) saying something the results do not bear out."""
+
+    start: int
+    end: int
+    kind: Kind
+    said: str
+    facts: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _Unit:
+    """One thing said: its numbers, and of each table what it names (where, the words)
+    and the rows those point to."""
+
+    start: int
+    end: int
+    said: str
+    numbers: list[Number]
+    names: list[list[tuple[int, int, str]]]
+    rows: list[list[int]]
+
+
+def _pointed(names: Sequence[tuple[int, int, str]], table: Table) -> list[int]:
+    """The rows the names point to: each by a name that is its own, or the one row they
+    share (a store and a month)."""
+    own = [
+        row for *_, name in names for row in table.rows_of[name] if len(table.rows_of[name]) == 1
+    ]
+    if own:
+        return list(dict.fromkeys(own))
+    by_column: dict[int, set[int]] = {}
+    for *_, name in names:
+        for column, rows in table.words[name].items():
+            by_column.setdefault(column, set()).update(rows)
+    shared = set.intersection(*by_column.values()) if len(by_column) > 1 else set()
+    return list(shared) if len(shared) == 1 else []
+
+
+def _read(text: str, tables: Sequence[Table]) -> list[_Unit]:
+    names = [named(text, table.words) for table in tables]
+    aside = [(a, b) for each in names for a, b, _ in each] + calendar_spans(text)
+    found = []
+    for start, end in units(text):
+        within = [[n for n in each if start <= n[0] and n[1] <= end] for each in names]
+        rows = [_pointed(each, table) for each, table in zip(within, tables, strict=True)]
+        said = numbers(text, start, end, aside)
+        found.append(_Unit(start, end, text[start:end], said, within, rows))
+    return found
+
+
+@dataclass(frozen=True)
+class Results:
+    """What the words' writer was given: the results they describe, what the person said
+    (`asked`), and whatever else it read (`told`: definitions, SQL, notes, documents). A
+    number of either is as good as a cell."""
+
+    tables: Sequence[Table] = ()
+    asked: str = ""
+    told: str = ""
+
+    @cached_property
+    def given(self) -> list[float]:
+        return sizes(f"{self.asked}\n{self.told}")
+
+    def doubts(self, text: str) -> list[Doubt]:
+        """What `text` says of the results that they do not bear out (module doc), in the
+        order it says them."""
+        tables = [table for table in self.tables if table.rows]
+        if not tables or not text.strip():
+            return []
+        read = _read(text, tables)
+        found = [
+            *_singled_out(read, tables, self.asked),
+            *_of_another_row(read, tables, self.given),
+            *_of_another_value(read, tables, self.given),
+        ]
+        placed = {(each.start, each.said) for each in found}
+        found += [
+            each
+            for each in _held_by_nothing(read, tables, self.given)
+            if (each.start, each.said) not in placed
+        ]
+        return sorted(found, key=lambda each: each.start)
+
+    def worked_out(self, said: str, arithmetic: str) -> bool:
+        """Whether `arithmetic`, in plain numbers the results or the rest hold, gives the
+        number `said`."""
+        number = next(iter(numbers(said)), None)
+        value = worked(arithmetic)
+        return (
+            number is not None
+            and value is not None
+            and number.says(value)
+            and all(
+                n.value in {1, 100} or _borne(n, self.tables, self.given)
+                for n in numbers(arithmetic)
+            )
+        )
+
+
+# --- A row singled out -------------------------------------------------------------------
+
+
+def _singled_out(read: list[_Unit], tables: Sequence[Table], asked: str) -> Iterator[Doubt]:
+    """Rows named without a reason, by any table naming them."""
+    found: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for t, table in enumerate(tables):
+        rows = {row for unit in read for row in unit.rows[t]}
+        missing = {row: _reason_missing(table, row, rows) for row in rows}
+        listing = sum(1 for each in missing.values() if each == "chosen") > SINGLED_OUT
+        for row, why in missing.items():
+            own = [word for word, held in table.rows_of.items() if held == {row}]
+            if listing or any(word in asked for word in own):
+                why = ""
+            found.setdefault(table.name(row), []).append((why, _standing(table, row)))
+    for unit in read:
+        for name in dict.fromkeys(
+            table.name(row) for table, rows in zip(tables, unit.rows, strict=True) for row in rows
+        ):
+            why, facts = found[name][0]
+            if all(each for each, _ in found[name]):
+                kind: Kind = "tied" if why == "tied" else "chosen"
+                yield Doubt(unit.start, unit.end, kind, name, facts)
+
+
+def _reason_missing(table: Table, row: int, rows: set[int]) -> str:
+    """ "" when the result shows a reason to name `row` with the `rows` named (module doc);
+    "tied" when it stands first only with others left unnamed; else "chosen"."""
+    count = len(table.rows)
+    if len(rows) == count or rows.issuperset(range(row)) or rows.issuperset(range(row, count)):
+        return ""
+    if any(row in held and len(held) > 1 and held <= rows for held in table.rows_of.values()):
+        return ""
+    if not table.whole:
+        return "" if table.name(row) in table.first_and_last else "chosen"
+    tied = False
+    for column in table.values.values():
+        mine = column.get(row)
+        if mine is None:
+            if rows.issuperset(set(range(count)) - set(column)):
+                return ""
+        elif len(set(column.values())) > 1 and (
+            rows.issuperset(k for k, v in column.items() if v > mine)
+            or rows.issuperset(k for k, v in column.items() if v < mine)
+        ):
+            if rows.issuperset(k for k, v in column.items() if v == mine):
+                return ""
+            tied = True
+    if row in _turns(table):
+        return ""
+    return "tied" if tied else "chosen"
+
+
+def _turns(table: Table) -> set[int]:
+    """Of rows that are periods, those between which a figure rose or fell the most."""
+    names = [table.name(k) for k in range(len(table.rows))]
+    if len(names) < 3 or not all(_PERIOD.fullmatch(name) for name in names):
+        return set()
+    order = sorted(range(len(names)), key=names.__getitem__)
+    found: set[int] = set()
+    for column in table.values.values():
+        steps = [
+            (column[b] - column[a], a, b) for a, b in pairwise(order) if a in column and b in column
+        ]
+        if steps:
+            found |= {*max(steps)[1:], *min(steps)[1:]}
+    return found
+
+
+def _standing(table: Table, row: int) -> dict[str, Any]:
+    """Where a row stands in the columns of numbers, beside who stands first and last."""
+    facts = {str(each["column"]): each for each in table.extremes}
+    places = []
+    for i, column in table.values.items():
+        known = facts.get(str(table.columns[i])[:200])
+        if row in column and known:
+            above = sum(1 for v in column.values() if v > column[row])
+            place = {"place": above + 1} if table.whole else {}
+            places.append({**known, "value_here": table.rows[row][i], **place})
+    missing = {} if table.whole else {"rows_missing": True}
+    return {"row": table.name(row), "of": len(table.rows), **missing, "columns": places[:3]}
+
+
+# --- A number said of a row or of a value ------------------------------------------------
+
+
+def _of_another_row(
+    read: list[_Unit], tables: Sequence[Table], given: list[float]
+) -> Iterator[Doubt]:
+    """A number said of a row that it does not hold: another's, or, of a row written out in
+    a table or beside its name alone, any."""
+    for unit in read:
+        t = next((t for t, rows in enumerate(unit.rows) if rows), None)
+        if t is None:
+            continue
+        for row, said in _said_of(unit, t, tables[t]):
+            same = [  # the same words may name a row of each result
+                (table, r)
+                for table, rows in zip(tables, unit.rows, strict=True)
+                for r in rows
+                if table.name(r) == tables[t].name(row)
+            ]
+            if unit.said.lstrip().startswith("|"):
+                wrong = _not_its_own(said, tables[t], row)
+            else:
+                own = [n for n in said if any(r in table.holding(n) for table, r in same)]
+                own += [n for n in said if n.small and any(n.value in k.places(r) for k, r in same)]
+                wrong = [
+                    n
+                    for n in said
+                    if n not in own
+                    and not (own and n.small)
+                    and (any(table.holding(n) for table in tables) or _alone(unit, t, n))
+                    and (n.small or not _known(n, tables, given))
+                    and not _computed(n, [other for other in said if other is not n])
+                    and not _a_share(n, same)
+                ]
+            for number in wrong:
+                yield Doubt(
+                    unit.start,
+                    unit.end,
+                    "paired",
+                    _words(unit, number),
+                    {
+                        "of": dict(zip(tables[t].columns, tables[t].rows[row], strict=False)),
+                        "is_of": [k.name(r) for k in tables for r in sorted(k.holding(number))][:3],
+                    },
+                )
+
+
+def _words(unit: _Unit, number: Number) -> str:
+    return unit.said[number.start - unit.start : number.end - unit.start].strip()
+
+
+def _said_of(unit: _Unit, t: int, table: Table) -> list[tuple[int, list[Number]]]:
+    """Each row the words name with the numbers said of it: all of them of the only row
+    named; of several, those after each name and before the next, when each has some."""
+    if len(unit.rows[t]) == 1:
+        return [(unit.rows[t][0], unit.numbers)]
+    first: dict[int, int] = {}
+    for start, _, name in unit.names[t]:
+        if len(table.rows_of[name]) == 1:
+            first.setdefault(next(iter(table.rows_of[name])), start)
+    ends = [*list(first.values())[1:], unit.end]
+    said = [
+        (row, [n for n in unit.numbers if start < n.start < end])
+        for (row, start), end in zip(first.items(), ends, strict=True)
+    ]
+    return said if all(each for _, each in said) else []
+
+
+def _alone(unit: _Unit, t: int, number: Number) -> bool:
+    """Whether the words are a name and this number, with a unit at most."""
+    spans = [(a, b) for a, b, _ in unit.names[t]] + [(n.start, n.end) for n in unit.numbers]
+    rest = "".join(
+        char
+        for at, char in enumerate(unit.said, unit.start)
+        if char.isalpha() and not any(a <= at < b for a, b in spans)
+    )
+    return len(unit.numbers) == 1 and number in unit.numbers and len(rest) <= A_UNIT
+
+
+def _not_its_own(said: Sequence[Number], table: Table, row: int) -> list[Number]:
+    """The numbers of a row written out that are none of its cells, each said once, its
+    place in the list aside."""
+    cells = [abs(column[row]) for column in table.values.values() if row in column]
+    place = [float(row + 1)]
+    wrong = []
+    for number in sorted(said, key=lambda n: n.half):
+        for among in (cells, place):
+            held = next((v for v in among if number.says(v)), None)
+            if held is not None:
+                among.remove(held)
+                break
+        else:
+            wrong.append(number)
+    return wrong
+
+
+def _a_share(number: Number, rows: Sequence[tuple[Table, int]]) -> bool:
+    """Whether it is what part of a whole column these rows hold."""
+    return number.percent and any(
+        total and number.says(column[row] / total * 100)
+        for table, row in rows
+        if table.whole
+        for column in table.values.values()
+        if row in column and (total := sum(column.values()))
+    )
+
+
+def _of_another_value(
+    read: list[_Unit], tables: Sequence[Table], given: list[float]
+) -> Iterator[Doubt]:
+    """A count said of a value ("41 above the average") that is another value's."""
+    for unit in read:
+        if any(unit.rows):
+            continue
+        for t, table in enumerate(tables):
+            for facts in table.counts:
+                counts = facts["counts"]
+                wanted = [
+                    counts[name]
+                    for name in dict.fromkeys(name for *_, name in unit.names[t])
+                    if name in counts
+                ]
+                said = [
+                    n
+                    for n in unit.numbers
+                    if n.whole
+                    and not n.percent
+                    and n.value in counts.values()
+                    and not n.among(given)
+                ]
+                stated = [n.value for n in said]
+                if (
+                    wanted
+                    and len(stated) == len(wanted)
+                    and stated != wanted
+                    and (len(wanted) == 1 or sorted(wanted) == sorted(stated))
+                ):
+                    yield Doubt(
+                        unit.start,
+                        unit.end,
+                        "counted",
+                        _words(unit, said[0]),
+                        {"column": facts["column"], "rows_by_value": counts},
+                    )
+
+
+# --- A number nothing holds ---------------------------------------------------------------
+
+
+def _held_by_nothing(
+    read: list[_Unit], tables: Sequence[Table], given: list[float]
+) -> Iterator[Doubt]:
+    """A number no result, no count and nothing told bears, nor one step of arithmetic over
+    those said with it: in the same words or those just before and after them."""
+    named_rows = [
+        float(len({row for unit in read for row in unit.rows[t]})) for t in range(len(tables))
+    ]
+    counts = [
+        Number(start=0, end=0, value=n, half=0.5, plain=n) for table in tables for n in table.totals
+    ]
+    borne = [[n for n in unit.numbers if _borne(n, tables, given)] for unit in read]
+    for at, unit in enumerate(read):
+        near = [n for each in borne[max(0, at - 1) : at + 2] for n in each]
+        rows = [(table, r) for table, each in zip(tables, unit.rows, strict=True) for r in each]
+        for number in unit.numbers:
+            if (
+                number.small
+                or number in borne[at]
+                or _a_year(unit, number)
+                or any(number.says(n) for n in named_rows)
+                or _computed(number, near)
+                or (number.percent and (_computed(number, counts) or _a_share(number, rows)))
+            ):
+                continue
+            words = _words(unit, number)
+            yield Doubt(unit.start, unit.end, "unfounded", words, {"number": words})
+
+
+def _known(number: Number, tables: Sequence[Table], given: list[float]) -> bool:
+    """Whether it is a count the results bear or a number its writer was told."""
+    return any(number.value in table.totals for table in tables) or number.among(given)
+
+
+def _borne(number: Number, tables: Sequence[Table], given: list[float]) -> bool:
+    """Whether it is known, a cell of a result, or a column's sum or average."""
+    return _known(number, tables, given) or any(
+        table.holding(number) or number.among(table.summed) for table in tables
+    )
+
+
+def _a_year(unit: _Unit, number: Number) -> bool:
+    return 1900 <= number.value < 2100 and _words(unit, number).isdigit()
+
+
+def _computed(number: Number, said: Sequence[Number]) -> bool:
+    """Whether one step of arithmetic over the figures `said` gives this one: one's share
+    of another or change from it, a ratio; two of a kind added or subtracted, or a run of
+    them summed (whole numbers give whole ones)."""
+    for a in said:
+        for b in said:
+            if a is b or not b.value:
+                continue
+            if number.percent and not (a.percent or b.percent):
+                share = a.value / b.value * 100
+                if number.says(share) or number.says(share - 100):
+                    return True
+            elif not number.whole and number.says(a.value / b.value):
+                return True
+    alike = [n for n in said if n.percent == number.percent and (n.whole or not number.whole)]
+    for start, first in enumerate(alike):
+        if any(number.says(first.value - n.value) for n in alike if n is not first):
+            return True
+        total = first.value
+        for n in alike[start + 1 : start + 20]:
+            total += n.value
+            if number.says(total):
+                return True
+    return False

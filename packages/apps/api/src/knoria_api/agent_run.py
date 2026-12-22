@@ -6,7 +6,7 @@ prompts and MCP tools, over whichever backend's stores it is given.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -16,6 +16,8 @@ from mcp_contract.documents import revision, version_revision
 
 from application.documents.document_store import load_analysis
 from application.knowledge.knowledge_store import same_knowledge
+from application.questions.agent_context import size
+from application.questions.agent_figures import EARLIER_BYTES, EARLIER_TURNS, earlier_results
 from application.questions.agent_loop import AgentLoop, AgentModel
 from application.questions.agent_models import AgentTurn
 from application.questions.agent_service import AgentService
@@ -148,11 +150,44 @@ def validate_sources(state: Any, turn: AgentTurn) -> None:
         list(pool.map(validate, turn.source_revisions))
 
 
+def results_of(
+    state: Any,
+    turn: AgentTurn,
+    question: dict[str, Any],
+    calculated: Sequence[dict[str, Any]],
+    room: int,
+) -> list[dict[str, Any]]:
+    """The data results of an earlier turn (`question`, as the person sees it), for `turn`
+    to read and to be held to: what the earlier turn said of them may be wrong, and the
+    person saying so is no result to correct it from. One computed before the project's
+    definitions changed is marked."""
+    parts = set(question.get("parts") or [])
+    asked = [
+        q for q in calculated if q.get("agent_turn_id") == question["id"] or q["id"] in parts
+    ] or [question]
+    found = earlier_results(turn.project_id, asked, room)
+    versions = {q["id"]: (q.get("answer") or {}).get("knowledge_version") for q in asked}
+    for result in found:
+        version = versions[result["question_id"]]
+        turn.earlier_results[result["question_id"]] = version
+        if version != turn.knowledge_version and not same_knowledge(
+            state.knowledge, turn.project_id, version, turn.knowledge_version
+        ):
+            result["definitions_changed_since"] = True
+    return found
+
+
 def earlier_context(
-    state: Any, turn: AgentTurn, questions: list[dict[str, Any]]
-) -> list[dict[str, str]]:
-    """History stays on screen; only usable evidence enters a new model context."""
-    result = []
+    state: Any,
+    turn: AgentTurn,
+    questions: list[dict[str, Any]],
+    calculated: Sequence[dict[str, Any]] = (),
+) -> list[dict[str, Any]]:
+    """History stays on screen; only usable evidence enters a new model context. The newest
+    turns' data results come with their words (`calculated`: every data question of the
+    conversation, as this person may see it)."""
+    result: list[dict[str, Any]] = []
+    room, turns = EARLIER_BYTES, 0
     for question in reversed(questions[-6:]):
         previous = state.agent_service.turns.get(turn.project_id, question["id"])
         if previous is not None:
@@ -183,12 +218,14 @@ def earlier_context(
                 continue
             turn.source_revisions = candidate.source_revisions
             turn.collection_revisions = candidate.collection_revisions
-        result.append(
-            {
-                "question": question["question"],
-                "answer": (question.get("answer") or {}).get("message", "")[:2000],
-            }
-        )
+        entry = {
+            "question": question["question"],
+            "answer": (question.get("answer") or {}).get("message", "")[:2000],
+        }
+        if turns < EARLIER_TURNS and (found := results_of(state, turn, question, calculated, room)):
+            entry["results"] = found
+            room, turns = room - size(found), turns + 1
+        result.append(entry)
     return list(reversed(result))
 
 
@@ -308,6 +345,12 @@ async def run_turn(
                     and q["id"] not in internal
                     and not q.get("agent_turn_id")
                     and not q.get("parent_id")
+                    and not q.get("withheld")
+                ],
+                [
+                    q
+                    for q in history["questions"]
+                    if (q.get("agent_turn_id") or q["id"] in internal or q.get("parent_id"))
                     and not q.get("withheld")
                 ],
             )

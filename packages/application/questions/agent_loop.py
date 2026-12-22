@@ -6,7 +6,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Protocol, runtime_checkable
 
@@ -31,6 +31,7 @@ from application.questions.agent_context import (
 from application.questions.agent_counts import row_cuts, sections_held, text_held
 from application.questions.agent_errors import ModelUnavailable
 from application.questions.agent_evidence import cited
+from application.questions.agent_figures import hold, results_read, shown_so_far, stored_table
 from application.questions.agent_models import AgentTurn, Phase, PublishedSection, ToolCall
 from application.questions.agent_service import AgentService, renew_due
 from application.questions.agent_steps import (
@@ -67,6 +68,7 @@ from core.bedrock import model as model_name
 from core.prompts import text
 from core.query.data_dates import checked
 from core.query.firewall import EVERYTHING
+from core.query.said_figures import Results, Table
 from core.response_language import ResponseLanguage, response_instruction
 from core.untrusted import BLOCK
 
@@ -413,6 +415,9 @@ class TurnLimit(Exception):
 
 
 class AgentLoop:
+    # What the turn's words are held to (_results), of a transcript this many messages long.
+    _read: tuple[int, Results] | None = None
+
     def __init__(
         self,
         service: AgentService,
@@ -755,10 +760,10 @@ class AgentLoop:
         if turn.cancel_requested:
             # Its save read the cancel: no model call is started after it.
             raise StopTurn()
-        flushed = 0.0
+        flushed, written = 0.0, ""
 
         async def text(delta: str) -> None:
-            nonlocal flushed
+            nonlocal flushed, written
             if turn.source_revisions:
                 # Source prose waits until its reference/basis checks pass; the runner
                 # streaming it is alive all the same, so it keeps its lease.
@@ -766,13 +771,16 @@ class AgentLoop:
                     await self.check(turn)
                     await asyncio.to_thread(self.service.save, turn, project=False)
                 return
-            turn.draft = (turn.draft + delta)[:16000]
+            written = (written + delta)[:16000]
             # Persist a recoverable response at most three times a second. The ordinary
             # Question is projected at work transitions and completion, not per token.
             if time.monotonic() - flushed < 0.35:
                 return
             await self.check(turn)
-            if writing_answer(turn.draft):
+            # A figure in doubt is put right before it is seen (agent_figures).
+            results = await self._results(turn)
+            turn.draft = await asyncio.to_thread(shown_so_far, written, results)
+            if writing_answer(written):
                 turn.advance("compose")
             await asyncio.to_thread(self.service.save, turn, project=False)
             flushed = time.monotonic()
@@ -1642,6 +1650,77 @@ class AgentLoop:
             and read_anything(turn.messages)
         )
 
+    async def _results(self, turn: AgentTurn) -> Results:
+        """The data results the turn's words describe, and what else its writer was given.
+        One whose rows the transcript does not hold whole is read as it is stored. So are
+        the conversation's earlier ones, when the turn read none of its own: its words are
+        of those."""
+        if self._read is None or self._read[0] != len(turn.messages):
+            found, cut = results_read(turn.messages, turn.question)
+            if not found.tables and not cut:
+                cut = dict.fromkeys(turn.earlier_results)
+
+            def stored(id: str) -> Table | None:
+                try:
+                    question = self.service.questions.get(turn.project_id, id)
+                    if question is None:
+                        return cut[id]
+                    return stored_table(turn.project_id, question.model_dump(mode="json"))
+                except Exception as error:
+                    # Held to what is here of it: a right answer is never lost to a read.
+                    name = type(error).__name__
+                    log.warning("agent.figures_unread turn=%s error=%s", turn.id, name)
+                    return cut[id]
+
+            read = await asyncio.gather(*(asyncio.to_thread(stored, id) for id in cut))
+            tables = [*found.tables, *(table for table in read if table is not None)]
+            self._read = len(turn.messages), replace(found, tables=tables)
+        return self._read[1]
+
+    async def _ask_shortly(
+        self, turn: AgentTurn, request: str, tool: dict[str, Any], tokens: int
+    ) -> Any:
+        """What the turn's model answers `request` by `tool` alone, its use counted with the
+        turn's. None when it has no call left or the call fails: never the turn's end."""
+        if turn.model_calls >= turn.limits.model_calls:
+            return None
+        name = tool["toolSpec"]["name"]
+        messages = [{"role": "user", "content": [{"text": request}]}]
+        model = self.model
+        turn.model_calls += 1
+        try:
+            reply = (
+                await model.complete(turn.model_id, messages, [tool], tokens, forced=name)
+                if isinstance(model, ComposingAgentModel)
+                else await model.complete(turn.model_id, messages, [tool], tokens)
+            )
+        except Exception as error:
+            log.warning("agent.%s_failed turn=%s error=%s", name, turn.id, type(error).__name__)
+            turn.model_usd = None  # it may have been billed
+            return None
+        turn.input_tokens += reply.input_tokens
+        turn.output_tokens += reply.output_tokens
+        turn.model_usd = (
+            turn.model_usd + reply.usd
+            if turn.model_usd is not None and reply.usd is not None
+            else None
+        )
+        use = next((block["toolUse"] for block in reply.content if "toolUse" in block), None)
+        return use.get("input") if use else None
+
+    async def _figures_checked(self, turn: AgentTurn) -> None:
+        """The final words' figures are the data results' (agent_figures): one short call,
+        and only when something they say is in doubt."""
+        from core.query.execution_trace import span
+
+        async def ask(request: str, tool: dict[str, Any], tokens: int) -> Any:
+            step_to(turn, "checking_answer")
+            await self.checkpoint(turn)
+            with span("answer.figures"):
+                return await self._ask_shortly(turn, request, tool, tokens)
+
+        await hold(turn, await self._results(turn), ask)
+
     async def _script_checked(self, turn: AgentTurn) -> None:
         """A Korean reply's Chinese or Japanese characters it slipped into (answer_script),
         put back in Hangul: a short call only when one is found, its words checked."""
@@ -1663,23 +1742,9 @@ class AgentLoop:
         runs = stray_runs(turn.text, turn.response_language, read)
         if not runs:
             return
-        words: dict[str, str] = {}
-        try:
-            asked = [{"role": "user", "content": [{"text": repair_request(turn.text, runs)}]}]
-            model = self.model
-            reply = (
-                await model.complete(
-                    turn.model_id or "", asked, [REPAIR_TOOL], 400, forced="record_hangul"
-                )
-                if isinstance(model, ComposingAgentModel)
-                else await model.complete(turn.model_id or "", asked, [REPAIR_TOOL], 400)
-            )
-            use = next((b["toolUse"] for b in reply.content if "toolUse" in b), None)
-            words = replacements(use.get("input") if use else None, runs)
-        except Exception as error:  # the reply is kept as it was; never lost to a repair
-            log.warning(
-                "agent.script_repair_failed turn=%s error=%s", turn.id, type(error).__name__
-            )
+        # A call that fails leaves the reply as it was: never lost to a repair.
+        given = await self._ask_shortly(turn, repair_request(turn.text, runs), REPAIR_TOOL, 400)
+        words = replacements(given, runs)
         log.info("agent.script_slip turn=%s runs=%d repaired=%d", turn.id, len(runs), len(words))
         if not words:
             return
@@ -1785,6 +1850,7 @@ class AgentLoop:
                 turn.text = text_held(text, row_cuts(turn.messages))
             # The data's dates the words claim are those the tools' results measured.
             turn.text = checked(turn.text, measured_in(turn))
+            await self._figures_checked(turn)
             await self._script_checked(turn)
             if not await self._coverage_ready(turn):
                 return True
@@ -1939,6 +2005,7 @@ class AgentLoop:
                     turn.response_language or "ko",
                 )
             if not turn.published_sections:
+                await self._figures_checked(turn)
                 await self._script_checked(turn)
             if not await self._coverage_ready(turn, call_id):
                 return True

@@ -21,7 +21,7 @@ from core.query.scope_selection import ScopeSelection
 from core.query.spec import Clarification, Option
 from core.response_language import ResponseLanguage
 
-PROMPT_VERSION = "agent-chat-13"
+PROMPT_VERSION = "agent-chat-14"
 TurnStatus = Literal["queued", "running", "waiting", "completed", "cancelled", "failed"]
 CallStatus = Literal["planned", "waiting", "running", "completed", "failed"]
 ENDED = frozenset({"completed", "cancelled", "failed"})
@@ -374,6 +374,10 @@ class AgentTurn(BaseModel):
     messages: list[dict[str, Any]] = []
     calls: list[ToolCall] = []
     question_ids: list[str] = []
+    # The conversation's earlier data results this turn was given (agent_figures), each
+    # with the knowledge version it was computed on: it may read them again by these ids,
+    # and its words of them are held to them.
+    earlier_results: dict[str, int | None] = Field(default_factory=dict, exclude_if=lambda v: not v)
     text: str = ""
     # The current response in progress. Kept separately from a completed answer.
     draft: str = ""

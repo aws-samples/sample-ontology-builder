@@ -1,0 +1,226 @@
+"""The numbers a text says, where each stands, and what is said together.
+
+Read from how numbers are written, never from what the words around them mean: digits with
+their separators, decimals, a numeral's scale (3만, 1.2 million), a percent sign. A date, a
+month or an hour is no figure of a result, nor are digits within a word (TR81713). A number
+said to two decimals stands for whatever rounds to it.
+"""
+
+import ast
+import calendar
+import operator
+import re
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from functools import cached_property
+from typing import Any
+
+# Whole numbers up to this are said of anything ("both stores", "in three steps").
+SMALL = 10
+# How large numbers are written: a numeral's scale, never a word about the data.
+_SCALE = {
+    "천": 1e3, "千": 1e3, "만": 1e4, "万": 1e4, "억": 1e8, "億": 1e8, "조": 1e12, "兆": 1e12,
+    "thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12,
+    "K": 1e3, "M": 1e6, "B": 1e9,
+}  # fmt: skip
+_NUMBER = re.compile(
+    r"(?<![A-Za-z0-9_.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?"
+    r"(?:([천千만万억億조兆])|\s(thousand|million|billion|trillion)\b|([KMB])(?![A-Za-z0-9]))?"
+    "(\\s?(?:%|\uff05|퍼센트|パーセント|percent\\b))?"
+)
+# A cell as it is shown: a number, an amount, a share.
+_CELL = re.compile(
+    "([-+\u2212]?)\\s*\\$?\\s*(\\d{1,3}(?:,\\d{3})+|\\d+)?(\\.\\d+)?(?:[eE]([-+]?\\d+))?\\s*(%?)"
+)
+_MONTH = "|".join(
+    sorted({*calendar.month_name[1:], *calendar.month_abbr[1:]}, key=len, reverse=True)
+)
+_TO = "[~\u223c\u301c\u2013-]"
+# A day, a month, a year or an hour, as the three languages write them.
+_CALENDAR = re.compile(
+    r"(?:19|20)\d{2}\s?[-/]\s?\d{1,2}(?:\s?[-/]\s?\d{1,2})?(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?"
+    r"|(?:19|20)\d{2}\.\s?\d{1,2}\.\s?\d{1,2}\.?"
+    r"|\d{1,2}:\d{2}(?::\d{2})?"
+    rf"|\d{{1,4}}\s?(?:{_TO}\s?\d{{1,4}}\s?)?"
+    r"(?:년|월|일|시(?!간)|분기|주(?!문)|年|月|日|時(?!間)|四半期|週)"
+    rf"|\b(?:{_MONTH})\.?\s\d{{1,2}}\b(?:\s?{_TO}\s?\d{{1,2}}\b)?(?:,?\s(?:19|20)\d{{2}})?"
+    rf"|\b\d{{1,2}}\s(?:{_MONTH})\b(?:\s(?:19|20)\d{{2}})?"
+    rf"|\b(?:{_MONTH})\s(?:19|20)\d{{2}}\b"
+)
+_MARK = re.compile(r"\s*(?:[-*+•]|\d{1,3}[.)]|#{1,6})\s+")
+_SENTENCE_END = re.compile("(?<=[.!?。\uff01\uff1f])\\s+")
+
+
+@dataclass(frozen=True)
+class Number:
+    """A number as it is said: its value, and half its last digit (what it may round)."""
+
+    start: int
+    end: int
+    value: float
+    half: float
+    plain: float  # its digits, a scale aside ("3만" may be 3 of something)
+    percent: bool = False
+    whole: bool = True
+
+    @property
+    def small(self) -> bool:
+        return self.whole and not self.percent and self.value <= SMALL
+
+    @cached_property
+    def readings(self) -> list[tuple[float, float]]:
+        """What it may stand for, each with its rounding: a share is kept as a fraction or
+        a percentage, whichever way it is said."""
+        among = [(self.value, self.half)]
+        if self.plain != self.value:
+            among.append((self.plain, self.half * self.plain / self.value))
+        if self.percent:
+            among.append((self.value / 100, self.half / 100))
+        elif self.value < 1 and not self.whole:
+            among.append((self.value * 100, self.half * 100))
+        # What a double loses is no difference (2,038.19 kept as 2038.1900000000055).
+        return [(value, half * (1 + 1e-9) + abs(value) * 1e-9 + 1e-9) for value, half in among]
+
+    def says(self, value: float) -> bool:
+        return any(abs(abs(value) - said) <= half for said, half in self.readings)
+
+    def among(self, ordered: Sequence[float]) -> bool:
+        """Whether it says one of the sizes `ordered`, the smallest first."""
+        return any(
+            bisect_left(ordered, value - half) < bisect_right(ordered, value + half)
+            for value, half in self.readings
+        )
+
+
+def calendar_spans(text: str) -> list[tuple[int, int]]:
+    return [m.span() for m in _CALENDAR.finditer(text)]
+
+
+def numbers(
+    text: str, start: int = 0, end: int | None = None, aside: Iterable[tuple[int, int]] = ()
+) -> list[Number]:
+    """The numbers said between `start` and `end`, none within the spans `aside`."""
+    apart = list(aside)
+    found: list[Number] = []
+    larger: tuple[int, float] | None = None  # where a scaled number ended, and its scale
+    for m in _NUMBER.finditer(text, start, len(text) if end is None else end):
+        if any(a < m.end() and m.start() < b for a, b in apart):
+            continue
+        whole, part, *marks, percent = m.groups()
+        mark = next((k for k in marks if k), "")
+        scale = _SCALE.get(mark, 1.0)
+        plain = float(whole.replace(",", "") + (part or ""))
+        value, first = plain * scale, m.start()
+        if larger and value < larger[1] and not text[larger[0] : m.start()].strip():
+            # "1억 2,000만" is one number.
+            before = found.pop()
+            value = plain = before.value + value
+            first = before.start
+        found.append(
+            Number(
+                start=first,
+                end=m.end(),
+                value=value,
+                half=0.5 * scale / 10 ** (len(part) - 1 if part else 0),
+                plain=plain,
+                percent=bool(percent),
+                whole=not part,
+            )
+        )
+        larger = (m.end(), scale) if scale > 1 and not mark.isascii() else None
+    return found
+
+
+def sizes(text: str) -> list[float]:
+    """Every number `text` says, dates aside, the smallest first (Number.among)."""
+    said = numbers(text, aside=calendar_spans(text))
+    return sorted({size for n in said for size in (n.value, n.plain)})
+
+
+_STEPS: dict[type[ast.operator], Callable[[float, float], float]] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+}
+
+
+# The signs a calculation is also written with, and the commas within its numbers.
+_PLAIN = str.maketrans({",": None, "\u00d7": "*", "\u00f7": "/", "\u2212": "-"})
+
+
+def worked(arithmetic: str) -> float | None:
+    """What a calculation written in plain numbers gives ("375 / 703 * 100"); None for
+    anything else."""
+
+    def value(node: ast.expr) -> float:
+        if isinstance(node, ast.Constant):
+            return float(node.value)  # type: ignore[arg-type]
+        if isinstance(node, ast.BinOp) and (step := _STEPS.get(type(node.op))):
+            return step(value(node.left), value(node.right))
+        raise ValueError("Not a sum, a difference, a product or a quotient")
+
+    plain = arithmetic.translate(_PLAIN).strip()
+    if not re.fullmatch(r"[\d.\s()+*/-]{1,400}", plain):
+        return None
+    try:
+        return value(ast.parse(plain, mode="eval").body)
+    except SyntaxError, ValueError, ZeroDivisionError:
+        return None
+
+
+def shown_number(value: Any) -> float | None:
+    """The number a cell shows ("$1,220.85", "34.42%"), or None: it shows other text."""
+    if value is None or isinstance(value, bool):
+        return None
+    found = _CELL.fullmatch(str(value).strip())
+    if found is None or not (found.group(2) or found.group(3)):
+        return None
+    sign, whole, part, power, _ = found.groups()
+    size = float((whole or "0").replace(",", "") + (part or "")) * 10.0 ** int(power or 0)
+    return size if sign in {"", "+"} else -size
+
+
+def units(text: str) -> list[tuple[int, int]]:
+    """What is said at once: each sentence of each line, its list mark aside."""
+    found = []
+    at = 0
+    for line in text.split("\n"):
+        end = at + len(line)
+        mark = _MARK.match(line)
+        start = at + (mark.end() if mark else 0)
+        for cut in _SENTENCE_END.finditer(text, start, end):
+            found.append((start, cut.start()))
+            start = cut.end()
+        found.append((start, end))
+        at = end + 1
+    return [(start, end) for start, end in found if text[start:end].strip()]
+
+
+def _in_a_word(char: str) -> bool:
+    return char.isascii() and (char.isalnum() or char == "_")
+
+
+def _hangul(char: str) -> bool:
+    return "가" <= char <= "힣"
+
+
+def named(text: str, names: Iterable[str]) -> list[tuple[int, int, str]]:
+    """Where `text` says each of `names`, a longer one before one within it, none that is a
+    part of a longer word. A Korean name carries its particle ("강남점은"), so what follows
+    it is no reason against."""
+    found: list[tuple[int, int, str]] = []
+    for name in sorted((n for n in names if n and n in text), key=len, reverse=True):
+        for m in re.finditer(re.escape(name), text):
+            start, end = m.span()
+            before, after = text[start - 1 : start], text[end : end + 1]
+            if (
+                (before and _hangul(before) and _hangul(text[start]))
+                or (before and _in_a_word(before) and _in_a_word(text[start]))
+                or (after and _in_a_word(after) and _in_a_word(text[end - 1]))
+                or any(a < end and start < b for a, b, _ in found)
+            ):
+                continue
+            found.append((start, end, name))
+    return sorted(found)

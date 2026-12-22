@@ -20,7 +20,7 @@ def test_each_numeric_column_s_highest_and_lowest_with_its_row():
             "lowest": "0.0056", "lowest_row": "TR27625", "rows": 3,
         }
     ]  # fmt: skip
-    # A share as its rows show it; a column with a blank is no numeric column.
+    # A share as its rows show it; the one number of a column is not its highest.
     shares = column_extremes(["g", "share"], [["a", "0.25"], ["b", "0.5"]], {1})
     assert (shares[0]["highest"], shares[0]["lowest"]) == ("50%", "25%")
     assert column_extremes(["g", "n"], [["a", "1"], ["b", None]]) == []
@@ -34,9 +34,12 @@ def test_a_result_carries_them_unless_its_rows_are_cut_and_keeps_them_compacted(
     }  # fmt: skip
     shown = answer_view("p", question)
     assert shown["column_extremes"][0]["highest_row"] == "TR52729"
-    assert compacted(shown)["column_extremes"] == shown["column_extremes"]
+    assert shown["value_counts"] == [{"column": "flag", "counts": {"Above": 2, "Below": 1}}]
+    for facts in ("column_extremes", "value_counts"):
+        assert compacted(shown)[facts] == shown[facts]
     cut = {**question, "answer": {**question["answer"], "truncated": True}}
     assert answer_view("p", cut)["column_extremes"] is None
+    assert "value_counts" not in answer_view("p", cut)
 
 
 def test_displayed_mcp_amounts_keep_the_usd_rule_in_rows_and_extremes():

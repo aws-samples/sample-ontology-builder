@@ -235,8 +235,14 @@ class ModelTools:
                 ).iter_errors(args)
             ):
                 return self._rejected(call, "도구 이름 또는 인자가 허용되지 않습니다.")
-            if call.name == "get_question" and args.get("question_id") not in turn.question_ids:
-                return {"tool_error": True, "message": "이 턴의 데이터 질문만 조회할 수 있습니다."}
+            if call.name == "get_question" and args.get("question_id") not in {
+                *turn.question_ids,
+                *turn.earlier_results,
+            }:
+                return {
+                    "tool_error": True,
+                    "message": "이 대화의 데이터 질문만 조회할 수 있습니다.",
+                }
             needs_note = call.commentary_required and not agent_commentary.spoken(turn)
             if (
                 needs_note

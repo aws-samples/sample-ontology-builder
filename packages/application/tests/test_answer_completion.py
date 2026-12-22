@@ -135,7 +135,9 @@ def test_repair_keeps_one_result_for_every_tool_in_the_batch(compose_first):
     loop.tools = SimpleNamespace(execute=execute)
     turn = SimpleNamespace(
         calls=calls,
+        question="Explain the devices",
         question_ids=[],
+        earlier_results={},
         limits=AgentLimits(),
         text="",
         clarification=None,
