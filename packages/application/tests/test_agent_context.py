@@ -104,6 +104,59 @@ def test_a_data_answer_keeps_its_status_resource_and_message_when_its_rows_are_c
     assert {"at": "rows", "kept": len(shown["rows"]), "of": 300} in shown["host_truncated"]["cuts"]
 
 
+def told(index, notes, rows=2):
+    """A part's answer: a few figures, and the notes and SQL that explain them."""
+    return {
+        "status": "answered",
+        "question_id": f"part-{index}",
+        "uri": f"knoria://projects/p/questions/part-{index}",
+        "message": "",
+        "columns": ["trade", "gap"],
+        "rows": [[f"T{index}-{i}", "1.22"] for i in range(rows)],
+        "sql": "SELECT trade, gap FROM trades " * 20,
+        "notes": [{"code": "text", "text": f"{index}.{n} " + "설명 " * 60} for n in range(notes)],
+    }
+
+
+def split(*parts):
+    return {"status": "split", "question_id": "question-1", "uri": "u", "part_results": [*parts]}
+
+
+def test_a_split_question_keeps_every_parts_figures_when_its_notes_make_the_room():
+    """The last part's two rows went with it, while the notes of the others stayed: the
+    model read that part again, three calls more (2026-12-22)."""
+    full = split(told(1, 3), told(2, 9), told(3, 12))
+    assert size(full) > 8_000
+    shown = model_result(full, 8_000)
+    assert size(shown) <= 8_000
+    assert [p["rows"] for p in shown["part_results"]] == [p["rows"] for p in full["part_results"]]
+    cuts = shown["host_truncated"]["cuts"]
+    assert cuts and {c["at"].split(".")[-1] for c in cuts} == {"notes"}
+    assert {c["at"].split(".")[0] for c in cuts} <= {"part_results[1]", "part_results[2]"}
+
+
+def test_rows_are_cut_only_when_what_explains_them_does_not_make_the_room():
+    explained = {**answered("", rows=60), "notes": told(1, 12)["notes"]}
+    room = size({**explained, "notes": []}) + 1_000
+    shown = model_result(explained, room)
+    assert size(shown) <= room and shown["rows"] == explained["rows"]
+    assert [c["at"] for c in shown["host_truncated"]["cuts"]] == ["notes"]
+    # More rows than fit however little is said of them: the rows are cut, the notes stay.
+    many = {**explained, "rows": [[f"항목 {i}", str(i)] for i in range(2_000)]}
+    shown = model_result(many, 12_000)
+    assert size(shown) <= 12_000 and shown["notes"] == many["notes"]
+    assert [c["at"] for c in shown["host_truncated"]["cuts"]] == ["rows"]
+
+
+def test_a_part_is_left_out_only_when_nothing_else_is_left_to_cut():
+    full = split(*(told(i, 1, rows=1) for i in range(12)))
+    shown = model_result(full, 2_000)
+    assert size(shown) <= 2_000 and shown["status"] == "split"
+    parts = shown["part_results"]
+    assert 0 < len(parts) < 12 and parts[0]["question_id"] == "part-0"
+    assert {"at": "part_results", "kept": len(parts), "of": 12} in shown["host_truncated"]["cuts"]
+
+
 def test_compaction_starts_from_the_oldest_result_and_keeps_references_and_answers():
     messages = [
         {"role": "user", "content": [{"text": "질문"}]},

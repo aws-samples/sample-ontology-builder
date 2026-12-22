@@ -417,3 +417,28 @@ def test_resumed_model_after_context_check_matches_the_pre_role_wire(model_class
         assert turn.messages == before
 
     asyncio.run(scenario())
+
+
+def test_a_note_is_shown_by_its_words_and_an_address_once():
+    """What a note's own words say is not sent again as its values; a note without words, a
+    cell that looks like one, and the stored answer keep theirs."""
+    said = {"code": "compare.kept", "params": {"measure": "gap", "op": "<"}, "text": "gap < 1"}
+    unsaid = {"code": "period.no_data", "params": {"day": "2026-10-28"}, "text": ""}
+    cell = {"notes": [said], "uri": "same", "detail_resource": "same"}
+    answer = {
+        "status": "answered",
+        "columns": ["raw"],
+        "rows": [[cell]],
+        "notes": [said, unsaid],
+        "data_coverage": [unsaid],
+        "uri": "knoria://q",
+        "detail_resource": "knoria://q",
+    }
+    stored = copy.deepcopy({"status": "split", "part_results": [answer]})
+    shown = model_data(stored)["part_results"][0]
+    assert shown["notes"] == [{"code": "compare.kept", "text": "gap < 1"}, unsaid]
+    assert shown["data_coverage"] == [unsaid] and shown["rows"] == [[cell]]
+    assert shown["uri"] == "knoria://q" and "detail_resource" not in shown
+    assert stored == {"status": "split", "part_results": [answer]}
+    # Another address than the first is one more thing to read.
+    assert model_data({**answer, "detail_resource": "knoria://q/rows"})["detail_resource"]

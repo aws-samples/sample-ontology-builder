@@ -32,6 +32,14 @@ MIN_ROOM = 512
 KEPT_WHOLE = frozenset(
     {"status", "question_id", "uri", "tool_error", "clarification", "host_truncated"}
 )
+# Lists whose entries are answers of their own, a split question's parts: shortened inside
+# an entry, never by leaving one out while anything else can be cut. Cut as the longest list
+# they were, a part's 108 bytes of rows went with it while 4 KB of another's notes stayed, and
+# the model asked for it again (2026-12-22).
+KEPT_ENTRIES = frozenset({"part_results"})
+# What explains an answer, beside its figures: cut first where that alone makes the room, so
+# that rows are cut only when there are more of them than fit.
+EXPLAINS = frozenset({"notes", "evidence", "sql", "reason"})
 # What a compacted data answer keeps of its message: enough to answer from it.
 KEPT_MESSAGE = 2000
 # A data answer this small (its complete rows, with their columns) keeps its rows when
@@ -98,14 +106,23 @@ def model_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return shown
 
 
-def _largest(value: Any, path: str) -> tuple[Any, Any, str] | None:
-    """The biggest list or text in `value` that can be cut, as (container, key, path)."""
+def _explaining(value: dict[str, Any]) -> int:
+    """The bytes of what explains `value` and each of its parts."""
+    parts = [p for p in value.get("part_results") or [] if isinstance(p, dict)]
+    return sum(size(value[k]) for k in EXPLAINS if k in value) + sum(map(_explaining, parts))
+
+
+def _largest(
+    value: Any, entries: frozenset[str], only: frozenset[str]
+) -> tuple[Any, Any, str] | None:
+    """The biggest list or text in `value` that can be cut, as (container, key, path): not
+    a list of `entries`, but what is in it; of its `only` keys and its parts', when given."""
     best: tuple[int, Any, Any, str] | None = None
 
     def visit(container: Any, key: Any, item: Any, at: str) -> None:
         nonlocal best
         cuttable = (isinstance(item, str) and len(item) > 200) or (
-            isinstance(item, list) and len(item) > 1
+            isinstance(item, list) and len(item) > 1 and key not in entries
         )
         found = size(item) if cuttable else 0
         if found and (best is None or found > best[0]):
@@ -121,7 +138,12 @@ def _largest(value: Any, path: str) -> tuple[Any, Any, str] | None:
         for key, item in value.items():
             if key in KEPT_WHOLE:
                 continue
-            visit(value, key, item, f"{path}{key}")
+            if only and key in KEPT_ENTRIES and isinstance(item, list):
+                for index, part in enumerate(item):
+                    for inner in sorted(only & set(part)) if isinstance(part, dict) else ():
+                        visit(part, inner, part[inner], f"{key}[{index}].{inner}")
+            elif not only or key in only:
+                visit(value, key, item, str(key))
     return None if best is None else best[1:]
 
 
@@ -131,16 +153,46 @@ def model_result(value: dict[str, Any], maximum: int) -> dict[str, Any]:
     value = model_data(value)
     if size(value) <= maximum:
         return value
+    # A part is left out only where the parts, however short, do not fit together.
+    shown = _shortened(value, maximum, KEPT_ENTRIES) or _shortened(value, maximum, frozenset())
+    if shown is not None:
+        return shown
+    # Nothing left to cut by structure: the start of the encoded result, said as such.
+    encoded = json.dumps(value, ensure_ascii=False).encode()
+    preview = encoded[: max(0, maximum - 1000)].decode("utf-8", errors="ignore")
+    return {
+        "status": value.get("status", "completed"),
+        "question_id": value.get("question_id"),
+        "uri": value.get("uri"),
+        "preview": preview,
+        "preview_clipped": True,
+        "host_truncated": {
+            "note": SHORTENED,
+            "cuts": [{"at": "", "kept_bytes": len(preview.encode()), "of_bytes": len(encoded)}],
+        },
+        "coverage": "partial; the resource contains the complete stored result",
+    }
+
+
+def _shortened(
+    value: dict[str, Any], maximum: int, entries: frozenset[str]
+) -> dict[str, Any] | None:
+    """`value` cut by structure to `maximum` bytes, no list of `entries` itself; None when
+    that is not enough."""
     shown = deepcopy(value)
     cuts: list[dict[str, Any]] = []
     shown["host_truncated"] = {"note": SHORTENED, "cuts": cuts}
+    only = EXPLAINS if size(shown) - maximum < _explaining(shown) else frozenset[str]()
     for _ in range(200):
         over = size(shown) - maximum
         if over <= 0:
             return shown
-        found = _largest(shown, "")
+        found = _largest(shown, entries, only)
+        if found is None and only:
+            only = frozenset()
+            continue
         if found is None:
-            break
+            return None
         container, key, at = found
         item = container[key]
         if isinstance(item, list):
@@ -170,21 +222,7 @@ def model_result(value: dict[str, Any], maximum: int) -> dict[str, Any]:
                 cuts.append({"at": at, "kept_chars": keep, "of_chars": len(text)})
             else:
                 cut["kept_chars"] = keep
-    # Nothing left to cut by structure: the start of the encoded result, said as such.
-    encoded = json.dumps(value, ensure_ascii=False).encode()
-    preview = encoded[: max(0, maximum - 1000)].decode("utf-8", errors="ignore")
-    return {
-        "status": value.get("status", "completed"),
-        "question_id": value.get("question_id"),
-        "uri": value.get("uri"),
-        "preview": preview,
-        "preview_clipped": True,
-        "host_truncated": {
-            "note": SHORTENED,
-            "cuts": [{"at": "", "kept_bytes": len(preview.encode()), "of_bytes": len(encoded)}],
-        },
-        "coverage": "partial; the resource contains the complete stored result",
-    }
+    return None
 
 
 def _labels(value: Any, out: dict[str, str]) -> None:

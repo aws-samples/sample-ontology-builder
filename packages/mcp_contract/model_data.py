@@ -6,6 +6,23 @@ opaque: a customer's JSON may itself contain a key named ``column_schema``.
 
 from typing import Any
 
+# The lists of an answer whose entries are notes: a code, its values and the words that say
+# them (core.query.notes).
+NOTE_LISTS = ("notes", "data_coverage")
+
+
+def _worded(notes: list[Any]) -> list[Any]:
+    """`notes` without the values a note's own words already say: those are for a screen to
+    say it again in another language, and half of what the notes take."""
+    if not any(isinstance(n, dict) and n.get("text") and "params" in n for n in notes):
+        return notes
+    return [
+        {k: v for k, v in n.items() if k != "params"}
+        if isinstance(n, dict) and n.get("text")
+        else n
+        for n in notes
+    ]
+
 
 def model_data(value: dict[str, Any], *, answer: bool = False) -> dict[str, Any]:
     """Copy only changed envelopes; leave caller-owned data and every cell untouched."""
@@ -23,6 +40,13 @@ def model_data(value: dict[str, Any], *, answer: bool = False) -> dict[str, Any]
 
     if is_answer and "column_schema" in value:
         shown = {key: item for key, item in value.items() if key != "column_schema"}
+    if is_answer:
+        for key in NOTE_LISTS:
+            if isinstance(notes := value.get(key), list) and (worded := _worded(notes)) != notes:
+                replace(key, worded)
+        # The same address twice (views.answer_view): the model reads the first.
+        if "uri" in value and value.get("detail_resource") == value["uri"]:
+            shown = {key: item for key, item in shown.items() if key != "detail_resource"}
     if is_question:
         for key in ("answer", "ontop"):
             if isinstance(original := value.get(key), dict):
