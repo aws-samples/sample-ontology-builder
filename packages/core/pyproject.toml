@@ -10,7 +10,7 @@ dependencies = [
     # HTML as a tree (a web page's content, its menu): already python-docx's dependency.
     "lxml>=6.1",
     "openpyxl>=3.1.5",
-    "pypdf>=6.19.0",
+    "pypdf>=7.2.0",
     "pyyaml>=6.0.3",
     "pypdfium2>=5.13.0",
     "python-docx>=1.2.0",
