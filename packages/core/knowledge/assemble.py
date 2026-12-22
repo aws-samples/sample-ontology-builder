@@ -3,10 +3,15 @@
 import re
 from collections import defaultdict
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from core.analysis.geo import geo_columns
-from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
+from core.analysis.interpret import (
+    ColumnMeaning,
+    ColumnRole,
+    InterpretationResult,
+    TableInterpretation,
+)
 from core.analysis.json_text import JsonField
 from core.analysis.json_values import measured
 from core.analysis.link_axes import Axis
@@ -22,6 +27,7 @@ from core.analysis.profile import (
 )
 from core.analysis.time_character import time_character
 from core.knowledge.code_sets import code_sets
+from core.knowledge.days import day_of
 from core.knowledge.labels import a_name, distinct_table_labels
 from core.knowledge.model import (
     CodeDomain,
@@ -102,6 +108,51 @@ def _listed(found: ColumnProfile) -> list[str] | None:
 def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
     found = next((c for c in profile.columns if c.name == column), None) if profile else None
     return (_listed(found) if found is not None else None) or []
+
+
+# Of a time column's sampled rows that hold a day, how many may hold one no query reads.
+UNREAD_DAYS = 0.01
+_CLOCK_TYPE = re.compile(r"^(?:date|timestamp)\b", re.I)
+_LOOSE_DAY = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
+
+
+def _reads_as_day(text: str) -> bool:
+    """Whether the queries read the text as a day (sqltree.text_day), one written without
+    its zeros (2024-7-1) too."""
+    if day_of(text):
+        return True
+    loose = _LOOSE_DAY.match(text[:10].rstrip())
+    try:
+        return loose is not None and bool(date(*(int(n) for n in loose.groups())))
+    except ValueError:
+        return False
+
+
+def _role(known: ColumnMeaning | None, type: str, profile: TableProfile | None) -> ColumnRole:
+    """The role the model gave a column; a time only when its days can be read. A text date
+    is read as 2026-07-01 or 20260701 (sqltree.text_day), and one written another way
+    (31/12/2024, 2024.07.01, a month, an epoch) reads as no day at all: a period over it
+    leaves its rows out without a word. Such a column is grouped and filtered as it is
+    written, a dimension, and a question of its days goes to a path that reads the text
+    itself. A column with no sampled day keeps what the model said."""
+    if known is None:
+        return "other"
+    found = (
+        next((c for c in profile.columns if c.name == known.column), None)
+        if profile and known.role == "time" and not _CLOCK_TYPE.match(type.strip())
+        else None
+    )
+    if found is None:
+        return known.role
+    marker = _measured(found)
+    days = [
+        v
+        for v in found.values
+        # A value of no digit, or of zeros alone (0000-00-00), is no day in any form.
+        if any(ch.isdigit() and ch != "0" for ch in v.value) and not no_value(v.value, marker)
+    ]
+    unread = sum(v.count for v in days if not _reads_as_day(v.value.rstrip()))
+    return "dimension" if unread > UNREAD_DAYS * sum(v.count for v in days) else known.role
 
 
 def _scope_proposal(known: ColumnMeaning | None) -> dict[str, object]:
@@ -602,7 +653,10 @@ def assemble(
                     label=known.label if known and a_name(known.label) else "",
                     description=_described(known.label, known.description) if known else "",
                     source_description=column.description,
-                    role=known.role if known else "other",
+                    # A dated partition's form is its newest value's (sql.date_form).
+                    role=known.role
+                    if known and column in source_table.partition_keys
+                    else _role(known, column.type, profile),
                     synonyms=known.synonyms if known else [],
                     unit=known.unit if known else None,
                     time_sense=known.time_sense if known else None,
@@ -768,7 +822,8 @@ def _names(
     keys = dict(keyed)
     if len(meaning.grain_columns) == 1:
         keys.setdefault(meaning.grain_columns[0], set())
-    unnamed = not_names(columns)
+    # As the model read them: a time whose days no query reads (_role) is no name either.
+    unnamed = not_names(columns) | not_names(meaning.columns)
     found = {
         key: name_column(
             profile,

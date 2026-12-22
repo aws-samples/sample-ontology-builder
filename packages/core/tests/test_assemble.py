@@ -1,3 +1,6 @@
+import pytest
+
+from core.analysis.interpret import ColumnMeaning, TableInterpretation
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.knowledge.assemble import name_column
 
@@ -667,3 +670,128 @@ def test_a_repeated_title_is_only_a_profiled_proposal_for_its_grain_key():
         read.model_copy(update={"columns": [field.model_copy(update={"name_of": "other_id"})]}),
         frozenset(),
     )
+
+
+def _timed(values, *, type="string", partition=False, role="time"):
+    """The role a table's column `on` is known by, its profile sampling `values` (each a
+    text, or a text and the sampled rows holding it) and the model reading it as `role`."""
+    from datetime import UTC, datetime
+
+    from core.analysis.interpret import InterpretationResult
+    from core.knowledge.assemble import assemble
+    from core.sources.catalog import Catalog, Column, Table
+
+    counted = [v if isinstance(v, tuple) else (v, 1) for v in values]
+    seen = ColumnProfile(
+        name="on",
+        type=type,
+        non_null=sum(n for _, n in counted),
+        distinct=5_000,
+        values_complete=False,
+        values=[ValueCount(value=v, count=n) for v, n in counted],
+    )
+    on = Column(name="on", type=type)
+    ids = column("id", [f"r{i}" for i in range(40)])
+    knowledge = assemble(
+        project_id="p",
+        version=1,
+        source_id="s",
+        run_id="r",
+        catalog=Catalog(
+            captured_at=datetime.now(UTC),
+            databases=["d"],
+            tables=[
+                Table(
+                    database="d",
+                    name="t",
+                    columns=[Column(name="id", type="string"), *([] if partition else [on])],
+                    partition_keys=[on] if partition else [],
+                )
+            ],
+        ),
+        profiles={
+            "d.t": TableProfile(database="d", table="t", status="profiled", columns=[ids, seen])
+        },
+        relationships=[],
+        interpretations={
+            "d.t": InterpretationResult(
+                database="d",
+                table="t",
+                status="interpreted",
+                interpretation=TableInterpretation(
+                    description="",
+                    role="event",
+                    grain="g",
+                    grain_columns=["id"],
+                    concepts=[],
+                    columns=[
+                        ColumnMeaning(
+                            column="on",
+                            label="접수일",
+                            description="",
+                            role=role,
+                            time_sense="occurred",
+                            name_of="id",
+                        )
+                    ],
+                ),
+            )
+        },
+    )
+    [table] = knowledge.tables
+    return next(c.role for c in table.columns if c.name == "on"), table.names
+
+
+DAYS = [f"2024-07-{d:02}" for d in range(1, 29)]
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        DAYS,
+        [d.replace("-", "") for d in DAYS],
+        [f"{d}T09:30:00Z" for d in DAYS],
+        [f"{d.replace('-', '')}093000" for d in DAYS],
+        # Both forms the queries read, and one written without its zeros.
+        [*DAYS[:14], *(d.replace("-", "") for d in DAYS[14:]), "2024-7-1"],
+        # What stands for no day: a mark, a word, zeros. Padded to a fixed width.
+        [*(f"{d}   " for d in DAYS), ("-", 9), ("TBD", 9), ("0000-00-00", 9)],
+        # One stray text among hundreds of rows, not a form of its own.
+        [*((d, 20) for d in DAYS), "07/01/2024"],
+        [],
+    ],
+)
+def test_a_text_whose_days_the_queries_read_is_the_time_the_model_said(values):
+    assert _timed(values)[0] == "time"
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [f"{d}/07/2024" for d in range(1, 29)],
+        [d.replace("-", ".") for d in DAYS],
+        [d.replace("-", "/") for d in DAYS],
+        [f"2024-{m:02}" for m in range(1, 13)],
+        [str(1_719_792_000 + 86_400 * d) for d in range(28)],
+        # Another form of one load in ten: its rows would leave every period unsaid.
+        [*((d, 9) for d in DAYS), *((f"{d}/07/2024", 1) for d in range(1, 29))],
+        # The right form of a day no calendar has.
+        ["2024-02-30", "2024-13-01"],
+    ],
+)
+def test_a_text_whose_days_no_query_reads_is_no_time_and_no_name(values):
+    """31/12/2024 read as a day is none: a period over the column left every such row out of
+    the figure without a word, as if the data did not hold it."""
+    role, names = _timed(values)
+    assert role == "dimension"
+    assert names == {}
+
+
+def test_a_clocks_own_type_and_a_dated_partition_are_not_judged_by_their_text():
+    slashed = [f"{d}/07/2024" for d in range(1, 29)]
+    for kind in ("date", "timestamp(3)", "TIMESTAMP"):
+        assert _timed(slashed, type=kind)[0] == "time"
+    # A partition's form is its newest value's (sql.date_form), months among them.
+    assert _timed([f"2024-{m:02}" for m in range(1, 13)], partition=True)[0] == "time"
+    # Another role is the model's to give.
+    assert _timed(slashed, role="attribute")[0] == "attribute"
