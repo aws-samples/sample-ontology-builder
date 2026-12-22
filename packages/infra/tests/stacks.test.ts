@@ -41,6 +41,28 @@ let rotatingApp: Template;
 let edge: Template;
 let savedMembershipWrites: string | undefined;
 
+// What only answering a question reads, as an install that sets all of it does.
+const ANSWERING = {
+  KNORIA_EXPLORE_SQL: '1',
+  KNORIA_SQL_FINDINGS: '1',
+  KNORIA_LEAN_PATHS: '1',
+  KNORIA_PARTS_AT_ONCE: '4',
+  KNORIA_PARTS_HERE: '1',
+};
+
+function withSettings<T>(settings: Record<string, string>, build: () => T): T {
+  const saved = Object.keys(settings).map((name) => [name, process.env[name]] as const);
+  Object.assign(process.env, settings);
+  try {
+    return build();
+  } finally {
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
 function lambdaNamed(name: string, template = app) {
   const matches = Object.entries(template.findResources('AWS::Lambda::Function')).filter(([id]) =>
     id.startsWith(name),
@@ -103,19 +125,23 @@ beforeAll(() => {
   const appStack = new AppStack(cdk, 'App', props);
   // An install with an ID, as a CloudShell one is (KNORIA_INSTALL_ID): main.ts gives it no
   // local origin; its remote MCP is on, as every install's is by default.
-  const configured = new AppStack(cdk, 'Configured', {
-    ...props,
-    names: installNames('apne2', env.region),
-    localOrigins: [],
-    commit: 'evaluation-smoke-commit',
-    originCheck: 'report',
-    specEngine: 'plan',
-    splitQuestions: true,
-    fileUploads: true,
-    sourceContext: true,
-    realtime: true,
-    ontopTranslator: Lambda.fromFunctionName(graphStack, 'SmokeTranslator', 'smoke-translator'),
-  });
+  const configured = withSettings(
+    ANSWERING,
+    () =>
+      new AppStack(cdk, 'Configured', {
+        ...props,
+        names: installNames('apne2', env.region),
+        localOrigins: [],
+        commit: 'evaluation-smoke-commit',
+        originCheck: 'report',
+        specEngine: 'plan',
+        splitQuestions: true,
+        fileUploads: true,
+        sourceContext: true,
+        realtime: true,
+        ontopTranslator: Lambda.fromFunctionName(graphStack, 'SmokeTranslator', 'smoke-translator'),
+      }),
+  );
   // The default install: LanceDB on an S3 Express One Zone directory bucket; and the one
   // Data deploy that keeps the OpenSearch collection while App moves off it.
   const lanceStack = new DataStack(cdk, 'LanceData', {
@@ -657,6 +683,30 @@ describe('app', () => {
       }
     },
   );
+
+  test('what only answering a question reads is set where one is answered, never on the API', () => {
+    const answers = [
+      'AnalysisWorker',
+      'OperatorWorker',
+      'EvaluationWorker',
+      'ChatQuestionWorker',
+      'McpQuestionWorker',
+    ];
+    const names = Object.keys(ANSWERING);
+    const held = (id: string, template: Template) =>
+      Object.entries(lambdaNamed(id, template)[1].Properties.Environment.Variables).filter(
+        ([name]) => names.includes(name),
+      );
+    for (const id of answers) {
+      expect(Object.fromEntries(held(id, configuredApp)), id).toEqual(ANSWERING);
+      // Not set: not sent, so a function's own default is the one there is.
+      expect(held(id, app), id).toEqual([]);
+    }
+    // The API's environment is near Lambda's 4 KB (2026-12-23: refused at 4,147 bytes).
+    for (const id of ['ApiFunction', 'JsonPrepareWorker', 'GraphLoader']) {
+      expect(held(id, configuredApp), id).toEqual([]);
+    }
+  });
 
   test('registered evaluations have a bounded dedicated worker and no asynchronous retries', () => {
     const [id, evaluation] = lambdaNamed('EvaluationWorker');

@@ -2233,12 +2233,6 @@ export class AppStack extends Stack {
       KNORIA_KNOWLEDGE_SEARCH: process.env.KNORIA_KNOWLEDGE_SEARCH ?? '1',
       KNORIA_KNOWLEDGE_SELECTION: process.env.KNORIA_KNOWLEDGE_SELECTION ?? 'all',
       KNORIA_KNOWLEDGE_LINKING: process.env.KNORIA_KNOWLEDGE_LINKING ?? 'wide',
-      // The model writing the SQL itself may look at the data first (core/query/explore.py).
-      KNORIA_EXPLORE_SQL: process.env.KNORIA_EXPLORE_SQL ?? '0',
-      // It is told what the analysis found of what its catalog names (core/query/findings.py).
-      KNORIA_SQL_FINDINGS: process.env.KNORIA_SQL_FINDINGS ?? '0',
-      // The later paths are asked for less of a question they cannot answer (core/query/lean.py).
-      KNORIA_LEAN_PATHS: process.env.KNORIA_LEAN_PATHS ?? '0',
       KNORIA_DATALAKE_BUCKET: props.datalake.bucketName,
       KNORIA_DOCUMENT_BUCKET: props.documents.bucketName,
       KNORIA_CSV_WORKGROUP: csvWorkgroupName,
@@ -2268,10 +2262,6 @@ export class AppStack extends Stack {
       KNORIA_MEMBERSHIP_WRITES: membershipWrites,
       KNORIA_ERASE_REDRIVE: props.eraseRedrive ?? 'on',
       KNORIA_SPLIT_QUESTIONS: props.splitQuestions ? '1' : '0',
-      // How many of its parts are answered at once (application/analysis/deadlines.py).
-      KNORIA_PARTS_AT_ONCE: process.env.KNORIA_PARTS_AT_ONCE ?? '2',
-      // Whether the first of them are answered in the question's own worker run.
-      KNORIA_PARTS_HERE: process.env.KNORIA_PARTS_HERE ?? '0',
       KNORIA_COMMIT: props.commit ?? '',
       KNORIA_MEMBERSHIP_READER_VERSION: '1',
       // The install's Glue prefixes and metric namespace (none: the legacy install's).
@@ -2286,6 +2276,24 @@ export class AppStack extends Stack {
       graphLoader,
     ]) {
       for (const [name, value] of Object.entries(environment)) fn.addEnvironment(name, value);
+    }
+    // What only answering a question reads (QuestionRunner), for the functions that answer one
+    // and only when set. Never the API's: its environment is near Lambda's 4 KB, and a release
+    // that set these there was refused at 4,147 bytes and rolled back (2026-12-23).
+    const answering = present({
+      // The model writing the SQL itself may look at the data first (core/query/explore.py).
+      KNORIA_EXPLORE_SQL: process.env.KNORIA_EXPLORE_SQL ?? '',
+      // It is told what the analysis found of what its catalog names (core/query/findings.py).
+      KNORIA_SQL_FINDINGS: process.env.KNORIA_SQL_FINDINGS ?? '',
+      // The later paths are asked for less of a question they cannot answer (core/query/lean.py).
+      KNORIA_LEAN_PATHS: process.env.KNORIA_LEAN_PATHS ?? '',
+      // How many of its parts are answered at once (application/analysis/deadlines.py).
+      KNORIA_PARTS_AT_ONCE: process.env.KNORIA_PARTS_AT_ONCE ?? '',
+      // Whether the first of them are answered in the question's own worker run.
+      KNORIA_PARTS_HERE: process.env.KNORIA_PARTS_HERE ?? '',
+    });
+    for (const fn of [worker, operatorWorker, evaluationWorker]) {
+      for (const [name, value] of Object.entries(answering)) fn.addEnvironment(name, value);
     }
     // The role a customer's role trusts (by name, beside the project's External ID): the
     // connect dialog shows it, as this install's (Knoria-<id>-Worker, or the legacy name).
@@ -2533,6 +2541,7 @@ export class AppStack extends Stack {
       maxEventAge: Duration.minutes(15),
       environment: {
         ...environment,
+        ...answering,
         KNORIA_QUESTION_FUNCTION_NAME: worker.functionName,
         KNORIA_GRAPH_READER_FUNCTION_NAME: graphReader.functionName,
         KNORIA_TRUSTED_ROLES: Object.entries(props.trustedRoles ?? {})
