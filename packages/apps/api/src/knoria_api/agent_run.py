@@ -309,7 +309,7 @@ async def run_turn(
             validate_sources=sources,
             record_trace=record_trace,
             review_coverage=coverage,
-            can_publish_sections=lambda t: not needs_coverage(t),
+            can_publish_sections=lambda t: not needs_coverage(t, unwritten=True),
         )
         # A reviewed batch contains its exact questions and replies. It runs only
         # host tools, so unrelated conversation/model evidence is neither needed nor

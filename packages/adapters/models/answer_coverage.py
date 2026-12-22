@@ -99,14 +99,15 @@ def procedure_asked(turn: Any) -> bool:
     return any((getattr(call, "arguments", None) or {}).get("procedure_asked") for call in finals)
 
 
-def read_beside(turn: Any) -> bool:
+def read_beside(turn: Any, *, unwritten: bool = False) -> bool:
     """Whether the turn read something beside its calculations: the project's knowledge, or
     a document it looked up (or the turn it continues did), or one its answer cites. Not a
     document pinned alone: one an earlier turn of the conversation read, which this answer
     says nothing of, or one a calculation's own result quotes, which is the calculation's
     evidence (the host reads it as a section cites it, _read_quoted). A count naming the
     document its values are described in was checked as two requests: a model call more,
-    2 s of 18 (2026-12-23)."""
+    2 s of 18 (2026-12-23). Of an answer still `unwritten`, any document pinned is one it
+    may cite."""
     from application.questions.agent_loop import tool_phase
 
     if getattr(turn, "graph_references", None):
@@ -114,8 +115,10 @@ def read_beside(turn: Any) -> bool:
     pinned = set(getattr(turn, "source_revisions", None) or {})
     if not pinned:
         return False
-    if getattr(turn, "continuation_of", "") or any(
-        tool_phase(call.name) == "documents" for call in turn.calls
+    if (
+        unwritten
+        or getattr(turn, "continuation_of", "")
+        or any(tool_phase(call.name) == "documents" for call in turn.calls)
     ):
         return True
     cited = {
@@ -126,13 +129,15 @@ def read_beside(turn: Any) -> bool:
     return bool(cited) and not cited <= set(quoted_by_results(turn))
 
 
-def needed(turn: Any) -> bool:
+def needed(turn: Any, *, unwritten: bool = False) -> bool:
     """Whether the answer's coverage of the person's requests is checked: a procedure
     asked (procedure_asked); what was read (a document, the project's knowledge) answered
     beside calculations (read_beside); or a calculation that planned, split, assumed or
     failed what it was asked. Decided by what the turn did and its model said, never by the
-    question's words."""
-    read = read_beside(turn)
+    question's words. Asked of an answer still `unwritten`, whether it may come to be: its
+    sections are shown as they are written only where none of what it may say leads to a
+    check, whose repair would rewrite what was shown."""
+    read = read_beside(turn, unwritten=unwritten)
     calculations = [
         call
         for call in turn.calls

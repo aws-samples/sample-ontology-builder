@@ -258,6 +258,111 @@ def test_a_source_answer_that_needs_whole_answer_review_keeps_sections_private_u
     )
 
 
+class Reviewer:
+    """The provider client the answer's review asks: its first answer lacks the number."""
+
+    def __init__(self, document_id):
+        self.document_id, self.asked = document_id, 0
+
+    def converse(self, **request):
+        assert request["toolConfig"]["tools"][0]["toolSpec"]["name"] == "record_answer_coverage"
+        self.asked += 1
+        found = {
+            "asked": "how many were sold",
+            "requested": "The number sold",
+            "kind": "quantity",
+            "status": "missing" if self.asked == 1 else "complete",
+            "references": [] if self.asked == 1 else [self.document_id],
+            "reason": "Not answered.",
+        }
+        block = {"toolUse": {"toolUseId": "r", "name": "x", "input": {"requirements": [found]}}}
+        return {
+            "usage": {"inputTokens": 1, "outputTokens": 1},
+            "output": {"message": {"role": "assistant", "content": [block]}},
+        }
+
+
+class Told(Model):
+    """Writes each of `compositions` in turn, section by section, each with what it says of
+    procedure_asked."""
+
+    def __init__(self, document_id, *responses, compositions):
+        super().__init__(*responses)
+        self.client = Reviewer(document_id)
+        self.compositions = list(compositions)
+        self.shown = []
+
+    async def stream_compose(
+        self, model_id, messages, tools, output_tokens, on_section, *, low_latency=False
+    ):
+        self.shown.append(low_latency)
+        sections, said = self.compositions.pop(0)
+        for section in sections:
+            await on_section(section)
+        result = tool("compose_answer", {"sections": sections, **said}, f"c-{len(self.shown)}")
+        result.stop = "tool_use"
+        return result
+
+
+def test_an_answer_that_may_cite_an_earlier_document_beside_a_failed_figure_is_shown_when_done(
+    app, client, as_user
+):
+    """The document an earlier turn read is not cited yet while the answer is written: shown
+    as it was written, the review of what it cited then had it written again, and the whole
+    turn failed as an answer that differs from its published sections."""
+    p = project(app, client, as_user)
+    doc = document(app, p)
+    first = create(client, as_user, p, question="What is the published price?")
+    run(app, SectionModel(doc.id), p, first["turn"]["id"])
+    price = {"text": "The published price is 10 USD.", "references": [doc.id]}
+    unknown = {"text": "The number sold could not be computed.", "references": [doc.id]}
+    model = Told(
+        doc.id,
+        tool("ask", {"question": "How many were sold?"}, "count"),
+        tool("begin_answer", {}, "begin"),
+        tool("begin_answer", {}, "begin-again"),
+        compositions=[([price], {}), ([price, unknown], {})],
+    )
+    second = create(
+        client,
+        as_user,
+        p,
+        nonce="second-question-001",
+        conversation_id=first["turn"]["conversation_id"],
+        question="At what price, and how many were sold?",
+    )
+    events = run(app, model, p, second["turn"]["id"])
+    ended = snapshots(events)[-1]
+    turn = app.state.agent_service.get(p, second["turn"]["id"], "alice")
+    assert doc.id in turn.source_revisions and not turn.earlier_results
+    assert ended["status"] == "completed", ended.get("error")
+    assert model.client.asked == 2 and model.shown == [False, False]
+    assert unknown["text"] in turn.text and price["text"] in turn.text
+
+
+def test_what_was_shown_as_it_was_written_is_never_asked_again(app, client, as_user):
+    """The model said no procedure was asked, and said so of the finished answer: what the
+    review then finds missing is said after it. What is shown cannot be rewritten."""
+    p = project(app, client, as_user)
+    doc = document(app, p)
+    price = {"text": "The published price is 10 USD.", "references": [doc.id]}
+    model = Told(
+        doc.id,
+        tool("get_document_evidence", {"document_id": doc.id, "segment_index": 0}, "read"),
+        tool("begin_answer", {"procedure_asked": False}, "begin"),
+        compositions=[([price], {"procedure_asked": True})],
+    )
+    receipt = create(client, as_user, p, question="At what price, and how many were sold?")
+    events = run(app, model, p, receipt["turn"]["id"])
+    ended = snapshots(events)[-1]
+    assert ended["status"] == "completed", ended.get("error")
+    assert model.client.asked == 1 and model.shown == [True]
+    assert [s["text"] for s in ended["published_sections"]] == [price["text"]]
+    turn = app.state.agent_service.get(p, receipt["turn"]["id"], "alice")
+    said, missing = turn.text.split("\n\n")
+    assert said.endswith(price["text"]) and missing.endswith(": The number sold")
+
+
 def test_a_queued_section_newer_than_the_read_checkpoint_is_rechecked_before_delivery(
     app, client, as_user, monkeypatch
 ):

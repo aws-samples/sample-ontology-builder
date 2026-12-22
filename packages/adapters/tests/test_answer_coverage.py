@@ -138,6 +138,28 @@ def test_a_document_an_earlier_turn_read_is_checked_only_where_this_answer_cites
     assert needed(earlier)
 
 
+@pytest.mark.parametrize("status", ["completed", "failed"])
+@pytest.mark.parametrize("question_id", ["q", None])
+def test_an_answer_not_written_yet_may_cite_any_document_it_can(status, question_id):
+    """Whether its sections may be shown as they are written is decided before it cites
+    any: wherever the finished answer is checked, the unwritten one may come to be."""
+    asked = turn("그 기준에 맞는 곳은 몇 곳인가요?", read=("policy",))
+    asked.calls = [
+        SimpleNamespace(id="c", question_id=question_id, status=status, name="ask", arguments={})
+    ]
+    asked.answer_sections, asked.earlier_results = [], {}
+    begun = finished(asked, False)
+    assert not needed(begun) and needed(begun, unwritten=True)
+    begun.answer_sections = [{"text": "기준", "references": [{"id": "policy", "kind": "source"}]}]
+    assert needed(begun)
+    # Documents alone are shown as they are written, and a count with none to cite is not
+    # held back for one.
+    assert not needed(finished(turn(), False), unwritten=True)
+    alone = turn("몇 곳인가요?", read=())
+    alone.calls = [SimpleNamespace(id="c", question_id="q", status="completed", name="ask")]
+    assert not needed(finished(alone, False), unwritten=True)
+
+
 def test_a_failed_second_request_is_still_unfinished_without_a_created_question_id():
     asked = turn("Give me the active and inactive device counts", read=())
     asked.calls = [

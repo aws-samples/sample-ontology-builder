@@ -465,6 +465,10 @@ class AgentLoop:
             coverage.get("state") in {"partial", "unverified"}
             and coverage.get("requirements")
             and not getattr(turn, "coverage_repair_attempted", False)
+            # What was shown as it was written is never rewritten: what it lacks is said
+            # after it (can_publish_sections decided it before the answer was written, and
+            # a finished answer may say otherwise: that a procedure was asked after all).
+            and not getattr(turn, "published_sections", None)
             and (
                 not hasattr(turn, "limits")
                 or getattr(turn, "model_calls", 0) < turn.limits.model_calls
