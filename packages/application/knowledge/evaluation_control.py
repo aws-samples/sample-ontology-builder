@@ -16,6 +16,7 @@ from core.analysis.athena import QueryFailed, QueryResult
 from core.bedrock import price_of, tokens_of, usd
 from core.query.execution_trace import waited_ms
 from core.stopping import Cancelled
+from core.stopping import check as check_stopped
 
 WRITE_SECONDS = 30
 MODEL_SECONDS = 80
@@ -185,6 +186,7 @@ class EvaluationControl:
                 return getattr(factory(), name)
 
             def converse(self, **kwargs: Any) -> Any:
+                check_stopped(None)  # a path its answer did not wait for asks nothing more
                 control.check(MODEL_SECONDS)
                 value = factory().converse(**kwargs)
                 control.check()

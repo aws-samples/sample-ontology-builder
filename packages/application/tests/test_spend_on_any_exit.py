@@ -14,6 +14,7 @@ from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
 from application.projects.source_store import InMemorySourceRepository, Source
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import InMemoryQuestionRepository, Question, update
+from core.analysis.athena import QueryResult
 from core.query.path import Path as AnswerPath
 from core.query.path import PathAnswer
 from core.stopping import Cancelled
@@ -130,6 +131,89 @@ def test_a_question_stopped_while_two_paths_run_is_kept_with_both_their_scans():
     assert stored.status == "cancelled"
     assert stored.answer.billed_bytes == 1000
     assert stored.answer.tokens == SPEC_CALL
+
+
+def beside(runner, begun):
+    """The runner's later paths: Ontop's answer, given once the model's path has begun
+    (`begun`), and the model's: one query, then a model call of its own."""
+
+    def paths(self, project, scope, history=None, today=None, billed=None, stop=None):
+        run_sql = runner.sql_runner(project, SNAPSHOT, scope, billed, stop)
+
+        def ontop(*_):
+            assert begun.wait(timeout=5)
+            got = run_sql("dw.sales", "SELECT COUNT(*) AS n FROM dw.sales")
+            return PathAnswer(
+                status="answered",
+                sql="SELECT COUNT(*) AS n FROM dw.sales",
+                columns=got.columns,
+                column_types=["bigint"],
+                rows=got.rows,
+            )
+
+        def direct(*_):
+            self.model_client().converse(messages=[])
+            run_sql("dw.sales", "SELECT SUM(amt) AS n FROM dw.sales")
+            self.model_client().converse(messages=[])
+            raise AssertionError("a path wanted no longer went on")
+
+        return [AnswerPath("ontop", ontop), AnswerPath("direct", direct)]
+
+    return paths
+
+
+@pytest.mark.parametrize("looks", [True, False], ids=["stopped", "ran to its end"])
+def test_an_answer_is_kept_while_a_query_beside_it_runs_and_billed_it_after(
+    monkeypatch, caplog, looks
+):
+    """Ontop's answer is read by its asker while the model's query still runs. That query is
+    stopped where it is looked at while it runs (run_query's `stopped`), or runs to its end;
+    either way what it scanned is on the answer once the run ends, and nothing is begun
+    after it."""
+    begun, kept, over = threading.Event(), threading.Event(), threading.Event()
+    first: list[tuple[int, dict]] = []
+
+    def factory(source, consume, max_scanned_bytes=None, *, stop=None):
+        def query(sql):
+            if "COUNT" in sql:
+                return QueryResult(["n"], [["2"]], 300, types=("bigint",))
+            begun.set()
+            assert kept.wait(timeout=5), "the answer was kept waiting for this query"
+            over.set()
+            if looks:
+                assert stop.requested()
+                raise Cancelled(700, billing_known=True)
+            return QueryResult(["n"], [["1"]], 700, types=("bigint",))
+
+        return query
+
+    runner, questions, question = world(factory)
+    monkeypatch.setattr(QuestionRunner, "later", beside(runner, begun))
+
+    def watching():
+        for _ in range(500):
+            stored = questions.get("p", question.id)
+            if stored is not None and stored.status == "answered":
+                first.append((stored.answer.billed_bytes, dict(stored.answer.tokens)))
+                kept.set()
+                return
+            threading.Event().wait(0.01)
+
+    watch = threading.Thread(target=watching)
+    watch.start()
+    with caplog.at_level("INFO"):
+        ran = runner.run({"project_id": "p", "question_id": question.id})
+    watch.join(5)
+
+    stored = questions.get("p", question.id)
+    assert ran == {"status": "answered"} and over.is_set()
+    assert (stored.answer.engine, stored.answer.rows) == ("ontop", [["2"]])
+    # Kept with Ontop's own scan; the one beside it is added once it ended. The model's
+    # first call had returned by then: both answers say it.
+    both = {k: 2 * v for k, v in SPEC_CALL.items()}
+    assert first == [(300, both)]
+    assert (stored.answer.billed_bytes, stored.answer.tokens) == (1000, both)
+    assert "question.late_bytes question=q-1 700" in caplog.text
 
 
 def test_a_failed_question_is_kept_with_what_it_spent(monkeypatch):

@@ -6,6 +6,7 @@ import json
 import logging
 import pathlib
 import re
+import threading
 import time
 import traceback
 from collections.abc import Callable, Mapping, Sequence
@@ -68,7 +69,7 @@ from core.query.definition_notes import definition_notes
 from core.query.definitions_read import read_with
 from core.query.engines import Authored, ModelSpecEngine, ReplayEngine, SpecEngine
 from core.query.evaluate import NotReadOnly, read_only_tables
-from core.query.execution_trace import span
+from core.query.execution_trace import mark, span
 from core.query.explored import Explored
 from core.query.grounding import MissingEvidence
 from core.query.grounding import check as grounding_check
@@ -209,7 +210,7 @@ from core.query.value_probe import (
     resolved_by_value,
 )
 from core.sources.athena_glue import SourceUnreachable
-from core.stopping import Stopped
+from core.stopping import Stopped, set_aside, unless_unwanted
 from core.stopping import check as check_stopped
 
 log = logging.getLogger(__name__)
@@ -2119,6 +2120,7 @@ def _spec_path(
                 retry = _CONSTANT.format(measure=label, groups=len(rows.rows), value=value)
                 state = replace(state, failed=(spec, retry), why="constant_figure")
                 continue
+        mark("answer.ready", path="queryspec")
         if not check:
             return found, None
         # Compiled and run is not yet answered: read what the SQL computes against the question.
@@ -2135,6 +2137,7 @@ def _spec_path(
             display_sql=found.sql if display_spec is not spec else None,
         )
         if verdict.answers:
+            mark("answer.checked", path="queryspec")
             return found, None
         doubt = _doubted("queryspec", verdict, result.sql)
         reviewed = after_review(
@@ -4686,7 +4689,7 @@ def _cascade(
     else:
         if on_path:
             on_path("queryspec")
-        with span("path", path="queryspec"):
+        with span("path", path="queryspec") as run:
             first, fell = _by_spec(
                 question,
                 snapshot,
@@ -4704,6 +4707,7 @@ def _cascade(
                 chosen=chosen,
                 fresh=fresh,
             )
+            run["outcome"] = first.status
     first, fell = _held(first, fell, snapshot, question)
     if first.status == "answered" and first.engine == "queryspec" and first.sql:
         # What its SQL left out of a definition in hand, said (told_parts): its columns
@@ -4714,6 +4718,7 @@ def _cascade(
         )
         first = first.model_copy(update={"notes": [*first.notes, *told_said]})
     if fell is None or not goes_on(fell) or not later:
+        mark("answer.chosen", path=first.engine, outcome=first.status, running=[])
         return _gated(first.model_copy(update={"fallthrough": [fell] if fell else []}), fell)
     population = None
     from core.query.record_source import lists_records
@@ -4838,8 +4843,8 @@ def _cascade(
     periods, stated = _periods_on(snapshot, first, question, today)
     from core.query.fallback_columns import clarified_outputs
 
-    # Every path begun ends before the answer does, however it ends (a stop, a failure):
-    # what each spent is billed to the question it ran for.
+    # What every path begun spent is billed to the question it ran for: one the answer did
+    # not wait for once it ended, all of them before a stopped or failed question is kept.
     with (
         clarified_outputs(question, first.spec),
         _Begun(later, question, seen, periods, start_by) as begun,
@@ -4967,6 +4972,7 @@ def _cascade(
                     kept, kept_doubt = (path, got, cut), None
                 continue
             if got.status == "answered" and _has_result_values(got):
+                mark("answer.ready", path=path.engine)
                 doubt = None
                 if check:
                     step("review")
@@ -4977,6 +4983,8 @@ def _cascade(
                     )
                     tokens = {k: tokens.get(k, 0) + spent.get(k, 0) for k in {*tokens, *spent}}
                 if doubt is None:
+                    if check:
+                        mark("answer.checked", path=path.engine)
                     return begun.settled(by(path, got, cut))
                 passed.append(doubt)
                 # Kept for want of a better one: better than none when no path after answers.
@@ -5503,10 +5511,10 @@ class _Begun:
     first runs on this thread when it is read. None is begun once the question's time to
     start them is spent (`start_by`): the paths are then not asked at all.
 
-    A path begun beside one that answered (or ended the paths) is still spent: `settled`
-    waits for every run begun and not read and adds what each spent to the answer's
-    tokens, and what its queries scanned is billed before the answer is kept (the
-    question's billed bytes are read after it returns)."""
+    A path begun beside one that answered (or ended the paths) is wanted no longer: told
+    so (`settled`), it begins no model call and no query after, and a query it runs is
+    stopped. The answer does not wait for it to end: what it spent is billed to the
+    question then, by whoever takes the runs set aside (stopping.setting_aside)."""
 
     def __init__(
         self,
@@ -5521,10 +5529,17 @@ class _Begun:
         self._looked: dict[str, Explored] = {}
         self._runs: list[Callable[[], tuple[PathAnswer, str, int]]] = []
         self._begun: dict[int, Future[tuple[PathAnswer, str, int]]] = {}
+        self._unwanted = threading.Event()
 
         def run(path: Path) -> tuple[PathAnswer, str, int]:
-            with span("path", path=path.engine):
-                return _ran(path, question, seen, periods)
+            with span("path", path=path.engine) as record:
+                ran = _ran(path, question, seen, periods)
+                record["outcome"] = ran[0].status
+                return ran
+
+        def beside(path: Path) -> tuple[PathAnswer, str, int]:
+            with unless_unwanted(self._unwanted):
+                return run(path)
 
         in_time = start_by is None or time.monotonic() <= start_by
         if len(later) < 2 or not in_time:
@@ -5532,7 +5547,7 @@ class _Begun:
             return
         pool = ThreadPoolExecutor(max_workers=len(later) - 1, thread_name_prefix="later-path")
         for i, path in enumerate(later[1:], start=1):
-            self._begun[i] = pool.submit(copy_context().run, run, path)
+            self._begun[i] = pool.submit(copy_context().run, beside, path)
         pool.shutdown(wait=False)
         self._runs = [partial(run, later[0]), *(f.result for f in self._begun.values())]
 
@@ -5550,6 +5565,7 @@ class _Begun:
             self._ended()
 
     def _ended(self) -> None:
+        self._unwanted.set()
         for i, begun in self._begun.items():
             if i in self._read:
                 continue
@@ -5567,12 +5583,26 @@ class _Begun:
         return found
 
     def settled(self, answer: Answer) -> Answer:
-        """`answer` with the tokens of every path begun and not read, once each ended, and
-        what each path that did not give it looked at (explore.py), on why it did not."""
+        """`answer` as the question is given it, with what each path that did not give it
+        looked at (explore.py), on why it did not, and the tokens of every path that ended
+        unread. One still running is told it is wanted no longer and set aside; with
+        nobody to bill it once it ends (stopping.setting_aside), it is waited for."""
+        self._unwanted.set()
+        aside = set_aside()
         answer = _with_looks(answer, self._looked)
         tokens = dict(answer.tokens)
+        running = [i for i, b in self._begun.items() if i not in self._read and not b.done()]
+        mark(
+            "answer.chosen",
+            path=answer.engine,
+            outcome=answer.status,
+            running=[self._engines[i] for i in running],
+        )
         for i, begun in self._begun.items():
             if i in self._read:
+                continue
+            if aside is not None and i in running:
+                aside.add(begun)
                 continue
             try:
                 got, _, _ = begun.result()

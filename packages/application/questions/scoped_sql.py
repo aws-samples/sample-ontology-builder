@@ -39,6 +39,7 @@ from core.query.spec import ROWS_SHOWN
 from core.sources import scope_policy
 from core.sources.athena_glue import AthenaGlueConfig
 from core.stopping import Cancelled
+from core.stopping import check as check_stopped
 
 log = logging.getLogger(__name__)
 
@@ -163,8 +164,7 @@ class ScopedSql:
         selection = execution_selection()
 
         def run(*asked: Any, **options: Any) -> QueryResult:
-            if stop is not None and stop.requested():
-                raise Cancelled()
+            check_stopped(stop.requested if stop is not None else None)
             try:
                 with span("sql", request_hash=fingerprint([asked, options])) as timing:
                     result = read(*asked, **options)

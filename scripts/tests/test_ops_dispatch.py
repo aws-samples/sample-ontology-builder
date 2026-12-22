@@ -25,6 +25,7 @@ RUNS = {
     "analysis-run-bodies": ("analysis", "move_run_bodies"),
     "ask": ("questions", "ask_questions"),
     "fallthroughs": ("questions", "fallthroughs_report"),
+    "timeline": ("questions", "question_timeline"),
     "evaluate": ("evaluation", "evaluate_cases"),
     "probe": ("evaluation", "probe_shapes"),
     "replay": ("evaluation", "replay_report"),

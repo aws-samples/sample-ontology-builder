@@ -131,6 +131,13 @@ def span(kind: str, **attributes: Any) -> Iterator[dict[str, Any]]:
         _parent.reset(token)
 
 
+def mark(kind: str, **attributes: Any) -> None:
+    """An instant of the trace, a span of no length: an answer in hand, checked, chosen,
+    kept (application.questions.timeline reads them)."""
+    _, finish = start_span(kind, **attributes)
+    finish(None)
+
+
 def start_span(
     kind: str, **attributes: Any
 ) -> tuple[dict[str, Any], Callable[[BaseException | None], None]]:

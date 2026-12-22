@@ -2167,6 +2167,156 @@ def test_a_path_begun_beside_the_one_that_answered_is_spent_on_the_answer():
         assert result.tokens[key] == before.tokens.get(key, 0) + spent
 
 
+def answering(rows, tokens=None):
+    return PathAnswer(
+        status="answered",
+        sql="SELECT 2",
+        columns=["값"],
+        column_types=["bigint"],
+        rows=rows,
+        tokens=tokens or {},
+    )
+
+
+def test_an_answer_whose_runner_bills_the_rest_is_given_while_a_path_still_runs():
+    # A path that looks at the data before it writes may run for a minute beside Ontop's
+    # five seconds: the answer Ontop gave is not kept from its asker meanwhile.
+    import threading
+
+    from core.stopping import SetAside, setting_aside
+
+    given, ended = threading.Event(), threading.Event()
+
+    def direct(question, snapshot, periods):
+        assert given.wait(timeout=5)  # only once the answer was given
+        ended.set()
+        return answering([["1"]], {"input": 70, "output": 7})
+
+    before = ask(FakeModel(SHAPE), lambda *_: result_rows(), [], None)
+    aside = SetAside()
+    with setting_aside(aside):
+        result = ask(
+            FakeModel(SHAPE),
+            lambda *_: result_rows(),
+            [
+                Path("ontop", lambda *_: answering([["2"]], {"input": 30, "output": 3})),
+                Path("direct", direct),
+            ],
+        )
+
+    assert not ended.is_set()
+    assert (result.engine, result.rows) == ("ontop", [["2"]])
+    # Only what had ended by then: the rest is its runner's to bill.
+    assert result.tokens == {
+        **before.tokens,
+        "input": before.tokens["input"] + 30,
+        "output": before.tokens["output"] + 3,
+    }
+    assert not aside.ended(0)
+    given.set()
+    assert aside.ended(5) and ended.is_set()
+
+
+def test_a_path_wanted_no_longer_begins_nothing_more_and_only_that_path():
+    import threading
+
+    from core.stopping import Cancelled, SetAside, check, setting_aside, unwanted
+
+    began, given, stopped = threading.Event(), threading.Event(), threading.Event()
+
+    def ontop(question, snapshot, periods):
+        assert began.wait(timeout=5)
+        check(None)  # wanted: it is the path being read
+        return answering([["2"]])
+
+    def direct(question, snapshot, periods):
+        check(None)
+        began.set()
+        assert given.wait(timeout=5)
+        try:
+            check(None)  # as before each model call and each query
+        except Cancelled:
+            stopped.set()
+            raise
+        return answering([["1"]])
+
+    aside = SetAside()
+    with setting_aside(aside):
+        result = ask(
+            FakeModel(SHAPE),
+            lambda *_: result_rows(),
+            [Path("ontop", ontop), Path("direct", direct)],
+        )
+        # The question goes on: what is asked for its answer after is not stopped.
+        assert not unwanted()
+        check(None)
+    given.set()
+
+    assert result.engine == "ontop"
+    assert aside.ended(5) and stopped.is_set()
+
+
+def test_a_question_that_ends_otherwise_stops_the_paths_beside_and_waits_for_them():
+    import threading
+
+    from core.stopping import Cancelled, SetAside, setting_aside, unwanted
+
+    began, ended = threading.Event(), threading.Event()
+
+    def ontop(question, snapshot, periods):
+        assert began.wait(timeout=5)
+        raise Cancelled  # its asker stopped the question
+
+    def direct(question, snapshot, periods):
+        began.set()
+        for _ in range(500):
+            if unwanted():
+                break
+            threading.Event().wait(0.01)
+        ended.set()
+        raise Cancelled
+
+    aside = SetAside()
+    with setting_aside(aside), pytest.raises(Cancelled):
+        ask(
+            FakeModel(SHAPE),
+            lambda *_: result_rows(),
+            [Path("ontop", ontop), Path("direct", direct)],
+        )
+
+    # Ended before the stop is raised, told at once: a stopped question is kept with all it
+    # was billed, and none is left to its runner.
+    assert ended.is_set() and aside.ended(0)
+
+
+def test_the_instants_of_an_answer_are_marked_and_a_path_says_how_it_ended():
+    from core.query.execution_trace import Trace, tracing
+
+    trace = Trace({})
+    with tracing(trace):
+        ask(
+            FakeModel(SHAPE),
+            lambda *_: result_rows(),
+            [
+                Path("ontop", lambda *_: PathAnswer(status="not_answerable")),
+                Path("direct", lambda *_: answering([["1"]])),
+            ],
+        )
+
+    spans = trace.payload()["spans"]
+    assert {s["path"]: s["outcome"] for s in spans if s["kind"] == "path"} == {
+        "queryspec": "not_answerable",
+        "ontop": "not_answerable",
+        "direct": "answered",
+    }
+    marked = [s for s in spans if s["kind"].startswith("answer.")]
+    assert [(s["kind"], s["path"]) for s in marked] == [
+        ("answer.ready", "direct"),
+        ("answer.chosen", "direct"),
+    ]
+    assert (marked[1]["outcome"], marked[1]["running"]) == ("answered", [])
+
+
 def test_a_path_after_one_that_answered_is_not_read():
     def ontop(question, snapshot, periods):
         return PathAnswer(

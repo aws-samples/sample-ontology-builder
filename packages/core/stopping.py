@@ -3,11 +3,17 @@
 The asker's stop is recorded on the question (the question store); the answer loop asks
 for it between its paths and between its queries, and a query running when it comes is
 stopped in Athena (adapters.warehouse.athena.run_query). What is raised then is Cancelled.
+
+A path running beside the one whose answer was given is stopped the same way, alone
+(`unless_unwanted`): nobody reads it, and the answer is not kept waiting for it. What it
+spent is its question's still, billed once it ended (`setting_aside`).
 """
 
 import threading
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, wait
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from typing import Any
 
 from core.bedrock import tokens_of
@@ -31,10 +37,63 @@ class Cancelled(BaseException):
         self.billing_known = billing_known
 
 
+# Whether what runs in this context is wanted no longer, though its question goes on.
+_unwanted: ContextVar[threading.Event | None] = ContextVar("path_unwanted", default=None)
+
+
+@contextmanager
+def unless_unwanted(told: threading.Event) -> Iterator[None]:
+    """What runs within ends, as a stopped question does, once `told` is set."""
+    token = _unwanted.set(told)
+    try:
+        yield
+    finally:
+        _unwanted.reset(token)
+
+
+def unwanted() -> bool:
+    told = _unwanted.get()
+    return told is not None and told.is_set()
+
+
 def check(stopped: Stopped | None) -> None:
-    """Raise Cancelled when the question is stopped."""
-    if stopped is not None and stopped():
+    """Raise Cancelled when the question is stopped, or this path of it wanted no longer."""
+    if unwanted() or (stopped is not None and stopped()):
         raise Cancelled()
+
+
+class SetAside:
+    """The runs a question's answer did not wait for, each ending after it is given. They
+    began nothing after they were told (unless_unwanted), and what each spent until it
+    ended is the question's: whoever takes them (`setting_aside`) bills it then."""
+
+    def __init__(self) -> None:
+        self._runs: list[Future[Any]] = []
+
+    def add(self, run: Future[Any]) -> None:
+        self._runs.append(run)
+
+    def ended(self, timeout: float) -> bool:
+        """Whether each has ended, waited for `timeout` s at most."""
+        return not wait(self._runs, timeout).not_done
+
+
+_aside: ContextVar[SetAside | None] = ContextVar("runs_set_aside", default=None)
+
+
+@contextmanager
+def setting_aside(aside: SetAside) -> Iterator[None]:
+    """Runs left going when an answer is given within go to `aside`, its caller's to wait
+    for and bill. With no caller taking them, the answer waits for them itself."""
+    token = _aside.set(aside)
+    try:
+        yield
+    finally:
+        _aside.reset(token)
+
+
+def set_aside() -> SetAside | None:
+    return _aside.get()
 
 
 class Spent:

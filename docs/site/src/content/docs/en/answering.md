@@ -43,6 +43,8 @@ Knowledge for the question (the asker's view, the tables it is about, the conver
 
 A later path (the Ontop path and the SQL path) reads only the question and the knowledge, never what an earlier path said, so the later paths are started together and read in order. A relative period such as "last week" that the QuerySpec path already resolved to dates is passed to them as a fact.
 
+The first of them, in that order, whose answer holds ends the question. The answer is saved then, without waiting for a path still running beside it: that path begins no further model call or query, and a query it is running is stopped. What it spent is added to the answer's `tokens` and `billed_bytes` once it ends. A question that is stopped or fails is saved only after every path has ended.
+
 ### When a Question Moves to the Next Path
 
 Each path that does not answer leaves a fall-through record, which says which path did not answer and why (`engine`, `kind`, `reason`, `code`). Its `kind`, and for some refusals its `code`, decides whether the next path is tried.

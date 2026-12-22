@@ -128,7 +128,7 @@ from core.source_context.project import apply_context, declared_keys, interprete
 from core.sources.catalog import Catalog, Table
 from core.sources.value_definitions import defined_code
 from core.sources.value_definitions import defined_values as source_values
-from core.stopping import Stopped
+from core.stopping import Stopped, unwanted
 from core.validation_errors import error_text
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -156,13 +156,17 @@ class InterpretFn(Protocol):
 
 @dataclass(frozen=True)
 class Stop:
-    """The question a query runs for, and whether its asker stopped it (`requested`, a read
+    """The question a query runs for, and whether its asker stopped it (`asked`, a read
     of the question's record): a query running when it is stopped is stopped in Athena.
+    So is one of a path wanted no longer, though its question goes on (stopping.unwanted).
     Run in the worker, the worker reads the question's record itself, by its id."""
 
     project_id: str
     question_id: str
-    requested: Stopped
+    asked: Stopped
+
+    def requested(self) -> bool:
+        return unwanted() or self.asked()
 
 
 class QueryFactory(Protocol):

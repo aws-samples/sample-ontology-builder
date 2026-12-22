@@ -113,7 +113,7 @@ from core.query.choices import decision_key
 from core.query.definitions_read import field_sources
 from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, ReplayEngine, SpecEngine, spec_engine
-from core.query.execution_trace import Trace, annotate, fingerprint, span, tracing
+from core.query.execution_trace import Trace, annotate, fingerprint, mark, span, tracing
 from core.query.explore import Explore, Limits
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.metric_choice import metric_reply
@@ -132,7 +132,7 @@ from core.response_language import ResponseLanguage, ResponseLanguageClient
 from core.source_context.field_descriptions import SourceWords, with_field_descriptions
 from core.source_context.project import runtime_view
 from core.sources import scope_policy
-from core.stopping import Cancelled, Spent, StoppedClient
+from core.stopping import Cancelled, SetAside, Spent, StoppedClient, setting_aside
 from core.stopping import check as check_stopped
 
 log = logging.getLogger(__name__)
@@ -462,16 +462,18 @@ class QuestionRunner(TermLearning, NewestData):
         # The run's start, as the claim wrote it: what answer_metrics times it from.
         begun = claimed.started_at or datetime.now(UTC)
         crashed = False
-        # Every model call the question makes, on every path, counted as it returns (_answer):
-        # one still answered when it is kept is billed to it after (_billed_late).
-        calls = Spent()
+        # Every model call the question makes and every query it runs, on every path, counted
+        # as each ends (_answer): what still runs when it is kept is billed to it after
+        # (_billed_late).
+        calls, scans, aside = Spent(), Billed(), SetAside()
         # The scope it is answered within, read once before anything else: its knowledge,
         # its queries and all it says (an answer, or an error) are held to this one. One
         # read again for the error would be a narrower scope's, not what the run read.
         scope: DataScope | None = None
         try:
             scope = self.scopes(question.project_id, question.asked_by)
-            finished = self._answer(question, scope, watch, spent=calls)
+            with setting_aside(aside):
+                finished = self._answer(question, scope, watch, spent=calls, billed=scans)
         except Exception as error:
             log.exception("run failed")
             crashed = True
@@ -506,13 +508,14 @@ class QuestionRunner(TermLearning, NewestData):
             else self.pick(question.model_id).model_id
         )
         engine = said.engine if isinstance(said, Answer) and said.status == "answered" else ""
-        # What it is billed as it ends: its answer's tokens, or what it spent beside a failure.
-        billed: dict[str, int] = (
-            said.tokens
+        # What it is billed as it ends: its answer's, or what it spent beside a failure.
+        failed_spend = finished.get("spent")
+        billed = (
+            QuestionSpend(tokens=said.tokens, billed_bytes=said.billed_bytes)
             if isinstance(said, Answer)
-            else finished["spent"].tokens
-            if isinstance(finished.get("spent"), QuestionSpend)
-            else {}
+            else failed_spend
+            if isinstance(failed_spend, QuestionSpend)
+            else QuestionSpend()
         )
         if isinstance(said, Answer) and self.operational:
             # Spent whether or not it is kept: said once, by the path that answered, and
@@ -537,7 +540,10 @@ class QuestionRunner(TermLearning, NewestData):
             return {"status": status}
 
         def late(kept: bool) -> None:
-            self._billed_late(question, calls, billed, model_id, engine, kept=kept)
+            if kept:
+                # Where its asker reads it: what it still spends is billed after.
+                mark("answer.kept", outcome=finished["status"])
+            self._billed_late(question, calls, scans, aside, billed, model_id, engine, kept=kept)
 
         if not self.project_open(question.project_id):
             log.info("question.project_deleted")  # deleted while it was answered
@@ -603,40 +609,52 @@ class QuestionRunner(TermLearning, NewestData):
         self,
         question: Question,
         spent: Spent,
-        billed: Mapping[str, int],
+        scans: Billed,
+        aside: SetAside,
+        billed: QuestionSpend,
         model_id: str,
         engine: str,
         *,
         kept: bool,
     ) -> None:
-        """What the question's model calls spent past what it was billed as it ended (a
-        reading of its cases still answered when it was: verified_examples.Deadline),
-        waited for LATE_CALLS_S at most once it is kept, then billed to it: in the cost
-        said (no use counted again), in its trace, and, `kept`, on its record (its
-        answer's tokens, else what it spent beside its failure). A call past the wait is
-        logged, its tokens never counted."""
-        if not spent.idle(LATE_CALLS_S):
+        """What the question spent past what it was billed as it ended: a later path its
+        answer did not wait for (answer._Begun), a reading of its cases still answered when
+        it was (verified_examples.Deadline). Both are waited for LATE_CALLS_S at most once
+        it is kept, then billed to it: in the cost said (no use counted again), in its
+        trace, and, `kept`, on its record (its answer's tokens and bytes, else what it spent
+        beside its failure). What ends past the wait is logged, never counted."""
+        by = time.monotonic() + LATE_CALLS_S
+        ended = aside.ended(LATE_CALLS_S)
+        if not (spent.idle(max(0.0, by - time.monotonic())) and ended):
             log.warning("question.calls_unsettled question=%s", question.id)
         late = {
-            kind: count - billed.get(kind, 0)
+            kind: count - billed.tokens.get(kind, 0)
             for kind, count in spent.tokens.items()
-            if count > billed.get(kind, 0)
+            if count > billed.tokens.get(kind, 0)
         }
-        if not late:
+        scanned = max(0, scans.bytes - billed.billed_bytes)
+        if not late and not scanned:
             return
-        annotate(late_tokens=late)
-        log.info("question.late_tokens question=%s %s", question.id, json.dumps(late))
-        if self.operational:
+        annotate(late_tokens=late, late_bytes=scanned)
+        if late:
+            log.info("question.late_tokens question=%s %s", question.id, json.dumps(late))
+        if scanned:
+            log.info("question.late_bytes question=%s %d", question.id, scanned)
+        if late and self.operational:
             cost_metrics.spent(late, model_id, engine, uses=0)
         if not kept:
             return
 
         def more(current: Question) -> Question:
-            if current.answer is not None:
-                return current.model_copy(update={"answer": _with_tokens(current.answer, late)})
+            if (said := current.answer) is not None:
+                said = _with_tokens(said, late).model_copy(
+                    update={"billed_bytes": said.billed_bytes + scanned}
+                )
+                return current.model_copy(update={"answer": said})
             held = current.spent or QuestionSpend()
             tokens = {k: held.tokens.get(k, 0) + late.get(k, 0) for k in {*held.tokens, *late}}
-            return current.model_copy(update={"spent": held.model_copy(update={"tokens": tokens})})
+            spend = QuestionSpend(tokens=tokens, billed_bytes=held.billed_bytes + scanned)
+            return current.model_copy(update={"spent": spend})
 
         try:
             update(self.questions, question.project_id, question.id, more)
@@ -778,6 +796,7 @@ class QuestionRunner(TermLearning, NewestData):
         scope: DataScope,
         watch: Watch | None = None,
         spent: Spent | None = None,
+        billed: Billed | None = None,
     ) -> dict[str, Any]:
         """The fields the answer sets, computed for `question`, with the model it names
         (one of the choices; else the default). Stopped by its asker, it is cancelled:
@@ -791,8 +810,8 @@ class QuestionRunner(TermLearning, NewestData):
         # question ending without an answer of its own is billed (the run's, `spent`).
         spent = spent if spent is not None else Spent()
         runner = runner.through(lambda client: StoppedClient(client, stop.requested, spent))
-        # Every query the question runs, on every path, billed to its answer.
-        billed = Billed()
+        # Every query the question runs, on every path, billed to its answer (the run's, too).
+        billed = billed if billed is not None else Billed()
         try:
             finished = runner._answered(question, scope, watch, stop, billed)
             # Its tokens are every model response the question received, on every path,

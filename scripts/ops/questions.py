@@ -1,16 +1,19 @@
-"""Questions asked of the deployed stack, and why the QuerySpec passed them on."""
+"""Questions asked of the deployed stack, why the QuerySpec passed them on, and where
+their time went."""
 
 import argparse
 import json
 import time
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from ops import Commands
 
 if TYPE_CHECKING:
     from application.projects.access import Role
     from application.projects.repository import ProjectRepository
+    from application.questions.timeline import Timeline
 
 
 def add(commands: Commands) -> None:
@@ -25,6 +28,14 @@ def add(commands: Commands) -> None:
     passed.add_argument("--since", default="7d", help="7d, 24h, or an ISO time")
     passed.add_argument("--code", default="*", help="refusal codes, a glob: plan.* for the plan's")
     passed.set_defaults(handler=fallthroughs_report)
+    timed = commands.add_parser(
+        "timeline", help="where the time of a question, or of an agent's turn, went"
+    )
+    timed.add_argument("project_id", nargs="?")
+    timed.add_argument("id", nargs="?", help="the question, or the turn and all it asked")
+    timed.add_argument("--traces", nargs="+", type=Path, help="kept traces, as files, instead")
+    timed.add_argument("--json", action="store_true")
+    timed.set_defaults(handler=question_timeline)
 
 
 def ask_questions(args: argparse.Namespace) -> None:
@@ -60,6 +71,92 @@ def ask_questions(args: argparse.Namespace) -> None:
         answered = questions.get(args.project_id, question.id)
         assert answered is not None  # put above
         print(json.dumps(answered.model_dump(mode="json"), ensure_ascii=False, indent=1))
+
+
+def question_timeline(args: argparse.Namespace) -> None:
+    """Each moment counted once, under what went on in it (application.questions.timeline).
+    Read only."""
+    from application.questions.timeline import timeline
+
+    if args.traces:
+        traces = [json.loads(path.read_text()) for path in args.traces]
+    elif args.project_id and args.id:
+        traces = kept_traces(args.project_id, args.id)
+    else:
+        raise SystemExit("timeline: a project and a question, or --traces")
+    line = timeline(traces)
+    print(line.model_dump_json(indent=1) if args.json else "\n".join(told(line)))
+
+
+def kept_traces(project: str, asked: str) -> list[dict[str, Any]]:
+    """The traces kept of the question `asked` and its parts, or of the turn and every
+    question it asked."""
+    import boto3
+    from knoria_ops import deployed_settings
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.question_store import DynamoQuestionRepository
+
+    settings = deployed_settings()
+    store, pages = (
+        S3ArtifactStore(settings.artifact_bucket),
+        boto3.client("s3").get_paginator("list_objects_v2"),
+    )
+
+    def of(identity: str) -> list[dict[str, Any]]:
+        kept = pages.paginate(
+            Bucket=settings.artifact_bucket,
+            Prefix=f"projects/{project}/questions/{identity}/traces/",
+        )
+        return [json.loads(store.get_json(i["Key"])) for p in kept for i in p.get("Contents", [])]
+
+    found = of(asked)
+    if not found:
+        raise SystemExit(f"{asked}: no trace kept")
+    questions = DynamoQuestionRepository(settings.table_name, store)
+    under = [
+        q.id
+        for q in questions.in_conversation(project, found[0]["conversation_id"])
+        if q.id != asked and asked in (q.agent_turn_id, q.parent_id)
+    ]
+    return [*found, *(trace for identity in under for trace in of(identity))]
+
+
+def told(line: Timeline) -> list[str]:
+    """The timeline in lines, in seconds from its start."""
+
+    def s(ms: float | None) -> str:
+        return "-" if ms is None else f"{ms / 1000:.1f}"
+
+    out = [f"{s(line.wall_ms)}s = " + " + ".join(f"{k} {s(v)}" for k, v in line.doing.items())]
+    for q in line.questions:
+        out += [
+            f"question {q.question_id}  {s(q.start_ms)} to {s(q.end_ms)}  {q.outcome}",
+            f"  ready {s(q.ready_ms)}  checked {s(q.checked_ms)}  chosen {s(q.chosen_ms)}  "
+            f"kept {s(q.kept_ms)}  paths ended {s(q.paths_ended_ms)}",
+            f"  two paths at once {s(q.together_ms)}  held for a path nobody read {s(q.held_ms)}",
+        ]
+        out += [
+            f"    {p.path:<9} {s(p.start_ms):>6} to {s(p.end_ms):>6}  model {s(p.model_ms):>5}"
+            f"  sql {s(p.sql_ms):>5}  attempt {p.attempt}  {p.outcome}"
+            for p in q.paths
+        ]
+    out.append("model calls")
+    out += [
+        f"  {s(m.start_ms):>6} +{s(m.elapsed_ms):>5}  {m.path or '-':<9} {m.purpose:<16}"
+        f" in {m.input_tokens:>7,} (cached {m.cached_tokens:,})  out {m.output_tokens:>6,}"
+        f"  {m.stop}"
+        for m in line.model_calls
+    ]
+    out.append("queries")
+    out += [
+        f"  {s(q.start_ms):>6} +{s(q.elapsed_ms):>5}  {q.path or '-':<9} {q.purpose or 'answer':<8}"
+        f" queued {s(q.queued_ms)}  engine {s(q.engine_ms)}  scanned "
+        + ("-" if q.scanned_bytes is None else f"{q.scanned_bytes:,}")
+        + ("  failed" if q.failed else "")
+        for q in line.queries
+    ]
+    return out
 
 
 def owner(projects: ProjectRepository, project_id: str, role: type[Role]) -> str:
