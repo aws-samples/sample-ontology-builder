@@ -143,6 +143,10 @@ class Settings(BaseSettings):
     # queries within the question's scan (core.query.explore). Off until it is measured to
     # answer what is not answered today and to lose nothing that is.
     explore_sql: bool = False
+    # Whether the model writing the SQL itself is told what the analysis found of each table,
+    # column and metric (what a row is, a column's unit, how it is written: core.query.
+    # findings), which its catalog names only. One that may look at the data always is.
+    sql_findings: bool = False
     # Whether the later paths are asked for less: not for a form they have no value of, all
     # of them once more only where one lacked a table, SQL that did not run written again
     # in its own place (core.query.lean). Off until it is measured to lose no answer.

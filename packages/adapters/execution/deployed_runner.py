@@ -121,6 +121,7 @@ def deployed_runner(
         select_always=settings.knowledge_selection == "all",
         lean_linking=settings.knowledge_linking == "lean",
         lean_paths=settings.lean_paths,
+        sql_findings=settings.sql_findings,
         explore=Limits() if settings.explore_sql else None,
         explore_scan_bytes=settings.question_scan_limit_bytes,
         patient_client=exploring_client,

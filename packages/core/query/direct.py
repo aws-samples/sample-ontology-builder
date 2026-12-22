@@ -100,6 +100,8 @@ from core.query.exact_numbers import exact_numbers, final_rounding, narrowing_ra
 from core.query.explore import Explore, Explorer, PremiseUnmet, with_explored_fields
 from core.query.explored import Learned, Premise, unmet
 from core.query.filtered_ranking import rerank_filtered_report
+from core.query.findings import of_column, of_metric, of_table
+from core.query.findings import rules as findings_rules
 from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
@@ -172,7 +174,7 @@ from core.query.told_parts import (
     unsourced,
 )
 from core.query.tooluse import decoded
-from core.query.trim import TARGET_TOKENS, TRIM_ORDER, Fitted, fit
+from core.query.trim import FINDINGS, TARGET_TOKENS, TRIM_ORDER, Fitted, fit
 from core.query.untold_values import UNTOLD_SAID, Given, given, sql_conditions, untold_in
 from core.query.untold_values import repair as untold_repair
 from core.query.untold_values import sent_notes as untold_notes
@@ -303,13 +305,18 @@ def _partition(table: TableKnowledge) -> dict[str, Any] | None:
 
 
 def catalog(
-    snapshot: KnowledgeSnapshot, *, measured: bool = False, only: set[str] | None = None
+    snapshot: KnowledgeSnapshot,
+    *,
+    measured: bool = False,
+    only: set[str] | None = None,
+    findings: bool = False,
 ) -> dict[str, Any]:
     """What the model writes SQL over: every table it may read, and their rules. `measured`:
     with what the analysis counted of each (its rows, its unique column sets, how much of
     a join meets its other side), which a writer that may look at the data (explore.py)
     would otherwise ask it for. `only`: the entries about these tables alone, their joins
-    to any table among them."""
+    to any table among them. `findings`: with what the analysis read of each table, column
+    and metric (findings.py)."""
     # Every metric's SQL below reads its table's rules: worked out once, not per metric.
     snapshot = with_row_rules(snapshot)
     tables = []
@@ -339,6 +346,7 @@ def catalog(
                 "table": f"{table.database}.{table.name}",
                 "label": shown_labels[table.id],
                 "role": table.role,
+                **(of_table(table) if findings else {}),
                 # What identifies one row, counted unique, and the column sets counted to
                 # repeat across rows (knowledge/verify.py): an entity is grouped by its key,
                 # never by a column that names several of them.
@@ -356,6 +364,7 @@ def catalog(
                         "name": c.name,
                         "type": c.type,
                         "label": c.label,
+                        **(of_column(c) if findings else {}),
                         **description_shown(snapshot, table, c),
                         **({"code_list": c.code_domain} if c.code_domain else {}),
                         **(
@@ -430,6 +439,7 @@ def catalog(
             {
                 "label": metric.label,
                 "synonyms": metric.synonyms,
+                **(of_metric(metric) if findings else {}),
                 "sql": sql,
                 **({"counts": counts[metric.id]} if metric.id in counts else {}),
                 **defined.get(metric.id, {}),
@@ -465,7 +475,7 @@ def described(snapshot: KnowledgeSnapshot, tables: set[str]) -> dict[str, Any]:
     """The catalog's entries of `tables` in full, as an exploring writer opens them: their
     columns and rules, their joins to any table, their metrics, the terms and the code lists
     that are of them."""
-    whole = catalog(snapshot, measured=True, only=tables)
+    whole = catalog(snapshot, measured=True, only=tables, findings=True)
     codes = {
         c.code_domain for t in snapshot.tables if t.id in tables for c in t.columns if c.code_domain
     }
@@ -556,18 +566,30 @@ def tool_spec() -> dict[str, Any]:
 
 
 def fitted_catalog(
-    snapshot: KnowledgeSnapshot, *, question: str = "", explorer: Explorer | None = None
+    snapshot: KnowledgeSnapshot,
+    *,
+    question: str = "",
+    explorer: Explorer | None = None,
+    findings: bool = False,
 ) -> Fitted:
     """The CATALOG block the model is sent: cut toward the target when past it. `explorer`:
-    with what was measured, for a writer that may look at the data."""
+    with what was measured, for a writer that may look at the data. `findings`: with what
+    the analysis found of each table, column and metric, the first thing cut."""
     return fit(
         "direct",
         snapshot,
         lambda shown, taken: (
             "CATALOG "
-            + json.dumps(catalog(shown, measured=explorer is not None), ensure_ascii=False)
+            + json.dumps(
+                catalog(
+                    shown,
+                    measured=explorer is not None,
+                    findings=findings and FINDINGS not in taken,
+                ),
+                ensure_ascii=False,
+            )
         ),
-        _system(snapshot, question, explorer)
+        _system(snapshot, question, explorer, findings)
         + BLOCK["text"]
         + json.dumps(
             tool_spec()
@@ -575,14 +597,24 @@ def fitted_catalog(
             else [with_explored_fields(tool_spec()), *explorer.tools()],
             ensure_ascii=False,
         ),
-        kinds=tuple(k for k in TRIM_ORDER if k != "alike"),
+        kinds=(
+            *((FINDINGS,) if findings else ()),
+            *(k for k in TRIM_ORDER if k != "alike"),
+        ),
     )
 
 
-def _system(snapshot: KnowledgeSnapshot, question: str, explorer: Explorer | None) -> str:
-    """The writer's rules, with how it may look at the data after them when it may."""
+def _system(
+    snapshot: KnowledgeSnapshot, question: str, explorer: Explorer | None, findings: bool = False
+) -> str:
+    """The writer's rules; after them what the catalog's findings are when it is shown them,
+    then how it may look at the data when it may."""
     rules = writer_system(system_for(snapshot, question), question, snapshot)
-    return rules if explorer is None else f"{rules.rstrip()}\n\n{explorer.rules()}"
+    more = [
+        *((findings_rules(),) if findings else ()),
+        *((explorer.rules(),) if explorer is not None else ()),
+    ]
+    return "\n\n".join([rules.rstrip(), *more]) if more else rules
 
 
 # SQL that was written and did not answer: the engine failed it, it was stopped at its scan
@@ -614,6 +646,7 @@ def write_sql(
     periods: tuple[StatedPeriod, ...] = (),
     explorer: Explorer | None = None,
     refusals: bool = False,
+    findings: bool = False,
 ) -> tuple[WrittenSql, dict[str, int]]:
     """`failed`: SQL written before for this question, and why it did not run, or what
     it left out of a definition in hand (told_parts) or of what the question asked to be
@@ -621,11 +654,14 @@ def write_sql(
     (fitted_catalog). `periods`: the question's relative periods with the days code found
     (path.StatedPeriod). `explorer`: how it may look at the data first (explore.py), the
     conversation of its earlier writings kept in it; None: it writes at once. `refusals`:
-    it records why it refuses by kind (lean.RefusedFields)."""
+    it records why it refuses by kind (lean.RefusedFields). `findings`: what the analysis
+    found of what the catalog names is in it (findings.py)."""
     from core.query.fallback_columns import catalog_matches, requested_score_fields
 
-    fitted = fitted or fitted_catalog(snapshot, question=question, explorer=explorer)
-    system = [{"text": _system(snapshot, question, explorer)}, BLOCK, *fitted.blocks()]
+    fitted = fitted or fitted_catalog(
+        snapshot, question=question, explorer=explorer, findings=findings
+    )
+    system = [{"text": _system(snapshot, question, explorer, findings)}, BLOCK, *fitted.blocks()]
     from core.query.alike_tables import selection_payload
     from core.query.asked_words import reader_payload
     from core.query.partitioned_scope import payload as partitioned_payload
@@ -982,6 +1018,7 @@ def answer_directly(
     periods: tuple[StatedPeriod, ...] = (),
     explore: Explore | None = None,
     lean: Lean | None = None,
+    findings: bool = False,
 ) -> PathAnswer:
     """SQL the model writes, run once and, when it fails, written again once. SQL that
     leaves out a part of a definition in hand (told_parts) or an output the question asks
@@ -992,7 +1029,8 @@ def answer_directly(
     at the data before it writes, and open tables its prompt leaves out (explore.py); what
     it looked at is kept with its answer, or with its having none. `lean`: it records why
     it refuses by kind, and SQL the engine fails for a new reason is written a third time
-    (lean.py)."""
+    (lean.py). `findings`: it is told what the analysis found of what its catalog names
+    (findings.py)."""
     asked = _Shown()
     # What its SQL rests on is checked through it, a writer that may look or not.
     explorer = Explorer(
@@ -1019,6 +1057,7 @@ def answer_directly(
             explorer=explorer,
             looks=explore is not None,
             lean=lean,
+            findings=findings,
         )
 
     def looked(got: PathAnswer) -> PathAnswer:
@@ -1054,6 +1093,7 @@ def _answer_once(
     explorer: Explorer,
     looks: bool,
     lean: Lean | None = None,
+    findings: bool = False,
 ) -> PathAnswer:
     """answer_directly's SQL, written and run, written again once when it fails, sent
     back once before it runs when it leaves out a told part or an asked output; `back`:
@@ -1079,8 +1119,11 @@ def _answer_once(
     failed_axis: str | None = None
     last_error = ""
     failure_code = ""
-    # A writer that may look at the data is asked with its conversation (explore.py).
+    # A writer that may look at the data is asked with its conversation (explore.py), one
+    # told what the analysis found with that in its catalog (findings.py).
     exploring: dict[str, Any] = {"explorer": explorer} if looks else {}
+    if findings:
+        exploring["findings"] = True
     refusals: dict[str, Any] = {"refusals": True} if lean is not None else {}
     writings = WRITINGS
     # What the engine said of each SQL that did not run (lean.fresh).

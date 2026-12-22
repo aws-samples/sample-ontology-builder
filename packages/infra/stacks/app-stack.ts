@@ -2235,6 +2235,8 @@ export class AppStack extends Stack {
       KNORIA_KNOWLEDGE_LINKING: process.env.KNORIA_KNOWLEDGE_LINKING ?? 'wide',
       // The model writing the SQL itself may look at the data first (core/query/explore.py).
       KNORIA_EXPLORE_SQL: process.env.KNORIA_EXPLORE_SQL ?? '0',
+      // It is told what the analysis found of what its catalog names (core/query/findings.py).
+      KNORIA_SQL_FINDINGS: process.env.KNORIA_SQL_FINDINGS ?? '0',
       // The later paths are asked for less of a question they cannot answer (core/query/lean.py).
       KNORIA_LEAN_PATHS: process.env.KNORIA_LEAN_PATHS ?? '0',
       KNORIA_DATALAKE_BUCKET: props.datalake.bucketName,

@@ -290,6 +290,9 @@ class QuestionRunner(TermLearning, NewestData):
     lean_linking: bool = False
     # Whether the later paths are asked for less (core.query.lean, settings.lean_paths).
     lean_paths: bool = False
+    # Whether the model writing the SQL itself is told what the analysis found of what its
+    # catalog names (core.query.findings, settings.sql_findings); one that may look always is.
+    sql_findings: bool = False
     # How far the model writing the SQL itself may look at the data first (core.query.explore,
     # settings.explore_sql); None: it writes at once.
     explore: Limits | None = None
@@ -1959,9 +1962,24 @@ class QuestionRunner(TermLearning, NewestData):
                 if self.spec_engine == "llm_membership"
                 else partial(intent.fitted_catalog, question=question)
             ),
-            *((partial(direct.fitted_catalog, question=question),) if self.direct else ()),
+            *(
+                (
+                    partial(
+                        direct.fitted_catalog,
+                        question=question,
+                        **({"findings": True} if self._findings else {}),
+                    ),
+                )
+                if self.direct
+                else ()
+            ),
             *((sparql.fitted_vocabulary,) if self.translate is not None else ()),
         )
+
+    @property
+    def _findings(self) -> bool:
+        """What is known is told before the data is looked at for it."""
+        return self.sql_findings or self.explore is not None
 
     def later(
         self,
@@ -2045,6 +2063,7 @@ class QuestionRunner(TermLearning, NewestData):
                     periods=periods,
                     explore=explore,
                     lean=lean,
+                    findings=self._findings,
                 )
 
             paths.append(Path("direct", shown(direct)))

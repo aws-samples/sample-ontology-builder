@@ -76,15 +76,18 @@ def _column_synonyms(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     )
 
 
-# kind -> how it is taken out of the knowledge shown; a kind with none (alike) is one the
-# path's renderer leaves out itself, told by the kinds taken.
+# kind -> how it is taken out of the knowledge shown; a kind with none (findings, alike) is one
+# the path's renderer leaves out itself, told by the kinds taken. "findings": only a catalog
+# that shows them has them to take (direct.fitted_catalog).
+FINDINGS = "findings"
 _TAKEN: dict[str, Callable[[KnowledgeSnapshot], KnowledgeSnapshot] | None] = {
     "values.non_category": _values_of_non_categories,
     "alike": None,
+    FINDINGS: None,
     "code_lists.capped": _code_lists_capped,
     "column_synonyms": _column_synonyms,
 }
-TRIM_ORDER = tuple(_TAKEN)
+TRIM_ORDER = tuple(k for k in _TAKEN if k != FINDINGS)
 
 
 @dataclass(frozen=True)
