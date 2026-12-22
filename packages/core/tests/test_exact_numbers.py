@@ -155,10 +155,26 @@ def test_exact_numbers_divide_into_a_fraction(written, read):
         "SELECT CAST(hits / tries AS BIGINT) FROM lab.readings",
         "SELECT FLOOR(age / 10) FROM lab.readings",
         "SELECT date_add('day', hits / 7, DATE '2026-07-01') FROM lab.readings",
+        # The two parts of one number, taken side by side.
+        "SELECT SUM(hits / 100) AS paid, SUM(hits % 100) AS n FROM lab.readings",
+        "SELECT r.hits / 60 AS h, MOD(hits, (60)) AS m FROM lab.readings r",
     ],
 )
 def test_a_division_whose_whole_part_is_meant_is_left_as_written(written):
     assert exact_numbers(written, READINGS) == written
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "SELECT hits / tries AS r, hits % 10 AS digit FROM lab.readings",
+        "SELECT hits / 10 AS r, tries % 10 AS digit FROM lab.readings",
+        "SELECT hits / 10 AS r FROM lab.readings "
+        "WHERE probe IN (SELECT probe FROM lab.readings WHERE hits % 10 = 0)",
+    ],
+)
+def test_a_remainder_of_another_division_makes_no_quotient_whole(written):
+    assert "CAST(hits AS DOUBLE) / " in exact_numbers(written, READINGS)
 
 
 def test_a_division_by_a_double_is_not_cast():

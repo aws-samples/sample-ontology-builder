@@ -26,7 +26,8 @@ So, before the SQL runs:
   double holds exactly): 0.285 to 0.29, as the data's decimals round.
 - A division of exact numbers (integers, decimals) and an average of decimals are taken
   in DOUBLE where the quotient is a value: not where its whole part is meant (a grouping
-  key, FLOOR, %, an integer cast, a function's argument).
+  key, FLOOR, %, an integer cast, a function's argument, or a division whose remainder the
+  same SELECT takes too: x / 100 beside x % 100 are the two parts of x).
 - A value compared, ordered or partitioned by keeps the ties its exact numbers make: a
   sum or a difference of decimals or integers the SQL casts to DOUBLE or REAL is read
   without those casts (the exact sum: 0.10 + 0.20 is 0.30 + 0.00), and any other value
@@ -614,12 +615,28 @@ def _whole_part_meant(div: exp.Div) -> bool:
         node = parent
 
 
+def _split(node: exp.Div | exp.Mod) -> tuple[int, str, str]:
+    """The SELECT a division or a remainder is in, what it divides and by what (tables
+    and parentheses aside)."""
+    parts = []
+    for side in (node.this, node.expression):
+        read = side.copy()
+        for held in [*read.find_all(exp.Paren)]:
+            if held.parent is not None:
+                held.replace(held.this)
+        for column in read.find_all(exp.Column):
+            column.set("table", None)
+        parts.append((_bare(read) or read).sql(dialect=DIALECT).lower())
+    return id(node.find_ancestor(exp.Select)), parts[0], parts[1]
+
+
 def _double(node: exp.Expr) -> exp.Cast:
     return exp.Cast(this=node.copy(), to=exp.DataType.build("DOUBLE"))
 
 
 def _divided_and_averaged_in_double(tree: exp.Expr, kinds: NumberKinds) -> bool:
     changed = False
+    remainders = {_split(taken) for taken in tree.find_all(exp.Mod)}
     # Innermost first: a quotient made a DOUBLE is one to the division around it.
     for div in reversed(list(tree.find_all(exp.Div))):
         exact = (INTEGER, DECIMAL)
@@ -627,6 +644,8 @@ def _divided_and_averaged_in_double(tree: exp.Expr, kinds: NumberKinds) -> bool:
             continue
         if rounding(div) is not None or _whole_part_meant(div):
             continue
+        if remainders and kinds.kind(div.this) == INTEGER and _split(div) in remainders:
+            continue  # the whole part beside its remainder
         div.set("this", _double(div.this))
         changed = True
     for average in list(tree.find_all(exp.Avg)):
