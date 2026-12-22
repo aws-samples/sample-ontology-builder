@@ -3,6 +3,7 @@ SQL the model writes is held (core/query/told_parts.py): what it leaves out send
 SPARQL back once, told what is missing, and the answer holding more of it is kept."""
 
 import sys
+import threading
 from datetime import date
 from pathlib import Path
 
@@ -11,7 +12,9 @@ import pytest
 
 from application.questions.paths import sparql_path
 from core.analysis.athena import QueryResult
+from core.query.sparql import ANSWERED_AFTER
 from core.query.told_parts import TOLD_UNHELD, told_with
+from core.stopping import heeding
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
 from test_query_semantics import column, snapshot, table
@@ -111,6 +114,21 @@ def test_a_told_number_the_sql_lacks_sends_the_sparql_back_once(database):
     assert len(model.told) == 2
     assert model.told[1].startswith(TOLD_UNHELD) and "500" in model.told[1]
     assert result.tokens == twice(database)
+
+
+def test_an_answer_missing_a_part_of_it_yields_to_one_in_hand(database):
+    # A path read after it has answered: it is not kept waiting for a second writing, and
+    # an answer that leaves a part of the definition out is not read before it.
+    model, answered = Model(), threading.Event()
+    answered.set()
+    with told_with(DEFINITION), heeding(answered):
+        result = ontop(model, [LOOSE], database)("large orders", known())
+        whole = ontop(Model(), [HELD], database)("large orders", known())
+    assert (result.status, result.failure_code) == ("failed", ANSWERED_AFTER)
+    assert len(model.told) == 1 and result.rows == []
+    assert {k: 2 * v for k, v in result.tokens.items()} == twice(database)
+    # One that leaves nothing out is its answer, in hand or not.
+    assert (whole.status, whole.rows) == ("answered", [["large"]])
 
 
 def test_a_rewrite_holding_no_more_of_it_keeps_the_first_answer(database):

@@ -56,6 +56,29 @@ def unwanted() -> bool:
     return told is not None and told.is_set()
 
 
+# Whether a path read after this one holds an answer already (answer._Begun, lean).
+_answered_after: ContextVar[threading.Event | None] = ContextVar(
+    "path_answered_after", default=None
+)
+
+
+@contextmanager
+def heeding(answered: threading.Event) -> Iterator[None]:
+    """What runs within is told, once `answered` is set, that a path read after it holds an
+    answer. It is still read first, and a call or a query it has begun is waited for; what
+    it wrote is not written over again (`answered_after`): the answer in hand stands."""
+    token = _answered_after.set(answered)
+    try:
+        yield
+    finally:
+        _answered_after.reset(token)
+
+
+def answered_after() -> bool:
+    told = _answered_after.get()
+    return told is not None and told.is_set()
+
+
 def check(stopped: Stopped | None) -> None:
     """Raise Cancelled when the question is stopped, or this path of it wanted no longer."""
     if unwanted() or (stopped is not None and stopped()):

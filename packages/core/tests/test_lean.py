@@ -5,6 +5,8 @@ something new. Off, every request is what it was."""
 
 import json
 import sys
+import threading
+import time
 from datetime import date
 from pathlib import Path as File
 from types import SimpleNamespace
@@ -21,6 +23,7 @@ from core.query.lean import Lean, askable, fresh
 from core.query.path import Fallthrough, Path, PathAnswer
 from core.query.replanning import repair_for
 from core.query.spec import QuerySpec
+from core.stopping import answered_after, heeding
 
 sys.path.insert(0, str(File(__file__).parent))
 from test_explore import QUESTION, SNAPSHOT, TODAY, TOTAL, Engine, Writer, called, record
@@ -149,6 +152,68 @@ def test_the_question_goes_on_without_it_and_says_why(lean, ran):
     # Either way the answer says why each path before it did not give it.
     assert [f.engine for f in got.fallthrough] == ["queryspec", "ontop"]
     assert got.fallthrough[1].code == (UNWRITTEN_FORM if lean else "")
+
+
+# A path read first, while one read after it holds an answer.
+
+
+@pytest.mark.parametrize(
+    ("lean", "beside", "told"),
+    [(True, "answered", True), (False, "answered", False), (True, "failed", False)],
+)
+def test_the_first_path_is_told_when_one_after_it_has_answered(lean, beside, told):
+    ended = threading.Event()
+    heard = []
+
+    def ontop(*_):
+        assert ended.wait(timeout=5)
+        for _ in range(200):  # the other path's end is said just after it
+            if answered_after():
+                break
+            time.sleep(0.005)
+        heard.append(answered_after())
+        return PathAnswer(status="answered", sql=TOTAL, columns=["total"], rows=[["7"]])
+
+    def sql_path(*_):
+        ended.set()
+        return PathAnswer(status=beside, sql=TOTAL, columns=["total"], rows=[["150"]])
+
+    got = answer(
+        QUESTION,
+        SNAPSHOT,
+        client=None,
+        model_id="m",
+        run_sql=lambda *_: None,
+        today=date(2026, 1, 1),
+        engine=ReplayEngine(QuerySpec(answerable=False, refused_for="shape", unsupported="목록")),
+        later=[Path("ontop", ontop), Path("direct", sql_path)],
+        lean=lean,
+    )
+    assert heard == [told]
+    # Told or not, what it answers is read first.
+    assert (got.engine, got.rows) == ("ontop", [["7"]])
+    assert not answered_after()
+
+
+@pytest.mark.parametrize("in_hand", [False, True])
+def test_sparql_sent_back_is_not_written_again_while_an_answer_is_in_hand(in_hand):
+    class Model:
+        asked = 0
+
+        def converse(self, **request):
+            self.asked += 1
+            said = {"answerable": True, "sparql": "SELECT ?id WHERE {" + " }" * (self.asked - 1)}
+            block = {"toolUse": {"name": "record_sparql", "input": said}}
+            return {"output": {"message": {"content": [block]}}, "usage": {"inputTokens": 5}}
+
+    model, answered = Model(), threading.Event()
+    with heeding(answered):
+        if in_hand:
+            answered.set()
+        got, spent = sparql.to_sparql("q", SNAPSHOT, model, "m", TODAY)
+    assert model.asked == (1 if in_hand else 2)
+    assert got._failure == (sparql.ANSWERED_AFTER if in_hand else "")
+    assert spent["input"] == 5 * model.asked  # what it did write is billed
 
 
 # SQL that did not run.

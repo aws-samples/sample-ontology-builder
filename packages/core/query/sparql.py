@@ -57,6 +57,7 @@ from core.query.call_ended import CUT_OFF as CUT
 from core.query.call_ended import called, ended
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
+from core.query.execution_trace import mark
 from core.query.grounding import catalog_context
 from core.query.knowledge_use import given as knowledge_given
 from core.query.lean import with_refused_fields
@@ -67,6 +68,7 @@ from core.query.restricting_words import RESTRICTING_FIELD, Restricting
 from core.query.said import SAID_FIELD, Said
 from core.query.trim import TRIM_ORDER, Fitted, fit
 from core.query.untold_values import Given, given
+from core.stopping import answered_after
 from core.untrusted import BLOCK
 
 if TYPE_CHECKING:
@@ -388,6 +390,10 @@ EMPTY_ANSWER = "sparql.empty_answer"
 CONTRADICTORY = "sparql.contradictory"
 CUT_OFF = "sparql.cut_off"
 REPAIR_FAILED = "sparql.repair_failed"
+# Sent back for repair while a path read after it holds an answer (stopping.heeding): that
+# answer is read, and nothing is written over again.
+ANSWERED_AFTER = "sparql.answered_after"
+ANSWERED_AFTER_SAID = "뒤 경로의 답이 이미 있어 SPARQL을 다시 쓰지 않았습니다."
 
 # What a count of rows the rows do not count one by one is sent back with.
 _ROWS = "행 수를 셉니다. 질문이 세는 것이 행이 아니라면 그 id로 세세요:\n"
@@ -481,6 +487,9 @@ def to_sparql(
     said = ""
     sent: list[Note] = []
     for attempt in range(2):
+        if attempt and answered_after():
+            mark("path.yielded", path="ontop")
+            return _failed(ANSWERED_AFTER, ANSWERED_AFTER_SAID), tokens
         written, used, cut = _write(
             shown, system_for(snapshot), client, model_id, messages, refusals=refusals
         )

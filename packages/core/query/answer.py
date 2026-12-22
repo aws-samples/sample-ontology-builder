@@ -11,6 +11,7 @@ import time
 import traceback
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import nullcontext
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -212,7 +213,7 @@ from core.query.value_probe import (
     resolved_by_value,
 )
 from core.sources.athena_glue import SourceUnreachable
-from core.stopping import Stopped, set_aside, unless_unwanted
+from core.stopping import Stopped, heeding, set_aside, unless_unwanted
 from core.stopping import check as check_stopped
 
 log = logging.getLogger(__name__)
@@ -4855,7 +4856,7 @@ def _cascade(
     # not wait for once it ended, all of them before a stopped or failed question is kept.
     with (
         clarified_outputs(question, first.spec),
-        _Begun(later, question, seen, periods, start_by) as begun,
+        _Begun(later, question, seen, periods, start_by, lean=lean) as begun,
     ):
         for i, path in enumerate(later):
             check_stopped(stopped)
@@ -5524,7 +5525,11 @@ class _Begun:
     A path begun beside one that answered (or ended the paths) is wanted no longer: told
     so (`settled`), it begins no model call and no query after, and a query it runs is
     stopped. The answer does not wait for it to end: what it spent is billed to the
-    question then, by whoever takes the runs set aside (stopping.setting_aside)."""
+    question then, by whoever takes the runs set aside (stopping.setting_aside).
+
+    `lean`: the first is told when one begun beside it has answered (stopping.heeding). It
+    is read first all the same, and what it has begun ends; what it wrote is not written
+    over again while an answer is in hand."""
 
     def __init__(
         self,
@@ -5533,6 +5538,8 @@ class _Begun:
         seen: KnowledgeSnapshot,
         periods: tuple[StatedPeriod, ...],
         start_by: float | None,
+        *,
+        lean: bool = False,
     ) -> None:
         self._read: set[int] = set()
         self._engines = [path.engine for path in later]
@@ -5540,6 +5547,7 @@ class _Begun:
         self._runs: list[Callable[[], tuple[PathAnswer, str, int]]] = []
         self._begun: dict[int, Future[tuple[PathAnswer, str, int]]] = {}
         self._unwanted = threading.Event()
+        answered = threading.Event()
 
         def run(path: Path) -> tuple[PathAnswer, str, int]:
             with span("path", path=path.engine) as record:
@@ -5549,6 +5557,13 @@ class _Begun:
 
         def beside(path: Path) -> tuple[PathAnswer, str, int]:
             with unless_unwanted(self._unwanted):
+                ran = run(path)
+            if ran[0].status == "answered":
+                answered.set()
+            return ran
+
+        def ahead(path: Path) -> tuple[PathAnswer, str, int]:
+            with heeding(answered) if lean else nullcontext():
                 return run(path)
 
         in_time = start_by is None or time.monotonic() <= start_by
@@ -5559,7 +5574,7 @@ class _Begun:
         for i, path in enumerate(later[1:], start=1):
             self._begun[i] = pool.submit(copy_context().run, beside, path)
         pool.shutdown(wait=False)
-        self._runs = [partial(run, later[0]), *(f.result for f in self._begun.values())]
+        self._runs = [partial(ahead, later[0]), *(f.result for f in self._begun.values())]
 
     def __len__(self) -> int:
         return len(self._runs)

@@ -33,7 +33,7 @@ from core.query.column_schema import unknown_schema
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.exact_numbers import exact_numbers
-from core.query.execution_trace import span
+from core.query.execution_trace import mark, span
 from core.query.grounding import check as grounding_check
 from core.query.lean import Lean
 from core.query.like_named import sql_misread
@@ -70,6 +70,8 @@ from core.query.result_window import (
 )
 from core.query.shown_values import shown_with_schema
 from core.query.sparql import (
+    ANSWERED_AFTER,
+    ANSWERED_AFTER_SAID,
     PROJECTION_DROPPED,
     UNGROUPED,
     Unreadable,
@@ -88,7 +90,7 @@ from core.query.sparql import (
 from core.query.text_match import insensitive_like
 from core.query.told_parts import Unheld, formulas_asked, in_hand, sparql_repair, sql_unheld
 from core.query.unrequired_properties import made_optional
-from core.stopping import Stopped
+from core.stopping import Stopped, answered_after
 from core.stopping import check as check_stopped
 
 log = logging.getLogger(__name__)
@@ -156,6 +158,9 @@ def sparql_path(
             return held_to_told(question, snapshot, periods, fitted, first, preparation)
         if first.failure_code not in {DEFAULT_UNAPPLIED, TIME_AXIS_UNPROVED} or not first.source:
             return first
+        if answered_after():
+            mark("path.yielded", path="ontop")
+            return first
         # Its SQL missing the person's default filter: the SPARQL written again once,
         # told the condition required (as the model's SQL is: direct.py); missed again,
         # passed on, never run.
@@ -193,6 +198,17 @@ def sparql_path(
         missing = lacking(first.sql)
         if not missing:
             return first
+        if answered_after():
+            # An answer in hand is not kept waiting for this one to be written again, nor is
+            # this one, a part of a definition left out, read before it.
+            mark("path.yielded", path="ontop")
+            return PathAnswer(
+                status="failed",
+                source=first.source,
+                message=plain(f"[{ANSWERED_AFTER}] {ANSWERED_AFTER_SAID}"),
+                failure_code=ANSWERED_AFTER,
+                tokens=first.tokens,
+            )
         log.info("ontop.told_unheld %d", len(missing))
         again = written_and_run(
             question,
