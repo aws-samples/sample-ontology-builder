@@ -227,3 +227,69 @@ def test_recoverable_child_read_never_masks_a_later_fatal_outcome(fatal):
         assert result["question_id"] == "parent" and result["parts"] == ["first", "second"]
 
     asyncio.run(scenario())
+
+
+class Steps:
+    """A question whose reads give each of `reads` in turn, and the waits between them."""
+
+    def __init__(self, reads):
+        self.reads, self.waits = iter(reads), []
+
+    @asynccontextmanager
+    async def watch(self, *args):
+        yield self
+
+    async def wait(self, timeout=None):
+        self.waits.append(timeout)
+
+    async def call(self, name, *, question_id):
+        if question_id == "parent":
+            self.now = next(self.reads)
+            if isinstance(self.now, list):
+                return {"status": "split", "parts": [str(i) for i in range(len(self.now))]}
+            return {"question_id": "parent", **self.now}
+        return {"question_id": question_id, **self.now[int(question_id)]}
+
+
+def running(step):
+    return {"status": "running", "step": step}
+
+
+DONE = {"status": "answered"}
+
+
+@pytest.mark.parametrize(
+    ("reads", "soon"),
+    [
+        # Read again sooner only once nothing but last steps is left to wait for.
+        ([running("interpret"), running("query"), running("review"), DONE], [0, 0, 1]),
+        ([running("review"), running("review"), running("retry"), DONE], [1, 1, 0]),
+        ([[running("query"), DONE], [running("review"), DONE], [DONE, DONE]], [0, 1]),
+        ([[running("review"), running("query")], [running("review"), DONE], [DONE, DONE]], [0, 1]),
+        # One not begun, or of a release that says no step, is waited for as before.
+        ([running(""), {"status": "running"}, DONE], [0, 0]),
+    ],
+)
+def test_a_question_at_its_last_step_is_read_again_without_waiting_for_word_of_it(reads, soon):
+    async def scenario():
+        client = Steps(reads)
+        turn, call = turn_and_call()
+
+        async def fine(turn):
+            pass
+
+        reader = ModelTools(client, no_mutation, fine, fine, poll_seconds=0.5)
+        await reader._wait_question(turn, call)
+        assert [wait == 0.5 for wait in client.waits] == [bool(s) for s in soon]
+        # Any other wait lasts to the turn's own end, unless told of a change.
+        assert all(wait == 0.5 or 50 < wait <= 60 for wait in client.waits)
+
+    asyncio.run(scenario())
+
+
+def test_the_last_wait_never_passes_the_turns_own_end():
+    turn, _ = turn_and_call()
+    turn.deadline = datetime.now(UTC) + timedelta(milliseconds=100)
+    assert tools(None)._until_read(turn, [running("review")]) <= 0.1
+    turn.deadline = datetime.now(UTC) - timedelta(seconds=1)
+    assert tools(None)._until_read(turn, [running("query")]) == 0

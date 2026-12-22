@@ -35,6 +35,8 @@ from application.questions.outside_parts import settled
 from mcp_contract.client import McpCallError, ProjectClient
 
 QUESTION_READS = 4
+# The step a question ends with (answer.py), about a second long.
+LAST_STEP = "review"
 # Documents one composed answer may cite from its data results' evidence without having
 # read them (_read_quoted): beyond these, it is told to read them itself.
 QUOTED_READS = 4
@@ -688,6 +690,14 @@ class ModelTools:
             results.append(value)
         return results
 
+    def _until_read(self, turn: AgentTurn, running: list[dict[str, Any]]) -> float:
+        """The longest to wait before `running` are read again, told of no change. Word of
+        a change comes up to 2 s after it: questions at their last step are read again
+        sooner, for their answer not to be waited for once it is there."""
+        left = max(0.0, (turn.deadline - datetime.now(UTC)).total_seconds())
+        ending = all(question.get("step") == LAST_STEP for question in running)
+        return min(left, self.poll_seconds) if ending else left
+
     async def _wait_question(self, turn: AgentTurn, call: ToolCall) -> dict[str, Any]:
         # Observe this user's questions, including split children whose IDs arrive later.
         # Only durable reads follow a wake-up; ask/reply is never repeated by this loop.
@@ -745,12 +755,10 @@ class ModelTools:
                         for p in result["part_results"]
                     ):
                         return result
-                    if any(p["status"] == "running" for p in parts):
-                        await changes.wait(
-                            max(0, (turn.deadline - datetime.now(UTC)).total_seconds())
-                        )
+                    if running := [p for p in parts if p["status"] == "running"]:
+                        await changes.wait(self._until_read(turn, running))
                         continue
                     return result
                 if result["status"] != "running":
                     return result
-                await changes.wait(max(0, (turn.deadline - datetime.now(UTC)).total_seconds()))
+                await changes.wait(self._until_read(turn, [result]))
