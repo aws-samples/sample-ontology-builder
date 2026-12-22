@@ -13,7 +13,14 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _ran, column, loaded, snapshot, table
 
 from core.query.plan import answer_rows, compile_plan
-from core.query.plan.periods import EVERY_DAY, buckets_off, days_kept, meet_days
+from core.query.plan.periods import (
+    EVERY_DAY,
+    apart_days,
+    buckets_off,
+    days_kept,
+    join_days,
+    meet_days,
+)
 from core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
 
 TODAY = date(2026, 9, 27)
@@ -160,6 +167,8 @@ def test_the_plan_says_the_buckets_it_left_off():
 def test_days_kept_by_each_op():
     d = date(2026, 7, 24)
     assert days_kept("=", [d]) == ((d, d),)
+    later = date(2026, 7, 26)
+    assert days_kept("in", [later, d, later]) == ((d, d), (later, later))
     assert days_kept("!=", [d]) == ((date.min, date(2026, 7, 23)), (date(2026, 7, 25), date.max))
     assert days_kept("<", [d]) == ((date.min, date(2026, 7, 23)),)
     assert days_kept("<=", [d]) == ((date.min, d),)
@@ -174,6 +183,21 @@ def test_days_kept_by_each_op():
     assert days_kept("<", [date.min]) == () and days_kept(">", [date.max]) == ()
     assert days_kept("!=", [date.min]) == ((date(1, 1, 2), date.max),)
     assert days_kept("!=", [date.max]) == ((date.min, date(9999, 12, 30)),)
+
+
+def test_the_days_either_condition_keeps_and_the_days_one_leaves_out():
+    first = (date(2026, 7, 1), date(2026, 7, 10))
+    meeting = (date(2026, 7, 8), date(2026, 7, 20))
+    later = (date(2026, 8, 1), date(2026, 8, 2))
+    assert join_days((first,), (meeting,)) == ((date(2026, 7, 1), date(2026, 7, 20)),)
+    assert join_days((first,), (later,)) == join_days((later,), (first,)) == (first, later)
+    assert join_days((), (later,)) == (later,) and join_days((first,), ()) == (first,)
+    assert join_days(EVERY_DAY, (first,)) == EVERY_DAY
+    assert apart_days((first,)) == (
+        (date.min, date(2026, 6, 30)),
+        (date(2026, 7, 11), date.max),
+    )
+    assert apart_days(()) == EVERY_DAY and apart_days(EVERY_DAY) == ()
 
 
 def test_buckets_off_are_those_no_kept_day_is_in():
