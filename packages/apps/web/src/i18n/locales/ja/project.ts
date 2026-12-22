@@ -493,6 +493,8 @@ export default {
       failed: '失敗',
       linking: {
         miss: '必要なデータが見つかりません',
+        retry_failed: 'テーブルを広げても回答できない',
+        over_budget: '質問に載せる知識が上限を超えるため再度尋ねない',
         no_simpler_way: 'より単純な計算方法が見つからない',
       },
       sparql: { construct_missing: '行どうしを比べる計算がSPARQLにない' },

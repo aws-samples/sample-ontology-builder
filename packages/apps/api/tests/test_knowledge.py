@@ -444,7 +444,7 @@ def test_a_retry_refused_before_any_sql_does_not_replace_a_first_run(
     assert got.status == "not_answerable" and got.sql == "SELECT 1"
     assert got.message == "검토가 의심"
     kinds = [f.kind for f in got.fallthrough]
-    assert kinds == ["doubted", "not_answerable", "context.too_large", "linking.miss"]
+    assert kinds == ["doubted", "not_answerable", "context.too_large", "linking.retry_failed"]
     assert too_large in got.fallthrough[-1].reason
 
 

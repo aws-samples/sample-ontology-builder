@@ -128,6 +128,29 @@ def test_a_table_missing_has_every_path_asked_again(monkeypatch):
     assert [paths for paths, *_ in asked] == [ALL_PATHS, ALL_PATHS]
 
 
+@pytest.mark.parametrize(
+    ("again", "kind"),
+    [
+        (refused(SHAPE, LACKING), "linking.miss"),
+        (
+            refused(SHAPE, {"engine": "queryspec", "kind": "compile", "code": "column.unknown"}),
+            "linking.miss",
+        ),
+        # The tables were there: its SQL did not run, no SQL was written, or none could say it.
+        (refused(SHAPE, NOT_SPARQL, DID_NOT_RUN), "linking.retry_failed"),
+        (
+            refused(
+                SHAPE, {"engine": "direct", "kind": "failed", "code": "direct.unwritten_length"}
+            ),
+            "linking.retry_failed",
+        ),
+    ],
+)
+def test_a_retry_says_data_is_missing_only_when_a_path_said_so(monkeypatch, again, kind):
+    got, asked = asking(monkeypatch, refused(SHAPE, NOT_SPARQL, LACKING), again)
+    assert len(asked) == 2 and got.fallthrough[-1].kind == kind
+
+
 def test_a_writer_that_could_open_every_table_ends_the_question(monkeypatch):
     first = refused(SHAPE, NOT_SPARQL, LACKING)
     got, asked = asking(monkeypatch, first, explore=running.Limits())
@@ -143,7 +166,8 @@ def test_a_question_the_queryspec_is_not_asked_is_not_asked_again_of_it(monkeypa
 def test_off_every_path_is_asked_again_as_before(monkeypatch):
     got, asked = asking(monkeypatch, HARD, refused(SHAPE), lean=False)
     assert [(paths, lean) for paths, _, lean in asked] == [(ALL_PATHS, False)] * 2
-    assert got.fallthrough[-1].kind == "linking.miss"
+    # Its tables were enough, the calculation was not said: the retry failed, nothing missed.
+    assert got.fallthrough[-1].kind == "linking.retry_failed"
 
 
 def test_it_is_off_unless_the_deployment_turns_it_on(monkeypatch):

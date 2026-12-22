@@ -489,6 +489,8 @@ export default {
       failed: '실패',
       linking: {
         miss: '필요한 데이터를 찾지 못함',
+        retry_failed: '테이블을 넓혀도 답하지 못함',
+        over_budget: '질문에 실을 지식이 한도를 넘어 다시 묻지 않음',
         no_simpler_way: '더 단순한 계산 방법을 찾지 못함',
       },
       sparql: { construct_missing: '행끼리 비교하는 계산이 SPARQL에 없음' },

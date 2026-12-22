@@ -507,7 +507,12 @@ export default {
       sent_back: 'Left out part of the question or of your answers',
       plan_refused: 'Not passed to another path, so the relationship chosen stays',
       failed: 'Failed',
-      linking: { miss: 'Required data not found', no_simpler_way: 'No simpler calculation found' },
+      linking: {
+        miss: 'Required data not found',
+        retry_failed: 'No answer over wider tables either',
+        over_budget: 'Not asked again: the knowledge to send is over the limit',
+        no_simpler_way: 'No simpler calculation found',
+      },
       sparql: { construct_missing: 'The SPARQL lacks the row-to-row calculation asked' },
       answer: { asked_unshown: 'The result does not show what the question asked for' },
     },

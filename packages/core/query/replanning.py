@@ -147,6 +147,13 @@ def repair_for(
     )
 
 
+def says_missing(answer: Any) -> bool:
+    """Whether a path of `answer` says the tables it was shown lack what the question needs
+    (its own word, or a name the compiler does not know there): not that the calculation is
+    beyond it, that its SQL failed, or that no SQL was written."""
+    return any(table_missing(f) or f.code in MISSING for f in answer.fallthrough)
+
+
 def _lacks(failure: Any, answer: Any) -> list[str]:
     """What a path that did not answer named as missing: its own record, the QuerySpec's
     in its spec."""

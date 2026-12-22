@@ -2179,9 +2179,13 @@ def _retry_missed(
     reader: str,
 ) -> Answer:
     """A widened retry that did not answer either, said as such: which attempt failed and
-    why. A retry that ran nothing (refused before any SQL) does not replace a first
-    attempt whose SQL ran: that answer, its SQL and its reasons stand, the retry's after."""
-    said = {"most": wider.most, "status": retry.status, "left_out": left_out}
+    why, and by its kind whether it was for data it lacked. A retry that ran nothing
+    (refused before any SQL) does not replace a first attempt whose SQL ran: that answer,
+    its SQL and its reasons stand, the retry's after."""
+    from core.query.replanning import says_missing
+
+    kind = "linking.miss" if says_missing(retry) else "linking.retry_failed"
+    said = {"most": wider.most, "status": retry.status, "left_out": left_out, "kind": kind}
     log.warning("linking.miss %s", json.dumps(said))
     within = "_within" if left_out else ""
     if retry is first:
@@ -2198,7 +2202,7 @@ def _retry_missed(
             picked=str(picked),
             why=f": {retry.message.splitlines()[0]}" if retry.message else "",
         )
-    missed = Fallthrough(engine="linking", kind="linking.miss", reason=reason)
+    missed = Fallthrough(engine="linking", kind=kind, reason=reason)
     if (
         retry is not first
         and retry.status != "needs_clarification"
