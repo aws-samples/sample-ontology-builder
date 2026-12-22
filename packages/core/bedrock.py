@@ -62,6 +62,13 @@ SHORT_ANSWER_TOKENS = 4_000
 # findings; one cut is asked again for 6, core.documents.overview). The most measured:
 # 3,223 (intent, Haiku 5.5).
 READING_ANSWER_TOKENS = 8_000
+# A turn of an SQL writer that may look at the data first (core.query.explore): it works
+# out a calculation of several steps before it writes it. One written at once is as long
+# as READING_ANSWER_TOKENS' (record_sql: 7,930 at most of 1,346 stored calls, 3,968 at
+# p90); twice that is room for the reasoning between looks. Waited for by a client of its
+# own (adapters.models.bedrock.exploring_client), past a question call's 120 s; one cut at
+# it is asked once more at LONG_OUTPUT_TOKENS.
+EXPLORING_ANSWER_TOKENS = 16_000
 
 
 @dataclass(frozen=True)

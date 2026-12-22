@@ -39,7 +39,7 @@ from core.query.claims import attempt_shown, held_note, held_spec_reason, held_t
 from core.query.code_set_choice import code_set_choice
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema, unknown_schema
 from core.query.computed_terms import as_asked
-from core.query.context import ContextTooLarge, ModelBusy
+from core.query.context import UNANSWERED, ContextTooLarge, ModelBusy
 from core.query.data_dates import held_to_days, measured_days
 from core.query.default_filter import (
     DEFAULT_UNAPPLIED,
@@ -69,6 +69,7 @@ from core.query.definitions_read import read_with
 from core.query.engines import Authored, ModelSpecEngine, ReplayEngine, SpecEngine
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.execution_trace import span
+from core.query.explored import Explored
 from core.query.grounding import MissingEvidence
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
@@ -343,6 +344,9 @@ class Answer(BaseModel):
     # What the answering path read (read.py); None: not recorded (an answer stored before
     # it was, or one that did not answer).
     read: Read | None = None
+    # What the answering path's writer looked at before its SQL, learned and rests it on
+    # (explore.py); None: it looked at nothing.
+    explored: Explored | None = Field(default=None, exclude_if=lambda value: value is None)
     # The plan compiler's crash on this question's spec (plan.crash), kept with the answer
     # so one occurrence is read back by its spec_hash (knoria_ops fallthroughs): the spec as it was
     # compiled, never in the logs. Never served either (its frames are the server's): the
@@ -4819,6 +4823,7 @@ def _cascade(
                 "elapsed_ms": elapsed,
                 "scanned_bytes": got.scanned_bytes,
                 "read": got.read,
+                "explored": got.explored,
                 "said": said,
             }
         )
@@ -5512,6 +5517,8 @@ class _Begun:
         start_by: float | None,
     ) -> None:
         self._read: set[int] = set()
+        self._engines = [path.engine for path in later]
+        self._looked: dict[str, Explored] = {}
         self._runs: list[Callable[[], tuple[PathAnswer, str, int]]] = []
         self._begun: dict[int, Future[tuple[PathAnswer, str, int]]] = {}
 
@@ -5554,10 +5561,15 @@ class _Begun:
 
     def read(self, i: int) -> tuple[PathAnswer, str, int]:
         self._read.add(i)
-        return self._runs[i]()
+        found = self._runs[i]()
+        if found[0].explored is not None:
+            self._looked[self._engines[i]] = found[0].explored
+        return found
 
     def settled(self, answer: Answer) -> Answer:
-        """`answer` with the tokens of every path begun and not read, once each ended."""
+        """`answer` with the tokens of every path begun and not read, once each ended, and
+        what each path that did not give it looked at (explore.py), on why it did not."""
+        answer = _with_looks(answer, self._looked)
         tokens = dict(answer.tokens)
         for i, begun in self._begun.items():
             if i in self._read:
@@ -5575,6 +5587,19 @@ class _Begun:
         return answer.model_copy(update={"tokens": tokens})
 
 
+def _with_looks(answer: Answer, looked: dict[str, Explored]) -> Answer:
+    given = answer.engine if answer.status == "answered" else ""
+    left = {engine: found for engine, found in looked.items() if engine != given}
+    if not left:
+        return answer
+    # On the last of its reasons: the one its looks ended in.
+    passed = [
+        f.model_copy(update={"explored": left.pop(f.engine)}) if f.engine in left else f
+        for f in reversed(answer.fallthrough)
+    ]
+    return answer.model_copy(update={"fallthrough": passed[::-1]})
+
+
 def _ran(
     path: Path, question: str, seen: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...]
 ) -> tuple[PathAnswer, str, int]:
@@ -5585,6 +5610,7 @@ def _ran(
     refused = ""
     try:
         got = path.run(question, seen, periods)
+        refused = got.failure_code if got.failure_code in UNANSWERED else ""
     except (ContextTooLarge, ModelBusy) as error:
         got, refused = PathAnswer(status="failed", message=str(error)), error.code
     except Exception as error:  # a later path failing is reported, not raised

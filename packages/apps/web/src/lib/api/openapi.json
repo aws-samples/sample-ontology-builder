@@ -14799,6 +14799,16 @@
         "type": "null"
        }
       ]
+     },
+     "explored": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Explored"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -24452,6 +24462,52 @@
     "title": "ExclusionSet",
     "description": "Leave rows holding `value` out of every figure from the table; `value=None` clears it.\n`scope`: whom the rule is about, as confirmed: \"entity\" (rows referring to what is\nmarked are left out too) or \"row\" (this table's rows alone); None: as proposed."
    },
+   "Explored": {
+    "properties": {
+     "knowledge_version": {
+      "type": "integer",
+      "title": "Knowledge Version"
+     },
+     "looks": {
+      "items": {
+       "$ref": "#/components/schemas/Looked"
+      },
+      "type": "array",
+      "title": "Looks",
+      "default": []
+     },
+     "inspected": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Inspected",
+      "default": []
+     },
+     "learned": {
+      "items": {
+       "$ref": "#/components/schemas/Learned"
+      },
+      "type": "array",
+      "title": "Learned",
+      "default": []
+     },
+     "rests_on": {
+      "items": {
+       "$ref": "#/components/schemas/Held"
+      },
+      "type": "array",
+      "title": "Rests On",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "knowledge_version"
+    ],
+    "title": "Explored",
+    "description": "What was looked at for an answer, what was learned and what its SQL rests on, on\nthe version of the knowledge it was asked with."
+   },
    "Expression": {
     "properties": {
      "column": {
@@ -24602,6 +24658,16 @@
       "anyOf": [
        {
         "$ref": "#/components/schemas/Note"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "explored": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Explored"
        },
        {
         "type": "null"
@@ -25933,6 +25999,41 @@
     },
     "type": "object",
     "title": "HTTPValidationError"
+   },
+   "Held": {
+    "properties": {
+     "said": {
+      "type": "string",
+      "title": "Said"
+     },
+     "check": {
+      "type": "string",
+      "title": "Check"
+     },
+     "holds": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Holds"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "said",
+     "check"
+    ],
+    "title": "Held",
+    "description": "A premise of the final SQL and whether the data held it when it was answered."
    },
    "IdentityDecisionInput": {
     "properties": {
@@ -28216,6 +28317,47 @@
     "title": "LanguageCount",
     "description": "Of the items with words: how many have a form in the language that fits them, have\nnone, and hold a person's form to read again (its base words changed since)."
    },
+   "Learned": {
+    "properties": {
+     "look": {
+      "type": "integer",
+      "title": "Look",
+      "description": "그 사실을 보여 준 탐색의 번호"
+     },
+     "fact": {
+      "type": "string",
+      "title": "Fact",
+      "description": "알게 된 사실 한 문장, 질문한 언어로"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "observed",
+       "meaning",
+       "method"
+      ],
+      "title": "Kind",
+      "description": "observed: 지금 데이터에서 관측한 것(건수, 분포, 중복, 빈 값, 표기). meaning: 컬럼이나 값의 뜻으로 보이는 것(추측이며 정의가 아님). method: 그래서 택한 계산 방법"
+     },
+     "about": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "About",
+      "description": "그 사실이 말하는 테이블(database.table)이나 컬럼(database.table.column), 카탈로그에 적힌 그대로",
+      "default": []
+     }
+    },
+    "type": "object",
+    "required": [
+     "look",
+     "fact",
+     "kind"
+    ],
+    "title": "Learned",
+    "description": "A fact a look gave, as the writer read it: a candidate, never an approved one."
+   },
    "ListedDocument": {
     "properties": {
      "id": {
@@ -28526,6 +28668,73 @@
      "uploaded_at"
     ],
     "title": "ListedDocument"
+   },
+   "Looked": {
+    "properties": {
+     "number": {
+      "type": "integer",
+      "title": "Number"
+     },
+     "why": {
+      "type": "string",
+      "title": "Why"
+     },
+     "sql": {
+      "type": "string",
+      "title": "Sql"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "read",
+       "failed",
+       "refused"
+      ],
+      "title": "Status"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     },
+     "tables": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Tables",
+      "default": []
+     },
+     "rows": {
+      "type": "integer",
+      "title": "Rows",
+      "default": 0
+     },
+     "more": {
+      "type": "boolean",
+      "title": "More",
+      "default": false
+     },
+     "scanned_bytes": {
+      "type": "integer",
+      "title": "Scanned Bytes",
+      "default": 0
+     },
+     "ms": {
+      "type": "integer",
+      "title": "Ms",
+      "default": 0
+     }
+    },
+    "type": "object",
+    "required": [
+     "number",
+     "why",
+     "sql",
+     "status"
+    ],
+    "title": "Looked",
+    "description": "One look as it was asked and what came of it. Its rows are the writer's to read, not\nkept: how many it was shown is."
    },
    "Made": {
     "properties": {

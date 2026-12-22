@@ -7,10 +7,12 @@ code (context.too_large), which the cascade records as a fall-through and the ne
 tries. One the model refuses as too long all the same (the estimate is an estimate) is
 the same refusal, not a model error.
 
-A model too busy to answer (throttled, unavailable, not ready, or past the client's read
-timeout, each after the client's own retries: adapters.models.bedrock.question_client) is the path's
-refusal too, by its own code (model.busy): the cascade records it, a later path may be
-asked, and the person is told to ask again shortly, not shown the AWS error.
+A model too busy to answer (throttled, unavailable, not ready, each after the client's own
+retries: adapters.models.bedrock.question_client) is the path's refusal too, by its own code
+(model.busy): the cascade records it, a later path may be asked, and the person is told to
+ask again shortly, not shown the AWS error. One still writing its answer at the client's
+read timeout is told apart (model.timeout, a ModelBusy): it was not turned away, its answer
+was too long to be written in time.
 """
 
 import json
@@ -85,6 +87,20 @@ SAID: dict[str, dict[str, str]] = {
             "しばらくしてからもう一度質問してください。"
         ),
     },
+    "model.timeout": {
+        "ko": (
+            "{path}: 모델이 정해진 시간 안에 답을 다 쓰지 못했습니다. "
+            "질문을 나누거나 잠시 뒤 다시 물어 주세요."
+        ),
+        "en": (
+            "{path}: the model did not finish its answer in time. Please split the "
+            "question, or ask again in a moment."
+        ),
+        "ja": (
+            "{path}: モデルが時間内に回答を書き終えられませんでした。"
+            "質問を分けるか、しばらくしてからもう一度質問してください。"
+        ),
+    },
     "model.empty_block": {
         "ko": "{path}: {position}번째 메시지({role})의 글이 비어 있어 묻지 않았습니다.",
         "en": "{path}: message {position} ({role}) was empty, so it was not asked.",
@@ -118,6 +134,17 @@ class ModelBusy(Exception):
     def __init__(self, path: str) -> None:
         self.path = path
         super().__init__(said(self.code, path=path))
+
+
+class ModelTimeout(ModelBusy):
+    """The model was still writing at the client's read timeout: refused as a busy one is,
+    told apart by its code (a longer wait or a shorter answer mends it, not a moment)."""
+
+    code = "model.timeout"
+
+
+# The codes of a path whose model gave it nothing to read: not asked, or not answered.
+UNANSWERED = frozenset({ContextTooLarge.code, ModelBusy.code, ModelTimeout.code})
 
 
 class EmptyBlock(Exception):
@@ -181,7 +208,10 @@ def converse_within(client: Any, path: str, **request: Any) -> Any:
     try:
         return client.converse(**request)
     except Exception as error:
-        if sdk_failed(error, "ReadTimeoutError", "ConnectionError"):
+        if sdk_failed(error, "ReadTimeoutError"):
+            log.warning("%s path=%s error=%s", ModelTimeout.code, path, type(error).__name__)
+            raise ModelTimeout(path) from error
+        if sdk_failed(error, "ConnectionError"):
             log.warning("%s path=%s error=%s", ModelBusy.code, path, type(error).__name__)
             raise ModelBusy(path) from error
         code = error_code(error)

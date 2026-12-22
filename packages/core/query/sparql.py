@@ -52,6 +52,8 @@ from core.query.asked_outputs import (
     sent_back,
     unshown,
 )
+from core.query.call_ended import CUT_OFF as CUT
+from core.query.call_ended import called, ended
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
@@ -590,17 +592,15 @@ def _write(
     )
     usage = response.get("usage", {})
     tokens = tokens_of(usage)
-    if response.get("stopReason") == "max_tokens":
-        return SparqlAnswer(answerable=False), tokens, True
-    blocks = response["output"]["message"]["content"]
-    tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
-    if tool is None:
-        return (
-            SparqlAnswer(answerable=False, reason="모델이 SPARQL을 쓰지 않았습니다."),
-            tokens,
-            False,
-        )
-    return SparqlAnswer.model_validate(tool["input"]), tokens, False
+    call = called(response, "record_sparql")
+    if call is None:
+        how = ended(response, "record_sparql")
+        if how.why == CUT:
+            return SparqlAnswer(answerable=False), tokens, True
+        # The model's call gave nothing: a failure of the writing, coded by how it ended,
+        # never the path saying the data cannot answer.
+        return _failed(f"sparql.{how.why}", "모델이 SPARQL을 쓰지 않았습니다."), tokens, False
+    return SparqlAnswer.model_validate(call["input"]), tokens, False
 
 
 _COUNTED_ROW = re.compile(r"\bCOUNT\s*\(\s*(?:DISTINCT\s+)?(\?\w+|\*)\s*\)", re.IGNORECASE)

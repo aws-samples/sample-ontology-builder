@@ -4336,6 +4336,7 @@ export interface components {
              */
             evidence: components["schemas"]["DocumentEvidence"][];
             read?: components["schemas"]["Read"] | null;
+            explored?: components["schemas"]["Explored"] | null;
         };
         /** AnswerWording */
         AnswerWording: {
@@ -8759,6 +8760,35 @@ export interface components {
             scope?: ("entity" | "row") | null;
         };
         /**
+         * Explored
+         * @description What was looked at for an answer, what was learned and what its SQL rests on, on
+         *     the version of the knowledge it was asked with.
+         */
+        Explored: {
+            /** Knowledge Version */
+            knowledge_version: number;
+            /**
+             * Looks
+             * @default []
+             */
+            looks: components["schemas"]["Looked"][];
+            /**
+             * Inspected
+             * @default []
+             */
+            inspected: string[];
+            /**
+             * Learned
+             * @default []
+             */
+            learned: components["schemas"]["Learned"][];
+            /**
+             * Rests On
+             * @default []
+             */
+            rests_on: components["schemas"]["Held"][];
+        };
+        /**
          * Expression
          * @description A number computed on each row (definition table measure.expression): a column, a
          *     number, a column's values read as numbers (`mapped`), or two expressions combined by
@@ -8828,6 +8858,7 @@ export interface components {
              */
             column: string;
             shown?: components["schemas"]["Note"] | null;
+            explored?: components["schemas"]["Explored"] | null;
             /**
              * Held By
              * @default
@@ -9365,6 +9396,23 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * Held
+         * @description A premise of the final SQL and whether the data held it when it was answered.
+         */
+        Held: {
+            /** Said */
+            said: string;
+            /** Check */
+            check: string;
+            /** Holds */
+            holds?: boolean | null;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /** IdentityDecisionInput */
         IdentityDecisionInput: {
@@ -10315,6 +10363,34 @@ export interface components {
             /** Review */
             review: number;
         };
+        /**
+         * Learned
+         * @description A fact a look gave, as the writer read it: a candidate, never an approved one.
+         */
+        Learned: {
+            /**
+             * Look
+             * @description 그 사실을 보여 준 탐색의 번호
+             */
+            look: number;
+            /**
+             * Fact
+             * @description 알게 된 사실 한 문장, 질문한 언어로
+             */
+            fact: string;
+            /**
+             * Kind
+             * @description observed: 지금 데이터에서 관측한 것(건수, 분포, 중복, 빈 값, 표기). meaning: 컬럼이나 값의 뜻으로 보이는 것(추측이며 정의가 아님). method: 그래서 택한 계산 방법
+             * @enum {string}
+             */
+            kind: "observed" | "meaning" | "method";
+            /**
+             * About
+             * @description 그 사실이 말하는 테이블(database.table)이나 컬럼(database.table.column), 카탈로그에 적힌 그대로
+             * @default []
+             */
+            about: string[];
+        };
         /** ListedDocument */
         ListedDocument: {
             /** Id */
@@ -10446,6 +10522,54 @@ export interface components {
             connections?: components["schemas"]["DocumentConnection"][];
             /** Queue Position */
             queue_position?: number | null;
+        };
+        /**
+         * Looked
+         * @description One look as it was asked and what came of it. Its rows are the writer's to read, not
+         *     kept: how many it was shown is.
+         */
+        Looked: {
+            /** Number */
+            number: number;
+            /** Why */
+            why: string;
+            /** Sql */
+            sql: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "read" | "failed" | "refused";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /**
+             * Tables
+             * @default []
+             */
+            tables: string[];
+            /**
+             * Rows
+             * @default 0
+             */
+            rows: number;
+            /**
+             * More
+             * @default false
+             */
+            more: boolean;
+            /**
+             * Scanned Bytes
+             * @default 0
+             */
+            scanned_bytes: number;
+            /**
+             * Ms
+             * @default 0
+             */
+            ms: number;
         };
         /**
          * Made

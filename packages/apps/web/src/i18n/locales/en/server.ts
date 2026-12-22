@@ -946,6 +946,8 @@ export default {
     '{{value0}}: the knowledge sent with the question, about {{value1}} tokens, is past the limit of {{value2}} tokens, so this path was not asked.',
   '{{value0}}: 모델이 지금 요청이 많아 답하지 못했습니다. 잠시 뒤 다시 물어 주세요.':
     '{{value0}}: the model is too busy to answer right now. Please ask again in a moment.',
+  '{{value0}}: 모델이 정해진 시간 안에 답을 다 쓰지 못했습니다. 질문을 나누거나 잠시 뒤 다시 물어 주세요.':
+    '{{value0}}: the model did not finish its answer in time. Please split the question, or ask again in a moment.',
   '{{value0}}: {{value1}}번째 메시지({{value2}})의 글이 비어 있어 묻지 않았습니다.':
     '{{value0}}: message {{value1}} ({{value2}}) was empty, so it was not asked.',
   '쪽이 너무 많습니다({{value0}}쪽). 최대 {{value1}}쪽까지 분석합니다.':
@@ -996,6 +998,18 @@ export default {
   '질문이 고르지 않은 서비스의 {{value0}}을(를) 읽었습니다.':
     'It read {{value0}} of a service the question did not choose.',
   '모델이 SQL을 쓰지 않았습니다.': 'The model did not write SQL.',
+  '모델이 SQL을 다 쓰기 전에 출력 한도에 닿았습니다.':
+    'The model reached its output limit before it finished the SQL.',
+  '질문에 싣는 내용이 모델이 읽을 수 있는 길이를 넘어 SQL을 쓰지 못했습니다.':
+    'What is sent with the question is longer than the model can read, so it could not write the SQL.',
+  '모델 제공자가 이 요청의 SQL 작성을 거절했습니다.':
+    'The model provider declined to write SQL for this request.',
+  '모델이 탐색 한도를 넘어 계속 조회만 요청해 SQL을 쓰지 않았습니다.':
+    'The model kept asking to look at the data past its limit and did not write the SQL.',
+  '계산이 기대는 전제를 지금 데이터에서 확인하지 못해 답을 확정하지 못했습니다.':
+    'The answer could not be confirmed: what the calculation relies on could not be verified in the current data.',
+  '모델의 SQL 답이 읽을 수 없는 형식입니다.':
+    "The model's SQL answer is in a form that cannot be read.",
   'SQL 답이 형식에 맞지 않습니다: {{value0}}':
     'The SQL answer is not in the expected format: {{value0}}',
   '모델이 질문을 해석하지 못했습니다.': 'The model could not interpret the question.',

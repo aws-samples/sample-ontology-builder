@@ -1,15 +1,15 @@
-"""A model too busy to answer (throttled, unavailable, timed out, after the client's own
+"""A model too busy to answer (throttled, unavailable, not reached, after the client's own
 retries) is the path's refusal by its code (model.busy), recorded as a fall-through the
 next path may pass; a question every path found it busy for fails saying so in Korean,
 never with the raw AWS error. The question path's client waits a bounded time for each
-call and retries adaptively."""
+call and retries adaptively (one still writing then: model.timeout, test_call_ended)."""
 
 import sys
 from datetime import date
 from pathlib import Path as FilePath
 
 import pytest
-from botocore.exceptions import ClientError, ReadTimeoutError
+from botocore.exceptions import ClientError, ConnectTimeoutError
 
 from adapters.models import bedrock
 from core.query.answer import answer
@@ -56,7 +56,7 @@ ANSWERED = PathAnswer(status="answered", columns=["n"], rows=[["3"]])
         refusal("ServiceUnavailableException"),
         refusal("ModelNotReadyException"),
         refusal("InternalServerException"),
-        ReadTimeoutError(endpoint_url="https://bedrock-runtime"),
+        ConnectTimeoutError(endpoint_url="https://bedrock-runtime"),
     ],
 )
 def test_a_busy_model_is_the_path_s_refusal_by_its_code(error, caplog):

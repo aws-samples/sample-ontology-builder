@@ -12,6 +12,7 @@ from pydantic.json_schema import SkipJsonSchema
 from core.knowledge.model import KnowledgeSnapshot, TermRef
 from core.query.asked_outputs import AskedOutput
 from core.query.column_schema import ColumnSchema, read_schema
+from core.query.explored import Explored
 from core.query.notes import Note
 from core.query.read import Read
 from core.query.result_window import ResultWindow
@@ -125,6 +126,9 @@ class PathAnswer(BaseModel):
     scanned_bytes: int = 0
     # What it read (read.py), when it answered; None: not recorded.
     read: Read | None = None
+    # What its writer looked at before the SQL, learned and rests it on (explore.py), whether
+    # or not it answered; None: it looked at nothing.
+    explored: Explored | None = Field(default=None, exclude_if=lambda v: v is None)
     # In-process producer proof only. A stored/API/model-visible answer never carries it.
     result_window: SkipJsonSchema[ResultWindow | None] = Field(
         default=None, exclude=True, repr=False
@@ -201,6 +205,8 @@ class Fallthrough(BaseModel):
     # that answer's SQL takes (claims.attempt_shown): a neutral word on the attempt; the
     # reason itself stays for the fall-through report.
     shown: Note | None = Field(default=None, exclude_if=lambda v: v is None)
+    # What the path looked at before it did not answer (explore.py); None: nothing.
+    explored: Explored | None = Field(default=None, exclude_if=lambda v: v is None)
     # Of a question held from every later path (kind plan_refused, answer._held): the
     # plan-only construct that held it (plan_only.CONSTRUCTS: join.via, membership, ...);
     # its code and reason stay those of the failure it was held after.

@@ -15,16 +15,22 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
+from functools import partial
 from typing import Any
 
 import sqlglot
 from pydantic import BaseModel, Field, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 
-from core.analysis.athena import QueryFailed, QueryResult
+from core.analysis.athena import QueryFailed, QueryResult, ScanStopped
 from core.analysis.json_text import fields_shown
 from core.analysis.profile import ident
-from core.bedrock import READING_ANSWER_TOKENS, tokens_of
+from core.bedrock import (
+    EXPLORING_ANSWER_TOKENS,
+    LONG_OUTPUT_TOKENS,
+    READING_ANSWER_TOKENS,
+    tokens_of,
+)
 from core.knowledge.days import earliest_day, newest_day
 from core.knowledge.definitions import catalog_marks
 from core.knowledge.identifiers import physical_ids
@@ -63,8 +69,19 @@ from core.query.asked_outputs import (
 )
 from core.query.asked_outputs import said as unshown_said
 from core.query.asked_words import asked as asked_sentence
+from core.query.call_ended import (
+    CONTEXT_FULL,
+    CUT_OFF,
+    MALFORMED,
+    NO_CALL,
+    REFUSED,
+    called,
+    calls,
+    ended,
+    stopped,
+)
 from core.query.column_schema import unknown_schema
-from core.query.context import converse_within
+from core.query.context import ContextTooLarge, ModelBusy, converse_within
 from core.query.data_availability import shown_availability
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.direct_order import UnprovedOrder, calculation_hash, prove_order
@@ -73,6 +90,8 @@ from core.query.entity_grain import repair as grain_repair
 from core.query.entity_grain import unheld as grain_unheld
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.exact_numbers import exact_numbers, final_rounding, narrowing_ranked_report
+from core.query.explore import Explore, Explorer, PremiseUnmet, with_explored_fields
+from core.query.explored import Learned, Premise, unmet
 from core.query.filtered_ranking import rerank_filtered_report
 from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
@@ -229,10 +248,19 @@ class WrittenSql(BaseModel):
     # the tool's schema only when there is one.
     edits_previous: SkipJsonSchema[bool] = False
     changed: SkipJsonSchema[list[Change]] = []
+    # What it learned by looking at the data and what its SQL rests on (explored.
+    # ExploredFields): in the tool's schema only when its writer may look (explore.py).
+    learned: SkipJsonSchema[list[Learned]] = []
+    rests_on: SkipJsonSchema[list[Premise]] = []
 
 
 class DirectError(ValueError):
-    pass
+    """The writer's call gave no SQL: `code`, how it ended (call_ended), and the tokens it
+    spent (billed though it answered nothing)."""
+
+    def __init__(self, message: str, code: str = "", tokens: dict[str, int] | None = None) -> None:
+        super().__init__(message)
+        self.code, self.tokens = code, dict(tokens or {})
 
 
 def _partition(table: TableKnowledge) -> dict[str, Any] | None:
@@ -262,13 +290,21 @@ def _partition(table: TableKnowledge) -> dict[str, Any] | None:
     return {"key": key, **held}
 
 
-def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
-    """What the model writes SQL over: every table it may read, and their rules."""
+def catalog(
+    snapshot: KnowledgeSnapshot, *, measured: bool = False, only: set[str] | None = None
+) -> dict[str, Any]:
+    """What the model writes SQL over: every table it may read, and their rules. `measured`:
+    with what the analysis counted of each (its rows, its unique column sets, how much of
+    a join meets its other side), which a writer that may look at the data (explore.py)
+    would otherwise ask it for. `only`: the entries about these tables alone, their joins
+    to any table among them."""
     # Every metric's SQL below reads its table's rules: worked out once, not per metric.
     snapshot = with_row_rules(snapshot)
     tables = []
     shown_labels = table_labels(snapshot)  # alike labels told apart (labels.py)
     for table in snapshot.tables:
+        if only is not None and table.id not in only:
+            continue
         if row_rules(snapshot, table).hidden:
             # Its rule reads what this person may not see: SQL written for them could
             # not leave those rows out, so the table is not offered.
@@ -296,6 +332,8 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
                 # never by a column that names several of them.
                 **({"key": table.key_columns} if table.key_verified and table.key_columns else {}),
                 **({"not_unique": table.counted_not_unique} if table.counted_not_unique else {}),
+                **({"unique": table.unique_sets} if measured and table.unique_sets else {}),
+                **({"rows": table.rows} if measured and table.rows is not None else {}),
                 "newest_data": None
                 if table._month_clock_hidden
                 else table.latest_partition
@@ -348,16 +386,20 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             "to": named(j.parent_table),
             "on": [f"{c} = {p}" for c, p in j.pairs],
             "cardinality": j.cardinality,
+            **({"found": round(j.coverage, 4)} if measured and j.coverage is not None else {}),
+            **({"repeated_keys": j.parent_repeats} if measured and j.parent_repeats else {}),
         }
         for j in snapshot.joins
-        if j.child_table in by_id and j.parent_table in by_id
+        if j.child_table in by_id
+        and j.parent_table in by_id
+        and (only is None or j.child_table in only or j.parent_table in only)
     ]
     metrics = []
     # What a metric counts in time, beside those whose label names several things.
     counts = catalog_counts(snapshot)
     defined = catalog_marks(snapshot, lambda m: f"{m.label} ({shown_labels.get(m.table, m.table)})")
     for metric in snapshot.metrics:
-        if metric.status != "valid":
+        if metric.status != "valid" or (only is not None and metric.table not in only):
             continue
         try:
             sql = metric_sql(snapshot, metric)
@@ -404,6 +446,24 @@ def catalog(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
             }
             for t in snapshot.terms
         ],
+    }
+
+
+def described(snapshot: KnowledgeSnapshot, tables: set[str]) -> dict[str, Any]:
+    """The catalog's entries of `tables` in full, as an exploring writer opens them: their
+    columns and rules, their joins to any table, their metrics, the terms and the code lists
+    that are of them."""
+    whole = catalog(snapshot, measured=True, only=tables)
+    codes = {
+        c.code_domain for t in snapshot.tables if t.id in tables for c in t.columns if c.code_domain
+    }
+    of_them = {t.term for t in snapshot.terms if any(r.table in tables for r in t.refers)}
+    return {
+        "tables": whole["tables"],
+        "joins": whole["joins"],
+        "metrics": whole["metrics"],
+        "code_lists": {k: v for k, v in whole["code_lists"].items() if k in codes},
+        "terms": [t for t in whole["terms"] if t["term"] in of_them],
     }
 
 
@@ -483,19 +543,48 @@ def tool_spec() -> dict[str, Any]:
     }
 
 
-def fitted_catalog(snapshot: KnowledgeSnapshot, *, question: str = "") -> Fitted:
-    """The CATALOG block the model is sent: cut toward the target when past it."""
+def fitted_catalog(
+    snapshot: KnowledgeSnapshot, *, question: str = "", explorer: Explorer | None = None
+) -> Fitted:
+    """The CATALOG block the model is sent: cut toward the target when past it. `explorer`:
+    with what was measured, for a writer that may look at the data."""
     return fit(
         "direct",
         snapshot,
-        lambda shown, taken: "CATALOG " + json.dumps(catalog(shown), ensure_ascii=False),
-        writer_system(system_for(snapshot, question), question, snapshot)
+        lambda shown, taken: (
+            "CATALOG "
+            + json.dumps(catalog(shown, measured=explorer is not None), ensure_ascii=False)
+        ),
+        _system(snapshot, question, explorer)
         + BLOCK["text"]
-        + json.dumps(tool_spec(), ensure_ascii=False),
+        + json.dumps(
+            tool_spec()
+            if explorer is None
+            else [with_explored_fields(tool_spec()), *explorer.tools()],
+            ensure_ascii=False,
+        ),
         kinds=tuple(k for k in TRIM_ORDER if k != "alike"),
     )
 
 
+def _system(snapshot: KnowledgeSnapshot, question: str, explorer: Explorer | None) -> str:
+    """The writer's rules, with how it may look at the data after them when it may."""
+    rules = writer_system(system_for(snapshot, question), question, snapshot)
+    return rules if explorer is None else f"{rules.rstrip()}\n\n{explorer.rules()}"
+
+
+# SQL that was written and did not answer: the engine failed it, it was stopped at its scan
+# cap, or it was never run (no single read-only SELECT over tables the knowledge holds).
+RUN_FAILED = "direct.run_failed"
+# SQL right only while the data holds something that it does not, or that was not checked.
+PREMISE_UNMET = "direct.premise_unmet"
+PREMISE_UNMET_MESSAGE = (
+    "계산이 기대는 전제를 지금 데이터에서 확인하지 못해 답을 확정하지 못했습니다."
+)
+# A writer asking to look again after it was told it may not.
+LOOKS_SPENT = "direct.looks_spent"
+SCAN_STOPPED = "direct.scan_stopped"
+NOT_ALLOWED = "direct.not_allowed"
 EMPTY_SQL = "[direct.empty_sql] 모델이 답할 수 있다고 하고 SQL을 쓰지 않았습니다."
 
 
@@ -511,20 +600,18 @@ def write_sql(
     failed: tuple[str, str] | None = None,
     fitted: Fitted | None = None,
     periods: tuple[StatedPeriod, ...] = (),
+    explorer: Explorer | None = None,
 ) -> tuple[WrittenSql, dict[str, int]]:
     """`failed`: SQL written before for this question, and why it did not run, or what
     it left out of a definition in hand (told_parts) or of what the question asked to be
     shown (asked_outputs), said as it is. `fitted`: the catalog, fitted already
     (fitted_catalog). `periods`: the question's relative periods with the days code found
-    (path.StatedPeriod)."""
+    (path.StatedPeriod). `explorer`: how it may look at the data first (explore.py), the
+    conversation of its earlier writings kept in it; None: it writes at once."""
     from core.query.fallback_columns import catalog_matches, requested_score_fields
 
-    fitted = fitted or fitted_catalog(snapshot, question=question)
-    system = [
-        {"text": writer_system(system_for(snapshot, question), question, snapshot)},
-        BLOCK,
-        *fitted.blocks(),
-    ]
+    fitted = fitted or fitted_catalog(snapshot, question=question, explorer=explorer)
+    system = [{"text": _system(snapshot, question, explorer)}, BLOCK, *fitted.blocks()]
     from core.query.alike_tables import selection_payload
     from core.query.asked_words import reader_payload
     from core.query.partitioned_scope import payload as partitioned_payload
@@ -575,6 +662,7 @@ def write_sql(
         payload["examples"] = examples
     payload.update(requested_score_fields(question, fitted))
     messages = []
+    said = ""
     for turn in history or []:
         messages.append({"role": "user", "content": [{"text": turn["question"]}]})
         messages.append({"role": "assistant", "content": [{"text": turn["summary"]}]})
@@ -592,31 +680,31 @@ def write_sql(
                 "calculated category when the person asked for both. If their requested "
                 "classification uses custom thresholds, apply those thresholds."
             )
+        # Left out of a definition in hand, or of what the question asked to be shown: said
+        # as such.
+        said = (
+            error.removeprefix(TOLD_UNHELD)
+            if error.startswith(
+                (
+                    TOLD_UNHELD,
+                    UNSHOWN_SAID,
+                    UNASKED_SAID,
+                    UNTOLD_SAID,
+                    RESTRICTING_SAID,
+                    GRAIN_SAID,
+                )
+            )
+            else f"이 SQL은 실행하지 못했습니다: {error}\n고쳐서 다시 답하세요."
+        )
         # Its turn as it answered; never an empty block (Bedrock refuses one).
         messages.append({"role": "assistant", "content": [{"text": sql.strip() or "(빈 SQL)"}]})
-        messages.append(
-            {
-                "role": "user",
-                "content": [
-                    {
-                        # Left out of a definition in hand, or of what the question
-                        # asked to be shown: said as such.
-                        "text": error.removeprefix(TOLD_UNHELD)
-                        if error.startswith(
-                            (
-                                TOLD_UNHELD,
-                                UNSHOWN_SAID,
-                                UNASKED_SAID,
-                                UNTOLD_SAID,
-                                RESTRICTING_SAID,
-                                GRAIN_SAID,
-                            )
-                        )
-                        else f"이 SQL은 실행하지 못했습니다: {error}\n고쳐서 다시 답하세요."
-                    }
-                ],
-            }
-        )
+        messages.append({"role": "user", "content": [{"text": said}]})
+    if explorer is not None:
+        if explorer.talk.begun:
+            explorer.talk.told(said)
+        else:
+            explorer.talk.begin(messages)
+        return _explored(explorer, client, model_id, system)
     response = converse_within(
         client,
         "direct",
@@ -630,16 +718,117 @@ def write_sql(
         # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
         inferenceConfig={"maxTokens": READING_ANSWER_TOKENS},
     )
-    usage = response.get("usage", {})
-    tokens = tokens_of(usage)
-    blocks = response["output"]["message"]["content"]
-    tool = next((b["toolUse"] for b in blocks if "toolUse" in b), None)
-    if tool is None:
-        raise DirectError("모델이 SQL을 쓰지 않았습니다.")
+    return _written(response), tokens_of(response.get("usage", {}))
+
+
+# What a writer that ended its turn without recording an answer is told.
+_RECORD = (
+    "답이 기록되지 않았습니다. 최종 SQL을 record_sql로 기록하세요. 답할 수 없으면 record_sql에 "
+    "answerable=false와 이유를 기록하세요."
+)
+
+
+def _added(spent: dict[str, int], more: dict[str, int]) -> dict[str, int]:
+    return {k: spent.get(k, 0) + more.get(k, 0) for k in spent | more}
+
+
+def _explored(
+    explorer: Explorer, client: Any, model_id: str, system: list[dict[str, Any]]
+) -> tuple[WrittenSql, dict[str, int]]:
+    """The SQL of a writer that may look at the data first: each turn it asks to look is
+    read and told to it, until it records the SQL. One that records it at once makes the
+    one call it always did. A turn cut at its limit is asked again with a higher one, and
+    one that recorded nothing, or not in form, is told so once: any other way of ending
+    without SQL is said as it is (DirectError), with all it spent."""
+    waits = explorer.client is not None
+    most = EXPLORING_ANSWER_TOKENS if waits else READING_ANSWER_TOKENS
+    tools = [with_explored_fields(with_edit_fields(tool_spec(), SqlEdit)), *explorer.tools()]
+    spent: dict[str, int] = {}
+    reminded = closed = False
+    while True:
+        try:
+            response = converse_within(
+                explorer.client if waits else client,
+                "direct",
+                modelId=model_id,
+                system=system,
+                messages=explorer.talk.messages,
+                # Never forced: the model may not be, and the choice to look is its own.
+                toolConfig={"tools": tools, "toolChoice": {"auto": {}}},
+                inferenceConfig={"maxTokens": most},
+            )
+        except (ContextTooLarge, ModelBusy) as error:
+            raise DirectError(str(error), error.code, spent) from error
+        spent = _added(spent, tokens_of(response.get("usage", {})))
+        if stopped(response):
+            # Its turn is not whole: never kept in the conversation, only asked again.
+            failure = _unwritten(response)
+            if failure.code == f"direct.{CUT_OFF}" and waits and most < LONG_OUTPUT_TOKENS:
+                most = LONG_OUTPUT_TOKENS
+                continue
+            if failure.code == f"direct.{MALFORMED}" and not reminded:
+                reminded = True
+                continue
+            raise DirectError(str(failure), failure.code, spent)
+        explorer.talk.wrote(response["output"]["message"])
+        asked = calls(response)
+        try:
+            if any(call.get("name") == "record_sql" for call in asked) or not asked:
+                return _written(response), spent
+        except DirectError as failure:
+            if reminded:
+                raise DirectError(str(failure), failure.code, spent) from failure
+            reminded = True
+            explorer.talk.told(
+                _RECORD
+                if failure.code == f"direct.{NO_CALL}"
+                else f"{failure}\n형식에 맞게 다시 기록하세요."
+            )
+            continue
+        if not explorer.turn(asked):
+            if closed:
+                raise DirectError(
+                    "모델이 탐색 한도를 넘어 계속 조회만 요청해 SQL을 쓰지 않았습니다.",
+                    LOOKS_SPENT,
+                    spent,
+                )
+            closed = True
+
+
+def _written(response: dict[str, Any]) -> WrittenSql:
+    """The SQL a writer's response records; DirectError, coded by how the call ended, when
+    it holds none."""
+    call = called(response, "record_sql")
+    if call is None:
+        raise _unwritten(response)
     try:
-        return WrittenSql.model_validate(decoded(tool["input"])), tokens
+        return WrittenSql.model_validate(decoded(call["input"]))
     except ValidationError as error:
-        raise DirectError(f"SQL 답이 형식에 맞지 않습니다: {error}") from error
+        how = ended(response, "record_sql", malformed=True)
+        raise DirectError(
+            f"SQL 답이 형식에 맞지 않습니다: {error}", f"direct.{how.why}", how.tokens
+        ) from error
+
+
+def _unwritten(response: dict[str, Any]) -> DirectError:
+    """Why a response records no SQL, by how the call ended: each its own failure, so that
+    only the one a second try can mend is tried again."""
+    how = ended(response, "record_sql")
+    code = f"direct.{how.why}"
+    log.warning("%s stop=%s output=%d", code, how.stop, how.tokens["output"])
+    if how.why == CUT_OFF:
+        return DirectError("모델이 SQL을 다 쓰기 전에 출력 한도에 닿았습니다.", code, how.tokens)
+    if how.why == CONTEXT_FULL:
+        return DirectError(
+            "질문에 싣는 내용이 모델이 읽을 수 있는 길이를 넘어 SQL을 쓰지 못했습니다.",
+            code,
+            how.tokens,
+        )
+    if how.why == REFUSED:
+        return DirectError("모델 제공자가 이 요청의 SQL 작성을 거절했습니다.", code, how.tokens)
+    if how.why == MALFORMED:
+        return DirectError("모델의 SQL 답이 읽을 수 없는 형식입니다.", code, how.tokens)
+    return DirectError("모델이 SQL을 쓰지 않았습니다.", code, how.tokens)
 
 
 def covered_said(snapshot: KnowledgeSnapshot, sql: str) -> list[Note]:
@@ -746,19 +935,33 @@ def answer_directly(
     *,
     client: Any,
     model_id: str,
-    run_sql: Callable[[str, str], QueryResult],
+    run_sql: Callable[..., QueryResult],
     today: date,
     history: list[dict[str, str]] | None = None,
     examples: list[dict[str, str]] | None = None,
     periods: tuple[StatedPeriod, ...] = (),
+    explore: Explore | None = None,
 ) -> PathAnswer:
     """SQL the model writes, run once and, when it fails, written again once. SQL that
     leaves out a part of a definition in hand (told_parts) or an output the question asks
     for (the writer's own record of them, asked_outputs) is sent back once, both said in
     one turn, before it runs; a result that shows an asked output in another form than
     asked, never sent back yet, is written again once, told which. The answer that shows
-    more of it is kept, the rest said (PathAnswer.unshown)."""
+    more of it is kept, the rest said (PathAnswer.unshown). `explore`: its writer may look
+    at the data before it writes, and open tables its prompt leaves out (explore.py); what
+    it looked at is kept with its answer, or with its having none."""
     asked = _Shown()
+    explorer = (
+        Explorer(
+            question,
+            snapshot,
+            run_sql,
+            explore,
+            partial(described, snapshot) if snapshot._linked is not None else None,
+        )
+        if explore is not None
+        else None
+    )
 
     def once(back: tuple[str, str] | None) -> PathAnswer:
         return _answer_once(
@@ -773,11 +976,17 @@ def answer_directly(
             periods=periods,
             back=back,
             asked=asked,
+            explorer=explorer,
         )
+
+    def looked(got: PathAnswer) -> PathAnswer:
+        if explorer is None or got.explored is not None:
+            return got
+        return got.model_copy(update={"explored": explorer.explored()})
 
     first = once(None)
     if first.status != "answered" or not first.unshown or not asked.sql:
-        return first
+        return looked(first)
     again = once((asked.sql, asked.back))
     spent = {
         k: first.tokens.get(k, 0) + again.tokens.get(k, 0) for k in {*first.tokens, *again.tokens}
@@ -785,7 +994,7 @@ def answer_directly(
     scanned = first.scanned_bytes + again.scanned_bytes
     better = again.status == "answered" and len(again.unshown) <= len(first.unshown)
     kept = again if better else first
-    return kept.model_copy(update={"tokens": spent, "scanned_bytes": scanned})
+    return looked(kept.model_copy(update={"tokens": spent, "scanned_bytes": scanned}))
 
 
 def _answer_once(
@@ -794,13 +1003,14 @@ def _answer_once(
     *,
     client: Any,
     model_id: str,
-    run_sql: Callable[[str, str], QueryResult],
+    run_sql: Callable[..., QueryResult],
     today: date,
     history: list[dict[str, str]] | None,
     examples: list[dict[str, str]] | None,
     periods: tuple[StatedPeriod, ...],
     back: tuple[str, str] | None,
     asked: _Shown,
+    explorer: Explorer | None = None,
 ) -> PathAnswer:
     """answer_directly's SQL, written and run, written again once when it fails, sent
     back once before it runs when it leaves out a told part or an asked output; `back`:
@@ -824,7 +1034,9 @@ def _answer_once(
     failed_axis: str | None = None
     last_error = ""
     failure_code = ""
-    fitted = fitted_catalog(snapshot, question=question)
+    fitted = fitted_catalog(snapshot, question=question, explorer=explorer)
+    # A writer that may look at the data is asked with its conversation (explore.py).
+    exploring: dict[str, Any] = {} if explorer is None else {"explorer": explorer}
     semantic = False
     order_body: str | None = None
     axis_sql_hash: str | None = None
@@ -872,6 +1084,7 @@ def _answer_once(
                 failed=failed,
                 fitted=fitted,
                 periods=periods,
+                **exploring,
             )
         except PopulationUnverified as error:
             return PathAnswer(
@@ -881,9 +1094,14 @@ def _answer_once(
                 failure_code=UNVERIFIED,
                 scanned_bytes=scanned_bytes,
             )
-        except DirectError as error:
+        except (DirectError, ContextTooLarge, ModelBusy) as error:
+            # What it spent before the call that gave no SQL is still what it spent.
             return PathAnswer(
-                status="failed", message=str(error), tokens=tokens, scanned_bytes=scanned_bytes
+                status="failed",
+                message=str(error),
+                tokens=_added(tokens, error.tokens) if isinstance(error, DirectError) else tokens,
+                failure_code=error.code,
+                scanned_bytes=scanned_bytes,
             )
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if not written.answerable:
@@ -1091,7 +1309,15 @@ def _answer_once(
                 preserved = ordered_window(sql)
                 sql, window = preserved.sql, preserved.window
             ensure_sql_available(snapshot, sql, snapshot.table(base).source_id)
-            queried = run_sql(base, sql)
+            options: dict[str, Any] = {}
+            if explorer is not None:
+                # What it holds only while the data keeps something is checked with it,
+                # and both draw on what its looks left of the question's scan.
+                explorer.learned, explorer.held = written.learned, explorer.check(written.rests_on)
+                if why := unmet(explorer.held):
+                    raise PremiseUnmet(why)
+                options = explorer.options()
+            queried = run_sql(base, sql, **options)
             scanned_bytes += queried.scanned_bytes
             if (window is None or window.kind == "authored") and unproved_cut(
                 sql, len(queried.rows), authored_sql=repair_sql
@@ -1117,6 +1343,9 @@ def _answer_once(
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
             )
+        except PremiseUnmet as error:
+            last_error = str(error)
+            failure_code = PREMISE_UNMET
         except PopulationUnverified as error:
             last_error = str(error)
             failure_code = UNVERIFIED
@@ -1143,13 +1372,20 @@ def _answer_once(
                 order_body = calculation_hash(repair_sql)
         except (NotReadOnly, StopIteration) as error:
             last_error = f"읽기 전용 SELECT 한 문장이 아니거나 아는 테이블이 없습니다: {error}"
+            failure_code = NOT_ALLOWED
         except QueryFailed as error:
             from core.query.retry_policy import SelectionMismatch, semantic_failure
 
             last_error = f"실행 실패: {error}"
             scanned_bytes += error.scanned_bytes
             semantic = semantic_failure(error)
-            failure_code = error.code if isinstance(error, SelectionMismatch) else ""
+            failure_code = (
+                error.code
+                if isinstance(error, SelectionMismatch)
+                else SCAN_STOPPED
+                if isinstance(error, ScanStopped)
+                else RUN_FAILED
+            )
         else:
             pretty = sqlglot.parse_one(sql, dialect="trino").sql(dialect="trino", pretty=True)
             return PathAnswer(
@@ -1178,6 +1414,7 @@ def _answer_once(
                 scanned_bytes=scanned_bytes,
                 told=written.told_parts,
                 result_window=window,
+                explored=explorer.explored() if explorer is not None else None,
                 # It says nothing of rules as a fact (unkept_rules reads names in the SQL).
                 read=answer_read(snapshot, sql, None, source_id=snapshot.table(base).source_id),
             )
@@ -1190,6 +1427,8 @@ def _answer_once(
         sql=failed[0] if failed else "",
         message=public_message()
         if failure_code == UNVERIFIED
+        else PREMISE_UNMET_MESSAGE
+        if failure_code == PREMISE_UNMET
         else ORDER_UNPROVED_MESSAGE
         if failure_code in {ORDER_UNPROVED, TIME_AXIS_UNPROVED}
         else last_error,
