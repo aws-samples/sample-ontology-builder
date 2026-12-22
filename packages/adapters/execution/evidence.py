@@ -1,7 +1,8 @@
-"""What the documents say about an answer, asked of the graph reader Lambda: the Evidence
-of application.questions.evidence.
+"""What the documents say about an answer: the Evidence of application.questions.evidence.
 
-The graphs to read are chosen first (core.documents.evidence.evidence_requests): those
+Read from the files the documents' graphs are written from (KeptSheets), which hold the
+same statements and links; asked of the graph reader Lambda where they cannot be. There
+the graphs to read are chosen first (core.documents.evidence.evidence_requests): those
 whose documents name the answer's instances, and each original chunk for its words
 unless complete versioned membership proves the entire chunk cannot match. The reads
 run together, each with its own timeout: one that fails or outlasts the read's deadline
@@ -9,22 +10,28 @@ leaves the others' evidence, and the read says it is partial."""
 
 import logging
 import math
+import threading
 import time
-from collections.abc import Callable
+from collections import OrderedDict
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
-from typing import Any
+from typing import Any, NamedTuple
 
 from adapters.execution import lambdas
-from application.documents.document_store import DocumentRepository
+from application.documents.document_store import DocumentRepository, JsonFiles, load_analysis
+from application.documents.entity_links import load_links
 from application.questions.evidence import Evidence
 from core.documents.evidence import (
+    CANDIDATES,
     Asked,
     EvidenceRead,
     EvidenceRequest,
     asked_about,
     evidence_requests,
+    holding,
     read_evidence,
 )
+from core.documents.kept_evidence import Sheet, Wanted, kept_rows, sheet_of
 from core.documents.model import Document
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.execution_trace import in_context, span
@@ -38,6 +45,42 @@ READ_TIMEOUT = 25
 DEADLINE = 30
 # Reads in flight at once.
 WORKERS = 8
+# The documents one read opens the files of at most: past it the graph is asked, which
+# finds a statement by what it names however many documents there are.
+KEPT_DOCUMENTS = 64
+
+
+class KeptSheets:
+    """What each published document says, read from its kept analysis and links and held
+    SECONDS: a question reads its documents for its rules and again for its evidence, and
+    the next question of the conversation too. A sheet is one analysis version's under one
+    membership receipt; links judged again under the same receipt are read past the window."""
+
+    SECONDS = 60.0
+    MOST = 256
+
+    def __init__(self, files: JsonFiles, clock: Callable[[], float] = time.monotonic) -> None:
+        self._files, self._clock = files, clock
+        self._held: OrderedDict[tuple[str, str, int, str], tuple[float, Sheet]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def sheet(self, document: Document) -> Sheet:
+        version = document.analysis_version or 0
+        receipt = document.evidence_index.digest if document.evidence_index is not None else ""
+        key = (document.project_id, document.id, version, receipt)
+        now = self._clock()
+        with self._lock:
+            held = self._held.get(key)
+        if held is not None and now - held[0] < self.SECONDS:
+            return held[1]
+        at = (self._files, document.project_id, document.id, version)
+        found = sheet_of(document.name, load_analysis(*at), load_links(*at))
+        with self._lock:
+            self._held[key] = (now, found)
+            self._held.move_to_end(key)
+            while len(self._held) > self.MOST:
+                self._held.popitem(last=False)
+        return found
 
 
 def graph_evidence(
@@ -45,15 +88,49 @@ def graph_evidence(
     documents: DocumentRepository,
     claims: Callable[[str, list[Document]], list[Document]] | None = None,
     *,
+    sheets: KeptSheets | None = None,
     call: Callable[..., Any] = lambdas.call,
     deadline: float = DEADLINE,
 ) -> Evidence:
-    read_asked = asked_reader(function_name, documents, claims, call=call, deadline=deadline)
+    read_asked = asked_reader(
+        function_name, documents, claims, sheets=sheets, call=call, deadline=deadline
+    )
 
     def read(project_id: str, snapshot: KnowledgeSnapshot, spec: QuerySpec) -> EvidenceRead:
-        return read_asked(project_id, asked_about(snapshot, spec))
+        return read_asked(project_id, snapshot, asked_about(snapshot, spec))
 
     return read
+
+
+class Part(NamedTuple):
+    """A document that may say something of what is asked, and what of it it may hold."""
+
+    document: Document
+    entities: Sequence[str]
+    words: Sequence[str]
+    items: Sequence[str]
+
+
+def parts_of(project_id: str, documents: list[Document], asked: Asked) -> list[Part]:
+    """The documents evidence_requests asks the graph of, each asked alone for what its
+    membership receipt does not rule out."""
+    analysed = sorted((d for d in documents if d.analysis_version is not None), key=lambda d: d.id)
+    counted = [(sum(d.concepts.get(c, 0) for c in asked.concepts), d) for d in analysed]
+    naming = sorted((pair for pair in counted if pair[0] > 0), key=lambda p: -p[0])
+    named = {d.id for _, d in naming[:CANDIDATES]}
+    found = []
+    for document in analysed:
+        may = holding(project_id, document)
+        entities = asked.entities if document.id in named else []
+        part = Part(
+            document,
+            entities if may(entities, [], []) else [],
+            asked.words if may([], asked.words, []) else [],
+            asked.items if may([], [], asked.items) else [],
+        )
+        if part.entities or part.words or part.items:
+            found.append(part)
+    return found
 
 
 def asked_reader(
@@ -61,17 +138,59 @@ def asked_reader(
     documents: DocumentRepository,
     claims: Callable[[str, list[Document]], list[Document]] | None = None,
     *,
+    sheets: KeptSheets | None = None,
     call: Callable[..., Any] = lambdas.call,
     deadline: float = DEADLINE,
-) -> Callable[[str, Asked], EvidenceRead]:
-    """What the documents' graphs say of what is asked (instances, words, knowledge items)."""
+) -> Callable[[str, KnowledgeSnapshot, Asked], EvidenceRead]:
+    """What the documents say of what is asked (instances, words, knowledge items)."""
 
-    def read(project_id: str, asked: Asked) -> EvidenceRead:
+    def kept(
+        project_id: str, snapshot: KnowledgeSnapshot, available: list[Document], asked: Asked
+    ) -> EvidenceRead | None:
+        """Read from the documents' files; None where the graph is to be asked instead:
+        too many documents, or one whose files could not be read in half the time there is."""
+        if sheets is None:
+            return None
+        parts = parts_of(project_id, available, asked)
+        if not parts:
+            return EvidenceRead()
+        if len(parts) > KEPT_DOCUMENTS:
+            return None
+        with span("evidence.kept", documents=len(parts)) as observed:
+            pool = ThreadPoolExecutor(max_workers=min(WORKERS, len(parts)))
+            try:
+                opened = [pool.submit(in_context(sheets.sheet), p.document) for p in parts]
+                done, late = wait(opened, timeout=deadline / 2)
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)
+            errors = [error for f in done if (error := f.exception()) is not None]
+            if late or errors:
+                observed["unread"] = len(late) + len(errors)
+                log.warning(
+                    "kept document evidence for %s unread, the graph asked: %s",
+                    project_id,
+                    type(errors[0]).__name__ if errors else "late",
+                )
+                return None
+            rows = kept_rows(
+                snapshot,
+                [
+                    Wanted(f.result(), p.entities, p.words, p.items)
+                    for f, p in zip(opened, parts, strict=True)
+                ],
+            )
+            observed["bindings"] = len(rows)
+            return EvidenceRead(found=read_evidence(rows, asked.words))
+
+    def read(project_id: str, snapshot: KnowledgeSnapshot, asked: Asked) -> EvidenceRead:
         if not (asked.entities or asked.words or asked.items):
             return EvidenceRead()
         available = documents.list(project_id)
         if claims:
             available = claims(project_id, available)
+        begun = time.monotonic()
+        if (held := kept(project_id, snapshot, available, asked)) is not None:
+            return held
         with span(
             "evidence.plan",
             documents=len(available),
@@ -131,7 +250,7 @@ def asked_reader(
                 )
                 for r in requests
             ]
-            done, _ = wait(futures, timeout=deadline)
+            done, _ = wait(futures, timeout=max(0.0, deadline - (time.monotonic() - begun)))
         finally:
             # Reads past the deadline are not waited for (they only read).
             pool.shutdown(wait=False, cancel_futures=True)
@@ -173,17 +292,20 @@ def graph_rules(
     documents: DocumentRepository,
     claims: Callable[[str, list[Document]], list[Document]] | None = None,
     *,
+    sheets: KeptSheets | None = None,
     call: Callable[..., Any] = lambdas.call,
     deadline: float = RULES_DEADLINE,
 ) -> Callable[[str, KnowledgeSnapshot, list[str]], list[dict[str, str]]]:
-    """What the documents state about `tables` (the question's, best first), read off the
-    graph: the statements about a document entity linked to one of them or a column of
-    one (core.documents.links), rules and definitions alone. Nothing when the read fails
-    or is late: the question is written without them, as before."""
+    """What the documents state about `tables` (the question's, best first): the statements
+    about a document entity linked to one of them or a column of one (core.documents.links),
+    rules and definitions alone. Nothing when the read fails or is late: the question is
+    written without them, as before."""
     from core.knowledge.rdf import concept_class, item_iri, table_class
     from core.query.intent import ancestors
 
-    read_asked = asked_reader(function_name, documents, claims, call=call, deadline=deadline)
+    read_asked = asked_reader(
+        function_name, documents, claims, sheets=sheets, call=call, deadline=deadline
+    )
 
     def rules(
         project_id: str, snapshot: KnowledgeSnapshot, tables: list[str]
@@ -219,7 +341,7 @@ def graph_rules(
             return []
         with span("graph.rules", tables=len(items)) as observed:
             try:
-                found = read_asked(project_id, Asked([], [], [], items)).found
+                found = read_asked(project_id, snapshot, Asked([], [], [], items)).found
             except Exception as error:
                 log.warning("graph rules for %s could not be read: %s", project_id, error)
                 return []

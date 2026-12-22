@@ -9,14 +9,14 @@ runs its SQL through the worker and starts a part in it (deployed_runner's argum
 from collections.abc import Callable
 from functools import partial
 
-from adapters.execution.evidence import graph_evidence, graph_rules
+from adapters.execution.evidence import KeptSheets, graph_evidence, graph_rules
 from adapters.execution.paths import lambda_translator
 from adapters.models.bedrock import exploring_client, question_client
 from adapters.models.document_embeddings import DocumentEmbeddings
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.document_collections import DynamoCollectionReader
-from adapters.persistence.document_store import DynamoDocumentRepository
+from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
 from adapters.persistence.expansion_store import DynamoExpansionReader
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.question_store import DynamoQuestionRepository
@@ -79,6 +79,10 @@ def deployed_runner(
     # What a question's rules and its evidence read of the documents: listed once for both.
     current_documents = VisibleDocuments(documents, DynamoCollectionReader(settings.table_name))
     visible_documents = RecentDocuments(current_documents)
+    # And read from the files their graphs are written from, once for both too.
+    sheets = (
+        KeptSheets(S3DocumentFiles(settings.document_bucket)) if settings.document_bucket else None
+    )
     return QuestionRunner(
         # Read as the API reads it: a question past its deadline is not answered.
         questions=Overdue(
@@ -136,6 +140,7 @@ def deployed_runner(
                 settings.graph_reader_function_name,
                 visible_documents,
                 claims=partial(usable_claim_documents, expansion),
+                sheets=sheets,
             )
             if settings.graph_reader_function_name
             else None
@@ -145,6 +150,7 @@ def deployed_runner(
                 settings.graph_reader_function_name,
                 visible_documents,
                 claims=partial(usable_claim_documents, expansion),
+                sheets=sheets,
             )
             if settings.graph_reader_function_name
             else None

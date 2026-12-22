@@ -162,6 +162,31 @@ def read_items(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
     return [str(i) for i in iris if i is not None][:MOST_ITEMS]
 
 
+def holding(
+    project_id: str, document: Document
+) -> Callable[[Sequence[str], Sequence[str], Sequence[str]], bool]:
+    """Whether `document` may say something of the instances, words or items given: no
+    where none is given, and where its complete receipt holds none of them."""
+
+    def may(entities: Sequence[str], words: Sequence[str], items: Sequence[str]) -> bool:
+        if not (entities or words or items):
+            return False
+        if document.evidence_index is None:
+            return True
+        return document.evidence_index.may_contain(
+            project_id,
+            document.id,
+            document.analysis_version,
+            {
+                *(membership_key("entity", value) for value in entities),
+                *(membership_key("term", value) for value in words),
+                *(membership_key("item", value) for value in items),
+            },
+        )
+
+    return may
+
+
 def evidence_requests(
     project_id: str, documents: list[Document], asked: Asked
 ) -> list[EvidenceRequest]:
@@ -188,18 +213,7 @@ def evidence_requests(
         words: list[str],
         items: tuple[str, ...] = (),
     ) -> bool:
-        keys = {
-            *(membership_key("entity", value) for value in entities),
-            *(membership_key("term", value) for value in words),
-            *(membership_key("item", value) for value in items),
-        }
-        return any(
-            document.evidence_index is None
-            or document.evidence_index.may_contain(
-                project_id, document.id, document.analysis_version, keys
-            )
-            for document in group
-        )
+        return any(holding(project_id, document)(entities, words, items) for document in group)
 
     requests: list[EvidenceRequest] = []
     if asked.entities:
@@ -322,7 +336,7 @@ def evidence_sparql(
     return f"""PREFIX kn: <urn:knoria:vocab#>
 PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
 SELECT ?doc ?name ?kind ?text ?quote ?segment ?of ?label ?term
-  (GROUP_CONCAT(?shown; separator="{_TEXTS}") AS ?texts) WHERE {{
+  (GROUP_CONCAT(?shown; separator="{TEXTS}") AS ?texts) WHERE {{
   GRAPH ?g {{
     {" UNION ".join(ways)}
     ?node a kn:Statement ; kn:kind ?kind ; rdfs:comment ?text ; kn:inDocument ?doc .
@@ -340,12 +354,12 @@ SELECT ?doc ?name ?kind ?text ?quote ?segment ?of ?label ?term
 
 # What separates a statement's texts in other languages, each `lang:text`, in one binding:
 # a symbol no text is written with (U+241F, the unit separator's picture).
-_TEXTS = "\u241f"
+TEXTS = "\u241f"
 
 
 def _texts(said: str) -> dict[str, str]:
     found = {}
-    for part in said.split(_TEXTS) if said else []:
+    for part in said.split(TEXTS) if said else []:
         lang, _, text = part.partition(":")
         if lang and text and lang not in found:
             found[lang] = text

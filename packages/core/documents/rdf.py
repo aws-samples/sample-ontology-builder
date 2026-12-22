@@ -33,6 +33,30 @@ def document_node(project_id: str, document_id: str) -> URIRef:
     return URIRef(f"urn:knoria:{project_id}:document/{quote(document_id, safe='-_')}")
 
 
+def entity_nodes(
+    project: str, doc: URIRef, analysis: DocumentAnalysis, links: DocumentLinks | None
+) -> dict[str, URIRef]:
+    """Each entity's node: the instance of the ontology it resolved to, else the row its
+    judged kind's lookup found it to be, else one of its document's own."""
+    found = {}
+    for entity in analysis.entities:
+        # Legacy "document" links used names across documents. Only explicit
+        # key/code/term resolution is a mapping beyond this source's boundary.
+        found_row = (links.instances.get(entity.id) or [""])[0] if links is not None else ""
+        found[entity.id] = (
+            URIRef(entity.link.iri)
+            if entity.link.iri
+            and entity.link.by in {"key", "code", "term"}
+            and not entity.link.model_read
+            and entity.link.iri.startswith(f"urn:knoria:{project}:")
+            # The row its judged kind's lookup found it to be (core.documents.links).
+            else URIRef(found_row)
+            if found_row.startswith(f"urn:knoria:{project}:")
+            else URIRef(f"{doc}/entity/{entity.id}")
+        )
+    return found
+
+
 def document_graph(
     document: Document,
     analysis: DocumentAnalysis,
@@ -75,23 +99,9 @@ def document_graph(
         g.add((at, KN.start, Literal(e.start, datatype=XSD.integer)))
         g.add((at, KN.end, Literal(e.end, datatype=XSD.integer)))
 
-    iri = {}
+    iri = entity_nodes(project, doc, analysis, links)
     for entity in analysis.entities:
-        # Legacy "document" links used names across documents. Only explicit
-        # key/code/term resolution is a mapping beyond this source's boundary.
-        found_row = (links.instances.get(entity.id) or [""])[0] if links is not None else ""
-        node = (
-            URIRef(entity.link.iri)
-            if entity.link.iri
-            and entity.link.by in {"key", "code", "term"}
-            and not entity.link.model_read
-            and entity.link.iri.startswith(f"urn:knoria:{project}:")
-            # The row its judged kind's lookup found it to be (core.documents.links).
-            else URIRef(found_row)
-            if found_row.startswith(f"urn:knoria:{project}:")
-            else URIRef(f"{doc}/entity/{entity.id}")
-        )
-        iri[entity.id] = node
+        node = iri[entity.id]
         concept = (
             URIRef(f"{doc}/concept/{quote(entity.concept, safe='-_')}")
             if entity.proposed_concept

@@ -1,0 +1,249 @@
+"""An answer's rules and evidence read from the documents' kept files: the graph reader is
+asked only where they cannot be read, and never past the time a question waits."""
+
+import threading
+import time
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from adapters.execution import evidence
+from adapters.execution.evidence import KeptSheets, graph_evidence, graph_rules
+from application.documents.document_store import (
+    InMemoryDocumentFiles,
+    analysis_key,
+    save_analysis,
+)
+from application.documents.entity_links import links_key
+from core.documents.evidence_index import graph_membership
+from core.documents.links import DocumentLinks, Link
+from core.documents.model import (
+    Document,
+    DocumentAnalysis,
+    DocumentEntity,
+    DocumentStatement,
+    Evidence,
+)
+from core.documents.rdf import document_graph
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.query.execution_trace import Trace, tracing
+from core.query.spec import Measure, QuerySpec
+
+NOW = datetime(2026, 12, 23, tzinfo=UTC)
+SNAPSHOT = KnowledgeSnapshot(
+    project_id="p",
+    version=1,
+    created_at=NOW,
+    analysis_runs=[],
+    tables=[
+        TableKnowledge(
+            id=f"dw.{name}",
+            source_id="dw",
+            database="dw",
+            name=name,
+            columns=[ColumnKnowledge(name="grade", type="int", role="dimension")],
+        )
+        for name in ("vendor", "orders")
+    ],
+    joins=[],
+    code_domains=[],
+    metrics=[],
+    concepts=[],
+)
+
+
+def refused(*_args, **_kwargs):
+    raise AssertionError("the graph was asked")
+
+
+def from_graph(_function, _event, **_kwargs):
+    row = {"doc": "urn:knoria:p:document/d0", "name": "규정 0.pdf", "kind": "rule"}
+    row |= {"text": "그래프에서", "quote": "그래프", "segment": "0", "of": "urn:knoria:p:x"}
+    return {"bindings": [{k: {"value": v} for k, v in row.items()}]}
+
+
+def published(files: InMemoryDocumentFiles, number: int, *said: tuple[str, str, str]) -> Document:
+    """A document stating rules, each of an entity linked to a table: (table, name, rule)."""
+    document = Document(
+        id=f"d{number}",
+        project_id="p",
+        name=f"규정 {number}.pdf",
+        media_type="application/pdf",
+        uploaded_by="u",
+        uploaded_at=NOW,
+        analysis_version=1,
+    )
+    at = [Evidence(segment=i, start=0, end=len(t), quote=t) for i, (_, _, t) in enumerate(said)]
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id=document.id,
+        version=1,
+        created_at=NOW,
+        model="synthetic",
+        prompt_version="test",
+        entities=[
+            DocumentEntity(id=f"e{i}", name=name, concept="thing", mentions=[at[i]])
+            for i, (_, name, _) in enumerate(said)
+        ],
+        statements=[
+            DocumentStatement(
+                id=f"s{i}", kind="rule", term=name, text=text, entities=[f"e{i}"], evidence=at[i]
+            )
+            for i, (_, name, text) in enumerate(said)
+        ],
+    )
+    links = DocumentLinks(
+        project_id="p",
+        document_id=document.id,
+        analysis_version=1,
+        knowledge_version=1,
+        model="synthetic",
+        created_at=NOW,
+        links=[
+            Link(
+                entity=f"e{i}",
+                kind="table",
+                item=table,
+                relation="related",
+                confidence=0.9,
+                status="accepted",
+            )
+            for i, (table, _, _) in enumerate(said)
+        ],
+    )
+    save_analysis(files, analysis)
+    files.put_json(links_key("p", document.id, 1), links.model_dump_json())
+    graph = document_graph(document, analysis, set(), "ko", links, SNAPSHOT)
+    return document.model_copy(
+        update={"evidence_index": graph_membership(graph, "p", document.id, 1)}
+    )
+
+
+VENDOR = ("dw.vendor", "신용등급", "4등급은 재무 검토")
+ORDER = ("dw.orders", "주문", "취소한 주문은 뺀다")
+
+
+def listing(*documents: Document):
+    return SimpleNamespace(list=lambda _project: list(documents))
+
+
+def test_the_rules_are_read_from_the_files_and_the_graph_is_not_asked():
+    files = InMemoryDocumentFiles()
+    documents = listing(published(files, 0, VENDOR, ORDER))
+    rules = graph_rules("reader", documents, sheets=KeptSheets(files), call=refused)
+    rule = {"document": "규정 0.pdf", "kind": "rule"}
+    vendor = rule | {"about": "신용등급", "says": "4등급은 재무 검토"}
+    order = rule | {"about": "주문", "says": "취소한 주문은 뺀다"}
+    # The question's best table first, every time.
+    assert rules("p", SNAPSHOT, ["dw.vendor", "dw.orders"]) == [vendor, order]
+    assert rules("p", SNAPSHOT, ["dw.orders", "dw.vendor"]) == [order, vendor]
+    assert rules("p", SNAPSHOT, ["dw.orders"]) == [order]
+
+
+def test_a_word_a_document_defines_is_read_from_the_files_too():
+    files = InMemoryDocumentFiles()
+    documents = listing(published(files, 0, VENDOR), published(files, 1, ORDER))
+    spec = QuerySpec(answerable=True, measures=[Measure(table="t", column="c", label="주문")])
+    read = graph_evidence("reader", documents, sheets=KeptSheets(files), call=refused)
+    found = read("p", SNAPSHOT, spec)
+    assert [(e.document_id, e.about, e.segment) for e in found.found] == [("d1", "주문", 0)]
+    assert not found.partial
+
+
+def test_only_documents_that_may_say_something_are_opened():
+    files = InMemoryDocumentFiles()
+    documents = [published(files, 0, VENDOR), published(files, 1, ORDER)]
+    opened = []
+    keep = files.get_json
+    files.get_json = lambda key: opened.append(key) or keep(key)  # type: ignore[method-assign]
+    rules = graph_rules("reader", listing(*documents), sheets=KeptSheets(files), call=refused)
+    rules("p", SNAPSHOT, ["dw.vendor"])
+    assert {key.split("/")[3] for key in opened} == {"d0"}
+
+
+@pytest.mark.parametrize("lost", ["analysis", "cannot be read"])
+def test_the_graph_is_asked_when_a_documents_files_cannot_be_read(lost):
+    files = InMemoryDocumentFiles()
+    document = published(files, 0, VENDOR)
+    if lost == "analysis":
+        files.put_json(analysis_key("p", "d0", 1), "{")
+    else:
+        files.get_json = lambda key: 1 / 0  # type: ignore[method-assign,assignment,return-value]
+    rules = graph_rules("reader", listing(document), sheets=KeptSheets(files), call=from_graph)
+    trace = Trace({})
+    with tracing(trace):
+        said = rules("p", SNAPSHOT, ["dw.vendor"])
+    assert [r["says"] for r in said] == ["그래프에서"]
+    [kept] = [s for s in trace.spans if s["kind"] == "evidence.kept"]
+    assert kept["unread"] == 1 and "bindings" not in kept
+
+
+def test_a_document_never_linked_says_what_its_words_define():
+    files = InMemoryDocumentFiles()
+    document = published(files, 0, VENDOR)
+    kept = InMemoryDocumentFiles()
+    kept.put_json(analysis_key("p", "d0", 1), files.get_json(analysis_key("p", "d0", 1)))
+    spec = QuerySpec(answerable=True, measures=[Measure(table="t", column="c", label="신용등급")])
+    read = graph_evidence("reader", listing(document), sheets=KeptSheets(kept), call=refused)
+    assert [e.about for e in read("p", SNAPSHOT, spec).found] == ["신용등급"]
+
+
+def test_too_many_documents_are_left_to_the_graph(monkeypatch):
+    monkeypatch.setattr(evidence, "KEPT_DOCUMENTS", 1)
+    files = InMemoryDocumentFiles()
+    documents = listing(published(files, 0, VENDOR), published(files, 1, VENDOR))
+    rules = graph_rules("reader", documents, sheets=KeptSheets(files), call=from_graph)
+    assert [r["says"] for r in rules("p", SNAPSHOT, ["dw.vendor"])] == ["그래프에서"]
+
+
+def test_files_and_graph_together_take_no_longer_than_a_question_waits():
+    files = InMemoryDocumentFiles()
+    document = published(files, 0, VENDOR)
+    release = threading.Event()
+    files.get_json = lambda key: release.wait(5) and ""  # type: ignore[method-assign,assignment,return-value]
+
+    def slow(*_args, **_kwargs):
+        release.wait(5)
+        return {"bindings": []}
+
+    rules = graph_rules(
+        "reader", listing(document), sheets=KeptSheets(files), call=slow, deadline=1.0
+    )
+    started = time.monotonic()
+    try:
+        assert rules("p", SNAPSHOT, ["dw.vendor"]) == []
+        # Half a second for the files, then the rest of the second alone for the graph.
+        assert time.monotonic() - started < 1.35
+    finally:
+        release.set()
+
+
+def test_a_sheet_is_read_once_a_window_and_again_for_a_new_analysis_or_new_links():
+    files = InMemoryDocumentFiles()
+    document = published(files, 0, VENDOR)
+    opened = []
+    keep = files.get_json
+    files.get_json = lambda key: opened.append(key) or keep(key)  # type: ignore[method-assign]
+    now = [0.0]
+    sheets = KeptSheets(files, clock=lambda: now[0])
+    assert sheets.sheet(document) is sheets.sheet(document) and len(opened) == 2
+    # Judged again: another receipt, whatever the window.
+    linked_again = published(files, 0, ORDER)
+    assert sheets.sheet(linked_again).said[0].text == ORDER[2]
+    now[0] = KeptSheets.SECONDS
+    opened.clear()
+    sheets.sheet(document)
+    assert len(opened) == 2
+
+
+def test_the_sheets_held_are_bounded(monkeypatch):
+    monkeypatch.setattr(KeptSheets, "MOST", 2)
+    files = InMemoryDocumentFiles()
+    documents = [published(files, n, VENDOR) for n in range(3)]
+    sheets = KeptSheets(files)
+    first = sheets.sheet(documents[0])
+    for document in documents[1:]:
+        sheets.sheet(document)
+    assert sheets.sheet(documents[2]) is sheets.sheet(documents[2])
+    assert sheets.sheet(documents[0]) is not first
