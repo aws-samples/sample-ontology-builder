@@ -10,6 +10,8 @@ shows, or none:
 - the rows above it (or below it) in a column are named as well: the second highest is said
   only beside the highest;
 - the rows before it (or after it), in the order given, are named as well;
+- so are those before it that are marked as it is, in a column of few values: an example of
+  each mark is the first with it;
 - every row sharing one of its values is named (all those marked late), or every row is;
 - of rows that are periods, it is one where a figure rose or fell the most.
 
@@ -98,6 +100,21 @@ class Table:
     @cached_property
     def naming(self) -> list[int]:
         return naming_columns(len(self.columns), self.rows, self.values)
+
+    @cached_property
+    def marked(self) -> list[list[int]]:
+        """The rows of each value of a column of few values (value_counts), in their order."""
+        found: list[list[int]] = []
+        for facts in self.counts:
+            held: dict[str, list[int]] = {}
+            for i, column in enumerate(self.columns):
+                if str(column)[:200] != facts["column"]:
+                    continue
+                for k, row in enumerate(self.rows):
+                    if i < len(row) and not empty(row[i]):
+                        held.setdefault(str(row[i]), []).append(k)
+            found += held.values()
+        return found
 
     @cached_property
     def first_and_last(self) -> set[str]:
@@ -290,6 +307,8 @@ def _reason_missing(table: Table, row: int, rows: set[int]) -> str:
     if len(rows) == count or rows.issuperset(range(row)) or rows.issuperset(range(row, count)):
         return ""
     if any(row in held and len(held) > 1 and held <= rows for held in table.rows_of.values()):
+        return ""
+    if any(row in held and rows.issuperset(held[: held.index(row)]) for held in table.marked):
         return ""
     if not table.whole:
         return "" if table.name(row) in table.first_and_last else "chosen"

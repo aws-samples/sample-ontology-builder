@@ -83,6 +83,20 @@ def test_what_the_result_bears_out_is_no_doubt(right):
     assert kinds(right) == []
 
 
+def test_the_first_rows_of_each_mark_are_its_examples():
+    above = [row for row in ROWS if row[3] == "above"]
+    below = [row for row in ROWS if row[3] == "below"]
+
+    def named(*rows):
+        return ", ".join(f"{row[0]} ({row[2]})" for row in rows)
+
+    assert kinds(f"e.g. {named(*above[:3])} are above, {named(below[0])} is below.") == []
+    # One further down needs those before it, whichever mark it has.
+    assert kinds(f"e.g. {named(above[0], above[5])} are above.") == [("chosen", above[5][0])]
+    # A mark excuses its first rows alone: the second highest is still not the highest.
+    assert ("chosen", "SP0817") in kinds(f"{named(below[0])} is below; SP0817 (0.6071) is highest.")
+
+
 def test_a_row_the_person_named_is_theirs_to_ask_about():
     text = "SP0817의 반품률은 0.6071입니다."
     assert kinds(text) == [("chosen", "SP0817")]
