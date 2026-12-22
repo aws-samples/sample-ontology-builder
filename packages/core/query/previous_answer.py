@@ -29,6 +29,7 @@ model says the question edits that answer: it cannot hold SQL as its base, and r
 the question's words alone it answers another question.
 """
 
+import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -47,8 +48,10 @@ from core.prompts import text
 from core.query.joined_text import in_sql as joined_in
 from core.query.notes import Note, note
 from core.query.path import Path
+from core.query.shown_values import headers_beside
 from core.query.spec import ROWS_SHOWN, QuerySpec
 from core.query.sql_reads import _origin
+from core.query.sql_same import Steps, Unique, grouped_by, normal, physical_name, plain
 from core.sqltree import uncut
 
 # The QuerySpec path's fall-through for a follow-up editing an answer another path wrote.
@@ -253,19 +256,24 @@ def authored(sql: str) -> str:
 
 
 def unkept(
-    previous: PreviousAnswer, sql: str, changed: Sequence[Change], catalog: set[str]
+    previous: PreviousAnswer,
+    sql: str,
+    changed: Sequence[Change],
+    catalog: set[str],
+    unique: Unique | None = None,
 ) -> list[str]:
     """What of `previous`'s SQL `sql`, written as an edit of it, no longer holds and
     `changed` does not list: a condition of its WHERE or HAVING on catalog columns
-    (`catalog`, casefolded names) found nowhere in `sql` as written there, its columns
-    and qualifiers aside; its top N (a LIMIT within the rows shown) nowhere in `sql`; its
-    first sort key, when both sort by an output, another; what a SELECT of it groups by
-    on catalog columns (a position read as the output it names) that no SELECT of `sql`
-    groups by; an output column of its no output of `sql` names, or one of its values
-    joined into one text by a separator (or written as JSON or an array) that `sql`
-    writes otherwise under its name (`_shown_otherwise`). Ontop's null tests are its
-    translation's bindings, not conditions said. Empty: all kept, or either does not
-    parse."""
+    (`catalog`, casefolded names) found nowhere in `sql`, as written there or read through
+    the steps computing its columns (sql_same); its top N (a LIMIT within the rows shown)
+    nowhere in `sql`; its first sort key, when both sort by an output and that one is still
+    shown, another; what a SELECT of it groups by on catalog columns (a position read as
+    the output it names) that no SELECT of `sql` groups by (_ungrouped: `unique`, the
+    column sets counted to hold one value a row of a table); an output column of its that
+    no output of `sql` shows (_unshown), or one of its values joined into one text by a
+    separator (or written as JSON or an array) that `sql` writes otherwise under its name
+    (`_shown_otherwise`). Ontop's null tests are its translation's bindings, not conditions
+    said. Empty: all kept, or either does not parse."""
     before, after = _parsed(authored(previous.sql)), _parsed(sql)
     if before is None or after is None:
         return []
@@ -274,22 +282,26 @@ def unkept(
         listed.setdefault(change.part, []).append(change)
     lost: list[str] = []
     names = _outputs(after)
+    shown = _shown(previous, before)
+    steps = Steps.of(after)
     if names is not None:
-        dropped = {_bare(c.previous) for c in listed.get("columns", [])}
-        lost += [
-            f"column {name!r}"
-            for name in previous.columns
-            if name.casefold() not in names and name.casefold() not in dropped
-        ]
+        dropped = _named(previous.columns, listed.get("columns", []))
+        replaced = bool(listed.get("columns"))
+        lost += _unshown(before, after, steps, shown, dropped, replaced=replaced)
         lost += _shown_otherwise(previous, sql, dropped)
-    held = {_normal(node) for node in after.walk() if isinstance(node, exp.Condition)}
+    held = {normal(node) for node in after.walk() if isinstance(node, exp.Condition)}
     touched = {
         word for c in listed.get("conditions", []) for word in _words(f"{c.previous} {c.now}")
     }
+    through: set[str] | None = None
     for condition in _conditions(before, catalog, nulls=previous.engine != "ontop"):
-        if _normal(condition) in held or _columns(condition) & touched:
+        said = normal(condition)
+        if said in held or _columns(condition) & touched:
             continue
-        lost.append(f"condition {condition.sql(dialect='trino')}")
+        if through is None:
+            through = set(steps.conditions())
+        if said not in through:
+            lost.append(f"condition {condition.sql(dialect='trino')}")
     top = _count(before.args.get("limit"))
     if (
         top is not None
@@ -299,16 +311,129 @@ def unkept(
     ):
         lost.append(f"LIMIT {top}")
     first, now = _first_key(before), _first_key(after)
-    if first is not None and now is not None and first != now and not listed.get("order"):
-        lost.append(f"ORDER BY {first[0]} {'DESC' if first[1] else 'ASC'}")
+    if first is not None and now is not None and not listed.get("order"):
+        # As it was shown (a QuerySpec's m0 is "Total"): a column the edit says it dropped
+        # or replaced takes its order with it.
+        by = shown.get(first[0], first[0])
+        given_up = by.casefold() not in (names or {by.casefold()}) and f"column {by!r}" not in lost
+        if (by.casefold(), first[1]) != now and not given_up:
+            lost.append(f"ORDER BY {first[0]} {'DESC' if first[1] else 'ASC'}")
     if not listed.get("grouping"):
-        grouped = _grouping(after, catalog)
-        lost += [
-            f"GROUP BY {said}"
-            for key, said in _grouping(before, catalog).items()
-            if key not in grouped
-        ]
+        lost += [f"GROUP BY {said}" for said in _ungrouped(before, steps, catalog, unique or {})]
     return lost
+
+
+def _shown(previous: PreviousAnswer, before: exp.Query) -> dict[str, str]:
+    """The previous SQL's outputs that were shown (their names in it, casefolded) and the
+    name each was shown under: its own; a QuerySpec's, its label (d0, m1: the spec's
+    dimensions and measures, with a code's name and which identifier it is beside it), or,
+    no spec kept, the name at its place where every output was shown. A column the host
+    added beside them (a code's name read from the knowledge) is none of them."""
+    own = [s.alias_or_name.casefold() for s in before.selects]
+    columns = {c.casefold(): c for c in previous.columns}
+    if previous.engine != "queryspec":
+        return {name: columns[name] for name in own if name in columns}
+    if previous.spec is None:
+        shown = previous.columns
+        return dict(zip(own, shown, strict=True)) if len(own) == len(shown) else {}
+    labels = {f"m{i}": (m.label,) for i, m in enumerate(previous.spec.measures)}
+    for i, dimension in enumerate(previous.spec.dimensions):
+        labels[f"d{i}"] = (dimension.label,)
+        labels[f"d{i}_name"] = headers_beside("name", dimension.label)
+        labels[f"d{i}_kind"] = headers_beside("identifier", dimension.label)
+    return {
+        name: columns[label.casefold()]
+        for name in own
+        for label in labels.get(name, ())
+        if label.casefold() in columns
+    }
+
+
+def _named(columns: Iterable[str], changes: Sequence[Change]) -> set[str]:
+    """The columns (casefolded) `changes` name as previous_answer's: one an item, or
+    several in one ("Month, Total, Rank"); a longer name before one it holds."""
+    found: set[str] = set()
+    longest = sorted({c.casefold() for c in columns if c.strip()}, key=len, reverse=True)
+    for change in changes:
+        said = change.previous.casefold()
+        for name in longest:
+            said, times = re.subn(rf"(?<!\w){re.escape(name)}(?!\w)", " ", said)
+            if times:
+                found.add(name)
+    return found
+
+
+def _unshown(
+    before: exp.Query,
+    after: exp.Query,
+    steps: Steps,
+    shown: Mapping[str, str],
+    dropped: set[str],
+    *,
+    replaced: bool,
+) -> list[str]:
+    """Each column the previous SQL showed (`shown`) that `after` does not: by its name,
+    or, of the same figure, under another. None where the edit says it changed the columns
+    (`replaced`) and keeps not one of them: the question asked for another table, whose
+    columns are its own; the previous SQL's own names for them (d0, m0) are still them."""
+    names = _outputs(after) or set()
+    known = {*shown, *(name.casefold() for name in shown.values())}
+    if replaced and not names & known:
+        return []
+    lost = [
+        (own, name)
+        for own, name in shown.items()
+        if name.casefold() not in names and name.casefold() not in dropped
+    ]
+    if not lost:
+        return []
+    others = {
+        said
+        for output in after.selects
+        if output.alias_or_name.casefold() not in known
+        for said in steps.output(output)
+    }
+    written = {s.alias_or_name.casefold(): s for s in before.selects}
+    was = Steps.of(before)
+    return [f"column {name!r}" for own, name in lost if not others & set(was.output(written[own]))]
+
+
+def _ungrouped(before: exp.Query, steps: Steps, catalog: set[str], unique: Unique) -> Iterator[str]:
+    """What a SELECT of `before` groups by on catalog columns that no level of the edit
+    makes one row of each of: by the same GROUP BY or SELECT DISTINCT, as written or read
+    through its steps, or, grouped by a table's own key (each group one row of it), by
+    reading that table's rows once each."""
+    held = steps.groupings()
+    said: set[str] = set()
+    for select in before.find_all(exp.Select):
+        if select.args.get("group") is None:
+            continue
+        keys = [k for k in grouped_by(select) if (c := _columns(k)) and c <= catalog]
+        lost = [k for k in keys if normal(k) not in held]
+        if not lost or _one_row_a_group(select, keys, steps, held, unique):
+            continue
+        for key in lost:
+            if (written := key.sql(dialect="trino")) not in said:
+                said.add(written)
+                yield written
+
+
+def _one_row_a_group(
+    select: exp.Select, keys: list[exp.Expr], steps: Steps, held: set[str], unique: Unique
+) -> bool:
+    """Whether `select`'s groups are each one row of a table it reads, by a key of it among
+    `keys`, and the edit (`steps`) keeps them so: grouped by that key too (`held`), or
+    reading the table's rows once each (sql_same.one_row_each)."""
+    tables = {t.alias_or_name: physical_name(t) for t in select.find_all(exp.Table)}
+    by: dict[str, set[str]] = {}
+    for key in map(plain, keys):
+        if isinstance(key, exp.Column) and key.table in tables:
+            by.setdefault(tables[key.table], set()).add(key.name.lower())
+    for table, columns in by.items():
+        for key in unique.get(table, ()):
+            if key <= columns and (key <= held or steps.once(table, unique)):
+                return True
+    return False
 
 
 def _shown_otherwise(previous: PreviousAnswer, sql: str, dropped: set[str]) -> list[str]:
@@ -398,11 +523,11 @@ def late_conditions(
     except SqlglotError, KeyError, ValueError:
         return []
     known = {physical.lower(): physical.lower() for physical in tables}
-    held = {_normal(node) for node in before.walk() if isinstance(node, exp.Condition)}
+    held = {normal(node) for node in before.walk() if isinstance(node, exp.Condition)}
     found: list[Late] = []
     for level in levels:
         for condition in _row_conditions(level.expression):
-            if _normal(condition) in held:
+            if normal(condition) in held:
                 continue
             origins = {_origin(level, c, known) for c in condition.find_all(exp.Column)}
             read = {o.rsplit(".", 1)[0] for o in origins if o is not None}
@@ -513,32 +638,6 @@ def _step(level: Scope) -> str:
     return "the outer SELECT" if level.is_root else "a subquery"
 
 
-def _grouping(query: exp.Query, catalog: set[str]) -> dict[str, str]:
-    """What the query's SELECTs group by on catalog columns, each as `_normal` writes it
-    (to the SQL that wrote it): a position or an output's name read as that output's
-    expression, which a column added or moved before it changes."""
-    found: dict[str, str] = {}
-    for select in query.find_all(exp.Select):
-        group = select.args.get("group")
-        if group is None:
-            continue
-        outputs = {s.alias_or_name.casefold(): s for s in select.selects}
-        for key in group.expressions:
-            target = key
-            if isinstance(key, exp.Literal) and key.is_int:
-                if not 0 < int(key.this) <= len(select.selects):
-                    continue
-                target = select.selects[int(key.this) - 1]
-            elif isinstance(key, exp.Column) and not key.table and key.name.casefold() in outputs:
-                target = outputs[key.name.casefold()]
-            if isinstance(target, exp.Alias):
-                target = target.this
-            columns = _columns(target)
-            if columns and columns <= catalog:
-                found.setdefault(_normal(target), target.sql(dialect="trino"))
-    return found
-
-
 def _parsed(sql: str) -> exp.Query | None:
     try:
         statements = [s for s in sqlglot.parse(sql, dialect="trino") if s is not None]
@@ -597,25 +696,6 @@ def _columns(node: exp.Expr) -> set[str]:
     return {c.name.casefold() for c in node.find_all(exp.Column)}
 
 
-def _normal(node: exp.Expr) -> str:
-    """A condition as written whatever its qualifiers, quoting, casts, parentheses and
-    letter case, a number whatever its decimals."""
-
-    def bare(n: exp.Expr) -> exp.Expr:
-        if isinstance(n, (exp.Paren, exp.Cast, exp.TryCast)):
-            return bare(n.this)
-        if isinstance(n, exp.Column):
-            return exp.column(n.name)
-        if isinstance(n, exp.Literal) and not n.is_string:
-            try:
-                return exp.Literal.number(repr(float(n.this)))
-            except ValueError:
-                return n
-        return n
-
-    return node.copy().transform(bare).sql(dialect="trino").casefold()
-
-
 def _first_key(query: exp.Query) -> tuple[str, bool] | None:
     """The output the query's ORDER BY sorts by first, and whether descending; None: no
     ORDER BY, or its first key is no output."""
@@ -635,13 +715,9 @@ def _first_key(query: exp.Query) -> tuple[str, bool] | None:
     ):
         name = target.name
     if name is None:
-        wanted = _normal(target)
+        wanted = normal(target)
         name = next(
-            (
-                s.alias_or_name
-                for s in selects
-                if _normal(s.this if isinstance(s, exp.Alias) else s) == wanted
-            ),
+            (s.alias_or_name for s in selects if normal(s) == wanted),
             None,
         )
     return (name.casefold(), bool(key.args.get("desc"))) if name else None

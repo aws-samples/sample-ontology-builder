@@ -4,6 +4,7 @@ edit keeps what it does not say it changes, the form it showed a column in too. 
 warehouse only."""
 
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
@@ -136,6 +137,210 @@ def test_a_condition_on_no_catalog_column_is_not_read():
         columns=("s",),
     )
     assert unkept(before, 'SELECT score AS "s" FROM db.orders', [], CATALOG) == []
+
+
+def test_columns_the_edit_lists_together_are_each_no_loss():
+    """One `changed` item often names several columns; a name another one holds is not it."""
+    before = PreviousAnswer(
+        question="Orders with their score and score rank",
+        engine="direct",
+        sql=(
+            'SELECT o.id AS "Order", o.score AS "Score", '
+            'RANK() OVER (ORDER BY o.score DESC) AS "Score rank", o.amount AS "Amount" '
+            "FROM db.orders o"
+        ),
+        columns=("Order", "Score", "Score rank", "Amount"),
+    )
+    edited = 'SELECT o.id AS "Order", o.region AS "Region" FROM db.orders o'
+    together = [Change(part="columns", previous="Score, Score rank and amount", now="Region")]
+    assert unkept(before, edited, together, CATALOG) == []
+    one = [Change(part="columns", previous="Score rank, Amount", now="Region")]
+    assert unkept(before, edited, one, CATALOG) == ["column 'Score'"]
+
+
+def test_a_figure_shown_under_another_name_is_no_loss():
+    before = PreviousAnswer(
+        question="Score per amount by region",
+        engine="direct",
+        sql=(
+            'SELECT o.region AS "Region", SUM(o.score) / NULLIF(SUM(o.amount), 0) AS "Ratio" '
+            "FROM db.orders o GROUP BY 1"
+        ),
+        columns=("Region", "Ratio"),
+    )
+    renamed = (
+        "WITH per AS (SELECT o.region, SUM(CAST(o.score AS DOUBLE)) AS s, SUM(o.amount) AS a "
+        "FROM db.orders o GROUP BY o.region) "
+        'SELECT p.region AS "Region", p.s / p.a AS "Score per amount" FROM per p'
+    )
+    assert unkept(before, renamed, [], CATALOG) == []
+    other = renamed.replace("p.s / p.a", "p.a / p.s")
+    assert unkept(before, other, [], CATALOG) == ["column 'Ratio'"]
+
+
+def test_an_edit_asked_for_another_table_shows_none_of_the_previous_columns():
+    """Said to be other columns and keeping none, it is another table, not columns lost in
+    an edit; one that keeps some of them, or says nothing, is still an edit."""
+    another = 'SELECT o.region AS "Region", COUNT(*) AS "Orders" FROM db.orders o WHERE '
+    another += "o.region = 'North' AND o.amount > 100 GROUP BY 1"
+    given_up = [
+        Change(part="columns", previous="the list of orders", now="orders by region"),
+        Change(part="order", previous="score", now=""),
+        Change(part="limit", previous="10", now=""),
+    ]
+    assert unkept(BEFORE, another, given_up, CATALOG) == []
+    assert unkept(BEFORE, another, given_up[1:], CATALOG) == ["column 'Order'", "column 'Score'"]
+    some = another.replace("GROUP BY 1", "").replace("COUNT(*)", "o.id").replace("Orders", "Order")
+    assert unkept(BEFORE, some, given_up, CATALOG) == ["column 'Score'"]
+
+
+def test_a_condition_on_a_step_s_figure_is_the_condition_on_what_it_computes():
+    before = PreviousAnswer(
+        question="Orders scoring over half their amount",
+        engine="direct",
+        sql='SELECT o.id AS "Order" FROM db.orders o WHERE o.score / o.amount > 0.5',
+        columns=("Order",),
+    )
+    through = (
+        "WITH rated AS (SELECT o.id, o.score / NULLIF(o.amount, 0) AS rate FROM db.orders o) "
+        'SELECT r.id AS "Order", r.rate AS "Rate" FROM rated r WHERE 0.5 < r.rate'
+    )
+    assert unkept(before, through, [], CATALOG) == []
+    looser = through.replace("0.5 < r.rate", "0.4 < r.rate")
+    assert unkept(before, looser, [], CATALOG) == ["condition o.score / o.amount > 0.5"]
+
+
+# The QuerySpec path's own SQL: its outputs are named by their place in the spec.
+BY_SPEC = PreviousAnswer(
+    question="Total score by region, highest first",
+    engine="queryspec",
+    sql=(
+        'SELECT t0."region" AS "d0", MAX(t1."label") AS "d0_name", SUM(t0."score") AS "m0" '
+        'FROM "db"."orders" t0 LEFT JOIN "db"."regions" t1 ON t1."region" = t0."region" '
+        "GROUP BY 1 ORDER BY 3 DESC"
+    ),
+    columns=("Region", "Region name", "Total"),
+    spec=QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": [
+                {"table": "db.orders", "aggregation": "sum", "column": "score", "label": "Total"}
+            ],
+            "dimensions": [{"table": "db.orders", "column": "region", "label": "Region"}],
+        }
+    ),
+)
+
+
+def test_a_spec_s_outputs_are_read_as_the_names_they_were_shown_under():
+    kept = (
+        'SELECT o.region AS "Region", MAX(r.label) AS "Region name", SUM(o.score) AS "Total", '
+        'COUNT(*) AS "Orders" FROM db.orders o LEFT JOIN db.regions r ON r.region = o.region '
+        'GROUP BY o.region ORDER BY "Total" DESC'
+    )
+    assert unkept(BY_SPEC, kept, [], CATALOG) == []
+    by_name = kept.replace('ORDER BY "Total" DESC', 'ORDER BY "Region"')
+    assert unkept(BY_SPEC, by_name, [], CATALOG) == ["ORDER BY m0 DESC"]
+    # With no spec kept, by their places where every output was shown.
+    unsaid = replace(BY_SPEC, spec=None)
+    assert unkept(unsaid, kept, [], CATALOG) == []
+    assert unkept(unsaid, by_name, [], CATALOG) == ["ORDER BY m0 DESC"]
+
+
+def test_a_group_s_name_is_read_in_the_language_it_was_shown_in():
+    """The answer before may have been read in another language than this question."""
+    dropped = (
+        'SELECT o.region AS "Region", SUM(o.score) AS "Total" FROM db.orders o '
+        'GROUP BY 1 ORDER BY "Total" DESC'
+    )
+    for header in ("Region name", "Region 이름", "Regionの名前"):
+        shown = replace(BY_SPEC, columns=("Region", header, "Total"))
+        assert unkept(shown, dropped, [], CATALOG) == [f"column {header!r}"]
+
+
+def test_a_name_the_host_showed_beside_a_code_is_none_the_edit_dropped():
+    """A code's name read from the knowledge is a column of the answer and none of its
+    SQL: the model has nothing to keep it by."""
+    beside = replace(BY_SPEC, columns=("Region", "Region name", "Region group", "Total"))
+    unnamed = (
+        'SELECT o.region AS "Region", MAX(r.label) AS "Region name", SUM(o.score) AS "Total" '
+        "FROM db.orders o LEFT JOIN db.regions r ON r.region = o.region "
+        'GROUP BY 1 ORDER BY "Total" DESC'
+    )
+    assert unkept(beside, unnamed, [], CATALOG) == []
+    dropped = unnamed.replace('MAX(r.label) AS "Region name", ', "")
+    assert unkept(beside, dropped, [], CATALOG) == ["column 'Region name'"]
+
+
+def test_the_spec_s_own_names_kept_as_headers_are_columns_lost():
+    """Copied from the previous SQL, `d0` and `m0` would be the headers a reader sees."""
+    copied = (
+        'SELECT t0."region" AS "d0", SUM(t0."score") AS "m0", COUNT(*) AS "Orders" '
+        'FROM "db"."orders" t0 GROUP BY 1 ORDER BY 2 DESC'
+    )
+    said = [Change(part="columns", previous="the earlier headers", now="Orders")]
+    assert unkept(BY_SPEC, copied, said, CATALOG)[:3] == [
+        "column 'Region'",
+        "column 'Region name'",
+        "column 'Total'",
+    ]
+
+
+def test_the_order_of_a_column_the_edit_says_it_drops_goes_with_it():
+    edited = (
+        'SELECT o.region AS "Region", COUNT(*) AS "Orders" FROM db.orders o '
+        'GROUP BY 1 ORDER BY "Orders" DESC'
+    )
+    said = [Change(part="columns", previous="Total, Region name", now="Orders")]
+    assert unkept(BY_SPEC, edited, said, CATALOG) == []
+    assert "ORDER BY m0 DESC" in unkept(BY_SPEC, edited, [], CATALOG)
+
+
+# One row an order: grouped by the orders' own key.
+BY_KEY = PreviousAnswer(
+    question="Each order's number of lines",
+    engine="direct",
+    sql=(
+        'SELECT o.id AS "Order", o.region AS "Region", COUNT(l.item) AS "Lines" '
+        "FROM db.orders o LEFT JOIN db.lines l ON l.order_id = o.id GROUP BY o.id, o.region"
+    ),
+    columns=("Order", "Region", "Lines"),
+)
+KEYS = {"db.orders": [frozenset({"id"})]}
+
+
+def test_a_group_of_one_row_is_kept_by_reading_the_rows_once_each():
+    counted = (
+        'SELECT o.id AS "Order", o.region AS "Region", n.lines AS "Lines" FROM db.orders o '
+        "LEFT JOIN (SELECT l.order_id, COUNT(l.item) AS lines FROM db.lines l GROUP BY 1) n "
+        "ON n.order_id = o.id"
+    )
+    assert unkept(BY_KEY, counted, [], CATALOG, KEYS) == []
+    # By the key alone, the region its row holds follows.
+    by_id = (
+        'SELECT o.id AS "Order", MAX(o.region) AS "Region", COUNT(l.item) AS "Lines" '
+        "FROM db.orders o LEFT JOIN db.lines l ON l.order_id = o.id GROUP BY o.id"
+    )
+    assert unkept(BY_KEY, by_id, [], CATALOG, KEYS) == []
+    # A row for each line, and a key nothing counted, are not known to be one an order.
+    repeated = (
+        'SELECT o.id AS "Order", o.region AS "Region", l.item AS "Lines" '
+        "FROM db.orders o LEFT JOIN db.lines l ON l.order_id = o.id"
+    )
+    assert unkept(BY_KEY, repeated, [], CATALOG, KEYS) == ["GROUP BY o.id", "GROUP BY o.region"]
+    assert unkept(BY_KEY, counted, [], CATALOG) == ["GROUP BY o.id", "GROUP BY o.region"]
+
+
+def test_rows_shown_once_each_are_grouped_by_what_they_show():
+    before = PreviousAnswer(
+        question="The regions with orders",
+        engine="direct",
+        sql='SELECT o.region AS "Region" FROM db.orders o GROUP BY o.region',
+        columns=("Region",),
+    )
+    assert unkept(before, 'SELECT DISTINCT region AS "Region" FROM db.orders', [], CATALOG) == []
+    every = 'SELECT region AS "Region" FROM db.orders'
+    assert unkept(before, every, [], CATALOG) == ["GROUP BY o.region"]
 
 
 GROUPED = PreviousAnswer(

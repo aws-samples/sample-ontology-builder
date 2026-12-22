@@ -47,6 +47,12 @@ def label_identifier(label: str) -> str:
     return _added("identifier", label)
 
 
+def headers_beside(kind: str, label: str) -> tuple[str, ...]:
+    """The header of a group's name or identifier (`kind`) in each language: the answer
+    before this one may have been read in another."""
+    return tuple(said.format(label=label) for said in _ADDED[kind].values())
+
+
 def column_labels(snapshot: KnowledgeSnapshot, table_id: str, column: str) -> dict[str, str]:
     """A column's value labels (each its display, else its meaning), none if it has none,
     nor when every label is its value itself: a list of a column's own values (an enum's

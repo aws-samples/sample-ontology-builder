@@ -129,6 +129,7 @@ from core.query.result_window import (
 from core.query.said import SAID_FIELD, Said
 from core.query.scan_estimate import estimate
 from core.query.shown_values import shown
+from core.query.sql_same import unique_sets
 from core.query.told_parts import (
     ASK_MAPPING,
     TOLD_UNHELD,
@@ -983,7 +984,8 @@ def _answer_once(
             lost: list[str] = []
             late: list[Late] = []
             if previous is not None and written.edits_previous:
-                lost = unkept(previous, _with_rules(snapshot, sql), written.changed, catalog)
+                ruled = _with_rules(snapshot, sql)
+                lost = unkept(previous, ruled, written.changed, catalog, unique_sets(snapshot))
                 # Its numbers as they run (exact_numbers), as the previous answer's ran: a
                 # compared rounding it kept is a condition that answer holds already.
                 late = late_conditions(previous, exact_numbers(sql, snapshot), layout)
