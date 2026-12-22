@@ -182,6 +182,7 @@ def admitted(
     NotReadOnly, saying why, when it may not. `defaults`: whether a person's default
     filter must be in it (a premise's check restates the final SQL, held to it already)."""
     from core.query.data_availability import ensure_sql_available
+    from core.query.recursive_with import recursion_listed
     from core.query.row_policy import protect_row_policies
     from core.query.text_match import insensitive_like
 
@@ -191,7 +192,7 @@ def admitted(
         raise NotReadOnly("it reads no table (write each as database.table)")
     if unknown := sorted(t for t in tables if t.lower() not in known):
         raise NotReadOnly(f"not a table of the catalog: {', '.join(unknown)}")
-    sql = insensitive_like(sql)
+    sql = insensitive_like(recursion_listed(sql, snapshot))
     source_id = snapshot.table(known[min(tables).lower()]).source_id
     guard_sql(sql, source_columns(snapshot, source_id))
     sql = protect_row_policies(snapshot, sql)

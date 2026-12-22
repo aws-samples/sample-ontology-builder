@@ -28,6 +28,7 @@ from core.knowledge.model import (
     TermKnowledge,
 )
 from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules, with_row_rules
+from core.query.recursive_with import named_by_list
 from core.query.row_scope import RowScope, kept_values, restrictions
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 
@@ -104,6 +105,8 @@ def _parse(sql: str) -> exp.Query:
     [statement] = statements
     if not isinstance(statement, exp.Query) or any(statement.find_all(*_WRITES)):
         raise Refused("조회(SELECT)만 실행합니다.")
+    # What a recursive part reads of its own query is named by that query's column list.
+    named_by_list(statement)
     return statement
 
 

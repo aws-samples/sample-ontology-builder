@@ -959,13 +959,14 @@ def _with_rules(snapshot: KnowledgeSnapshot, sql: str) -> str:
     writes them included: what the previous answer's SQL, which ran so, is compared with
     (a rounding it compared is unrounded in it). As written when the rules cannot be added
     (its run says why)."""
-    from core.query.firewall import Refused
+    from core.query.recursive_with import recursion_listed
     from core.query.row_policy import protect_row_policies
     from core.query.text_match import insensitive_like
 
     try:
-        return exact_numbers(protect_row_policies(snapshot, insensitive_like(sql)), snapshot)
-    except Refused, NotReadOnly, sqlglot.errors.SqlglotError:
+        listed = insensitive_like(recursion_listed(sql, snapshot))
+        return exact_numbers(protect_row_policies(snapshot, listed), snapshot)
+    except QueryFailed, NotReadOnly, sqlglot.errors.SqlglotError:
         return sql
 
 
@@ -1108,6 +1109,7 @@ def _answer_once(
         public_message,
         verify_requested_population,
     )
+    from core.query.recursive_with import recursion_listed
     from core.query.row_policy import protect_row_policies
     from core.query.text_match import insensitive_like
 
@@ -1353,7 +1355,7 @@ def _answer_once(
             # A text's containment whatever its letters' case, as the compiler reads it.
             if previous is not None and written.edits_previous and not written.changed:
                 sql = rerank_filtered_report(sql, previous, question)
-            sql = insensitive_like(sql)
+            sql = insensitive_like(recursion_listed(sql, snapshot))
             repair_sql = sql
             raw_base = next(known[t.lower()] for t in sorted(tables) if t.lower() in known)
             # Keep syntax/name failures on the existing general SQL retry. An
