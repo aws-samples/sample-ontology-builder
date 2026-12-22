@@ -22,6 +22,11 @@ MODEL_SECONDS = 80
 RUNS_AS = {"EvaluationControl": ("api", "worker")}
 
 
+def _within_time(timeout_s: float | None) -> dict[str, float]:
+    """A query's own time, told its factory only when it has one."""
+    return {} if timeout_s is None else {"timeout_s": timeout_s}
+
+
 class PauseEvaluation(Cancelled):
     """A checkpoint boundary, not a failed reference case."""
 
@@ -251,9 +256,13 @@ class EvaluationControl:
             /,
             *,
             stop: Stop | None = None,
+            timeout_s: float | None = None,
         ) -> Callable[[str], QueryResult]:
+            within = _within_time(timeout_s)
             return lambda sql: self._query(
-                lambda cap, control: original(source, consume, cap, stop=control), sql, asked
+                lambda cap, control: original(source, consume, cap, stop=control, **within),
+                sql,
+                asked,
             )
 
         return factory
@@ -269,9 +278,13 @@ class EvaluationControl:
             /,
             *,
             stop: Stop | None = None,
+            timeout_s: float | None = None,
         ) -> Callable[[str], QueryResult]:
+            within = _within_time(timeout_s)
             return lambda sql: self._query(
-                lambda cap, control: original(source, policy, cap, stop=control), sql, asked
+                lambda cap, control: original(source, policy, cap, stop=control, **within),
+                sql,
+                asked,
             )
 
         return factory

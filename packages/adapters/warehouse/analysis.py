@@ -66,7 +66,7 @@ def source_query(
     *,
     policy: str | None = None,
     stop: Stop | None = None,
-    timeout_s: float = QUERY_TIMEOUT_S,
+    timeout_s: float | None = None,
 ) -> Callable[[str], QueryResult]:
     """`policy`: the session policy a scoped person's queries are held to by the engine
     (core.sources.scope_policy). `stop`: the question it runs for (QueryFactory)."""
@@ -80,7 +80,7 @@ def source_query(
                 target,
                 sql,
                 max_rows=50_000,
-                timeout_s=timeout_s,
+                timeout_s=QUERY_TIMEOUT_S if timeout_s is None else timeout_s,
                 max_scanned_bytes=max_scanned_bytes,
                 stopped=stop.requested if stop is not None else None,
             )
@@ -95,6 +95,11 @@ def source_query(
     return query
 
 
+def query_time(asked: float | None) -> float:
+    """How long a query may run: what its asker gives it, within what any query has."""
+    return QUERY_TIMEOUT_S if asked is None else min(max(1.0, asked), QUERY_TIMEOUT_S)
+
+
 def capped_query(max_scanned_bytes: int) -> QueryFactory:
     """source_query that stops a query scanning past `max_scanned_bytes`: for the SQL
     written at question time (an answer, SQL the model wrote, a measurement)."""
@@ -106,8 +111,15 @@ def capped_query(max_scanned_bytes: int) -> QueryFactory:
         /,
         *,
         stop: Stop | None = None,
+        timeout_s: float | None = None,
     ) -> Callable[[str], QueryResult]:
-        return source_query(source, consume, _within(max_scanned_bytes, asked), stop=stop)
+        return source_query(
+            source,
+            consume,
+            _within(max_scanned_bytes, asked),
+            stop=stop,
+            timeout_s=query_time(timeout_s),
+        )
 
     return factory
 
@@ -116,10 +128,21 @@ def scoped_query(max_scanned_bytes: int) -> ScopedQuery:
     """capped_query's, held to `policy`."""
 
     def factory(
-        source: Source, policy: str, asked: int | None = None, /, *, stop: Stop | None = None
+        source: Source,
+        policy: str,
+        asked: int | None = None,
+        /,
+        *,
+        stop: Stop | None = None,
+        timeout_s: float | None = None,
     ) -> Callable[[str], QueryResult]:
         return source_query(
-            source, lambda _: None, _within(max_scanned_bytes, asked), policy=policy, stop=stop
+            source,
+            lambda _: None,
+            _within(max_scanned_bytes, asked),
+            policy=policy,
+            stop=stop,
+            timeout_s=query_time(timeout_s),
         )
 
     return factory

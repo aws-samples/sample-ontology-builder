@@ -291,6 +291,7 @@ SAID_ANSWER = frozenset(
         "fallthrough",
         "evidence",
         "coverage",  # model judgments and source references made within the original scope
+        "explored",  # looks at tables its SQL may not read, and what the model made of them
         # The spec as its writer wrote it, the conversation's definitions in hand and
         # the documents' it was read with, never served at all (question_store.stored_json).
         "written",

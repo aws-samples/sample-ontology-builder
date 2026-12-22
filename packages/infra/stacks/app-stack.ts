@@ -2233,6 +2233,8 @@ export class AppStack extends Stack {
       KNORIA_KNOWLEDGE_SEARCH: process.env.KNORIA_KNOWLEDGE_SEARCH ?? '1',
       KNORIA_KNOWLEDGE_SELECTION: process.env.KNORIA_KNOWLEDGE_SELECTION ?? 'all',
       KNORIA_KNOWLEDGE_LINKING: process.env.KNORIA_KNOWLEDGE_LINKING ?? 'wide',
+      // The model writing the SQL itself may look at the data first (core/query/explore.py).
+      KNORIA_EXPLORE_SQL: process.env.KNORIA_EXPLORE_SQL ?? '0',
       KNORIA_DATALAKE_BUCKET: props.datalake.bucketName,
       KNORIA_DOCUMENT_BUCKET: props.documents.bucketName,
       KNORIA_CSV_WORKGROUP: csvWorkgroupName,

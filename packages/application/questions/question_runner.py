@@ -114,6 +114,7 @@ from core.query.definitions_read import field_sources
 from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, ReplayEngine, SpecEngine, spec_engine
 from core.query.execution_trace import Trace, annotate, fingerprint, span, tracing
+from core.query.explore import Explore, Limits
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.metric_choice import metric_reply
 from core.query.notes import Note
@@ -286,6 +287,15 @@ class QuestionRunner(TermLearning, NewestData):
     select_always: bool = False
     # Lean linking for the first try (settings.knowledge_linking); a retry links wide.
     lean_linking: bool = False
+    # How far the model writing the SQL itself may look at the data first (core.query.explore,
+    # settings.explore_sql); None: it writes at once.
+    explore: Limits | None = None
+    # What those looks and its final SQL may scan in all: one query's limit where it runs
+    # (settings.question_scan_limit_bytes); None: each query within that limit alone.
+    explore_scan_bytes: int | None = None
+    # The client of its calls, whose answers are waited for longer (adapters.models.bedrock
+    # exploring_client); None: model_client.
+    patient_client: Callable[[], Any] | None = None
     _index_requested: dict[str, int] = field(default_factory=dict, repr=False)
 
     def at(self, version: int | None) -> QuestionRunner:
@@ -774,18 +784,13 @@ class QuestionRunner(TermLearning, NewestData):
         what its queries were billed so far is kept on its answer."""
         runner = self.with_model(question.model_id) if question.model_id else self
         if question.response_language is not None:
-            factory = runner.model_client
             language = question.response_language
-            runner = replace(
-                runner, model_client=lambda: ResponseLanguageClient(factory(), language)
-            )
+            runner = runner._through(lambda client: ResponseLanguageClient(client, language))
         stop = self.stop_of(question.project_id, question.id, question.lease)
-        stoppable_factory = runner.model_client
-        runner = copy(runner)
         # Every model call the question makes, on every path, counted as it returns: what a
         # question ending without an answer of its own is billed (the run's, `spent`).
         spent = spent if spent is not None else Spent()
-        runner.model_client = lambda: StoppedClient(stoppable_factory(), stop.requested, spent)
+        runner = runner._through(lambda client: StoppedClient(client, stop.requested, spent))
         # Every query the question runs, on every path, billed to its answer.
         billed = Billed()
         try:
@@ -820,6 +825,13 @@ class QuestionRunner(TermLearning, NewestData):
             # Failed: what it spent so far goes with the failure to _run, which keeps it.
             setattr(error, SPENT, (spent.tokens, billed.bytes))
             raise
+
+    def _through(self, wrap: Callable[[Any], Any]) -> QuestionRunner:
+        """This runner, every model client it makes wrapped by `wrap`."""
+        made, asked, patient = copy(self), self.model_client, self.patient_client
+        made.model_client = lambda: wrap(asked())
+        made.patient_client = None if patient is None else lambda: wrap(patient())
+        return made
 
     def _reference_day(self, question: Question | None = None) -> date:
         return asked_on(question) if question is not None else datetime.now(LOCAL_ZONE).date()
@@ -1923,6 +1935,15 @@ class QuestionRunner(TermLearning, NewestData):
         queries are billed (the question's). `stop`: the question they answer."""
         today = today or self._reference_day()
         run_sql = self.later_runner(project_id, scope, billed, stop)
+        explore = None
+        if self.explore is not None:
+            explore = Explore(
+                self.explore,
+                self.explore_scan_bytes,
+                self.patient_client() if self.patient_client is not None else None,
+                # No look, nor a longer second writing, is begun once no later path would be.
+                until=time.monotonic() + LATER_PATHS_BY,
+            )
 
         def shown(run: PathRun) -> PathRun:
             """The path, its answer showing the SQL as it ran: capped."""
@@ -1976,6 +1997,7 @@ class QuestionRunner(TermLearning, NewestData):
                     history=history,
                     examples=examples,
                     periods=periods,
+                    explore=explore,
                 )
 
             paths.append(Path("direct", shown(direct)))

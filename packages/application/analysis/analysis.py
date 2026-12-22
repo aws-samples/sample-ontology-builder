@@ -168,7 +168,8 @@ class Stop:
 class QueryFactory(Protocol):
     """Runs SQL where the source lives; returns the result and bills the scan to the run.
     `max_scanned_bytes`: a query is stopped past it (within a factory's own limit).
-    `stop`: the question it runs for; stopped by its asker, Cancelled is raised."""
+    `stop`: the question it runs for; stopped by its asker, Cancelled is raised.
+    `timeout_s`: it is stopped past this, within the time any query has (None: that)."""
 
     def __call__(
         self,
@@ -178,6 +179,7 @@ class QueryFactory(Protocol):
         /,
         *,
         stop: Stop | None = None,
+        timeout_s: float | None = None,
     ) -> Callable[[str], QueryResult]: ...
 
 
@@ -192,6 +194,7 @@ class ScopedQuery(Protocol):
         /,
         *,
         stop: Stop | None = None,
+        timeout_s: float | None = None,
     ) -> Callable[[str], QueryResult]: ...
 
 

@@ -81,7 +81,14 @@ from core.query.call_ended import (
     stopped,
 )
 from core.query.column_schema import unknown_schema
-from core.query.context import ContextTooLarge, ModelBusy, converse_within
+from core.query.context import (
+    ContextTooLarge,
+    ModelBusy,
+    ModelTimeout,
+    converse_within,
+    estimated_tokens,
+    prompt_text,
+)
 from core.query.data_availability import shown_availability
 from core.query.default_filter import DEFAULT_UNAPPLIED, required_conditions, unapplied_defaults
 from core.query.direct_order import UnprovedOrder, calculation_hash, prove_order
@@ -163,7 +170,7 @@ from core.query.told_parts import (
     unsourced,
 )
 from core.query.tooluse import decoded
-from core.query.trim import TRIM_ORDER, Fitted, fit
+from core.query.trim import TARGET_TOKENS, TRIM_ORDER, Fitted, fit
 from core.query.untold_values import UNTOLD_SAID, Given, given, sql_conditions, untold_in
 from core.query.untold_values import repair as untold_repair
 from core.query.untold_values import sent_notes as untold_notes
@@ -721,6 +728,9 @@ def write_sql(
     return _written(response), tokens_of(response.get("usage", {}))
 
 
+# Of the prompt's tokens (trim.TARGET_TOKENS), what a turn's looks and opened tables leave
+# for the turn that asked for them and the SQL told back.
+ROOM_KEPT = 10_000
 # What a writer that ended its turn without recording an answer is told.
 _RECORD = (
     "답이 기록되지 않았습니다. 최종 SQL을 record_sql로 기록하세요. 답할 수 없으면 record_sql에 "
@@ -746,24 +756,26 @@ def _explored(
     spent: dict[str, int] = {}
     reminded = closed = False
     while True:
+        request = {
+            "modelId": model_id,
+            "system": system,
+            "messages": explorer.talk.messages,
+            # Never forced: the model may not be, and the choice to look is its own.
+            "toolConfig": {"tools": tools, "toolChoice": {"auto": {}}},
+            "inferenceConfig": {"maxTokens": most},
+        }
+        # What it is told next has room in the prompt, its own turn beside it.
+        explorer.room = TARGET_TOKENS - ROOM_KEPT - estimated_tokens(prompt_text(request))
         try:
-            response = converse_within(
-                explorer.client if waits else client,
-                "direct",
-                modelId=model_id,
-                system=system,
-                messages=explorer.talk.messages,
-                # Never forced: the model may not be, and the choice to look is its own.
-                toolConfig={"tools": tools, "toolChoice": {"auto": {}}},
-                inferenceConfig={"maxTokens": most},
-            )
+            response = _waited(explorer.client or client, client, request)
         except (ContextTooLarge, ModelBusy) as error:
             raise DirectError(str(error), error.code, spent) from error
         spent = _added(spent, tokens_of(response.get("usage", {})))
         if stopped(response):
             # Its turn is not whole: never kept in the conversation, only asked again.
             failure = _unwritten(response)
-            if failure.code == f"direct.{CUT_OFF}" and waits and most < LONG_OUTPUT_TOKENS:
+            longer = waits and most < LONG_OUTPUT_TOKENS and explorer.in_time()
+            if failure.code == f"direct.{CUT_OFF}" and longer:
                 most = LONG_OUTPUT_TOKENS
                 continue
             if failure.code == f"direct.{MALFORMED}" and not reminded:
@@ -793,6 +805,20 @@ def _explored(
                     spent,
                 )
             closed = True
+
+
+def _waited(patient: Any, client: Any, request: dict[str, Any]) -> Any:
+    """`request` asked of `patient`, a client that waits for one long answer and asks once;
+    turned away as busy, of `client`, whose own retries wait for the model. One not
+    answered in time is not asked again: it would take as long."""
+    try:
+        return converse_within(patient, "direct", **request)
+    except ModelTimeout:
+        raise
+    except ModelBusy:
+        if patient is client:
+            raise
+        return converse_within(client, "direct", **request)
 
 
 def _written(response: dict[str, Any]) -> WrittenSql:

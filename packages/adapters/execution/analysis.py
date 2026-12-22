@@ -31,9 +31,15 @@ def worker_scoped_query(function_name: str, max_scanned_bytes: int | None = None
     run = worker_query(function_name, max_scanned_bytes)
 
     def factory(
-        source: Source, policy: str, asked: int | None = None, /, *, stop: Stop | None = None
+        source: Source,
+        policy: str,
+        asked: int | None = None,
+        /,
+        *,
+        stop: Stop | None = None,
+        timeout_s: float | None = None,
     ) -> Callable[[str], QueryResult]:
-        return run(source, lambda _: None, asked, policy, stop=stop)
+        return run(source, lambda _: None, asked, policy, stop=stop, timeout_s=timeout_s)
 
     return factory
 
@@ -55,6 +61,7 @@ def worker_query(
         /,
         *,
         stop: Stop | None = None,
+        timeout_s: float | None = None,
     ) -> Callable[[str], QueryResult]:
         def query(sql: str) -> QueryResult:
             body = lambdas.call(
@@ -67,6 +74,7 @@ def worker_query(
                     "max_scanned_bytes": _within(max_scanned_bytes, asked),
                     **({"policy": policy} if policy else {}),
                     **({"question_id": stop.question_id} if stop is not None else {}),
+                    **({"timeout_s": timeout_s} if timeout_s is not None else {}),
                     **(
                         {"expected_catalog": expected_catalog}
                         if expected_catalog is not None

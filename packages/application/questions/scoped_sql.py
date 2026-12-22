@@ -149,7 +149,7 @@ class ScopedSql:
     ) -> Callable[..., QueryResult]:
         """`run(table, sql)` runs `sql` where the source of `table` lives, if it only
         reads that source's tables and what `scope` lets the person see; stopped past
-        `max_scanned_bytes` when given, within the question's own limit. A plan
+        `max_scanned_bytes` or `timeout_s` when given, within the question's own limits. A plan
         (`EXPLAIN <query>`) only with `plan`: a verification's, never SQL a model or a
         steward wrote. What each query was billed, answered or not, is added to
         `billed`. `stop`: the question they run for; stopped by its asker, a query is not
@@ -183,10 +183,12 @@ class ScopedSql:
             checked: str | None = None,
             *,
             max_scanned_bytes: int | None = None,
+            timeout_s: float | None = None,
             plan: bool = False,
             measure_data_clock: bool = False,
         ) -> QueryResult:
             source_id = snapshot.table(table).source_id
+            within: dict[str, Any] = {"timeout_s": timeout_s} if timeout_s is not None else {}
             source = self.sources.get(project_id, source_id)
             if source is None:
                 raise LookupError(f"{table}의 소스 {source_id}가 없습니다.")
@@ -233,9 +235,9 @@ class ScopedSql:
                         raise Refused(str(error)) from error
                     if policy is not None:
                         try:
-                            return self.scoped_query(source, policy, max_scanned_bytes, **stopping)(
-                                sql
-                            )
+                            return self.scoped_query(
+                                source, policy, max_scanned_bytes, **stopping, **within
+                            )(sql)
                         except QueryFailed as error:
                             # Under the session's policy Athena says a table outside it does
                             # not exist (scope-probe): it is there, and not the person's. One
@@ -251,9 +253,9 @@ class ScopedSql:
                             raise
                 if max_scanned_bytes is not None:
                     return self.query_factory(
-                        source, lambda _: None, max_scanned_bytes, **stopping
+                        source, lambda _: None, max_scanned_bytes, **stopping, **within
                     )(sql)
-                return self.query_factory(source, lambda _: None, **stopping)(sql)
+                return self.query_factory(source, lambda _: None, **stopping, **within)(sql)
 
             if reuse is not None and not plan and deterministic(sql):
                 return reuse.run(

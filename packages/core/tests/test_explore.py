@@ -288,12 +288,13 @@ def test_a_look_shows_its_first_rows_and_says_there_were_more():
     assert "LIMIT 3" in engine.asked[0][0]
 
 
-def test_a_look_is_shown_within_its_characters():
+def test_a_look_is_shown_within_its_tokens():
     writer = Writer([look("SELECT order_no, paid FROM shop.payments ORDER BY 1, 2")], [record()])
-    ask(writer, explore=Explore(Limits(characters=90)))
+    ask(writer, explore=Explore(Limits(shown=28)))
 
     [(_, _, said)] = results(writer.sent[1])
-    assert len(said) <= 90 and json.loads(said)["more_rows"] is True
+    body = json.loads(said)
+    assert body["more_rows"] is True and len(body["rows"]) == 1
 
 
 def test_a_look_that_fails_tells_the_writer_why():

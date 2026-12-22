@@ -139,6 +139,10 @@ class Settings(BaseSettings):
     # tables joined through by their keys (core.query.linking.link lean, measured on the
     # right answers' knowledge before it is the default).
     knowledge_linking: Literal["wide", "lean"] = "wide"
+    # Whether the model writing the SQL itself may look at the data first, a few read-only
+    # queries within the question's scan (core.query.explore). Off until it is measured to
+    # answer what is not answered today and to lose nothing that is.
+    explore_sql: bool = False
     # The commit this build was deployed from (deploy-app sets KNORIA_COMMIT); "": a build
     # deployed without one, or not deployed. Said in an evaluation, to compare runs of one
     # build.

@@ -326,6 +326,29 @@ def test_a_later_paths_answer_is_served_without_the_queryspecs_reading_where_not
     assert within_scope(compiled, kept_to(SALES)).answer.spec == own
 
 
+def test_what_its_writer_looked_at_is_served_only_within_the_scope_it_looked_in():
+    """The answer's SQL reads an allowed table; a look before it read another."""
+    from core.query.explored import Explored, Learned, Looked
+
+    looked = Looked(
+        number=1,
+        why="how many share a price",
+        sql="SELECT MAX(price) AS p FROM dw.secret",
+        status="read",
+        tables=["dw.secret"],
+        rows=1,
+    )
+    fact = Learned(look=1, fact="the highest price is 777", kind="observed")
+    explored = Explored(knowledge_version=1, looks=[looked], learned=[fact])
+    question = answered(f"SELECT n FROM {SALES}", engine="direct", explored=explored).model_copy(
+        update={"answered_within": AnsweredScope.of(kept_to(SALES, "dw.secret"))}
+    )
+    served = within_scope(question, kept_to(SALES))
+    assert served.answer.rows == [["4242"]] and served.answer.explored is None
+    assert "dw.secret" not in served.model_dump_json() and "777" not in served.model_dump_json()
+    assert within_scope(question, kept_to(SALES, "dw.secret")).answer.explored == explored
+
+
 def test_every_field_of_an_answer_and_its_spec_is_decided_served_or_not():
     """A field added to Answer or QuerySpec is not served to a narrowed reader by default
     nor dropped by default: it is placed in one set or the other (answer_scope)."""

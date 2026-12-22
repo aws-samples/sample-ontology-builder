@@ -35,6 +35,17 @@ QUESTION_CONFIG = Config(
 )
 
 
+# A call whose answer may be long and that its caller asks again itself (an exploring SQL
+# writer: core.query.explore): waited for once, long enough for core.bedrock's
+# LONG_OUTPUT_TOKENS (about 120 tokens a second), under the 350 s a NAT keeps a silent
+# connection. Turned away as busy, it is asked again with question_client.
+EXPLORING_CONFIG = Config(
+    connect_timeout=10,
+    read_timeout=300,
+    retries={"mode": "standard", "total_max_attempts": 1},
+)
+
+
 def drop_foreign_key() -> bool:
     """Drop the key outside Lambda; whether one was dropped."""
     if os.environ.get("AWS_LAMBDA_FUNCTION_NAME"):
@@ -66,3 +77,9 @@ def model_client(
 def question_client() -> Any:
     """The question path's client, made once: its adaptive retries learn the rate."""
     return model_client(QUESTION_CONFIG)
+
+
+@cache
+def exploring_client() -> Any:
+    """The client of a call waited for longer (EXPLORING_CONFIG), made once."""
+    return model_client(EXPLORING_CONFIG)

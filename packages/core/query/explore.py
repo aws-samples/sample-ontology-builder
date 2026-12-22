@@ -40,6 +40,7 @@ from core.analysis.athena import QueryFailed, QueryResult
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.prompts import text
+from core.query.context import estimated_tokens
 from core.query.default_filter import required_conditions, unapplied_defaults
 from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.execution_trace import span
@@ -85,29 +86,32 @@ class InspectAsked(BaseModel):
 @dataclass(frozen=True)
 class Limits:
     """How far one question may look: the queries run, the turns they are asked in, what of
-    each is shown, how long they may take in all, and their share of the question's scan;
-    and the tables opened from the knowledge in one turn, in how many characters."""
+    each is shown (rows, a cell's characters, tokens in all), how long they may take in
+    all, and their share of the question's scan; and the tables one call opens from the
+    knowledge, in how many tokens."""
 
     looks: int = 3
     turns: int = 3
     rows: int = 50
     cell: int = 200
-    characters: int = 6_000
+    shown: int = 4_000
     seconds: float = 90.0
     scan_share: float = 0.25
     tables: int = 4
-    described: int = 60_000
+    described: int = 20_000
 
 
 @dataclass(frozen=True)
 class Explore:
     """That a question's SQL writer may look, and with what: `limits`, the bytes the looks
     and the final SQL may scan in all (None: the runner's own limit holds each query
-    alone), and the client a longer answer is waited for with (None: the question's)."""
+    alone), the client a longer answer is waited for with (None: the question's), and the
+    moment (time.monotonic) past which no look is begun, nor a longer second writing."""
 
     limits: Limits = field(default_factory=Limits)
     scan_bytes: int | None = None
     client: Any = None
+    until: float | None = None
 
 
 class PremiseUnmet(Exception):
@@ -167,7 +171,7 @@ def rules(limits: Limits, *, inspect: bool) -> str:
     said = text("query/direct/explore").format(
         looks=limits.looks, turns=limits.turns, rows=limits.rows
     )
-    return f"{said}\n{text('query/direct/inspect')}" if inspect else said
+    return "\n".join([said, text("query/direct/inspect")]) if inspect else said
 
 
 def admitted(
@@ -278,11 +282,8 @@ class Explorer:
         describe: Callable[[set[str]], dict[str, Any]] | None = None,
     ) -> None:
         self.question, self.snapshot = question, snapshot
-        self.limits, self.scan_bytes, self.client = (
-            explore.limits,
-            explore.scan_bytes,
-            explore.client,
-        )
+        self.limits, self.scan_bytes = explore.limits, explore.scan_bytes
+        self.client, self._until = explore.client, explore.until
         self.talk = Conversation()
         self.looks: list[Looked] = []
         self.inspected: list[str] = []
@@ -290,6 +291,8 @@ class Explorer:
         self.held: list[Held] = []
         self.turns = 0
         self.scanned = 0
+        # The tokens what it is told may still add to its prompt; None: not held.
+        self.room: int | None = None
         self._run, self._describe = run_sql, describe
         self._seconds = 0.0
         self._seen: dict[str, int] = {}
@@ -308,7 +311,14 @@ class Explorer:
 
     def open(self) -> bool:
         """Whether a further turn may ask to see more."""
-        return self.turns < self.limits.turns and self._seconds < self.limits.seconds
+        return (
+            self.in_time()
+            and self.turns < self.limits.turns
+            and self._seconds < self.limits.seconds
+        )
+
+    def in_time(self) -> bool:
+        return self._until is None or time.monotonic() < self._until
 
     def left(self) -> int | None:
         """The bytes the question may still scan; None: each query is held alone."""
@@ -428,11 +438,19 @@ class Explorer:
                 body["more_rows"] = True
             return json.dumps(body, ensure_ascii=False)
 
-        while len(said()) > self.limits.characters and rows:
+        while rows and not self._fits(said(), self.limits.shown):
             rows = rows[: len(rows) // 2]
             looked.more = True
         looked.rows = len(rows)
-        return said(), False
+        return self._taken(said()), False
+
+    def _fits(self, said: str, most: int) -> bool:
+        return estimated_tokens(said) <= (most if self.room is None else min(most, self.room))
+
+    def _taken(self, said: str) -> str:
+        if self.room is not None:
+            self.room -= estimated_tokens(said)
+        return said
 
     def _cell(self, value: str | None) -> str | None:
         if value is None or len(value) <= self.limits.cell:
@@ -459,16 +477,18 @@ class Explorer:
             ranked = index_for(self.snapshot).rank(asked.words)
             named += [table for table, score in ranked if score > 0 and table not in self.inspected]
         chosen = list(dict.fromkeys(named))[: self.limits.tables]
+        if not chosen:
+            return "no table of the knowledge has that name or those words", True
         said = ""
         while chosen:
             said = json.dumps(self._describe(set(chosen)), ensure_ascii=False, default=str)
-            if len(said) <= self.limits.described:
+            if self._fits(said, self.limits.described):
                 break
             chosen.pop()
         if not chosen:
-            return "no table of the knowledge has that name or those words", True
+            return "too long to show here: answer from what is shown", True
         self.inspected += [t for t in chosen if t not in self.inspected]
-        return said, False
+        return self._taken(said), False
 
     # The final SQL's premises.
 

@@ -64,6 +64,7 @@ from adapters.warehouse import athena_glue as glue_access
 from adapters.warehouse.analysis import (
     capped_query,
     profile_source_table,
+    query_time,
     scoped_query,
     source_query,
 )
@@ -1682,6 +1683,7 @@ def _source_query(event: dict[str, Any]) -> dict[str, Any]:
             event.get("max_scanned_bytes"),
             policy=event.get("policy"),
             stop=runner.stop_of(project_id, asking) if asking else None,
+            **({"timeout_s": query_time(event["timeout_s"])} if event.get("timeout_s") else {}),
         )
     except Exception as error:
         return {"failed": str(error)[:1000], "billing_known": True, "scanned_bytes": 0}

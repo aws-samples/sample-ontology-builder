@@ -11,7 +11,7 @@ from functools import partial
 
 from adapters.execution.evidence import graph_evidence, graph_rules
 from adapters.execution.paths import lambda_translator
-from adapters.models.bedrock import question_client
+from adapters.models.bedrock import exploring_client, question_client
 from adapters.models.document_embeddings import DocumentEmbeddings
 from adapters.persistence.artifacts import S3ArtifactStore
 from adapters.persistence.change_store import DynamoChangeRepository
@@ -37,6 +37,7 @@ from application.questions.evidence import with_evidence
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import Question
 from application.settings import Settings
+from core.query.explore import Limits
 
 
 def deployed_runner(
@@ -119,6 +120,9 @@ def deployed_runner(
         request_index=request_index if knowledge_search is not None else None,
         select_always=settings.knowledge_selection == "all",
         lean_linking=settings.knowledge_linking == "lean",
+        explore=Limits() if settings.explore_sql else None,
+        explore_scan_bytes=settings.question_scan_limit_bytes,
+        patient_client=exploring_client,
         query_factory=query_factory,
         scoped_query=scoped_query,
         evidence=with_evidence(
