@@ -219,11 +219,12 @@ def _unspaced(text: str) -> str:
 def said_in(quote: str, question: str | None) -> bool:
     """Whether `quote` is the question's own words, its spacing aside, or the person's when
     an agent asks in its own words (service_choice.person_words): a date the person said
-    that the agent's rewording left out is the question's too."""
-    from core.query.service_choice import person_words
+    that the agent's rewording left out is the question's too. So is what they answered to
+    a question asked back about it (told_words)."""
+    from core.query.service_choice import person_words, told_words
 
-    said = [w for w in (question, person_words()) if w is not None]
-    return not said or any(_unspaced(quote) in _unspaced(w) for w in said)
+    asked = [w for w in (question, person_words()) if w is not None]
+    return not asked or any(_unspaced(quote) in _unspaced(w) for w in (*asked, *told_words()))
 
 
 def check_quote(period: Period, question: str | None) -> None:

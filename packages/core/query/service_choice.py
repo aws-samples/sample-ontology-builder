@@ -41,7 +41,7 @@ said (service.assumed) for the turn's coverage check to ask for the others or as
 
 import os
 import re
-from collections.abc import Iterator, Sequence, Set
+from collections.abc import Iterator, Mapping, Sequence, Set
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -88,6 +88,26 @@ def asked_by_person(words: str | None) -> Iterator[None]:
 
 def person_words() -> str | None:
     return _person.get()
+
+
+_told: ContextVar[tuple[str, ...]] = ContextVar("told_words", default=())
+
+
+@contextmanager
+def told_as(answered: Sequence[Mapping[str, str]] | None) -> Iterator[None]:
+    """What the person said of a question's words when they were asked back (`answered`:
+    each word with its meaning, as the writer reads them), while the question is answered.
+    The question is recorded as first asked: a period they gave in a reply is in these alone
+    ("how far back is recently?", "the past year")."""
+    token = _told.set(tuple(word.get("meaning", "") for word in answered or ()))
+    try:
+        yield
+    finally:
+        _told.reset(token)
+
+
+def told_words() -> tuple[str, ...]:
+    return _told.get()
 
 
 # A service choice's options are cheap, distinct and grounded (a table each): all are

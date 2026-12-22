@@ -277,10 +277,25 @@ RECENT_DAYS = 30
 
 def _length_said(r: RelativePeriod, question: str | None) -> bool:
     """Whether the relative period's length is the question's: its n with the question's
-    words for it, or with none quoted (a spec stored before they were asked, as written)."""
+    words for it (or the person's reply when they were asked it: said_in), with none quoted
+    (a spec stored before they were asked, as written), or the length the answer before it
+    was over (_carried)."""
     if r.n is None:
         return False
-    return r.length is None or said_in(r.length, question)
+    return r.length is None or said_in(r.length, question) or _carried(r)
+
+
+def _carried(r: RelativePeriod) -> bool:
+    """Whether the answer shown before this question was over the same length of days: a
+    question changing that answer keeps its period, whose words another question said."""
+    from core.query.previous_answer import previous_answer
+
+    before = previous_answer()
+    kept = before.spec.period if before is not None and before.spec is not None else None
+    if kept is None:
+        return False
+    # A length back from today ends the day before it.
+    return relative_days(r, kept.end + timedelta(days=1)) == (kept.start, kept.end)
 
 
 def bare_recent(spec: QuerySpec, question: str | None) -> tuple[QuerySpec, list[Note]]:
@@ -319,11 +334,13 @@ def _lengths_unsaid(spec: QuerySpec, words: str | None, said: Note) -> QuerySpec
 
 
 def _year_said(year: int, question: str | None) -> bool:
-    """Whether the question (or the person's words an agent rewords) writes the year."""
-    from core.query.service_choice import person_words
+    """Whether the question (or the person's words an agent rewords, or their answer to a
+    question asked back) writes the year."""
+    from core.query.service_choice import person_words, told_words
 
-    said = [w for w in (question, person_words()) if w is not None]
-    return not said or any(re.search(rf"(?<!\d){year}(?!\d)", w) for w in said)
+    asked = [w for w in (question, person_words()) if w is not None]
+    said = (*asked, *told_words())
+    return not asked or any(re.search(rf"(?<!\d){year}(?!\d)", w) for w in said)
 
 
 def month_last_weeks(spec: QuerySpec | None, today: date) -> list[Note]:

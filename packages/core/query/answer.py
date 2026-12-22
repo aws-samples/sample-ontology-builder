@@ -174,6 +174,7 @@ from core.query.service_choice import (
     service_choice,
     service_gate,
     spec_columns,
+    told_as,
 )
 from core.query.settle import SenseReading, by_sense, settle
 from core.query.shared_names import shared_name_notes
@@ -788,25 +789,26 @@ def _by_spec(
     )
     sent_back: list[Note] = []
     try:
-        found, fell = _spec_path(
-            result,
-            question,
-            hinted,
-            engine=engine,
-            client=client,
-            model_id=model_id,
-            run_sql=run_sql,
-            today=today,
-            history=history,
-            answered=answered,
-            check=check,
-            on_step=on_step,
-            split=split,
-            part=part,
-            chosen=chosen,
-            fresh=fresh,
-            sent_back=sent_back,
-        )
+        with told_as(answered):
+            found, fell = _spec_path(
+                result,
+                question,
+                hinted,
+                engine=engine,
+                client=client,
+                model_id=model_id,
+                run_sql=run_sql,
+                today=today,
+                history=history,
+                answered=answered,
+                check=check,
+                on_step=on_step,
+                split=split,
+                part=part,
+                chosen=chosen,
+                fresh=fresh,
+                sent_back=sent_back,
+            )
         # What a reading was sent back for, said on what the path gave (coded notes).
         if sent_back:
             found = found.model_copy(update={"notes": [*found.notes, *sent_back]})

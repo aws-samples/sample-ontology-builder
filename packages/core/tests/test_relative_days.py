@@ -6,6 +6,7 @@ days for a question that says a relative period is read once more, to name the k
 
 import json
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -15,12 +16,14 @@ from core.analysis.athena import QueryResult
 from core.query.path import Path as LaterPath
 from core.query.path import PathAnswer, StatedPeriod
 from core.query.plan.periods import relative_days
+from core.query.previous_answer import PreviousAnswer, following
 from core.query.relative_days import (
     clock_of,
     data_clock,
     days_not_stated,
     resolved,
 )
+from core.query.service_choice import told_as
 from core.query.spec import Period, RelativePeriod, Stated
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -1201,6 +1204,99 @@ def test_a_bare_recent_drops_the_model_s_words_for_another_length():
     read, _ = resolved(SNAPSHOT, spec.model_copy(update={"reason": kept}), D(2026, 7, 29),
                        "최근 실패 업로드")  # fmt: skip
     assert read.reason == kept
+
+
+ASKED_BACK = "최근 실패 업로드 국가별"
+YEAR = (D(2025, 7, 29), D(2026, 7, 28))
+
+
+@pytest.mark.parametrize(
+    ("asked", "length", "reply", "days"),
+    [
+        # As the person said it, beside what else they answered in the same reply.
+        (("last_n_months", 12), "past 1 year", "4. Recently: the past 1 year.", YEAR),
+        (("last_n_months", 12), "지난 1년", "실패는 FAILED입니다. 지난1년으로 봐 주세요.", YEAR),
+        (("last_n_days", 90), "90日間", "直近90日間です", (D(2026, 4, 30), D(2026, 7, 28))),
+    ],
+)  # fmt: skip
+def test_a_length_told_when_recent_was_asked_back_is_the_person_s(asked, length, reply, days):
+    """Asked how far back "recently" goes, a person answered a year; the question, recorded
+    as first asked, says no length, and was answered over 30 days (BIRD-Interact vaccine_1)."""
+    spec = by_country(period_relative=rel(*asked, length=length))
+    with told_as(
+        [{"term": "실패", "meaning": "상태가 FAILED"}, {"term": "최근", "meaning": reply}]
+    ):
+        read, said = resolved(SNAPSHOT, spec, WED, ASKED_BACK)
+    assert (read.period.start, read.period.end) == days
+    assert "period.recent_default" not in {n.code for n in said}
+    # A length nobody said is still the writer's own.
+    for answered in (None, [], [{"term": "최근", "meaning": "가장 가까운 기간"}, {"term": "실패"}]):
+        with told_as(answered):
+            read, said = resolved(SNAPSHOT, spec, WED, ASKED_BACK)
+        assert (read.period.end - read.period.start).days == 29
+        assert said[0].code == "period.recent_default"
+
+
+def test_days_and_a_year_told_in_a_reply_are_stated():
+    july = by_country(period=Period(start=D(2026, 7, 1), end=JUL_END, quote="2026년 7월"))
+    december = by_country(period_relative=last_week_of(12, year=2025))
+    assert days_not_stated("국가별 매출", july)
+    with pytest.raises(PlanRefusal):
+        resolved(SNAPSHOT, december, WED, "12월 마지막 주 매출")
+    with told_as([{"term": "기간", "meaning": "2026년 7월로 해 주세요"}]):
+        assert not days_not_stated("국가별 매출", july)
+        # Another month than the one they told is not theirs.
+        june = july.period.model_copy(update={"quote": "2026년 6월"})
+        assert days_not_stated("국가별 매출", july.model_copy(update={"period": june}))
+        with pytest.raises(PlanRefusal):
+            resolved(SNAPSHOT, december, WED, "12월 마지막 주 매출")
+    with told_as([{"term": "12월", "meaning": "2025년입니다"}]):
+        read, _ = resolved(SNAPSHOT, december, WED, "12월 마지막 주 매출")
+    assert read.period.start == D(2025, 12, 29)
+
+
+def test_a_reply_s_length_reaches_the_sql_that_runs():
+    written = by_country(period_relative=rel("last_n_days", 90, length="90일"))
+    ran: list[str] = []
+    found = answer(
+        ASKED_BACK,
+        SNAPSHOT,
+        client=FakeModel(written.model_dump(mode="json")),
+        model_id="m",
+        run_sql=lambda *a: ran.append(a[1]) or result_rows(),
+        answered=[{"term": "최근", "meaning": "최근 90일", "asked": "meaning"}],
+        today=WED,
+    )
+    assert found.status == "answered" and len(ran) == 1
+    assert "2026-04-30" in ran[0] and "2026-06-29" not in ran[0]
+    assert not any("30일" in n.text for n in found.notes)
+
+
+def test_a_question_changing_an_answer_keeps_the_length_it_was_over():
+    """The words for its length are the question's before it, not this one's."""
+    before = by_country(period=Period(start=D(2026, 4, 30), end=D(2026, 7, 28)))
+    shown = PreviousAnswer(
+        question="최근 90일 매출", engine="queryspec", sql="SELECT 1", spec=before
+    )
+    for asked, clock, days in (
+        (rel("last_n_days", 90, length="90일"), WED, (D(2026, 4, 30), D(2026, 7, 28))),
+        # Asked again the day after, it is as long, not the same days.
+        (rel("last_n_days", 90, length="90일"), D(2026, 7, 30), (D(2026, 5, 1), D(2026, 7, 29))),
+        # Another length than the answer's is the writer's own.
+        (rel("last_n_days", 60, length="60일"), WED, (D(2026, 6, 29), D(2026, 7, 28))),
+        (rel("last_n_months", 3, length="3개월"), WED, (D(2026, 6, 29), D(2026, 7, 28))),
+    ):
+        with following(shown):
+            read, _ = resolved(
+                SNAPSHOT, by_country(period_relative=asked), clock, "국가별로 나눠줘"
+            )
+        assert (read.period.start, read.period.end) == days, asked
+    # With no answer before it, or one over no days, nothing is carried.
+    asked = by_country(period_relative=rel("last_n_days", 90, length="90일"))
+    for held in (None, replace(shown, spec=None), replace(shown, spec=by_country())):
+        with following(held):
+            read, _ = resolved(SNAPSHOT, asked, WED, "국가별로 나눠줘")
+        assert (read.period.end - read.period.start).days == 29
 
 
 def test_a_reason_s_dates_are_no_length():
