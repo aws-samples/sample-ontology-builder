@@ -127,6 +127,7 @@ from core.query.relative_days import (
     days_not_stated,
     month_last_weeks,
     resolved,
+    told_lengths,
 )
 from core.query.requested_service import requested_service
 from core.query.restricting_words import Unkept
@@ -174,7 +175,6 @@ from core.query.service_choice import (
     service_choice,
     service_gate,
     spec_columns,
-    told_as,
 )
 from core.query.settle import SenseReading, by_sense, settle
 from core.query.shared_names import shared_name_notes
@@ -789,26 +789,25 @@ def _by_spec(
     )
     sent_back: list[Note] = []
     try:
-        with told_as(answered):
-            found, fell = _spec_path(
-                result,
-                question,
-                hinted,
-                engine=engine,
-                client=client,
-                model_id=model_id,
-                run_sql=run_sql,
-                today=today,
-                history=history,
-                answered=answered,
-                check=check,
-                on_step=on_step,
-                split=split,
-                part=part,
-                chosen=chosen,
-                fresh=fresh,
-                sent_back=sent_back,
-            )
+        found, fell = _spec_path(
+            result,
+            question,
+            hinted,
+            engine=engine,
+            client=client,
+            model_id=model_id,
+            run_sql=run_sql,
+            today=today,
+            history=history,
+            answered=answered,
+            check=check,
+            on_step=on_step,
+            split=split,
+            part=part,
+            chosen=chosen,
+            fresh=fresh,
+            sent_back=sent_back,
+        )
         # What a reading was sent back for, said on what the path gave (coded notes).
         if sent_back:
             found = found.model_copy(update={"notes": [*found.notes, *sent_back]})
@@ -1675,7 +1674,8 @@ def _spec_path(
             state = state.mend(attempt, spec, guessed, "calendar")
             continue
         try:
-            period = read_period(state.snapshot, spec, today, question, chosen)
+            edits = authored.edit is not None and authored.edit.edits_previous
+            period = read_period(state.snapshot, spec, today, question, chosen, edits)
         except PeriodAsked as asked:
             # Which year of the data a period said without one means (relative_days).
             result.spec = spec
@@ -4722,7 +4722,12 @@ def _cascade(
         # outputs by the labels they are shown by (its SQL names them d0, m0); a number told
         # that its spec holds nowhere, whatever numbers of the code's own its SQL writes.
         told_said = told_parts.said(
-            snapshot, first.sql, mappings=False, shown=first.columns, spec=first.spec
+            snapshot,
+            first.sql,
+            mappings=False,
+            shown=first.columns,
+            spec=first.spec,
+            lengths=told_lengths(first.notes),
         )
         first = first.model_copy(update={"notes": [*first.notes, *told_said]})
     if fell is None or not goes_on(fell) or not later:

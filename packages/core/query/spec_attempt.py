@@ -257,8 +257,9 @@ def read_period(
     today: date,
     question: str,
     chosen: Sequence[str],
+    edits: bool = False,
 ) -> PeriodReading:
-    spec, notes = resolved(snapshot, spec, today, question, chosen)
+    spec, notes = resolved(snapshot, spec, today, question, chosen, edits=edits)
     return PeriodReading(spec, tuple(notes))
 
 

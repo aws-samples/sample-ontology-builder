@@ -275,14 +275,35 @@ def _asked_now(r: RelativePeriod) -> Note:
 RECENT_DAYS = 30
 
 
-def _length_said(r: RelativePeriod, question: str | None) -> bool:
+def _length_said(r: RelativePeriod, question: str | None, edits: bool) -> bool:
     """Whether the relative period's length is the question's: its n with the question's
-    words for it (or the person's reply when they were asked it: said_in), with none quoted
-    (a spec stored before they were asked, as written), or the length the answer before it
-    was over (_carried)."""
+    words for it, or the person's when it was asked back of them (_length_told), with none
+    quoted (a spec stored before they were asked, as written), or the length of the answer
+    it changes (`edits`: _carried)."""
     if r.n is None:
         return False
-    return r.length is None or said_in(r.length, question) or _carried(r)
+    return (
+        r.length is None
+        or said_in(r.length, question)
+        or _length_told(r.length)
+        or (edits and _carried(r))
+    )
+
+
+def _length_told(words: str) -> bool:
+    """Whether the person told this length of a question asked back (told_parts.told_here):
+    its number whole (7일 is not 27일's, nor 1년 2021년's), and no day of a date (7월 7일)."""
+    from core.query.told_parts import told_here
+
+    said = _saying(words)
+    return any(said.search(re.sub(r"\s+", "", _DATED.sub(" / ", told))) for told in told_here())
+
+
+def _saying(words: str) -> re.Pattern[str]:
+    """The words of a length in a text whose spacing is taken out: one starting with its
+    number is no other number's tail (7일 is not 17일's)."""
+    length = re.escape(re.sub(r"\s+", "", words))
+    return re.compile(rf"(?<!\d){length}" if words.strip()[:1].isdigit() else length)
 
 
 def _carried(r: RelativePeriod) -> bool:
@@ -292,18 +313,22 @@ def _carried(r: RelativePeriod) -> bool:
 
     before = previous_answer()
     kept = before.spec.period if before is not None and before.spec is not None else None
-    if kept is None:
+    if kept is None or kept.end == date.max:
         return False
     # A length back from today ends the day before it.
     return relative_days(r, kept.end + timedelta(days=1)) == (kept.start, kept.end)
 
 
-def bare_recent(spec: QuerySpec, question: str | None) -> tuple[QuerySpec, list[Note]]:
+def bare_recent(
+    spec: QuerySpec, question: str | None, edits: bool = False
+) -> tuple[QuerySpec, list[Note]]:
     """`spec` with a relative period of the last days or months read as the last
     RECENT_DAYS days when the question says no length of it (_length_said), and the note
     saying so; as it was otherwise."""
     r = spec.period_relative
-    if r is None or r.relative not in ("last_n_days", "last_n_months") or _length_said(r, question):
+    if r is None or r.relative not in ("last_n_days", "last_n_months"):
+        return spec, []
+    if _length_said(r, question, edits):
         return spec, []
     fixed = r.model_copy(update={"relative": "last_n_days", "n": RECENT_DAYS, "length": None})
     said = note("period.recent_default", days=str(RECENT_DAYS))
@@ -318,9 +343,7 @@ def _lengths_unsaid(spec: QuerySpec, words: str | None, said: Note) -> QuerySpec
     saying it is the note."""
     if not words:
         return spec
-    length = re.escape(re.sub(r"\s+", "", words))
-    # A length starting with its number is no other number's tail (7일 is not 17일's).
-    told = re.compile(rf"(?<!\d){length}" if words.strip()[:1].isdigit() else length)
+    told = _saying(words)
 
     def other(text: str) -> bool:
         return bool(told.search(re.sub(r"\s+", "", text)))
@@ -336,10 +359,11 @@ def _lengths_unsaid(spec: QuerySpec, words: str | None, said: Note) -> QuerySpec
 def _year_said(year: int, question: str | None) -> bool:
     """Whether the question (or the person's words an agent rewords, or their answer to a
     question asked back) writes the year."""
-    from core.query.service_choice import person_words, told_words
+    from core.query.service_choice import person_words
+    from core.query.told_parts import told_here
 
     asked = [w for w in (question, person_words()) if w is not None]
-    said = (*asked, *told_words())
+    said = (*asked, *told_here())
     return not asked or any(re.search(rf"(?<!\d){year}(?!\d)", w) for w in said)
 
 
@@ -415,6 +439,8 @@ _LABEL_DAY = r"(?:\d{4}\s*[-./]\s*)?\d{1,2}\s*[-./]\s*\d{1,2}|\d{1,2}\s*월\s*\d
 _LABEL_RANGE = re.compile(
     rf"(?<![\d/.\-])(?:{_LABEL_DAY})\s*[~\uff5e\u2013-]\s*(?:{_LABEL_DAY}|\d{{1,2}}\s*일)(?![\d/.\-])"
 )
+# A day written as a date, its year in words before it too: its number is no length.
+_DATED = re.compile(rf"(?<![\d/.\-])(?:\d{{4}}\s*년\s*)?(?:{_LABEL_DAY})(?![\d/.\-])")
 
 
 def _relabelled(measure: Measure, weeks: dict[str | None, tuple[date, date]]) -> Measure:
@@ -627,14 +653,17 @@ def resolved(
     today: date,
     question: str | None = None,
     chosen: Sequence[str] = (),
+    *,
+    edits: bool = False,
 ) -> tuple[QuerySpec, list[Note]]:
     """The spec with its relative period as the days it is, and the note saying them. A period said
     from a stated day (the definition table's period.from_day) is found from that day, the
-    question's words naming it (`question`) as a stated period's are."""
+    question's words naming it (`question`) as a stated period's are. `edits`: the question
+    changes the answer before it, whose length its period may keep (_carried)."""
     spec, weeks = month_last_week(spec, question, today, snapshot)
     if weeks:
         return spec, weeks
-    spec, recent = bare_recent(spec, question)
+    spec, recent = bare_recent(spec, question, edits)
     r = spec.period_relative
     if r is None:
         return spec, []
@@ -647,13 +676,24 @@ def resolved(
     asked = _asked(r)
     if clock != today:
         asked = note("relative.data_month", asked=asked, day=str(clock))
-    said = [*recent, note("period.relative", asked=asked, start=str(start), end=str(end))]
+    # Words of its length the question does not say and a reply does: what the answer read of
+    # that reply (told_lengths).
+    told = r.length if r.length and not said_in(r.length, question) else None
+    read = {"told": told} if told and _length_told(told) else {}
+    said = [*recent, note("period.relative", asked=asked, start=str(start), end=str(end), **read)]
     if covered := coverage(start, end, data_clock(snapshot, spec, today)):
         # A requested period past the data's newest day: the part it holds (the one cover
         # note, knowledge.sql.coverage), kept unless the compiler says its own (answer).
         said.append(note(covered[0], **covered[1]))
     period = Period(start=start, end=end, column=r.column)
     return spec.model_copy(update={"period": period, "period_relative": None}), said
+
+
+def told_lengths(notes: Sequence[Note]) -> list[str]:
+    """The words of the person's replies an answer's period was read from (resolved)."""
+    return [
+        str(n.params["told"]) for n in notes if n.code == "period.relative" and "told" in n.params
+    ]
 
 
 def data_span(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[date | None, date] | None:

@@ -219,22 +219,24 @@ def _unspaced(text: str) -> str:
 def said_in(quote: str, question: str | None) -> bool:
     """Whether `quote` is the question's own words, its spacing aside, or the person's when
     an agent asks in its own words (service_choice.person_words): a date the person said
-    that the agent's rewording left out is the question's too. So is what they answered to
-    a question asked back about it (told_words)."""
-    from core.query.service_choice import person_words, told_words
+    that the agent's rewording left out is the question's too."""
+    from core.query.service_choice import person_words
 
-    asked = [w for w in (question, person_words()) if w is not None]
-    return not asked or any(_unspaced(quote) in _unspaced(w) for w in (*asked, *told_words()))
+    said = [w for w in (question, person_words()) if w is not None]
+    return not said or any(_unspaced(quote) in _unspaced(w) for w in said)
 
 
 def check_quote(period: Period, question: str | None) -> None:
     """A stated period is the question's own words (a substring of it, its spacing aside:
-    "2026-06-10~2026-06-21" quotes "2026-06-10 ~ 2026-06-21") naming its year (states_year).
+    "2026-06-10~2026-06-21" quotes "2026-06-10 ~ 2026-06-21"), or the person's when it was
+    asked back of them (told_parts.told_here), naming its year (states_year).
     Without a quote (a spec stored before quotes were asked) nothing is checked here."""
+    from core.query.told_parts import told_here
+
     quote = period.quote
     if quote is None:
         return
-    if not said_in(quote, question):
+    if not any(said_in(quote, words) for words in (question, *told_here())):
         raise ResolveError("period.quote_not_asked", quote=quote)
     if not states_year(period):
         raise ResolveError("period.quote_without_year", quote=quote)

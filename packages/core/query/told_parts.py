@@ -350,6 +350,22 @@ def current_replies() -> tuple[str, ...]:
     return tuple(dict.fromkeys(reply_of(a.meaning) for a in current))
 
 
+def told_here() -> tuple[str, ...]:
+    """What the person told of this question, in their own words (reply_of): in reply to what
+    it asked back, or in a turn before it of a word it says. A question is recorded as first
+    asked: a period given in a reply is in these alone ("how far back is recently?", "the
+    past year"). A model's reading of a reply is none of theirs."""
+    asked = _asked.get()
+    return tuple(
+        dict.fromkeys(
+            words
+            for a in _answered.get()
+            if (words := reply_of(a.meaning))
+            and (not a.earlier or bool(asked and _asks_for(a.term, asked[0])))
+        )
+    )
+
+
 def in_hand(
     snapshot: KnowledgeSnapshot, *, documents: bool = True, earlier: bool = True
 ) -> list[Told]:
@@ -397,6 +413,10 @@ def in_hand(
 
 def _flat(text: str) -> str:
     return " ".join(text.casefold().split())
+
+
+def _unspaced(text: str) -> str:
+    return "".join(text.casefold().split())
 
 
 def _forms(value: str) -> set[str]:
@@ -1188,6 +1208,7 @@ def said(
     mappings: bool = True,
     shown: Sequence[str] = (),
     spec: QuerySpec | None = None,
+    lengths: Sequence[str] = (),
 ) -> list[Note]:
     """What an answer says of the definitions in hand its SQL does not hold (unheld), and
     each assumption of this analysis it computed with (assumed). `mappings` false: a SQL
@@ -1198,7 +1219,9 @@ def said(
     a row cap): a number of the person's answer the spec holds nowhere (spec_unheld) is
     said unheld whatever the SQL writes besides, unless it is a column's own
     (_named_numbers): a number told that no field of the spec could write, left as it was,
-    is said not applied, never silently."""
+    is said not applied, never silently. `lengths`: the person's words its period's length
+    was read from (relative_days.told_lengths): their number is held by the period, whose
+    days are what the SQL writes."""
     definitions = in_hand(snapshot)
     found = [
         u
@@ -1212,6 +1235,14 @@ def said(
             for u in spec_unheld(snapshot, spec)
             if u not in found and float(u.missing) not in named
         ]
+    of_period = {
+        (d.term, f"{n:g}")
+        for words in lengths
+        for d in definitions
+        if _unspaced(words) in _unspaced(d.words)
+        for n in numbers(words)
+    }
+    found = [u for u in found if u.kind != "number" or (u.term, u.missing) not in of_period]
     return [*(u.note() for u in found), *assumed(definitions, sql)]
 
 
