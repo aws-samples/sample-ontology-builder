@@ -898,6 +898,21 @@ class QuestionRunner(TermLearning, NewestData):
             setattr(error, SPENT, (spent.tokens, billed.bytes))
             raise
 
+    def wake(self, event: dict[str, Any]) -> dict[str, Any]:
+        """What every question of the project reads first, read before one is asked: the
+        process that answers it has started, its clients are made and their connections
+        open, and the knowledge is kept (artifacts). It asks no model and queries no data,
+        and what it cannot read the question reads for itself."""
+        project_id = event["project_id"]
+        self.model_client()
+        if self.knowledge_search is not None:
+            self.knowledge_search.warm(project_id)
+        try:
+            version = self.snapshot(project_id).version
+        except LookupError:  # no knowledge in use yet
+            return {"awake": True}
+        return {"awake": True, "version": version}
+
     def through(self, wrap: Callable[[Any], Any]) -> QuestionRunner:
         """This runner, every model client it makes wrapped by `wrap`."""
         made, asked, patient = copy(self), self.model_client, self.patient_client

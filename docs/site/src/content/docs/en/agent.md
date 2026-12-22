@@ -146,6 +146,10 @@ The turn is accepted by the API, not by the runtime. The request carries a `requ
 
 The runtime accepts only the ID of a stored turn. It refuses with `agent.off` (409) when the agent turn does not apply to the project and the person.
 
+#### Woken Before the First Question
+
+A runtime session that has not been used for a while and an idle question worker each take several seconds to start. The web asks for both when a person opens the chat, comes back to it or begins to write, at most once in five minutes per project: `{"action": "wake", "project_id"}` in the session their questions use. The answerer checks that the person is a member and starts the question worker without waiting for it, at most once a minute per project. The worker makes its clients and reads the project's knowledge. No model is called, no data is queried and nothing about the project is returned. A wake that fails is ignored: the question starts what it needs itself. A runtime run locally is not woken.
+
 ### Tools
 
 The model is offered 15 of the 21 MCP tools, with the schemas of the MCP server:

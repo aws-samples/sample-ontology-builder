@@ -35,6 +35,7 @@ import {
 import type { AnswerTrace } from '../source/knowledge-search';
 import { useKnowledge } from '../../lib/useKnowledge';
 import { useAgentAvailability } from '../../lib/useAgentAvailability';
+import { useAgentWake } from '../../lib/useAgentWake';
 import { AnswerExplorer } from './AnswerExplorer';
 import { documentAnswerPassages } from './document-references';
 import type { SlotActions } from './AnswerSlot';
@@ -157,6 +158,7 @@ export function Conversation({
     accessEpoch,
   } = useQuestionLifecycle({ projectId, enabled, current, setCurrent, model, setText, useAgent });
   const availability = useAgentAvailability(projectId, current, useAgent && enabled);
+  useAgentWake(projectId, useAgent && enabled, text !== '');
   const { hosts: choiceHosts, refFor: choiceHostRef } = useRequestHosts();
   const { hosts: responseHosts, refFor: responseHostRef } = useRequestHosts();
   const last = thread.at(-1);

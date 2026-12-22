@@ -23,6 +23,7 @@ from application.settings import Settings, get_settings
 from knoria_answerer.agent_stream import AgentServices
 from knoria_answerer.agent_stream import stream as agent_stream
 from knoria_answerer.stream import Services, ask
+from knoria_answerer.wake import wake
 from knoria_api.agent_setup import agent_backend
 from knoria_api.auth import Authenticator, Unauthenticated, build_authenticator
 
@@ -86,6 +87,12 @@ async def invoke(payload: dict[str, Any], context: RequestContext) -> AsyncItera
             principal.sub,
             str(payload.get("project_id", "")),
             str(payload.get("turn_id", "")),
+        ):
+            yield event
+        return
+    if payload.get("action") == "wake":
+        async for event in wake(
+            agent_services(), principal.sub, str(payload.get("project_id", ""))
         ):
             yield event
         return

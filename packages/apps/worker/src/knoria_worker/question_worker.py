@@ -1,26 +1,24 @@
-"""The MCP question worker admits only server-stored question IDs, never analysis/erase actions."""
+"""The MCP question worker admits only server-stored question IDs, never analysis/erase actions,
+and being woken for a project before one of its questions comes."""
 
 from typing import Any
 
 from knoria_worker.analysis_worker import handler as run
 
+# What each action it admits is told, all of it and nothing else.
+_ADMITTED = {"ask": ("project_id", "question_id"), "wake": ("project_id",)}
+
 
 def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    action = event.get("action") if isinstance(event, dict) else None
+    told = _ADMITTED.get(action) if isinstance(action, str) else None
     if (
-        not isinstance(event, dict)
-        or set(event) != {"action", "project_id", "question_id"}
-        or event["action"] != "ask"
+        told is None
+        or set(event) != {"action", *told}
         or any(
             not isinstance(event[name], str) or not 1 <= len(event[name].strip()) <= 240
-            for name in ("project_id", "question_id")
+            for name in told
         )
     ):
         raise ValueError("the question worker accepts only stored question IDs")
-    return run(
-        {
-            "action": "ask",
-            "project_id": event["project_id"],
-            "question_id": event["question_id"],
-        },
-        context,
-    )
+    return run({"action": action, **{name: event[name] for name in told}}, context)

@@ -1766,6 +1766,7 @@ ACTIONS = {
     "document_publish": lambda: _documents().publish,
     "document_fail": lambda: _documents().fail,
     "ask": lambda: _questions().run,
+    "wake": lambda: _questions().wake,
     "measure": lambda: _measure,
     "delete_project": lambda: _delete_project,
     "compare": lambda: _compare,

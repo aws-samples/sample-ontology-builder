@@ -39,6 +39,15 @@ class LambdaQuestionStarter:
             ),
         )
 
+    def wake(self, project_id: str) -> None:
+        """The worker started, and what its questions of the project read first read,
+        before one is asked (QuestionRunner.wake)."""
+        self._lambda.invoke(
+            FunctionName=self._name,
+            InvocationType="Event",
+            Payload=json.dumps({"action": "wake", "project_id": project_id}),
+        )
+
     def compare(self, question: Question) -> None:
         self._lambda.invoke(
             FunctionName=self._name,

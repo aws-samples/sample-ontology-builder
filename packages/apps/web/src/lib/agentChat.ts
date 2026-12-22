@@ -94,9 +94,11 @@ export type AgentConnection = 'connecting' | 'live' | 'disconnected' | 'closed';
 
 type Receipt = { turn: AgentTurn; question: Question };
 let enabled = false;
+let deployed = false;
 let url = invocationsOf('answerer', undefined);
 export function setAgentChat(arn: string | undefined, on: boolean | undefined) {
   url = invocationsOf('answerer', arn);
+  deployed = arn !== undefined;
   enabled = on === true;
 }
 export const agentChat = () => enabled;
@@ -112,6 +114,27 @@ export function mergeTurns(incoming: AgentTurn[], kept: AgentTurn[]): AgentTurn[
     turns.set(turn.id, turn);
   }
   return [...turns.values()];
+}
+
+/** How long one wake is good for: a worker with nothing to answer is kept some minutes. */
+const WAKE_HOLDS_MS = 5 * 60_000;
+const woken = new Map<string, number>();
+
+/**
+ * Starts the deployed answerer and its question worker before a question needs them: a
+ * session's first question waited for both. One that fails is no loss (the question starts
+ * them itself), so nothing is said of it. A runtime run locally does not sleep.
+ */
+export function wakeAgent(project: string) {
+  if (!deployed || Date.now() - (woken.get(project) ?? -Infinity) < WAKE_HOLDS_MS) return;
+  woken.set(project, Date.now());
+  void invokeRuntime(
+    url,
+    runtimeSession('answerer', project),
+    { action: 'wake', project_id: project },
+    () => {},
+    '',
+  ).catch(() => woken.delete(project));
 }
 
 const base = (project: string) => `/projects/${encodeURIComponent(project)}/chat`;

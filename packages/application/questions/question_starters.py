@@ -18,6 +18,9 @@ class QuestionStarter(Protocol):
     def compare(self, question: Question) -> None:
         """Answer the question through Ontop too, beside the answer it has."""
 
+    def wake(self, project_id: str) -> None:
+        """What answers the project's questions started before one is asked."""
+
 
 def comparing(question: Question) -> bool:
     """Whether its comparison through Ontop is under way."""
@@ -50,6 +53,9 @@ class InlineQuestionStarter:
             question.id,
             lambda q: q.model_copy(update={"ontop": none}),
         )
+
+    def wake(self, project_id: str) -> None:
+        """Nothing sleeps here: questions are answered in this process."""
 
 
 class BackgroundQuestionStarter(InlineQuestionStarter):
