@@ -24,6 +24,9 @@ class NoWorker:
     def compare(self, question: Question) -> None:
         raise RuntimeError("평가의 질문은 평가 안에서 답합니다.")
 
+    def wake(self, project_id: str) -> None:
+        raise RuntimeError("평가의 질문은 평가 안에서 답합니다.")
+
 
 @cache
 def _agent() -> EvaluationAgent:

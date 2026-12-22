@@ -5196,7 +5196,8 @@ def _said_by_a_later_path(first: Answer, passed: list[Fallthrough]) -> str:
     Ontop이 매핑만으로 …" ended English answers). So where it stepped aside for the path
     that wrote the answer a follow-up edits, refused for a want the code did not find
     (SPEC_UNVERIFIED), or was not asked (SPEC_ASIDE): its words are of its own routing, a
-    claim of the catalog, or none."""
+    claim of the catalog, or none. Where none refused it so and the path asked last did not
+    finish (cut off, out of time, no query, a failed run), that is why (unanswered.py)."""
     if first.status == "answered" or not passed:
         return ""
     if passed[0].kind not in ("shape", FOLLOWS_ELSEWHERE) and passed[0].code not in (
@@ -5204,10 +5205,15 @@ def _said_by_a_later_path(first: Answer, passed: list[Fallthrough]) -> str:
         SPEC_ASIDE,
     ):
         return ""
+    from core.query.unanswered import ended_words
+
+    unfinished = ended_words(passed[-1])
     for fell in reversed(passed[1:]):
         if fell.kind == "not_answerable" and not fell.code and fell.reason.strip():
+            if unfinished and fell.refused_for == "shape":
+                continue  # what its own query language cannot say, not what the data lacks
             return fell.reason.strip()
-    return ""
+    return unfinished
 
 
 def _sent_word_asked(

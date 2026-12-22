@@ -254,6 +254,77 @@ _SAID: dict[str, dict[str, str]] = {
         "en": "This question's calculation cannot be expressed yet, so it was not answered.",
         "ja": "この質問の計算の形はまだ表現できないため、回答できませんでした。",
     },
+    # What ended the path that writes the SQL itself, after no other could express the
+    # calculation (unanswered.ended_words): not that it cannot be calculated.
+    "unwritten_length": {
+        "ko": (
+            "계산할 SQL을 쓰는 중 모델의 답이 길이 한도에 닿아 끝내지 못했습니다. 질문을 나누어 "
+            "다시 물어 주세요."
+        ),
+        "en": (
+            "The model reached its length limit while writing the SQL for this calculation, so "
+            "it was not finished. Please split the question and ask again."
+        ),
+        "ja": (
+            "計算用のSQLを書いている途中でモデルの回答が長さの上限に達し、終えられませんでした。"
+            "質問を分けてもう一度お尋ねください。"
+        ),
+    },
+    "unwritten_time": {
+        "ko": (
+            "계산할 SQL을 정해진 시간 안에 다 쓰지 못했습니다. 질문을 나누거나 잠시 뒤 다시 물어 "
+            "주세요."
+        ),
+        "en": (
+            "The SQL for this calculation was not finished in time. Please split the question, "
+            "or ask again in a moment."
+        ),
+        "ja": (
+            "計算用のSQLを時間内に書き終えられませんでした。質問を分けるか、しばらくしてから"
+            "もう一度お尋ねください。"
+        ),
+    },
+    "unwritten_busy": {
+        "ko": "모델에 요청이 많아 계산을 마치지 못했습니다. 잠시 뒤 다시 물어 주세요.",
+        "en": ("The model was too busy to finish this calculation. Please ask again in a moment."),
+        "ja": (
+            "モデルが混み合っていて計算を終えられませんでした。しばらくしてからもう一度"
+            "お尋ねください。"
+        ),
+    },
+    "unwritten": {
+        "ko": "모델이 실행할 SQL을 내지 않아 계산하지 못했습니다. 다시 물어 주세요.",
+        "en": "The model gave no SQL to run, so nothing was calculated. Please ask again.",
+        "ja": (
+            "モデルが実行するSQLを返さなかったため、計算できませんでした。もう一度お尋ねください。"
+        ),
+    },
+    "sql_failed": {
+        "ko": "계산할 SQL을 썼지만 실행되지 않아 답하지 못했습니다.",
+        "en": "The SQL written for this calculation did not run, so it was not answered.",
+        "ja": "計算用のSQLを書きましたが実行できず、回答できませんでした。",
+    },
+    "scan_stopped": {
+        "ko": (
+            "데이터를 읽는 한도를 넘어 계산을 멈췄습니다. 기간이나 대상을 좁혀 다시 물어 주세요."
+        ),
+        "en": (
+            "The calculation was stopped at its limit on the data it may read. Please narrow "
+            "the period or the subject and ask again."
+        ),
+        "ja": (
+            "読み取れるデータ量の上限を超えたため、計算を止めました。期間や対象を絞って"
+            "もう一度お尋ねください。"
+        ),
+    },
+    "premise_unmet": {
+        "ko": "계산이 기대는 전제를 지금 데이터에서 확인하지 못해 답을 확정하지 못했습니다.",
+        "en": (
+            "What the calculation rests on could not be confirmed in the data as it is now, so "
+            "no answer was settled."
+        ),
+        "ja": ("計算の前提を現在のデータで確認できなかったため、回答を確定できませんでした。"),
+    },
     "plan_failed": {
         "ko": "이 질문의 계산을 만드는 중 오류가 나 이 경로로 답하지 못했습니다.",
         "en": "An error occurred while building this question's calculation, so this path "
