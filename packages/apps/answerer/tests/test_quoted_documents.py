@@ -167,6 +167,9 @@ def test_they_still_are_once_their_rows_were_compacted():
     [
         split(listed=("one",)),  # named, its result not here
         split({"question_id": "one", "status": "running"}),
+        # No figure came of it: what the question asked alone could not be cited for either.
+        split({"question_id": "one", "status": "failed", "error": "timed out"}),
+        split({"question_id": "one", "status": "cancelled"}),
         split(answered(question="someone-else")),
     ],
 )

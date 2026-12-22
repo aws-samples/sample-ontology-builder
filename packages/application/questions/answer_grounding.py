@@ -88,7 +88,8 @@ def parts_read(turn) -> list[str]:
     this turn read as get_question would have given it, so a section may cite it by its ID
     at once. Until 2026-12-23 only the question asked could be cited: five of the six split
     turns kept had their answer refused, read each part again and wrote the same answer. A
-    part listed without its result has not been read."""
+    part listed without its result has not been read, and one that failed or was stopped has
+    none: a calculation asked alone is no basis either then (references)."""
     messages = getattr(turn, "messages", None) or []
     results = [r for r in tool_results(messages) if isinstance(r, dict)]
     parts = [p for r in results for p in r.get("part_results") or [] if isinstance(p, dict)]
@@ -96,7 +97,7 @@ def parts_read(turn) -> list[str]:
         str(part["question_id"])
         for part in parts
         if part.get("question_id") in turn.question_ids
-        and part.get("status") not in {None, "running"}
+        and part.get("status") not in {None, "running", "failed", "cancelled"}
     ]
 
 
