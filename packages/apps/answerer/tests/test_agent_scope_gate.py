@@ -92,6 +92,8 @@ def test_agent_waits_at_a_five_scope_gate_then_runs_only_explicitly_selected_que
     assert app.state.questions.get(connected, bypass_call.question_id) is None
     gate = app.state.questions.get(connected, planning_call.question_id)
     assert gate.status == "needs_clarification" and gate.parts == []
+    # Nor is it named to a reader of the turn, who would wait for a result of it.
+    assert first.result_ids() == [gate.id] == first_events[-2]["question"]["parts"]
     selection = gate.answer.scope_selection
     assert selection is not None
     assert [part.question for part in selection.parts] == offered

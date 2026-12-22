@@ -1943,6 +1943,12 @@ class AgentLoop:
                 turn.text = "\n\n".join(
                     [*turn.answered_texts, *call.result.get("answered_parts", []), asking]
                 )
+                # A data question of this response not sent, for the person to choose first,
+                # names no result: with its recorded id kept, a reader of the turn asked for
+                # that result again and again (the web, every 2 s).
+                for unsent in turn.calls:
+                    if unsent.started_at is None and unsent.question_id not in turn.question_ids:
+                        unsent.question_id = ""
                 return False
             if call.result and call.result.get("status") == "cancelled":
                 raise StopTurn()
