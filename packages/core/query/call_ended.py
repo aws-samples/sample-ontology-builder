@@ -63,12 +63,19 @@ def called(response: dict[str, Any], tool: str) -> dict[str, Any] | None:
     return None if stopped(response) else _call(response, tool)
 
 
+def why_ended(response: dict[str, Any], tool: str, *, malformed: bool = False) -> str:
+    """Why a response has no answer to read (`malformed`: it called `tool`, in a form that
+    did not hold)."""
+    stop = str(response.get("stopReason") or "")
+    return _BY_STOP.get(stop) or (MALFORMED if malformed or _begun(response) else NO_CALL)
+
+
 def ended(response: dict[str, Any], tool: str, *, malformed: bool = False) -> Ended:
-    """How a response with no answer to read ended (`malformed`: it called `tool`, in a form
-    that did not hold), noted on the path's span as well."""
+    """How a response with no answer to read ended (why_ended), noted on the path's span as
+    well."""
     stop = str(response.get("stopReason") or "")
     call = _call(response, tool) is not None
-    why = _BY_STOP.get(stop) or (MALFORMED if malformed or _begun(response) else NO_CALL)
+    why = why_ended(response, tool, malformed=malformed)
     tokens = tokens_of(response.get("usage") or {})
     annotate(unanswered=why, stop=stop, called=call, output_tokens=tokens["output"])
     return Ended(why, stop, call, tokens)

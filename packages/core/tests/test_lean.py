@@ -17,6 +17,7 @@ from core.query import direct, sparql
 from core.query.answer import answer
 from core.query.asked_outputs import UNWRITTEN_FORM, AskedOutput
 from core.query.catalog_lacks import holding
+from core.query.chosen_call import told_to_call
 from core.query.engines import ReplayEngine
 from core.query.explore import Explore
 from core.query.lean import Lean, askable, fresh
@@ -80,13 +81,15 @@ def test_the_sql_writer_records_why_it_refuses_only_when_asked_lean(explore):
         "data",
         ["payments.method"],
     )
-    # The rest of the request is the same to the byte.
+    # The rest of the request is the same to the byte, but that a writer that could be
+    # forced to call its tool is told to (chosen_call); one that may look never was.
     for request in (told.sent[0], lean.sent[0]):
         for tool in request["toolConfig"]["tools"]:
             schema = tool["toolSpec"]["inputSchema"]["json"]
             for name in ("refused_for", "lacks"):
                 schema["properties"].pop(name, None)
-    assert json.dumps(told.sent[0]) == json.dumps(lean.sent[0])
+    before = told.sent[0] if explore else told_to_call(told.sent[0], "record_sql")
+    assert json.dumps(before) == json.dumps(lean.sent[0])
 
 
 def test_the_sparql_writer_records_why_it_refuses_only_when_asked_lean():
@@ -101,7 +104,7 @@ def test_the_sparql_writer_records_why_it_refuses_only_when_asked_lean():
 
     asked = ("q", SNAPSHOT, Model(), "m", TODAY)
     sparql.to_sparql(*asked)
-    got, _ = sparql.to_sparql(*asked, refusals=True)
+    got, _ = sparql.to_sparql(*asked, lean=True)
 
     assert not {"refused_for", "lacks"} & fields_of(seen[0], "record_sparql")
     assert {"refused_for", "lacks"} <= fields_of(seen[1], "record_sparql")

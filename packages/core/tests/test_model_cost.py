@@ -68,15 +68,15 @@ def test_a_model_without_a_price_is_said_unknown_not_priced_as_another():
     assert usd(tokens_of(USAGE), "") is None
 
 
-def test_the_question_paths_count_what_they_wrote(monkeypatch):
+def test_the_question_paths_count_what_they_wrote():
+    today = date(2026, 9, 30)
     spec = {"query_spec": by_country().model_dump(mode="json")}
-    _, said = intent.to_spec("매출", SNAPSHOT, Cold(spec), "m", date(2026, 9, 30))
-    assert said["written"] == 40_000
-
-    for module in (sparql, direct):
-        sources = [n for n in dir(module) if n.startswith("_tokens") or n == "tokens_of"]
-        assert "tokens_of" in sources, module.__name__  # the one reading of usage
-    assert "tokens_of" in dir(review)
+    refused = {"answerable": False, "reason": "없음"}
+    _, by_spec = intent.to_spec("매출", SNAPSHOT, Cold(spec), "m", today)
+    _, by_sparql = sparql.to_sparql("매출", SNAPSHOT, Cold(refused), "m", today)
+    _, by_sql = direct.write_sql("매출", SNAPSHOT, Cold(refused), "m", today)
+    assert by_spec["written"] == by_sparql["written"] == by_sql["written"] == 40_000
+    assert "tokens_of" in dir(review)  # the one reading of usage
 
 
 def test_the_reports_price_by_the_same_table():

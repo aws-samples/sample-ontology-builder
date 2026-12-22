@@ -21,10 +21,11 @@ import re
 import threading
 from collections.abc import Iterable, Iterator
 from datetime import date
+from functools import partial
 from itertools import batched
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError
 from pydantic.json_schema import SkipJsonSchema
 from rdflib import RDF, Literal, URIRef, Variable
 from rdflib.namespace import XSD
@@ -32,7 +33,7 @@ from rdflib.plugins.sparql import prepareQuery
 from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib.term import Identifier
 
-from core.bedrock import READING_ANSWER_TOKENS, tokens_of
+from core.bedrock import READING_ANSWER_TOKENS
 from core.knowledge.counted import counted_entity
 from core.knowledge.definitions import catalog_marks
 from core.knowledge.labels import table_labels
@@ -55,6 +56,7 @@ from core.query.asked_outputs import (
 )
 from core.query.call_ended import CUT_OFF as CUT
 from core.query.call_ended import called, ended
+from core.query.chosen_call import one_call
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.execution_trace import mark
@@ -66,6 +68,7 @@ from core.query.path import UNDEFINED_FIELD, StatedPeriod, Undefined
 from core.query.prompt_knowledge import description_shown
 from core.query.restricting_words import RESTRICTING_FIELD, Restricting
 from core.query.said import SAID_FIELD, Said
+from core.query.tooluse import decoded
 from core.query.trim import TRIM_ORDER, Fitted, fit
 from core.query.untold_values import Given, given
 from core.stopping import answered_after
@@ -424,7 +427,7 @@ def to_sparql(
     fitted: Fitted | None = None,
     periods: tuple[StatedPeriod, ...] = (),
     repair: tuple[str, str] | None = None,
-    refusals: bool = False,
+    lean: bool = False,
 ) -> tuple[SparqlAnswer, dict[str, int]]:
     """One model call; what it writes goes back once with what is wrong: SPARQL that
     does not parse, values not written as their columns hold them, no SPARQL for an
@@ -437,7 +440,8 @@ def to_sparql(
     question's relative periods with the days code found (path.StatedPeriod). `repair`:
     SPARQL written before and what its SQL was found to miss (the default filter the
     path requires: application/questions/paths.py), told as the turn it answers.
-    `refusals`: it records why it refuses by kind (lean.RefusedFields)."""
+    `lean`: it records why it refuses by kind (lean.RefusedFields), and is told to call its
+    tool, not forced to (chosen_call)."""
     from core.query.alike_tables import selection_payload
     from core.query.asked_words import reader_payload
     from core.query.partitioned_scope import payload as partitioned_payload
@@ -491,7 +495,7 @@ def to_sparql(
             mark("path.yielded", path="ontop")
             return _failed(ANSWERED_AFTER, ANSWERED_AFTER_SAID), tokens
         written, used, cut = _write(
-            shown, system_for(snapshot), client, model_id, messages, refusals=refusals
+            shown, system_for(snapshot), client, model_id, messages, lean=lean
         )
         written._sent_back = list(sent)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
@@ -595,26 +599,27 @@ def _write(
     model_id: str,
     messages: list[dict[str, Any]],
     *,
-    refusals: bool = False,
+    lean: bool = False,
 ) -> tuple[SparqlAnswer, dict[str, int], bool]:
     """The model's answer, its tokens, and whether it was cut off at the output limit."""
-    tool = with_refused_fields(tool_spec()) if refusals else tool_spec()
-    response = converse_within(
-        client,
-        "sparql",
-        modelId=model_id,
-        system=[
-            {"text": system},
-            BLOCK,
-            *fitted.blocks(),
-        ],
-        messages=messages,
-        toolConfig={"tools": [tool], "toolChoice": {"tool": {"name": "record_sparql"}}},
-        # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
-        inferenceConfig={"maxTokens": READING_ANSWER_TOKENS},
+    response, tokens = one_call(
+        partial(converse_within, client, "sparql"),
+        {
+            "modelId": model_id,
+            "system": [
+                {"text": system},
+                BLOCK,
+                *fitted.blocks(),
+            ],
+            "messages": messages,
+            # No sampling setting: the model refuses `temperature` (phase 3 measures what
+            # varies).
+            "inferenceConfig": {"maxTokens": READING_ANSWER_TOKENS},
+        },
+        with_refused_fields(tool_spec()) if lean else tool_spec(),
+        told=lean,
+        holds=_in_form,
     )
-    usage = response.get("usage", {})
-    tokens = tokens_of(usage)
     call = called(response, "record_sparql")
     if call is None:
         how = ended(response, "record_sparql")
@@ -623,7 +628,22 @@ def _write(
         # The model's call gave nothing: a failure of the writing, coded by how it ended,
         # never the path saying the data cannot answer.
         return _failed(f"sparql.{how.why}", "모델이 SPARQL을 쓰지 않았습니다."), tokens, False
-    return SparqlAnswer.model_validate(call["input"]), tokens, False
+    return _read(call["input"]), tokens, False
+
+
+def _read(given: Any) -> SparqlAnswer:
+    """The answer a call's input holds; a list it wrote as JSON text is that list."""
+    try:
+        return SparqlAnswer.model_validate(given)
+    except ValidationError:
+        return SparqlAnswer.model_validate(decoded(given))
+
+
+def _in_form(given: Any) -> bool:
+    try:
+        return _read(given) is not None
+    except ValidationError:
+        return False
 
 
 _COUNTED_ROW = re.compile(r"\bCOUNT\s*\(\s*(?:DISTINCT\s+)?(\?\w+|\*)\s*\)", re.IGNORECASE)

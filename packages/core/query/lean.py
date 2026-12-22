@@ -19,8 +19,9 @@ it holds itself, never by a path's words:
   the engine says something it had not said before (`fresh`).
 
 For the second, a path that writes its own query records why it refuses by kind, as the
-QuerySpec does (QuerySpec.refused_for, lacks). The fields are in its tool only where this
-is on: off, every request is what it was."""
+QuerySpec does (QuerySpec.refused_for, lacks). And each is told to call its tool for the
+query, not held to the tool's schema as it writes (chosen_call). Both only where this is
+on: off, every request is what it was."""
 
 import re
 import time

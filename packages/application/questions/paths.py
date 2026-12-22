@@ -257,7 +257,7 @@ def sparql_path(
             fitted=fitted,
             periods=periods,
             repair=repair,
-            refusals=lean is not None,
+            lean=lean is not None,
         )
         if written._failure:
             # Refused by the loop itself (a repair that came back wrong again, an answer
