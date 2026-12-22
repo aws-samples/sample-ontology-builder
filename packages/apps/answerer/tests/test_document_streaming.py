@@ -357,10 +357,13 @@ def test_what_was_shown_as_it_was_written_is_never_asked_again(app, client, as_u
     ended = snapshots(events)[-1]
     assert ended["status"] == "completed", ended.get("error")
     assert model.client.asked == 1 and model.shown == [True]
-    assert [s["text"] for s in ended["published_sections"]] == [price["text"]]
     turn = app.state.agent_service.get(p, receipt["turn"]["id"], "alice")
     said, missing = turn.text.split("\n\n")
     assert said.endswith(price["text"]) and missing.endswith(": The number sold")
+    # A page shows the sections it was sent, not the text: the line is one of them.
+    assert [s["text"] for s in ended["published_sections"]] == [price["text"], missing]
+    shown = [e["turn"]["published_sections"] for e in events if e["type"] == "agent_turn"]
+    assert all(s == ended["published_sections"][: len(s)] for s in shown)
 
 
 def test_a_queued_section_newer_than_the_read_checkpoint_is_rechecked_before_delivery(

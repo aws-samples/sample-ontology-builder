@@ -533,9 +533,22 @@ class AgentLoop:
                 "en": "Requested parts not yet verified",
                 "ja": "まだ確認できていない依頼内容",
             }
-            turn.text += "\n\n" + labels.get(turn.response_language or "ko", labels["ko"])
+            line = labels.get(turn.response_language or "ko", labels["ko"])
             if missing:
-                turn.text += ": " + "; ".join(missing)
+                line += ": " + "; ".join(missing)
+            turn.text += "\n\n" + line
+            if shown := getattr(turn, "published_sections", None):
+                # A page that was sent sections shows them alone: the line is one more,
+                # after them.
+                shown.append(
+                    PublishedSection(
+                        id=f"{turn.composition_id}:{len(shown)}",
+                        index=len(shown),
+                        text=line,
+                        kinds=shown[-1].kinds,
+                        references=[],
+                    )
+                )
         turn.completion_ready = True
         turn.answer_check_pending, turn.answer_check_call = False, ""
         await self.checkpoint(turn)
