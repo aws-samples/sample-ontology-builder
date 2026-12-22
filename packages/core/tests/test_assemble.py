@@ -752,6 +752,15 @@ DAYS = [f"2024-07-{d:02}" for d in range(1, 29)]
         [d.replace("-", "") for d in DAYS],
         [f"{d}T09:30:00Z" for d in DAYS],
         [f"{d.replace('-', '')}093000" for d in DAYS],
+        # Whatever time follows the eight digits, the queries read them.
+        [f"{d.replace('-', '')}09" for d in DAYS],
+        [f"{d.replace('-', '')}0930" for d in DAYS],
+        [f"{d.replace('-', '')}T093000" for d in DAYS],
+        [f"{d.replace('-', '')} 09:30:00" for d in DAYS],
+        [f"{d.replace('-', '')}093000123" for d in DAYS],
+        # An end still open is no day, however many rows hold it.
+        [*(d.replace("-", "") for d in DAYS), ("99999999", 400)],
+        [*DAYS, ("9999-99-99", 400), ("9999-12-31", 400)],
         # Both forms the queries read, and one written without its zeros.
         [*DAYS[:14], *(d.replace("-", "") for d in DAYS[14:]), "2024-7-1"],
         # What stands for no day: a mark, a word, zeros. Padded to a fixed width.
@@ -777,6 +786,12 @@ def test_a_text_whose_days_the_queries_read_is_the_time_the_model_said(values):
         [*((d, 9) for d in DAYS), *((f"{d}/07/2024", 1) for d in range(1, 29))],
         # The right form of a day no calendar has.
         ["2024-02-30", "2024-13-01"],
+        ["20240230", "2024130109"],
+        # One row in fifty of a day not known: a month's figure would leave it out unsaid.
+        [*((d.replace("-", ""), 35) for d in DAYS), ("20240700", 20)],
+        # A number of one digit is no date with its end open.
+        ["1", "2", "3", "4"],
+        [str(1_719_792_000_000 + 86_400_000 * d) for d in range(28)],
     ],
 )
 def test_a_text_whose_days_no_query_reads_is_no_time_and_no_name(values):

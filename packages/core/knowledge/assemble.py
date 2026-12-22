@@ -27,7 +27,6 @@ from core.analysis.profile import (
 )
 from core.analysis.time_character import time_character
 from core.knowledge.code_sets import code_sets
-from core.knowledge.days import day_of
 from core.knowledge.labels import a_name, distinct_table_labels
 from core.knowledge.model import (
     CodeDomain,
@@ -114,18 +113,25 @@ def _observed_values(profile: TableProfile | None, column: str) -> list[str]:
 UNREAD_DAYS = 0.01
 _CLOCK_TYPE = re.compile(r"^(?:date|timestamp)\b", re.I)
 _LOOSE_DAY = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})$")
+_COMPACT_DAY = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
 
 
 def _reads_as_day(text: str) -> bool:
-    """Whether the queries read the text as a day (sqltree.text_day), one written without
-    its zeros (2024-7-1) too."""
-    if day_of(text):
-        return True
-    loose = _LOOSE_DAY.match(text[:10].rstrip())
+    """Whether the queries read the text as a day (sqltree.text_day): its first ten letters
+    as 2024-07-01, written without its zeros (2024-7-1) too, or its first eight as
+    20240701, whatever time is written after either (2024070109, 20240701T093000)."""
+    found = _LOOSE_DAY.match(text[:10].rstrip()) or _COMPACT_DAY.match(text[:8])
     try:
-        return loose is not None and bool(date(*(int(n) for n in loose.groups())))
+        return found is not None and bool(date(*(int(n) for n in found.groups())))
     except ValueError:
         return False
+
+
+def _stands_for_no_day(text: str) -> bool:
+    """A value no form of a day reads, by its digits: none (TBD), zeros alone (0000-00-00),
+    or one digit all along a date's length (99999999: an end still open)."""
+    digits = [ch for ch in text if ch.isdigit()]
+    return set(digits) <= {"0"} or (len(set(digits)) == 1 and len(digits) >= 8)
 
 
 def _role(known: ColumnMeaning | None, type: str, profile: TableProfile | None) -> ColumnRole:
@@ -146,10 +152,7 @@ def _role(known: ColumnMeaning | None, type: str, profile: TableProfile | None) 
         return known.role
     marker = _measured(found)
     days = [
-        v
-        for v in found.values
-        # A value of no digit, or of zeros alone (0000-00-00), is no day in any form.
-        if any(ch.isdigit() and ch != "0" for ch in v.value) and not no_value(v.value, marker)
+        v for v in found.values if not _stands_for_no_day(v.value) and not no_value(v.value, marker)
     ]
     unread = sum(v.count for v in days if not _reads_as_day(v.value.rstrip()))
     return "dimension" if unread > UNREAD_DAYS * sum(v.count for v in days) else known.role
