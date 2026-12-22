@@ -1929,6 +1929,30 @@ def _spec_path(
                     "refusal": _refusal(missing.code, {"term": missing.term}),
                 }
             ), None
+        # An unnamed JSON output cannot acquire a column from the returned rows.
+        # Keep user-selected routes, partial answers and named JSON fields on
+        # their normal path. Never send a plan-only choice to another engine.
+        if (
+            not compiled.labels
+            and not authored.replayed
+            and not state.roles_locked
+            and state.via_repair is None
+            and any(
+                o.form in ("list", "object") and not o.column.strip() and not o.needs.strip()
+                for o in spec.outputs
+            )
+            and not plan_only(spec, state.snapshot)
+        ):
+            sized = estimate(
+                on_source(state.snapshot, state.snapshot.table(compiled.base_table).source_id),
+                compiled.sql,
+            )
+            if sized.refusing_bytes > QUESTION_SCAN_BUDGET_BYTES:
+                return _over_budget(result, spec, sized)
+            unnamed = [o for o in spec.outputs if not o.column.strip()]
+            # What an earlier reading of the question ran is not this one's: nothing ran.
+            unrun = result.model_copy(update={"sql": "", "sql_pretty": "", "read": None})
+            return _missing_outputs(unrun, asked_outputs.unshown(unnamed, []))
         shown = _shown(result, spec, compiled, state.snapshot, period_said, reading, scoped)
         # What it is about to compute, told before the step that runs it (spec_running).
         # Relationship notes normally join the answer after the query succeeds
@@ -2161,6 +2185,19 @@ def _spec_unshown(
     )
     if not missed:
         return None
+    refused, fell = _missing_outputs(found, missed)
+    named = [u for u in missed if u.why in ("missing", "separator") and u.output.column.strip()]
+    resend = f"{asked_outputs.sent_back(named)}\n{_SPEC_UNSHOWN}" if named else ""
+    return refused, fell, resend
+
+
+def _missing_outputs(
+    found: Answer, missed: list[asked_outputs.Unshown]
+) -> tuple[Answer, Fallthrough]:
+    """`found` refused for the asked outputs it does not show, and its fall-through: said of
+    how the result is shown, never as a shape (a calculation no spec can say: a later
+    path's answer is refused for one, _shape_refused). It carries the SQL that ran: none
+    when no column could show the output and nothing was run (_held reads it so)."""
     params = {"outputs": ", ".join(asked_outputs.said(missed))}
     refused = found.model_copy(
         update={
@@ -2179,9 +2216,7 @@ def _spec_unshown(
         reason=note(ASKED_UNSHOWN, **params).text,
         sql=found.sql,
     )
-    named = [u for u in missed if u.why in ("missing", "separator") and u.output.column.strip()]
-    resend = f"{asked_outputs.sent_back(named)}\n{_SPEC_UNSHOWN}" if named else ""
-    return refused, fell, resend
+    return refused, fell
 
 
 def _spec_rows(
@@ -3665,10 +3700,14 @@ def _held(
     # refused to build (across.unreachable: no join reaches a table, BIRD-Interact s2d, a
     # two-hop join the SQL writer had answered by): a relationship that is the only join
     # between its tables is the one a later path takes too. So does one sent back before it
-    # compiled (SENT_BACK). One the plan built, ran and did not answer stays the plan's (a
-    # repaired relationship opens no later engine). Held, it says by which construct, its
-    # code and reason the failure's (a cause kept, never none).
-    over = snapshot if fell.kind in ("shape", "compile", SENT_BACK) else None
+    # compiled (SENT_BACK), and one never run for an output no column can show
+    # (_missing_outputs without SQL). One the plan built, ran and did not answer stays the
+    # plan's (a repaired relationship opens no later engine). Held, it says by which
+    # construct, its code and reason the failure's (a cause kept, never none).
+    unrun = fell.kind in ("shape", "compile", SENT_BACK) or (
+        fell.kind == ASKED_UNSHOWN and not fell.sql
+    )
+    over = snapshot if unrun else None
     read = first.spec
     if read is not None and (
         fell.kind == ROUTE_UNWRITTEN or (over is not None and _routes_its_own(first))
@@ -5731,7 +5770,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         from core.query.display_outputs import requested
 
         found = _read_as(snapshot, _said_of_rows(given.model_copy(update=update)))
-        if found.spec is None or not found.spec.outputs or not (found.spec.sort or found.spec.top):
+        if found.spec is None or not found.spec.outputs:
             return found
         words = [
             *(str(t.get("question", "")) for t in options.get("history") or ()),

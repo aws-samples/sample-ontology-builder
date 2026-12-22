@@ -90,8 +90,13 @@ _NAME_DIGITS = re.compile(r"\d+")
 # answers to what they were asked (BIRD-Interact museum_8: "(2) Use the Light Exposure
 # Thresholds." sent back as a number the spec held nowhere), no value they state.
 # A dot between digits cannot open another item in the middle of a decimal.
-_ITEM_MARK = re.compile(
-    r"(?m)(?:^|(?<=[.;!?。]))[ \t]*(?:\(\d{1,2}\)|(?<!\d\.)\d{1,2}[.)])(?=[ \t])"
+_ITEM_NUMBER = r"(?:\(\d{1,2}\)|(?<!\d\.)\d{1,2}[.)])"
+_ITEM_MARK = re.compile(rf"(?m)(?:^|(?<=[.;!?。]))[ \t]*{_ITEM_NUMBER}(?=[ \t])")
+# A bold list marker or a numbered bold heading. Require the closing delimiter
+# on the same line. Keep emphasized values in prose and mathematical products.
+_BOLD_ITEM = re.compile(
+    rf"(?m)(?:^|(?<=[.;!?。]))[ \t]*(?P<bold>\*\*|__){_ITEM_NUMBER}"
+    rf"(?=(?:[ \t][^\n*_]+[:\uff1a])?(?P=bold)(?:[ \t]|$))"
 )
 # Only two directly contrasted numbers: one set in place of the other. A bare "not N"
 # can be a real exclusion, and comparing "N and M" still requires both values.
@@ -373,9 +378,30 @@ def numbers(text: str) -> list[float]:
     return list(dict.fromkeys(_value(m) for m in _NUMBER.finditer(text)))
 
 
+def compact_reply(words: str) -> str:
+    """Keep the line start that distinguishes an item marker from a required value."""
+    flat = " ".join(words.split())
+    if "\n" not in words and "\r" not in words:
+        return flat
+    parts = []
+    for line in words.splitlines():
+        line = " ".join(line.split())
+        if not line:
+            continue
+        if parts:
+            marker = _ITEM_MARK.match(line) or _BOLD_ITEM.match(line)
+            parts.append("\n" if marker else " ")
+        parts.append(line)
+    marked = "".join(parts)
+    # Coverage checks require each distinct value. Avoid changing stored words
+    # when a repeated marker only shifts the first occurrence of a real value.
+    return marked if marked != flat and set(stated(marked)) != set(stated(flat)) else flat
+
+
 def stated(words: str) -> list[float]:
     """Numbers the definition requires, apart from list markers and replaced settings."""
     active = _ITEM_MARK.sub(lambda m: " " * len(m[0]), words)
+    active = _BOLD_ITEM.sub(lambda m: " " * len(m[0]), active)
     if not (edits := list(_SUPERSEDED.finditer(active))):
         return numbers(active)
     # A quoted example or command remains evidence as written. A change only removes

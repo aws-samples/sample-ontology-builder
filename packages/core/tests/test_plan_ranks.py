@@ -508,3 +508,72 @@ def test_each_rank_refusal_is_said_by_its_code_and_what_it_names():
         ("derive.of", {"measure": "rank", "ref": 2}),
         ("derive.rank_kind", {"measure": "rank", "of": "before", "kind": "string"}),
     ]
+
+
+def test_a_detail_beside_a_ranked_figure_reached_two_ways_is_asked_never_chosen():
+    """The table a figure is ranked and compared on does not say how another table's
+    detail reaches the groups. Two relationships do, each with its own numbers (owner 1's
+    greatest action is 9 by its score, 100 by its review): the person is asked which one,
+    though both are complete, equally short and one goes through the ranked table."""
+    from test_query_semantics import join
+
+    from core.query.answer import answer
+    from core.query.engines import ReplayEngine
+    from core.query.path import Path as LaterPath
+
+    def node(name, *fields):
+        return table(
+            f"crm.{name}",
+            [column(f, "bigint", "measure" if f == "amount" else "identifier") for f in fields],
+            key_verified=True,
+            key_columns=["id"],
+        )
+
+    owners, scores = node("owners", "id"), node("scores", "id", "owner", "amount")
+    reviews = node("reviews", "id", "owner")
+    actions = node("actions", "id", "score", "review", "amount")
+    edges = [
+        join(actions.id, scores.id, ("score", "id")),
+        join(scores.id, owners.id, ("owner", "id")),
+        join(actions.id, reviews.id, ("review", "id")),
+        join(reviews.id, owners.id, ("owner", "id")),
+    ]
+    for edge in edges:
+        edge.coverage, edge.parent_unique = 1, True
+    edges[1].cardinality = "1:1"
+    known = snapshot([owners, scores, reviews, actions], edges)
+    ranked = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "dimensions": [{"table": owners.id, "column": "id", "label": "owner"}],
+            "measures": [
+                {
+                    "table": scores.id,
+                    "aggregation": "max",
+                    "label": "score",
+                    # A figure a held definition gives, the surest a ranked one can be.
+                    "expression": {
+                        "column": {"table": scores.id, "column": "amount"},
+                        "held": "score:bound",
+                    },
+                },
+                place("rank", lowest=True),
+                {"table": actions.id, "column": "amount", "aggregation": "max", "label": "action"},
+            ],
+            "compare": [{"measure": 0, "op": ">", "value": 4}],
+            "sort": {"measure": 0},
+            "top": {"n": 2},
+        }
+    )
+
+    def never(*_):
+        pytest.fail("a relationship the person has not picked is never read")
+
+    got = answer(
+        "owners scoring over 4 by rank, with their greatest action", known, client=None,
+        model_id="m", engine=ReplayEngine(ranked), run_sql=never, today=T, check=False,
+        later=[LaterPath("ontop", never), LaterPath("direct", never)],
+    )  # fmt: skip
+    assert got.status == "needs_clarification" and got.rows == [] and not got.fallthrough
+    routes = {tuple(option.join_path.via) for option in got.clarification.options}
+    assert routes == {tuple(e.id for e in edges[:2]), tuple(e.id for e in edges[2:])}
