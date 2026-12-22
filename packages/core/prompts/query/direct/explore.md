@@ -28,10 +28,19 @@ rows.
   is not true is not given.
 - The engine is Athena, a Trino. A WITH RECURSIVE goes at most 10 steps past its first
   part, reads itself once a step, lists its columns after its name, and takes each
-  column's type from the first part, so cast there. A walk that may be longer is written
-  as CTEs one after another, a step each or each doubling the reach of the one before,
-  as many as the data needs. SEQUENCE makes at most 50,000 values. A bit is set with
-  bitwise_left_shift(BIGINT '1', CAST(n AS INTEGER)).
+  column's type from the first part, so cast there. SEQUENCE makes at most 50,000 values.
+  A bit is set with bitwise_left_shift(BIGINT '1', CAST(n AS INTEGER)).
+- Links of unknown depth (what hangs together, who is under whom, what waits for what)
+  are walked in one expression, exact at any depth. A longer chain of CTEs is no way
+  round the 10 steps: Athena's planning time doubles with each one that joins the one
+  before, seconds at 12 and minutes at 18. Gather the links in one row, multimap_agg(a, b)
+  AS nb, both ways where a link has no direction, and step with
+  reduce(SEQUENCE(1, nodes), start, (s, i) -> the next state, s -> the result). The state
+  is a ROW cast with its field types: a MAP of each node's value so far, renewed by
+  transform_values from the values of element_at(nb, k), or the nodes just reached and
+  those seen; and whether the last step changed anything. A step after one that changed
+  nothing returns s as it is, so as many steps as there are nodes always suffice, cost
+  nothing and rest on no depth. A lambda reads the row's own columns, never a subquery.
 - An example with `rests_on` is SQL that is right only while that holds. SQL you write
   after it rests on the same: state it again, with a check over the rows yours reads.
 - `learned`: each fact a look gave that the final SQL uses, with the look's number and its

@@ -5,11 +5,12 @@ reads one names its columns by that list. A writer leaves the list out, or write
 leaves the first part's columns under names of their own: the SQL library binds what the
 recursive part reads to the first part's names and finds none, and where it writes such SQL
 again it lists a * as one column named "*". So both are written in before anything checks
-or runs the SQL: the list, and its names on the first part's columns. What the query
-computes stays as it was.
+or runs the SQL: the list, and its names on the first part's columns; and the word
+RECURSIVE where a query reads itself without it, which the engine takes for a table that
+is not there. What the query computes stays as it was.
 """
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 import sqlglot
 from sqlglot import exp
@@ -130,10 +131,45 @@ class _Columns:
                 if owner and name != owner:
                     continue
                 columns = self.of_relation(relation)
-                if not name or columns is None or (whole and getattr(relation, "db", "")):
+                if not name or columns is None or (whole and relation.args.get("db")):
                     return None
                 written += [exp.column(c, table=relation.alias_or_name) for c in columns]
         return written
+
+
+def _said_recursive(tree: exp.Expr) -> bool:
+    """Marks a WITH whose query reads its own name as recursive: without the word the name
+    is a table's of no database, which there is none of. Whether any was not marked."""
+    changed = False
+    for with_ in tree.find_all(exp.With):
+        if not with_.args.get("recursive") and any(
+            _reads_itself(cte, with_) for cte in with_.expressions
+        ):
+            with_.set("recursive", True)
+            changed = True
+    return changed
+
+
+def _reads_itself(cte: exp.Expr, with_: exp.With) -> bool:
+    """Whether `cte` reads its own name, and no other WITH makes it: one inside it, or one
+    around `with_`, whose query of that name it may read instead."""
+    name = cte.alias.lower()
+    if not name or _makes(with_.parent.parent if with_.parent else None, None, name):
+        return False
+    return any(
+        not table.db and table.name.lower() == name and not _makes(table.parent, cte, name)
+        for table in cte.this.find_all(exp.Table)
+    )
+
+
+def _makes(node: exp.Expr | None, until: exp.Expr | None, name: str) -> bool:
+    """Whether a WITH of `node` or of what holds it, up to `until`, has a query `name`."""
+    while node is not None and node is not until:
+        found = node.args.get("with_")
+        if isinstance(found, exp.With) and any(c.alias.lower() == name for c in found.expressions):
+            return True
+        node = node.parent
+    return False
 
 
 def _columns_listed(tree: exp.Expr, tables: Mapping[str, Sequence[str]]) -> tuple[bool, str]:
@@ -164,20 +200,21 @@ def recursion_listed(sql: str, snapshot: KnowledgeSnapshot) -> str:
     """`sql` with its recursive queries as the engine takes them (module docstring), or as
     it was where nothing is missing. QueryFailed names the query whose columns only its
     writer can list."""
-    if "recursive" not in sql.lower():
+    if "with" not in sql.lower():
         return sql
     try:
         tree = sqlglot.parse_one(sql, dialect=DIALECT)
     except SqlglotError:
         return sql  # its check says why
+    unmarked = _said_recursive(tree)
     listed, unknown = _columns_listed(tree, _physical(snapshot))
     if unknown:
         raise QueryFailed(
             f"WITH RECURSIVE: list the columns of {unknown} after its name "
             f"({unknown}(a, b) AS ...), each written out rather than as *."
         )
-    return tree.sql(dialect=DIALECT) if named_by_list(tree) or listed else sql
+    return tree.sql(dialect=DIALECT) if named_by_list(tree) or listed or unmarked else sql
 
 
-def _physical(snapshot: KnowledgeSnapshot) -> dict[str, Iterable[str]]:
+def _physical(snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:
     return {f"{t.database}.{t.name}".lower(): list(own_columns(t)) for t in snapshot.tables}

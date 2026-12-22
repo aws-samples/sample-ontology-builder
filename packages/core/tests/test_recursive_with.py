@@ -141,3 +141,31 @@ def test_a_first_part_ordered_by_its_own_name_keeps_it():
         "UNION ALL SELECT top + 1 FROM t WHERE top < 3) SELECT max(top) AS m FROM t"
     )
     assert recursion_listed(sql, STAFF) is sql
+
+
+def test_a_query_that_reads_itself_is_recursive_without_the_word():
+    """The engine takes the name for a table of no database: a schema it does not have."""
+    sql = (
+        "WITH held AS (SELECT staff_id FROM hr.staff), t AS (SELECT s.boss_id AS top, "
+        f"s.staff_id AS member FROM hr.staff s WHERE s.boss_id IN (2, 3) UNION ALL {STEP}) {ASKED}"
+    )
+    ran = read(sql)
+    assert "WITH RECURSIVE" in ran
+    assert lists(ran) == {"held": ["staff_id"], "t": ["top", "member"]}
+    assert _ran(loaded(STAFF, ROWS), ran) == BELOW
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # One WITH's query reads another's of the same name, around it or inside it.
+        "WITH t AS (SELECT staff_id FROM hr.staff) SELECT count(*) AS n FROM "
+        "(WITH t AS (SELECT staff_id FROM t WHERE staff_id > 2) SELECT staff_id FROM t) x",
+        "WITH t AS (SELECT staff_id FROM (WITH t AS (SELECT staff_id FROM hr.staff) "
+        "SELECT staff_id FROM t) x) SELECT count(*) AS n FROM t",
+        # A table's own name, its database said.
+        "WITH staff AS (SELECT staff_id FROM hr.staff) SELECT count(*) AS n FROM staff",
+    ],
+)
+def test_a_query_that_reads_another_of_its_name_is_not_recursive(sql):
+    assert recursion_listed(sql, STAFF) == sql
