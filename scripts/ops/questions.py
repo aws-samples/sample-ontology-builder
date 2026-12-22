@@ -142,6 +142,7 @@ def knowledge_of(project: str, number: int) -> tuple[KnowledgeSnapshot | None, l
 
 def followed_lines(q: QuestionKnowledge) -> list[str]:
     index = "" if q.indexed is None else f", its search index of v{q.indexed}"
+    index += ", not all of it found yet" if q.unseen else ""
     out = [
         f"question {q.question_id}  knowledge v{q.version}{index}  answered by "
         f"{q.answered_by or 'none'}"

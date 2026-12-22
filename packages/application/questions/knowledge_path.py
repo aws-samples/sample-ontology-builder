@@ -46,9 +46,10 @@ class Prompt(BaseModel):
 class QuestionKnowledge(BaseModel):
     question_id: str
     # The version of the knowledge it was read on, and the one its search index was of (None:
-    # it searched no index).
+    # it searched no index), and whether a search had yet to find all of that one's records.
     version: int | None = None
     indexed: int | None = None
+    unseen: bool = False
     prompts: list[Prompt] = []
     items: list[ItemPath] = []
     # The path whose SQL answered; "": none did.
@@ -93,7 +94,7 @@ def _read(
 
     for s in spans:
         if s.get("kind") == "search.knowledge":
-            out.indexed = s.get("indexed")
+            out.indexed, out.unseen = s.get("indexed"), bool(s.get("unseen"))
         elif s.get("kind") == FOUND:
             for how in ("searched", "named"):  # named last: it says more
                 for of in s[how]:

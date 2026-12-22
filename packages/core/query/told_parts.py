@@ -314,6 +314,12 @@ def told_with(
         _answered.reset(token)
 
 
+def asked_words() -> tuple[str, ...]:
+    """The person's own words this question is asked with: it, then the questions before it
+    in its conversation (told_with's `asked`)."""
+    return _asked.get()
+
+
 def formulas_asked() -> list[str]:
     """The words the person was asked how to compute in this conversation's replies (an
     answer whose `asked` is computed_terms.ASKED_FORMULA), as they were asked."""

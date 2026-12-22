@@ -10,8 +10,9 @@ it had:
 - knowledge.given: those a writer's prompt showed in full, each with the digest of what it
   said then: a definition changed since is another digest, whichever version was searched;
 - knowledge.used: those the answer computes: the metrics its spec names (`named`), those its
-  SQL computes as they are defined (`computed`), and of the definitions in hand
-  (told_parts.in_hand) those its SQL holds to (`held`) and does not, with why (`unheld`).
+  SQL computes as they are defined (`computed`), and of the definitions the question is read
+  with (told_parts.in_hand) and the approved terms it says, those its SQL holds to (`held`)
+  and does not, with why (`unheld`).
 
 An item is said by its key (`key`), never by a customer's word (execution_trace): whoever may
 read the knowledge reads the names back (application.questions.knowledge_path). Nothing here
@@ -30,7 +31,9 @@ from core.query.execution_trace import mark, observing
 from core.query.prompt_knowledge import read_for_question
 from core.query.ratios import Counted, aggregates
 from core.query.seeds import Seeds
+from core.query.seeds import named as seeds_named
 from core.query.spec import QuerySpec
+from core.query.told_parts import Told, asked_words, in_hand, unheld
 from core.query.trim import Fitted
 from core.query.untold_values import Kept, sql_conditions
 
@@ -180,9 +183,19 @@ def computed(snapshot: KnowledgeSnapshot, sql: str) -> set[str]:
     return {m.id for m in valid if m.id in found and (not m.divide_by or m.divide_by in found)}
 
 
+def _approved(snapshot: KnowledgeSnapshot) -> list[Told]:
+    """The approved terms the question says by name, each in its document's own words where
+    it was adopted from one: no answer is sent back for them (told_parts.in_hand)."""
+    said = [t for q in asked_words()[:1] for t in sorted(seeds_named(snapshot, q).terms)]
+    terms = {t.term: t for t in snapshot.terms if not read_for_question(t)}
+    return [
+        Told(t.term, str((t.document_definition or {}).get("meaning") or t.meaning), document=True)
+        for t in (terms[w] for w in said if w in terms)
+    ]
+
+
 @_quietly
 def used(path: str, snapshot: KnowledgeSnapshot, sql: str, spec: QuerySpec | None) -> None:
-    from core.query.told_parts import in_hand, unheld
 
     known = frozenset(m.id for m in snapshot.metrics)
     named = (
@@ -190,7 +203,7 @@ def used(path: str, snapshot: KnowledgeSnapshot, sql: str, spec: QuerySpec | Non
         if spec is not None and path == "queryspec"
         else set()
     )
-    told = in_hand(snapshot)
+    told = [*in_hand(snapshot), *_approved(snapshot)]
     missing: dict[str, list[str]] = {}
     for u in unheld(told, (), sql, snapshot):
         if u.kind != "mapping":  # a value no one gave, of no definition

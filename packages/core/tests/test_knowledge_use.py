@@ -9,7 +9,7 @@ from test_explore import ORDERS, QUESTION, SNAPSHOT, TODAY, Engine, Writer, call
 
 from core.analysis.interpret import Filter
 from core.knowledge.model import MetricKnowledge, TermKnowledge
-from core.query import knowledge_use, linking
+from core.query import knowledge_use, linking, told_parts
 from core.query.direct import answer_directly
 from core.query.execution_trace import Trace, tracing
 from core.query.knowledge_use import GIVEN, USED, computed, key, said_now
@@ -136,6 +136,30 @@ def test_a_definition_in_hand_and_whether_the_sql_holds_to_it(cut, held):
     sql = f"SELECT COUNT(*) AS n FROM shop.orders WHERE amount >= {cut}"
     with tracing(Trace({"question": "q"})) as trace, told_with(asked, ["큰 주문은 몇 건?"]):
         knowledge_use.used("direct", SNAPSHOT, sql, None)
+    [done] = records(trace, USED)
+    word = key("term", "큰 주문")
+    assert (done["held"], done["unheld"]) == (([word], {}) if held else ([], {word: ["number"]}))
+
+
+@pytest.mark.parametrize(("cut", "held"), [("80", True), ("50", False)])
+def test_an_approved_term_the_question_says_is_judged_as_a_definition_in_hand_is(cut, held):
+    """Approved, it is no definition an answer is sent back for: told here all the same.
+    One the question does not say is none of this answer's."""
+    adopted = term(
+        "큰 주문",
+        "채택, 문서의 정의",
+        source="document:guide",
+        document_definition={
+            "word": "큰 주문",
+            "meaning": "금액이 80 이상인 주문",
+            "document_id": "guide",
+        },
+    )
+    snapshot = knowing(terms=[adopted, term("작은 주문", "금액이 10 이하인 주문")])
+    sql = f"SELECT COUNT(*) AS n FROM shop.orders WHERE amount >= {cut}"
+    with tracing(Trace({"question": "q"})) as trace, told_with([], ["큰 주문은 몇 건?"]):
+        assert told_parts.unheld(told_parts.in_hand(snapshot), (), sql, snapshot) == []
+        knowledge_use.used("direct", snapshot, sql, None)
     [done] = records(trace, USED)
     word = key("term", "큰 주문")
     assert (done["held"], done["unheld"]) == (([word], {}) if held else ([], {word: ["number"]}))

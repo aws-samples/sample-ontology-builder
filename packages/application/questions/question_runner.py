@@ -1484,24 +1484,29 @@ class QuestionRunner(TermLearning, NewestData):
 
     def _searched(self, project_id: str, snapshot: KnowledgeSnapshot, text: str) -> Seeds | None:
         """The items the knowledge index finds for the question in the person's view; None
-        when there is no index for the project yet. An index behind the active version is
-        asked to be brought up (once a version) and searched as it is: the view decides
-        what a hit of the version before still names."""
+        when there is no index for the project yet. An index behind the active version, or
+        whose records were not all found when it was written, is asked to be brought up
+        (once a version) and searched as it is: the view decides what a hit of the version
+        before still names."""
         if self.knowledge_search is None:
             return None
         try:
-            indexed = self.knowledge_search.indexed_version(project_id)
+            indexed, unseen = self.knowledge_search.standing(project_id)
         except Exception as error:  # a help: linked without it
             log.warning("knowledge_search.ledger_unread error=%s", type(error).__name__)
             return None
         behind = indexed != snapshot.version and self.version is None
-        if behind:
+        if behind or (unseen and self.version is None):
             self._ask_index(project_id, snapshot.version)
         if indexed is None:
             return None
         tables, columns = snapshot._hidden or (frozenset(), frozenset())
         with span(
-            "search.knowledge", behind=behind, version=snapshot.version, indexed=indexed
+            "search.knowledge",
+            behind=behind,
+            version=snapshot.version,
+            indexed=indexed,
+            unseen=unseen,
         ) as record:
             # A help, never a wait: past its budget the question is linked without it
             # (over a large project's questions: p50 0.45 s, the slowest 6.3 s).

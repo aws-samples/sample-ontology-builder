@@ -78,6 +78,25 @@ def test_the_index_is_brought_to_the_active_version_once(wired):
     assert again == {"skipped": "indexed", "version": 1}
 
 
+def test_an_index_whose_records_were_not_all_found_is_looked_at_again(wired):
+    _, memory = wired
+    search = analysis_worker._knowledge_search()
+    index, search.ready_wait_s = search.index_records, 0
+    found = [False]
+    search.index_records = type(index)(
+        put=index.put, delete=index.delete, search=index.search, visible=lambda *_: found[0]
+    )
+
+    def run():
+        return analysis_worker._handle({"action": "knowledge_index", "project_id": "p"}, None)
+
+    assert run()["not_found_yet"] == 1
+    found[0] = True
+    held = len(memory.items[KNOWLEDGE])
+    assert run() == {"version": 1, "put": 0, "deleted": 0, "kept": held}
+    assert run() == {"skipped": "indexed", "version": 1}
+
+
 def test_nothing_is_indexed_when_the_search_is_off(wired):
     settings, memory = wired
     settings.knowledge_search = False

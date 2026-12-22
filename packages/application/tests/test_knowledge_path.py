@@ -67,13 +67,13 @@ def read(*spans, question="q"):
 
 def test_an_item_is_followed_by_name_from_the_search_to_the_sql():
     one, items = read(
-        {"kind": "search.knowledge", "start_ms": 0, "indexed": 7, "version": 8},
+        {"kind": "search.knowledge", "start_ms": 0, "indexed": 7, "version": 8, "unseen": True},
         found(named=[AMOUNT], searched=[FEE, TAX]),
         given("queryspec", [AMOUNT, FEE]),
         given("direct", [AMOUNT, FEE]),
         used("direct", computed=[AMOUNT]),
     )
-    assert (one.version, one.indexed, one.answered_by) == (8, 7, "direct")
+    assert (one.version, one.indexed, one.unseen, one.answered_by) == (8, 7, True, "direct")
     amount, fee, tax = (items[f"shop.orders.{n}"] for n in ("amount", "fee", "tax"))
     assert (amount.found, amount.given, amount.used) == (
         "named",

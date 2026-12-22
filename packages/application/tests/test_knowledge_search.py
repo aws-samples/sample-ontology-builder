@@ -4,6 +4,7 @@ a seed their view does not hold, by the filter and by the post-check."""
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from application.artifacts import InMemoryArtifactStore
@@ -22,6 +23,7 @@ from core.knowledge.model import (
     TermKnowledge,
     TermRef,
 )
+from core.query.execution_trace import Trace, tracing
 
 WHEN = datetime(2026, 11, 17, tzinfo=UTC)
 DIM = 8
@@ -308,6 +310,74 @@ def test_records_not_found_yet_are_still_held_in_the_ledger(monkeypatch):
     assert search.indexed_version("p") == 1
     calls.clear()
     assert search.index(snapshot(version=2))["put"] == 0 and calls == []
+
+
+def waiting(search: KnowledgeSearch, seen: Callable[[], bool]) -> None:
+    """The index as it stands while what was just put is not found yet (`seen` says when)."""
+    search.ready_wait_s = 0
+    index = search.index_records
+    search.index_records = type(index)(
+        put=index.put, delete=index.delete, search=index.search, visible=lambda *_: seen()
+    )
+
+
+def changed_term(version: int, meaning: str, **changes) -> KnowledgeSnapshot:
+    held = snapshot(version=version, **changes)
+    held.terms[0] = held.terms[0].model_copy(update={"meaning": meaning})
+    return held
+
+
+def test_a_changed_item_is_found_by_its_record_of_before_until_the_new_one_is_found():
+    search, memory = service([])
+    search.index(snapshot(version=1))
+    said = "청솔지표"
+    old = {k for k in memory.items[KNOWLEDGE] if "#term#" in k}
+    found = [False]
+    waiting(search, lambda: found[0])
+
+    done = search.index(changed_term(2, "revisit, 기준 0.70"))
+    assert done["put"] == 1 and done["deleted"] == 0 and done["not_found_yet"] == 1
+    both = {k for k in memory.items[KNOWLEDGE] if "#term#" in k}
+    assert old < both and len(both) == 2  # neither is given up for the other
+    assert search.standing("p") == (2, True)
+    # Whichever record is found, the item is said as the version read says it.
+    now = changed_term(2, "revisit, 기준 0.70")
+    assert said in search.find(now, said).terms
+
+    found[0] = True
+    again = search.index(now)
+    assert again == {"put": 0, "deleted": 1, "kept": len(memory.items[KNOWLEDGE])}
+    assert {k for k in memory.items[KNOWLEDGE] if "#term#" in k} == both - old
+    assert search.standing("p") == (2, False)
+
+
+def test_an_item_that_went_is_deleted_whether_or_not_what_was_put_is_found():
+    search, memory = service([])
+    search.index(snapshot(version=1))
+    waiting(search, lambda: False)
+    without = changed_term(2, "다른 뜻", metrics=[snapshot().metrics[0]])
+    done = search.index(without)
+    assert done["deleted"] == 1 and done["not_found_yet"] == 1
+    left = {k.split("#")[1] for k in memory.items[KNOWLEDGE]}
+    assert left == {"metric", "term", "table", "column"}
+    assert sum("#metric#" in k for k in memory.items[KNOWLEDGE]) == 1
+
+
+def test_a_question_asks_for_the_pass_that_looks_again_and_says_it_on_its_trace():
+    search, _ = service([])
+    waiting(search, lambda: False)
+    search.index(snapshot(version=1))
+    requested: list[str] = []
+    runner = runner_with(search, requested)
+    with tracing(Trace({"question": "q"})) as trace:
+        runner._searched("p", snapshot(version=1), "revisit")
+        runner._searched("p", snapshot(version=1), "revisit")
+    assert requested == ["p"]  # once a version, as for an index behind
+    spans = [s for s in trace.spans if s["kind"] == "search.knowledge"]
+    assert [(s["behind"], s["unseen"]) for s in spans] == [(False, True)] * 2
+    waiting(search, lambda: True)
+    search.index(snapshot(version=1))
+    assert search.standing("p") == (1, False)
 
 
 def test_a_question_wakes_the_collection_with_one_small_search_and_never_fails_for_it():

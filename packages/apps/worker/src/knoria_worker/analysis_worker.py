@@ -743,7 +743,7 @@ def _knowledge_index(event: dict[str, Any]) -> dict[str, Any]:
     if active is None:
         return {"skipped": "no active knowledge"}
     search = _knowledge_search()
-    if search.indexed_version(project_id) == active.version:
+    if search.standing(project_id) == (active.version, False):
         return {"skipped": "indexed", "version": active.version}
     snapshot = load_snapshot(search.artifacts, active)
     return {"version": active.version, **search.index(snapshot)}

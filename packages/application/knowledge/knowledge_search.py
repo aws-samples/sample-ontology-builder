@@ -275,6 +275,10 @@ def _one(kind: str, item: str) -> Seeds:
     return Seeds(**{field[kind]: frozenset({item})})
 
 
+def _sampled(keys: list[str]) -> list[str]:
+    return keys[:: max(1, len(keys) // READY_SAMPLE)][:READY_SAMPLE]
+
+
 def hidden(whole: KnowledgeSnapshot, view: KnowledgeSnapshot) -> tuple[set[str], set[str]]:
     """The tables and columns of `whole` a person's `view` does not hold."""
     seen = {t.id: {c.name for c in t.columns} for t in view.tables}
@@ -315,8 +319,14 @@ class KnowledgeSearch:
         return held if same else None
 
     def indexed_version(self, project_id: str) -> int | None:
-        held = self.ledger(project_id)
-        return int(held["version"]) if held and isinstance(held.get("version"), int) else None
+        return self.standing(project_id)[0]
+
+    def standing(self, project_id: str) -> tuple[int | None, bool]:
+        """The version the index is of (None: none yet), and whether a search had yet to
+        find some of its records when it was written: a pass looks for them again (index)."""
+        held = self.ledger(project_id) or {}
+        version = held.get("version")
+        return version if isinstance(version, int) else None, bool(held.get("unseen"))
 
     def pending(self, snapshot: KnowledgeSnapshot) -> dict[str, int]:
         """What indexing `snapshot` would do: records to put, to delete, already held."""
@@ -331,7 +341,12 @@ class KnowledgeSearch:
 
     def index(self, snapshot: KnowledgeSnapshot) -> dict[str, int]:
         """The index brought to `snapshot` (the active version): what it does not hold put
-        (embedded), what it holds of no item now deleted, the ledger written last."""
+        (embedded), what it holds of no item now deleted, the ledger written last.
+
+        An item said otherwise than before is found by its record of before until a search
+        finds the one put in its place: a record names its item alone, whose words are read
+        of the active version. Not found in the wait, both are kept, and the ledger says
+        which were looked for (`unseen`), for the pass a question then asks for."""
         project = snapshot.project_id
         held = self.ledger(project) or {}
         before = set(held.get("keys", []))
@@ -351,7 +366,11 @@ class KnowledgeSearch:
                     ],
                 )
                 put += [r.key(project) for r in block]
-        ready = self._ready(project, put) if put else True
+        unseen = _sampled([*put, *(k for k in held.get("unseen", []) if k in wanted)])
+        ready = self._ready(project, unseen) if unseen else True
+        if not ready:
+            items = {k.rpartition("#")[0] for k in wanted}
+            gone = [k for k in gone if k.rpartition("#")[0] not in items]
         if gone:
             self.index_records.delete(KNOWLEDGE, gone)
         self.artifacts.put_json(
@@ -361,13 +380,13 @@ class KnowledgeSearch:
                     "model": self.model,
                     "backend": self.backend,
                     "version": snapshot.version,
-                    "keys": sorted(wanted),
+                    # What the index holds: a record waiting for the one in its place too.
+                    "keys": sorted((before | wanted.keys()) - set(gone)),
+                    **({} if ready else {"unseen": unseen}),
                 },
                 ensure_ascii=False,
             ),
         )
-        # Written whether or not every record is found yet: what is put is held, and a
-        # question searches what is found (a record found later is found then).
         done = {
             "put": len(put),
             "deleted": len(gone),
@@ -386,9 +405,8 @@ class KnowledgeSearch:
             self.artifacts.delete(LEDGER.format(project=project_id))
         return len(keys)
 
-    def _ready(self, project: str, keys: list[str]) -> bool:
+    def _ready(self, project: str, sample: list[str]) -> bool:
         """Whether a sample of the records put is found by a search within the wait."""
-        sample = keys[:: max(1, len(keys) // READY_SAMPLE)][:READY_SAMPLE]
         scope = Eq("project_id", project)
         deadline = time.monotonic() + self.ready_wait_s
         while not found_now(lambda: self.index_records.visible(KNOWLEDGE, sample, scope)):
