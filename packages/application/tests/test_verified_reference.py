@@ -1,15 +1,42 @@
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
+
+import pytest
 
 from application.knowledge.evaluation_checks import check_answer
-from application.knowledge.evaluation_models import ReferenceCase
+from application.knowledge.evaluation_models import CaseProgress, ReferenceCase
+from application.knowledge.evaluation_runner import ReferenceCache
 from application.knowledge.evaluation_validation import validate_reference
 from application.questions.question_store import Question
 from application.questions.verified_reference import expected_checks, reference_of, unpaired
 from application.questions.verified_store import VerifiedQuery
+from core.analysis.athena import QueryResult
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.query.answer import Answer
+from core.query.explored import Explored, Held
 from core.query.notes import Note
 
 SQL = 'SELECT region, count(*) AS "n" FROM dw.sales GROUP BY region ORDER BY 2 DESC'
+CHECK = "SELECT COUNT(DISTINCT region) < 5 AS ok FROM dw.sales"
+SALES = KnowledgeSnapshot(
+    project_id="p",
+    version=1,
+    created_at=datetime(2026, 11, 1, tzinfo=UTC),
+    tables=[
+        TableKnowledge(
+            id="dw.sales",
+            source_id="s",
+            database="dw",
+            name="sales",
+            columns=[ColumnKnowledge(name="region", type="varchar")],
+        )
+    ],
+    joins=[],
+    metrics=[],
+    concepts=[],
+    code_domains=[],
+    analysis_runs=[],
+)
 
 
 def answer(columns, rows, notes=()):
@@ -60,6 +87,52 @@ def test_a_table_is_expected_by_its_row_count_and_its_sql_s_result():
     ]
     # ordered None: the SQL's ORDER BY and LIMIT decide whether order counts.
     assert checks[2].ordered is None
+
+
+@pytest.mark.parametrize(
+    ("found", "verdict"), [("true", "passed"), ("false", "unverified"), (None, "unverified")]
+)
+def test_a_confirmed_sql_is_a_reference_only_while_the_data_keeps_what_it_rests_on(found, verdict):
+    """SQL written for what the data was (no group larger than it handles) says nothing of
+    a new answer once the data is otherwise: missing evidence, never a wrong answer."""
+    rows = [["kr", "3"], ["jp", "2"]]
+    confirmed = answer(["region", "n"], rows)
+    confirmed.explored = Explored(
+        knowledge_version=1,
+        rests_on=[Held(said="regions are few", check=CHECK, holds=True)],
+    )
+    ran = []
+
+    def run(_base, sql, **_):
+        ran.append(sql)
+        if "ok" in sql:
+            return QueryResult(["ok"], [[found]], 0, types=("boolean",))
+        return QueryResult(["region", "n"], rows, 0, types=("varchar", "bigint"))
+
+    def reference(origin):
+        return ReferenceCache(
+            SimpleNamespace(sql_runner=lambda *_a, **_k: run),
+            SALES,
+            case("c1", "q1"),
+            CaseProgress(),
+            SimpleNamespace(
+                check=lambda *_: None,
+                stop=None,
+                run=SimpleNamespace(project_id="p"),
+                store=SimpleNamespace(save_checkpoint=lambda *_: None),
+            ),
+            origin,
+        ).read
+
+    check = expected_checks(confirmed)[-1]
+    result = check_answer(check, "q", confirmed, 0, reference(confirmed))
+    assert result.verdict == verdict
+    if verdict == "unverified":
+        assert "regions are few" in result.reason and SQL not in ran
+    # A case written apart, or whose question is gone, is read as it always was.
+    ran.clear()
+    assert check_answer(check, "q", confirmed, 0, reference(None)).verdict == "passed"
+    assert not any("ok" in sql for sql in ran)
 
 
 def test_a_one_row_answer_of_words_alone_is_a_table():

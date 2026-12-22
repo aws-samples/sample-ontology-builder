@@ -95,9 +95,10 @@ def source_query(
     return query
 
 
-def query_time(asked: float | None) -> float:
-    """How long a query may run: what its asker gives it, within what any query has."""
-    return QUERY_TIMEOUT_S if asked is None else min(max(1.0, asked), QUERY_TIMEOUT_S)
+def in_time(asked: float | None) -> dict[str, float]:
+    """A query's own time (source_query's `timeout_s`): what its asker gives it, within
+    what any query has; nothing when it gives none."""
+    return {} if asked is None else {"timeout_s": min(max(1.0, asked), QUERY_TIMEOUT_S)}
 
 
 def capped_query(max_scanned_bytes: int) -> QueryFactory:
@@ -114,11 +115,7 @@ def capped_query(max_scanned_bytes: int) -> QueryFactory:
         timeout_s: float | None = None,
     ) -> Callable[[str], QueryResult]:
         return source_query(
-            source,
-            consume,
-            _within(max_scanned_bytes, asked),
-            stop=stop,
-            timeout_s=query_time(timeout_s),
+            source, consume, _within(max_scanned_bytes, asked), stop=stop, **in_time(timeout_s)
         )
 
     return factory
@@ -142,7 +139,7 @@ def scoped_query(max_scanned_bytes: int) -> ScopedQuery:
             _within(max_scanned_bytes, asked),
             policy=policy,
             stop=stop,
-            timeout_s=query_time(timeout_s),
+            **in_time(timeout_s),
         )
 
     return factory

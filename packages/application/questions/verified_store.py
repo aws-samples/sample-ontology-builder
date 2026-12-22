@@ -18,6 +18,7 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, Field, TypeAdapter
 
 from application.questions.question_store import AnsweredScope
+from core.query.explored import Premise
 from core.query.spec import QuerySpec
 
 # The form of a case this release writes: 0 is one kept before a case carried its spec,
@@ -73,9 +74,10 @@ class VerifiedQuery(BaseModel):
     # within the scope it was answered in, the tables it read (by id), the conversation's
     # definitions it had in hand (each word's digest), the documents' definitions it was
     # read with (each key's digest, core.query.definitions_read; None: kept before they
-    # were recorded, never shown), that scope, its words in each language, its records'
-    # keys in the search index, and the write it is (a token each write makes anew:
-    # `replace` writes over the case only while it is the write read).
+    # were recorded, never shown), that scope, what its SQL is right only while the data
+    # keeps (core.query.explored), its words in each language, its records' keys in the
+    # search index, and the write it is (a token each write makes anew: `replace` writes
+    # over the case only while it is the write read).
     spec: QuerySpec | None = Field(default=None, exclude=True)
     written: QuerySpec | None = Field(default=None, exclude=True)
     compiled_sql: str = Field(default="", exclude=True)
@@ -83,6 +85,7 @@ class VerifiedQuery(BaseModel):
     conversation_definitions: dict[str, str] = Field(default={}, exclude=True)
     document_definitions: dict[str, str] | None = Field(default=None, exclude=True)
     answered_within: AnsweredScope | None = Field(default=None, exclude=True)
+    rests_on: list[Premise] = Field(default=[], exclude=True)
     texts: dict[str, CaseTexts] = Field(default={}, exclude=True)
     indexed: list[str] = Field(default=[], exclude=True)
     revision: str = Field(default="", exclude=True)

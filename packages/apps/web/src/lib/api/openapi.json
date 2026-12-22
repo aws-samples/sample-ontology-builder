@@ -32290,6 +32290,27 @@
     ],
     "title": "PolicyInput"
    },
+   "Premise": {
+    "properties": {
+     "said": {
+      "type": "string",
+      "title": "Said",
+      "description": "최종 SQL이 맞으려면 데이터가 지켜야 하는 것 한 문장, 질문한 언어로"
+     },
+     "check": {
+      "type": "string",
+      "title": "Check",
+      "description": "그것이 지켜지면 true, 아니면 false인 boolean 한 칸만 돌려주는 SELECT 한 문장. 최종 SQL이 읽는 같은 행에서 다시 계산한다"
+     }
+    },
+    "type": "object",
+    "required": [
+     "said",
+     "check"
+    ],
+    "title": "Premise",
+    "description": "What the final SQL is right only while the data keeps, and how to check it."
+   },
    "Prepare": {
     "properties": {
      "revision": {

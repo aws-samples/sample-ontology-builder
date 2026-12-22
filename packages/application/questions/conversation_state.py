@@ -10,6 +10,7 @@ from core.knowledge.edit import EditError, TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.semantics import _norm
 from core.query.alike_tables import EACH
+from core.query.explored import rested_on
 from core.query.follow_up import continues_unanswered
 from core.query.previous_answer import PreviousAnswer, UnansweredRequest
 from core.query.question_limit import QUESTION_CHARACTERS
@@ -215,6 +216,8 @@ def previous_of(turns: list[Question], question: Question) -> PreviousAnswer | N
         tables=(
             frozenset(t.id for t in found.read.tables) if found.read is not None else frozenset()
         ),
+        learned=tuple(f.fact for f in found.explored.learned) if found.explored else (),
+        rests_on=rested_on(found.explored),
     )
 
 

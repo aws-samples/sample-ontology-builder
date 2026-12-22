@@ -132,14 +132,15 @@ def test_looking_is_off_unless_the_deployment_turns_it_on(monkeypatch):
 
 @pytest.mark.parametrize(
     ("asked", "given"),
-    [(None, QUERY_TIMEOUT_S), (30.0, 30.0), (0.2, 1.0), (9_999, QUERY_TIMEOUT_S)],
+    [(None, None), (30.0, 30.0), (0.2, 1.0), (9_999, QUERY_TIMEOUT_S)],
 )
 def test_a_query_has_the_time_its_asker_gives_within_what_any_has(monkeypatch, asked, given):
     seen = []
     monkeypatch.setattr(warehouse, "source_query", lambda *_a, **options: seen.append(options))
     warehouse.capped_query(10)("source", None, timeout_s=asked)
     warehouse.scoped_query(10)("source", "policy", timeout_s=asked)
-    assert [s["timeout_s"] for s in seen] == [given, given]
+    # None: it is told nothing, and has the time any query has.
+    assert [s.get("timeout_s") for s in seen] == [given, given]
 
 
 def test_a_query_run_in_the_worker_is_told_its_time_only_when_it_has_one(monkeypatch):

@@ -261,7 +261,13 @@ class World:
         state.question_starter = Worker()
 
     def factory(
-        self, source: Any, consume: Any, max_scanned_bytes: int | None = None, *, stop: Any = None
+        self,
+        source: Any,
+        consume: Any,
+        max_scanned_bytes: int | None = None,
+        *,
+        stop: Any = None,
+        timeout_s: float | None = None,
     ) -> Any:
         def query(sql: str) -> QueryResult:
             if stop is not None and stop.requested():

@@ -603,7 +603,7 @@ def write_sql(
     today: date,
     *,
     history: list[dict[str, str]] | None = None,
-    examples: list[dict[str, str]] | None = None,
+    examples: list[dict[str, Any]] | None = None,
     failed: tuple[str, str] | None = None,
     fitted: Fitted | None = None,
     periods: tuple[StatedPeriod, ...] = (),
@@ -964,7 +964,7 @@ def answer_directly(
     run_sql: Callable[..., QueryResult],
     today: date,
     history: list[dict[str, str]] | None = None,
-    examples: list[dict[str, str]] | None = None,
+    examples: list[dict[str, Any]] | None = None,
     periods: tuple[StatedPeriod, ...] = (),
     explore: Explore | None = None,
 ) -> PathAnswer:
@@ -977,16 +977,13 @@ def answer_directly(
     at the data before it writes, and open tables its prompt leaves out (explore.py); what
     it looked at is kept with its answer, or with its having none."""
     asked = _Shown()
-    explorer = (
-        Explorer(
-            question,
-            snapshot,
-            run_sql,
-            explore,
-            partial(described, snapshot) if snapshot._linked is not None else None,
-        )
-        if explore is not None
-        else None
+    # What its SQL rests on is checked through it, a writer that may look or not.
+    explorer = Explorer(
+        question,
+        snapshot,
+        run_sql,
+        explore or Explore(),
+        partial(described, snapshot) if snapshot._linked is not None else None,
     )
 
     def once(back: tuple[str, str] | None) -> PathAnswer:
@@ -1003,12 +1000,12 @@ def answer_directly(
             back=back,
             asked=asked,
             explorer=explorer,
+            looks=explore is not None,
         )
 
     def looked(got: PathAnswer) -> PathAnswer:
-        if explorer is None or got.explored is not None:
-            return got
-        return got.model_copy(update={"explored": explorer.explored()})
+        kept = got.explored or explorer.explored()
+        return got if kept is None else got.model_copy(update={"explored": kept})
 
     first = once(None)
     if first.status != "answered" or not first.unshown or not asked.sql:
@@ -1032,16 +1029,19 @@ def _answer_once(
     run_sql: Callable[..., QueryResult],
     today: date,
     history: list[dict[str, str]] | None,
-    examples: list[dict[str, str]] | None,
+    examples: list[dict[str, Any]] | None,
     periods: tuple[StatedPeriod, ...],
     back: tuple[str, str] | None,
     asked: _Shown,
-    explorer: Explorer | None = None,
+    explorer: Explorer,
+    looks: bool,
 ) -> PathAnswer:
     """answer_directly's SQL, written and run, written again once when it fails, sent
     back once before it runs when it leaves out a told part or an asked output; `back`:
     SQL that ran and what its result did not show as asked, said first (then nothing is
-    sent back again). `asked` hears what a result did not show as asked, unsent."""
+    sent back again). `asked` hears what a result did not show as asked, unsent.
+    `explorer`: what its SQL rests on is checked through it; `looks`: whether its writer
+    may look at the data through it too."""
     from core.query.data_availability import DataUnavailable, ensure_sql_available
     from core.query.record_source import (
         UNVERIFIED,
@@ -1060,9 +1060,9 @@ def _answer_once(
     failed_axis: str | None = None
     last_error = ""
     failure_code = ""
-    fitted = fitted_catalog(snapshot, question=question, explorer=explorer)
     # A writer that may look at the data is asked with its conversation (explore.py).
-    exploring: dict[str, Any] = {} if explorer is None else {"explorer": explorer}
+    exploring: dict[str, Any] = {"explorer": explorer} if looks else {}
+    fitted = fitted_catalog(snapshot, question=question, **exploring)
     semantic = False
     order_body: str | None = None
     axis_sql_hash: str | None = None
@@ -1089,6 +1089,7 @@ def _answer_once(
     failed = back
     may_send = back is None
     told_sent = False
+    premise_told = False
     # What its first writing was sent back for (untold, restricting, the previous answer):
     # said on the answer it gives, coded.
     sent: list[Note] = []
@@ -1335,15 +1336,17 @@ def _answer_once(
                 preserved = ordered_window(sql)
                 sql, window = preserved.sql, preserved.window
             ensure_sql_available(snapshot, sql, snapshot.table(base).source_id)
-            options: dict[str, Any] = {}
-            if explorer is not None:
-                # What it holds only while the data keeps something is checked with it,
-                # and both draw on what its looks left of the question's scan.
-                explorer.learned, explorer.held = written.learned, explorer.check(written.rests_on)
-                if why := unmet(explorer.held):
-                    raise PremiseUnmet(why)
-                options = explorer.options()
-            queried = run_sql(base, sql, **options)
+            # What it is right only while the data keeps is checked before it runs, and both
+            # draw on what its looks left of the question's scan. An edit of an answer that
+            # rested on something rests on it too, until its writer was told it is so no more.
+            premises = [*written.rests_on]
+            if previous is not None and written.edits_previous and not premise_told:
+                premises += previous.rests_on
+            explorer.learned, explorer.held = written.learned, explorer.check(premises)
+            if why := unmet(explorer.held):
+                premise_told = True
+                raise PremiseUnmet(why)
+            queried = run_sql(base, sql, **explorer.options())
             scanned_bytes += queried.scanned_bytes
             if (window is None or window.kind == "authored") and unproved_cut(
                 sql, len(queried.rows), authored_sql=repair_sql
@@ -1440,7 +1443,7 @@ def _answer_once(
                 scanned_bytes=scanned_bytes,
                 told=written.told_parts,
                 result_window=window,
-                explored=explorer.explored() if explorer is not None else None,
+                explored=explorer.explored(),
                 # It says nothing of rules as a fact (unkept_rules reads names in the SQL).
                 read=answer_read(snapshot, sql, None, source_id=snapshot.table(base).source_id),
             )

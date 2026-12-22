@@ -9,7 +9,11 @@ import time
 import pytest
 
 from application.knowledge import evaluation_runner
-from application.knowledge.evaluation_control import WRITE_SECONDS
+from application.knowledge.evaluation_control import (
+    MODEL_SECONDS,
+    WRITE_SECONDS,
+    EvaluationControl,
+)
 from application.knowledge.evaluation_runner import CASE_LANES, execute
 from application.projects.access import Role
 from application.questions.question_runner import QuestionRunner
@@ -104,6 +108,40 @@ def test_a_lane_that_reaches_no_check_does_not_keep_the_run_past_its_deadline(
         assert any("evaluation.wave_paused" in m and "deadline" in m for m in caplog.messages)
     finally:
         release.set()
+
+
+def test_a_call_waited_for_longer_is_held_to_the_run_and_counted_as_every_other(
+    client, as_user, project, app, monkeypatch
+):
+    """The client a writer that looks at the data is asked through (QuestionRunner.
+    patient_client): the run's own check before each call, and its tokens in its cost."""
+    checked, spent = [], []
+
+    class Model:
+        def converse(self, **_):
+            return {"usage": {"inputTokens": 7, "outputTokens": 3}}
+
+    def ask(self, project_id, text, snapshot, **kwargs):
+        checked.clear()
+        self.patient_client().converse(modelId="m")
+        return answered(text, snapshot)
+
+    check = EvaluationControl.check
+    monkeypatch.setattr(
+        EvaluationControl, "check", lambda self, *a: checked.append(a) or check(self, *a)
+    )
+    monkeypatch.setattr(
+        evaluation_runner.cost_metrics, "spent", lambda tokens, *_: spent.append(tokens)
+    )
+    monkeypatch.setattr(QuestionRunner, "ask", ask)
+    runner = app.state.question_runner
+    runner.patient_client = Model
+    run_id, _ = started(client, as_user, project, 1)
+    execute(app.state.evaluations, runner, project, run_id)
+
+    assert app.state.evaluations.get_run(project, run_id).results[0].before.verdict == "passed"
+    assert checked[0] == (MODEL_SECONDS,)
+    assert {k: v for t in spent for k, v in t.items() if v} == {"input": 7, "output": 3}
 
 
 def test_the_memory_guard_hands_a_running_wave_on_with_its_state_written(

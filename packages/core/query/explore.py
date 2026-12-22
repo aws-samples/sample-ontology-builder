@@ -296,6 +296,7 @@ class Explorer:
         self._run, self._describe = run_sql, describe
         self._seconds = 0.0
         self._seen: dict[str, int] = {}
+        self._checked: dict[str, Held] = {}
 
     @property
     def inspects(self) -> bool:
@@ -493,42 +494,17 @@ class Explorer:
     # The final SQL's premises.
 
     def check(self, premises: Sequence[Premise]) -> list[Held]:
-        """Whether the data holds each of `premises` now: its check past the gates and run,
-        all at once, each within its share of the bytes left. Not known (`holds` None),
-        with why, where one could not be asked."""
-        if not premises:
-            return []
-        left = self.left()
-        options = {} if left is None else {"max_scanned_bytes": max(1, left // (len(premises) + 1))}
-
-        def held(premise: Premise) -> tuple[Held, int]:
-            found, scanned = Held(said=premise.said.strip(), check=premise.check), 0
-            with span("premise") as record:
-                try:
-                    sql, base, _ = admitted(
-                        self.snapshot, self.question, premise.check, defaults=False
-                    )
-                    found.check = sql
-                    got = self._run(base, at_most(sql, 2), **options)
-                    scanned = got.scanned_bytes
-                    cells = [v for row in got.rows for v in row]
-                    value = str(cells[0]).strip().lower() if len(cells) == 1 else ""
-                    if value not in _TRUTH:
-                        raise Refused("a check gives one row with one boolean column")
-                    found.holds = _TRUTH[value]
-                except QueryFailed as error:
-                    scanned = scanned or error.scanned_bytes
-                    found.reason = str(error)[:500]
-                except (NotReadOnly, sqlglot.errors.SqlglotError) as error:
-                    found.reason = str(error)[:500]
-                record["holds"] = found.holds
-            return found, scanned
-
-        with ThreadPoolExecutor(max_workers=len(premises), thread_name_prefix="premise") as pool:
-            jobs = [pool.submit(copy_context().run, held, p) for p in premises]
-            done = [job.result() for job in jobs]
-        self.scanned += sum(scanned for _, scanned in done)
-        return [found for found, _ in done]
+        """Whether the data holds each of `premises` now (held_now), within what the
+        question may still scan; one answered for it already is not asked again."""
+        new = {p.check: p for p in premises if p.check not in self._checked}
+        held, scanned = held_now(
+            list(new.values()), self.snapshot, self.question, self._run, self.left()
+        )
+        self.scanned += scanned
+        found = self._checked | dict(zip(new, held, strict=True))
+        self._checked = {check: h for check, h in found.items() if h.holds is not None}
+        said = {p.check: p.said.strip() for p in premises}
+        return [found[check].model_copy(update={"said": words}) for check, words in said.items()]
 
     def explored(self) -> Explored | None:
         """What is kept with the answer; None when nothing was looked at, opened or rested
@@ -568,3 +544,45 @@ class Explorer:
 
 # How an engine writes a boolean.
 _TRUTH = {"true": True, "false": False, "1": True, "0": False}
+
+
+def held_now(
+    premises: Sequence[Premise],
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    run: Callable[..., QueryResult],
+    left: int | None = None,
+) -> tuple[list[Held], int]:
+    """Whether the data holds each of `premises` now, and the bytes read to know it: each
+    check past the gates (admitted) and run, all at once, each within its share of `left`
+    bytes when that is given. Not known (`holds` None), with why, where one could not be
+    asked."""
+    if not premises:
+        return [], 0
+    options = {} if left is None else {"max_scanned_bytes": max(1, left // (len(premises) + 1))}
+
+    def held(premise: Premise) -> tuple[Held, int]:
+        found, scanned = Held(said=premise.said.strip(), check=premise.check), 0
+        with span("premise") as record:
+            try:
+                sql, base, _ = admitted(snapshot, question, premise.check, defaults=False)
+                found.check = sql
+                got = run(base, at_most(sql, 2), **options)
+                scanned = got.scanned_bytes
+                cells = [v for row in got.rows for v in row]
+                value = str(cells[0]).strip().lower() if len(cells) == 1 else ""
+                if value not in _TRUTH:
+                    raise Refused("a check gives one row with one boolean column")
+                found.holds = _TRUTH[value]
+            except QueryFailed as error:
+                scanned = scanned or error.scanned_bytes
+                found.reason = str(error)[:500]
+            except (NotReadOnly, sqlglot.errors.SqlglotError) as error:
+                found.reason = str(error)[:500]
+            record["holds"] = found.holds
+        return found, scanned
+
+    with ThreadPoolExecutor(max_workers=len(premises), thread_name_prefix="premise") as pool:
+        jobs = [pool.submit(copy_context().run, held, p) for p in premises]
+        done = [job.result() for job in jobs]
+    return [found for found, _ in done], sum(scanned for _, scanned in done)

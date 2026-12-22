@@ -21,6 +21,7 @@ from application.questions.question_terms import TermLearning
 from application.questions.scoped_sql import Billed
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.answer import Answer
+from core.query.explored import Explored, Held, Learned, Premise
 from core.query.firewall import EVERYTHING
 from core.query.spec import Clarification, Dimension, Measure, Option, QuerySpec
 
@@ -131,6 +132,23 @@ def test_the_last_answer_shown_is_the_base_as_its_path_wrote_it():
     assert found is not None
     assert (found.engine, found.sql, found.columns) == ("ontop", "SELECT 1 AS a", ("a",))
     assert found.sparql == "SELECT ?a {}" and found.spec is None
+
+
+def test_what_an_answers_sql_rests_on_goes_with_it():
+    first, asked = answered(1, "SELECT 1 AS a"), turn(2)
+    plain = previous_of([first, asked], asked)
+    assert plain is not None and (plain.learned, plain.rests_on) == ((), ())
+
+    assert first.answer is not None
+    first.answer.explored = Explored(
+        knowledge_version=1,
+        learned=[Learned(look=1, fact="orders are paid in parts", kind="observed")],
+        rests_on=[Held(said="two parts at most", check="SELECT TRUE AS ok", holds=True)],
+    )
+    found = previous_of([first, asked], asked)
+    assert found is not None and found.learned == ("orders are paid in parts",)
+    # What it rests on and how to check it: never that it held.
+    assert found.rests_on == (Premise(said="two parts at most", check="SELECT TRUE AS ok"),)
 
 
 def test_no_base_from_another_asker_a_part_an_agent_or_a_later_turn():

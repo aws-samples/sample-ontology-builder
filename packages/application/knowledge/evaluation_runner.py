@@ -68,6 +68,8 @@ from core.query.column_schema import project_schema, read_schema
 from core.query.computed_terms import answered_word, formula_asked
 from core.query.evaluate import read_only_tables
 from core.query.execution_trace import annotate, span
+from core.query.explore import held_now
+from core.query.explored import rested_on
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.terms import term_from_text
 from core.stopping import Cancelled
@@ -239,9 +241,12 @@ class ReferenceCache:
         case: ReferenceCase,
         progress: CaseProgress,
         control: EvaluationControl,
+        confirmed: Answer | None = None,
     ) -> None:
+        """`confirmed`: the answer the case was kept from (its origin_question), whose SQL
+        may be right only while the data keeps something (core.query.explored)."""
         self.runner, self.snapshot, self.case = runner, snapshot, case
-        self.progress, self.control = progress, control
+        self.progress, self.control, self.confirmed = progress, control, confirmed
 
     def save(self) -> None:
         self.control.store.save_checkpoint(self.control.run, self.case.id, self.progress)
@@ -253,12 +258,14 @@ class ReferenceCache:
         if sql not in self.progress.references:
             try:
                 base = sql_base(self.snapshot, sql, self.case.tables)
-                result = self.runner.sql_runner(
+                run = self.runner.sql_runner(
                     self.control.run.project_id,
                     self.snapshot,
                     EVERYTHING,
                     stop=self.control.stop,
-                )(base, sql)
+                )
+                self._hold(sql, run)
+                result = run(base, sql)
                 kept = ReferenceRows(
                     columns=result.columns,
                     rows=result.rows,
@@ -277,6 +284,16 @@ class ReferenceCache:
         return QueryResult(
             rows.columns, rows.rows, 0, truncated=rows.truncated, types=tuple(rows.types)
         )
+
+    def _hold(self, sql: str, run: Callable[..., QueryResult]) -> None:
+        """A confirmed answer's SQL is a reference only while the data keeps what it rests
+        on: ValueError, saying what it no longer keeps, once it does not."""
+        if self.confirmed is None or sql != self.confirmed.sql:
+            return
+        premises = rested_on(self.confirmed.explored)
+        held, _ = held_now(premises, self.snapshot, self.case.question, run)
+        if broken := " / ".join(h.said for h in held if h.holds is not True):
+            raise ValueError(f"기준 SQL이 기대는 전제가 확인되지 않았습니다: {broken}")
 
 
 @capture_case
@@ -307,8 +324,7 @@ def answer_case(
     # The parts of the ontology's use the run leaves out (ablation): its answers alone; the
     # reference it is graded against is read on the whole knowledge (ReferenceCache).
     runner, snapshot = ablated(runner, snapshot, run.ablate)
-    factory = runner.model_client
-    runner = replace(runner, model_client=lambda: Counted(factory(), count))
+    runner = runner.through(lambda client: Counted(client, count))
     try:
         return _answer_case(
             runner, run, case, snapshot, pins, control, reference, judge, candidate, agent
@@ -714,6 +730,9 @@ def execute(
             query_factory=control.factory(runner.query_factory),
             scoped_query=control.scoped(runner.scoped_query),
             model_client=control.client(runner.model_client),
+            patient_client=(
+                control.client(runner.patient_client) if runner.patient_client is not None else None
+            ),
             # Parts answered here, PARTS_AT_ONCE at a time as the worker runs them.
             start_part=None,
             parts_together=True,
@@ -736,7 +755,14 @@ def execute(
             baseline = per_case.with_model(run.model_id)
             candidate = per_case.with_model(run.candidate_model_id)
             progress = store.checkpoint(run, case.id)
-            reference = ReferenceCache(baseline, before, case, progress, control)
+            origin = (
+                runner.questions.get(project_id, case.origin_question)
+                if case.origin_question
+                else None
+            )
+            reference = ReferenceCache(
+                baseline, before, case, progress, control, origin.answer if origin else None
+            )
             if progress.pins is None:
                 # The operational pin path measures newest data and applies the as-of bound.
                 with preparation.calendar(case.as_of or run.today):

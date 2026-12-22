@@ -45,6 +45,7 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.tokens import TokenType
 
 from core.prompts import text
+from core.query.explored import Premise
 from core.query.joined_text import in_sql as joined_in
 from core.query.notes import Note, note
 from core.query.path import Path
@@ -89,6 +90,10 @@ class PreviousAnswer:
     display_words: tuple[str, ...] = ()
     # Visible instructions attached to this one answer, for an explicit row-only restriction.
     rank_words: tuple[str, ...] = ()
+    # What its writer saw in the data (explored.Learned, as said), and what its SQL is right
+    # only while the data keeps: checked again before an edit of it runs (direct.py).
+    learned: tuple[str, ...] = ()
+    rests_on: tuple[Premise, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -164,6 +169,14 @@ def payload(reader: Reader, *, for_literals: bool = False) -> dict[str, Any]:
         said["sparql"] = previous.sparql
     else:
         said["sql"] = authored(previous.sql)
+        if reader == "sql" and previous.rests_on:
+            # The premises as said, never their checks: those run as the host holds them,
+            # with row rules the writer is not told.
+            said["looked"] = {
+                "learned": list(previous.learned),
+                "rests_on": [p.said for p in previous.rests_on],
+                "rule": text("query/follow-up/looked"),
+            }
     if previous.columns:
         said["columns"] = list(previous.columns)
     said["rule"] = text(_RULES[reader])

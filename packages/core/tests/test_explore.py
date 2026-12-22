@@ -21,8 +21,10 @@ from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowle
 from core.query.answer import Answer, _with_looks
 from core.query.direct import PREMISE_UNMET_MESSAGE, answer_directly
 from core.query.explore import EXPLORE, INSPECT, Explore, Limits
+from core.query.explored import Premise
 from core.query.linking import Linked, linked
 from core.query.path import Fallthrough
+from core.query.previous_answer import PreviousAnswer, following
 
 TODAY = date(2026, 1, 1)
 QUESTION = "주문 금액의 합계는?"
@@ -553,6 +555,77 @@ def test_checks_are_counted_in_what_the_question_scans():
     ask(writer, engine, explore=Explore(scan_bytes=200))
     check, final = engine.asked
     assert check[1]["max_scanned_bytes"] == 100 and final[1] == {"max_scanned_bytes": 170}
+
+
+def test_a_check_answered_once_for_a_question_is_not_asked_of_the_data_again():
+    first, again, engine = resting(2, "a"), resting(2, "b"), Engine()
+    first["toolUse"]["input"]["sql"] = "SELECT nothing FROM shop.orders"  # it fails to run
+    assert ask(Writer([first], [again]), engine).status == "answered"
+    assert sum("<= 2" in sql for sql, _ in engine.asked) == 1
+
+
+# An edit of an answer whose SQL rested on something.
+
+PAID = "SELECT SUM(paid) AS paid FROM shop.payments"
+COUNTED = "SELECT SUM(paid) AS paid, COUNT(*) AS n FROM shop.payments"
+
+
+def edit(writer, most, engine, explore=None):
+    """The question asked after an answer whose SQL was right only while no order was paid
+    in more than `most` parts."""
+    before = PreviousAnswer(
+        question="결제 금액은?",
+        engine="direct",
+        sql=PAID,
+        columns=("paid",),
+        learned=("한 주문을 나눠 결제하기도 한다",),
+        rests_on=(Premise(said="나눈 결제의 한도", check=ONE_PART.format(most=most)),),
+    )
+    with following(before):
+        return answer_directly(
+            "그 결제 건수도 보여줘",
+            SNAPSHOT,
+            client=writer,
+            model_id="m",
+            run_sql=engine,
+            today=TODAY,
+            explore=explore,
+        )
+
+
+@pytest.mark.parametrize("explore", [None, Explore()], ids=["writes at once", "may look"])
+def test_an_edit_of_sql_that_rested_on_something_rests_on_it_too(explore):
+    writer, engine = Writer([record(COUNTED, edits_previous=True)]), Engine()
+    got = edit(writer, 2, engine, explore)
+
+    assert got.rows == [["150", "3"]]
+    assert ["<= 2" in sql for sql, _ in engine.asked] == [True, False]
+    [held] = got.explored.rests_on
+    assert (held.said, held.holds) == ("나눈 결제의 한도", True)
+    # Its writer is told what it rested on, not the check the host runs for it.
+    told = json.loads(writer.sent[0]["messages"][-1]["content"][0]["text"])["previous_answer"]
+    assert told["looked"]["rests_on"] == ["나눈 결제의 한도"]
+    assert told["looked"]["learned"] == ["한 주문을 나눠 결제하기도 한다"]
+    assert "MAX(n)" not in json.dumps(told)
+
+
+def test_once_the_data_keeps_it_no_more_the_edit_is_written_again_told_so():
+    again = COUNTED.replace("COUNT(*)", "COUNT(order_no)")
+    writer = Writer([record(COUNTED, edits_previous=True)], [record(again, edits_previous=True)])
+    engine = Engine()
+    got = edit(writer, 1, engine)
+
+    assert "나눈 결제의 한도: 이 전제는" in writer.sent[1]["messages"][-1]["content"][0]["text"]
+    # Told, its writer answers for what it wrote then; the first SQL never ran.
+    assert got.status == "answered" and got.explored is None
+    [check, final] = [sql for sql, _ in engine.asked]
+    assert "<= 1" in check and "COUNT(order_no)" in final
+
+
+def test_a_new_question_after_it_rests_on_nothing_of_it():
+    engine = Engine()
+    got = edit(Writer([record(COUNTED, edits_previous=False)]), 1, engine)
+    assert got.status == "answered" and len(engine.asked) == 1
 
 
 # Tables its prompt leaves out.

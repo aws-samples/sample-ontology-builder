@@ -99,6 +99,14 @@ class Explored(BaseModel):
     rests_on: list[Held] = Field(default=[], exclude_if=lambda v: not v)
 
 
+def rested_on(explored: Explored | None) -> tuple[Premise, ...]:
+    """What an answer's SQL is right only while the data keeps, for whoever reads that SQL
+    again (a follow-up's edit, an example, a reference): to be checked then, not then
+    taken to hold still."""
+    held = explored.rests_on if explored is not None else []
+    return tuple(Premise(said=h.said, check=h.check) for h in held)
+
+
 def unmet(held: Sequence[Held]) -> str:
     """What the writer is told of the premises that do not hold, or could not be checked;
     "" when all hold."""

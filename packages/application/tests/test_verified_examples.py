@@ -56,6 +56,7 @@ from core.query.answer import Answer
 from core.query.definitions_read import UNVERIFIABLE, read_with
 from core.query.document_held import MOST_PARTS
 from core.query.execution_trace import Trace, annotate, span, tracing
+from core.query.explored import Explored, Held, Premise
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.linking import Linked, linked
 from core.query.notes import Note
@@ -921,6 +922,24 @@ def test_cases_are_shown_within_their_budget_one_too_long_left_out_whole():
     alone = kept(answered(engine="direct"))
     assert worked([alone]) == [] and sql_examples([alone]) == [
         {"question": alone.question, "sql": alone.sql}
+    ]
+
+
+def test_sql_right_only_while_the_data_keeps_something_is_shown_where_that_is_checked():
+    asked = answered(engine="direct")
+    asked.answer.explored = Explored(
+        knowledge_version=1,
+        rests_on=[Held(said="한 고객은 하루 한 번", check="SELECT TRUE AS ok", holds=True)],
+    )
+    cases = InMemoryVerifiedRepository()
+    cases.create(kept(asked))
+    [case] = cases.list("p")
+    assert case.rests_on == [Premise(said="한 고객은 하루 한 번", check="SELECT TRUE AS ok")]
+    assert "rests_on" not in case.model_dump()  # stored, never served
+
+    assert sql_examples([case]) == []
+    assert sql_examples([case], checks=True) == [
+        {"question": case.question, "sql": case.sql, "rests_on": ["한 고객은 하루 한 번"]}
     ]
 
 

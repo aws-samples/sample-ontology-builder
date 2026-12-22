@@ -221,13 +221,17 @@ def combined_stop(question: Any, budget: Any) -> Any:
 
 
 def bounded_factory(control: Any, original: Any) -> Any:
-    def factory(source: Any, consume: Any, asked: int | None = None, /, *, stop: Any = None) -> Any:
+    def factory(
+        source: Any, consume: Any, asked: int | None = None, /, *, stop: Any = None, **own: Any
+    ) -> Any:
         question_stop = stop
 
-        def with_question(s: Any, c: Any, cap: int | None = None, /, *, stop: Any = None) -> Any:
-            return original(s, c, cap, stop=combined_stop(question_stop, stop))
+        def with_question(
+            s: Any, c: Any, cap: int | None = None, /, *, stop: Any = None, **own: Any
+        ) -> Any:
+            return original(s, c, cap, stop=combined_stop(question_stop, stop), **own)
 
-        return control.factory(with_question)(source, consume, asked, stop=stop)
+        return control.factory(with_question)(source, consume, asked, stop=stop, **own)
 
     return factory
 
@@ -236,13 +240,17 @@ def bounded_scoped(control: Any, original: Any) -> Any:
     if original is None:
         return None
 
-    def factory(source: Any, policy: str, asked: int | None = None, /, *, stop: Any = None) -> Any:
+    def factory(
+        source: Any, policy: str, asked: int | None = None, /, *, stop: Any = None, **own: Any
+    ) -> Any:
         question_stop = stop
 
-        def with_question(s: Any, p: str, cap: int | None = None, /, *, stop: Any = None) -> Any:
-            return original(s, p, cap, stop=combined_stop(question_stop, stop))
+        def with_question(
+            s: Any, p: str, cap: int | None = None, /, *, stop: Any = None, **own: Any
+        ) -> Any:
+            return original(s, p, cap, stop=combined_stop(question_stop, stop), **own)
 
-        return control.scoped(with_question)(source, policy, asked, stop=stop)
+        return control.scoped(with_question)(source, policy, asked, stop=stop, **own)
 
     return factory
 

@@ -245,6 +245,8 @@ export default {
     'You can specify up to 40 related tables, including those in the reference SQL.',
   '기준 SQL의 소스를 하나로 식별할 수 없습니다.':
     'A single source for the reference SQL could not be identified.',
+  '기준 SQL이 기대는 전제가 확인되지 않았습니다: {{value0}}':
+    'What the reference SQL relies on could not be confirmed: {{value0}}',
   '기준 결과가 너무 큽니다. 집계된 기준 SQL로 나누어 주세요.':
     'The reference result is too large. Split it into aggregated reference queries.',
   '기준 질문을 찾을 수 없습니다.': 'The reference question could not be found.',

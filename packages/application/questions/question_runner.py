@@ -785,12 +785,12 @@ class QuestionRunner(TermLearning, NewestData):
         runner = self.with_model(question.model_id) if question.model_id else self
         if question.response_language is not None:
             language = question.response_language
-            runner = runner._through(lambda client: ResponseLanguageClient(client, language))
+            runner = runner.through(lambda client: ResponseLanguageClient(client, language))
         stop = self.stop_of(question.project_id, question.id, question.lease)
         # Every model call the question makes, on every path, counted as it returns: what a
         # question ending without an answer of its own is billed (the run's, `spent`).
         spent = spent if spent is not None else Spent()
-        runner = runner._through(lambda client: StoppedClient(client, stop.requested, spent))
+        runner = runner.through(lambda client: StoppedClient(client, stop.requested, spent))
         # Every query the question runs, on every path, billed to its answer.
         billed = Billed()
         try:
@@ -826,7 +826,7 @@ class QuestionRunner(TermLearning, NewestData):
             setattr(error, SPENT, (spent.tokens, billed.bytes))
             raise
 
-    def _through(self, wrap: Callable[[Any], Any]) -> QuestionRunner:
+    def through(self, wrap: Callable[[Any], Any]) -> QuestionRunner:
         """This runner, every model client it makes wrapped by `wrap`."""
         made, asked, patient = copy(self), self.model_client, self.patient_client
         made.model_client = lambda: wrap(asked())
@@ -1986,7 +1986,7 @@ class QuestionRunner(TermLearning, NewestData):
                 text: str, snapshot: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...]
             ) -> PathAnswer:
                 # The confirmed cases picked for this question (ask), for this person.
-                examples = sql_examples(picked_now())
+                examples = sql_examples(picked_now(), checks=explore is not None)
                 return answer_directly(
                     text,
                     snapshot,

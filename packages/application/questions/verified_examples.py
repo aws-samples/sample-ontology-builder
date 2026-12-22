@@ -106,6 +106,7 @@ from core.query.definitions_read import (
 )
 from core.query.evaluate import read_only_tables
 from core.query.execution_trace import annotate, in_context, span
+from core.query.explored import rested_on
 from core.query.firewall import EVERYTHING, DataScope, visible
 from core.query.held import is_session
 from core.query.relevant_cases import (
@@ -245,6 +246,7 @@ def kept_case(
             None if found.document_definitions is None else dict(found.document_definitions)
         ),
         answered_within=question.answered_within,
+        rests_on=list(rested_on(found.explored)),
     )
     if then is None or not spec_kept(question):
         return case
@@ -1042,9 +1044,20 @@ def worked(cases: Sequence[VerifiedQuery], budget: int = SHOWN_CHARS) -> list[Wo
     return kept
 
 
-def sql_examples(cases: Sequence[VerifiedQuery]) -> list[dict[str, str]]:
-    """The cases as a later path's SQL writer is shown them: question and SQL."""
-    return [{"question": c.question, "sql": c.sql} for c in cases]
+def sql_examples(cases: Sequence[VerifiedQuery], *, checks: bool = False) -> list[dict[str, Any]]:
+    """The cases as a later path's SQL writer is shown them: question and SQL. SQL right
+    only while the data keeps something is shown with what that is, to a writer that can
+    say it of its own SQL and have it checked (`checks`, core.query.explore): to any other
+    it is left out, since written after it, SQL would answer as if the data kept it still."""
+    return [
+        {
+            "question": c.question,
+            "sql": c.sql,
+            **({"rests_on": [p.said for p in c.rests_on]} if c.rests_on else {}),
+        }
+        for c in cases
+        if checks or not c.rests_on
+    ]
 
 
 class Picking:
