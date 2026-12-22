@@ -4,6 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from application.questions.agent_words import tool_results
 from application.questions.question_store import Question
 
 
@@ -74,6 +75,28 @@ def references(turn) -> dict[str, dict]:
                 "kind": "calculation",
                 "knowledge_version": version,
             }
+    return found
+
+
+def quoted_by_results(turn) -> dict[str, int]:
+    """The documents this turn's data results name as their evidence, each with the segment
+    of the passage quoted first."""
+    asked = {*turn.question_ids, *turn.earlier_results}
+    found: dict[str, int] = {}
+
+    def read(result: Any) -> None:
+        if not isinstance(result, dict):
+            return
+        if result.get("question_id") in asked:
+            for quoted in result.get("evidence") or []:
+                document = quoted.get("document_id") if isinstance(quoted, dict) else None
+                if isinstance(document, str) and type(quoted.get("segment")) is int:
+                    found.setdefault(document, quoted["segment"])
+        for part in result.get("part_results") or []:
+            read(part)
+
+    for result in tool_results(turn.messages):
+        read(result)
     return found
 
 

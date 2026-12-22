@@ -24,11 +24,20 @@ from application.questions.agent_steps import (
     observe_calculation,
     split_done,
 )
-from application.questions.answer_grounding import GroundedAnswer, references, rendered, resolve
+from application.questions.answer_grounding import (
+    GroundedAnswer,
+    quoted_by_results,
+    references,
+    rendered,
+    resolve,
+)
 from application.questions.outside_parts import settled
 from mcp_contract.client import McpCallError, ProjectClient
 
 QUESTION_READS = 4
+# Documents one composed answer may cite from its data results' evidence without having
+# read them (_read_quoted): beyond these, it is told to read them itself.
+QUOTED_READS = 4
 
 ALLOWED = frozenset(
     {
@@ -287,6 +296,7 @@ class ModelTools:
         if call.name == "compose_answer":
             if sum("toolUse" in block for block in turn.messages[-1]["content"]) != 1:
                 return {"tool_error": True, "message": "compose_answer must be the only final call"}
+            await self._read_quoted(turn, call, args)
             try:
                 sections = resolve(turn, args)
             except ValueError as error:
@@ -536,6 +546,31 @@ class ModelTools:
             return result
         except McpCallError as error:
             return {"tool_error": True, "status_code": error.status, "message": error.detail}
+
+    async def _read_quoted(self, turn: AgentTurn, call: ToolCall, args: dict[str, Any]) -> None:
+        """Read what a composed section cites from a data result's own evidence.
+
+        A data result names the documents it rests on, with their IDs, and a section may cite
+        one by that ID. A document is a source of the turn only once a document tool read it:
+        its access checked, its revision pinned. So the host reads the passage quoted, as the
+        model was told to until 2026-12-23: a simple count whose value names a document gave
+        took two to five more model calls to say so. One that cannot be read now stays
+        unknown, and its section is refused as before."""
+        known = references(turn)
+        cited = {ref for section in args["sections"] for ref in section["references"]} - set(known)
+        quoted = quoted_by_results(turn)
+        if not cited or len(cited) > QUOTED_READS or not cited <= set(quoted):
+            return
+        for document in sorted(cited):
+            await self.execute(
+                turn,
+                ToolCall(
+                    id=call.id,
+                    name="get_document_evidence",
+                    arguments={"document_id": document, "segment_index": quoted[document]},
+                ),
+            )
+        self.bind(call)
 
     def watch_replies(self) -> AbstractAsyncContextManager[ChangeWaiter]:
         return self.client.watch("question", "", self.poll_seconds)
