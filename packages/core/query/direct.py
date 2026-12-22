@@ -105,6 +105,7 @@ from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
 from core.query.joined_text import in_sql as joined_in
 from core.query.knowledge_use import given as knowledge_given
+from core.query.lean import WRITINGS, WRITINGS_LEAN, Lean, fresh, with_refused_fields
 from core.query.like_named import sql_misread
 from core.query.log_base import base_notes
 from core.query.notes import Note, note, plain, texts
@@ -260,6 +261,9 @@ class WrittenSql(BaseModel):
     # ExploredFields): in the tool's schema only when its writer may look (explore.py).
     learned: SkipJsonSchema[list[Learned]] = []
     rests_on: SkipJsonSchema[list[Premise]] = []
+    # Why it refuses, by kind (lean.RefusedFields): in the tool's schema only when asked.
+    refused_for: SkipJsonSchema[str] = ""
+    lacks: SkipJsonSchema[list[str]] = []
 
 
 class DirectError(ValueError):
@@ -609,13 +613,15 @@ def write_sql(
     fitted: Fitted | None = None,
     periods: tuple[StatedPeriod, ...] = (),
     explorer: Explorer | None = None,
+    refusals: bool = False,
 ) -> tuple[WrittenSql, dict[str, int]]:
     """`failed`: SQL written before for this question, and why it did not run, or what
     it left out of a definition in hand (told_parts) or of what the question asked to be
     shown (asked_outputs), said as it is. `fitted`: the catalog, fitted already
     (fitted_catalog). `periods`: the question's relative periods with the days code found
     (path.StatedPeriod). `explorer`: how it may look at the data first (explore.py), the
-    conversation of its earlier writings kept in it; None: it writes at once."""
+    conversation of its earlier writings kept in it; None: it writes at once. `refusals`:
+    it records why it refuses by kind (lean.RefusedFields)."""
     from core.query.fallback_columns import catalog_matches, requested_score_fields
 
     fitted = fitted or fitted_catalog(snapshot, question=question, explorer=explorer)
@@ -712,7 +718,8 @@ def write_sql(
             explorer.talk.told(said)
         else:
             explorer.talk.begin(messages)
-        return _explored(explorer, client, model_id, system)
+        return _explored(explorer, client, model_id, system, refusals=refusals)
+    tool = with_edit_fields(tool_spec(), SqlEdit)
     response = converse_within(
         client,
         "direct",
@@ -720,7 +727,7 @@ def write_sql(
         system=system,
         messages=messages,
         toolConfig={
-            "tools": [with_edit_fields(tool_spec(), SqlEdit)],
+            "tools": [with_refused_fields(tool) if refusals else tool],
             "toolChoice": {"tool": {"name": "record_sql"}},
         },
         # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
@@ -744,7 +751,12 @@ def _added(spent: dict[str, int], more: dict[str, int]) -> dict[str, int]:
 
 
 def _explored(
-    explorer: Explorer, client: Any, model_id: str, system: list[dict[str, Any]]
+    explorer: Explorer,
+    client: Any,
+    model_id: str,
+    system: list[dict[str, Any]],
+    *,
+    refusals: bool = False,
 ) -> tuple[WrittenSql, dict[str, int]]:
     """The SQL of a writer that may look at the data first: each turn it asks to look is
     read and told to it, until it records the SQL. One that records it at once makes the
@@ -753,7 +765,8 @@ def _explored(
     without SQL is said as it is (DirectError), with all it spent."""
     waits = explorer.client is not None
     most = EXPLORING_ANSWER_TOKENS if waits else READING_ANSWER_TOKENS
-    tools = [with_explored_fields(with_edit_fields(tool_spec(), SqlEdit)), *explorer.tools()]
+    record = with_explored_fields(with_edit_fields(tool_spec(), SqlEdit))
+    tools = [with_refused_fields(record) if refusals else record, *explorer.tools()]
     spent: dict[str, int] = {}
     reminded = closed = False
     while True:
@@ -968,6 +981,7 @@ def answer_directly(
     examples: list[dict[str, Any]] | None = None,
     periods: tuple[StatedPeriod, ...] = (),
     explore: Explore | None = None,
+    lean: Lean | None = None,
 ) -> PathAnswer:
     """SQL the model writes, run once and, when it fails, written again once. SQL that
     leaves out a part of a definition in hand (told_parts) or an output the question asks
@@ -976,7 +990,9 @@ def answer_directly(
     asked, never sent back yet, is written again once, told which. The answer that shows
     more of it is kept, the rest said (PathAnswer.unshown). `explore`: its writer may look
     at the data before it writes, and open tables its prompt leaves out (explore.py); what
-    it looked at is kept with its answer, or with its having none."""
+    it looked at is kept with its answer, or with its having none. `lean`: it records why
+    it refuses by kind, and SQL the engine fails for a new reason is written a third time
+    (lean.py)."""
     asked = _Shown()
     # What its SQL rests on is checked through it, a writer that may look or not.
     explorer = Explorer(
@@ -1002,6 +1018,7 @@ def answer_directly(
             asked=asked,
             explorer=explorer,
             looks=explore is not None,
+            lean=lean,
         )
 
     def looked(got: PathAnswer) -> PathAnswer:
@@ -1036,6 +1053,7 @@ def _answer_once(
     asked: _Shown,
     explorer: Explorer,
     looks: bool,
+    lean: Lean | None = None,
 ) -> PathAnswer:
     """answer_directly's SQL, written and run, written again once when it fails, sent
     back once before it runs when it leaves out a told part or an asked output; `back`:
@@ -1063,6 +1081,10 @@ def _answer_once(
     failure_code = ""
     # A writer that may look at the data is asked with its conversation (explore.py).
     exploring: dict[str, Any] = {"explorer": explorer} if looks else {}
+    refusals: dict[str, Any] = {"refusals": True} if lean is not None else {}
+    writings = WRITINGS
+    # What the engine said of each SQL that did not run (lean.fresh).
+    heard: list[str] = []
     fitted = fitted_catalog(snapshot, question=question, **exploring)
     knowledge_given("direct", fitted)
     semantic = False
@@ -1098,8 +1120,8 @@ def _answer_once(
     # What a value its conditions keep rows by may be said by (untold_values), and the
     # question's restricting words held to them (restricting_words): read once.
     was_given = _given(snapshot, question, told, periods, history)
-    for attempt in range(3):
-        if attempt == 2 and not told_sent:
+    for attempt in range(WRITINGS_LEAN + 1):
+        if attempt >= writings + told_sent:
             break
         try:
             written, used = write_sql(
@@ -1114,6 +1136,7 @@ def _answer_once(
                 fitted=fitted,
                 periods=periods,
                 **exploring,
+                **refusals,
             )
         except PopulationUnverified as error:
             return PathAnswer(
@@ -1157,6 +1180,8 @@ def _answer_once(
                 status="not_answerable",
                 message=plain(written.reason),
                 undefined=written.undefined,
+                refused_for=written.refused_for,
+                lacks=written.lacks,
                 said=written.said,
                 tokens=tokens,
                 scanned_bytes=scanned_bytes,
@@ -1417,6 +1442,14 @@ def _answer_once(
                 if isinstance(error, ScanStopped)
                 else RUN_FAILED
             )
+            if lean is not None and failure_code == RUN_FAILED and not semantic:
+                before = heard[-1] if heard else ""
+                news = fresh(heard, str(error))
+                if before and news and writings < WRITINGS_LEAN and lean.in_time():
+                    # It fails another way than the SQL before it did: written once more.
+                    writings = WRITINGS_LEAN
+                    if not looks:
+                        last_error += f"\n그 앞에 쓴 SQL은 이렇게 실패했습니다: {before}"
         else:
             pretty = sqlglot.parse_one(sql, dialect="trino").sql(dialect="trino", pretty=True)
             return PathAnswer(

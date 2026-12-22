@@ -565,6 +565,20 @@ _SAID: dict[str, dict[str, str]] = {
             "同じだったため、再度尋ねませんでした。"
         ),
     },
+    "no_simpler_way": {
+        "ko": (
+            "더 단순하게 계산할 수 있는 등록 지표나 집계 테이블이 있는지 테이블 {tables}개로 "
+            "넓혀 다시 확인했지만, 답을 구하지 못했습니다."
+        ),
+        "en": (
+            "Asked again over {tables} tables, in case a registered metric or a summary table "
+            "makes this calculation simpler. It could not be answered."
+        ),
+        "ja": (
+            "より単純に計算できる登録済みの指標や集計テーブルがないか、テーブル{tables}個に広げて"
+            "再確認しましたが、答えは得られませんでした。"
+        ),
+    },
     "retry_failed": {
         "ko": "넓힌 재시도(테이블 {tables}개)도 답하지 못했습니다{why}",
         "en": "The widened retry ({tables} tables) did not answer either{why}",

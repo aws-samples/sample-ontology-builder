@@ -279,11 +279,24 @@ def unshown(
     return found
 
 
+# SPARQL asked for a form it has no value of (unwritten_forms): refused by this code.
+UNWRITTEN_FORM = "sparql.unwritten_form"
+
+
 def unwritten_forms(outputs: Sequence[AskedOutput]) -> list[AskedOutput]:
     """The asked outputs of a form a query that returns plain values alone cannot show:
     SPARQL 1.1 has no list or object value, and its GROUP_CONCAT joins values in no set
     order (Ontop's array_agg is written with none), never the same text twice."""
     return [o for o in outputs if o.form != "value"]
+
+
+def unwritten_said(forms: Sequence[AskedOutput]) -> str:
+    """Why SPARQL cannot answer a question asking for `forms` (unwritten_forms)."""
+    asked = ", ".join(f"{o.asked} ({o.form})" for o in forms)
+    return (
+        f"[{UNWRITTEN_FORM}] SPARQL은 목록이나 객체 값을 돌려주지 않고, 이어 붙인 "
+        f"텍스트의 값 순서를 정하지 못합니다: {asked}"
+    )[:500]
 
 
 _FORMS = {"list": "목록(JSON 배열) 하나", "object": "객체(JSON) 하나"}

@@ -116,6 +116,7 @@ from core.query.engines import DEFAULT_ENGINE, ReplayEngine, SpecEngine, spec_en
 from core.query.execution_trace import Trace, annotate, fingerprint, mark, span, tracing
 from core.query.explore import Explore, Limits
 from core.query.firewall import EVERYTHING, DataScope, visible
+from core.query.lean import Lean
 from core.query.metric_choice import metric_reply
 from core.query.notes import Note
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
@@ -287,6 +288,8 @@ class QuestionRunner(TermLearning, NewestData):
     select_always: bool = False
     # Lean linking for the first try (settings.knowledge_linking); a retry links wide.
     lean_linking: bool = False
+    # Whether the later paths are asked for less (core.query.lean, settings.lean_paths).
+    lean_paths: bool = False
     # How far the model writing the SQL itself may look at the data first (core.query.explore,
     # settings.explore_sql); None: it writes at once.
     explore: Limits | None = None
@@ -1685,7 +1688,9 @@ class QuestionRunner(TermLearning, NewestData):
             stopped,
         )
 
-        def asked(over: KnowledgeSnapshot) -> Answer:
+        def asked(over: KnowledgeSnapshot, *, alone: bool = False) -> Answer:
+            """The question answered over `over`; `alone`: by the QuerySpec, no path after."""
+
             def linked_cases() -> tuple[list[VerifiedQuery], list[WorkedExample]]:
                 # Of them, those of the tables this reading's prompt sends (on_linked).
                 here = on_linked(picks.get(), over)
@@ -1721,7 +1726,7 @@ class QuestionRunner(TermLearning, NewestData):
                     history=history,
                     answered=answered,
                     told_earlier=told_earlier,
-                    later=later,
+                    later=() if alone else later,
                     on_path=on_path,
                     on_step=on_step,
                     check=self.review,
@@ -1736,11 +1741,16 @@ class QuestionRunner(TermLearning, NewestData):
                     count_to_the_data=True,
                     response_language=response_language,
                     spec_aside=spec_aside,
+                    lean=self.lean_paths,
                 )
                 attempt["outcome"] = found.status
                 attempt["failures"] = [
-                    {"path": f.engine, "kind": f.kind, "code": f.code} for f in found.fallthrough
+                    {"path": f.engine, "kind": f.kind, "code": f.code}
+                    | ({"refused_for": f.refused_for} if f.refused_for else {})
+                    for f in found.fallthrough
                 ]
+                if alone:
+                    attempt["alone"] = "queryspec"
                 attempt["spec_hash"] = (
                     fingerprint(found.spec.model_dump(mode="json")) if found.spec else None
                 )
@@ -1835,7 +1845,10 @@ class QuestionRunner(TermLearning, NewestData):
         )
         from core.query.replanning import repair_for, within_budget
 
-        repair = repair_for(snapshot, found)
+        repair = repair_for(snapshot, found, lean=self.lean_paths, opened=self.explore is not None)
+        if repair.simpler and spec_aside:
+            # A simpler way is the QuerySpec's to say, and this question is not asked of it.
+            repair = replace(repair, simpler=False, kept="failed")
         if found.status in _LINKING_MISSES and repair.kept and not choice_failure:
             # Not a gap in the knowledge (replanning.py): its SQL ran and was doubted or
             # came back empty, or no path said anything of the tables. Wider tables would
@@ -1849,7 +1862,8 @@ class QuestionRunner(TermLearning, NewestData):
             check_stopped(stopped)
             if on_step is not None:
                 on_step("search")
-            with span("search.tables", attempt=2, reason="catalog_miss"):
+            why = "simpler_way" if repair.simpler else "catalog_miss"
+            with span("search.tables", attempt=2, reason=why):
                 from core.query.prompt_knowledge import needed_tables
 
                 if repair.codes and not repair.missing:
@@ -1915,9 +1929,12 @@ class QuestionRunner(TermLearning, NewestData):
                 # A repeated selection gives the same model the same input and no new
                 # evidence. Keep the first result and all its timings instead.
                 if wider.tables != tables.tables or wider.repair:
-                    found = asked(self._linked_view(project_id, scope, snapshot, wider))
+                    view = self._linked_view(project_id, scope, snapshot, wider)
+                    found = asked(view, alone=repair.simpler)
                     spent.append(found.tokens)
-                if found.status in _LINKING_MISSES:
+                if repair.simpler:
+                    found = _simpler(first, found, tables, wider, reader)
+                elif found.status in _LINKING_MISSES:
                     found = _retry_missed(first, found, wider, picked, left_out, reader)
         # And what reading its cases spent, read once they are picked.
         spent.append(picks.tokens())
@@ -1961,14 +1978,16 @@ class QuestionRunner(TermLearning, NewestData):
         queries are billed (the question's). `stop`: the question they answer."""
         today = today or self._reference_day()
         run_sql = self.later_runner(project_id, scope, billed, stop)
+        # No look, nor one writing more, is begun once no later path would be.
+        until = time.monotonic() + LATER_PATHS_BY
+        lean = Lean(until) if self.lean_paths else None
         explore = None
         if self.explore is not None:
             explore = Explore(
                 self.explore,
                 self.explore_scan_bytes,
                 self.patient_client() if self.patient_client is not None else None,
-                # No look, nor a longer second writing, is begun once no later path would be.
-                until=time.monotonic() + LATER_PATHS_BY,
+                until=until,
             )
 
         def shown(run: PathRun) -> PathRun:
@@ -2002,6 +2021,7 @@ class QuestionRunner(TermLearning, NewestData):
                 else self.translate,
                 run_sql=run_sql,
                 stopped=stop.requested if stop is not None else None,
+                lean=lean,
             )
             if guard:
                 ontop = skipping(ontop)
@@ -2024,6 +2044,7 @@ class QuestionRunner(TermLearning, NewestData):
                     examples=examples,
                     periods=periods,
                     explore=explore,
+                    lean=lean,
                 )
 
             paths.append(Path("direct", shown(direct)))
@@ -2106,6 +2127,35 @@ def _retry_missed(
         kept = [*first.fallthrough, *retry.fallthrough, missed]
         return first.model_copy(update={"fallthrough": kept})
     return retry.model_copy(update={"fallthrough": [*retry.fallthrough, missed]})
+
+
+def _simpler(
+    first: Answer,
+    again: Answer,
+    asked_with: linking.Linked,
+    wider: linking.Linked,
+    reader: str,
+) -> Answer:
+    """Of a question whose computation no path could say (replanning.Repair.simpler), what
+    the QuerySpec alone made of it over wider tables: its answer when it reads one of the
+    tables they added (a metric, a table that holds the figure counted), the computation
+    it said it could not say still beyond it otherwise. Else the first answer stands, its
+    reasons and that no simpler way was found."""
+    if again is first:
+        return first  # the tables wider linking gives are those it was asked with
+    could_not = any(f.engine == "queryspec" and f.kind == "shape" for f in first.fallthrough)
+    read = {t.id for t in again.read.tables} if again.read is not None else set()
+    if again.status == "answered" and (read - asked_with.tables or not could_not):
+        return again
+    log.info("linking.no_simpler_way %s", json.dumps({"tables": len(wider.tables)}))
+    said = Fallthrough(
+        engine="linking",
+        kind="linking.no_simpler_way",
+        reason=asked_words.asked(
+            "no_simpler_way", options="", language=reader, tables=str(len(wider.tables))
+        ),
+    )
+    return first.model_copy(update={"fallthrough": [*first.fallthrough, said]})
 
 
 def _stopped(question: Question, finished: dict[str, Any]) -> dict[str, Any]:

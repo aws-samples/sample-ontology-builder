@@ -20,8 +20,10 @@ from typing import Any
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.partitions import confirmed
 from core.query.alike_tables import _read
+from core.query.catalog_lacks import holding
 from core.query.context import ContextTooLarge
 from core.query.evaluate import read_only_tables
+from core.query.lean import not_written, table_missing
 
 log = logging.getLogger(__name__)
 
@@ -52,11 +54,21 @@ class Repair:
     # on is not known, so the retry is linked wider (2 * linking.MOST), `tables` merged in.
     missing: bool = False
     # Why it does not widen, when not terminal: "expressed" (a run doubted or empty),
-    # "failed" (no path said anything of the knowledge).
+    # "failed" (no path said anything of the knowledge), "looked" (lean: its last path
+    # could open any table and found none that holds what is missing).
     kept: str = ""
+    # Lean: no path lacked a table, the computation is what none could say. Wider tables
+    # may hold a simpler way to it, the QuerySpec's to say: it alone is asked again.
+    simpler: bool = False
 
 
-def repair_for(snapshot: KnowledgeSnapshot, answer: Any) -> Repair:
+def repair_for(
+    snapshot: KnowledgeSnapshot, answer: Any, *, lean: bool = False, opened: bool = False
+) -> Repair:
+    """What the reasons of `answer`, which its linked tables did not give, call for.
+    `lean` (lean.py): a later path's refusal is read by the kind it recorded, a miss only
+    when it lacks something, with the tables that hold what it named; `opened`: the
+    writer of its SQL could open every table of the knowledge (explore.py)."""
     codes = {
         *(failure.code or failure.kind for failure in answer.fallthrough),
         answer.refusal.code if answer.refusal else "",
@@ -108,8 +120,23 @@ def repair_for(snapshot: KnowledgeSnapshot, answer: Any) -> Repair:
         )
     )
     missing = bool(codes & MISSING)
-    missed = missing or any(failure.kind == SAID_MISSING for failure in answer.fallthrough)
     expressed = bool(codes & EXPRESSED) or any(code.startswith("review.") for code in codes)
+    if lean:
+        lacking = [f for f in answer.fallthrough if table_missing(f)]
+        named = holding(snapshot, [n for f in lacking for n in _lacks(f, answer)])
+        needed |= named
+        # The writer that could open any table says what it needs is in none it saw listed.
+        looked = opened and any(f.engine == "direct" for f in lacking) and not named
+        if not (missing or structural) and (looked or not lacking):
+            tables = frozenset(needed & known)
+            if looked or expressed:
+                return Repair(tables=tables, kept="looked" if looked else "expressed")
+            if any(not_written(f) for f in answer.fallthrough):
+                return Repair(tables=tables, simpler=True)
+            return Repair(tables=tables, kept="failed")
+        missed = missing or bool(lacking)
+    else:
+        missed = missing or any(failure.kind == SAID_MISSING for failure in answer.fallthrough)
     widen = missed or bool(structural)
     return Repair(
         codes=structural,
@@ -118,6 +145,14 @@ def repair_for(snapshot: KnowledgeSnapshot, answer: Any) -> Repair:
         missing=missing,
         kept="" if widen else ("expressed" if expressed else "failed"),
     )
+
+
+def _lacks(failure: Any, answer: Any) -> list[str]:
+    """What a path that did not answer named as missing: its own record, the QuerySpec's
+    in its spec."""
+    if failure.engine == "queryspec":
+        return list(answer.spec.lacks) if answer.spec is not None else []
+    return list(failure.lacks)
 
 
 def within_budget(

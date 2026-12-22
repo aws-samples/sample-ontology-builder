@@ -487,7 +487,10 @@ export default {
       sent_back: '질문이나 답해 주신 말의 일부를 담지 못함',
       plan_refused: '고른 관계를 바꾸지 않도록 다른 경로로 넘기지 않음',
       failed: '실패',
-      linking: { miss: '필요한 데이터를 찾지 못함' },
+      linking: {
+        miss: '필요한 데이터를 찾지 못함',
+        no_simpler_way: '더 단순한 계산 방법을 찾지 못함',
+      },
       sparql: { construct_missing: '행끼리 비교하는 계산이 SPARQL에 없음' },
       answer: { asked_unshown: '질문이 보여 달라고 한 것을 결과가 보이지 않음' },
     },

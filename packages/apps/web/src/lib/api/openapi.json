@@ -24674,6 +24674,19 @@
        }
       ]
      },
+     "refused_for": {
+      "type": "string",
+      "title": "Refused For",
+      "default": ""
+     },
+     "lacks": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Lacks",
+      "default": []
+     },
      "held_by": {
       "type": "string",
       "title": "Held By",

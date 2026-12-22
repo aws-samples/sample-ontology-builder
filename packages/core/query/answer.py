@@ -76,6 +76,7 @@ from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
 from core.query.key_names import named_keys
 from core.query.knowledge_use import used as knowledge_used
+from core.query.lean import askable
 from core.query.like_named import spec_misread
 from core.query.meant_definitions import meant_asked
 from core.query.metric_choice import (
@@ -4649,6 +4650,7 @@ def _cascade(
     fresh: Fresh | None = None,
     stopped: Stopped | None = None,
     spec_aside: bool = False,
+    lean: bool = False,
 ) -> Answer:
     """`run_sql(base_table, sql)` runs where the base table's source lives. `answered`:
     what the user already said about this question's words when it asked back.
@@ -4673,6 +4675,8 @@ def _cascade(
     before each path (a query its run_sql runs asks it too): Cancelled is raised.
     `spec_aside`: the QuerySpec is not asked (SPEC_ASIDE): the later paths read the
     question, and none answering, it ends as a choice not applied (choice_repeated).
+    `lean`: a later path with no value of a form the QuerySpec read the question as asking
+    for is not asked, and why is said (lean.askable).
     """
     step = on_step or (lambda _: None)
     check_stopped(stopped)
@@ -4756,6 +4760,9 @@ def _cascade(
         if not later:
             return _gated(first.model_copy(update={"fallthrough": [fell]}), fell)
     passed = [fell]
+    if lean and first.spec is not None:
+        later, unasked = askable(later, first.spec.outputs)
+        passed += unasked
     tokens = dict(first.tokens)
     elapsed = dict(first.elapsed_ms)
     kept: tuple[Path, PathAnswer, list[Note]] | None = None
@@ -5044,6 +5051,8 @@ def _cascade(
                     reason=reason,
                     sql=got.sql,
                     code=got.failure_code,
+                    refused_for=got.refused_for,
+                    lacks=got.lacks,
                 )
             )
         if first.status != "answered" and kept is not None:

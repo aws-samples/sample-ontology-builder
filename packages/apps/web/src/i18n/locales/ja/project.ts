@@ -491,7 +491,10 @@ export default {
       sent_back: '質問や回答の一部を反映できなかった',
       plan_refused: '選んだ関係を変えないよう、他の経路に回さなかった',
       failed: '失敗',
-      linking: { miss: '必要なデータが見つかりません' },
+      linking: {
+        miss: '必要なデータが見つかりません',
+        no_simpler_way: 'より単純な計算方法が見つからない',
+      },
       sparql: { construct_missing: '行どうしを比べる計算がSPARQLにない' },
       answer: { asked_unshown: '質問が求めた表示を結果が示していない' },
     },

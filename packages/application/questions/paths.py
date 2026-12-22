@@ -20,7 +20,13 @@ from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.ontop_rows import ExpandError, expand
 from core.knowledge.sql import row_rules, without_hidden_rules
-from core.query.asked_outputs import labelled, unshown, unwritten_forms
+from core.query.asked_outputs import (
+    UNWRITTEN_FORM,
+    labelled,
+    unshown,
+    unwritten_forms,
+    unwritten_said,
+)
 from core.query.asked_outputs import said as unshown_said
 from core.query.asked_words import asked
 from core.query.column_schema import unknown_schema
@@ -29,6 +35,7 @@ from core.query.evaluate import NotReadOnly, read_only_tables
 from core.query.exact_numbers import exact_numbers
 from core.query.execution_trace import span
 from core.query.grounding import check as grounding_check
+from core.query.lean import Lean
 from core.query.like_named import sql_misread
 from core.query.notes import note, plain, texts
 from core.query.ontop_head import (
@@ -88,8 +95,6 @@ log = logging.getLogger(__name__)
 
 # The code a path refusal is counted by (the fallthrough log) and said with.
 PROVED_EMPTY = "ontop.proved_empty"
-# An output asked as a list or an object in one cell, which SPARQL 1.1 cannot give.
-UNWRITTEN_FORM = "sparql.unwritten_form"
 # A column's values read as numbers no one gave, still after the SPARQL was told so.
 MAPPING_UNSOURCED = "told.mapping_unsourced"
 
@@ -120,8 +125,10 @@ def sparql_path(
     translate: Translate,
     run_sql: Callable[[KnowledgeSnapshot], Callable[..., QueryResult]],
     stopped: Stopped | None = None,
+    lean: Lean | None = None,
 ) -> Callable[[str, KnowledgeSnapshot, tuple[StatedPeriod, ...]], PathAnswer]:
-    """`run_sql(snapshot)`: the runner for the knowledge the question is read with."""
+    """`run_sql(snapshot)`: the runner for the knowledge the question is read with. `lean`:
+    its writer records why it refuses by kind (core.query.lean)."""
 
     def run(
         question: str, snapshot: KnowledgeSnapshot, periods: tuple[StatedPeriod, ...] = ()
@@ -234,6 +241,7 @@ def sparql_path(
             fitted=fitted,
             periods=periods,
             repair=repair,
+            refusals=lean is not None,
         )
         if written._failure:
             # Refused by the loop itself (a repair that came back wrong again, an answer
@@ -251,6 +259,8 @@ def sparql_path(
                 status="not_answerable",
                 message=plain(written.reason),
                 undefined=written.undefined,
+                refused_for=written.refused_for,
+                lacks=written.lacks,
                 said=written.said,
                 tokens=tokens,
             )
@@ -274,11 +284,7 @@ def sparql_path(
             return PathAnswer(
                 status="not_answerable",
                 source=written.sparql,
-                message=(
-                    f"[{UNWRITTEN_FORM}] SPARQL은 목록이나 객체 값을 돌려주지 않고, 이어 붙인 "
-                    "텍스트의 값 순서를 정하지 못합니다: "
-                    + ", ".join(f"{o.asked} ({o.form})" for o in forms)
-                )[:500],
+                message=unwritten_said(forms),
                 failure_code=UNWRITTEN_FORM,
                 outputs=written.outputs,
                 tokens=tokens,

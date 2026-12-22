@@ -143,6 +143,10 @@ class Settings(BaseSettings):
     # queries within the question's scan (core.query.explore). Off until it is measured to
     # answer what is not answered today and to lose nothing that is.
     explore_sql: bool = False
+    # Whether the later paths are asked for less: not for a form they have no value of, all
+    # of them once more only where one lacked a table, SQL that did not run written again
+    # in its own place (core.query.lean). Off until it is measured to lose no answer.
+    lean_paths: bool = False
     # The commit this build was deployed from (deploy-app sets KNORIA_COMMIT); "": a build
     # deployed without one, or not deployed. Said in an evaluation, to compare runs of one
     # build.

@@ -25,6 +25,7 @@ from itertools import batched
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, PrivateAttr
+from pydantic.json_schema import SkipJsonSchema
 from rdflib import RDF, Literal, URIRef, Variable
 from rdflib.namespace import XSD
 from rdflib.plugins.sparql import prepareQuery
@@ -58,6 +59,7 @@ from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
 from core.query.knowledge_use import given as knowledge_given
+from core.query.lean import with_refused_fields
 from core.query.notes import Note, note, texts
 from core.query.path import UNDEFINED_FIELD, StatedPeriod, Undefined
 from core.query.prompt_knowledge import description_shown
@@ -128,6 +130,9 @@ class SparqlAnswer(BaseModel):
     # holds each to what was measured, never reading the words for it. Last: the reason
     # stays right before its verdict.
     said: list[Said] = Field(default=[], description=SAID_FIELD)
+    # Why it refuses, by kind (lean.RefusedFields): in the tool's schema only when asked.
+    refused_for: SkipJsonSchema[str] = ""
+    lacks: SkipJsonSchema[list[str]] = []
     # What its first writing was sent back for (untold values, restricting words): the
     # answer's notes, coded; never the model's to write.
     _sent_back: list[Note] = PrivateAttr(default_factory=list)
@@ -413,6 +418,7 @@ def to_sparql(
     fitted: Fitted | None = None,
     periods: tuple[StatedPeriod, ...] = (),
     repair: tuple[str, str] | None = None,
+    refusals: bool = False,
 ) -> tuple[SparqlAnswer, dict[str, int]]:
     """One model call; what it writes goes back once with what is wrong: SPARQL that
     does not parse, values not written as their columns hold them, no SPARQL for an
@@ -424,7 +430,8 @@ def to_sparql(
     `fitted`: the vocabulary, fitted already (fitted_vocabulary). `periods`: the
     question's relative periods with the days code found (path.StatedPeriod). `repair`:
     SPARQL written before and what its SQL was found to miss (the default filter the
-    path requires: application/questions/paths.py), told as the turn it answers."""
+    path requires: application/questions/paths.py), told as the turn it answers.
+    `refusals`: it records why it refuses by kind (lean.RefusedFields)."""
     from core.query.alike_tables import selection_payload
     from core.query.asked_words import reader_payload
     from core.query.partitioned_scope import payload as partitioned_payload
@@ -474,7 +481,9 @@ def to_sparql(
     said = ""
     sent: list[Note] = []
     for attempt in range(2):
-        written, used, cut = _write(shown, system_for(snapshot), client, model_id, messages)
+        written, used, cut = _write(
+            shown, system_for(snapshot), client, model_id, messages, refusals=refusals
+        )
         written._sent_back = list(sent)
         tokens = {k: tokens.get(k, 0) + v for k, v in used.items()}
         if cut:
@@ -576,8 +585,11 @@ def _write(
     client: Any,
     model_id: str,
     messages: list[dict[str, Any]],
+    *,
+    refusals: bool = False,
 ) -> tuple[SparqlAnswer, dict[str, int], bool]:
     """The model's answer, its tokens, and whether it was cut off at the output limit."""
+    tool = with_refused_fields(tool_spec()) if refusals else tool_spec()
     response = converse_within(
         client,
         "sparql",
@@ -588,7 +600,7 @@ def _write(
             *fitted.blocks(),
         ],
         messages=messages,
-        toolConfig={"tools": [tool_spec()], "toolChoice": {"tool": {"name": "record_sparql"}}},
+        toolConfig={"tools": [tool], "toolChoice": {"tool": {"name": "record_sparql"}}},
         # No sampling setting: the model refuses `temperature` (phase 3 measures what varies).
         inferenceConfig={"maxTokens": READING_ANSWER_TOKENS},
     )

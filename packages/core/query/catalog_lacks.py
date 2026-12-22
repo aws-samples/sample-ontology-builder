@@ -173,3 +173,44 @@ def lacks_all(snapshot: KnowledgeSnapshot, names: Iterable[str]) -> bool:
         return False
     index = _index(snapshot)
     return all(not _where(n, index) and _absent(snapshot.tables, n) for n in wanted)
+
+
+# A name more tables hold than this says a kind of column, not one (seeds.SPECIFIC).
+_SPECIFIC = 3
+
+
+def holding(snapshot: KnowledgeSnapshot, names: Iterable[str]) -> frozenset[str]:
+    """The tables of the whole knowledge that hold what a path says it was not shown: each
+    name read as a table (its id, name or label), a column, alone or under its table, a
+    metric's table or those a term is on. A path into a column finds the column, and a
+    column named under the wrong table that table and the one that has it. A name many
+    tables hold tells none."""
+    held_by: dict[str, set[str]] = {}
+
+    def add(table: str, *said: str) -> None:
+        for name in said:
+            if folded := _key(name):
+                held_by.setdefault(folded, set()).add(table)
+
+    known = {t.id for t in snapshot.tables}
+    for table in snapshot.tables:
+        called = (table.id, table.name, table.label)
+        add(table.id, *called)
+        for column in table.columns:
+            add(table.id, column.name, column.label, *(f"{t}.{column.name}" for t in called if t))
+    for metric in snapshot.metrics:
+        if metric.table in known:
+            add(metric.table, metric.id, metric.name, metric.label, *metric.synonyms)
+    for term in snapshot.terms:
+        for ref in term.refers:
+            if ref.table in known:
+                add(ref.table, term.term, *term.synonyms)
+    found: set[str] = set()
+    for name in names:
+        for tail in _tails(_folded(name)):
+            parts = tail.split(".")
+            heads = (".".join(parts[:end]) for end in range(len(parts), 0, -1))
+            at = next((held_by[head] for head in heads if head in held_by), set())
+            if len(at) <= _SPECIFIC:
+                found |= at
+    return frozenset(found)

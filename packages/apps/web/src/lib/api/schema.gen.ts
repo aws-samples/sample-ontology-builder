@@ -8860,6 +8860,16 @@ export interface components {
             shown?: components["schemas"]["Note"] | null;
             explored?: components["schemas"]["Explored"] | null;
             /**
+             * Refused For
+             * @default
+             */
+            refused_for: string;
+            /**
+             * Lacks
+             * @default []
+             */
+            lacks: string[];
+            /**
              * Held By
              * @default
              */

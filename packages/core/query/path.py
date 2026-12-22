@@ -113,6 +113,10 @@ class PathAnswer(BaseModel):
     failure_code: str = Field(default="", exclude_if=lambda v: not v)
     # Not answerable for want of these words' meanings (Undefined).
     undefined: list[Undefined] = Field(default=[], exclude_if=lambda v: not v)
+    # Not answerable for this kind of reason, and what of it is missing, as its writer
+    # recorded them (lean.RefusedFields: data, shape); empty: not recorded.
+    refused_for: str = Field(default="", exclude_if=lambda v: not v)
+    lacks: list[str] = Field(default=[], exclude_if=lambda v: not v)
     # What the question asked the result to show, as the path's writer recorded it
     # (asked_outputs.py); empty: nothing recorded. Of those, the ones its result does not
     # show as asked, in the person's words: the answer says them, and a path with another
@@ -207,6 +211,9 @@ class Fallthrough(BaseModel):
     shown: Note | None = Field(default=None, exclude_if=lambda v: v is None)
     # What the path looked at before it did not answer (explore.py); None: nothing.
     explored: Explored | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Why it says it cannot, by kind, and what it says is missing (PathAnswer's own).
+    refused_for: str = Field(default="", exclude_if=lambda v: not v)
+    lacks: list[str] = Field(default=[], exclude_if=lambda v: not v)
     # Of a question held from every later path (kind plan_refused, answer._held): the
     # plan-only construct that held it (plan_only.CONSTRUCTS: join.via, membership, ...);
     # its code and reason stay those of the failure it was held after.
