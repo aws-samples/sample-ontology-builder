@@ -57,6 +57,7 @@ from core.query.call_ended import called, ended
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.grounding import catalog_context
+from core.query.knowledge_use import given as knowledge_given
 from core.query.notes import Note, note, texts
 from core.query.path import UNDEFINED_FIELD, StatedPeriod, Undefined
 from core.query.prompt_knowledge import description_shown
@@ -430,6 +431,7 @@ def to_sparql(
     from core.query.previous_answer import payload as previous_payload
 
     shown = fitted or fitted_vocabulary(snapshot)
+    knowledge_given("ontop", shown)
     # What the code put beside the question: values a condition may be said by too (the
     # answer shown before it among them: a follow-up keeps its conditions unsaid).
     beside = {

@@ -144,6 +144,24 @@ def outputs(sql: str) -> list[Counted]:
     return [_counted(projection, root) for projection in root.expression.expressions]
 
 
+def aggregates(sql: str) -> list[Counted]:
+    """Every aggregate `sql` (Trino) computes, in its result, a subquery or a CTE, each as
+    what it counts; [] when it cannot be parsed."""
+    try:
+        tree = parse_one(sql, dialect=DIALECT)
+    except SqlglotError:
+        return []
+    root = build_scope(tree)
+    if root is None:
+        return []
+    return [
+        _aggregate(node, scope)
+        for scope in root.traverse()
+        if isinstance(scope.expression, exp.Select)
+        for node in scope.find_all(exp.AggFunc)
+    ]
+
+
 def _divided(node: exp.Expression, scope: Scope, depth: int = 0) -> tuple[exp.Div, Scope] | None:
     """The division a projection's value is, and the scope it is computed in: itself, or
     the subquery's or CTE's column it passes on (the plan's outer SELECT "m0" FROM (…))."""

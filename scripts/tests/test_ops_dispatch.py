@@ -26,6 +26,7 @@ RUNS = {
     "ask": ("questions", "ask_questions"),
     "fallthroughs": ("questions", "fallthroughs_report"),
     "timeline": ("questions", "question_timeline"),
+    "knowledge-path": ("questions", "question_knowledge"),
     "evaluate": ("evaluation", "evaluate_cases"),
     "probe": ("evaluation", "probe_shapes"),
     "replay": ("evaluation", "replay_report"),

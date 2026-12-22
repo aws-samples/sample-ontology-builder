@@ -1500,7 +1500,9 @@ class QuestionRunner(TermLearning, NewestData):
         if indexed is None:
             return None
         tables, columns = snapshot._hidden or (frozenset(), frozenset())
-        with span("search.knowledge", behind=behind) as record:
+        with span(
+            "search.knowledge", behind=behind, version=snapshot.version, indexed=indexed
+        ) as record:
             # A help, never a wait: past its budget the question is linked without it
             # (over a large project's questions: p50 0.45 s, the slowest 6.3 s).
             running = _SEARCHES.submit(

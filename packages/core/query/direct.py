@@ -104,6 +104,7 @@ from core.query.firewall import guard_sql, source_columns
 from core.query.grounding import catalog_context
 from core.query.grounding import check as grounding_check
 from core.query.joined_text import in_sql as joined_in
+from core.query.knowledge_use import given as knowledge_given
 from core.query.like_named import sql_misread
 from core.query.log_base import base_notes
 from core.query.notes import Note, note, plain, texts
@@ -1063,6 +1064,7 @@ def _answer_once(
     # A writer that may look at the data is asked with its conversation (explore.py).
     exploring: dict[str, Any] = {"explorer": explorer} if looks else {}
     fitted = fitted_catalog(snapshot, question=question, **exploring)
+    knowledge_given("direct", fitted)
     semantic = False
     order_body: str | None = None
     axis_sql_hash: str | None = None

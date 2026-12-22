@@ -75,6 +75,7 @@ from core.query.grounding import MissingEvidence
 from core.query.grounding import check as grounding_check
 from core.query.intent import IntentError
 from core.query.key_names import named_keys
+from core.query.knowledge_use import used as knowledge_used
 from core.query.like_named import spec_misread
 from core.query.meant_definitions import meant_asked
 from core.query.metric_choice import (
@@ -5763,6 +5764,8 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         ):
             given = _rows_said(_answer(question, snapshot, **options))
             given = _outside_asked(snapshot, question, given, bool(options.get("part")))
+            if given.status == "answered" and given.sql:
+                knowledge_used(given.engine, snapshot, given.sql, given.spec)
             formula_words = (
                 formula_question(snapshot, question, given.spec)
                 if given.engine == "queryspec" and given.sql

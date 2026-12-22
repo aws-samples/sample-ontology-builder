@@ -13,7 +13,7 @@ is compiled and checked against: a value not shown is still a value.
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from core.knowledge.model import KnowledgeSnapshot
@@ -97,6 +97,9 @@ class Fitted:
     text: str
     dropped: tuple[str, ...] = ()
     detail: str = ""
+    # The knowledge the text renders, for the trace of what its writer was given
+    # (knowledge_use); None: a text made by hand.
+    shown: KnowledgeSnapshot | None = field(default=None, compare=False, repr=False)
 
     @property
     def linked(self) -> bool:
@@ -154,7 +157,7 @@ def fit(
     text = render(snapshot, frozenset())
     before = estimated_tokens(around + text)
     if before <= TARGET_TOKENS:
-        return Fitted(text)
+        return Fitted(text, shown=snapshot)
     shown = snapshot
     taken: tuple[str, ...] = ()
     size = before
@@ -177,7 +180,7 @@ def fit(
     )
     if size > TARGET_TOKENS and path in {"intent", "direct", "sparql"}:
         raise ContextTooLarge(path, size, TARGET_TOKENS)
-    return Fitted(text, taken)
+    return Fitted(text, taken, shown=shown)
 
 
 def _fit_linked(
@@ -260,4 +263,4 @@ def _fit_linked(
     )
     if size > target and path in {"intent", "direct", "sparql"}:
         raise ContextTooLarge(path, size, target)
-    return Fitted(tier, taken, detail)
+    return Fitted(tier, taken, detail, shown)

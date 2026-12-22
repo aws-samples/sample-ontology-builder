@@ -13,7 +13,9 @@ from ops import Commands
 if TYPE_CHECKING:
     from application.projects.access import Role
     from application.projects.repository import ProjectRepository
+    from application.questions.knowledge_path import QuestionKnowledge
     from application.questions.timeline import Timeline
+    from core.knowledge.model import KnowledgeSnapshot
 
 
 def add(commands: Commands) -> None:
@@ -31,11 +33,16 @@ def add(commands: Commands) -> None:
     timed = commands.add_parser(
         "timeline", help="where the time of a question, or of an agent's turn, went"
     )
-    timed.add_argument("project_id", nargs="?")
-    timed.add_argument("id", nargs="?", help="the question, or the turn and all it asked")
-    timed.add_argument("--traces", nargs="+", type=Path, help="kept traces, as files, instead")
-    timed.add_argument("--json", action="store_true")
     timed.set_defaults(handler=question_timeline)
+    followed = commands.add_parser(
+        "knowledge-path", help="where each definition went on a question's way to its answer"
+    )
+    followed.set_defaults(handler=question_knowledge)
+    for traced in (timed, followed):
+        traced.add_argument("project_id", nargs="?")
+        traced.add_argument("id", nargs="?", help="the question, or the turn and all it asked")
+        traced.add_argument("--traces", nargs="+", type=Path, help="kept traces, as files, instead")
+        traced.add_argument("--json", action="store_true")
 
 
 def ask_questions(args: argparse.Namespace) -> None:
@@ -78,14 +85,83 @@ def question_timeline(args: argparse.Namespace) -> None:
     Read only."""
     from application.questions.timeline import timeline
 
-    if args.traces:
-        traces = [json.loads(path.read_text()) for path in args.traces]
-    elif args.project_id and args.id:
-        traces = kept_traces(args.project_id, args.id)
-    else:
-        raise SystemExit("timeline: a project and a question, or --traces")
-    line = timeline(traces)
+    line = timeline(asked_traces(args))
     print(line.model_dump_json(indent=1) if args.json else "\n".join(told(line)))
+
+
+def question_knowledge(args: argparse.Namespace) -> None:
+    """Each definition a question found, was shown or used, and where one was lost
+    (application.questions.knowledge_path). Read only. From files alone the items are said
+    by their keys: the names are the project's knowledge's."""
+    from application.questions.knowledge_path import knowledge_path
+    from core.query.knowledge_use import GIVEN, USED
+
+    traces = asked_traces(args)
+    versions = [
+        s["version"] for t in traces for s in t.get("spans", []) if s["kind"] in (GIVEN, USED)
+    ]
+    snapshot, words = (
+        knowledge_of(args.project_id, max(versions)) if args.project_id and versions else (None, [])
+    )
+    found = knowledge_path(traces, snapshot, words)
+    if not found:
+        raise SystemExit("no trace here says what its question read (asked before it was kept)")
+    if args.json:
+        print(json.dumps([q.model_dump(mode="json") for q in found], ensure_ascii=False, indent=1))
+        return
+    for q in found:
+        print("\n".join(followed_lines(q)))
+
+
+def asked_traces(args: argparse.Namespace) -> list[dict[str, Any]]:
+    if args.traces:
+        return [json.loads(path.read_text()) for path in args.traces]
+    if args.project_id and args.id:
+        return kept_traces(args.project_id, args.id)
+    raise SystemExit("a project and a question, or --traces")
+
+
+def knowledge_of(project: str, number: int) -> tuple[KnowledgeSnapshot | None, list[str]]:
+    """The version of the knowledge a question was read on, and the words its documents
+    define beside it; none when that version is gone."""
+    from knoria_ops import deployed_settings
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.expansion_store import DynamoExpansionReader
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.document_definitions import pending
+    from application.knowledge.knowledge_store import find_version, load_snapshot
+
+    settings = deployed_settings()
+    version = find_version(DynamoKnowledgeRepository(settings.table_name), project, number)
+    if version is None:
+        return None, []
+    snapshot = load_snapshot(S3ArtifactStore(settings.artifact_bucket), version)
+    return snapshot, [d.word for d in pending(DynamoExpansionReader(settings.table_name), project)]
+
+
+def followed_lines(q: QuestionKnowledge) -> list[str]:
+    index = "" if q.indexed is None else f", its search index of v{q.indexed}"
+    out = [
+        f"question {q.question_id}  knowledge v{q.version}{index}  answered by "
+        f"{q.answered_by or 'none'}"
+    ]
+    out += [
+        f"  {p.path:<9} shown {p.metrics} metrics, {p.terms} terms, {p.tables} tables"
+        + ("" if p.linked else " (the whole catalog)")
+        + (f"  left out: {', '.join(p.dropped)}" if p.dropped else "")
+        for p in q.prompts
+    ]
+    out += [
+        f"  {i.found or '-':<8} shown {', '.join(i.given) or 'nowhere':<24} "
+        f"{', '.join(i.used) or 'not used'}"
+        + (f" ({', '.join(i.why)})" if i.why else "")
+        + (f"  LOST at the {i.lost}" if i.lost else "")
+        + ("  said otherwise now" if i.changed else "")
+        + f"  {i.name or i.key}"
+        for i in q.items
+    ]
+    return [*out, f"  {q.unused} more shown, found by nothing and not used"]
 
 
 def kept_traces(project: str, asked: str) -> list[dict[str, Any]]:

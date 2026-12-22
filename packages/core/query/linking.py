@@ -531,6 +531,7 @@ def link(
     `taught`: the terms the person taught this question by replying to its questions
     back, seeds as the names it says are (seeds.taught)."""
     from core.query.follow_up import TEST_LABEL
+    from core.query.knowledge_use import found as knowledge_found
     from core.query.seeds import named, named_widely
     from core.query.seeds import taught as taught_seeds
 
@@ -580,6 +581,7 @@ def link(
             ensure_ascii=False,
         ),
     )
+    knowledge_found(snapshot, seeds, searched, len(tables))
     order = tuple(dict.fromkeys([*seeded, *picked, *ranked[:most]]))
     whole = frozenset(seeded) | frozenset(picked) if lean and picked else frozenset()
     return Linked(
