@@ -26,6 +26,11 @@ rows.
   larger than one it handles, no key repeated), say so in `rests_on`, with a `check` that
   computes it again. The host runs each check with the answer, and an answer whose check
   is not true is not given.
+- The engine is Athena, a Trino. A WITH RECURSIVE goes at most 10 steps past its first
+  part, reads itself once a step, lists its columns after its name, and takes each
+  column's type from the first part, so cast there. A walk that may be longer is written
+  as CTEs one after another, a step each or each doubling the reach of the one before,
+  as many as the data needs. SEQUENCE makes at most 50,000 values.
 - An example with `rests_on` is SQL that is right only while that holds. SQL you write
   after it rests on the same: state it again, with a check over the rows yours reads.
 - `learned`: each fact a look gave that the final SQL uses, with the look's number and its
