@@ -7,6 +7,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from rdflib import Dataset, URIRef
 
+from core.documents import kept_evidence
 from core.documents.evidence import TEXTS, document_graph_name, graph_evidence_rows, read_evidence
 from core.documents.kept_evidence import Wanted, kept_rows, sheet_of
 from core.documents.links import DocumentLinks, Link
@@ -259,6 +260,21 @@ def test_what_is_said_of_the_first_thing_asked_comes_first():
     assert [r["text"]["value"] for r in first] == ["등급 없는 협력사는 뺀다", "주문은 취소를 뺀다"]
     turned = kept_rows(SNAPSHOT, [Wanted(sheet, items=[orders, vendor])])
     assert [r["text"]["value"] for r in turned] == ["주문은 취소를 뺀다", "등급 없는 협력사는 뺀다"]
+
+
+def test_documents_that_say_much_are_read_to_a_bound_each_way_asked(monkeypatch):
+    """Comparing every statement linked to a table with every other took 1 s for 6,000 and
+    4 s for 12,000, past the 3 s a question waits. The first of each way are read: however
+    much is said of one table, what defines a word asked is still among them."""
+    monkeypatch.setattr(kept_evidence, "MOST_ROWS", 5)
+    sheet = linked(
+        *((f"협력사 {i}", f"규칙 {i}") for i in range(9)),
+        items=[("table", "dw.vendor")] * 9,
+    )
+    defined = sheet._replace(said=(*sheet.said, sheet.said[8]._replace(term="매출", text="순매출")))
+    asked = str(item_iri(SNAPSHOT, "table", "dw.vendor"))
+    found = kept_rows(SNAPSHOT, [Wanted(defined, words=["매출"], items=[asked])])
+    assert [r["text"]["value"] for r in found] == ["순매출", *(f"규칙 {i}" for i in range(5))]
 
 
 def test_an_item_the_knowledge_no_longer_holds_is_said_nothing_of():

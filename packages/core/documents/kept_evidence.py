@@ -17,6 +17,12 @@ from core.documents.rdf import document_node, entity_nodes
 from core.documents.texts import shown_texts
 from core.knowledge.model import KnowledgeSnapshot
 
+# The rows read of each way a statement is found (about an entity asked, defining a word
+# asked, linked to an item asked), the first of them in their order. The graph's queries
+# gave 32 each, whichever came first (evidence_sparql): enough here that a cut leaves out
+# only what stands far behind, and the question never waits on how much documents say.
+MOST_ROWS = 2_000
+
 
 class Said(NamedTuple):
     """One statement of a document, as its graph holds it."""
@@ -135,8 +141,10 @@ def kept_rows(
                     order = (way, place, at, index)
                     found[key] = min(order, found.get(key, order))
     names = ("doc", "name", "kind", "text", "quote", "segment", "of", "label", "term", "texts")
+    ordered = sorted(found, key=lambda k: found[k])
     # A label or a term the graph holds none of is absent from its row.
     return [
         {k: {"value": v} for k, v in zip(names, key, strict=True) if v or k in names[:7]}
-        for key in sorted(found, key=lambda k: found[k])
+        for way in range(3)
+        for key in [k for k in ordered if found[k][0] == way][:MOST_ROWS]
     ]

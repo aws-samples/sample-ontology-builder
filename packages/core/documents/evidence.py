@@ -373,22 +373,17 @@ def _whole_passages(
     holds whole (a quote cut short: "compare stores 강남점" of "compare stores 강남점,
     판교점 in this order") is left out, the longer kept in its place."""
 
-    def bare(e: DocumentEvidence) -> str:
-        return " ".join(e.quote.split())
-
-    kept: list[tuple[int, DocumentEvidence]] = []
-    for rank, e in sorted(ranked, key=lambda r: -len(bare(r[1]))):
-        if any(
-            o.document_id == e.document_id
-            and o.segment == e.segment
-            and o.kind == e.kind
-            and bare(e) in bare(o)
-            for _, o in kept
-        ):
-            continue
-        kept.append((rank, e))
-    order = {id(e): i for i, (_, e) in enumerate(ranked)}
-    return sorted(kept, key=lambda r: order[id(r[1])])
+    # Compared within its own piece and kind alone: a few statements, however many are read.
+    quotes = [" ".join(e.quote.split()) for _, e in ranked]
+    held: dict[tuple[str, int, str], list[str]] = {}
+    kept: list[int] = []
+    for i in sorted(range(len(ranked)), key=lambda i: -len(quotes[i])):
+        e = ranked[i][1]
+        beside = held.setdefault((e.document_id, e.segment, e.kind), [])
+        if not any(quotes[i] in other for other in beside):
+            beside.append(quotes[i])
+            kept.append(i)
+    return [ranked[i] for i in sorted(kept)]
 
 
 def read_evidence(
