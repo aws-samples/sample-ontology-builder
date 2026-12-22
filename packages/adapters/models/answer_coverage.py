@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from application.questions import cost_metrics
 from application.questions.agent_words import RESULT
-from application.questions.answer_grounding import references
+from application.questions.answer_grounding import quoted_by_results, references
 from core import prompts
 from core.bedrock import tokens_of, usd
 from core.query.context import converse_within
@@ -99,13 +99,40 @@ def procedure_asked(turn: Any) -> bool:
     return any((getattr(call, "arguments", None) or {}).get("procedure_asked") for call in finals)
 
 
+def read_beside(turn: Any) -> bool:
+    """Whether the turn read something beside its calculations: the project's knowledge, or
+    a document it looked up (or the turn it continues did), or one its answer cites. Not a
+    document pinned alone: one an earlier turn of the conversation read, which this answer
+    says nothing of, or one a calculation's own result quotes, which is the calculation's
+    evidence (the host reads it as a section cites it, _read_quoted). A count naming the
+    document its values are described in was checked as two requests: a model call more,
+    2 s of 18 (2026-12-23)."""
+    from application.questions.agent_loop import tool_phase
+
+    if getattr(turn, "graph_references", None):
+        return True
+    pinned = set(getattr(turn, "source_revisions", None) or {})
+    if not pinned:
+        return False
+    if getattr(turn, "continuation_of", "") or any(
+        tool_phase(call.name) == "documents" for call in turn.calls
+    ):
+        return True
+    cited = {
+        reference.get("id")
+        for section in getattr(turn, "answer_sections", None) or []
+        for reference in section.get("references") or []
+    } & pinned
+    return bool(cited) and not cited <= set(quoted_by_results(turn))
+
+
 def needed(turn: Any) -> bool:
     """Whether the answer's coverage of the person's requests is checked: a procedure
     asked (procedure_asked); what was read (a document, the project's knowledge) answered
-    beside calculations; or a calculation that planned, split, assumed or failed what it
-    was asked. Decided by what the turn did and its model said, never by the question's
-    words."""
-    read = bool(getattr(turn, "source_revisions", None) or getattr(turn, "graph_references", None))
+    beside calculations (read_beside); or a calculation that planned, split, assumed or
+    failed what it was asked. Decided by what the turn did and its model said, never by the
+    question's words."""
+    read = read_beside(turn)
     calculations = [
         call
         for call in turn.calls

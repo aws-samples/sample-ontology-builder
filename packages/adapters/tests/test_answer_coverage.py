@@ -91,6 +91,53 @@ def test_procedures_mixed_requests_and_incomplete_calculations_need_the_check():
     assert not needed(alone)
 
 
+def _counted(*lookups: str, cites: tuple[str, ...] = (), quotes: tuple[str, ...] = ()):
+    """A count its answer composed citing `cites` beside it, the count's own result quoting
+    `quotes`; every one of them pinned, and `lookups` the document tools called."""
+    asked = turn("트레이더 유형별 수를 알려줘", read=tuple(dict.fromkeys([*cites, *quotes])))
+    asked.question_ids, asked.earlier_results = ["q"], {}
+    asked.calls = [
+        *(SimpleNamespace(id=n, question_id=None, status="completed", name=n) for n in lookups),
+        SimpleNamespace(id="c", question_id="q", status="completed", name="ask"),
+    ]
+    result = {
+        "question_id": "q",
+        "status": "answered",
+        "evidence": [{"document_id": name, "segment": 0, "quote": "q"} for name in quotes],
+    }
+    asked.messages = [
+        {
+            "role": "user",
+            "content": [
+                {"toolResult": {"toolUseId": "c", "content": [{"text": untrusted(result)}]}}
+            ],
+        }
+    ]
+    asked.answer_sections = [
+        {"text": "네 유형입니다.", "references": [{"id": "q", "kind": "calculation"}]},
+        *({"text": "뜻", "references": [{"id": name, "kind": "source"}]} for name in cites),
+    ]
+    return finished(asked, False, "compose_answer")
+
+
+def test_a_document_the_calculations_own_result_quotes_is_no_second_request():
+    assert not needed(_counted(cites=("guide",), quotes=("guide",)))
+    # Another document beside it is, and so is one this turn looked up for itself.
+    assert needed(_counted(cites=("guide", "policy"), quotes=("guide",)))
+    assert needed(_counted("get_document_evidence", cites=("guide",), quotes=("guide",)))
+    assert needed(_counted("search_documents", quotes=("guide",)))
+
+
+def test_a_document_an_earlier_turn_read_is_checked_only_where_this_answer_cites_it():
+    earlier = _counted()
+    earlier.source_revisions = {"policy": {"analysis_version": 1}}
+    assert not needed(earlier)
+    assert needed(_counted(cites=("policy",)))
+    # A turn that continues one asked back answers the same question: what it read counts.
+    earlier.continuation_of = "turn-before"
+    assert needed(earlier)
+
+
 def test_a_failed_second_request_is_still_unfinished_without_a_created_question_id():
     asked = turn("Give me the active and inactive device counts", read=())
     asked.calls = [
