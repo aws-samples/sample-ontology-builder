@@ -22,6 +22,7 @@ from core.prompts import text, without
 from core.query.catalog_blocks import compact_catalog_blocks
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
+from core.query.execution_trace import mark
 from core.query.grounding import catalog_context
 from core.query.held import held_answered, is_document, is_session, with_references
 from core.query.held import reference as held_reference
@@ -697,47 +698,30 @@ def question_payload(
 _SENT_BACK_ID = "record_query_sent_back"
 
 
-def _keep_measure_on_source_retry(answer: dict[str, Any], failure: SpecFailure) -> dict[str, Any]:
-    """Keep a dropped additive term when clearing the sole invalid record-source field."""
-    previous, error = failure
-    if previous is not None or not isinstance(error, InvalidSpec):
-        return answer
-    if error.diagnostic.splitlines()[1:] != ["- (root): record_source_forbidden"]:
-        return answer
-    if answer.get("answerable") is not True or answer.get("records_from") is not None:
-        return answer
-    try:
-        original = _unwrapped(json.loads(error.raw))
-    except ValueError:
-        return answer
-    if not isinstance(original, dict):
-        return answer
-    measures = original.get("measures")
-    revised = answer.get("measures")
-    if not (
-        isinstance(measures, list)
-        and isinstance(revised, list)
-        and len(measures) == len(revised) == 1
+def _without_counted_source(answer: dict[str, Any], snapshot: KnowledgeSnapshot) -> dict[str, Any]:
+    """`answer` (a tool input) without the record table it names for figures computed on that
+    very table: they read its records, and the field, a plain record list's, says no more.
+    Sent back for it, the whole spec was written again, 10 s to say the same (29 of 390
+    recorded turns), once with a term of its formula lost. A table its figures do not read
+    is sent back still: which of the two holds the records asked is the model's to say."""
+    source, measures = answer.get("records_from"), answer.get("measures")
+    if (
+        not _answers(answer)
+        or not isinstance(source, dict)
+        or not isinstance(measures, list)
+        or answer.get("over")
+        or answer.get("funnel")
     ):
         return answer
-    first, second = measures[0], revised[0]
-    if not isinstance(first, dict) or not isinstance(second, dict):
+    on = {metric.id: metric.table for metric in snapshot.metrics}
+    # A figure derived from the others names no table: it is on theirs.
+    read = {
+        m.get("table") or on.get(m.get("metric") or "") for m in measures if isinstance(m, dict)
+    }
+    if read - {None} != {source.get("table")}:
         return answer
-    expression = first.get("expression")
-    if not isinstance(expression, dict) or expression.get("op") != "+":
-        return answer
-    if not isinstance(second.get("expression"), dict) or second["expression"] not in (
-        expression.get("left"),
-        expression.get("right"),
-    ):
-        return answer
-    if original.get("records_from") != {"table": first.get("table")}:
-        return answer
-    expected = {**original, "measures": [{**first, "expression": second.get("expression")}]}
-    expected.pop("records_from", None)
-    if expected != {k: v for k, v in answer.items() if k != "records_from"}:
-        return answer
-    return {**answer, "measures": measures}
+    mark("record_source.dropped")
+    return {field: value for field, value in answer.items() if field != "records_from"}
 
 
 def _sent_back(spec: QuerySpec | None, error: str | InvalidSpec) -> list[dict[str, Any]]:
@@ -931,8 +915,8 @@ def written(
         raise IntentError("모델이 질문을 해석하지 못했습니다.")
     tool = {**tool, "input": names.unmint(tool["input"])}
     answer = _unwrapped(tool["input"])
-    if failed and edit_fields is None and isinstance(answer, dict):
-        answer = _keep_measure_on_source_retry(answer, failed)
+    if isinstance(answer, dict):
+        answer = _without_counted_source(answer, snapshot)
     # Whether it edits the previous answer: a record of the follow-up, never the spec's.
     edits = answer.pop("edits_previous", None) if isinstance(answer, dict) else None
     changed = (
