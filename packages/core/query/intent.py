@@ -714,11 +714,17 @@ def _without_counted_source(answer: dict[str, Any], snapshot: KnowledgeSnapshot)
     ):
         return answer
     on = {metric.id: metric.table for metric in snapshot.metrics}
-    # A figure derived from the others names no table: it is on theirs.
-    read = {
-        m.get("table") or on.get(m.get("metric") or "") for m in measures if isinstance(m, dict)
-    }
-    if read - {None} != {source.get("table")}:
+    read: list[Any] = []
+    for measure in measures:
+        if not isinstance(measure, dict):
+            return answer
+        # A metric is computed on its own table, whatever table it is written with.
+        metric = measure.get("metric")
+        read.append(on.get(str(metric), "") if metric else measure.get("table"))
+    # A figure made from the others names no table: it is on theirs. What was written may
+    # be of any shape still (a table as an object): compared, never hashed.
+    read = [table for table in read if table is not None]
+    if not read or any(table != source.get("table") for table in read):
         return answer
     mark("record_source.dropped")
     return {field: value for field, value in answer.items() if field != "records_from"}

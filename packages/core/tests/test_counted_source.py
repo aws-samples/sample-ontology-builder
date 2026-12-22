@@ -111,6 +111,12 @@ def test_a_record_table_its_figures_are_computed_on_is_read_past(written):
 
 
 UPLOADED = {"table": "dw.uploads", "aggregation": "sum", "column": "bytes", "label": "Bytes"}
+# A metric of the ledger, written with the other table beside it: computed on the ledger.
+MISNAMED = {**OF_METRIC, "table": "dw.uploads"}
+
+
+def test_a_metric_is_on_its_own_table_whatever_it_is_written_with():
+    assert read(with_measures(MISNAMED)).records_from is None
 
 
 @pytest.mark.parametrize(
@@ -119,12 +125,30 @@ UPLOADED = {"table": "dw.uploads", "aggregation": "sum", "column": "bytes", "lab
         # Whether records with no upload are listed is the model's to say.
         with_measures(UPLOADED),
         with_measures(COUNTED, UPLOADED),
+        # The uploads named for a figure of the ledger: records with none would be lost.
+        with_measures(MISNAMED, records_from={"table": "dw.uploads"}),
     ],
 )
 def test_one_a_figure_is_not_computed_on_is_sent_back(written):
     with pytest.raises(IntentError) as refused:
         read(written)
     assert (refused.value.code, str(refused.value)) == (REQUIRED, FORBIDDEN)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        with_measures({**COUNTED, "table": {"table": "dw.ledger"}}),
+        with_measures({**COUNTED, "table": ["dw.ledger"]}),
+        with_measures({**OF_METRIC, "metric": {"id": "dw.ledger.price_total"}}),
+        with_measures(COUNTED, records_from={"table": ["dw.ledger"]}),
+        with_measures(COUNTED, "Records"),
+        with_measures({**OF_METRIC, "metric": "dw.ledger.unknown"}),
+    ],
+)
+def test_one_written_out_of_shape_is_refused_as_any_other_answer(written):
+    with pytest.raises(IntentError):
+        read(written)
 
 
 def test_a_list_of_records_keeps_its_table():
