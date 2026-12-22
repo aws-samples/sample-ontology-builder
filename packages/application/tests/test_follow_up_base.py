@@ -22,7 +22,7 @@ from application.questions.scoped_sql import Billed
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.answer import Answer
 from core.query.firewall import EVERYTHING
-from core.query.spec import Clarification, Dimension, Option, QuerySpec
+from core.query.spec import Clarification, Dimension, Measure, Option, QuerySpec
 
 AT = datetime(2026, 9, 30, tzinfo=UTC)
 
@@ -92,6 +92,35 @@ def test_a_presented_month_is_edited_from_its_sql_while_legacy_time_specs_remain
             assert prev.spec is None and "SUBSTR" in prior["sql"] and "spec" not in prior
         else:
             assert prev.spec == spec and prior["spec"]["dimensions"][0]["time_grain"] == "month"
+
+
+def test_a_month_presented_after_its_figure_is_edited_from_its_sql_too():
+    """The columns follow the order the question lists them (display_outputs.requested)."""
+    spec = QuerySpec(
+        answerable=True,
+        dimensions=[
+            Dimension(table="dw.bookings", column="booked", time_grain="month", label="Month")
+        ],
+        measures=[Measure(table="dw.bookings", aggregation="count", label="Bookings")],
+    )
+    month = "CAST(DATE_TRUNC('MONTH', booked) AS DATE)"
+    next_turn = turn(2)
+    for shown, kept in ((month, spec), (f"SUBSTR(CAST({month} AS VARCHAR), 1, 7)", None)):
+        first = turn(
+            1,
+            answer=Answer(
+                question="q",
+                status="answered",
+                knowledge_version=1,
+                columns=["Bookings", "Month"],
+                engine="queryspec",
+                spec=spec,
+                sql=f'SELECT COUNT(*) AS "m0", {shown} AS "d0" FROM dw.bookings GROUP BY 2',
+            ),
+        )
+        before = previous_of([first, next_turn], next_turn)
+        assert before is not None and before.columns == ("Bookings", "Month")
+        assert before.spec == kept
 
 
 def test_the_last_answer_shown_is_the_base_as_its_path_wrote_it():

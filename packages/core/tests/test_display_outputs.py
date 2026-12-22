@@ -189,7 +189,10 @@ def test_incomplete_or_independently_requested_and_transformed_keys_keep_the_ori
     assert _ordering_column(spec, labels) is None
 
 
-def test_a_reference_or_follow_up_keeps_the_original_query_and_restores_the_displayed_width():
+@pytest.mark.parametrize("reorder", [False, True])
+def test_a_reference_or_follow_up_keeps_the_original_query_and_restores_the_displayed_width(
+    reorder,
+):
     from datetime import UTC, datetime
 
     from application.knowledge.evaluation_checks import result_judge
@@ -202,10 +205,13 @@ def test_a_reference_or_follow_up_keeps_the_original_query_and_restores_the_disp
 
     # Read ordinary non-null rows to compare the API's own displayed data to its
     # independent saved reference. The null-group test above covers presentation.
-    found, _, db = get(
-        authored(filters=[{"table": TAB.id, "column": "batch", "op": "is not null"}])
-    )
-    assert found.status == "answered" and found.columns == ["Station", "Batch", "Measured"]
+    draft = authored(filters=[{"table": TAB.id, "column": "batch", "op": "is not null"}])
+    expected = ["Station", "Batch", "Measured"]
+    if reorder:
+        expected = ["Measured", "Station", "Batch", "ordering reference"]
+        draft["outputs"] = [{"asked": label, "column": label} for label in expected]
+    found, _, db = get(draft)
+    assert found.status == "answered" and found.columns == expected
     record = Question(
         id="q",
         project_id="p",
@@ -254,3 +260,109 @@ def test_a_reference_or_follow_up_keeps_the_original_query_and_restores_the_disp
     with following(baseline):
         previous = payload("spec")["previous_answer"]
     assert previous["columns"] == saved.columns and previous["spec"]["sort"]["measure"] == 1
+
+
+def test_declared_order_preserves_all_columns_and_replay_without_explicit_sort():
+    draft = authored()
+    draft.pop("sort")
+    draft["measures"].pop()
+    draft["outputs"] = [draft["outputs"][i] for i in [2, 0, 1]]
+    found, sqls, db = get(draft, "Report Measured, Station and Batch.")
+    assert found.columns == ["Measured", "Station", "Batch"]
+    assert [c.role for c in found.column_schema.columns] == ["measure", "dimension", "dimension"]
+    original = db.sql(to_duckdb(sqls[0]))
+    replay = db.sql(to_duckdb(found.sql))
+    assert replay.fetchall() == [(v, s, b) for s, b, v in original.fetchall()]
+    assert replay.types == [original.types[i] for i in [2, 0, 1]]
+    assert found.spec.dimensions[0].label == "Station"
+
+
+def test_permutation_keeps_nested_page_and_rebinds_outer_ordinals():
+    from core.query.display_outputs import _ordered_sql
+
+    sql = (
+        "SELECT * FROM (SELECT a AS d0, b AS m0 FROM t ORDER BY 1 LIMIT 8) AS s "
+        "ORDER BY 2 DESC, 1 LIMIT 3 OFFSET 1"
+    )
+    result = _ordered_sql(sql, ["d0", "m0"], [1, 0])
+    assert result is not None
+    assert result.args["order"].expressions[0].this.this == "1"
+    assert result.args["order"].expressions[1].this.this == "2"
+    assert result.args["from_"].this.this.args["order"].expressions[0].this.this == "1"
+    assert _ordered_sql(sql, ["m0", "d0"], [1, 0]) is None
+
+
+def test_full_order_requires_unique_resolved_bindings_and_aligned_metadata():
+    from core.query.display_outputs import requested
+    from core.query.read import Read, ReadCounted, ReadRatio
+
+    draft = authored()
+    draft["outputs"] = []
+    found, _, _ = get(draft)
+    assert found.spec and len(found.columns) == 4
+    labels = [found.columns[i] for i in [2, 0, 3, 1]]
+    draft["outputs"] = [{"column": k, "asked": k} for k in labels]
+    original = found.model_copy(
+        update={
+            "spec": QuerySpec.model_validate(draft),
+            "column_schema": found.column_schema,
+            "column_readings": ["", "", "percent", ""],
+            "read": Read(
+                knowledge_version=1,
+                tables=[],
+                ratios=[
+                    ReadRatio(
+                        column="m0", position=2, numerator=ReadCounted(), denominator=ReadCounted()
+                    )
+                ],
+            ),
+        }
+    )
+    changed = requested(original)
+    assert changed.columns == labels
+    assert changed.read.ratios[0].position == 0
+    assert changed.column_readings == ["percent", "", "", ""]
+    assert changed.column_types == [original.column_types[i] for i in [2, 0, 3, 1]]
+    assert requested(changed) is changed
+    for update in [
+        {"column_schema": None},
+        {"engine": "direct"},
+        {"rows": [["x"]]},
+        {"column_types": ["bigint"]},
+        {"column_readings": ["percent"]},
+    ]:
+        skip = original.model_copy(update=update)
+        assert requested(skip) is skip
+    for replacement in [{"column": labels[1]}, {"column": "missing"}, {"needs": "source"}]:
+        spec = original.spec.model_copy(deep=True)
+        spec.outputs[0] = spec.outputs[0].model_copy(update=replacement)
+        skip = original.model_copy(update={"spec": spec, "column_schema": original.column_schema})
+        assert requested(skip) is skip
+
+
+def test_declared_order_preserves_trailing_comparison_diagnostic():
+    draft = authored(compare=[dict(measure=0, op=">", value=4)], sort=dict(measure=0))
+    draft["measures"].pop()
+    draft["outputs"] = [draft["outputs"][i] for i in [2, 0, 1]]
+    found, sqls, db = get(draft, "Report Measured, Station and Batch where Measured is over 4.")
+    assert found.columns == ["Measured", "Station", "Batch"]
+    original = db.sql(to_duckdb(sqls[0]))
+    replay = db.sql(to_duckdb(found.sql))
+    assert original.columns == ["d0", "d1", "m0", "cmpu"]
+    assert replay.columns == ["m0", "d0", "d1", "cmpu"]
+    assert replay.fetchall() == [(v, s, b, n) for s, b, v, n in original.fetchall()]
+    assert replay.types == [original.types[i] for i in [2, 0, 1, 3]]
+    assert all(len(row) == 3 for row in found.rows)
+
+
+def test_undeclared_extra_field_cannot_be_treated_as_a_comparison_diagnostic():
+    from core.query.display_outputs import requested
+
+    draft = authored(compare=[dict(measure=0, op=">", value=4)], sort=dict(measure=0))
+    draft["measures"].pop()
+    found, _, _ = get(draft, "Report Station, Batch and Measured where Measured is over 4.")
+    found.spec.outputs.reverse()
+    other = found.model_copy(update={"sql": found.sql.replace("cmpu", "unexpected")})
+    assert requested(other) is other
+    found.spec.compare = []
+    assert requested(found) is found

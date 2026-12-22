@@ -9,6 +9,8 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path as FilePath
 
+import pytest
+
 from core.analysis.athena import QueryResult
 from core.knowledge.document_definitions import DocumentDefinition, newest_readings
 from core.knowledge.model import TermKnowledge, TermRef
@@ -356,6 +358,29 @@ def test_the_marks_numbering_a_reply_s_items_are_no_numbers_it_states():
     assert stated("Keep level (2) rows.\n2.5 lux at most.") == [2.0, 2.5]
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Rules:\n\n1) Count each region once.\n2) Use a threshold of 50.",
+        "기준\r\n  (1) 지역별 합계\r\n  (2) 기준은 50 이상",
+        "条件\n**1.** 地域別の合計\n**2.** 50 以上",
+    ],
+)
+def test_numbered_reply_preserves_only_the_actual_threshold(reply):
+    for reading in ("Regions", " ".join(reply.split()), reply):
+        meaning = with_words(reading, reply)
+        assert stated(reply_of(meaning)) == [50]
+        with told_with([{"term": "threshold", "meaning": meaning}]):
+            assert [u.missing for u in spec_unheld(SNAPSHOT, _by_country())] == ["50"]
+
+
+def test_compacting_replies_does_not_guess_markers_or_drop_real_values():
+    assert reply_of(with_words("sales", "  sales\n  by region ")) == "sales by region"
+    assert stated(reply_of(with_words("level", "Level (1) only.\n2.5 or higher."))) == [1, 2.5]
+    assert stated(reply_of(with_words("limit", "Limit: 1. Then count.\n2) Sum."))) == [1]
+    assert stated(reply_of(with_words("limit", "Rules:\n1) Use at least 1 item."))) == [1]
+
+
 def test_only_list_markers_are_removed_from_sentence_final_decimals():
     assert stated("Only scores above 8.5. Sort.") == [8.5]
     assert stated("Minimum -0.25. Maximum 2.75.") == [0.25, 2.75]
@@ -458,6 +483,31 @@ def test_a_value_a_definition_writes_in_quote_marks_is_written_by_the_sql_as_tol
     assert unheld([kept, other], [], "SELECT * FROM dw.sales WHERE m < 5") == [
         Unheld("value", "flagged rows", "Keep the rows whose note says 'Flagged'.", "Flagged")
     ]
+
+
+@pytest.mark.parametrize(
+    "clause, sql",
+    [
+        (
+            'Only count rows whose order status is "Open".',
+            "SELECT status, quantity FROM dw.sales WHERE quantity > 0",
+        ),
+        ('Name the output column "Open".', "SELECT status AS current_status FROM dw.sales"),
+    ],
+)
+def test_shared_reply_term_names_cannot_exempt_required_values_or_output_labels(clause, sql):
+    reply = clause + " Also report the quantity."
+    answers = [{"term": t, "meaning": reply} for t in ("unit sales", "Open")]
+    with told_with(answers):
+        [definition] = in_hand(SNAPSHOT)
+    assert definition.payload() == {"term": "unit sales", "definition": reply}
+    part = ToldPart(quote=clause, applied=True, columns=["status"])
+    assert [u.missing for u in unheld([definition], [part], sql)] == ["Open"]
+    assert [u.missing for u in unheld([definition], [], sql)] == ["Open"]
+    provided = (
+        sql + " AND status = 'Open'" if "WHERE" in sql else 'SELECT status AS "Open" FROM dw.sales'
+    )
+    assert not unheld([definition], [part], provided)
 
 
 def test_sql_writing_a_told_quoted_label_otherwise_is_written_again_once_told_which():

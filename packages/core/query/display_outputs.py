@@ -196,6 +196,60 @@ def _separately_requested(label: str, words: Sequence[str]) -> bool:
     return False
 
 
+def _declared_order(spec: QuerySpec, columns: list[str]) -> list[int] | None:
+    """Only a complete one-to-one declaration can change presentation order."""
+    labels = [o.column for o in spec.outputs]
+    if (
+        labels == columns
+        or len(labels) != len(columns)
+        or set(labels) != set(columns)
+        or len({label.strip().casefold() for label in labels}) != len(labels)
+        or any(o.needs or not o.column.strip() or not o.asked.strip() for o in spec.outputs)
+        or columns != [d.label for d in spec.dimensions] + [m.label for m in spec.measures]
+    ):
+        return None
+    return [columns.index(label) for label in labels]
+
+
+def _ordered_sql(sql: str, names: list[str], keep: list[int]) -> exp.Select | None:
+    """Permute a final projection only. Preserve paging and all inner ordinals."""
+    try:
+        query = sqlglot.parse_one(sql, read="trino")
+    except SqlglotError:
+        return None
+    if not isinstance(query, exp.Select) or query.args.get("distinct"):
+        return None
+    fields = query.expressions
+    if len(fields) == 1 and isinstance(fields[0], exp.Star) and not any(fields[0].args.values()):
+        source = query.args.get("from_")
+        if not source or not isinstance(source.this, exp.Subquery) or query.args.get("joins"):
+            return None
+        inner = source.this.this
+        if not isinstance(inner, exp.Select) or source.this.alias_column_names:
+            return None
+        if inner.named_selects != names or len(inner.expressions) != len(names):
+            return None
+        fields = [exp.column(name, quoted=True) for name in names]
+    elif query.named_selects != names or len(fields) != len(names):
+        return None
+    group = query.args.get("group")
+    order = query.args.get("order")
+    if group and any(v for k, v in group.args.items() if k != "expressions"):
+        return None
+    keys = list(group.expressions) if group else []
+    if order:
+        keys.extend(key.this for key in order.expressions)
+    for value in keys:
+        if isinstance(value, exp.Literal):
+            if not value.is_int or not 1 <= int(value.this) <= len(names):
+                return None
+            if int(value.this) - 1 not in keep:
+                return None
+            value.replace(exp.Literal.number(keep.index(int(value.this) - 1) + 1))
+    query.set("expressions", [fields[i] for i in keep])
+    return query
+
+
 def requested(answer: Answer, words: Sequence[str] = ()) -> Answer:
     if (
         answer.engine != "queryspec"
@@ -206,11 +260,14 @@ def requested(answer: Answer, words: Sequence[str] = ()) -> Answer:
         return answer
     spec = answer.spec
     omitted = _ordering_column(spec, answer.columns)
-    if omitted is None:
+    order = _declared_order(spec, answer.columns) if omitted is None else None
+    if omitted is None and order is None:
         return answer
     # Even an incomplete model reading cannot suppress a separately named result.
     # Read only user-authored words here; a label proposing a sort on its own is no request.
-    if _separately_requested(answer.columns[omitted], words or (answer.question,)):
+    if omitted is not None and _separately_requested(
+        answer.columns[omitted], words or (answer.question,)
+    ):
         return answer
     schema = answer.column_schema
     roles = ["dimension"] * len(spec.dimensions) + ["measure"] * len(spec.measures)
@@ -221,11 +278,20 @@ def requested(answer: Answer, words: Sequence[str] = ()) -> Answer:
         v and len(v) != width for v in (answer.column_types, answer.column_readings)
     ):
         return answer
-    keep = [i for i in range(width) if i != omitted]
+    keep = order or [i for i in range(width) if i != omitted]
     names = [f"d{i}" for i in range(len(spec.dimensions))] + [
         f"m{i}" for i in range(len(spec.measures))
     ]
-    sql = _visible_sql(answer.sql, names, keep)
+    if order:
+        sql = _ordered_sql(answer.sql, names, order)
+        if sql is None and spec.compare:
+            # The compiler can append the number of groups with an unknown
+            # comparison. Keep that final slot out of the visible permutation.
+            from core.query.plan.lower_relations import COMPARED_UNKNOWN
+
+            sql = _ordered_sql(answer.sql, [*names, COMPARED_UNKNOWN], [*order, width])
+    else:
+        sql = _visible_sql(answer.sql, names, keep)
     if sql is None:
         return answer
     update = {

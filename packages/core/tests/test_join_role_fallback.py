@@ -9,6 +9,7 @@ from test_query_semantics import on_duck
 
 from core.analysis.athena import QueryFailed, ScanStopped
 from core.query.answer import answer
+from core.query.asked_outputs import AskedOutput
 from core.query.engines import ModelSpecEngine, ReplayEngine
 from core.query.path import Path, PathAnswer
 from core.query.plan import Unsupported
@@ -61,6 +62,16 @@ def run(mode, known, spec, run_sql, *, check=False):
     assert model.calls == (0 if mode == "replay" else 1)
     assert found.spec.dimensions[0].via == ["origin"]
     return found
+
+
+@pytest.mark.parametrize("mode", ["replay", "model"])
+def test_unmapped_object_cannot_drop_a_selected_role(mode):
+    known, spec, rows = selected()
+    detail = AskedOutput(asked="airport details", form="object", column="")
+    spec = spec.model_copy(update={"outputs": [detail]})
+    got = run(mode, known, spec, on_duck(known, rows))
+    assert got.status == "not_answerable" and not got.rows
+    assert got.fallthrough[0].held_by == "join.via"
 
 
 @pytest.mark.parametrize("mode", ["replay", "model"])

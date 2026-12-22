@@ -311,12 +311,14 @@ def stored_projection(answer: Answer) -> bool:
         query = sqlglot.parse_one(answer.sql, read="trino")
     except ParseError:
         return False
-    if not isinstance(query, exp.Select) or not query.expressions:
+    if not isinstance(query, exp.Select):
         return False
-    first = query.expressions[0]
-    if not isinstance(first, exp.Alias) or first.alias != "d0":
+    # Found by its alias, not its place: display_outputs.requested puts the columns in the
+    # order the question lists them after the month is formatted.
+    months = [field for field in query.expressions if field.alias_or_name == "d0"]
+    if len(months) != 1 or not isinstance(months[0], exp.Alias):
         return False
-    part = first.this
+    part = months[0].this
     return (
         isinstance(part, exp.Substring)
         and isinstance(part.this, exp.Cast)

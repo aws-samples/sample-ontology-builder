@@ -308,6 +308,74 @@ def test_a_spec_result_missing_an_output_no_field_shows_passes_on_unsent(unshowa
         assert [f.code for f in refused.fallthrough if f.engine == "queryspec"] == [ASKED_UNSHOWN]
 
 
+@pytest.mark.parametrize("form", ["list", "object"])
+def test_unnamed_json_output_is_impossible_before_query_execution(form):
+    paths = []
+
+    def refused(*_):
+        paths.append("ontop")
+        return PathAnswer(status="failed")
+
+    model = FakeModel(_spec(out("country", "국가"), out("details", "", form)))
+    got = answer(
+        "국가별 매출과 JSON 상세",
+        SALES_KNOWN,
+        client=model,
+        model_id="m",
+        run_sql=lambda *_: pytest.fail("no result could fill the unnamed JSON field"),
+        today=date(2026, 9, 24),
+        later=[AnswerPath(engine="ontop", run=refused)],
+    )
+    assert paths == ["ontop"]
+    assert got.status == "not_answerable" and not got.rows and not got.sql
+    assert got.refusal.code == ASKED_UNSHOWN
+    # How the result is shown, not a calculation the spec cannot say (kind "shape").
+    fell = got.fallthrough[0]
+    assert (fell.kind, fell.code, fell.shape, fell.sql) == (ASKED_UNSHOWN, ASKED_UNSHOWN, "", "")
+
+
+@pytest.mark.parametrize("form", ["list", "object"])
+def test_a_json_output_left_without_a_column_once_sent_back_is_not_run_again(form):
+    """Told to leave empty what no field shows, the writer does: passed on as never run,
+    not under the SQL of the reading before it."""
+    wrong = _spec(out("country", "국가"), out("details", "상세", form))
+    right = _spec(out("country", "국가"), out("details", "", form))
+
+    class Model(FakeModel):
+        def converse(self, **request):
+            self.spec = wrong if not self.calls else right
+            return super().converse(**request)
+
+    ran = []
+
+    def run_sql(*_):
+        ran.append(1)
+        return result_rows()
+
+    got = answer(
+        "국가별 매출과 JSON 상세",
+        SALES_KNOWN,
+        client=(model := Model(wrong)),
+        model_id="m",
+        run_sql=run_sql,
+        today=date(2026, 9, 24),
+        later=[_ranked()],
+        check=False,
+    )
+    assert len(model.calls) == 2 and len(ran) == 1
+    assert got.status == "answered" and got.engine == "direct"
+    [fell] = [f for f in got.fallthrough if f.engine == "queryspec"]
+    assert (fell.kind, fell.sql) == (ASKED_UNSHOWN, "")
+
+
+def test_an_output_waiting_for_an_external_definition_still_asks_for_it():
+    model = FakeModel(
+        _spec(out("revenue", "매출"), out("details", "", "object", needs="external codes"))
+    )
+    got = _by_spec(model)
+    assert got.status == "needs_clarification" and got.clarification
+
+
 def test_a_spec_showing_every_asked_output_is_answered_as_before():
     model = FakeModel(_spec(out("country", "국가"), out("revenue", "매출")))
     got = _by_spec(model, _ranked(), question="국가별 매출")

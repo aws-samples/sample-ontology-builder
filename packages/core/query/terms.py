@@ -24,7 +24,7 @@ from core.query.spec import (
     Expression,
     Option,
 )
-from core.query.told_parts import beside, numbers
+from core.query.told_parts import beside, compact_reply, numbers
 from core.untrusted import BLOCK
 
 log = logging.getLogger(__name__)
@@ -200,8 +200,8 @@ def with_words(meaning: str, said: str) -> str:
     left any of it out: a reply says more than the word asked (2026-12-03: "NTM means ...;
     only include signals with a bandwidth ratio under 0.001 and a drift under 1" was read
     as the categories alone, and the answer counted every signal of another class)."""
-    meaning, said = meaning.strip(), " ".join(said.split())
-    if not said or " ".join(meaning.split()) == said:
+    meaning, said = meaning.strip(), compact_reply(said)
+    if not said or compact_reply(meaning) == said:
         return meaning
     return beside(meaning, said)
 
@@ -269,7 +269,7 @@ def term_from_text(
             snapshot,
             term=clarification.term,
             source=source,
-            words=" ".join(text.split()),
+            words=compact_reply(text),
             table=draft.table,
             figure=draft.figure,
             condition=draft.condition,

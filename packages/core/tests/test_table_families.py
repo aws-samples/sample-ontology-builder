@@ -229,9 +229,12 @@ def test_through_the_answer_a_family_member_not_picked_is_asked_and_a_default_an
     assert "table.default_scope" in {n.code for n in defaulted.notes}
 
 
-def _through_a_later_path(known: KnowledgeSnapshot, question: str, engine: str, sql: str):
-    """The QuerySpec cannot say the question; a later path (Ontop, SQL a model wrote)
-    answers with `sql`, its own reading: the answer as the person gets it."""
+def _through_a_later_path(
+    known: KnowledgeSnapshot, question: str, engine: str, sql: str, first: dict | None = None
+):
+    """The QuerySpec cannot say the question (or passes it on as `first`); a later path
+    (Ontop, SQL a model wrote) answers with `sql`, its own reading: the answer as the
+    person gets it."""
     import sys
     from datetime import date
     from pathlib import Path as FilePath
@@ -249,7 +252,7 @@ def _through_a_later_path(known: KnowledgeSnapshot, question: str, engine: str, 
         run=lambda q, s, p: PathAnswer(status="answered", sql=sql, columns=["n"], rows=[["7"]]),
     )
     return answer(
-        question, known, client=FakeModel(cannot), model_id="m",
+        question, known, client=FakeModel(first or cannot), model_id="m",
         run_sql=lambda *a: QueryResult(["n"], [["7"]], 0), today=date(2026, 7, 30),
         later=[later],
     )  # fmt: skip
@@ -277,6 +280,41 @@ def test_every_path_s_answer_from_a_member_not_picked_is_asked_back(engine):
     # A figure per member, on purpose: answered.
     both = f"{read_alpha} UNION ALL {read_bravo}"
     assert _through_a_later_path(knowing(), "게임별 NRU", engine, both).status == "answered"
+
+
+@pytest.mark.parametrize("engine", ["ontop", "direct"])
+@pytest.mark.parametrize("form", ["list", "object", None])
+def test_only_a_calculation_no_spec_can_say_is_refused_over_the_member_a_later_path_read(
+    engine, form
+):
+    """A later path read one member beside another table. Passed on for how its result is
+    shown (a JSON output no column holds), which member is a question to ask; for a
+    calculation no spec can say (None), picking one does not make it sayable."""
+    region = TableKnowledge(
+        id="dw.region", source_id="s", database="dw", name="region",
+        role="snapshot", label="지역", columns=columns(6),
+    )  # fmt: skip
+    known = knowing(tables=[*(master(g) for g in GAMES), region])
+    shown = {
+        "answerable": True,
+        "dimensions": [{"table": region.id, "column": "c00", "label": "지역"}],
+        "measures": [{"table": region.id, "aggregation": "count", "label": "건수"}],
+        "outputs": [
+            {"asked": "지역", "column": "지역"},
+            {"asked": "지역별 유저 목록", "column": "", "form": form},
+        ],
+    }
+    sql = 'SELECT count(*) AS "n" FROM "dw"."region" r JOIN "dw"."bravo_user_mst" u ON 1=1'
+    got = _through_a_later_path(known, "지역별 유저 목록", engine, sql, shown if form else None)
+    assert got.rows == [] and got.sql == ""
+    first, unpicked = got.fallthrough
+    assert unpicked.kind == "family.unpicked"
+    if form is None:
+        assert first.kind == "shape" and got.clarification is None
+        assert (got.status, got.message) == ("not_answerable", first.reason)
+        return
+    assert first.kind == "answer.asked_unshown"
+    assert got.status == "needs_clarification" and len(got.clarification.options) == 3
 
 
 def test_a_member_reached_through_a_table_that_joins_it_is_that_table_s_choice():

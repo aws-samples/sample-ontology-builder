@@ -211,13 +211,13 @@ def test_sql_reexecution_matches_table_and_retains_the_month_axis():
             types=tuple(str(col[1]) for col in data.description),
         )
 
-    def ask(meaning):
+    def ask(meaning, spec=SPEC):
         return answer(
             ASK,
             VIEW,
             client=NoModel(),
             model_id="local",
-            engine=Writes([SPEC]),
+            engine=Writes([spec]),
             run_sql=run,
             today=TODAY,
             answered=[dict(term="output month", meaning=meaning)],
@@ -247,6 +247,25 @@ def test_sql_reexecution_matches_table_and_retains_the_month_axis():
         for chain in (None, []):
             with entity_reply_words(chain, question=ASK):
                 assert displayed(raw, VIEW, "Show the month as YYYY-MM.") is raw
+
+        # Shown in the order asked, the month second: still known as only shown so, or a
+        # follow-up edits a spec that computes a date where the person reads a month.
+        fees_first = SPEC.model_copy(update={"outputs": list(reversed(SPEC.outputs))})
+        reordered = ask("Show the month as YYYY-MM.", fees_first)
+        assert reordered.columns == ["Fees", "Booking month"]
+        assert reordered.rows == [row[::-1] for row in shown.rows]
+        assert run(SITE, reordered.sql).rows == [row[::-1] for row in replay.rows]
+        assert stored_projection(reordered)
+        renamed = reordered.sql.replace('"d0"', '"m0"')
+        assert not stored_projection(reordered.model_copy(update={"sql": renamed}))
+        # A comparison's count of groups not known to pass is one more column, after them.
+        for spec in (SPEC, fees_first):
+            above = QuerySpec.model_validate(
+                {**spec.model_dump(), "compare": [dict(measure=0, op=">", value=20)]}
+            )
+            kept = ask("Show the month as YYYY-MM.", above)
+            assert '"cmpu"' in kept.sql and stored_projection(kept)
+            assert not stored_projection(ask("Group the fees by month.", above))
     finally:
         db.close()
 
