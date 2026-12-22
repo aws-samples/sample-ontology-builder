@@ -578,10 +578,12 @@ async def stream(
                 frame.readable if frame else await asyncio.to_thread(services.agent.readable, turn)
             )
             withheld = shown.withheld or ("" if readable else "access.narrowed")
+            unread = turn.revision
             if withheld or turn.cancel_requested or turn.status in {"failed", "cancelled"}:
+                unread = max(unread, current.revision)
                 current = view(turn, withheld=withheld)
                 while not updates.empty():
-                    updates.get_nowait()
+                    unread = max(unread, updates.get_nowait().revision)
             elif current.status == "completed":
                 # Its answer's passages, of documents this reader may see now: never
                 # in the queued shape, which no reader's access was checked for.
@@ -666,7 +668,9 @@ async def stream(
                 reclaimed = await asyncio.to_thread(services.agent.claim, turn)
                 if reclaimed:
                     launch(services, reclaimed)
-            if not updates.empty():
+            if not updates.empty() or unread > turn.revision:
+                # An update not shown may be of a later turn than the one read, its end
+                # too, and no other notice need come of it: that turn is read now.
                 continue
             # Heartbeats keep the SSE alive without reading its full durable records.
             # A remote checkpoint, a local draft, or the existing lease/deadline wakes it.

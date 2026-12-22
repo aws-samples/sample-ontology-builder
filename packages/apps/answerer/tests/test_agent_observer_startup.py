@@ -1,6 +1,7 @@
 """Notification setup observes an authorized turn without delaying its execution."""
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ import pytest
 from application.observing import PollWaiter
 from application.questions.agent_loop import ModelReply
 from application.questions.agent_models import AgentLimits
+from core.query.firewall import DataScope
 from knoria_answerer import agent_stream
 from knoria_answerer.agent_stream import AgentServices, stream
 from knoria_answerer.stream import Services
@@ -94,6 +96,54 @@ def test_work_starts_while_observer_connects_and_queued_text_survives_reconnecti
         assert len(model.requests) == 1
 
     asyncio.run(scenario())
+
+
+def test_an_end_queued_behind_a_withheld_turn_is_read_and_never_waited_for(
+    app, client, as_user, connected, enabled, monkeypatch
+):
+    """The turn read just before its end, by one who may not see it now. Its text and then
+    its end are queued: neither is shown, and they are the only notice there is of it."""
+    receipt = create(client, as_user, connected)
+    turn_id = receipt["turn"]["id"]
+    real = agent_stream.read_current
+    narrowed, read = asyncio.Event(), asyncio.Event()
+
+    class Unnotified:
+        async def wait(self, timeout=None):
+            await asyncio.sleep(3600)
+
+    @asynccontextmanager
+    async def watch(*_args):
+        yield Unnotified()
+
+    class Narrowed(Model):
+        async def stream(self, model_id, messages, tools, output_tokens, on_text):
+            await on_text("비공개 수치")
+            app.state.projects.set_scope(connected, "alice", DataScope(tables=frozenset()))
+            narrowed.set()
+            await read.wait()
+            return ModelReply([{"text": "비공개 수치"}])
+
+    async def read_just_before_the_end(services, principal, project, id):
+        await narrowed.wait()
+        turn, shown = await real(services, principal, project, id)
+        if not read.is_set():
+            assert turn.status == "running"
+            read.set()
+            await asyncio.wait([agent_stream._RUNNING[id]])
+        return turn, shown
+
+    monkeypatch.setattr(app.state, "realtime", SimpleNamespace(watch=lambda *_args: watch))
+    monkeypatch.setattr(agent_stream, "read_current", read_just_before_the_end)
+
+    async def scenario():
+        services = AgentServices(Services(api=app, poll_seconds=0.01), Narrowed())
+        return [event async for event in stream(services, "alice", connected, turn_id)]
+
+    events = asyncio.run(asyncio.wait_for(scenario(), 5))
+    assert read.is_set() and events[-1]["type"] == "done"
+    assert any(e["type"] == "agent_turn" and e["turn"]["withheld"] for e in events)
+    assert "비공개 수치" not in json.dumps(events, ensure_ascii=False)
 
 
 def test_failed_observer_does_not_cancel_work_and_reconnect_reads_its_answer(
