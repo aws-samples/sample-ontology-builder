@@ -92,9 +92,38 @@ def test_the_first_rows_of_each_mark_are_its_examples():
 
     assert kinds(f"e.g. {named(*above[:3])} are above, {named(below[0])} is below.") == []
     # One further down needs those before it, whichever mark it has.
-    assert kinds(f"e.g. {named(above[0], above[5])} are above.") == [("chosen", above[5][0])]
+    said = f"e.g. {named(above[0], above[5])} are above, {named(below[0])} is below."
+    assert kinds(said) == [("chosen", above[5][0])]
     # A mark excuses its first rows alone: the second highest is still not the highest.
     assert ("chosen", "SP0817") in kinds(f"{named(below[0])} is below; SP0817 (0.6071) is highest.")
+
+
+@pytest.mark.parametrize("places", [2, 5, 10])
+def test_the_first_row_of_one_mark_alone_is_no_example_of_it(places):
+    """In a table by region, sorted by its rate, the second highest is most often the first
+    of its region: called the highest, it is doubted as in any other table."""
+    columns = ["seller", "region", "return_rate"]
+    ranked = sorted(ROWS, key=lambda row: -float(row[2]))
+    region = [f"Region {k % places}" for k in range(len(ranked))]
+    held = table(columns, [[r[0], at, r[2]] for r, at in zip(ranked, region, strict=True)])
+    results = Results([held])
+    for wrong in (
+        "The highest return rate is SP0817's, at 0.6071.",
+        "SP0817 (Region 1) has the lowest return rate.",
+        "가장 높은 반품률은 Region 1의 SP0817(0.6071)입니다.",
+    ):
+        assert ("chosen", "SP0817") in kinds(wrong, results), (places, wrong)
+    # The first of every region, each beside its own, is an example of each.
+    firsts = ", ".join(f"{ranked[k][0]} ({region[k]})" for k in range(places))
+    assert kinds(f"e.g. {firsts}.", results) == []
+
+
+def test_a_column_marking_some_rows_alone_makes_no_example_of_them():
+    # One value and blanks: the only marked rows are named as such, not as the highest.
+    columns = ["seller", "watch", "return_rate"]
+    rows = [[r[0], "watch" if k in (7, 9, 30) else "", r[2]] for k, r in enumerate(ROWS)]
+    text = f"The highest return rate is {rows[7][0]}'s."
+    assert kinds(text, Results([table(columns, rows)])) == [("chosen", rows[7][0])]
 
 
 def test_a_row_the_person_named_is_theirs_to_ask_about():

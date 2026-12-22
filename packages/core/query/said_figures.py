@@ -10,8 +10,9 @@ shows, or none:
 - the rows above it (or below it) in a column are named as well: the second highest is said
   only beside the highest;
 - the rows before it (or after it), in the order given, are named as well;
-- so are those before it that are marked as it is, in a column of few values: an example of
-  each mark is the first with it;
+- so are those before it that are marked as it is, beside the first of every other mark of
+  that column: an example of each is the first with it, and of one mark alone it is none
+  (in a table by region, the second highest is often its region's first);
 - every row sharing one of its values is named (all those marked late), or every row is;
 - of rows that are periods, it is one where a figure rose or fell the most.
 
@@ -102,18 +103,17 @@ class Table:
         return naming_columns(len(self.columns), self.rows, self.values)
 
     @cached_property
-    def marked(self) -> list[list[int]]:
-        """The rows of each value of a column of few values (value_counts), in their order."""
-        found: list[list[int]] = []
-        for facts in self.counts:
+    def marked(self) -> list[list[list[int]]]:
+        """Of each column of few values (value_counts), the rows of each value in their order."""
+        found = []
+        for i, column in enumerate(self.columns):
+            if not any(str(column)[:200] == facts["column"] for facts in self.counts):
+                continue
             held: dict[str, list[int]] = {}
-            for i, column in enumerate(self.columns):
-                if str(column)[:200] != facts["column"]:
-                    continue
-                for k, row in enumerate(self.rows):
-                    if i < len(row) and not empty(row[i]):
-                        held.setdefault(str(row[i]), []).append(k)
-            found += held.values()
+            for k, row in enumerate(self.rows):
+                if i < len(row) and not empty(row[i]):
+                    held.setdefault(str(row[i]), []).append(k)
+            found.append(list(held.values()))
         return found
 
     @cached_property
@@ -308,7 +308,12 @@ def _reason_missing(table: Table, row: int, rows: set[int]) -> str:
         return ""
     if any(row in held and len(held) > 1 and held <= rows for held in table.rows_of.values()):
         return ""
-    if any(row in held and rows.issuperset(held[: held.index(row)]) for held in table.marked):
+    if any(
+        len(marks) > 1
+        and rows.issuperset(held[0] for held in marks)
+        and any(row in held and rows.issuperset(held[: held.index(row)]) for held in marks)
+        for marks in table.marked
+    ):
         return ""
     if not table.whole:
         return "" if table.name(row) in table.first_and_last else "chosen"
