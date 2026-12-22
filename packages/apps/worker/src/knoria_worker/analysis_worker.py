@@ -703,8 +703,10 @@ def _questions() -> QuestionRunner:
         scoped_query=(
             scoped_query(settings.question_scan_limit_bytes) if settings.scope_engine else None
         ),
-        # A part of a split question is a run of this worker of its own (its own time).
+        # A part of a split question is a run of this worker of its own (its own time), the
+        # first ones answered in the question's where the deployment says so.
         start_part=_part_starter(settings.question_function_name),
+        parts_here=settings.parts_here,
         project_open=project_open,
         request_index=_index_requester(settings.question_function_name),
     )

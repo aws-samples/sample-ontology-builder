@@ -5,12 +5,16 @@ scope exactly as if asked alone (erased with the project like any question:
 test_project_deletion.py)."""
 
 import json
+import threading
+from datetime import timedelta
 
 import pytest
 from pydantic import ValidationError
 
+from application.analysis import deadlines
 from application.analysis.deadlines import PARTS_AT_ONCE
 from application.projects.access import Role
+from application.questions import question_runner
 from application.settings import Settings
 
 CONFIG = {
@@ -343,6 +347,114 @@ def test_two_parts_at_once_unless_the_deployment_says_more(monkeypatch):
         Settings(auth_mode="dev")
 
 
+class Here:
+    """THREE asked where a split question's first parts are answered in its own run: the
+    parts handed on to runs of their own, and those answered here, each with whether its
+    question was kept when it began and how many were being answered with it."""
+
+    def __init__(self, app, client, who, project_id, *, fails=()):
+        self.started: list[str] = []
+        self.answered: dict[str, str] = {}
+        self.runner = _split_runner(app, lambda part: self.started.append(part.question))
+        self.runner.parts_here = True
+        self.project_id, self.client, self.who = project_id, client, who
+        run, both = self.runner.run, threading.Barrier(2, timeout=3)
+
+        def answering(event):
+            part = self.runner.questions.get(event["project_id"], event["question_id"])
+            if not part.parent_id:
+                return run(event)
+            both.wait()  # the two first parts at once, or this times out
+            parent = self.runner.questions.get(project_id, part.parent_id)
+            self.answered[part.question] = parent.status
+            if part.question in fails:
+                raise RuntimeError("the store is away")
+            return run(event)
+
+        self.runner.run = answering
+
+    def ask(self):
+        parent = ask(self.client, self.project_id, THREE, self.who)
+        parent = submit_scopes(self.client, self.project_id, parent, self.who)
+        parts = [self.runner.questions.get(self.project_id, id) for id in parent["parts"]]
+        return parent, [part.status for part in parts]
+
+
+@pytest.fixture
+def parts_here(app, client, as_user, scoped):
+    project_id = project(client, as_user, scoped)
+    return lambda **how: Here(app, client, as_user("alice"), project_id, **how)
+
+
+def test_the_first_parts_are_answered_in_their_question_s_run_where_it_says_so(parts_here):
+    """A run of its own first waited for a process to start (4 to 7 s where none was idle),
+    while a part needs little of one. The question is kept split before any of them begins:
+    its asker reads it, and them, as before. The part after them is a run of its own."""
+    here = parts_here()
+    parent, parts = here.ask()
+    assert parent["status"] == "split"
+    assert here.answered == {"결제 건수": "split", "유저 수": "split"}
+    assert parts == ["answered", "answered", "running"]
+    # Handed on once, by whichever of the two ended first.
+    assert here.started == ["환불 건수"]
+
+
+def test_a_part_that_fails_in_its_question_s_run_takes_nothing_from_the_others(parts_here):
+    here = parts_here(fails=("결제 건수",))
+    parent, parts = here.ask()
+    assert parent["status"] == "split"
+    assert parts == ["failed", "answered", "running"]
+    assert here.started == ["환불 건수"]
+
+
+def test_a_question_split_late_in_its_run_hands_every_part_on(parts_here, monkeypatch):
+    """A part answered in its question's run has what is left of that run's time."""
+    monkeypatch.setattr(question_runner, "PARTS_HERE_WITHIN", timedelta(0))
+    here = parts_here()
+    _, parts = here.ask()
+    assert here.answered == {}
+    assert (here.started, parts) == (["결제 건수", "유저 수"], ["running", "running", "running"])
+
+
+def test_a_part_answered_in_its_question_s_run_has_time_for_its_last_path():
+    """The worker is stopped at its timeout, its parts with it: a later path begun as late
+    as one may, every try of its model call, still ends in the run."""
+    from adapters.models.bedrock import QUESTION_CONFIG
+
+    call = QUESTION_CONFIG.read_timeout * QUESTION_CONFIG.retries["total_max_attempts"]
+    late = question_runner.PARTS_HERE_WITHIN.total_seconds() + question_runner.LATER_PATHS_BY
+    assert late + call <= deadlines.WORKER_TIMEOUT_SECONDS
+
+
+def test_a_question_s_own_time_does_not_count_the_parts_answered_in_its_run(parts_here):
+    """Its trace is kept when it ends, before its parts do, and each part keeps its own."""
+    here = parts_here()
+    kept: list[tuple[str, int]] = []
+    artifacts = here.runner.artifacts
+    put = artifacts.put_json
+
+    def putting(key, text):
+        if "/traces/" in key:
+            trace = json.loads(text)
+            whole = [s for s in trace["spans"] if s["kind"] == "question"]
+            kept.append((trace["parent_question_id"] or "", len(whole)))
+        return put(key, text)
+
+    artifacts.put_json = putting
+    try:
+        parent, _ = here.ask()
+    finally:
+        del artifacts.put_json
+    assert sorted(kept) == [("", 1), (parent["id"], 1), (parent["id"], 1)]
+
+
+def test_parts_are_runs_of_their_own_unless_the_deployment_says_otherwise(monkeypatch):
+    monkeypatch.delenv("KNORIA_PARTS_HERE", raising=False)
+    assert Settings(auth_mode="dev").parts_here is False
+    monkeypatch.setenv("KNORIA_PARTS_HERE", "1")
+    assert Settings(auth_mode="dev").parts_here is True
+
+
 def test_a_part_that_never_ends_holds_no_more_than_its_own_place(three_parts):
     """A run that dies in the middle of a part leaves it running: the parts that wait go on
     in the places left."""
@@ -508,8 +620,6 @@ def test_parts_answered_here_together_run_two_at_a_time_as_the_worker_runs_them(
     of their own), one after another, while the product runs two at once. With
     parts_together the first two answer at the same time, the third after one of them,
     all before the question's run returns."""
-    import threading
-
     runner = _split_runner(app, None)
     runner.parts_together = True
     run = runner.run

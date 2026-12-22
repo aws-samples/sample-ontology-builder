@@ -7,11 +7,11 @@ import json
 import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from copy import copy
 from dataclasses import dataclass, field, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from application.analysis.analysis import QueryFactory, ScopedQuery, Stop
@@ -151,6 +151,11 @@ LATER_PATHS_BY = 480
 # reads it; read without, it is claimed again.
 RUN_HOLDS = QUESTION_DEADLINE
 
+# A split question answers its first parts in its own run (parts_here) only when it was
+# split within this: a part has what is left of the run's time there, and a later path of
+# its own begun as late as LATER_PATHS_BY still fits in it.
+PARTS_HERE_WITHIN = timedelta(seconds=60)
+
 # What a delivery of a question another run holds says: nothing run, nothing started.
 HELD = "held"
 
@@ -240,6 +245,11 @@ class QuestionRunner(TermLearning, NewestData):
     # How many parts are answered at once (Settings.parts_at_once): the rest wait for one
     # to end.
     parts_at_once: int = PARTS_AT_ONCE
+    # With start_part: whether a split question's first parts are answered in its own run,
+    # at once, on threads of their own (Settings.parts_here). Each waits on models and
+    # queries and needs little of the process, while a run of its own first waited for one
+    # to start (4 to 7 s where none was idle). The parts after them are runs of their own.
+    parts_here: bool = False
     # Without start_part: the parts answered here parts_at_once at a time, each line in a
     # thread of its own, as the worker runs them (an evaluation measures what the product
     # does); off: one after another (local development and tests).
@@ -354,6 +364,9 @@ class QuestionRunner(TermLearning, NewestData):
         if question is None:
             raise LookupError(f"question {event['question_id']} not found")
         held = False
+        # Its parts answered in this run (parts_here): waited for only once what it did
+        # itself is measured and kept.
+        here: list[Future[None]] = []
         try:
             trace = Trace(
                 {
@@ -375,7 +388,7 @@ class QuestionRunner(TermLearning, NewestData):
                 try:
                     with span("question") as record:
                         try:
-                            ran = self._run(question, watch)
+                            ran = self._run(question, watch, here)
                         except Exception:
                             # Claim failures precede _run's ordinary answer-error
                             # handling. Never leave unowned work looking in progress.
@@ -388,6 +401,9 @@ class QuestionRunner(TermLearning, NewestData):
             held = ran["status"] == HELD
             return ran
         finally:
+            # A process whose run returned stops: none of them would be answered.
+            for part in here:
+                part.result()
             # A part, however its run ended, leaves room for one that waits: the line goes on
             # (not in a deleted project). A delivery of a part another run holds starts
             # none: that run, ended, does.
@@ -450,7 +466,11 @@ class QuestionRunner(TermLearning, NewestData):
             return True
         return held
 
-    def _run(self, question: Question, watch: Watch | None = None) -> dict[str, Any]:
+    def _run(
+        self, question: Question, watch: Watch | None, here: list[Future[None]]
+    ) -> dict[str, Any]:
+        """The question answered and kept. `here`: given the parts of it answered in this
+        run, which go on after this returns."""
         if question.status != "running":
             # Delivered again after it ended, or read past its deadline after waiting in
             # Lambda's queue: answered once, or not at all.
@@ -598,10 +618,13 @@ class QuestionRunner(TermLearning, NewestData):
         # The first parts start now; each part, done, starts one that waits (_next_part).
         first = parts[: self.parts_at_once]
         if self.start_part is not None:
-            # Runs of their own: neither they nor a part waiting for this one's end waits
-            # for what this run still spends.
-            for part in first:
-                self._start_part(part)
+            # Neither they nor a part waiting for this one's end waits for what this run
+            # still spends.
+            if self.parts_here and datetime.now(UTC) - begun <= PARTS_HERE_WITHIN:
+                here.extend(self._answer_together(first))
+            else:
+                for part in first:
+                    self._start_part(part)
             if question.parent_id and self.project_open(question.project_id):
                 self._next_part(question)
             late(kept=kept is not None)
@@ -609,13 +632,9 @@ class QuestionRunner(TermLearning, NewestData):
         late(kept=kept is not None)
         if self.parts_together and len(first) > 1:
             # Each line answers its part, then one that waits (_next_part), all done before
-            # this returns; each thread in this run's context (its trace, its policy).
-            with ThreadPoolExecutor(max_workers=len(first)) as pool:
-                for done in [
-                    pool.submit(contextvars.copy_context().run, self._start_part, part)
-                    for part in first
-                ]:
-                    done.result()
+            # this returns.
+            for done in self._answer_together(first):
+                done.result()
         else:
             for part in first:
                 self._start_part(part)
@@ -744,11 +763,26 @@ class QuestionRunner(TermLearning, NewestData):
             # Its own answer is kept; the part after it is read failed past its deadline.
             log.exception("question.next_part_failed question=%s", part.id)
 
-    def _start_part(self, part: Question) -> None:
+    def _answer_together(self, parts: Sequence[Question]) -> list[Future[None]]:
+        """`parts` answered here at once, each on a thread of its own and in this run's
+        context (its trace, its policy); each is done when its future is."""
+        if not parts:
+            return []
+        pool = ThreadPoolExecutor(max_workers=len(parts), thread_name_prefix="question-part")
+        try:
+            return [
+                pool.submit(contextvars.copy_context().run, self._start_part, part, here=True)
+                for part in parts
+            ]
+        finally:
+            pool.shutdown(wait=False)  # each thread ends with its part
+
+    def _start_part(self, part: Question, *, here: bool = False) -> None:
         """A part answered as a question of its own: in its own worker run where there is
-        one (start_part), each with a question's time; here, before this returns. Handed
-        on once: the part is claimed with the time it was handed (its deadline counts from
-        it) while it waits, so a second hand (a run delivered again) finds it claimed."""
+        one (start_part), each with a question's time; `here`, or where there is none,
+        before this returns. Handed on once: the part is claimed with the time it was handed
+        (its deadline counts from it) while it waits, so a second hand (a run delivered
+        again) finds it claimed."""
         handed = datetime.now(UTC)
         claimed = update(
             self.questions,
@@ -763,7 +797,7 @@ class QuestionRunner(TermLearning, NewestData):
         if claimed is None:
             return
         try:
-            if self.start_part is not None:
+            if self.start_part is not None and not here:
                 self.start_part(claimed)
             else:
                 self.run({"project_id": part.project_id, "question_id": part.id})

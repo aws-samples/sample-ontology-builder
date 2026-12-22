@@ -2270,6 +2270,8 @@ export class AppStack extends Stack {
       KNORIA_SPLIT_QUESTIONS: props.splitQuestions ? '1' : '0',
       // How many of its parts are answered at once (application/analysis/deadlines.py).
       KNORIA_PARTS_AT_ONCE: process.env.KNORIA_PARTS_AT_ONCE ?? '2',
+      // Whether the first of them are answered in the question's own worker run.
+      KNORIA_PARTS_HERE: process.env.KNORIA_PARTS_HERE ?? '0',
       KNORIA_COMMIT: props.commit ?? '',
       KNORIA_MEMBERSHIP_READER_VERSION: '1',
       // The install's Glue prefixes and metric namespace (none: the legacy install's).

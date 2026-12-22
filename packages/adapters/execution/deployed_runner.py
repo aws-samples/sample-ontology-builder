@@ -48,11 +48,13 @@ def deployed_runner(
     start_part: Callable[[Question], None] | None,
     project_open: Callable[[str], bool],
     request_index: Callable[[str], None] | None = None,
+    parts_here: bool = False,
 ) -> QuestionRunner:
     """`query_factory`, `scoped_query`: where the question's SQL runs, and a scoped
     member's held to their session policy (None: the firewall's alone). `start_part`: how
-    a part of a split question is started as a run of its own. `request_index`: how the
-    knowledge index is asked to be brought to a project's active version."""
+    a part of a split question is started as a run of its own; `parts_here`: its first
+    parts are answered in the question's run instead. `request_index`: how the knowledge
+    index is asked to be brought to a project's active version."""
     artifacts = S3ArtifactStore(settings.artifact_bucket)
     searched = search_index(settings, search=True) if settings.knowledge_search else None
     knowledge_search = (
@@ -117,6 +119,7 @@ def deployed_runner(
         split_questions=settings.split_questions,
         parts_at_once=settings.parts_at_once,
         start_part=start_part,
+        parts_here=parts_here,
         knowledge_search=knowledge_search,
         request_index=request_index if knowledge_search is not None else None,
         select_always=settings.knowledge_selection == "all",

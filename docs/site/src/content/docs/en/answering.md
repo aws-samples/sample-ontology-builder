@@ -225,7 +225,7 @@ When one question asks for two or more independent calculations, Knoria splits i
 | 5 to 16 parts, or a part that would split again | `needs_clarification` with a `scope_selection` to confirm | `not_answerable` |
 | More than 16 parts | Asks the person to narrow the question | `not_answerable` |
 
-A part is a stored question with `parent_id` set. It reads the same day, conversation and scope as its original question, runs as its own worker invocation, and may ask back on its own. At most 2 parts run at once (`KNORIA_PARTS_AT_ONCE`, 2 to 8); the next one starts as soon as any of them ends.
+A part is a stored question with `parent_id` set. It reads the same day, conversation and scope as its original question, runs as its own worker invocation, and may ask back on its own. At most 2 parts run at once (`KNORIA_PARTS_AT_ONCE`, 2 to 8); the next one starts as soon as any of them ends. With `KNORIA_PARTS_HERE` set to `1` (off by default), the parts that start first run inside the original question's invocation, so they do not wait for new ones to start; the parts after them are still invocations of their own.
 
 A scope selection is a saved list of the proposed queries with an ID. The web app shows it as the card **Confirm what to query**, where the person sets each target to **Include** or **Skip** and sends the choice with **Query selected targets**. The server runs only the saved texts of the chosen indices, and refuses the reply when the knowledge changed since the selection was offered (a version that only adds translations does not count), or when the person's scope no longer covers the scope it was offered within.
 

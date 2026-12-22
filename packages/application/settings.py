@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     # the rest wait for one to end. Never under PARTS_AT_ONCE (deadlines.py), which a waiting
     # part's deadline is counted from.
     parts_at_once: int = Field(default=2, ge=2, le=8)
+    # Whether the worker answers a split question's first parts in the question's own run
+    # instead of starting a run for each (QuestionRunner.parts_here).
+    parts_here: bool = False
     knowledge_review_mode: Literal["legacy", "observe", "review"] = "legacy"
     # Empty preserves existing collection analyses. A deliberate generation change
     # re-extracts unchanged files on the next import; it never starts work itself.
