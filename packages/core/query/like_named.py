@@ -13,8 +13,9 @@ those same words. What is checked is structure, never a list of words:
   the question says at least two of its word's tokens (all of a one-token form: its
   abbreviation), as linking tokenizes them;
 - the answer reads a column whose name, label or synonyms say a token the question and
-  the figure's word share: the like-named column read for it (of a spec's, never a key,
-  the catalog's identifier: counted or shown as the row's label, it reads no figure);
+  the figure's word share: the like-named column read for it (never a key, the catalog's
+  identifier: counted, joined or shown as the row's label, it reads no figure; nor a JSON
+  column a SQL reads only the fields of: they are what it reads);
 - it reads that column apart from the formula: none of the formula's columns anywhere
   (the column no term of it), or, the column a term of the formula itself ("TSS = (1 -
   TempDevCount/100) x ... x TempStabIdx"), at a place (an output, a condition) reading
@@ -259,6 +260,21 @@ def _units(sql: str, column: str) -> list[set[str]]:
     return found
 
 
+def _containers(sql: str) -> set[str]:
+    """The columns `sql` reads only the fields of (each time under a JSON path), their
+    names casefolded: what holds the values it reads, no value itself."""
+    try:
+        tree = sqlglot.parse_one(sql, dialect="trino")
+    except sqlglot.errors.ParseError:
+        return set()
+    whole: set[str] = set()
+    fields: set[str] = set()
+    for column in tree.find_all(exp.Column):
+        held = isinstance(column.parent, (exp.JSONExtract, exp.JSONExtractScalar))
+        (fields if held and column.arg_key == "this" else whole).add(column.name.casefold())
+    return fields - whole
+
+
 def _columns(
     snapshot: KnowledgeSnapshot, names: Set[str], tables: Set[str] | None
 ) -> list[ColumnKnowledge]:
@@ -297,10 +313,18 @@ def sql_misread(
         # it is read with none of the others.
         return bool(others) and any(not others & unit for unit in _units(sql, column))
 
+    # A key reads no figure, as in a spec's (spec_misread); nor does a JSON column its
+    # fields are read of. Each stays among `names`, the columns `apart` finds read.
+    containers = _containers(sql)
+    figures = [
+        c
+        for c in _columns(snapshot, names, tables or None)
+        if c.role != "identifier" and c.name.casefold() not in containers
+    ]
     return _misread(
         snapshot,
         question,
-        _columns(snapshot, names, tables or None),
+        figures,
         held,
         apart,
         _direct_attributes(sql, snapshot, _requested_attributes(question, outputs)),

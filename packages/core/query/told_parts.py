@@ -15,7 +15,9 @@ never shown). What can be checked of it is checked by code, never by reading its
 - every value it writes between quote marks (a label to put on rows, a value to keep rows
   by) is written by the SQL as it is told: a text literal of it, or an output or a column
   of that name (BIRD-Interact s2g: a told label written shorter, its last words alone),
-  a sentence's stop closing it inside its quote marks ("cost efficiency.") aside;
+  a sentence's stop closing it inside its quote marks ("cost efficiency.") aside; words the
+  person's own questions write outside quote marks, quoted back to say what they mean, name
+  them and are no value (_spoken; as the QuerySpec's: spec_quotes_unheld);
 - every column a document's definition names (its formula's or its structure's columns)
   is read by the SQL;
 - every part the writer says it applied (ToldPart, quoted from the definition) holds its
@@ -23,7 +25,14 @@ never shown). What can be checked of it is checked by code, never by reading its
   an ORDER BY writes it (the DESC of "from highest to lowest") is held by the order the
   SQL writes for the part's output, read from its parsed orders (_ordered), never by the
   word: a value of a row that spells it ('DESC' a status) is held as written (BIRD-Interact
-  polar_3: a sort listed as DESC was sent back beside its ORDER BY lssr DESC).
+  polar_3: a sort listed as DESC was sent back beside its ORDER BY lssr DESC). A piece of
+  SQL listed for it (LEFT JOIN, MAX(x), '$.a.b') is held where the SQL writes the same
+  tokens (_coded); one it does not write, and no words of the definition's own, says
+  nothing: what the quote itself states is held to the SQL instead.
+
+A definition told in a turn before this question is this question's where it says its word,
+or where the writer lists a part of it as applied: a follow-up is never sent back to write
+an earlier turn's thresholds it does not ask for (as the QuerySpec's: spec_unheld).
 
 The SQL writer is sent back once, told exactly what is missing (direct.answer_directly;
 the SPARQL writer, for what the SQL Ontop made of it lacks: application/questions/paths.py;
@@ -37,15 +46,17 @@ never left out in silence.
 
 import json
 import re
-from collections.abc import Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from typing import Any, Literal
 
 import sqlglot
 from pydantic import BaseModel, Field
 from sqlglot import exp
+from sqlglot.tokens import TokenType
 
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.written_formula import formula_said
@@ -84,6 +95,8 @@ _SHOWN = 160
 # A run of digits in a column's name (tempvar24h, q3_sales): what the name writes of a
 # number, its letters around it no part of it.
 _NAME_DIGITS = re.compile(r"\d+")
+# A JSON path, or the end of one, its leading "$." aside: names and places ("items[3]").
+_PATH = re.compile(r"[\w\[\]]+(?:\.[\w\[\]]+)*")
 # A number marking an item of a list the words make: at a line's start or a sentence's,
 # alone in parentheses or closed by one or a stop, then a space ("(1) Sensitive means …",
 # "2) Use …", "3. Flag …"). It numbers the words after it, as a person numbers their
@@ -92,12 +105,16 @@ _NAME_DIGITS = re.compile(r"\d+")
 # A dot between digits cannot open another item in the middle of a decimal.
 _ITEM_NUMBER = r"(?:\(\d{1,2}\)|(?<!\d\.)\d{1,2}[.)])"
 _ITEM_MARK = re.compile(rf"(?m)(?:^|(?<=[.;!?。]))[ \t]*{_ITEM_NUMBER}(?=[ \t])")
-# A bold list marker or a numbered bold heading. Require the closing delimiter
-# on the same line. Keep emphasized values in prose and mathematical products.
+# A bold list marker or a numbered bold heading ("**(1) Usage:**", "**(1) Usage.**").
+# Require the closing delimiter on the same line, a heading's stop before it. Keep
+# emphasized values in prose and mathematical products.
 _BOLD_ITEM = re.compile(
     rf"(?m)(?:^|(?<=[.;!?。]))[ \t]*(?P<bold>\*\*|__){_ITEM_NUMBER}"
-    rf"(?=(?:[ \t][^\n*_]+[:\uff1a])?(?P=bold)(?:[ \t]|$))"
+    rf"(?=(?:[ \t][^\n*_]+[:\uff1a.?!。])?(?P=bold)(?:[ \t]|$))"
 )
+# A number a parenthesis no other opened closes, wherever in a line it is: a list's mark
+# ("2) and 3) are the same"), never a term of arithmetic, whose parentheses pair.
+_CLOSED = re.compile(r"(?<![\w.])\d{1,2}(?=\)[ \t])")
 # Only two directly contrasted numbers: one set in place of the other. A bare "not N"
 # can be a real exclusion, and comparing "N and M" still requires both values.
 _SETTING = r"(?<![\w.])[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?%?"
@@ -115,6 +132,12 @@ _SUPERSEDED = re.compile(
 # one between quote marks ('DESC') is a text, and no order.
 _DIRECTION = re.compile(
     r"(?i)\s*(?:(ASC|DESC)(?:\s+NULLS\s+(FIRST|LAST))?|NULLS\s+(FIRST|LAST))\s*"
+)
+# The same with its key before it, as an ORDER BY writes one ("ORDER BY tss DESC",
+# "alerttime DESC"): the key, and the order.
+_KEYED_DIRECTION = re.compile(
+    r"(?is)\s*(?:ORDER\s+BY\s+)?(?P<key>[^,;'\n]+?)\s+"
+    r"(?P<way>(?:ASC|DESC)(?:\s+NULLS\s+(?:FIRST|LAST))?)\s*"
 )
 
 
@@ -156,6 +179,10 @@ class Told:
     # (written_formula.formula_said): shown beside its words, never read for what the SQL
     # must hold (a LaTeX 10^3 is no 10 and 3 to write).
     formula: str = ""
+    # Told in a turn before this question (told_with's `earlier`).
+    earlier: bool = False
+    # A document's definition, no person's answer.
+    document: bool = False
 
     def payload(self) -> dict[str, Any]:
         return {
@@ -337,10 +364,13 @@ def in_hand(
             # proposal is what they agreed to, its numbers held to the SQL as theirs.
             words = f"{given.assumption}\n{words}".strip()
         if words:
-            found.setdefault(
-                _flat(words),
-                Told(given.term, words, (), given.assumption, given.offered),
+            told = Told(
+                given.term, words, (), given.assumption, given.offered, earlier=given.earlier
             )
+            kept = found.setdefault(_flat(words), told)
+            if kept.earlier and not given.earlier:
+                # Said again now: this question's own.
+                found[_flat(words)] = replace(kept, earlier=False)
     if documents:
         definitions = getattr(snapshot, "_document_definitions", None) or []
         for t in snapshot.terms:
@@ -353,7 +383,8 @@ def in_hand(
                 columns = tuple(r.column for r in t.refers if r.column)
                 formula = formula_said(d.formula) if d is not None else ""
                 found.setdefault(
-                    _flat(words), Told(t.term, words.strip(), columns, formula=formula)
+                    _flat(words),
+                    Told(t.term, words.strip(), columns, formula=formula, document=True),
                 )
     return list(found.values())
 
@@ -398,9 +429,16 @@ def compact_reply(words: str) -> str:
     return marked if marked != flat and set(stated(marked)) != set(stated(flat)) else flat
 
 
+def _opened(words: str, at: int) -> bool:
+    """Whether a parenthesis opened before `at` on its line is still open there."""
+    before = words[words.rfind("\n", 0, at) + 1 : at]
+    return before.count("(") > before.count(")")
+
+
 def stated(words: str) -> list[float]:
     """Numbers the definition requires, apart from list markers and replaced settings."""
-    active = _ITEM_MARK.sub(lambda m: " " * len(m[0]), words)
+    active = _CLOSED.sub(lambda m: m[0] if _opened(words, m.start()) else " " * len(m[0]), words)
+    active = _ITEM_MARK.sub(lambda m: " " * len(m[0]), active)
     active = _BOLD_ITEM.sub(lambda m: " " * len(m[0]), active)
     if not (edits := list(_SUPERSEDED.finditer(active))):
         return numbers(active)
@@ -428,12 +466,15 @@ class _Ordering:
     rows: bool
     desc: bool
     nulls_first: bool
+    # The names its key reads (columns, an inner query's outputs), casefolded.
+    keys: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
 class _Read:
     """What a SQL holds: its literals' numbers and texts, the columns it reads, its
-    outputs, the tables it reads (their names), the orders it writes (_orderings)."""
+    outputs, the tables it reads (their names), the orders it writes (_orderings), its
+    tokens (_tokens)."""
 
     numbers: frozenset[float]
     texts: frozenset[str]
@@ -441,6 +482,31 @@ class _Read:
     outputs: frozenset[str]
     tables: frozenset[str] = frozenset()
     orderings: tuple[_Ordering, ...] = ()
+    tokens: tuple[tuple[str, str], ...] = ()
+
+
+# A function numbering rows by their order: the first is 1, which its SQL need not write.
+_RANKS = (exp.Rank, exp.DenseRank, exp.RowNumber)
+
+
+def _tokens(sql: str) -> tuple[tuple[str, str], ...]:
+    """`sql` token by token as two pieces of SQL are compared (_coded): a text by its
+    letters; a name or a keyword whatever its case and quote marks, read by no table alias
+    ("t.amt" as "amt"); != as <>. () for what does not read as SQL's tokens."""
+    try:
+        tokens = sqlglot.tokenize(sql, read="trino")
+    except sqlglot.errors.SqlglotError:
+        return ()
+    found: list[tuple[str, str]] = []
+    for i, token in enumerate(tokens):
+        after = tokens[i + 1].token_type if i + 1 < len(tokens) else None
+        if token.token_type is TokenType.STRING:
+            found.append(("text", token.text))
+        elif token.token_type is TokenType.NEQ:
+            found.append(("", "<>"))
+        elif token.token_type is not TokenType.DOT and after is not TokenType.DOT:
+            found.append(("", token.text.casefold()))
+    return tuple(found)
 
 
 def _read(sql: str) -> _Read:
@@ -456,6 +522,17 @@ def _read(sql: str) -> _Read:
         if literal.is_string:
             texts.add(said)
         found.update(numbers(said))
+    tokens = _tokens(sql)
+    # Every text it writes: one the parser reads into a part of its own (a JSON path, the
+    # unit a DATE_TRUNC cuts by) is a text of the SQL too.
+    texts |= {said for kind, said in tokens if kind == "text"}
+    # What it computes with and writes as no literal: the base a function's name says
+    # (LOG10), the 1 its ranks begin at.
+    for (kind, said), (_, after) in pairwise(tokens):
+        if kind != "text" and after == "(":
+            found.update(float(d) for d in _NAME_DIGITS.findall(said))
+    if tree.find(*_RANKS) is not None:
+        found.add(1.0)
     columns = {c.name.casefold() for c in tree.find_all(exp.Column) if c.name}
     # A JSON field read by its path ('$.engagement') is the field of its column it reads.
     columns |= {str(k.this).casefold() for k in tree.find_all(exp.JSONPathKey)}
@@ -468,6 +545,7 @@ def _read(sql: str) -> _Read:
         frozenset(outputs),
         frozenset(tables),
         _orderings(tree),
+        tokens,
     )
 
 
@@ -490,7 +568,8 @@ def _orderings(tree: exp.Expr) -> tuple[_Ordering, ...]:
         else:
             outputs, rows = _figure(ordered), False
         desc, nulls_first = bool(ordered.args.get("desc")), bool(ordered.args.get("nulls_first"))
-        found.append(_Ordering(outputs, rows, desc, nulls_first))
+        keys = frozenset(c.name.casefold() for c in ordered.this.find_all(exp.Column))
+        found.append(_Ordering(outputs, rows, desc, nulls_first, keys))
     return tuple(found)
 
 
@@ -498,14 +577,43 @@ def _keyed(key: exp.Expr, query: exp.Query) -> frozenset[str]:
     """The outputs of `query` (_flat names) its ORDER BY `key` is: the one at its position
     (ORDER BY 2); the one it names (an output's name, or one SELECT * passes on); each whose
     expression it writes (ORDER BY MAX(x) of MAX(x) AS top), case, quote marks and table
-    aliases aside (_shape)."""
+    aliases aside (_shape), or that shows nothing but the key (ROUND(MAX(x), 3): _of_key)."""
     shown = query.selects
     if isinstance(key, exp.Literal) and key.is_int:
         at = int(key.name)
         return frozenset({_flat(shown[at - 1].alias_or_name)} if 1 <= at <= len(shown) else ())
     named = {_flat(key.name)} if isinstance(key, exp.Column) and not key.table else set()
     shape = _shape(key)
-    return frozenset(named | {_flat(s.alias_or_name) for s in shown if _shape(s) == shape})
+    return frozenset(
+        named
+        | {
+            _flat(s.alias_or_name)
+            for s in shown
+            if (own := _shape(s)) == shape or _of_key(own, shape)
+        }
+    )
+
+
+def _of_key(shown: exp.Expr, key: exp.Expr) -> bool:
+    """Whether an output's expression `shown` is computed of an ORDER BY's `key` alone
+    (both _shape): it reads the key's own columns and none outside the key's expression
+    (ROUND(MAX(x) / 2, 3) of MAX(x) / 2), or both read one column, aggregated alike."""
+    own = {c.name for c in shown.find_all(exp.Column)}
+    if not own or own != {c.name for c in key.find_all(exp.Column)}:
+        return False
+    if len(own) == 1:
+        return [type(a) for a in shown.find_all(exp.AggFunc)][:1] == [
+            type(a) for a in key.find_all(exp.AggFunc)
+        ][:1]
+
+    def within(node: exp.Expr | None) -> bool:
+        while node is not None:
+            if node == key:
+                return True
+            node = node.parent
+        return False
+
+    return all(within(c) for c in shown.find_all(exp.Column))
 
 
 def _figure(ordered: exp.Expr) -> frozenset[str]:
@@ -619,10 +727,182 @@ def _ordered(read: _Read, value: str, output: str) -> bool:
     )
 
 
+def _ordered_by_key(read: _Read, value: str, output: str) -> bool:
+    """Whether the SQL writes the order `value` says with its key ("alerttime DESC"): an
+    order of that direction by a key reading that name; its key no name of the SQL's (a
+    figure's word: "IRS DESC"), the order of the part's `output`, or of the rows."""
+    said = _KEYED_DIRECTION.fullmatch(value)
+    if said is None:
+        return False
+    key = said["key"].strip().strip('"').rsplit(".", 1)[-1].casefold()
+    desc, nulls_first = _direction(said["way"]) or (None, None)
+    named = [o for o in read.orderings if key in o.keys or key in o.outputs]
+    if named:
+        return any(
+            desc == o.desc and (nulls_first is None or nulls_first == o.nulls_first) for o in named
+        )
+    known = key in read.columns | read.outputs or any(key == token for _, token in read.tokens)
+    return not known and _ordered(read, said["way"], output)
+
+
+def _coded(read: _Read, value: str) -> bool:
+    """Whether the SQL writes the piece of SQL `value` is (LEFT JOIN, LOG10, MAX(x), a
+    <> b): its tokens one after another among the SQL's (_tokens); or, `value` a JSON
+    path or the end of one ("position.size"), a path the SQL reads that ends in it."""
+    piece = _tokens(value)
+    if piece and any(
+        read.tokens[i : i + len(piece)] == piece for i in range(len(read.tokens) - len(piece) + 1)
+    ):
+        return True
+    path = value.strip().removeprefix("$").removeprefix(".").casefold()
+    return bool(_PATH.fullmatch(path)) and any(
+        text.startswith("$") and text.casefold().endswith(f".{path}") for text in read.texts
+    )
+
+
+def _written(read: _Read, value: str, texts: Collection[str], output: str) -> bool:
+    """Whether the SQL writes `value`, listed by its writer for a part: as a number, a
+    text, an output or a column; or, unless the part's quote writes it between quote marks
+    (`texts`: a value of a row, held as written, 'DESC' a status), as the order or the
+    piece of SQL it is."""
+    if _holds(read, value) or _writes(read, value):
+        return True
+    if _flat(value) in texts:
+        return False
+    if _direction(value) is not None:
+        return _ordered(read, value, output)
+    return _ordered_by_key(read, value, output) or _coded(read, value)
+
+
 def _column_read(read: _Read, column: str) -> bool:
     """Whether the SQL reads `column` (database.table.column or its name): as a column, or
     as a JSON field read by its path (_read)."""
     return column.rsplit(".", 1)[-1].casefold() in read.columns
+
+
+# A word as a text is read for the words it says.
+_WORD = re.compile(r"\w+")
+# Scripts that write no space between a word and what attaches to it (a Hangul particle,
+# kana): a word ends where they go on.
+_ATTACHING = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+_PLURALS = ("s", "es")
+# How many of a text's words words quoted from it may leave out among them, at most
+# ("signs of hardship" of "signs of financial hardship").
+_LEFT_OUT = 2
+
+
+def _one_word(a: str, b: str) -> bool:
+    """Whether two words are one: a plural of it, or what a script attaches to it, aside."""
+    short, long = sorted((a, b), key=len)
+    if not long.startswith(short):
+        return False
+    rest = long[len(short) :]
+    return not rest or rest in _PLURALS or (len(short) > 1 and bool(_ATTACHING.match(short[-1])))
+
+
+def _spoken(words: str, texts: Collection[str]) -> bool:
+    """Whether one of `texts` says `words` in its own: each of them in order (_one_word),
+    at most _LEFT_OUT others among them."""
+    wanted = _WORD.findall(words.casefold())
+    if not wanted:
+        return False
+    for text in texts:
+        said = _WORD.findall(text.casefold())
+        for i, first in enumerate(said):
+            if not _one_word(wanted[0], first):
+                continue
+            at, left = i, _LEFT_OUT
+            for word in wanted[1:]:
+                here = said[at + 1 : at + 2 + left]
+                step = next((k for k, w in enumerate(here, 1) if _one_word(word, w)), 0)
+                if not step:
+                    break
+                at, left = at + step, left - step + 1
+            else:
+                return True
+    return False
+
+
+def _stored(snapshot: KnowledgeSnapshot | None, value: str) -> bool:
+    """Whether a column of the catalog holds `value` as one of its rows' values."""
+    flat = _flat(value)
+    return snapshot is not None and any(
+        flat == _flat(v) for t in snapshot.tables for c in t.columns for v in c.values
+    )
+
+
+def _names_only(
+    value: str, asked: Sequence[str], terms: Sequence[str], snapshot: KnowledgeSnapshot | None
+) -> bool:
+    """Whether a value written between quote marks only names something ("By 'risky' I
+    mean ..."), no value to write: words the person's questions (`asked`) say outside quote
+    marks of their own, one alone not a value the catalog's rows hold ('High'); or several
+    words of a definition's word in hand (`terms`)."""
+    bare = value.rstrip(_TRAILING)
+    several = len(_WORD.findall(bare)) > 1
+    if several and _spoken(bare, terms):
+        return True
+    said = [_QUOTED.sub(" ", a) for a in asked]
+    return _spoken(bare, said) and (several or not _stored(snapshot, bare))
+
+
+def _asks_for(term: str, question: str) -> bool:
+    """Whether the question says a definition's word, in any form it goes by."""
+    from core.query.definition_choice import word_forms
+
+    return any(_spoken(form, [question]) for form in word_forms(term))
+
+
+# A value a writer lists that is one number and nothing else ("-5", "5%", "0.05").
+_FIGURE = re.compile(r"\s*['\"]?[-+]?\s*[\d.,]+\s*%?['\"]?\s*")
+
+
+def _states(quote: str, value: str) -> bool:
+    """Whether a part's quote states what a value listed for it stands for: an order, in
+    any words (DESC of "from highest to lowest"); some number, `value` being one (0.05 of
+    5% of a fraction column); else its own words."""
+    if _direction(value) is not None or _KEYED_DIRECTION.fullmatch(value):
+        return True
+    if _FIGURE.fullmatch(value):
+        return bool(stated(quote))
+    return _written_in(_flat(quote), _flat(value.strip().strip("'\"")))
+
+
+def _unwritten(
+    read: _Read, part: ToldPart, named: set[float], names_only: Callable[[str], bool]
+) -> list[str]:
+    """What an applied part says that the SQL does not write: a value its writer listed
+    that its quote states (_states: another it listed is its own account of the SQL, and
+    says nothing of the definition); where it listed no value of the part's, none or
+    pieces of SQL alone, its quote's own: its numbers (`named`, a name's or a column's,
+    aside) and the values it quotes (`names_only`: a quote naming something is none); an
+    output, a column."""
+    texts = {f for v in quoted(part.quote) for f in _forms(v)}
+    found: list[str] = []
+    listed = False
+    for value in part.values:
+        if _holds(read, value) or _writes(read, value):
+            listed = True
+        elif not _written(read, value, texts, part.output) and _states(part.quote, value):
+            listed = True
+            found.append(value)
+    if not listed:
+        found += [f"{n:g}" for n in stated(part.quote) if n not in named and n not in read.numbers]
+        found += [
+            v
+            for v in quoted(part.quote)
+            if not (names_only(v) or _holds(read, v) or _writes(read, v))
+        ]
+    if part.output and not _shows(read, part.output):
+        found.append(part.output)
+    return [*found, *(c for c in part.columns if not _column_read(read, c))]
+
+
+def _shows(read: _Read, output: str) -> bool:
+    """Whether the SQL shows `output`: a column of that name, or each of those it lists."""
+    return output.casefold() in read.outputs or all(
+        name.strip().casefold() in read.outputs for name in output.split(",")
+    )
 
 
 def _piece(text: str, number: float | str) -> str:
@@ -673,7 +953,13 @@ def _unheld(
     found: list[Unheld] = []
     taken: set[int] = set()
     # A definition's word quoted (its own, another's in hand) names it, no value.
-    words = {_flat(t.term) for t in definitions}
+    terms = [t.term for t in definitions]
+    words = {_flat(t) for t in terms}
+    asked = _asked.get()
+
+    def names_only(value: str) -> bool:
+        return bool(_forms(value) & words) or _names_only(value, asked, terms, snapshot)
+
     for told in definitions:
         flat = _flat(told.words)
         own = [
@@ -685,32 +971,25 @@ def _unheld(
         covered: set[float] = set()
         said: set[str] = set()
         declined: set[str] = set()
+        # A number of the word itself ("Top 10 customers") is its name, no condition; so
+        # is one of a column the SQL reads (_named_numbers), and each of a document's words
+        # describing such a column (its scale: "a rating of 0 to 10").
+        named = set(numbers(told.term)) | of_columns
+        if told.document and _flat(told.term) in read.columns:
+            named |= set(numbers(told.words))
         for _, part in own:
             covered.update(numbers(part.quote))
-            texts = {f for v in quoted(part.quote) for f in _forms(v)}
-            said |= texts
+            said |= {f for v in quoted(part.quote) for f in _forms(v)}
             if not part.applied:
                 declined |= {c.rsplit(".", 1)[-1].casefold() for c in part.columns}
                 found.append(Unheld("declined", told.term, part.quote, why=part.why_not.strip()))
                 continue
-            values = part.values or [str(n) for n in stated(part.quote)] + quoted(part.quote)
-            missing = [
-                v
-                for v in values
-                if not _holds(read, v)
-                and not _writes(read, v)
-                # One its quote writes between quote marks is a value of a row ('DESC' a
-                # status), held as written: never by the order an ORDER BY writes.
-                and (_flat(v) in texts or not _ordered(read, v, part.output))
-            ]
-            if part.output and part.output.casefold() not in read.outputs:
-                missing.append(part.output)
-            missing += [c for c in part.columns if not _column_read(read, c)]
-            if missing:
+            if missing := _unwritten(read, part, named, names_only):
                 found.append(Unheld("part", told.term, part.quote, ", ".join(missing)))
-        # A number of the word itself ("Top 10 customers") is its name, no condition; so
-        # is one of a column the SQL reads (_named_numbers).
-        named = set(numbers(told.term)) | of_columns
+        if told.earlier and asked and not _asks_for(told.term, asked[0]):
+            # Told in a turn before it, of a word this question does not say: what its
+            # writer applies of it is checked above, the rest is no part of this question.
+            continue
         for n in stated(told.words):
             if n not in covered and n not in named and n not in read.numbers:
                 shown = f"{n:g}"
@@ -718,7 +997,7 @@ def _unheld(
         # A value it writes between quote marks (a label to put on rows, a value to keep
         # rows by) is written by the SQL as it is told, never another of its own.
         for value in quoted(told.words):
-            if _forms(value) & (said | words) or _writes(read, value):
+            if _forms(value) & said or names_only(value) or _writes(read, value):
                 continue
             found.append(Unheld("value", told.term, _piece(told.words, value), value))
         for column in dict.fromkeys(told.columns):

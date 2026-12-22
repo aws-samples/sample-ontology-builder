@@ -182,7 +182,7 @@ def _documented():
 
 def test_a_document_s_definition_read_in_as_the_question_s_term_is_in_hand_in_its_own_words():
     assert in_hand(_documented()) == [
-        Told("margin score", "Margin score is amt times 2.", columns=("amt",))
+        Told("margin score", "Margin score is amt times 2.", columns=("amt",), document=True)
     ]
     assert in_hand(_documented(), documents=False) == []
 
@@ -642,3 +642,171 @@ def test_a_value_of_a_row_that_spells_an_order_is_held_only_as_written():
     assert unheld([said], [text], "SELECT code FROM t WHERE status = 'DESC'") == []
     ordered = unheld([said], [text], "SELECT code FROM t ORDER BY status DESC")
     assert [u.missing for u in ordered] == ["'DESC'"]
+
+
+# What a definition quotes to name, what an earlier turn told, and what a writer lists as
+# the SQL writes it: none of them a value left out.
+RISKY = "By 'risky customers' I mean those whose amount is under 3."
+UNDER = "SELECT COUNT(*) FROM dw.sales AS t WHERE t.amt < 3"
+
+
+def _kinds(found: list[Unheld]) -> list[tuple[str, str]]:
+    return [(u.kind, u.missing) for u in found]
+
+
+def test_a_question_s_own_words_quoted_back_to_say_what_they_mean_are_no_value():
+    [given] = [{"term": "low amount", "meaning": RISKY}]
+    with told_with([given], ["How many risky customers are there?"]):
+        assert unheld(in_hand(SNAPSHOT), [], UNDER) == []
+        # The number it says beside them is held as before.
+        assert _kinds(unheld(in_hand(SNAPSHOT), [], "SELECT 1 FROM dw.sales")) == [("number", "3")]
+    # A plural, and words of the question left out among them, are still its words.
+    with told_with([given], ["Count each risky new customer by country."]):
+        assert unheld(in_hand(SNAPSHOT), [], UNDER) == []
+    # Words the question does not say, or itself writes as a value, are one.
+    for question in ("How many are there?", "How many are marked 'risky customers'?"):
+        with told_with([given], [question]):
+            assert _kinds(unheld(in_hand(SNAPSHOT), [], UNDER)) == [("value", "risky customers")]
+
+
+def test_words_quoted_back_are_read_where_a_script_attaches_its_particles():
+    given = {"term": "연체", "meaning": "'위험 고객'은 연체가 3회를 넘는 고객입니다."}
+    sql = "SELECT COUNT(*) FROM dw.sales AS t WHERE t.amt > 3"
+    with told_with([given], ["위험 고객은 몇 명인가요?"]):
+        assert unheld(in_hand(SNAPSHOT), [], sql) == []
+    with told_with([given], ["고객은 몇 명인가요?"]):
+        assert _kinds(unheld(in_hand(SNAPSHOT), [], sql)) == [("value", "위험 고객")]
+
+
+def test_one_word_the_catalog_s_rows_hold_is_a_value_though_the_question_says_it():
+    column = SNAPSHOT.tables[0].columns[2]
+    rows = column.model_copy(update={"values": ["High", "Low"]})
+    table = SNAPSHOT.tables[0].model_copy(
+        update={
+            "columns": [rows if c.name == column.name else c for c in SNAPSHOT.tables[0].columns]
+        }
+    )
+    known = SNAPSHOT.model_copy(update={"tables": [table, *SNAPSHOT.tables[1:]]})
+    given = {"term": "tier", "meaning": "Keep the rows whose tier is 'High'."}
+    with told_with([given], ["How many high sales are there?"]):
+        assert _kinds(unheld(in_hand(known), [], "SELECT 1 FROM dw.sales", known)) == [
+            ("value", "High")
+        ]
+        assert unheld(in_hand(SNAPSHOT), [], "SELECT 1 FROM dw.sales", SNAPSHOT) == []
+
+
+def test_a_definition_of_an_earlier_turn_is_this_question_s_only_where_it_says_its_word():
+    given = {
+        "term": "big spenders",
+        "meaning": "Big spenders are sales above 500; label them 'Key Account'.",
+    }
+    asked = ["Show the average by country.", "How many big spenders are there?"]
+    with told_with([given], asked, earlier=["big spenders"]):
+        [told] = in_hand(SNAPSHOT)
+        assert told.earlier
+        assert unheld([told], [], UNFILTERED) == []
+        # What the writer says it applies of it is held all the same.
+        part = ToldPart(quote="sales above 500", applied=True)
+        assert _kinds(unheld([told], [part], UNFILTERED)) == [("part", "500")]
+    # Said by this question, in a form of it, or in this turn: all of it is held.
+    missing = [("number", "500"), ("value", "Key Account")]
+    for question in ("Show each big spender's average.", "BIG SPENDERS by country"):
+        with told_with([given], [question, *asked], earlier=["big spenders"]):
+            assert _kinds(unheld(in_hand(SNAPSHOT), [], UNFILTERED)) == missing
+    with told_with([given], asked):
+        assert _kinds(unheld(in_hand(SNAPSHOT), [], UNFILTERED)) == missing
+    # The same words said again now are this question's own.
+    with told_with([given, dict(given, term="key accounts")], asked, earlier=["big spenders"]):
+        [again] = in_hand(SNAPSHOT)
+        assert not again.earlier
+
+
+def test_a_list_s_marks_are_no_numbers_where_a_heading_stops_or_a_sentence_names_them():
+    assert stated("**(1) Usage.** Use 40 rows.\n**(2) Cost.** Under 5.") == [40.0, 5.0]
+    assert stated("2) and 3) are the same: keep 7 rows.") == [7.0]
+    # A parenthesis opened before it on its line closes a term, never a list's mark.
+    assert stated("Take (amount + 2) and keep it over 9.") == [2.0, 9.0]
+
+
+def test_a_piece_of_sql_listed_for_a_part_is_held_where_the_sql_writes_it():
+    told_as = Told("spread", "Take the log of the largest amount, for every country.")
+    sql = (
+        "SELECT c.country_ko_nm, LOG10(MAX(t.amt)) AS spread FROM meta.country AS c "
+        "LEFT JOIN dw.sales AS t ON t.country_cd = c.country_iso2_cd AND t.game_id <> 'g' "
+        "GROUP BY c.country_ko_nm"
+    )
+    for value in ("LEFT JOIN", "LOG10", "MAX(amt)", 'max("t"."amt")', "game_id != 'g'"):
+        part = ToldPart(quote="Take the log of the largest amount", applied=True, values=[value])
+        assert unheld([told_as], [part], sql) == [], value
+    # The base a function's name says is a number the SQL computes with.
+    base = Told("spread", "Take the log base 10 of the amount.")
+    assert unheld([base], [], sql) == []
+    assert _kinds(unheld([base], [], "SELECT LN(t.amt) FROM dw.sales AS t")) == [("number", "10")]
+    # The end of a JSON path the SQL reads is that field.
+    field = Told("size", "Use the size field.")
+    part = ToldPart(quote="Use the size field.", applied=True, values=["position.size"])
+    path = "SELECT JSON_EXTRACT_SCALAR(t.details, '$.position.size') FROM dw.sales AS t"
+    assert unheld([field], [part], path) == []
+
+
+def test_listing_pieces_of_sql_alone_leaves_the_quote_s_own_number_to_be_held():
+    part = ToldPart(
+        quote="Big spenders are sales whose amount is above 500.",
+        applied=True,
+        values=["GROUP BY"],
+    )
+    assert _kinds(unheld([BIG], [part], UNFILTERED)) == [("part", "500")]
+    assert unheld([BIG], [part], HELD) == []
+    # A piece the SQL does not write and the definition does not say is the writer's own
+    # account of its SQL: nothing of the definition is missing by it.
+    own = part.model_copy(update={"values": ["RIGHT JOIN"]})
+    assert unheld([BIG], [own], HELD) == []
+
+
+def test_a_part_naming_several_outputs_is_held_by_each_of_them():
+    both = ToldPart(quote="show the average amount", applied=True, output="country, average amount")
+    assert unheld([BIG], [both], HELD) == []
+    more = both.model_copy(update={"output": "country, largest amount"})
+    assert _kinds(unheld([BIG], [more], HELD)) == [("part", "country, largest amount")]
+
+
+def test_a_rank_s_first_place_is_the_one_its_function_begins_at():
+    first = Told("best", "The best country is the one ranked 1.")
+    ranked = "SELECT t.country_cd, RANK() OVER (ORDER BY t.amt DESC) AS r FROM dw.sales AS t"
+    assert unheld([first], [], ranked) == []
+    assert _kinds(unheld([first], [], "SELECT t.country_cd FROM dw.sales AS t")) == [
+        ("number", "1")
+    ]
+
+
+def test_an_output_rounding_the_key_its_rows_are_ordered_by_is_ordered_by_it():
+    sql = "SELECT code, ROUND(MAX(x) / 2, 3) AS top FROM t GROUP BY code ORDER BY {key} DESC"
+    assert _sort_unheld(sql.format(key="MAX(x) / 2"), output="top") == []
+    assert _sort_unheld(sql.format(key="MAX(x)"), output="top") == []
+    # Another aggregate of the column, or another column, is another figure.
+    assert _sort_unheld(sql.format(key="MIN(x)"), output="top") == SENT
+    assert _sort_unheld(sql.format(key="MAX(y)"), output="top") == SENT
+
+
+def test_an_order_listed_with_its_key_is_held_by_that_key_s_own_order():
+    sql = f"{CLASSED} ORDER BY lssr DESC, code"
+    for value in ("lssr DESC", "ORDER BY lssr DESC", "score desc", "LSSR DESC NULLS LAST"):
+        assert _sort_unheld(sql, value=value, output="score") == [], value
+    assert _sort_unheld(sql, value="lssr ASC", output="score") == [("part", "lssr ASC")]
+    assert _sort_unheld(sql, value="code DESC", output="score") == [("part", "code DESC")]
+    # A figure's word that names nothing of the SQL: the order of the part's output.
+    assert _sort_unheld(sql, value="grade DESC", output="score") == []
+    assert _sort_unheld(sql, value="grade ASC", output="score") == [("part", "grade ASC")]
+
+
+def test_a_document_s_scale_of_a_column_the_sql_reads_is_the_column_s_own():
+    scale = Told("amt", "A rating of 0 to 10 the customer gives.", document=True)
+    assert unheld([scale], [], UNFILTERED) == []
+    assert _kinds(unheld([scale], [], "SELECT t.guid FROM dw.sales AS t")) == [
+        ("number", "0"),
+        ("number", "10"),
+    ]
+    # A person's own words of it are theirs to hold.
+    assert _kinds(unheld([Told("amt", "Keep an amt under 10.")], [], UNFILTERED)) == [
+        ("number", "10")
+    ]

@@ -367,3 +367,32 @@ def test_a_named_scalar_attribute_is_not_an_unrelated_document_formula():
 
     with pytest.raises(Refused):
         guard_sql(sql, source_columns(known.model_copy(update={"tables": [denied]})))
+
+
+def test_a_key_a_sql_reads_is_no_like_named_figure():
+    """Counted, joined or shown as the row's label it says which row, never how much."""
+    keyed = READINGS.columns[3].model_copy(update={"role": "identifier"})
+    assert sql_misread(_snapshot(keyed), QUESTION, STORED, []) == []
+    # Beside a figure of a like name, the figure alone is what is read for it.
+    figure = ColumnKnowledge(name="steadyval", type="double", role="measure", label="Steadiness")
+    table = READINGS.model_copy(
+        update={"columns": [keyed if c.name == keyed.name else c for c in READINGS.columns]}
+    )
+    table = table.model_copy(update={"columns": [*table.columns, figure]})
+    known = SNAPSHOT.model_copy(update={"tables": [*SNAPSHOT.tables, table]})
+    known._document_definitions = [FORMULA]
+    sql = 'SELECT r.steadidx, r.steadyval AS "steadiness score" FROM dw.readings AS r'
+    assert [u.missing for u in sql_misread(known, QUESTION, sql, [])] == ["steadyval"]
+
+
+def test_a_json_column_read_by_its_fields_is_no_like_named_figure():
+    """What a JSON column holds is read by its fields' paths: the column is their container."""
+    held = READINGS.columns[3].model_copy(update={"type": "json"})
+    by_field = (
+        "SELECT r.unit_id, CAST(JSON_EXTRACT_SCALAR(r.steadidx, '$.first') AS DOUBLE) "
+        'AS "steadiness score" FROM dw.readings AS r'
+    )
+    assert sql_misread(_snapshot(held), QUESTION, by_field, []) == []
+    # Read whole somewhere too, it is a value the SQL reads.
+    whole = by_field.replace("SELECT r.unit_id", "SELECT r.unit_id, r.steadidx")
+    assert [u.missing for u in sql_misread(_snapshot(held), QUESTION, whole, [])] == ["steadidx"]
