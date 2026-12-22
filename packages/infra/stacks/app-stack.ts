@@ -2268,6 +2268,8 @@ export class AppStack extends Stack {
       KNORIA_MEMBERSHIP_WRITES: membershipWrites,
       KNORIA_ERASE_REDRIVE: props.eraseRedrive ?? 'on',
       KNORIA_SPLIT_QUESTIONS: props.splitQuestions ? '1' : '0',
+      // How many of its parts are answered at once (application/analysis/deadlines.py).
+      KNORIA_PARTS_AT_ONCE: process.env.KNORIA_PARTS_AT_ONCE ?? '2',
       KNORIA_COMMIT: props.commit ?? '',
       KNORIA_MEMBERSHIP_READER_VERSION: '1',
       // The install's Glue prefixes and metric namespace (none: the legacy install's).

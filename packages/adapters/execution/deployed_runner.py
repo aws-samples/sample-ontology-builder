@@ -115,6 +115,7 @@ def deployed_runner(
         spec_engine=settings.spec_engine,
         membership_writes=settings.membership_writes,
         split_questions=settings.split_questions,
+        parts_at_once=settings.parts_at_once,
         start_part=start_part,
         knowledge_search=knowledge_search,
         request_index=request_index if knowledge_search is not None else None,

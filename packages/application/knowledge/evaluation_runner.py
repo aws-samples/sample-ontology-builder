@@ -733,7 +733,7 @@ def execute(
             patient_client=(
                 control.client(runner.patient_client) if runner.patient_client is not None else None
             ),
-            # Parts answered here, PARTS_AT_ONCE at a time as the worker runs them.
+            # Parts answered here, as many at a time as the worker runs them.
             start_part=None,
             parts_together=True,
         )

@@ -81,6 +81,8 @@ class QuestionTime(BaseModel):
     start_ms: float
     end_ms: float
     outcome: str = ""
+    # A part of a split question: how long after its question was split it began.
+    waited_ms: float | None = None
     paths: list[PathTime] = []
     # Two of its paths running at once.
     together_ms: float = 0
@@ -140,11 +142,16 @@ def timeline(traces: Sequence[Mapping[str, Any]]) -> Timeline:
         spans += [_Span(s, trace, at, at + trace["wall_ms"]) for s in trace["spans"]]
     by_id = {s.id: s for s in spans}
     spans.sort(key=lambda s: s.start)
+    asked = [(s, _question(s, spans, by_id)) for s in spans if s.kind == "question"]
+    split = {q.question_id: q for _, q in asked if q.outcome == "split"}
+    for own, part in asked:
+        if whole := split.get(str(own.trace.get("parent_question_id"))):
+            part.waited_ms = round(max(0.0, own.start - (whole.kept_ms or whole.end_ms)), 1)
     return Timeline(
         started_at=first.isoformat(),
         wall_ms=round(wall, 1),
         doing=_doing(spans, wall),
-        questions=[_question(s, spans, by_id) for s in spans if s.kind == "question"],
+        questions=[q for _, q in asked],
         model_calls=[_model_call(s, by_id) for s in spans if s.spent_on == "model"],
         queries=[_query(s, spans, by_id) for s in spans if s.kind == "sql"],
     )

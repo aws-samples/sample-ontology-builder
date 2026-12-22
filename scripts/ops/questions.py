@@ -208,7 +208,8 @@ def told(line: Timeline) -> list[str]:
     out = [f"{s(line.wall_ms)}s = " + " + ".join(f"{k} {s(v)}" for k, v in line.doing.items())]
     for q in line.questions:
         out += [
-            f"question {q.question_id}  {s(q.start_ms)} to {s(q.end_ms)}  {q.outcome}",
+            f"question {q.question_id}  {s(q.start_ms)} to {s(q.end_ms)}  {q.outcome}"
+            + (f"  a part, began {s(q.waited_ms)} after the split" if q.waited_ms else ""),
             f"  ready {s(q.ready_ms)}  checked {s(q.checked_ms)}  chosen {s(q.chosen_ms)}  "
             f"kept {s(q.kept_ms)}  paths ended {s(q.paths_ended_ms)}",
             f"  two paths at once {s(q.together_ms)}  held for a path nobody read {s(q.held_ms)}",

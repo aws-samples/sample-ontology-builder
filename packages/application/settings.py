@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     # what one person's questions may cost at a time. An operator raises it for an
     # install that asks many at once (a benchmark, a batch).
     max_running_questions: int = Field(default=2, ge=1, le=100)
+    # How many parts of a split question are answered at once, each a worker run of its own:
+    # the rest wait for one to end. Never under PARTS_AT_ONCE (deadlines.py), which a waiting
+    # part's deadline is counted from.
+    parts_at_once: int = Field(default=2, ge=2, le=8)
     knowledge_review_mode: Literal["legacy", "observe", "review"] = "legacy"
     # Empty preserves existing collection analyses. A deliberate generation change
     # re-extracts unchanged files on the next import; it never starts work itself.

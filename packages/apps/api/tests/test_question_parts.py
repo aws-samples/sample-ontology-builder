@@ -6,7 +6,12 @@ test_project_deletion.py)."""
 
 import json
 
+import pytest
+from pydantic import ValidationError
+
+from application.analysis.deadlines import PARTS_AT_ONCE
 from application.projects.access import Role
+from application.settings import Settings
 
 CONFIG = {
     "role_arn": "arn:aws:iam::123456789012:role/CustomerDataAccess",
@@ -259,51 +264,6 @@ def test_with_splitting_off_a_compound_question_is_not_answered_and_its_parts_na
     assert "유저 수" in got["answer"]["message"]
 
 
-def test_a_split_question_starts_two_parts_and_each_part_starts_the_one_two_after_it(
-    app, client, as_user, scoped
-):
-    """Each part is its own worker run (start_part), and one question asks the model no
-    more at a time than PARTS_AT_ONCE questions would: the question starts the first
-    two, and each part, done, starts the part two after it."""
-    from application.analysis.deadlines import PARTS_AT_ONCE
-
-    three = "7월 결제 건수, 유저 수, 그리고 환불 건수"
-
-    class Three(Routed):
-        def converse(self, **request):
-            text = asked_question(request)
-            if three in text:
-                parts = ["결제 건수", "유저 수", "환불 건수"]
-                spec = {"answerable": False, "reason": "세 계산", "parts": parts}
-                return {
-                    "output": {"message": {"content": [{"toolUse": {"input": spec}}]}},
-                    "usage": {"inputTokens": 1, "outputTokens": 1},
-                }
-            return super().converse(**request)
-
-    runner = app.state.question_runner
-    runner.model_client = Three
-    runner.split_questions = True
-    started: list[tuple[str, str]] = []
-
-    def start(part):
-        # Who started it: the question (no part running) or the part running now.
-        started.append((part.question, running[-1] if running else ""))
-        running.append(part.question)
-        runner.run({"project_id": part.project_id, "question_id": part.id})
-        running.pop()
-
-    running: list[str] = []
-    runner.start_part = start
-    project_id = project(client, as_user, scoped)
-    parent = ask(client, project_id, three, as_user("alice"))
-    parent = submit_scopes(client, project_id, parent, as_user("alice"))
-    assert PARTS_AT_ONCE == 2
-    assert started == [("결제 건수", ""), ("환불 건수", "결제 건수"), ("유저 수", "")]
-    got = client.get(f"/projects/{project_id}/questions/{parent['id']}", headers=as_user("alice"))
-    assert len(got.json()["parts"]) == 3
-
-
 THREE = "7월 결제 건수, 유저 수, 그리고 환불 건수"
 
 
@@ -326,6 +286,85 @@ def _split_runner(app, start):
     runner.split_questions = True
     runner.start_part = start
     return runner
+
+
+@pytest.fixture
+def three_parts(app, client, as_user, scoped):
+    """THREE asked and split, its parts handed on by `start` and not yet run: the runner,
+    the questions handed on so far, and how to run one (by its place among the parts)."""
+
+    def asked(at_once=2):
+        started: list[str] = []
+        runner = _split_runner(app, lambda part: started.append(part.question))
+        runner.parts_at_once = at_once
+        project_id = project(client, as_user, scoped)
+        parent = ask(client, project_id, THREE, as_user("alice"))
+        parent = submit_scopes(client, project_id, parent, as_user("alice"))
+        return (
+            runner,
+            started,
+            lambda place: runner.run(
+                {"project_id": project_id, "question_id": parent["parts"][place]}
+            ),
+        )
+
+    return asked
+
+
+@pytest.mark.parametrize("first_to_end", [0, 1])
+def test_a_waiting_part_starts_when_any_part_before_it_ends(three_parts, first_to_end):
+    """Each part is its own worker run (start_part), and one question asks the model no
+    more at a time than two questions would. The third part waited for the first to end,
+    and stood still while the second had long ended."""
+    _, started, run = three_parts()
+    assert started == ["결제 건수", "유저 수"]
+    run(first_to_end)
+    assert started == ["결제 건수", "유저 수", "환불 건수"]
+    run(1 - first_to_end)
+    run(2)
+    assert started == ["결제 건수", "유저 수", "환불 건수"]
+
+
+def test_as_many_parts_start_at_once_as_the_deployment_says(three_parts):
+    _, started, run = three_parts(at_once=4)
+    assert started == ["결제 건수", "유저 수", "환불 건수"]
+    run(0)
+    assert len(started) == 3
+
+
+def test_two_parts_at_once_unless_the_deployment_says_more(monkeypatch):
+    monkeypatch.delenv("KNORIA_PARTS_AT_ONCE", raising=False)
+    assert Settings(auth_mode="dev").parts_at_once == PARTS_AT_ONCE == 2
+    monkeypatch.setenv("KNORIA_PARTS_AT_ONCE", "4")
+    assert Settings(auth_mode="dev").parts_at_once == 4
+    # Fewer would outlast the time a waiting part is given (deadlines.PART_WAITING_DEADLINE).
+    monkeypatch.setenv("KNORIA_PARTS_AT_ONCE", "1")
+    with pytest.raises(ValidationError):
+        Settings(auth_mode="dev")
+
+
+def test_a_part_that_never_ends_holds_no_more_than_its_own_place(three_parts):
+    """A run that dies in the middle of a part leaves it running: the parts that wait go on
+    in the places left."""
+    _, started, run = three_parts()
+    run(1)  # the first is never heard of again
+    assert started == ["결제 건수", "유저 수", "환불 건수"]
+
+
+def test_a_part_does_not_wait_for_what_the_run_before_it_still_spends(three_parts, monkeypatch):
+    """An answer kept while a later path of its own still runs is billed when that ends,
+    up to minutes after: the part that waits for its place begins when the answer is kept."""
+    runner, started, run = three_parts()
+    seen: list[list[str]] = []
+    billed = runner._billed_late
+
+    def late(*args, **kwargs):
+        seen.append(list(started))
+        return billed(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "_billed_late", late)
+    run(0)
+    assert seen == [["결제 건수", "유저 수", "환불 건수"]]
 
 
 def test_a_waiting_part_is_started_once_however_often_it_is_handed_on(app, client, as_user, scoped):
@@ -360,7 +399,7 @@ def test_a_part_that_cannot_be_started_fails_and_the_line_goes_on(app, client, a
     parent = submit_scopes(client, project_id, parent, as_user("alice"))
     first = runner.questions.get(project_id, parent["parts"][0])
     assert (first.status, first.error) == ("failed", "job.start_failed")
-    assert started == ["환불 건수", "유저 수"]  # the part after the one that failed, then its own
+    assert started == ["유저 수", "환불 건수"]  # in their order, in the place it left
 
 
 def test_a_split_that_cannot_be_kept_fails_its_parts_and_starts_none(
@@ -466,7 +505,7 @@ def test_parts_answered_here_together_run_two_at_a_time_as_the_worker_runs_them(
     app, client, as_user, scoped
 ):
     """An evaluation answers a split question's parts here (no worker run
-    of their own), one after another, while the product runs PARTS_AT_ONCE at once. With
+    of their own), one after another, while the product runs two at once. With
     parts_together the first two answer at the same time, the third after one of them,
     all before the question's run returns."""
     import threading

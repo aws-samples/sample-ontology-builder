@@ -62,9 +62,10 @@ WEB_ROUND_SECONDS = 600
 WEB_SUMMARY_ROUNDS = 3
 
 QUESTION_DEADLINE = timedelta(seconds=WORKER_TIMEOUT_SECONDS) + timedelta(minutes=1)
-# A split question's parts answered at once, at most: one question asks the model no more
-# at a time than this many questions would. Each part is its own worker run, and one
-# waiting its turn is started when the part PARTS_AT_ONCE before it ends.
+# A split question's parts answered at once: this many, or more where the deployment says so
+# (Settings.parts_at_once); one question asks the model no more at a time than that many
+# questions would. Each part is its own worker run, and one waiting its turn is started
+# when any part before it ends.
 PARTS_AT_ONCE = 2
 # A part not yet handed to a run waits, from its question's asking, for its question's
 # run and each turn of the parts before it: its deadline is that many runs and its own.

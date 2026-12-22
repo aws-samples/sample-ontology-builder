@@ -237,7 +237,10 @@ class QuestionRunner(TermLearning, NewestData):
     # How a part is started as a question of its own (the worker invokes itself); None:
     # answered here (local development and tests).
     start_part: Callable[[Question], None] | None = None
-    # Without start_part: the parts answered here PARTS_AT_ONCE at a time, each line in a
+    # How many parts are answered at once (Settings.parts_at_once): the rest wait for one
+    # to end.
+    parts_at_once: int = PARTS_AT_ONCE
+    # Without start_part: the parts answered here parts_at_once at a time, each line in a
     # thread of its own, as the worker runs them (an evaluation measures what the product
     # does); off: one after another (local development and tests).
     parts_together: bool = False
@@ -385,9 +388,9 @@ class QuestionRunner(TermLearning, NewestData):
             held = ran["status"] == HELD
             return ran
         finally:
-            # A part, however its run ended, starts the one PARTS_AT_ONCE after it: the
-            # line goes on (not in a deleted project). A delivery of a part another run
-            # holds starts none: that run, ended, does.
+            # A part, however its run ended, leaves room for one that waits: the line goes on
+            # (not in a deleted project). A delivery of a part another run holds starts
+            # none: that run, ended, does.
             if question.parent_id and not held and self.project_open(question.project_id):
                 self._next_part(question)
 
@@ -546,9 +549,6 @@ class QuestionRunner(TermLearning, NewestData):
             return {"status": status}
 
         def late(kept: bool) -> None:
-            if kept:
-                # Where its asker reads it: what it still spends is billed after.
-                mark("answer.kept", outcome=finished["status"])
             self._billed_late(question, calls, scans, aside, billed, model_id, engine, kept=kept)
 
         if not self.project_open(question.project_id):
@@ -593,13 +593,23 @@ class QuestionRunner(TermLearning, NewestData):
             parts = []
         if kept is not None:
             finished["status"] = kept.status
+            # Where its asker reads it: what it still spends is billed after (late).
+            mark("answer.kept", outcome=finished["status"])
+        # The first parts start now; each part, done, starts one that waits (_next_part).
+        first = parts[: self.parts_at_once]
+        if self.start_part is not None:
+            # Runs of their own: neither they nor a part waiting for this one's end waits
+            # for what this run still spends.
+            for part in first:
+                self._start_part(part)
+            if question.parent_id and self.project_open(question.project_id):
+                self._next_part(question)
+            late(kept=kept is not None)
+            return ended(finished["status"])
         late(kept=kept is not None)
-        # The first parts start now; each part, done, starts the one PARTS_AT_ONCE after it.
-        first = parts[:PARTS_AT_ONCE]
-        if self.start_part is None and self.parts_together and len(first) > 1:
-            # Each line answers its part, then the one PARTS_AT_ONCE after it (_next_part),
-            # all done before this returns; each thread in this run's context (its trace,
-            # its policy).
+        if self.parts_together and len(first) > 1:
+            # Each line answers its part, then one that waits (_next_part), all done before
+            # this returns; each thread in this run's context (its trace, its policy).
             with ThreadPoolExecutor(max_workers=len(first)) as pool:
                 for done in [
                     pool.submit(contextvars.copy_context().run, self._start_part, part)
@@ -716,17 +726,20 @@ class QuestionRunner(TermLearning, NewestData):
             )
 
     def _next_part(self, part: Question) -> None:
-        """The part PARTS_AT_ONCE after this one, started: each waiting part has one part
-        before it in the line to start it, and a part started twice is not (_start_part)."""
+        """This part ended: the parts of its question that wait are started, in their order,
+        while fewer than parts_at_once run. Whichever part ends first makes the room, and
+        each reads the others once its own end is kept, so the last to end finds any left; a
+        part started twice is not (_start_part)."""
         try:
             parent = self.questions.get(part.project_id, part.parent_id)
             if parent is None or part.id not in parent.parts:
                 return
-            at = parent.parts.index(part.id) + PARTS_AT_ONCE
-            if at < len(parent.parts):
-                waiting = self.questions.get(part.project_id, parent.parts[at])
-                if waiting is not None:
-                    self._start_part(waiting)
+            others = [self.questions.get(part.project_id, id) for id in parent.parts]
+            going = [q for q in others if q is not None and q.status == "running"]
+            waiting = [q for q in going if q.started_at is None]
+            running = sum(q.started_at is not None and q.id != part.id for q in going)
+            for found in waiting[: max(0, self.parts_at_once - running)]:
+                self._start_part(found)
         except Exception:
             # Its own answer is kept; the part after it is read failed past its deadline.
             log.exception("question.next_part_failed question=%s", part.id)

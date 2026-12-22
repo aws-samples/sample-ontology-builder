@@ -158,6 +158,50 @@ def test_a_turn_and_the_questions_it_asked_are_one_line():
     assert line.doing == {"model": 15_000, "code": 3_000, "sql": 2_000}
 
 
+def test_a_part_says_how_long_it_waited_for_its_turn():
+    """Three calculations, two answered at once: the third began when the second ended, and
+    the question took as long as the two one after the other."""
+
+    def part(name, started, wall):
+        kept = trace(
+            ("q" + name, None, "question", 0, wall, {"outcome": "answered"}),
+            ("m" + name, "q" + name, "model", 0, wall, {"purpose": "record_query"}),
+            wall=wall,
+            started=f"2026-12-22T00:00:{started:02d}+00:00",
+            question=name,
+        )
+        return {**kept, "parent_question_id": "whole"}
+
+    whole = trace(
+        ("q", None, "question", 0, 10, {"outcome": "split"}),
+        ("k", "q", "answer.kept", 9, 9, {}),
+        wall=10,
+        question="whole",
+    )
+    line = timeline([whole, part("a", 9, 30), part("b", 10, 20), part("c", 30, 40)])
+
+    assert {q.question_id: q.waited_ms for q in line.questions} == {
+        "whole": None,
+        "a": 0,
+        "b": 1_000,
+        "c": 21_000,
+    }
+    assert line.wall_ms == 70_000
+
+
+def test_a_question_asked_after_a_reply_waited_for_no_turn():
+    # Its trace names the question replied to, which was not split.
+    first = trace(("q", None, "question", 0, 5, {"outcome": "needs_clarification"}), wall=5)
+    again = trace(
+        ("r", None, "question", 0, 5, {"outcome": "answered"}),
+        wall=5,
+        started="2026-12-22T00:01:00+00:00",
+        question="q-2",
+    )
+    line = timeline([first, {**again, "parent_question_id": "q-1"}])
+    assert [q.waited_ms for q in line.questions] == [None, None]
+
+
 def test_work_still_open_when_the_trace_was_kept():
     # A model call never answered lasted to the end; a preparation beside the question,
     # whose span never closed, says nothing of the question's time.
