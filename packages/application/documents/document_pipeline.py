@@ -1541,13 +1541,19 @@ class DocumentPipeline:
             return False
 
     def _bearings_left(
-        self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
+        self,
+        document: Document,
+        analysis: DocumentAnalysis,
+        remaining_s: Callable[[], float],
+        deferred: bool = False,
     ) -> None:
         """What is left to read of what the document's rules bear on, and with it its
         calculations and those of the documents it may change, after all its publish or
-        registration owes. A read that fails leaves the document as it was published."""
+        registration owes. `deferred`: it was registered with its rules ahead of its
+        calculations, which are owed though another round has read the rules since. A read
+        that fails leaves the document as it was published."""
         ahead = self._rules_ahead(document, analysis)
-        if not ahead and not self._changed_by(document):
+        if not ahead and not deferred and not self._changed_by(document):
             return
         try:
             if self.start_bearings is not None:
@@ -1653,8 +1659,10 @@ class DocumentPipeline:
         analysis: DocumentAnalysis,
         remaining_s: Callable[[], float] = lambda: math.inf,
     ) -> None:
-        if self.expansion is not None and self._registered(document, analysis, remaining_s) is None:
-            self._register_later(document, analysis)
+        ahead, later = self._rules_ahead(document, analysis), False
+        if self.expansion is not None:
+            found = self._registered(document, analysis, remaining_s, ahead)
+            later = found is None and self._register_later(document, analysis)
         if self.retire_index:
             try:
                 self.retire_index(document, analysis.version)
@@ -1674,10 +1682,17 @@ class DocumentPipeline:
             except Exception:
                 # The links are the document's to the knowledge, made again by a backfill.
                 log.exception("document linking could not be started")
-        self._bearings_left(document, analysis, remaining_s)
+        # Registered apart from this, it has them read then (register_document): before it
+        # there is no definition to carry a calculation onto.
+        if not later:
+            self._bearings_left(document, analysis, remaining_s, ahead)
 
     def _registered(
-        self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
+        self,
+        document: Document,
+        analysis: DocumentAnalysis,
+        remaining_s: Callable[[], float],
+        rules_ahead: bool,
     ) -> list[str] | None:
         """The analysis's definitions registered: their candidates, or None where the time
         ran out before all were read and none was (OutOfTime). None of an analysis the
@@ -1686,7 +1701,7 @@ class DocumentPipeline:
         from application.knowledge.document_definitions import OutOfTime, Superseded
         from application.knowledge.expansion_intake import observe_document
 
-        comparer = self._comparer(document, remaining_s, self._rules_ahead(document, analysis))
+        comparer = self._comparer(document, remaining_s, rules_ahead)
         try:
             return observe_document(self.expansion, document, analysis, comparer) or []
         except OutOfTime:
@@ -1701,9 +1716,9 @@ class DocumentPipeline:
             json.dumps({"document": document.id, "version": analysis.version}),
         )
 
-    def _register_later(self, document: Document, analysis: DocumentAnalysis) -> None:
+    def _register_later(self, document: Document, analysis: DocumentAnalysis) -> bool:
         """Its registration begun again in an invocation of its own, all the time of one
-        before it: its publish's went on the publish."""
+        before it: its publish's went on the publish. Whether it was."""
         started = False
         if self.start_registering is not None:
             try:
@@ -1715,6 +1730,7 @@ class DocumentPipeline:
             "document.definitions_out_of_time %s",
             json.dumps({"document": document.id, "version": analysis.version, "later": started}),
         )
+        return started
 
     def register_document(
         self,
@@ -1725,7 +1741,8 @@ class DocumentPipeline:
     ) -> dict[str, Any]:
         """A published analysis's definitions registered in an invocation of its own, as its
         publish left them (_register_later): the analysis's own observations, none made yet.
-        Out of time here too, what was registered before stays, and it is said."""
+        Out of time here too, what was registered before stays, and it is said. Then what its
+        rules bear on is read, and its calculations, as after a publish."""
         document = self.documents.get(project_id, document_id)
         if (
             self.expansion is None
@@ -1735,7 +1752,9 @@ class DocumentPipeline:
         ):
             return {"document": document_id, "skipped": "not this analysis"}
         analysis = load_analysis(self.files, project_id, document_id, version)
-        found = self._registered(document, analysis, remaining_s)
+        ahead = self._rules_ahead(document, analysis)
+        found = self._registered(document, analysis, remaining_s, ahead)
+        self._bearings_left(document, analysis, remaining_s, ahead)
         if found is None:
             log.warning(
                 "document.definitions_unregistered %s",
@@ -1769,7 +1788,8 @@ class DocumentPipeline:
         ):
             return False
         analysis = load_analysis(self.files, project_id, document_id, document.analysis_version)
-        comparer = self._comparer(document, remaining_s, self._rules_ahead(document, analysis))
+        ahead = self._rules_ahead(document, analysis)
+        comparer = self._comparer(document, remaining_s, ahead)
         try:
             self.expansion.document(document, analysis, comparer=comparer, again=True)
         except OutOfTime:
@@ -1790,7 +1810,7 @@ class DocumentPipeline:
             )
             return False
         finally:
-            self._bearings_left(document, analysis, remaining_s)
+            self._bearings_left(document, analysis, remaining_s, ahead)
         return True
 
     def _calculations(self, document: Document, remaining_s: Callable[[], float]) -> Any:

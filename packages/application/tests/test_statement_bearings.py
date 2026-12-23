@@ -29,6 +29,7 @@ from application.documents.statement_bearings import (
     read_bearings,
     sections_of,
 )
+from application.knowledge.document_definitions import OutOfTime
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
 from core.bedrock import LONG_CALL_READ_S
 from core.documents import bearings as core_bearings
@@ -383,7 +384,7 @@ class Registry:
     """The definitions' registry, noting in `done` each registration, "with calculations"
     where they are read with it, and the calculations read after it. `left`: how many the
     time is too short for, one round after another. `changes`: the other documents whose
-    figures the published one may change."""
+    figures the published one may change. `late`: how many registrations have no time."""
 
     def __init__(
         self,
@@ -391,13 +392,18 @@ class Registry:
         fails: bool = False,
         left: Sequence[int] = (),
         changes: Sequence[str] = (),
+        late: int = 0,
     ) -> None:
         self.done, self.fails, self.left, self.changes = done, fails, list(left), list(changes)
+        self.late = late
 
     def counted_with(self, _document: Document) -> list[str]:
         return self.changes
 
     def document(self, _d: Document, _a: DocumentAnalysis, *, comparer: Any, **_: Any) -> None:
+        if self.late:
+            self.late -= 1
+            raise OutOfTime("d")
         read = comparer.calculations is not None
         self.done.append("registered with calculations" if read else "registered")
         if self.fails:
@@ -479,6 +485,46 @@ def test_the_figures_a_document_may_change_are_read_again_with_its_rules(monkeyp
     done.clear()
     assert pipeline.bearings_round("p", "d", lambda: 100.0) == {"document": "d", "more": True}
     assert done == ["calculated"]
+
+
+def test_the_rules_wait_for_a_registration_made_apart_from_its_publish():
+    """Read before it, they would have no definition to carry the calculations onto."""
+    done: list[str] = []
+    pipeline, document = pipeline_of(
+        Client(),
+        start_bearings=lambda *_: done.append("started"),
+        start_registering=lambda *_: done.append("later"),
+    )
+    pipeline.expansion = Registry(done, late=1)  # type: ignore[assignment]
+    pipeline._after_publish(document, BOOK)
+    assert done == ["later"]
+    assert pipeline.register_document("p", "d", 3) == {"document": "d", "registered": 0}
+    assert done == ["later", "registered", "started"]
+    # Out of time there too, or never begun: a question is still given its rules together.
+    done.clear()
+    pipeline.expansion = Registry(done, late=2)  # type: ignore[assignment]
+    assert pipeline.register_document("p", "d", 3) == {"document": "d", "out_of_time": True}
+    pipeline.start_registering = None
+    pipeline._after_publish(document, BOOK)
+    assert done == ["started", "started"]
+
+
+def test_a_registration_whose_rules_are_read_meanwhile_has_its_calculations_read_after_it():
+    """By a round begun before it, which carried them onto what was registered then."""
+    done: list[str] = []
+
+    class Meanwhile(Registry):
+        def document(self, *of: Any, **held: Any) -> None:
+            super().document(*of, **held)
+            read_bearings(pipeline.files, BOOK, Client, "m")
+
+    pipeline, _ = pipeline_of(Client(), start_bearings=lambda *_: done.append("started"))
+    pipeline.expansion = Meanwhile(done)  # type: ignore[assignment]
+    assert pipeline.register_again("p", "d")
+    assert done == ["registered", "started"]
+    # Read before it began, they are given to its own reading, and no round is owed.
+    assert pipeline.register_again("p", "d")
+    assert done == ["registered", "started", "registered with calculations"]
 
 
 def test_rules_that_cannot_be_read_leave_the_calculations_to_their_words(caplog):
