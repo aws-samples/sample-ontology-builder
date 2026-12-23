@@ -399,6 +399,12 @@ class OutOfTime(Exception):
     was read onto, and its observation, made once, would refuse the reading made later."""
 
 
+class Superseded(Exception):
+    """Another analysis of the document was published while this one's definitions were read,
+    or the document is gone. This one registers nothing and takes nothing for gone: the
+    later one's definitions, registered since, would be what its own do not hold."""
+
+
 @dataclass
 class Comparer:
     """How a definition is compared, as the document worker assembles it: `structure`
@@ -419,6 +425,9 @@ class Comparer:
         ]
         | None
     ) = None
+    # Whether the analysis read is still the document's: asked once all is read, before any
+    # of it is written, and again before anything is taken for gone (None: never asked).
+    current: Callable[[], bool] | None = None
 
 
 def compared(
@@ -964,7 +973,8 @@ def register(
     were (an observation is made once: the same one read otherwise is a conflict).
 
     Every definition is read before any is written: OutOfTime, raised where the comparer has
-    no time for one, leaves all as it was."""
+    no time for one, and Superseded, where the document has another analysis by then, leave
+    all as it was."""
     read_on = current.version if again and current is not None else None
     found, left = registered_first(definitions_of(document, analysis))
     if left:
@@ -1025,6 +1035,7 @@ def register(
             found = comparer.calculations(current, found, registry.records)
         except Exception as error:
             log.warning("document.calculations_skipped error=%s", type(error).__name__)
+    _still_current(document, comparer)
     for definition in found:
         definition = rebased(definition)
         metrics, terms = definition.metrics, definition.terms
@@ -1079,9 +1090,16 @@ def register(
         _classify(registry.records, document.project_id, candidate.case_id, "decision")
         carded.add(candidate.id)
         _hold(registry.records, current, held)
+    # One published while these were written registers its own: what it holds stays.
+    _still_current(document, comparer)
     _prune(registry.records, document, carded, current)
     _prune_pending(registry.records, document, kept)
     return ids
+
+
+def _still_current(document: Document, comparer: Comparer | None) -> None:
+    if comparer is not None and comparer.current is not None and not comparer.current():
+        raise Superseded(document.id)
 
 
 def _keep_texts(

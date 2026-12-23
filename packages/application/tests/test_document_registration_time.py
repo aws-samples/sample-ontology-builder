@@ -5,6 +5,7 @@ conditions they were read onto, and their observation, made once, refused the la
 
 import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -32,6 +33,7 @@ from core.documents.model import Document
 from core.knowledge.definition_structure import StructuredDefinition
 
 KEY_ACCOUNT = ("definition", "Key account", "A key account is a vendor whose active_flag is Y.")
+PREFERRED = ("definition", "Preferred", "A preferred vendor is one whose active_flag is Y.")
 WHOLE = {
     "mapped": True,
     "table": "shop.vendor",
@@ -49,9 +51,13 @@ class Publishing:
         self.asked: list[str] = []
         self.done: list[str] = []
         self.started: list[tuple[str, str, int]] = []
+        # What happens while the next definition is read.
+        self.meanwhile: list[Callable[[], Any]] = []
 
         def structured(_client, _model, _snapshot, _tables, word, _meaning, **_: Any):
             self.asked.append(word)
+            if self.meanwhile:
+                self.meanwhile.pop()()
             return StructuredDefinition.model_validate(WHOLE)
 
         monkeypatch.setattr("core.knowledge.definition_structure.structured", structured)
@@ -86,17 +92,19 @@ class Publishing:
             replaces=None,
         )
 
-    def publish(self, seconds: float, version: int = 1, id_: str = "guide") -> Document:
+    def publish(
+        self, seconds: float, version: int = 1, id_: str = "guide", said: Any = KEY_ACCOUNT
+    ) -> Document:
         """The document published as analysis `version`, `seconds` left of its invocation."""
         published = document(id_, f"{id_}.md").model_copy(
             update={"status": "analyzed", "analysis_version": version}
         )
-        read = analysis(id_, KEY_ACCOUNT).model_copy(update={"version": version})
+        read = analysis(id_, said).model_copy(update={"version": version})
         self.pipeline.documents.put(published)
         save_analysis(self.pipeline.files, read)
         self.done.clear()
         self.pipeline._after_publish(published, read, lambda: seconds)
-        assert self.done == ["retired", "ready", "linked"]
+        assert self.done[-3:] == ["retired", "ready", "linked"]
         return published
 
     def held(self) -> list[tuple[str, int, str]]:
@@ -110,6 +118,9 @@ class Publishing:
             )
             for d in pending(self.registry.records, PROJECT)
         ]
+
+    def words(self) -> set[str]:
+        return {d.word for d in pending(self.registry.records, PROJECT)}
 
 
 @pytest.mark.parametrize("mode", ["observe", "review"])
@@ -157,6 +168,64 @@ def test_a_registration_left_to_an_analysis_no_longer_the_documents_is_passed_ov
     assert work.pipeline.register_document(PROJECT, "guide", 1) == skipped
     assert work.held() == [("shop.vendor", 1, "analysis-2")]
     assert work.pipeline.register_document(PROJECT, "gone", 1) == {**skipped, "document": "gone"}
+
+
+@pytest.mark.parametrize("mode", ["observe", "review"])
+@pytest.mark.parametrize("begun_by", ["an invocation of its own", "its publish", "the tables"])
+def test_a_document_analysed_again_while_its_definitions_are_read_keeps_the_later_ones(
+    monkeypatch, caplog, mode, begun_by
+):
+    """The earlier analysis's, written last, took the later one's for gone (2026-12-24)."""
+    work = Publishing(monkeypatch, mode)
+    if begun_by == "the tables":  # published after the document, its definitions kept unread
+        work.publish(100.0)
+        work.tables()
+    else:
+        work.tables()
+    if begun_by == "an invocation of its own":
+        work.publish(100.0)
+
+    def again() -> None:
+        work.publish(800.0, version=2, said=PREFERRED)
+        assert work.words() == {"Preferred"}
+
+    work.meanwhile = [again]
+    if begun_by == "an invocation of its own":
+        found = work.pipeline.register_document(PROJECT, "guide", 1, lambda: 800.0)
+        assert found == {"document": "guide", "registered": 0}
+    elif begun_by == "its publish":
+        work.publish(800.0)
+    else:
+        assert work.pipeline.register_again(PROJECT, "guide", lambda: 800.0) is False
+    assert work.held() == [("shop.vendor", 1, "analysis-2")] and work.words() == {"Preferred"}
+    assert work.asked == ["Key account", "Preferred"] and not work.meanwhile
+    assert 'definitions_superseded {"document": "guide", "version": 1}' in caplog.text
+
+
+@pytest.mark.parametrize("mode", ["observe", "review"])
+def test_a_document_analysed_again_while_its_definitions_are_written_keeps_the_later_ones(
+    monkeypatch, mode
+):
+    work = Publishing(monkeypatch, mode)
+    work.tables()
+    observe = work.registry.observe
+
+    def observed(*asked: Any, **more: Any) -> Any:
+        work.registry.observe = observe
+        work.publish(800.0, version=2, said=PREFERRED)
+        return observe(*asked, **more)
+
+    work.registry.observe = observed
+    work.publish(800.0)
+    assert "Preferred" in work.words()
+
+
+def test_a_document_removed_while_its_definitions_are_read_leaves_none(monkeypatch):
+    work = Publishing(monkeypatch)
+    work.tables()
+    work.meanwhile = [lambda: work.pipeline.documents.delete(PROJECT, "guide")]
+    work.publish(800.0)
+    assert work.held() == []
 
 
 def test_a_registration_that_cannot_be_started_is_said_and_the_publish_goes_on(monkeypatch, caplog):

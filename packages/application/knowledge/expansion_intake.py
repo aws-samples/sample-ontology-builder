@@ -64,12 +64,13 @@ def _read[T: BaseModel](model: type[T], fields: dict[str, Any], project: str) ->
 
 def observe_document(intake, document, analysis, comparer=None):
     """The document's definitions registered (ExpansionIntake.document). A failure is said,
-    raised under the review mode alone; OutOfTime always, for its caller to begin again."""
-    from application.knowledge.document_definitions import OutOfTime
+    raised under the review mode alone; OutOfTime always, for its caller to begin again, and
+    Superseded, for it to leave them."""
+    from application.knowledge.document_definitions import OutOfTime, Superseded
 
     try:
         return intake.document(document, analysis, comparer=comparer)
-    except OutOfTime:
+    except OutOfTime, Superseded:
         raise
     except Exception as error:
         if getattr(intake, "mode", "observe") == "review":

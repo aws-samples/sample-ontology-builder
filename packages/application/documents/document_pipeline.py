@@ -1548,18 +1548,20 @@ class DocumentPipeline:
     ) -> None:
         from application.documents.statement_bearings import read_bearings
 
-        def current() -> bool:
-            now = self.documents.get(document.project_id, document.id)
-            return now is not None and now.analysis_version == analysis.version
-
         read_bearings(
             self.files,
             analysis,
             lambda: self._counted(document),
             self._model_for(document),
             remaining_s,
-            current,
+            lambda: self._is_current(document, analysis.version),
         )
+
+    def _is_current(self, document: Document, version: int | None) -> bool:
+        """Whether the document's published analysis is still this one: a later one may have
+        been published since it was begun with, or the document removed."""
+        now = self.documents.get(document.project_id, document.id)
+        return now is not None and now.analysis_version == version
 
     def bearings_round(
         self,
@@ -1618,8 +1620,10 @@ class DocumentPipeline:
         self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
     ) -> list[str] | None:
         """The analysis's definitions registered: their candidates, or None where the time
-        ran out before all were read and none was (OutOfTime)."""
-        from application.knowledge.document_definitions import OutOfTime
+        ran out before all were read and none was (OutOfTime). None of an analysis the
+        document no longer holds by then (Superseded): the later one's publish registers its
+        own."""
+        from application.knowledge.document_definitions import OutOfTime, Superseded
         from application.knowledge.expansion_intake import observe_document
 
         comparer = self._comparer(document, remaining_s)
@@ -1627,6 +1631,15 @@ class DocumentPipeline:
             return observe_document(self.expansion, document, analysis, comparer) or []
         except OutOfTime:
             return None
+        except Superseded:
+            self._say_superseded(document, analysis)
+            return []
+
+    def _say_superseded(self, document: Document, analysis: DocumentAnalysis) -> None:
+        log.warning(
+            "document.definitions_superseded %s",
+            json.dumps({"document": document.id, "version": analysis.version}),
+        )
 
     def _register_later(self, document: Document, analysis: DocumentAnalysis) -> None:
         """Its registration begun again in an invocation of its own, all the time of one
@@ -1685,7 +1698,7 @@ class DocumentPipeline:
         analyzed (or analysed again now), or the registration failed (said; its
         definitions stay as they were kept). `remaining_s`: as at the publish; OutOfTime,
         with nothing registered, where it is too short for them."""
-        from application.knowledge.document_definitions import OutOfTime
+        from application.knowledge.document_definitions import OutOfTime, Superseded
 
         document = self.documents.get(project_id, document_id)
         if (
@@ -1702,6 +1715,9 @@ class DocumentPipeline:
             )
         except OutOfTime:
             raise
+        except Superseded:
+            self._say_superseded(document, analysis)
+            return False
         except Exception as error:
             log.warning(
                 "document.registered_again_failed %s",
@@ -1755,7 +1771,12 @@ class DocumentPipeline:
                 lambda: self._counted(document),
                 remaining_s,
             )
-        return Comparer(structure=structure, measure=measure, calculations=calculations)
+        return Comparer(
+            structure=structure,
+            measure=measure,
+            calculations=calculations,
+            current=lambda: self._is_current(document, document.analysis_version),
+        )
 
     def _publish_compatibility_content(self, document: Document, segments: list[Segment]) -> None:
         """Old readers can read the latest result; new readers pin its immutable version."""
