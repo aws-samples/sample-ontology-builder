@@ -1565,7 +1565,7 @@ def test_month_clock_needs_measurements_for_the_readers_rows_and_date_column():
     spec = by_country(period_relative=month)
     asked = D(2026, 12, 15)
     for scope in (
-        DataScope(rows=(RowScope(table=sales.id, column="country", values=frozenset({"US"})),)),
+        DataScope(rows=(RowScope(table=sales.id, column="country_cd", values=frozenset({"US"})),)),
         DataScope(denied_columns=frozenset({"dw.sales.paid_at"})),
     ):
         seen = visible(data, scope)

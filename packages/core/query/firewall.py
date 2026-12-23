@@ -29,7 +29,7 @@ from core.knowledge.model import (
 )
 from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules, with_row_rules
 from core.query.recursive_with import named_by_list
-from core.query.row_scope import RowScope, kept_values, restrictions
+from core.query.row_scope import RowScope, kept_values, row_view
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 
 # Statements that change something, wherever they appear in the tree.
@@ -630,8 +630,9 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         & {*t.temporal_partition_keys, *(c.name for c in t.columns if c.partition_key)}
     }
     # Of a row scope: a table it cannot say whose rows are is out (row_scope.restrictions).
-    row_restrictions, fenced = restrictions(snapshot, scope.rows)
-    shown -= fenced
+    held = row_view(snapshot, scope.rows)
+    if held is not None:
+        shown -= held.fenced
 
     def ok(table: str | None, *columns: str | None) -> bool:
         if table is None:
@@ -646,7 +647,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     ]
     domain_ids = {d.id for d in domains}
     tables = []
-    hidden_clocks = set(row_restrictions)
+    hidden_clocks = set(held.found) if held is not None else set()
     for table in snapshot.tables:
         if table.id not in shown:
             continue
@@ -867,6 +868,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         table._month_clock_hidden = table.id in hidden_clocks
     seen._source_context = None
     seen._row_rules = _rules_seen(snapshot, {t.id: t for t in tables})
+    seen._row_view = held
     # One person's view: nothing measured on it is shared (value_probe's kept answers).
     seen._scoped = True
     return seen

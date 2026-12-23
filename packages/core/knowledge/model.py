@@ -1181,6 +1181,10 @@ class KnowledgeSnapshot(Persisted):
     # A view one person's data scope narrowed (firewall.visible): what is measured on it is
     # theirs alone, never kept for another. Never stored or sent.
     _scoped: bool = PrivateAttr(default=False)
+    # The rows of each table that person may read, as the whole knowledge holds their rules
+    # (query/row_scope.RowView): what their view leaves out may be what a rule is of. Never
+    # stored or sent.
+    _row_view: Any = PrivateAttr(default=None)
     # Changes people applied (knowledge/edit.py), in order. Each analysis replays them
     # over what it found, so a person's correction outlives the next re-analysis.
     edits: list[dict[str, Any]] = []

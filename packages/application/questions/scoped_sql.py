@@ -34,7 +34,7 @@ from core.query.firewall import EVERYTHING, DataScope, Refused, guard_sql, sourc
 from core.query.retry_policy import SelectionMismatch
 from core.query.row_cap import at_most
 from core.query.row_policy import has_row_policies, require_row_policies
-from core.query.row_scope import fenced_tables, restricted_sql, restrictions
+from core.query.row_scope import fenced_tables, restricted_sql, restrictions, rule_reads
 from core.query.spec import ROWS_SHOWN
 from core.sources import scope_policy
 from core.sources.athena_glue import AthenaGlueConfig
@@ -46,10 +46,11 @@ log = logging.getLogger(__name__)
 
 def readable_under(snapshot: KnowledgeSnapshot, scope: DataScope) -> set[str]:
     """What a scoped person's session policy lets them read: their tables, and what the
-    rules they cannot see read for them; every table for a person with no table scope."""
+    rules they cannot see read for them (rows no figure counts, the rows they may read);
+    every table for a person with no table scope."""
     if scope.tables is None:
         return {t.id for t in snapshot.tables}
-    return set(scope.tables) | set(hidden_rule_reads(snapshot))
+    return {*scope.tables, *hidden_rule_reads(snapshot), *rule_reads(snapshot, scope.rows)}
 
 
 def later_sql(sql: str) -> str:
@@ -223,8 +224,18 @@ class ScopedSql:
                 require_row_policies(snapshot, sql, source_id)
             if scope.rows and not plan:
                 # Checked as written; run with each ruled table read as the rows its rules
-                # keep (row_scope.restricted_sql). A plan shows no rows.
-                sql = restricted_sql(sql, columns.locations, restrictions(snapshot, scope.rows)[0])
+                # keep (row_scope.restricted_sql), by tables out of their view where those
+                # say whose the rows are. A plan shows no rows.
+                unseen = {
+                    t: (database, name)
+                    for t, (of, database, name) in rule_reads(snapshot, scope.rows).items()
+                    if of == source_id
+                }
+                sql = restricted_sql(
+                    sql,
+                    {**columns.locations, **unseen},
+                    restrictions(snapshot, scope.rows)[0],
+                )
 
             def execute() -> QueryResult:
                 if self.scoped_query is not None:
@@ -322,6 +333,10 @@ class ScopedSql:
             f"{t.database}.{t.name}"
             for t in execution_tables(snapshot).values()
             if t.source_id == source.id and t.id in allowed
+        } | {
+            f"{database}.{name}"
+            for of, database, name in rule_reads(snapshot, scope.rows).values()
+            if of == source.id
         }
         return self.policy_for(source, physical)
 

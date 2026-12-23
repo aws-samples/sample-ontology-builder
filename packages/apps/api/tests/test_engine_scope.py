@@ -114,6 +114,60 @@ def test_a_scoped_person_s_query_runs_in_a_session_held_to_their_tables():
     assert not [r for r in tables if "salaries" in r or r.endswith("/*")]
 
 
+def test_a_row_rule_is_held_by_a_table_the_person_may_not_read_themselves():
+    # They may read sales alone, and of them store 1's: a store's row says whose a sale is,
+    # and it is read for that rule, by no SQL written for them.
+    from test_query_semantics import column, join, table
+    from test_query_semantics import snapshot as made
+
+    from core.query.firewall import visible
+    from core.query.row_scope import RowScope
+
+    whole = made(
+        [
+            table("dw.sales", [column("x", "int", "measure"), column("till", "int", "identifier")]),
+            table(
+                "dw.tills",
+                [column("till", "int", "identifier"), column("store", "int", "identifier")],
+                role="dimension",
+            ),
+            table("dw.salaries", [column("x", "int", "measure")]),
+        ],
+        [join("dw.sales", "dw.tills", ("till", "till"))],
+    )
+    whole = whole.model_copy(
+        update={
+            "tables": [
+                t.model_copy(update={"source_id": "source-0000000000w1"}) for t in whole.tables
+            ]
+        }
+    )
+    catalog = CATALOG.model_copy(
+        update={
+            "tables": [
+                *CATALOG.tables,
+                Table(database="dw", name="tills", location="s3://lake/dw/tills/", columns=[]),
+            ]
+        }
+    )
+    held, ran = runner(source(), catalog)
+    scope = DataScope(
+        tables=frozenset({"dw.sales"}),
+        rows=(RowScope(values=frozenset({"1"}), table="dw.tills", column="store"),),
+    )
+    run = QuestionRunner.sql_runner(held, "p", visible(whole, scope), scope)
+
+    run("dw.sales", "SELECT x FROM dw.sales")
+
+    [(sql, policy)] = ran
+    assert '"dw"."tills"' in sql and "IN ('1')" in sql
+    assert "table/dw/tills" in policy and "table/dw/sales" in policy
+    assert "salaries" not in policy
+    with pytest.raises(Refused):
+        run("dw.sales", "SELECT till FROM dw.tills")
+    assert len(ran) == 1
+
+
 def test_a_person_with_no_table_scope_runs_as_before():
     held, ran = runner(source())
 

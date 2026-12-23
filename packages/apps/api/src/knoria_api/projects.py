@@ -21,7 +21,7 @@ from application.projects.repository import (
 from core.knowledge.identifiers import column_parts
 from core.knowledge.model import Language
 from core.query.firewall import DataScope
-from core.query.row_scope import RowScope, rows_stored
+from core.query.row_scope import RowScope, rows_stored, unheld
 from knoria_api.auth import CurrentPrincipal
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
@@ -105,6 +105,9 @@ class MemberOut(BaseModel):
     denied_columns: list[str]
     # The rows they may read (none: every row), as set (RowScopeInput).
     rows: list[dict[str, Any]] = []
+    # Of `rows`, those of nothing the knowledge holds now (a concept removed, a table gone):
+    # until each is set again or taken off, the member reads no row (row_scope.unheld).
+    rows_unheld: list[dict[str, Any]] = []
     # Source -> whether the engine holds the scope there (held; firewall_only; a refusal's
     # code, scope.policy_too_large: the scope is too fine for it, and questions are refused).
     engine: dict[str, str] = {}
@@ -289,12 +292,19 @@ def list_members(
     project_id: str, principal: CurrentPrincipal, repo: Repository, request: Request
 ) -> MemberList:
     require(repo, project_id, principal.sub, Role.OWNER)
-    runner = getattr(request.app.state, "question_runner", None)
+    state = request.app.state
+    runner = getattr(state, "question_runner", None)
+    found = repo.members(project_id)
+    version = state.knowledge.active(project_id) if any(m.scope.rows for m in found) else None
+    whole = load_snapshot(state.artifacts, version) if version is not None else None
     members = []
-    for member in repo.members(project_id):
+    for member in found:
         said = MemberOut.of(member)
         if runner is not None and member.scope.tables is not None:
             said.engine = runner.engine_holds(project_id, member.sub)
+        if whole is not None:
+            rows = member.scope.translated(whole.table_aliases).rows
+            said.rows_unheld = rows_stored(unheld(whole, rows))
         members.append(said)
     return MemberList(members=members)
 

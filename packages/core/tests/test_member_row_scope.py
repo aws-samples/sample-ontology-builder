@@ -17,7 +17,9 @@ from core.query.row_scope import (
     restrictions,
     rows_read,
     rows_stored,
+    rule_reads,
     ruled_tables,
+    unheld,
 )
 
 STORE = table("dvd.store", [column("store_id", "int", "identifier")], role="dimension")
@@ -213,3 +215,113 @@ def test_rules_are_kept_and_read_back_as_they_were():
 def test_a_rule_names_one_thing_and_keeps_some_values(made):
     with pytest.raises(ValueError):
         RowScope(**made)
+
+
+def _reads(scope: DataScope, sql: str, whole: KnowledgeSnapshot = DVD) -> list[tuple]:
+    """What the SQL of a person of `scope` reads, run as their view of `whole` says."""
+    seen = visible(whole, scope)
+    places = {t.id: (t.database, t.name) for t in seen.tables}
+    places |= {t: at[1:] for t, at in rule_reads(seen, scope.rows).items()}
+    held = restrictions(seen, scope.rows)[0]
+    return loaded(DVD, ROWS).execute(restricted_sql(sql, places, held)).fetchall()
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        RowScope(values=frozenset({"1"}), concept="nothing"),
+        # Its rows gone, those referring to them would be read whole.
+        RowScope(values=frozenset({"1"}), table="dvd.no_such_table", column="store_id"),
+        RowScope(values=frozenset({"1"}), table="dvd.staff", column="no_such_column"),
+        # A concept no table holds a key of alike.
+        RowScope(values=frozenset({"1"}), concept="unkeyed"),
+    ],
+)
+def test_a_rule_of_nothing_the_knowledge_holds_lets_no_row_be_read(rule):
+    from core.knowledge.model import Concept
+
+    unkeyed = Concept(
+        name="unkeyed",
+        label="Unkeyed",
+        bindings=[ConceptBinding(table="dvd.film", columns=["film_id"], aligned=False)],
+    )
+    whole = DVD.model_copy(update={"concepts": [*DVD.concepts, unkeyed]})
+    every = {t.id for t in whole.tables}
+    # Beside a rule that holds, too: what the lost one kept them from is not known.
+    for rows in ((rule,), (*STORE_1, rule)):
+        assert unheld(whole, rows) == (rule,)
+        assert restrictions(whole, rows) == ({}, every)
+        assert fenced_tables(whole, rows) == every
+        seen = visible(whole, DataScope(rows=rows))
+        assert seen.tables == [] and seen.joins == [] and seen.concepts == []
+    assert unheld(whole, STORE_1) == () and unheld(whole, ()) == ()
+
+
+def test_a_rule_follows_the_concept_its_own_was_merged_into():
+    from core.knowledge.edit import ConceptMerge, recorded
+    from core.knowledge.model import Concept
+
+    # Two names for one thing, a chain of them: what the rule was of is what they are now.
+    named = [Concept(name=n, label=n.title()) for n in ("branch", "outlet")]
+    merged = recorded(
+        DVD.model_copy(update={"concepts": [*DVD.concepts, *named]}),
+        [
+            ConceptMerge(concept="store", into="branch"),
+            ConceptMerge(concept="branch", into="outlet"),
+        ],
+    )
+    assert [c.name for c in merged.concepts] == ["outlet"]
+    outlet = merged.concepts[0].model_copy(update={"bindings": DVD.concepts[0].bindings})
+    whole = merged.model_copy(update={"concepts": [outlet]})
+
+    assert ruled_tables(whole, STORE_1) == ruled_tables(DVD, STORE_1)
+    assert unheld(whole, STORE_1) == ()
+    # In the person's view as well, which is shown none of the edits.
+    scope = DataScope(rows=STORE_1)
+    assert _reads(scope, "SELECT rental_id FROM dvd.rental", whole) == [(1000,)]
+
+
+def test_a_view_is_held_to_the_rules_as_the_whole_knowledge_holds_them():
+    # Whose an inventory is is said by a column the person may not see: their SQL reads
+    # its kept rows all the same.
+    unseen = DataScope(denied_columns=frozenset({"dvd.inventory.store_id"}), rows=STORE_1)
+    assert _reads(unseen, "SELECT inventory_id FROM dvd.inventory ORDER BY 1") == [(100,), (300,)]
+    assert _reads(unseen, "SELECT rental_id FROM dvd.rental") == [(1000,)]
+    assert rule_reads(visible(DVD, unseen), STORE_1) == {}
+    # And a rental's by tables they may not see: read for the rule alone, every path at once.
+    few = DataScope(tables=frozenset({"dvd.rental", "dvd.payment", "dvd.film"}), rows=STORE_1)
+    seen = visible(DVD, few)
+    assert {t.id for t in seen.tables} == {"dvd.film", "dvd.rental", "dvd.payment"}
+    assert rule_reads(seen, STORE_1) == {
+        "dvd.inventory": ("s", "dvd", "inventory"),
+        "dvd.staff": ("s", "dvd", "staff"),
+    }
+    assert _reads(few, "SELECT rental_id FROM dvd.rental") == [(1000,)]
+    assert _reads(few, "SELECT payment_id FROM dvd.payment") == [(1,)]
+    # What no rule reaches is read whole, and for no rule of theirs.
+    assert _reads(few, "SELECT count(*) FROM dvd.film") == [(2,)]
+    alone = visible(DVD, DataScope(tables=frozenset({"dvd.film"}), rows=STORE_1))
+    assert rule_reads(alone, STORE_1) == {} and rule_reads(seen, ()) == {}
+    # Seen again as the same person sees it, the view is as it was.
+    again = visible(seen, few)
+    assert restrictions(again, STORE_1) == restrictions(seen, STORE_1)
+    assert rule_reads(again, STORE_1) == rule_reads(seen, STORE_1)
+
+
+def test_a_view_of_other_rules_is_read_by_none():
+    # What a view was cut by says nothing of other rules: a concept not in it may be kept
+    # from the person, not gone.
+    seen = visible(DVD, DataScope(tables=frozenset({"dvd.film"})))
+    assert fenced_tables(seen, STORE_1) == {"dvd.film"}
+    assert fenced_tables(seen, ()) == set()
+
+
+def test_a_rule_of_a_table_known_by_another_name_is_the_view_s_too():
+    whole = DVD.model_copy(update={"table_aliases": {"old.staff": "dvd.staff"}})
+    rows = (RowScope(values=frozenset({"10"}), table="old.staff", column="staff_id"),)
+    few = DataScope(tables=frozenset({"dvd.film", "dvd.inventory"}), rows=rows)
+    seen = visible(whole, few)
+    assert {t.id for t in seen.tables} == {"dvd.film", "dvd.inventory"}
+    assert fenced_tables(seen, few.translated(seen.table_aliases).rows).isdisjoint(
+        {"dvd.film", "dvd.inventory"}
+    )

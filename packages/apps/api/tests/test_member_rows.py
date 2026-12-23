@@ -3,6 +3,7 @@ other is refused; the member is shown them; the SQL a model writes for them runs
 rows alone; an answer made over every row is not shown to them."""
 
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -123,6 +124,9 @@ def test_the_sql_written_for_a_member_runs_over_their_rows_alone(
         ).status_code
         == 200
     )
+    # What the whole knowledge said of her rules reaches the SQL, whatever her view leaves out.
+    rows = app.state.projects.scope_of(project_id, "vera").rows
+    assert app.state.question_runner.snapshot(project_id, "vera")._row_view.of(rows)
     source_queries.sql.clear()
     kept = ask(client, project_id, as_user("vera")).json()
 
@@ -147,3 +151,46 @@ def test_the_sql_written_for_a_member_runs_over_their_rows_alone(
         f"/projects/{project_id}/questions/{kept['id']}", headers=as_user("vera")
     ).json()
     assert again["answer"]["rows"] == [["3"]]
+
+
+def test_the_owner_is_told_of_a_rule_the_knowledge_no_longer_holds(
+    app, client, project_id, as_user, model, source_queries
+):
+    from core.query.firewall import DataScope
+    from core.query.row_scope import RowScope
+
+    connected(client, project_id, as_user)
+    app.state.projects.add_member(project_id, "vera", Role.VIEWER)
+    table = _table(app, project_id)
+    held = {"table": table.id, "column": table.columns[0].name, "values": ["7"]}
+    _put(client, project_id, as_user, [held])
+
+    def vera():
+        said = client.get(f"/projects/{project_id}/members", headers=as_user("alice")).json()
+        return next(m for m in said["members"] if m["sub"] == "vera")
+
+    assert vera()["rows_unheld"] == []
+
+    # The concept another rule was of is removed after it was set.
+    rows = (
+        RowScope(values=frozenset({"7"}), table=table.id, column=table.columns[0].name),
+        RowScope(values=frozenset({"1"}), concept="store"),
+    )
+    app.state.projects.set_scope(
+        project_id, "vera", DataScope(rows=rows), actor="alice", at=datetime.now(UTC)
+    )
+    assert vera()["rows_unheld"] == [{"concept": "store", "values": ["1"]}]
+    # Until it is set again, no row is read for them: not even those the other rule keeps.
+    by_tool(
+        model,
+        record_query={"answerable": False, "reason": "표현 못 함", "unsupported": "재집계"},
+        record_sql={
+            "answerable": True,
+            "sql": f'SELECT count(*) AS "건수" FROM {table.database}.{table.name}',
+        },
+    )
+    source_queries.sql.clear()
+    kept = ask(client, project_id, as_user("vera")).json()
+    assert kept["status"] == "failed", kept
+    assert "소유자" in kept["error"] and "store" not in kept["error"]
+    assert not source_queries.sql

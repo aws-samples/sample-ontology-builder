@@ -13,13 +13,18 @@ than one column, or a loop of joins, reaches is out of the person's view (fenced
 keeps the rule does not say. The tables the rows refer to (a film, a genre) are read
 whole: they say what things are, not whose rows they are.
 
+A rule is held as the whole knowledge says it, whatever of that the person sees (RowView):
+a rental's copy says whose it is to one who may read rentals alone (rule_reads). One of
+nothing the knowledge holds any more leaves them no row to read (unheld), rather than every
+row it kept them from.
+
 The engine's own wall (the session policy, scope_policy) holds tables, not rows: a row scope
 is held by the query side alone, and said so where it is set.
 """
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlglot import exp
 
@@ -45,24 +50,51 @@ class RowScope:
             raise ValueError("A row rule keeps some values")
 
 
+def _now_named(snapshot: KnowledgeSnapshot, concept: str) -> str:
+    """The name of what a rule's concept is now: its own while the knowledge holds it, else
+    that of the one the recorded merges put it in (edit.ConceptMerge), one after another."""
+    if any(c.name == concept for c in snapshot.concepts):
+        return concept
+    for edit in snapshot.edits:
+        if edit.get("kind") == "concept.merge" and edit.get("concept") == concept:
+            concept = str(edit.get("into"))
+    return concept
+
+
+def _places(snapshot: KnowledgeSnapshot, rule: RowScope) -> list[tuple[str, str]]:
+    """The (table, column) each a rule is held on: a concept's on every table holding its
+    key alike (an aligned binding of one column), a table's on that table's own column."""
+    if rule.table:
+        table = next((t for t in snapshot.tables if t.id == rule.table), None)
+        columns = {c.name.lower() for c in table.columns} if table else set()
+        return [(rule.table, rule.column)] if rule.column.lower() in columns else []
+    name = _now_named(snapshot, rule.concept)
+    concept = next((c for c in snapshot.concepts if c.name == name), None)
+    known = {t.id for t in snapshot.tables}
+    return [
+        (b.table, b.columns[0])
+        for b in (concept.bindings if concept else ())
+        if b.aligned and len(b.columns) == 1 and b.table in known
+    ]
+
+
 def ruled_tables(
     snapshot: KnowledgeSnapshot, rows: Sequence[RowScope]
 ) -> dict[str, list[tuple[str, frozenset[str]]]]:
-    """table id -> (column, values kept) of each rule over it: a concept's on every table
-    holding its key alike (an aligned binding of one column), a table's on that table."""
+    """table id -> (column, values kept) of each rule over it (_places)."""
     found: dict[str, list[tuple[str, frozenset[str]]]] = defaultdict(list)
-    concepts = {c.name: c for c in snapshot.concepts}
-    known = {t.id for t in snapshot.tables}
     for rule in rows:
-        if rule.table:
-            if rule.table in known:
-                found[rule.table].append((rule.column, rule.values))
-            continue
-        concept = concepts.get(rule.concept)
-        for b in concept.bindings if concept else ():
-            if b.aligned and len(b.columns) == 1 and b.table in known:
-                found[b.table].append((b.columns[0], rule.values))
+        for table, column in _places(snapshot, rule):
+            found[table].append((column, rule.values))
     return dict(found)
+
+
+def unheld(whole: KnowledgeSnapshot, rows: Sequence[RowScope]) -> tuple[RowScope, ...]:
+    """Of the rules, those of nothing the whole knowledge holds now: a concept removed or
+    of no key left, a table or a column gone. What such a rule kept a person from is not
+    known (the tables referring to it, for one), so while they have one they read no row
+    (restrictions); their owner is told of it where the rules are shown."""
+    return tuple(rule for rule in rows if not _places(whole, rule))
 
 
 @dataclass(frozen=True)
@@ -75,17 +107,81 @@ class Restriction:
     via: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = ()
 
 
+@dataclass(frozen=True)
+class RowView:
+    """The restrictions of a person's rules as the whole knowledge holds them, kept on the
+    view they see of it (KnowledgeSnapshot._row_view, firewall.visible): a concept, a column
+    or a table a rule is of may be left out of their view, and the rule holds all the same."""
+
+    rows: tuple[RowScope, ...]
+    # The whole knowledge's names of tables known by others before: a view holds its own.
+    aliases: Mapping[str, str]
+    found: Mapping[str, Restriction]
+    fenced: frozenset[str]
+    # Of each restricted table, seen or not: (its source, database, name).
+    places: Mapping[str, tuple[str, str, str]]
+
+    def of(self, rows: Sequence[RowScope]) -> bool:
+        """Whether `rows` are the rules this was worked out for."""
+        named = (
+            replace(r, table=self.aliases.get(r.table, r.table)) if r.table else r for r in rows
+        )
+        return tuple(named) == self.rows
+
+
+def row_view(whole: KnowledgeSnapshot, rows: tuple[RowScope, ...]) -> RowView | None:
+    """What a view of `whole` keeps of its person's rules; None: they have none."""
+    if not rows:
+        return None
+    kept: RowView | None = whole._row_view
+    if kept is not None and kept.of(rows):
+        return kept  # a view seen again as the same person sees it
+    found, fenced = restrictions(whole, rows)
+    places = {t.id: (t.source_id, t.database, t.name) for t in whole.tables if t.id in found}
+    return RowView(rows, dict(whole.table_aliases), found, frozenset(fenced), places)
+
+
+def rule_reads(
+    snapshot: KnowledgeSnapshot, rows: Sequence[RowScope]
+) -> dict[str, tuple[str, str, str]]:
+    """table -> (source, database, name) of each table out of a person's view that says
+    whose the rows of one in it are: read for the rule alone (restricted_sql), never by SQL
+    written for them (the firewall holds that to their view)."""
+    view: RowView | None = snapshot._row_view
+    if view is None or not view.of(rows):
+        return {}
+    seen = {t.id for t in snapshot.tables}
+    reads: dict[str, tuple[str, str, str]] = {}
+    todo = [t for t in view.found if t in seen]
+    while todo:
+        for _, parent, _, _ in view.found[todo.pop()].via:
+            if parent not in seen and parent not in reads:
+                reads[parent] = view.places[parent]
+                todo.append(parent)
+    return reads
+
+
 def restrictions(
     snapshot: KnowledgeSnapshot, rows: Sequence[RowScope]
 ) -> tuple[dict[str, Restriction], set[str]]:
     """(table -> the rows of it the person may read, the tables out of their view): each
     table a rule is of by its rules; each whose rows refer to one by a chain of N:1 joins
     by every such join; fenced, one of those a join of other than one column or a loop
-    reaches, and every table whose rows refer to a fenced one."""
+    reaches, and every table whose rows refer to a fenced one.
+
+    Every table is fenced where a rule is of nothing the knowledge holds (unheld). On the
+    view a person sees, what the whole knowledge said of their rules (RowView); of any
+    other rules a view says nothing, and every table is fenced."""
+    if not rows:
+        return {}, set()
+    every = {t.id for t in snapshot.tables}
+    view: RowView | None = snapshot._row_view
+    if view is not None and view.of(rows):
+        return dict(view.found), set(view.fenced)
+    if view is not None or snapshot._scoped or unheld(snapshot, rows):
+        return {}, every
     ruled = ruled_tables(snapshot, rows)
     found = {t: Restriction(own=tuple(rules)) for t, rules in ruled.items()}
-    if not ruled:
-        return found, set()
     children: dict[str, set[str]] = defaultdict(set)
     for j in snapshot.joins:
         children[j.parent_table].add(j.child_table)

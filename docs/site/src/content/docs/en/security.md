@@ -88,6 +88,10 @@ An owner can keep a viewer to part of the project's data. What the viewer is kep
 
 The two IDs in the example are placeholders for the `rental` and `customer` tables of the Sakila DVD rental sample. The member reads both, without the customer's `email` column. Of a table that holds the store's key, and of a table whose rows refer to such a table, the member reads only the rows of store 1.
 
+A row rule holds whatever else the member's scope leaves out. Whose a rental is, is said by its copy and its staff, so those two tables are read for the rule even though the member may not read them.
+
+A rule can lose what it is about: the concept is removed, or the table or column is gone from the knowledge. What the rule kept the member from is then no longer known, so the member reads no data until the owner sets the rule again. `GET /projects/{project_id}/members` lists such rules in `rows_unheld`. A rule about a concept that was merged into another follows it there.
+
 A name the knowledge does not hold is refused with 422. Each change is logged as `access.scope_changed` with the IDs of the actor and the member.
 
 A question from a member with a scope is handled in the order below. The model is given only the knowledge the member may see, and then two independent guards hold the scope. This page calls them walls.
@@ -124,7 +128,7 @@ Every query is checked in two independent ways for which table each column belon
 
 ### Wall 2: The Engine Session
 
-The engine session is the AWS session in which the query engine (Athena) runs a query. Wall 2 narrows that session, so that AWS itself would refuse a table outside the scope even if the firewall had a defect. When a member's scope names tables, Knoria assumes the role that reads the source (the customer's role or a reader role in the install's account) with an inline STS session policy, and runs the query in that session. The policy grants Glue reads of the tables in the scope, `s3:GetObject` on their data locations, the results folder and the Athena workgroup. It also allows listing the buckets that hold those locations and, on any key, `kms:Decrypt` and `kms:GenerateDataKey`: the role, not the session policy, decides which keys. A session policy can only narrow a role, so nothing changes on the customer's side. Wall 2 holds the scope for tables only. A session policy cannot hide columns or rows, so a denied column is held by wall 1 alone, and a row rule is held by running the query, whatever wrote it, with each table under the rule read as the rows the rule keeps.
+The engine session is the AWS session in which the query engine (Athena) runs a query. Wall 2 narrows that session, so that AWS itself would refuse a table outside the scope even if the firewall had a defect. When a member's scope names tables, Knoria assumes the role that reads the source (the customer's role or a reader role in the install's account) with an inline STS session policy, and runs the query in that session. The policy grants Glue reads of the tables in the scope, `s3:GetObject` on their data locations, the results folder and the Athena workgroup. It also allows listing the buckets that hold those locations and, on any key, `kms:Decrypt` and `kms:GenerateDataKey`: the role, not the session policy, decides which keys. A session policy can only narrow a role, so nothing changes on the customer's side. Wall 2 holds the scope for tables only. A session policy cannot hide columns or rows, so a denied column is held by wall 1 alone, and a row rule is held by running the query, whatever wrote it, with each table under the rule read as the rows the rule keeps. A table outside the scope that says whose those rows are is added to the policy for that reading alone, and wall 1 still refuses SQL that names it.
 
 | Item | Value |
 |---|---|

@@ -123,6 +123,7 @@ from core.query.notes import Note
 from core.query.path import Fallthrough, Path, PathAnswer, PathRun, StatedPeriod
 from core.query.previous_answer import following, preferred, previous_answer
 from core.query.requested_entity import entity_reply_words
+from core.query.row_scope import unheld
 from core.query.scope_selection import scope_selection, selected_parts
 from core.query.seeds import Seeds
 from core.query.service_choice import asked_by_person
@@ -1485,6 +1486,14 @@ class QuestionRunner(TermLearning, NewestData):
         within = (
             scope if scope is not None else self.scopes(project_id, user) if user else EVERYTHING
         )
+        if lost := unheld(whole, within.translated(whole.table_aliases).rows):
+            # No row is theirs to read until their owner sets it again, who is shown which
+            # rules (the members' list): the person is told so, and no model is asked.
+            log.warning("scope.rows_unheld project=%s rules=%d", project_id, len(lost))
+            raise LookupError(
+                "볼 수 있는 행을 정한 규칙이 가리키던 대상을 지금 지식에서 찾을 수 없어 데이터를 "
+                "읽지 않습니다. 프로젝트 소유자에게 데이터 범위를 다시 정해 달라고 해 주세요."
+            )
         snapshot = visible(whole, within)
         if within != EVERYTHING:
             tables, columns = hidden(whole, snapshot)
