@@ -6,7 +6,11 @@ find by coincidence (synthetic tables only):
 - a role's key (a customer's support_rep_id of an employee) and a manager in the same
   table (reports_to), named by the analysis's reading of the column, measured;
 - a billing postal code meeting the customer's postal code beside the customer_id join:
-  unconfirmed.
+  unconfirmed;
+- a small key's codes named by many columns (a port's, in both ends of a route and both
+  ports of a sailing): held so widely that comparing by value sets them aside, and compared
+  all the same, a hub's key being no value that says nothing; joined where the column's name,
+  or the analysis's reading of it, names the key.
 """
 
 import sys
@@ -20,9 +24,17 @@ from test_query_semantics import column, join, snapshot, table
 
 from core.analysis import link
 from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
-from core.analysis.link_relationships import BESIDE_KEY, Pair, Relationship
+from core.analysis.link_relationships import (
+    BESIDE_KEY,
+    COUNT_OR_REFERENCE,
+    LOW_CARDINALITY_PARENT,
+    PARENTS_ALIKE,
+    Pair,
+    Relationship,
+)
 from core.knowledge.assemble import beside_keys
 from core.knowledge.described_joins import described_candidates, measure_described_joins
+from core.knowledge.model import UnconfirmedPair
 
 
 def joins(result):
@@ -63,6 +75,60 @@ def test_a_small_key_named_alike_is_compared_on_every_value():
     assert ("tpch.track", (("media_type_id", "media_type_id"),), "tpch.media_type") in found
     # Numbers of 1 to 24 named after no key join nothing.
     assert not [j for j in found if j[1][0][0] in ("disc", "side", "take")]
+
+
+def ports():
+    """Ten ports by a code of three letters, held by seven columns of other tables, and
+    eight shelves by one letter, held by six columns of grades (A to E)."""
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    codes = "['ALD','BRN','CRH','DNM','EIL','FES','GRV','HAL','INV','STR']"
+    db.execute(
+        f"CREATE TABLE tpch.port AS SELECT {codes}[1 + i] AS prt_cd, 'port ' || i AS title "
+        "FROM range(10) t(i)"
+    )
+    db.execute(
+        "CREATE TABLE tpch.shelf AS SELECT chr(CAST(65 + i AS INTEGER)) AS shelf_cd, "
+        "'shelf ' || i AS title FROM range(8) t(i)"
+    )
+    grades = ", ".join(
+        f"chr(CAST(65 + (i * {step}) % 5 AS INTEGER)) AS grade_{name}"
+        for step, name in ((1, "hull"), (3, "crew"), (7, "food"))
+    )
+    db.execute(
+        "CREATE TABLE tpch.route AS SELECT 'R' || (100 + i) AS rte_cd, "
+        f"{codes}[1 + i % 9] AS end_a, {codes}[1 + (i * 3 + 1) % 10] AS end_b, {grades} "
+        "FROM range(40) t(i)"
+    )
+    db.execute(
+        f"CREATE TABLE tpch.sailing AS SELECT CAST(260000 + i AS BIGINT) AS slg_no, "
+        f"{codes}[1 + i % 10] AS p_dep, {codes}[1 + (i * 7) % 10] AS p_arr, "
+        f"{codes}[1 + (i * 3) % 10] AS base_prt, {codes}[1 + (i * 9) % 10] AS prt_via, "
+        f"{codes}[1 + i % 2] AS prt_side, {grades} FROM range(2000) t(i)"
+    )
+    return db
+
+
+def test_a_code_many_columns_hold_is_a_hubs_key_where_a_table_is_keyed_by_it():
+    db = ports()
+    result = link.discover(linkbench.profiles(db), {}, linkbench.querier(db))
+    assert "ALD" in result.widespread_values
+    to_port = {
+        r.pairs[0].child: (r.status, r.why)
+        for r in result.relationships
+        if len(r.pairs) == 1 and r.parent_table == "tpch.port"
+    }
+    # Named for the key, its role before it or after: joined.
+    assert to_port["base_prt"] == to_port["prt_via"] == ("join", "")
+    # Values alone tie nothing to so few keys: kept for a person to confirm.
+    alone = ("shared_domain", LOW_CARDINALITY_PARENT)
+    assert {name: to_port[name] for name in ("end_a", "end_b", "p_dep", "p_arr")} == {
+        name: alone for name in ("end_a", "end_b", "p_dep", "p_arr")
+    }
+    # Two codes under the key's word may be anything's (a side of the port), and one letter
+    # is in every list: neither is even kept.
+    assert "prt_side" not in to_port
+    assert not [r for r in result.relationships if r.parent_table == "tpch.shelf"]
 
 
 def staff():
@@ -173,6 +239,102 @@ def _read(table_id, roles):
             ],
         ),
     )
+
+
+PORTS = ["ALD", "BRN", "CRH", "DNM", "EIL", "FES", "GRV", "HAL", "INV", "STR"]
+
+
+def ports_knowledge(*, codes=PORTS, held=PORTS, reason=LOW_CARDINALITY_PARENT, role="code", **said):
+    """The ports' knowledge as the link stage leaves it: the `codes` of the port table that
+    each column holds (`held`) kept as pairs to confirm, for want of a name."""
+
+    def described(name, text="", label=""):
+        return column(
+            name, "string", role, description=said.get(name, text), label=label, values=held
+        )
+
+    port = table(
+        "tpch.port",
+        [column("prt_cd", "string", "identifier", values=codes)],
+        role="dimension",
+        label="Ferry Port",
+        key_columns=["prt_cd"],
+        key_verified=True,
+    )
+    route = table(
+        "tpch.route",
+        [
+            column("rte_cd", "string", "identifier"),
+            described("end_a", "Code of the first end port of the route."),
+            described("end_b", label="End B port code"),
+        ],
+        role="dimension",
+        label="Ferry Routes",
+        key_columns=["rte_cd"],
+        key_verified=True,
+    )
+    sailing = table(
+        "tpch.sailing",
+        [
+            column("slg_no", "bigint", "identifier"),
+            described("p_dep", "Where the sailing starts."),
+            described("p_arr", "The port at the far end of the route."),
+        ],
+        key_columns=["slg_no"],
+        key_verified=True,
+    )
+    known = snapshot([port, route, sailing])
+    known.unconfirmed_pairs = [
+        UnconfirmedPair(
+            id=f"{child}.{name}~tpch.port.prt_cd",
+            table=child,
+            column=name,
+            other_table="tpch.port",
+            other_column="prt_cd",
+            shared=len(set(held) & set(codes)),
+            overlap=len(set(held) & set(codes)) / len(held),
+            reason=reason,
+        )
+        for child, name in (
+            ("tpch.route", "end_a"),
+            ("tpch.route", "end_b"),
+            ("tpch.sailing", "p_dep"),
+            ("tpch.sailing", "p_arr"),
+        )
+    ]
+    return known
+
+
+def test_a_small_key_left_unconfirmed_joins_where_the_columns_words_name_its_table():
+    def proposed(**how):
+        return {
+            (r.child_table, r.pairs[0].child, r.parent_table)
+            for r in described_candidates(ports_knowledge(**how))
+        }
+
+    ends = {("tpch.route", "end_a", "tpch.port"), ("tpch.route", "end_b", "tpch.port")}
+    # Its label or its description names the ports; one naming no table (p_dep), or a second
+    # one beside them (p_arr), says nothing sure.
+    assert proposed() == ends
+    assert proposed(p_arr="The port of arrival.") == {
+        *ends,
+        ("tpch.sailing", "p_arr", "tpch.port"),
+    }
+    # Few of the codes, other values beside them, letters every list holds, a figure, or a
+    # pair left for another reason: the words alone name no key.
+    letters = list("ABCDEFGH")
+    assert proposed(held=PORTS[:4]) == proposed(held=[*PORTS[:6], "XXX", "YYY"]) == set()
+    assert proposed(codes=letters, held=letters) == proposed(role="measure") == set()
+    assert proposed(reason=PARENTS_ALIKE) == set()
+    # A count or a reference, by its name and its values: the words say which.
+    assert proposed(codes=letters, held=letters, reason=COUNT_OR_REFERENCE) == ends
+    # Measured, the pair is a join, and no longer one to confirm.
+    measured = measure_described_joins(ports_knowledge(), linkbench.querier(ports()))
+    assert {(j.child_table, *j.pairs, j.parent_table) for j in measured.joins} == {
+        ("tpch.route", ("end_a", "prt_cd"), "tpch.port"),
+        ("tpch.route", ("end_b", "prt_cd"), "tpch.port"),
+    }
+    assert {p.column for p in measured.unconfirmed_pairs} == {"p_dep", "p_arr"}
 
 
 def test_an_address_meeting_an_address_beside_a_key_join_is_unconfirmed():

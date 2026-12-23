@@ -304,20 +304,71 @@ def names_table_key(child: str, parent: Column) -> bool:
     return _names_what_the_key_does(child.lower(), parent)
 
 
+def _key_subject(parent: Column) -> str:
+    """What the parent's key names, before its suffix (shop of shop_id); "" where its name
+    has no such form."""
+    subject, sep, suffix = parent.name.lower().rpartition("_")
+    return subject if sep and suffix in KEY_SUFFIXES else ""
+
+
 def _names_what_the_key_does(child: str, parent: Column) -> bool:
     """Whether the child's name is what the parent's key names before its suffix (shop of
     shop_id), a role perhaps before it (performing_shop), whatever the parent's table is
     called (workshops). Numbers are held by a key they do not refer to (a player_level of
     1 to 60 in a table of stages keyed by level_id): of those, only where the table's own
     name ends in that word too (workshops, of shop_id)."""
-    subject, sep, suffix = parent.name.lower().rpartition("_")
-    if not (sep and subject and suffix in KEY_SUFFIXES):
-        return False
-    if not any(same_word(tail, subject) for tail in _tails(child)):
+    subject = _key_subject(parent)
+    if not subject or not any(same_word(tail, subject) for tail in _tails(child)):
         return False
     table = parent.table.lower()
     return not _numeric(parent) or any(
         same_word(table[k:], subject) for k in range(len(table) - len(subject) + 1)
+    )
+
+
+def _table_in_short(subject: str, parent: Column) -> bool:
+    """Whether `subject` is the parent table's name, or what it ends in, written in short
+    (hlr of haulier, cln of tb_clnt), and not the name itself (shop of shops)."""
+    return any(
+        _contracts(subject, tail) and not same_word(subject, tail)
+        for tail in _tails(parent.table.lower())
+    )
+
+
+def names_key_in_short(child: Column, parent: Column) -> bool:
+    """Whether a column of numbers is named by the word its parent's key is, a role perhaps
+    before it, that word the parent table's own name in short (hlr of haulier.hlr_no,
+    snd_cln of clnt.cln_no): in a schema of short names, what performing_shop is of
+    workshops.shop_id (_names_what_the_key_does). Never the first few of the parent's
+    numbers (_counts_rows: a line's number within its order). A few letters may stand for
+    another thing: more is asked of the values beside such a name
+    (link_relationships.asked_of_values, unconfirm_counts)."""
+    subject = _key_subject(parent)
+    return (
+        bool(subject)
+        and parent.unique
+        and any(same_word(tail, subject) for tail in _tails(child.name.lower()))
+        and _table_in_short(subject, parent)
+        and _numeric(parent)
+        and not _counts_rows(child, parent)
+    )
+
+
+def names_key_and_role(child: Column, parent: Column) -> bool:
+    """Whether the child's name is what the parent's key names, its role after it (yd_in
+    and yd_out of yard.yd_cd, hnd_a and hnd_z of handler.hnd_id). What a table says of the
+    thing is named so too (yd_grade, hnd_age): evidence only beside the key's own values
+    past coincidence (link_relationships.asked_of_values, holds_codes), and between numbers
+    only where the table is named by that word and no measure holds the key's (near_zero)."""
+    subject = _key_subject(parent)
+    if not subject or not parent.unique:
+        return False
+    if not any(same_word(head, subject) for head in _heads(child.name.lower())):
+        return False
+    return not _numeric(parent) or (
+        (_names_what_the_key_does(subject, parent) or _table_in_short(subject, parent))
+        and not near_zero(parent)
+        and not _counts_rows(child, parent)
     )
 
 
@@ -343,6 +394,47 @@ def _dense(column: Column) -> bool:
         return False
     span = max(numbers) - min(numbers) + 1
     return max(column.distinct, len(numbers)) >= DENSE_SHARE * span
+
+
+def near_zero(column: Column) -> bool:
+    """Whether a measure of anything falls among the column's numbers: a range they fill
+    (_dense) that begins no further from zero than it runs (ages among 11 to 70). Keys of
+    3001 to 3049 are none such, nor are 25 of the numbers from 11 to 92."""
+    numbers = _numbers(column)
+    if not numbers:
+        return True
+    low, high = min(numbers), max(numbers)
+    return low <= high - low and _dense(column)
+
+
+# A count runs from 1: where a key's numbers begin past this share of their highest, more
+# of a count's fall below them than a reference's may (link_relationships.CODES_FOUND).
+COUNT_STARTS = 0.1
+
+
+def counted_from_one(column: Column) -> bool:
+    """Whether a count of anything falls among the column's numbers: a range they fill
+    (_dense) from 1, or from so near it that a count's first numbers are few (2 to 70)."""
+    numbers = _numbers(column)
+    if not numbers:
+        return True
+    return min(numbers) <= 1 + COUNT_STARTS * max(numbers) and _dense(column)
+
+
+# The chance under which numbers so close together were not picked among a key's.
+CROWDED = 0.001
+
+
+def spread_over(child: Column, parent: Column) -> bool:
+    """Whether the child's numbers lie over the key's range as picks among its keys do. A
+    count or a measure crowds into a part of it (a staff of 3 to 60 among employees 1 to
+    500, a year among events 1 to 2,331): k picks fall within a part g of the range about
+    k * g^(k-1) of the time (CROWDED)."""
+    mine, keys = set(_numbers(child)), _numbers(parent)
+    if not mine or not keys:
+        return False
+    part = (max(mine) - min(mine) + 1) / (max(keys) - min(keys) + 1)
+    return part >= 1 or len(mine) * part ** (len(mine) - 1) >= CROWDED
 
 
 def element_position(column: Column, arrays: frozenset[str] = frozenset()) -> bool:

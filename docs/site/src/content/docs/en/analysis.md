@@ -112,10 +112,10 @@ relationships.json: join, shared_domain or failed
 | Rule | Value |
 |---|---|
 | Candidate column | Text or integer type, mean value length at most 40, at most 50% of values with a space, fewer than 90% dates, more than one value |
-| Values not compared | No-value markers, and values held by too many of the candidate columns, such as 0, 1 or Y: more than 3% of the candidate columns (a limit of at least 4 and at most 25 columns). A value that looks like an identifier is still compared |
+| Values not compared | No-value markers, and values held by too many of the candidate columns, such as 0, 1 or Y: more than 3% of the candidate columns (a limit of at least 4 and at most 25 columns). A value that looks like an identifier is still compared, and so are the text codes a table has one row for (a list of ports), toward that table |
 | Parent side | Its values must be unique: at least 98% in the sample, then counted in the data |
 | Large value sets | A hash sketch read over the whole partition (the values whose hash falls below a threshold; the threshold is the same in every table, so the same values are picked in whichever column holds them): at most 4,096 values per column, 11 columns per query |
-| Candidate threshold | At least 50% of the child's values found in the parent, and at least 3 shared values |
+| Candidate threshold | At least 50% of the child's values found in the parent, and at least 3 shared values. At least 90% where a number is named only by a short form of the parent table's name (`hlr` for `haulier.hlr_no`) |
 | Composite keys | From shared values: up to 3 columns, only toward reference tables. A key declared in source documentation (up to 4 columns), or a document number with its line number (such as an invoice number with the number of each of its lines), is also measured toward large tables |
 | Dictionary tables | A table of up to 20,000 rows that does not record events is read whole. So a code column can join even a common code table that holds many code groups, under a condition that names its own code group |
 | Measurement | Up to 16 candidates per query. Child rows are counted up to 1,000,000 |
@@ -127,7 +127,7 @@ relationships.json: join, shared_domain or failed
 | `status: shared_domain` | The values overlap, but the counts do not show one parent row per key or too few child rows find a parent, or a guard like the one below applies |
 | `inner_safe` | At least 95% of all child rows find a parent, so an inner join drops almost no child rows |
 
-A candidate that the rules leave unconfirmed keeps a reason code for a person to review. For example, `link.low_cardinality_parent` marks a join, inferred from values alone, to a parent with fewer than 20 keys, because a flag column of two or three codes would hold the keys of any small table. A join between two tables partitioned by day is also checked day by day, to learn whether it must pair the days too.
+A candidate that the rules leave unconfirmed keeps a reason code for a person to review. For example, `link.low_cardinality_parent` marks a join, inferred from values alone, to a parent with fewer than 20 keys, because a flag column of two or three codes would hold the keys of any small table. `link.count_or_reference` marks a number whose short name could stand for the parent's row or for a count of such rows, toward a key counted from 1. A join between two tables partitioned by day is also checked day by day, to learn whether it must pair the days too.
 
 ---
 

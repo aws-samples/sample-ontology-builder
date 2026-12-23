@@ -2,8 +2,9 @@
 blanks to the column's width (CHAR(n): `T4621` and 15 spaces), and references named in
 short (cabincommref of a cabin's row naming communication.commregistry) beside keys every
 table numbers alike (101, 102, ...), where only the name tells a reference from a
-coincidence of values. Synthetic tables of those shapes, run offline in DuckDB
-(linkbench's emulation)."""
+coincidence of values; and schemas of short names throughout, whose keys and references are
+named by a table's name in short (a sailing's vsl, of vessel.vsl_id). Synthetic tables of
+those shapes, run offline in DuckDB (linkbench's emulation)."""
 
 import sys
 from pathlib import Path
@@ -16,6 +17,7 @@ import linkbench
 from core.analysis import link
 from core.analysis.link_columns import _key_like
 from core.analysis.link_keys import abbreviated_reference
+from core.analysis.link_relationships import COUNT_OR_REFERENCE, PARENTS_ALIKE
 from core.analysis.profile import ColumnProfile, ValueCount
 
 
@@ -146,3 +148,94 @@ def test_a_name_in_short_reads_what_it_names():
     assert not short("reckey", "recommendations", "rectrace", "systemperformance")
     assert not short("authref", "articles", "userkey", "users")
     assert not short("cabinlocref", "cabinenvironment", "commregistry", "communication")
+
+
+def _unconfirmed(result: link.LinkResult) -> dict[tuple[str, str, str, str], str]:
+    return {
+        (
+            r.child_table.split(".")[1],
+            r.pairs[0].child,
+            r.parent_table.split(".")[1],
+            r.pairs[0].parent,
+        ): r.why
+        for r in result.relationships
+        if r.why.startswith("link.")
+    }
+
+
+def _short_names() -> duckdb.DuckDBPyConnection:
+    """Hauliers numbered 101 to 126, vessels 1 to 9, shops 1 to 7, clients and stages 1 to
+    60, each keyed by a word: their table's name in short, but for a shop's shop_id and a
+    stage's level_id. 2,700 sailings hold numbers under words that name them, and under
+    words that name no table."""
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    for name, key, first, count in (
+        ("haulier", "hlr_no", 101, 26),
+        ("vessel", "vsl_id", 1, 9),
+        ("clnt", "cln_no", 1, 60),
+        ("stages", "level_id", 1, 60),
+        ("shops", "shop_id", 1, 7),
+    ):
+        db.execute(
+            f"CREATE TABLE tpch.{name} AS SELECT CAST({first} + i AS BIGINT) AS {key}, "
+            f"'{name} ' || i AS title FROM range({count}) t(i)"
+        )
+    db.execute(
+        "CREATE TABLE tpch.sailing AS SELECT CAST(260000 + i AS BIGINT) AS slg_no, "
+        "CAST(1 + i % 9 AS BIGINT) AS vsl, CAST(1 + (i * 5) % 9 AS BIGINT) AS vsl_deck, "
+        "CAST(101 + (i * 7) % 26 AS BIGINT) AS hlr, CAST(101 + (i * 11) % 26 AS BIGINT) AS hlr_in, "
+        "CAST(101 + (i * 5) % 26 AS BIGINT) AS snd_hlr, CAST(1 + i % 6 AS BIGINT) AS open_shops, "
+        "CAST(1 + (i * 7) % 60 AS BIGINT) AS cln, CAST(1 + (i * 13) % 60 AS BIGINT) AS snd_cln, "
+        "CAST(1 + (i * 17) % 60 AS BIGINT) AS player_level, CAST(1 + i % 4 AS BIGINT) AS drop_cln "
+        "FROM range(2700) t(i)"
+    )
+    # How many clients each of 300 depots serves: 3 to 14, of the 60 there are.
+    db.execute(
+        "CREATE TABLE tpch.depot AS SELECT 'depot ' || i AS depot_name, "
+        "CAST(3 + (i * 5) % 12 AS BIGINT) AS cln FROM range(300) t(i)"
+    )
+    return db
+
+
+def test_numbers_named_by_a_tables_name_in_short_refer_to_its_key():
+    db = _short_names()
+    result = link.discover(linkbench.profiles(db), {}, linkbench.querier(db))
+    joins, unconfirmed = _joins(result), _unconfirmed(result)
+    # The word alone, or a role beside it where no count holds the key's numbers (a vessel
+    # of 1 to 9 is held so widely that comparing by value sets it aside).
+    assert {j for j in joins if j[0] in ("sailing", "depot")} == {
+        ("sailing", "hlr", "haulier", "hlr_no"),
+        ("sailing", "hlr_in", "haulier", "hlr_no"),
+        ("sailing", "snd_hlr", "haulier", "hlr_no"),
+        ("sailing", "vsl", "vessel", "vsl_id"),
+        ("sailing", "cln", "clnt", "cln_no"),
+    }
+    # A client who sent something and a count of clients are written alike and hold the same
+    # numbers; a count crowds into a part of them, whatever its name.
+    assert unconfirmed[("sailing", "snd_cln", "clnt", "cln_no")] == COUNT_OR_REFERENCE
+    assert unconfirmed[("depot", "cln", "clnt", "cln_no")] == COUNT_OR_REFERENCE
+    # The first few of a key's numbers count something of the row's own, a word of a table
+    # called something else names no key of it (a player's level, a table of stages), a word
+    # after the key's is what a table says of the thing where any measure holds its numbers,
+    # and a table's name in full, no short form of it, is read as it was (how many are open).
+    named = {(j[0], j[1]) for j in (*joins, *unconfirmed)}
+    assert not named & {
+        ("sailing", "drop_cln"),
+        ("sailing", "player_level"),
+        ("sailing", "vsl_deck"),
+        ("sailing", "open_shops"),
+    }
+
+
+def test_two_tables_a_short_name_may_name_are_both_left_unconfirmed():
+    db = _short_names()
+    db.execute(
+        "CREATE TABLE tpch.clinic AS SELECT CAST(1 + i AS BIGINT) AS cln_id, "
+        "'clinic ' || i AS title FROM range(60) t(i)"
+    )
+    result = link.discover(linkbench.profiles(db), {}, linkbench.querier(db))
+    unconfirmed = _unconfirmed(result)
+    assert not [j for j in _joins(result) if j[:2] == ("sailing", "cln")]
+    assert unconfirmed[("sailing", "cln", "clnt", "cln_no")] == PARENTS_ALIKE
+    assert unconfirmed[("sailing", "cln", "clinic", "cln_id")] == PARENTS_ALIKE

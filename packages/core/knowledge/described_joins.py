@@ -12,17 +12,26 @@ So a column no join leaves from named as another table's verified key of one col
 identifier column whose description names exactly one table
 (its label or its name, as words) holding a verified key of one column, proposes a join
 onto that key; one naming its own table's key column by name proposes the join onto its
-own table (a manager's row in the same employee table). Each is measured as the link
-stage measures any candidate (fan-out over the whole tables, link_relationships.judge),
-and kept only as a join of one parent row a child row with DESCRIBED_FOUND of the child
-rows naming a key finding it: the words propose, the values decide.
+own table (a manager's row in the same employee table). A column the link stage left
+unconfirmed for want of a word (a route's end_a and end_b, holding the ports' codes; a
+snd_cln that may count clients or name one) proposes the join where it was read as a code,
+and its label and description name that one table ("the port of departure"). Each is
+measured as the link stage measures any candidate (fan-out over the whole tables,
+link_relationships.judge), and kept only as a join of one parent row a child row with
+DESCRIBED_FOUND of the child rows naming a key finding it: the words propose, the values
+decide.
 """
 
 import re
+from collections import defaultdict
 from collections.abc import Callable
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_relationships import (
+    CODES_FOUND,
+    CODES_SHARED,
+    COUNT_OR_REFERENCE,
+    LOW_CARDINALITY_PARENT,
     Measurement,
     Pair,
     Relationship,
@@ -67,10 +76,34 @@ def _key(table: TableKnowledge) -> ColumnKnowledge | None:
     return next((c for c in table.columns if c.name == key[0]), None)
 
 
+def _wanting_a_word(
+    snapshot: KnowledgeSnapshot, keys: dict[str, ColumnKnowledge]
+) -> dict[tuple[str, str], set[str]]:
+    """(table, column) -> the tables whose key its values are, each left unconfirmed only
+    because no name tells it: a few keys whose codes it holds past coincidence
+    (link_relationships.LOW_CARDINALITY_PARENT, holds_codes), or one a count of the same
+    things would hold as well (COUNT_OR_REFERENCE)."""
+    columns = {(t.id, c.name): c for t in snapshot.tables for c in t.columns}
+    held: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for p in snapshot.unconfirmed_pairs:
+        key, column = keys.get(p.other_table), columns.get((p.table, p.column))
+        if key is None or key.name != p.other_column or column is None:
+            continue
+        codes = sum(len(v.strip()) > 1 for v in {*column.values} & {*key.values})
+        few = codes >= CODES_SHARED and codes >= CODES_FOUND * len(column.values)
+        if column.role in NAMED_ROLES and (
+            (p.reason == LOW_CARDINALITY_PARENT and few)
+            or (p.reason == COUNT_OR_REFERENCE and p.overlap >= CODES_FOUND)
+        ):
+            held[(p.table, p.column)].add(p.other_table)
+    return held
+
+
 def described_candidates(snapshot: KnowledgeSnapshot) -> list[Relationship]:
-    """The joins the identifier columns' descriptions propose (module docstring)."""
+    """The joins the columns' descriptions propose (module docstring)."""
     leaving = {(j.child_table, child) for j in snapshot.joins for child, _ in j.pairs}
     keys = {t.id: k for t in snapshot.tables if (k := _key(t)) is not None}
+    wanting = _wanting_a_word(snapshot, keys)
     found: list[Relationship] = []
     for table in snapshot.tables:
         if table.temporal_partition_keys:
@@ -110,6 +143,14 @@ def described_candidates(snapshot: KnowledgeSnapshot) -> list[Relationship]:
                 ]
                 if own is not None and len(own.name) >= MIN_KEY_NAME and _says(text, own.name):
                     named.append(table.id)
+            if not named and (parents := wanting.get((table.id, column.name))):
+                said = f"{column.label}. {text}"
+                told = {
+                    t.id
+                    for t in snapshot.tables
+                    if t.id != table.id and (_says(said, t.label) or _says(said, t.name))
+                }
+                named = [*told] if told <= parents else []
             if len(set(named)) != 1:
                 continue
             [parent_id] = set(named)
@@ -144,7 +185,8 @@ def _place(snapshot: KnowledgeSnapshot, rel: Relationship) -> Relationship:
 def measure_described_joins(
     snapshot: KnowledgeSnapshot, query: Callable[[str], QueryResult]
 ) -> KnowledgeSnapshot:
-    """The snapshot with each described candidate measured to be a join kept as one."""
+    """The snapshot with each described candidate measured to be a join kept as one (and no
+    longer as a pair to confirm)."""
     joins = list(snapshot.joins)
     for rel in described_candidates(snapshot):
         try:
@@ -184,4 +226,10 @@ def measure_described_joins(
                 parent_unique=True,
             )
         )
-    return snapshot.model_copy(update={"joins": joins})
+    added = {(j.child_table, j.parent_table, *j.pairs) for j in joins[len(snapshot.joins) :]}
+    pairs = [
+        p
+        for p in snapshot.unconfirmed_pairs
+        if (p.table, p.other_table, (p.column, p.other_column)) not in added
+    ]
+    return snapshot.model_copy(update={"joins": joins, "unconfirmed_pairs": pairs})

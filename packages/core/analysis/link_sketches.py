@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.link_columns import Column, sketch_shift
-from core.analysis.link_keys import _numeric, names_agree, row_numbers
+from core.analysis.link_keys import _numeric, names_agree, names_key_in_short, row_numbers
 from core.analysis.profile import Shape, ident, literal
 from core.sources.json_files import SYSTEM
 
@@ -176,7 +176,9 @@ def _thin_at(child: Column, parent: Column) -> bool:
 
 def _thin(child: Column, parent: Column, own: frozenset[str]) -> bool:
     """_thin_at, the child's name pointing at the parent."""
-    return _thin_at(child, parent) and names_agree(child, parent, own)
+    return _thin_at(child, parent) and (
+        names_agree(child, parent, own) or names_key_in_short(child, parent)
+    )
 
 
 def _looked_up(

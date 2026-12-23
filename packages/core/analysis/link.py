@@ -10,7 +10,8 @@ Names follow conventions only some warehouses keep (`country_iso2_cd` joins
    out of the column's shape (profile.dominant_shape: a word among numbers), or a
    column's own "no value" marker as known, is not compared unless the source or a
    reviewer explicitly defines it as a code;
-   values held by many columns (`0`, `1`, `Y`) are dropped from comparison;
+   values held by many columns (`0`, `1`, `Y`) are dropped from comparison, but for
+   the codes a table keys its rows by (hub_candidates: a port's, a yard's);
 3. every relationship needs a parent: a side whose values are unique in its
    table. The child's values must be contained in the parent's;
 4. small domains are compared exactly. Large domains are compared through a
@@ -66,10 +67,12 @@ from core.analysis.link_relationships import (
     composites,
     fanout_sql,
     find_candidates,
+    hub_candidates,
     judge,
     line_keys,
     one_parent_per_column,
     two_own_keys,
+    unconfirm_counts,
     unconfirm_dense_keys,
     unconfirm_low_cardinality_parents,
     unconfirm_references_as_parents,
@@ -215,7 +218,7 @@ def discover(
         f"{p.database}.{p.table}" for p in profiles if any(c.name == PARENT_ID for c in p.columns)
     )
     relationships = [
-        *best_per_child(keyed, arrays),
+        *best_per_child([*keyed, *hub_candidates(columns, keyed, own)], arrays),
         *composites(partial, keyed, reference, own=own),
         *line_keys(partial, keyed, columns, reference, own),
     ]
@@ -505,6 +508,7 @@ def discover(
         unconfirm_role_references(relationships)
         unconfirm_references_as_parents(relationships, columns, own)
         unconfirm_low_cardinality_parents(relationships, columns, own, provided)
+        unconfirm_counts(relationships, columns, own)
         one_parent_per_column(relationships, columns, own, directed)
         relationships = plain_keys_over_groups(relationships)
         by_id = {f"{p.database}.{p.table}": p for p in profiles}
