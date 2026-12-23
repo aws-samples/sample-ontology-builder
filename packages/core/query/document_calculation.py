@@ -35,6 +35,8 @@ where:
   group the words compute it for, which is the question's to say (`_names`);
 - every value it reads as a number, or keeps rows by, is one the words write (a day, however
   they write it), or a code the documents name with the words quoted that mean it (`_values`);
+  and a rule said to be carried out that names a code is one it reads that code's column for
+  (`_uncounted`);
 - the compiler computes it on the catalog (`unbound`), through relations the words leave no
   choice of: of several, which one is its owner's to say (`_relations`);
 - a second reading, made with no sight of the first, computes the same (core.query.
@@ -711,6 +713,10 @@ def held_to_words(
         *_unanswered("rule", "`rules`", use),
         *_undated("`definition`", [own_words(p) for p in told], reading),
         *_undated("`rules`", [r.words() for r in rules], reading),
+        *_uncounted(
+            view, "`definition`", [own_words(p) for p in told], answered, (d, *named), reading
+        ),
+        *_uncounted(view, "`rules`", [r.words() for r in rules], use, (d, *named), reading),
         *([] if same is not False else [_FORMULA_APART]),
         *_numbers(d, named, reading, same is True, rules, done, named_codes, meant),
         *_names(view, d, named, reading, held),
@@ -952,6 +958,58 @@ def _undated(where: str, given: Sequence[str], reading: Reading) -> list[Fault]:
             "that puts a row in its period. Where the day changes nothing of the number, quote "
             "it in `left_out` as the rule writes it; where it does and cannot be written, the "
             "use is unwritten",
+        )
+    ]
+
+
+def _uncounted(
+    view: KnowledgeSnapshot,
+    where: str,
+    given: Sequence[str],
+    use: dict[int, str],
+    defined: Sequence[DocumentDefinition],
+    reading: Reading,
+) -> list[Fault]:
+    """The rules (or statements) said to be carried out that name a code as the documents
+    call it, where the calculation reads no column holding a code of that name: "those
+    called off are left out" is not done by one that never looks whether a stay was. What a
+    word `defined` says is the word ("Repair cost" names no code called repair)."""
+    from core.query.definition_choice import definitions_said
+
+    read_ = {
+        (table, column)
+        for p in reading.parts()
+        for _, m in _walk(p)
+        if isinstance(table := getattr(m, "table", None), str)
+        and isinstance(column := getattr(m, "column", None), str)
+    }
+    places: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for t in view.tables:
+        for c in t.columns:
+            for label in c.value_labels.values():
+                places[label.meaning.strip()].add((t.id, c.name))
+    unread = [name for name, of in places.items() if name and not of & read_]
+    # As written: a guest some call a walk-in is any guest, not the code named so.
+    said = definitions_said(view, unread, as_written=True)
+    aside = [*(o.word for o in defined), *(x.quote for x in reading.left_out)]
+
+    def named(words: str) -> list[str]:
+        for of in sorted(aside, key=len, reverse=True):
+            words = words.replace(of, " ")
+        return said(words)
+
+    found = {n: named(words) for n, words in enumerate(given, 1) if use[n] == "computed"}
+    told = "; ".join(f"{n} of {where}: {', '.join(names)}" for n, names in found.items() if names)
+    if not told:
+        return []
+    return [
+        Fault(
+            "rule_uncounted",
+            f"said to be computed, and the calculation reads no column that holds the codes "
+            f"named there ({told}). Write what is said of them as a condition on that column. "
+            "Named in passing, the clause is quoted in `left_out`; a rule the number is the "
+            "same without is unchanged, and one that changes it and cannot be written, "
+            "unwritten",
         )
     ]
 

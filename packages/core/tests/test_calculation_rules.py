@@ -18,7 +18,7 @@ from core.knowledge.document_definitions import (
     ReadCalculation,
     with_document_labels,
 )
-from core.knowledge.model import ValueLabel
+from core.knowledge.model import Concept, ValueLabel
 from core.query import document_calculation as dc
 from core.query.definition_choice import definitions_said
 from core.query.held import HeldDefinition
@@ -237,6 +237,37 @@ def test_a_rule_left_unanswered_or_answered_two_ways_is_told():
     assert faults(TAKINGS, measures(PAID, rules=both, codes=OFF_SAID), OFF, SHOWN) == [
         "rule_unanswered"
     ]
+
+
+def test_a_rule_said_to_be_carried_out_is_where_the_codes_it_names_are_looked_at():
+    """ "One called off pays nothing", carried out by a sum that never asks whether it was."""
+    takings = definition("Takings", "Takings are what the stays paid.")
+    off = Rule("A stay called off pays nothing.")
+    total = over("sum", "takings", column="price")
+    said = {"rules": uses("computed")}
+    assert faults(takings, measures(total, **said), off) == ["rule_uncounted"]
+    kept = over("sum", "takings", where("!=", "X"), column="price")
+    held(takings, measures(kept, codes=[quoted("X", "called off")], **said), off)
+    # By another code of that column, or where it changes nothing or is named in passing.
+    gone = over("sum", "takings", where("=", "D"), column="price")
+    left = [quoted("D", "departed")]
+    held(takings, measures(gone, codes=left, **said), Rule("Called off or not, only departed pay."))
+    held(takings, measures(total, rules=uses("unchanged")), off)
+    aside = {"left_out": [{"quote": "called off", "why": "note"}], **said}
+    held(takings, measures(total, **aside), Rule("All pay, called off by phone or by letter."))
+    # What the defined word itself is called names no code.
+    held(
+        definition("Booked", "Booked is what the stays pay."),
+        measures(total, **said),
+        Rule("Booked is in euros."),
+    )
+    # Nor does another name of what is counted: a guest some call a walk-in is any guest.
+    guest = Concept(name="guest", label="Guest", synonyms=["walk-in"], identifiers=[])
+    known = HOTEL.model_copy(update={"concepts": [guest]})
+    assert definitions_said(known, ["walk-in"])("A guest pays the price.")
+    every = [Rule("A guest pays the price.")]
+    found = dc.held_to_words(known, takings, (), measures(total, **said), every)
+    assert isinstance(found, ReadCalculation) and found.held, found
 
 
 def test_a_rule_that_changes_the_number_and_is_not_written_leaves_it_its_words():

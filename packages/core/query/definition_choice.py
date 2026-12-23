@@ -542,12 +542,13 @@ _SLOPE = re.compile(r"([A-Z][A-Z0-9]{1,8})[-\u2013]([A-Z][A-Z0-9]{1,8}) Regressi
 
 
 def definitions_said(
-    snapshot: KnowledgeSnapshot, words: Iterable[str]
+    snapshot: KnowledgeSnapshot, words: Iterable[str], *, as_written: bool = False
 ) -> Callable[[str], list[str]]:
     """Which of `words` a text says (definition_said_at), in their order: of many words, or
     in many texts. How each may be written is worked out once, and a text is read only for
-    those whose letters it holds."""
-    names = concept_names(snapshot)
+    those whose letters it holds. `as_written`: by the word alone, and by no other name a
+    concept has for it."""
+    names = {} if as_written else concept_names(snapshot)
     written: dict[str, set[str]] = {}
     for word in dict.fromkeys(words):
         if word.strip():
