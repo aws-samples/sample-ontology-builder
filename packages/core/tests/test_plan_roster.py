@@ -11,16 +11,20 @@ from pathlib import Path
 import pytest
 
 from core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
+from core.query.plan.bound import BoundTree
 from core.query.plan.check import check_i10, check_plan
-from core.query.plan.errors import PlanBug
+from core.query.plan.errors import PlanBug, Unsupported
 from core.query.plan.nodes import Filter, Meet, Roster, own_scans, walk
 from core.query.plan.resolve import resolve
+from core.query.plan.roster import one_roster
 from core.query.spec import (
     Condition,
     ConditionTree,
     Derived,
     Dimension,
     InnerQuery,
+    LabelBranch,
+    Labels,
     Measure,
     MeasureCompare,
     Period,
@@ -213,6 +217,12 @@ def test_a_condition_on_the_registered_ones_keeps_them_and_one_on_the_rows_does_
         "Birch",
         "Dogwood",
     ]
+    # Read on the shop's own row, not over a join to it.
+    [(_, moved)] = resolve(KNOWN, spec([COUNT], [NAMED], filters=[either]), today=T).roster.filters
+    assert isinstance(moved, BoundTree) and [i.column.via for i in moved.items] == [(), ()]
+    # A condition on the counted rows says nothing of the next one, on the shops.
+    both = spec([COUNT], [NAMED], filters=[tyres, north])
+    assert answer(both) == [("Alder", 1), ("Birch", 0)]
     # Partly of each: which shops such a condition leaves is not theirs to say.
     mixed = ConditionTree(any_of=[north, where("x.repairs", "kind", "tyre")])
     assert refused(spec([COUNT], [NAMED], filters=[mixed])).code == "plan.unplanned"
@@ -274,6 +284,41 @@ def test_the_first_ones_are_cut_from_every_one():
     ]
 
 
+def test_the_key_of_the_ones_two_joins_away_is_the_nearer_row_s_too():
+    """The region a shop is of, each region registered: what the shop's row says of its key
+    is said of the region's own."""
+    regions = table(
+        "x.regions",
+        [column("region", "string", "identifier"), column("title", "string", "attribute")],
+        role="dimension",
+        key_columns=["region"],
+        key_verified=True,
+    )
+    known = snapshot(
+        [*KNOWN.tables, regions], [*KNOWN.joins, join("x.shops", "x.regions", ("region", "region"))]
+    )
+    rows = {**ROWS, "x.regions": [("north", "North"), ("south", "South"), ("west", "West")]}
+    titled = Dimension(table="x.regions", column="title", label="region", fill=True)
+    assert answer(spec([COUNT], [titled]), rows, known) == [
+        ("North", 3),
+        ("South", 0),
+        ("West", 0),
+        (None, 2),
+    ]
+    there = where("x.shops", "region", "south", op="!=")
+    assert answer(spec([COUNT], [titled], filters=[there]), rows, known)[:2] == [
+        ("North", 3),
+        ("West", 0),
+    ]
+    # What the shop's row says of anything else is said of which rows are counted.
+    old = where("x.shops", "opened", "2021-01-01", op="<")
+    assert answer(spec([COUNT], [titled], filters=[old]), rows, known)[:3] == [
+        ("North", 2),
+        ("South", 0),
+        ("West", 0),
+    ]
+
+
 def test_two_breakdowns_of_one_registered_row_are_that_row_s():
     asked = spec([COUNT], [NAMED, REGION])
     assert answer(asked) == [
@@ -313,12 +358,80 @@ def test_two_breakdowns_of_one_registered_row_are_that_row_s():
         ),
         # Of two tables' things at once.
         spec([COUNT], [NAMED, Dimension(table="x.repairs", column="kind", label="k", fill=True)]),
+        # Beside something made of the registered one's own column: a month, a label.
+        spec(
+            [COUNT],
+            [
+                NAMED,
+                Dimension(table="x.shops", column="opened", label="opened", time_grain="month"),
+            ],
+        ),
+        spec(
+            [COUNT],
+            [
+                NAMED,
+                Dimension(
+                    table="x.shops",
+                    label="side",
+                    labels=Labels(
+                        branches=[
+                            LabelBranch(
+                                when=Condition(
+                                    table="x.shops", column="region", op="=", value="north"
+                                ),
+                                label="cold",
+                            )
+                        ],
+                        otherwise="warm",
+                    ),
+                ),
+            ],
+        ),
         # A list of rows holds no figure to be 0.
         spec([], [NAMED]),
     ],
 )
 def test_what_is_not_said_of_a_thing_without_rows_is_left_to_another_path(asked):
     assert refused(asked).code == "plan.unplanned"
+
+
+def test_a_range_beside_the_registered_ones_and_a_join_with_a_condition_are_left_too():
+    sized = SHOPS.model_copy(
+        update={"columns": [*SHOPS.columns, column("size", "double", "measure")]}
+    )
+    linked = join("x.repairs", "x.shops", ("shop_id", "shop_id"))
+    known = snapshot([sized, REPAIRS], [linked])
+    size = Dimension(table="x.shops", column="size", label="size", bins=[10, 20])
+    assert refused(spec([COUNT], [NAMED, size]), known).params == {"field": "dimensions[0].fill"}
+    # A shop as the join reads it, not as it is registered: only the ones of one region.
+    partly = linked.model_copy(update={"parent_conditions": [("region", "north")]})
+    known = snapshot([SHOPS, REPAIRS], [partly])
+    assert refused(spec([COUNT], [NAMED]), known).code == "plan.unplanned"
+
+
+def test_parts_whose_things_differ_are_left_to_another_path():
+    """Figures of several tables each aggregated on its own: the things they are of are one
+    set, by the same columns and conditions, or which are meant is not known."""
+
+    def bound(*dimensions, **fields):
+        return resolve(KNOWN, spec([COUNT], [*dimensions], **fields), today=T)
+
+    named, keyed = bound(NAMED), bound(shop())
+    plain = bound(NAMED.model_copy(update={"fill": False}))
+    fewer = bound(NAMED, filters=[where("x.shops", "region", "north")])
+    assert one_roster([named, bound(NAMED)]) is named.roster is not None
+    assert one_roster([plain, plain]) is None
+    for parts in (
+        [named, keyed],
+        [named, fewer],
+        [named, plain],
+        [plain, named],
+        [named, named, keyed],
+    ):
+        with pytest.raises(Unsupported) as error:
+            one_roster(parts)
+        assert error.value.code == "plan.unplanned"
+        assert error.value.params == {"field": "dimensions[0].fill"}
 
 
 def over(inner: dict, dimensions=(), **fields) -> QuerySpec:
@@ -371,6 +484,10 @@ def test_a_question_over_an_inner_query_shows_every_one_of_the_inner_breakdown()
         {"dimensions": EACH_KIND}, [every], filters=[where("over", "d0", "", op="is not null")]
     )
     assert [r[0] for r in answer(keyed)] == ["s1", "s2", "s3", "s4", "s7"]
+    # Each of the two says which: the inner condition and the outer one.
+    others = [where("over", "d0", "s2", op="!=")]
+    twice = over({"dimensions": EACH_KIND, "filters": [north]}, [every], filters=others)
+    assert [r[0] for r in answer(twice)] == ["s1"]
 
 
 @pytest.mark.parametrize(
@@ -382,6 +499,15 @@ def test_a_question_over_an_inner_query_shows_every_one_of_the_inner_breakdown()
         over(
             {"dimensions": EACH_KIND},
             [Dimension(table="over", column="m0", label="fee", fill=True)],
+        ),
+        over(
+            {
+                "dimensions": [
+                    Dimension(table="x.shops", column="opened", label="month", time_grain="month"),
+                    Dimension(table="x.repairs", column="kind", label="kind"),
+                ]
+            },
+            [Dimension(table="over", column="d0", label="month", fill=True)],
         ),
         # Of the inner query's first ones.
         over(
@@ -440,13 +566,17 @@ def test_a_column_a_code_list_names_is_left_to_a_path_that_reads_the_list():
     kinds = KNOWN.model_copy(deep=True)
     next(c for c in kinds.table("x.repairs").columns if c.name == "kind").code_domain = "kinds"
     by_kind = Dimension(table="x.repairs", column="kind", label="kind", fill=True)
-    assert refused(spec([COUNT], [by_kind]), kinds).code == "plan.unplanned"
+    error = refused(spec([COUNT], [by_kind]), kinds)
+    assert (error.code, error.params) == ("plan.unplanned", {"field": "dimensions[0].fill"})
     # Of no list, the values the table holds at any time are the ones there are, whatever
     # else is asked of the counted rows.
     today = Period(start=T, end=T)
     assert answer(spec([COUNT], [by_kind], period=today)) == [("chain", 0), ("tyre", 0)]
     dear = where("x.repairs", "fee", "20", op=">")
     assert answer(spec([COUNT], [by_kind], filters=[dear])) == [("chain", 1), ("tyre", 0)]
+    # No chain ever cost so little: that is of the repairs counted, not of which kinds there are.
+    cheap = where("x.repairs", "fee", "8", op="<")
+    assert answer(spec([COUNT], [by_kind], filters=[cheap])) == [("chain", 0), ("tyre", 3)]
     tyres = where("x.repairs", "kind", "tyre")
     assert answer(spec([COUNT], [by_kind], period=today, filters=[tyres])) == [("tyre", 0)]
 
