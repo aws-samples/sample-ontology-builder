@@ -229,6 +229,10 @@ def read_held(
         else:
             return HeldReading(spec, refused=("held.unapplied", {"term": hand.unequal[0].term}))
     try:
+        if snapshot._document_definitions or spec.over:
+            from core.query.document_pairs import paired_request
+
+            spec, held = paired_request(snapshot, spec, held)
         found = placed(spec, held)
     except HeldRefused as refused:
         return HeldReading(spec, refused=(refused.code, refused.params))

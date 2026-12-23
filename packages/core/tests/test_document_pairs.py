@@ -154,3 +154,152 @@ def test_diagnostics_are_never_executable(reason):
     d.calculation.why = reason
     decision = replace(decision, definition_basis=definition_basis(d))
     assert preview_average(view, d, [], decision) is None
+
+
+QUOTE = (
+    "Average item value counts each stock.item once per stock.location, even for repeated links."
+)
+
+
+def record(quote=QUOTE):
+    return dict(
+        kind="measures",
+        measures=[dict(table="shop.items", column="value", aggregation="avg", label="Mean")],
+        pair=dict(table="shop.stock", subject_reference="item", group_key="location", quote=quote),
+    )
+
+
+def extracted(*records, quote=QUOTE):
+    from test_calculation_reading import Writes
+
+    from core.query.document_calculation import read
+
+    view, original, _ = example()
+    d = original.model_copy(update={"calculation": None, "quotes": [quote]})
+    client = Writes(*records)
+    d.calculation = read(client, "m", view, d, [], "catalog")
+    return view, d
+
+
+def linked():
+    from test_held_answer import TODAY
+
+    from core.knowledge.model import TermKnowledge
+    from core.query.spec import Dimension, QuerySpec
+
+    view, d = extracted(record(), record())
+    assert d.calculation.pair and d.calculation.pair.words.quote == QUOTE
+    view._document_definitions = [DocumentDefinition.model_validate_json(d.model_dump_json())]
+    view.terms = [
+        TermKnowledge(
+            term=d.word,
+            meaning=d.meaning,
+            source="document:guide",
+            added_by="owner",
+            added_at=TODAY,
+            held=d.calculation.held,
+        )
+    ]
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(definition=d.calculation.held["id"], label="Value")],
+        dimensions=[Dimension(table="shop.stock", column="location", label="Location")],
+    )
+    return view, spec
+
+
+def test_from_document_to_answer_without_manually_constructing_a_scope():
+    from test_held_answer import TODAY, NoModel, Writes
+    from test_query_semantics import on_duck
+
+    from core.query.answer import answer
+
+    view, spec = linked()
+    rows = {
+        "shop.items": [("a", 2), ("b", 2), ("c", 8)],
+        "shop.stock": [("a", "x"), ("b", "x"), ("c", "x"), ("c", "x"), ("a", "y")],
+    }
+    result = answer(
+        "Average item value by location",
+        view,
+        client=NoModel(),
+        model_id="m",
+        engine=Writes([spec.model_dump()]),
+        run_sql=on_duck(view, rows),
+        today=TODAY,
+        answered=[],
+        later=(),
+        check=False,
+    )
+    assert result.status == "answered", result.message
+    assert result.spec.over
+    assert {r[0]: float(r[1]) for r in result.rows} == {"x": 4, "y": 2}
+
+
+def test_readings_must_agree_on_grain_and_quote():
+    other = record()
+    del other["pair"]
+    _, d = extracted(record(), other)
+    assert d.calculation.held is None and d.calculation.why == "readings_apart"
+    for quote in ("Fabricated item location", "Each item once per relocation", "x" * 300):
+        _, d = extracted(
+            record(quote), quote=quote if not quote.startswith("Fabricated") else QUOTE
+        )
+        assert d.calculation.held is None and d.calculation.why == "pair_unverified"
+
+
+def test_pair_replay_and_other_requests():
+    from core.query.spec_attempt import read_held
+
+    view, spec = linked()
+
+    def expand(asked):
+        return read_held(view, asked, "Average item value by location", may_send_back=False)
+
+    result = expand(spec)
+    assert result.spec.over
+    assert expand(result.spec).spec == result.spec
+    assert not expand(spec.model_copy(update={"dimensions": []})).spec.over
+    assert expand(spec.model_copy(update={"measures": spec.measures * 2})).refused
+    view.joins[0].verification.child_sampled = True
+    assert expand(spec).refused
+    assert expand(result.spec).refused
+
+
+def test_previous_pair_cannot_fall_back_to_an_unscoped_average():
+    from core.query.spec_attempt import read_held
+
+    view, spec = linked()
+    previous = read_held(view, spec, "Average item value by location", may_send_back=False).spec
+    assert previous.over
+    view._document_definitions[0].calculation.pair = None
+    assert read_held(view, previous, "", may_send_back=False, replayed=True).refused
+    view._document_definitions = []
+    assert read_held(view, previous, "", may_send_back=False, replayed=True).refused
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "Count each item once per location",
+        "Count each other.item once per stock.location",
+        "Count each stock.item once per stock.locations",
+    ],
+)
+def test_names_alone_do_not_establish_a_link(quote):
+    _, d = extracted(record(quote), quote=quote)
+    assert d.calculation.held is None
+
+
+def test_conflicting_binding_and_extra_filter_are_not_ignored():
+    from core.query.spec import Condition
+    from core.query.spec_attempt import read_held
+
+    view, spec = linked()
+    filtered = spec.model_copy(
+        update={"filters": [Condition(table="shop.items", column="value", op=">", value="5")]}
+    )
+    assert read_held(view, filtered, "", may_send_back=False).refused
+    d = view._document_definitions[0]
+    view._document_definitions.append(d.model_copy(update={"calculation": None}))
+    assert read_held(view, spec, "", may_send_back=False).refused

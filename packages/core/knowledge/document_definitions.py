@@ -56,6 +56,25 @@ class CalculationLack(BaseModel):
     asks: str = Field(default="", description="the question its owner would have to answer")
 
 
+class PairWords(BaseModel):
+    """The document explicitly counts a subject once within each group."""
+
+    model_config = {"extra": "forbid"}
+    table: str = Field(description="link table id, whose rows can repeat the same subject")
+    subject_reference: str = Field(description="foreign key to the subject on the link table")
+    group_key: str = Field(description="group identifier on that same link table")
+    quote: str = Field(
+        min_length=1, max_length=300, description="verbatim evidence of both keys and deduplication"
+    )
+
+
+class PairBinding(BaseModel):
+    words: PairWords
+    relation: str
+    subject_key: str
+    basis: str
+
+
 class ReadCalculation(BaseModel):
     """How a document's words compute a definition, read onto the catalog once and held to
     those words by code (core.query.document_calculation): what a question saying its word
@@ -63,6 +82,7 @@ class ReadCalculation(BaseModel):
     definition itself is; no part of what was observed of it. Read and not held, it says
     why: the definition stays its words, and its owner is told what they leave open."""
 
+    pair: PairBinding | None = Field(default=None, exclude_if=lambda v: v is None)
     # The structure (core.query.held.HeldDefinition, as stored): bound again on the
     # knowledge a question reads before it is given to one. None: not held (`why`).
     held: dict[str, Any] | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -731,12 +751,10 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
         if not d.structure:
             continue
         for c in StructuredDefinition.model_validate(d.structure).code_labels:
-            _, labels = given.setdefault(
-                (c.table, c.column), (d.document_name or d.document_id, {})
-            )
-            labels.setdefault(c.value, c.label)
+            _, names = given.setdefault((c.table, c.column), (d.document_name or d.document_id, {}))
+            names.setdefault(c.value, c.label)
             others = called[(c.table, c.column, c.value)]
-            others += [a for a in c.aliases if a not in others and a != labels[c.value]]
+            others += [a for a in c.aliases if a not in others and a != names[c.value]]
     if not given:
         return snapshot
     _labels_of_the_concept(snapshot, given, called)

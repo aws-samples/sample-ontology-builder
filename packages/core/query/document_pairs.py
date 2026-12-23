@@ -5,17 +5,19 @@ today's row counts. The preview is local to one query: never store the rewritten
 definition in place of its original, or apply it to another breakdown.
 """
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.document_definitions import QUOTED, DocumentDefinition, PairBinding, PairWords
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.query.document_calculation import as_read
+from core.query.held import DOCUMENT_PREFIX, HeldDefinition, split_tag
 from core.query.join_contract import VERSION, signature
 from core.query.plan import PlanRefusal, compile_plan
-from core.query.plan.held import placed
+from core.query.plan.held import HeldRefused, collapsed, placed
 from core.query.spec import ColumnRef, Dimension, Expression, InnerQuery, Measure, QuerySpec
 
 
@@ -29,7 +31,9 @@ def definition_basis(definition: DocumentDefinition) -> str:
             definition.formula,
             definition.quotes,
             definition.citations,
-            definition.calculation.model_dump(mode="json") if definition.calculation else None,
+            definition.calculation.model_dump(mode="json", exclude={"pair"})
+            if definition.calculation
+            else None,
         ]
     )
 
@@ -50,6 +54,8 @@ class PairScope:
 class PairPreview:
     definition: DocumentDefinition
     request: QuerySpec
+    source: HeldDefinition
+    scoped: HeldDefinition
 
 
 def preview_average(
@@ -154,4 +160,153 @@ def preview_average(
     except PlanRefusal:
         return None
     read = definition.calculation.model_copy(update={"held": scoped.model_dump(mode="json")})
-    return PairPreview(definition.model_copy(update={"calculation": read}), request)
+    return PairPreview(definition.model_copy(update={"calculation": read}), request, held, scoped)
+
+
+def bind_pair(
+    view: KnowledgeSnapshot,
+    definition: DocumentDefinition,
+    others: Sequence[DocumentDefinition],
+    words: PairWords,
+) -> PairBinding | None:
+    """Bind a single, complete citation and one verified link. No path ranking."""
+    result = _verified_pair(view, definition, others, words)
+    return result[0] if result else None
+
+
+def _verified_pair(
+    view: KnowledgeSnapshot,
+    definition: DocumentDefinition,
+    others: Sequence[DocumentDefinition],
+    words: PairWords,
+) -> tuple[PairBinding, PairPreview] | None:
+    link = next((t for t in view.tables if t.id == words.table), None)
+    if (
+        link is None
+        or words.quote not in definition.quotes
+        or len(words.quote) >= QUOTED
+        or any(
+            not name
+            or not re.search(
+                rf"(?<![\w.]){re.escape(link.name)}\.{re.escape(name)}(?![\w.])", words.quote
+            )
+            for name in (words.subject_reference, words.group_key)
+        )
+    ):
+        return None
+    if not definition.calculation or not definition.calculation.held:
+        return None
+    links = [
+        edge
+        for edge in view.joins
+        if edge.child_table == words.table
+        and edge.parent_table == definition.calculation.held.get("table")
+        and len(edge.pairs) == 1
+        and edge.pairs[0][0] == words.subject_reference
+    ]
+    if len(links) != 1:
+        return None
+    edge = links[0]
+    binding = PairBinding(
+        words=words,
+        relation=edge.id,
+        subject_key=edge.pairs[0][1],
+        basis=definition_basis(definition),
+    )
+    preview = preview_average(view, definition, others, _scope(view, binding))
+    return (binding, preview) if preview else None
+
+
+def _scope(view: KnowledgeSnapshot, binding: PairBinding) -> PairScope:
+    return PairScope(
+        view.project_id,
+        view.version,
+        binding.basis,
+        binding.relation,
+        binding.words.table,
+        binding.words.subject_reference,
+        binding.subject_key,
+        binding.words.group_key,
+    )
+
+
+def paired_request(
+    view: KnowledgeSnapshot, spec: QuerySpec, held: dict[str, HeldDefinition]
+) -> tuple[QuerySpec, dict[str, HeldDefinition]]:
+    """Expand only a lone document average for its documented grouping.
+
+    Keep the ordinary definition for other dimensions and totals. Never remove
+    a filter, a route, or another requested measure to make a query fit.
+    """
+    documents = view._document_definitions
+    # An expanded child-table reading must never be replayed as a parent's
+    # ordinary average after the document or its scope has disappeared.
+    previous = None
+    if spec.over and len(spec.over.dimensions) == 2 and len(spec.over.measures) == 1:
+        for measure in spec.over.measures:
+            if (
+                measure.held
+                and measure.held.startswith(DOCUMENT_PREFIX)
+                and measure.aggregation == "avg"
+                and measure.expression
+                and measure.expression.column
+                and measure.expression.column.via
+            ):
+                key, _ = split_tag(measure.held)
+                source = held.get(key)
+                if source is None or (
+                    source.table != measure.table
+                    and len(source.measures) == 1
+                    and source.measures[0].column
+                    and source.measures[0].aggregation == "avg"
+                ):
+                    previous = measure.held
+    if previous is None and not any(d.calculation and d.calculation.pair for d in documents):
+        return spec, held
+    from core.query.document_held import document_id
+
+    raw = collapsed(spec)
+    inner = raw.over or raw
+    if not raw.answerable or not inner.measures or not raw.measures:
+        return spec, held
+    for d in documents:
+        pair = d.calculation.pair if d.calculation else None
+        if pair is None:
+            continue
+        key = document_id(d.document_id, d.word)
+        if key not in held or not any(m.definition == key for m in inner.measures):
+            continue
+        if any(
+            other is not d
+            and document_id(other.document_id, other.word) == key
+            and other.calculation != d.calculation
+            for other in documents
+        ):
+            raise HeldRefused("held.unapplied", term=d.word)
+        w = pair.words
+        if not any(dim.table == w.table and dim.column == w.group_key for dim in inner.dimensions):
+            continue
+        result = _verified_pair(view, d, documents, w)
+        if result is None or result[0] != pair or result[1].source != held[key]:
+            raise HeldRefused("held.unapplied", term=d.word)
+        _, preview = result
+        if previous is not None and previous != preview.scoped.tag():
+            raise HeldRefused("held.unapplied", term=d.word)
+        label = raw.measures[0].label
+        dim_label = raw.dimensions[0].label if raw.dimensions else w.group_key
+        decimals = raw.measures[0].decimals
+        expected = QuerySpec(
+            answerable=True,
+            measures=[Measure(definition=key, label=label, decimals=decimals)],
+            dimensions=[Dimension(table=w.table, column=w.group_key, label=dim_label)],
+        )
+        request = preview.request
+        request.measures[0].label = label
+        request.measures[0].decimals = decimals
+        request.dimensions[0].label = dim_label
+        if raw != expected and raw != request:
+            raise HeldRefused("held.unapplied", term=d.word)
+        return request, {**held, key: preview.scoped}
+    if previous is not None:
+        raise HeldRefused("held.unknown", definition=split_tag(previous)[0])
+    return spec, held

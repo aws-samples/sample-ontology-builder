@@ -48,6 +48,7 @@ from core.knowledge.definition_structure import _counts_rows
 from core.knowledge.document_definitions import (
     CalculationLack,
     DocumentDefinition,
+    PairWords,
     ReadCalculation,
 )
 from core.knowledge.identifiers import canonical_tables, physical_ids
@@ -218,6 +219,10 @@ class Reading(BaseModel):
     measures: list[Aggregate] = Field(
         default=[], description="of measures: its aggregates, the definition's number last"
     )
+    pair: PairWords | None = Field(
+        default=None,
+        description="Explicitly once per subject per group. Omit for ordinary grouping.",
+    )
     left_out: list[LeftOut] = []
     missing: list[CalculationLack] = []
 
@@ -286,7 +291,7 @@ def read(
     if second.held is None:
         return second
     a, b = (HeldDefinition.model_validate(x.held) for x in (first, second))
-    if not alike(view, a, b):
+    if first.pair != second.pair or not alike(view, a, b):
         return ReadCalculation(why="readings_apart", written_with=first.written_with)
     return first
 
@@ -455,11 +460,19 @@ def held_to_words(
         faults.append(Fault(refused[0], f"the catalog does not compute it: {refused[1]}"))
     if faults:
         return faults
-    return ReadCalculation(
+    result = ReadCalculation(
         held=held.model_dump(mode="json"),
         left_out=[x.quote for x in reading.left_out],
         written_with=written_with,
     )
+    if reading.pair is not None:
+        from core.query.document_pairs import bind_pair
+
+        pair = bind_pair(view, d.model_copy(update={"calculation": result}), named, reading.pair)
+        if pair is None:
+            return ReadCalculation(why="pair_unverified", written_with=written_with)
+        result.pair = pair
+    return result
 
 
 def _as_text(error: Any) -> bool:
@@ -801,6 +814,9 @@ def _names(
             for field in ("column", "by"):
                 if isinstance(c := getattr(m, field, None), str):
                     read_ |= {c.casefold(), *(part.casefold() for part in c.split("."))}
+    if reading.pair is not None:
+        tables.add(reading.pair.table)
+        read_.update((reading.pair.group_key.casefold(), reading.pair.subject_reference.casefold()))
     sides = _written(d, named, read_)
     words = "\n".join(sides) if sides else " ".join(column for _, column in d.named)
     for clause in reading.left_out:

@@ -19,3 +19,5 @@ left_out: each clause of the words with a number or a catalog column's name that
 missing: each thing the calculation needs that the words or the catalog do not settle: a name no column holds, values whose numbers are not given, which of several rows is read. Each with the question its owner would have to answer, in the language of the words.
 
 Write only the fields of its kind, each as an object, never as JSON text. A measure's label is the name the words give that number.
+
+For a plain average, also write pair only when the definition explicitly says each subject contributes once per group even if repeated links exist. The measure stays on the subject table. Give the link table, its subject foreign key and its group ID, and quote the complete evidence verbatim including both qualified physical names (table.column). Omit pair for ordinary grouping, per-event weighting, averaging distinct numeric values, negation, examples, or an unspecified duplicate policy. Never infer deduplication from the cardinality or names. For conflicting rules or an explicitly required rule you cannot bind, use missing.
