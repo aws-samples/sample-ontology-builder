@@ -106,7 +106,8 @@ def document_connections(
             if reason["kind"] == "term" and reason["wording"] == "different":
                 meaning = state.term_meanings.known(project_id, *_worded(reason), language)
                 reason["meaning"] = meaning.model_dump() if meaning else None
-    return {**found, "metrics": definitions_compared(state, projects, document, principal.sub)}
+    metrics, review = definitions_compared(state, projects, document, principal.sub)
+    return {**found, "metrics": metrics, **({"calculation_review": review} if review else {})}
 
 
 def _versioned(state: Any, project_id: str, documents: list[dict[str, Any]]) -> None:
@@ -293,27 +294,36 @@ def _forms(forms: dict[str, Any]) -> dict[str, Any]:
 
 def definitions_compared(
     state: Any, projects: Any, document: Any, user: str
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The document's definitions as compared with the data's metrics when it was
     registered (document_definitions.compared_in), each metric as the reader may see it
     in the active knowledge: one of a table outside their scope, or gone since, is left
     out (its verdict with it)."""
     from application.knowledge.document_definitions import compared_in
     from application.knowledge.knowledge_store import load_snapshot
-    from core.query.firewall import visible
+    from core.query.firewall import EVERYTHING, visible
 
-    found = compared_in(state.expansion_registry, document)
-    active = state.knowledge.active(document.project_id) if found else None
+    active = state.knowledge.active(document.project_id)
     if active is None:
-        return []
-    snapshot = visible(
-        load_snapshot(state.artifacts, active), projects.scope_of(document.project_id, user)
-    )
+        return [], []
+    scope = projects.scope_of(document.project_id, user)
+    owner = scope == EVERYTHING and projects.role_of(document.project_id, user) == Role.OWNER
+    snapshot = visible(load_snapshot(state.artifacts, active), scope)
+    found = compared_in(state.expansion_registry, document, review=snapshot if owner else None)
+    review = []
     metrics = {m.id: m for m in snapshot.metrics}
     terms = {t.term for t in snapshot.terms}
     shown = []
     for item in found:
         d = item["definition"]
+        if owner and item.get("questions"):
+            review.append(
+                {
+                    "word": d.word,
+                    "quote": d.quotes[0] if d.quotes else "",
+                    "questions": item["questions"],
+                }
+            )
         compared = [
             {
                 "metric": id,
@@ -347,7 +357,7 @@ def definitions_compared(
         )
     # A definition the data defines otherwise first: what a reader should look at.
     shown.sort(key=lambda d: not any(c["verdict"] == "different" for c in d["compared"]))
-    return shown
+    return shown, review
 
 
 class Rebuild(BaseModel):

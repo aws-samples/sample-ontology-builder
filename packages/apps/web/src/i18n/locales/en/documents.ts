@@ -293,6 +293,11 @@ export default {
     thisDocument: 'This document',
     thatDocument: '{{name}}',
     open: 'Open {{name}}',
+    reviewTitle: 'Calculation questions',
+    reviewLead:
+      'Check the source, clarify the rule in the document and analyze it again. These questions do not change calculations.',
+    repeatWeight:
+      'If the same {{subject}} appears more than once for a given {{group}}, should the average count it once or once per link?',
     metricsTitle: 'Compared with metrics',
     metricsLead:
       'This document’s definitions beside the data’s metrics of the same word, compared when the document was analyzed.',

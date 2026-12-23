@@ -42,13 +42,36 @@ export function DocumentConnections({
   });
   if (read.isPending) return <p className="inspector-note">{t('connections.loading')}</p>;
   if (read.isError) return <LoadError error={read.error} onRetry={() => void read.refetch()} />;
-  const { data, documents, metrics = [] } = read.data;
+  const { data, documents, metrics = [], calculation_review: review = [] } = read.data;
   const names = new Map(documents.map((d) => [d.document_id, d.name]));
-  if (!data.length && !documents.length && !metrics.length)
+  if (!data.length && !documents.length && !metrics.length && !review.length)
     return <p className="inspector-note">{t('connections.none')}</p>;
 
   return (
     <div className="document-connections">
+      {review.length > 0 && (
+        <section className="item-group" aria-labelledby={`${documentId}-calculation-review`}>
+          <h5 id={`${documentId}-calculation-review`}>{t('connections.reviewTitle')}</h5>
+          <p className="inspector-note">{t('connections.reviewLead')}</p>
+          <ul className="item-list">
+            {review.map(({ word, quote, questions }, index) => (
+              <li className="item" key={index}>
+                <div className="connection-data">
+                  <strong>{word}</strong>
+                  {quote && <small>{quote}</small>}
+                  {questions.map((q, i) => (
+                    <p key={i}>
+                      {q.kind === 'missing'
+                        ? q.ask
+                        : t('connections.repeatWeight', { subject: q.subject, group: q.group })}
+                    </p>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {documents.length > 0 && (
         <section className="item-group" aria-labelledby={`${documentId}-connected-documents`}>
           <h5 id={`${documentId}-connected-documents`}>

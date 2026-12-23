@@ -619,3 +619,60 @@ def test_subject_name_does_not_choose_between_two_foreign_keys():
     bindings = view.concepts[0].bindings
     bindings.append(bindings[1].model_copy(update={"columns": ["replacement"], "join": edge.id}))
     assert not identifies(view, "shop.items", pair)
+
+
+def test_review_asks_about_weight_only_for_a_possible_repeated_pair():
+    from core.knowledge.model import Concept, ConceptBinding
+    from core.query.calculation_review import questions
+
+    view = entity_link()
+    _, d, _ = example()
+    child = view.tables[1]
+    warehouse = table(
+        "shop.warehouses",
+        [column("id", "string", "identifier")],
+        key_columns=["id"],
+        key_verified=True,
+    )
+    view.tables.append(warehouse)
+    edge = join(child.id, warehouse.id, ("location", "id"))
+    edge.parent_unique = True
+    edge.verification = view.joins[0].verification.model_copy(
+        update={
+            "signature": signature(edge.pairs, []),
+            "child_types": {"location": "string"},
+            "parent_types": {"id": "string"},
+        }
+    )
+    view.joins.append(edge)
+    view.concepts.append(
+        Concept(
+            name="warehouse",
+            label="Warehouse",
+            bindings=[
+                ConceptBinding(
+                    table=child.id, columns=["location"], join=edge.id, identity_scope="warehouse"
+                ),
+                ConceptBinding(
+                    table=warehouse.id, columns=["id"], identity=True, identity_scope="warehouse"
+                ),
+            ],
+        )
+    )
+    d.word = "Average item value per warehouse"
+    d.quotes = ["The average of product values at a warehouse."]
+    d.calculation.held.update(id=document_id(d.document_id, d.word), term=d.word)
+    before = d.model_dump_json()
+    assert questions(view, d) == [
+        {"kind": "repeat_weight", "subject": "item", "group": "Warehouse"}
+    ]
+    assert d.model_dump_json() == before
+    child.key_columns = ["item", "location"]
+    child.key_verified = True
+    assert not questions(view, d)
+    child.key_verified = False
+    edge.verification.child_sampled = True
+    assert not questions(view, d)
+    edge.verification.child_sampled = False
+    d.quotes = ["The average of product values."]
+    assert not questions(view, d)

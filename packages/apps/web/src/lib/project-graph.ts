@@ -152,6 +152,13 @@ export type DocumentConnections = {
   }[];
   /** Its definitions as compared with the data's metrics, defined otherwise first. */
   metrics: DefinitionCompared[];
+  calculation_review?: {
+    word: string;
+    quote: string;
+    questions: (
+      { kind: 'missing'; ask: string } | { kind: 'repeat_weight'; subject: string; group: string }
+    )[];
+  }[];
 };
 
 /** Why a document is about a table or a metric (document_links.documents_about). */

@@ -285,6 +285,11 @@ export default {
     thisDocument: 'この文書',
     thatDocument: '{{name}}',
     open: '{{name}} を開く',
+    reviewTitle: '計算基準の確認',
+    reviewLead:
+      '原文を確認し、必要な基準を文書に明記して再分析してください。この質問によって計算は変更されません。',
+    repeatWeight:
+      '同じ{{group}}に同じ{{subject}}が複数回関連付けられた場合、平均には一度だけ含めますか、それとも関連付けの回数分含めますか？',
     metricsTitle: '指標との比較',
     metricsLead:
       'この文書の定義を同じ言葉のデータ指標と比べた結果です。文書の分析時に比較しました。',

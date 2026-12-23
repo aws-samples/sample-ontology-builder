@@ -284,6 +284,11 @@ export default {
     thisDocument: '이 문서',
     thatDocument: '{{name}}',
     open: '{{name}} 열기',
+    reviewTitle: '계산 기준 확인',
+    reviewLead:
+      '원문과 대조해 필요한 기준을 문서에 명시한 뒤 다시 분석하세요. 이 질문은 계산을 변경하지 않습니다.',
+    repeatWeight:
+      '같은 {{group}}에 동일한 {{subject}} 값이 여러 번 연결되면 평균에 한 번만 반영하나요, 연결된 횟수만큼 반영하나요?',
     metricsTitle: '지표와 비교',
     metricsLead:
       '이 문서의 정의를 같은 말의 데이터 지표와 비교한 결과입니다. 문서를 분석할 때 비교했습니다.',

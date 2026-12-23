@@ -716,3 +716,41 @@ def test_a_unit_published_before_its_connections_were_kept_is_read_whole_then_pu
     again = client.post(root + "/refresh", json={}, headers=as_user("alice")).json()
     assert again["completed"] == 2 and again["reused"] == 0
     assert all(h.connections or h.connections_ref for h in repository._heads.values())
+
+
+def test_calculation_questions_require_unrestricted_owner(monkeypatch):
+    from types import SimpleNamespace
+
+    from application.knowledge import document_definitions, knowledge_store
+    from core.knowledge.document_definitions import DocumentDefinition
+    from core.query.firewall import EVERYTHING
+    from knoria_api.project_graph import definitions_compared
+
+    doc = SimpleNamespace(project_id="p")
+    state = SimpleNamespace(
+        knowledge=SimpleNamespace(active=lambda p: 1), artifacts=None, expansion_registry=None
+    )
+    snapshot = SimpleNamespace(metrics=[], terms=[])
+    monkeypatch.setattr(knowledge_store, "load_snapshot", lambda *args: snapshot)
+    monkeypatch.setattr("core.query.firewall.visible", lambda *args: snapshot)
+    d = DocumentDefinition(word="Duration", meaning="Days", document_id="d")
+    for role, scope, allowed in [
+        (Role.OWNER, EVERYTHING, True),
+        (Role.EDITOR, EVERYTHING, False),
+        (Role.VIEWER, EVERYTHING, False),
+        (Role.OWNER, DataScope(tables=frozenset()), False),
+    ]:
+        projects = SimpleNamespace(
+            scope_of=lambda *args, s=scope: s, role_of=lambda *args, r=role: r
+        )
+        calls = []
+
+        def found(*args, review, seen=calls):
+            seen.append(review)
+            return [{"definition": d, "questions": [{"kind": "missing", "ask": "Which trips?"}]}]
+
+        monkeypatch.setattr(document_definitions, "compared_in", found)
+        metrics, questions = definitions_compared(state, projects, doc, "u")
+        assert not metrics
+        assert bool(questions) == allowed
+        assert calls == [snapshot if allowed else None]

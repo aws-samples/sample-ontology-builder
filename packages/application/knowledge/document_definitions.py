@@ -1292,7 +1292,50 @@ def adopted_term(
     )
 
 
-def compared_in(registry: ExpansionRegistry, document: Document) -> list[dict[str, Any]]:
+def _review_questions(
+    records: ExpansionRepository,
+    snapshot: KnowledgeSnapshot,
+    original: DocumentDefinition,
+    candidate_id: str,
+    case_id: str,
+    pending_rows: dict[str, dict[str, Any]],
+) -> list[dict[str, str]]:
+    """Read only this candidate's current document evidence, never other alternatives."""
+    from core.query.calculation_review import questions
+
+    project = snapshot.project_id
+    try:
+        if original.metrics or original.terms:
+            context = records.get(project, CONTEXT + case_id)
+            items = _held(context.data if context else None)
+        else:
+            row = pending_rows.get(_pending_key(original.document_id, candidate_id))
+            if not row:
+                return []
+            d = DocumentDefinition.model_validate(row.get("definition"), context=STORED)
+            if not d.calculation and row.get("calculation_diagnostic"):
+                read = ReadCalculation.model_validate(row["calculation_diagnostic"])
+                if read.held is None:
+                    d.calculation = read
+            items = [d]
+    except ValueError:
+        return []
+    matched = [
+        d
+        for d in items
+        if d.candidate_id == candidate_id
+        and d.document_id == original.document_id
+        and d.word == original.word
+        and d.meaning == original.meaning
+        and d.quotes == original.quotes
+        and d.citations == original.citations
+    ]
+    return questions(snapshot, matched[0]) if len(matched) == 1 else []
+
+
+def compared_in(
+    registry: ExpansionRegistry, document: Document, *, review: KnowledgeSnapshot | None = None
+) -> list[dict[str, Any]]:
     """The document's definitions as its published analysis registered them (or, its
     document analysed before any table's knowledge was, as registered again on the newest
     version since: registration_run), each with what it was found against the data then
@@ -1312,6 +1355,7 @@ def compared_in(registry: ExpansionRegistry, document: Document) -> list[dict[st
     # as read again, on the newest version: the analysis's own registration had none to
     # read it on.
     read_on: dict[str, tuple[bool, int]] = {}
+    case_ids: dict[str, str] = {}
     after = ""
     while True:
         rows, following = registry.records.page(project, prefix, 100, after)
@@ -1342,6 +1386,7 @@ def compared_in(registry: ExpansionRegistry, document: Document) -> list[dict[st
                 if candidate
                 else None
             )
+            case_ids[row.data["candidate_id"]] = candidate.data["case_id"] if candidate else ""
             read_on[row.data["candidate_id"]] = rank
             found[row.data["candidate_id"]] = {
                 "definition": definition,
@@ -1351,6 +1396,32 @@ def compared_in(registry: ExpansionRegistry, document: Document) -> list[dict[st
         if following is None or len(found) >= MOST_DEFINITIONS:
             break
         after = following
+    if review is not None and review.project_id == project:
+        pending_rows: dict[str, dict[str, Any]] = {}
+        after = ""
+        while found:
+            rows, following = registry.records.page(project, f"{PENDING}{document.id}#", 100, after)
+            pending_rows.update((r.key, r.data) for r in rows)
+            if following is None:
+                break
+            after = following
+        for candidate_id, item in found.items():
+            if (
+                item["status"] != "open"
+                or read_on[candidate_id][1] != review.version
+                or item["case_state"] not in _UNDECIDED
+            ):
+                continue
+            definition = item["definition"]
+            if missing := _review_questions(
+                registry.records,
+                review,
+                definition,
+                candidate_id,
+                case_ids[candidate_id],
+                pending_rows,
+            ):
+                item["questions"] = missing
     # Observations deliberately omit translations. A later translation/backfill
     # stores them beside the candidate without changing the observation's identity.
     for candidate_id, stored in candidate_texts.read(registry.records, project, found).items():

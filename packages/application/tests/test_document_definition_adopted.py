@@ -345,7 +345,8 @@ def test_review_keeps_each_failed_reading_separate_and_never_executes_diagnostic
 
 
 @pytest.mark.parametrize("tables_first", [False, True])
-def test_document_calculation_publish_and_retry(monkeypatch, tables_first):
+@pytest.mark.parametrize("missing", [False, True])
+def test_document_calculation_publish_and_retry(monkeypatch, tables_first, missing):
     from application.documents.document_pipeline import DocumentPipeline
     from application.documents.document_store import (
         InMemoryDocumentFiles,
@@ -368,6 +369,9 @@ def test_document_calculation_publish_and_retry(monkeypatch, tables_first):
             "table": "dw.moves",
             "figure": {"op": "/", "left": ref("distance"), "right": ref("elapsed")},
         }
+        if missing:
+            lack = {"name": "base", "why": "which_rows", "asks": "Which trips count?"}
+            result = {"kind": "none", "missing": [lack, lack]}
         call = {"toolUseId": "t", "name": dc.TOOL, "input": result}
         return {
             "output": {"message": {"role": "assistant", "content": [{"toolUse": call}]}},
@@ -447,6 +451,20 @@ def test_document_calculation_publish_and_retry(monkeypatch, tables_first):
         assert not requests
         publish()
         assert pipeline.register_again("p", "guide")
+    if missing:
+        from application.knowledge.document_definitions import compared_in
+
+        view = load_snapshot(artifacts, versions.active("p"))
+        [item] = compared_in(registry, doc, review=view)
+        assert item["questions"] == [{"kind": "missing", "ask": "Which trips count?"}]
+        assert "questions" not in compared_in(registry, doc)[0]
+        assert (
+            "questions"
+            not in compared_in(registry, doc, review=view.model_copy(update={"version": 2}))[0]
+        )
+        assert len(requests) == 1
+        assert pending(registry.records, "p")[0].calculation is None
+        return
     assert len(requests) == 2
     assert pipeline.register_again("p", "guide")
     assert len(requests) == 2

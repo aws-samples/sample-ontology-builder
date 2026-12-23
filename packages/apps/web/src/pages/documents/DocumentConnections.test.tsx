@@ -210,3 +210,27 @@ test('compared metric definitions and stored row-count reasons follow the screen
     await i18n.changeLanguage('ko');
   }
 });
+
+test('shows calculation questions without metric comparisons or other connections', async () => {
+  vi.spyOn(projectGraphApi, 'documentConnections').mockResolvedValue({
+    ...read,
+    metrics: [],
+    documents: [],
+    data: [],
+    calculation_review: [
+      {
+        word: '시설별 평균',
+        quote: '평가 점수의 평균',
+        questions: [
+          { kind: 'repeat_weight', subject: '평가 ID', group: '시설 ID' },
+          { kind: 'missing', ask: '분모에 어느 기록을 포함하나요?' },
+        ],
+      },
+    ],
+  });
+  show();
+  const review = await screen.findByRole('region', { name: '계산 기준 확인' });
+  expect(review).toHaveTextContent('평가 점수의 평균');
+  expect(review).toHaveTextContent('같은 시설 ID에 동일한 평가 ID');
+  expect(review).toHaveTextContent('분모에 어느 기록을 포함하나요?');
+});
