@@ -228,3 +228,13 @@ def test_an_english_name_longer_than_its_korean_base_is_kept_in_one_call():
     batch = translate([(COLUMN, ["en"])], "ko", invoke)
     assert len(sent) == 1 and not batch.error
     assert [f.label for f in batch.forms] == ["Thirty-day cumulative VAT-applied payment amount"]
+
+
+def test_languages_are_asked_in_the_order_the_answers_form_writes_them() -> None:
+    """The answer's map is closed to the languages in the schema's order (forced_tool), and a
+    structured answer cannot go back to a key it passed: asked for English, then Korean, from
+    Japanese, it wrote English and left Korean out every time (2026-12-24)."""
+    schema = tool_spec()["toolSpec"]["inputSchema"]["json"]
+    names = schema["$defs"]["TranslatedItem"]["properties"]["forms"]["propertyNames"]["enum"]
+    asked = request([(COLUMN, ["en", "ko"])], "ja")["items"][0]["languages"]
+    assert asked == [name for name in names if name in {"ko", "en"}] == ["ko", "en"]

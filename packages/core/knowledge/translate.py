@@ -101,7 +101,11 @@ def request(items: Sequence[tuple[Item, Sequence[str]]], base: str) -> dict[str,
                     )
                     if name in FIELDS[item.kind] and value
                 },
-                "languages": list(languages),
+                # In the order the answer's form takes them: a structured answer writes a map's
+                # keys as its schema names them and cannot go back to one it passed. Asked for
+                # English before Korean, 18 of 18 answers from Japanese had no Korean, 5 of 14
+                # asked once more neither (2026-12-24).
+                "languages": [lang for lang in LANGUAGES if lang in languages],
             }
             for n, (item, languages) in enumerate(items)
         ],
