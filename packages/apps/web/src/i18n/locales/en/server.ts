@@ -490,6 +490,8 @@ export default {
     'The execution was interrupted. Completed cases have been preserved.',
   '아직 공개된 분석 버전이 아닙니다.': 'This analysis version has not been published yet.',
   '아직 분석 결과가 없습니다.': 'No analysis results are available yet.',
+  '볼 수 있는 행을 정한 규칙이 가리키던 대상을 지금 지식에서 찾을 수 없어 데이터를 읽지 않습니다. 프로젝트 소유자에게 데이터 범위를 다시 정해 달라고 해 주세요.':
+    'A rule on which rows you may read points to something the current knowledge no longer holds, so no data was read. Ask the project owner to set your data scope again.',
   '아직 적용된 지식이 없습니다.': 'No knowledge has been applied yet.',
   '아직 적용된 지식이 없습니다. 소스 분석이 끝난 뒤 질문하세요.':
     'No knowledge has been applied yet. Ask after source analysis finishes.',
