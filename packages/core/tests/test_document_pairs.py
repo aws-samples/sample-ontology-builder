@@ -506,3 +506,116 @@ def test_two_sound_references_to_one_entity_are_not_interchangeable():
     bindings = view.concepts[0].bindings
     bindings.append(bindings[1].model_copy(update={"columns": ["location"], "join": edge.id}))
     assert group_hint(view, h) == {}
+
+
+def entity_link():
+    from core.knowledge.model import ConceptBinding
+
+    view, _, _ = local_average()
+    facts, child = view.tables
+    child.columns[1].label = "Warehouse"
+    owner = table(
+        "shop.registry",
+        [column("code", "string", "identifier")],
+        key_columns=["code"],
+        key_verified=True,
+    )
+    view.tables.append(owner)
+    facts.columns[0].source_description = "Key matching code from registry (FK)."
+    child.columns[0].source_description = "References registry(code)."
+    for left, right, a, b in (
+        (child, owner, "item", "code"),
+        (facts, owner, "sku", "code"),
+        (owner, facts, "code", "sku"),
+    ):
+        edge = join(left.id, right.id, (a, b))
+        edge.parent_unique = True
+        if left != child:
+            edge.cardinality = "1:1"
+        edge.verification = view.joins[0].verification.model_copy(
+            update={
+                "signature": signature(edge.pairs, []),
+                "child_types": {a: "string"},
+                "parent_types": {b: "string"},
+            }
+        )
+        view.joins.append(edge)
+    bindings = view.concepts[0].bindings
+    bindings[1].join = view.joins[1].id
+    bindings[1].identity_scope = "registry"
+    bindings.append(
+        ConceptBinding(table=owner.id, columns=["code"], identity=True, identity_scope="registry")
+    )
+    return view
+
+
+def test_subject_entity_in_a_separate_table_survives_only_while_verified():
+    from test_calculation_reading import Writes
+
+    from core.query.document_calculation import read
+    from core.query.document_pairs import bind_pair
+
+    view = entity_link()
+    _, d, _ = example()
+    quote = "Count each article once per warehouse even if its links repeat."
+    d.quotes = [quote]
+    item = record(quote)
+    d.calculation = read(
+        Writes(item, item | {"repeat_weight": "unchanged"}), "m", view, d, [], "catalog"
+    )
+    pair = d.calculation.pair
+    assert pair is not None and pair.relation == view.joins[0].id
+    assert bind_pair(view, d, [], pair.words) == pair
+    view.tables.pop()
+    assert bind_pair(view, d, [], pair.words) is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda v: v.joins.pop(0),
+        lambda v: v.joins.pop(1),
+        lambda v: v.joins.pop(2),
+        lambda v: v.joins.pop(3),
+        lambda v: setattr(v.joins[3].verification, "child_sampled", True),
+        lambda v: setattr(v.joins[2], "cardinality", "N:1"),
+        lambda v: setattr(
+            v.tables[0].columns[0], "source_description", "code from registry (not an FK)"
+        ),
+        lambda v: setattr(
+            v.tables[1].columns[0], "source_description", "References registry(other)."
+        ),
+        lambda v: setattr(v.concepts[0].bindings[1], "identity_scope", "issuer"),
+        lambda v: setattr(v.concepts[0].bindings[0], "aligned", False),
+    ],
+)
+def test_coincident_keys_cannot_replace_evidence_of_the_entity(change):
+    from core.knowledge.document_definitions import PairWords
+    from core.query.pair_evidence import identifies
+
+    view = entity_link()
+    pair = PairWords.model_validate(record("Each product once per warehouse.")["pair"])
+    assert identifies(view, "shop.items", pair)
+    change(view)
+    assert not identifies(view, "shop.items", pair)
+
+
+def test_subject_name_does_not_choose_between_two_foreign_keys():
+    from core.knowledge.document_definitions import PairWords
+    from core.query.pair_evidence import identifies
+
+    view, _, _ = local_average()
+    child = view.tables[1]
+    child.columns[1].label = "Warehouse"
+    pair = PairWords.model_validate(record("Each product once per warehouse.")["pair"])
+    assert identifies(view, "shop.items", pair)
+    child.columns.append(child.columns[0].model_copy(update={"name": "replacement"}))
+    edge = view.joins[0].model_copy(deep=True)
+    edge.pairs = [("replacement", "sku")]
+    edge.id = "alternate"
+    edge.verification.signature = signature(edge.pairs, [])
+    edge.verification.child_types = {"replacement": "string"}
+    view.joins.append(edge)
+    bindings = view.concepts[0].bindings
+    bindings.append(bindings[1].model_copy(update={"columns": ["replacement"], "join": edge.id}))
+    assert not identifies(view, "shop.items", pair)

@@ -7,6 +7,7 @@ from functools import cache
 from core.knowledge.document_definitions import PairWords
 from core.knowledge.forms import basis
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
+from core.query.subject_evidence import subject_names
 
 
 def _names(column: ColumnKnowledge) -> Iterator[str]:
@@ -38,6 +39,7 @@ def identifies(view: KnowledgeSnapshot, parent: str, words: PairWords) -> bool:
         names.update(n.strip().casefold() for n in _names(col) if len(n.strip()) > 1)
         return {span for name in names for span in spans(name)}
 
+    aliases = subject_names(view, parent)
     choices: set[tuple[str, str, str]] = set()
     for edge in view.joins:
         if edge.parent_table != parent or len(edge.pairs) != 1:
@@ -47,7 +49,13 @@ def identifies(view: KnowledgeSnapshot, parent: str, words: PairWords) -> bool:
             continue
         ref = edge.pairs[0][0]
         subject = next((c for c in child.columns if c.name == ref), None)
-        if subject is None or not (located := mentions(child.name, subject)):
+        if subject is None:
+            continue
+        located = mentions(child.name, subject)
+        for alias in aliases.get((child.id, ref), set()):
+            if len(alias.strip()) > 1:
+                located.update(spans(alias.strip().casefold()))
+        if not located:
             continue
         for group in child.columns:
             if group.name == ref or group.role != "identifier":
