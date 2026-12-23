@@ -38,6 +38,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from itertools import pairwise
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -59,7 +60,7 @@ from core.knowledge.written_scales import swapped
 from core.prompts import text
 from core.query.context import converse_within
 from core.query.document_held import document_id
-from core.query.document_statements import said
+from core.query.document_statements import folded, written
 from core.query.held import HeldDefinition
 from core.query.plan.expression import exact
 from core.query.plan.held import _walk, literals, said_numbers, written_numbers
@@ -901,14 +902,27 @@ def _scale_words(
 ) -> list[str]:
     """The words a scale is held to, quotes and original formulas only: an analyst's
     paraphrase alone is insufficient to assert which number goes with a category. The
-    definition's own where they write every category and every number of it, in whatever
-    sentence: one it names may score the same codes the other way ("unlike Upkeep credit")."""
+    definition's own where a sentence of them writes each category with a number of it: one it
+    names may score the same codes the other way ("unlike Upkeep credit")."""
     own, others = (
         [text for o in of for text in (*o.quotes, o.formula) if text] for of in ([d], named)
     )
-    numbers = {exact(abs(n)) for n in scores.values()}
-    its_own = all(said(v, own) for v in scores) and numbers <= said_numbers("\n".join(own))
-    return own if its_own else own + others
+    sentences = [x for text in own for x in re.split(r"(?<=[.!?])\s+|[\n;\u3002]", text)]
+    return own if any(_scores(x, scores) for x in sentences) else own + others
+
+
+def _scores(sentence: str, scores: Mapping[str, float]) -> bool:
+    """Whether a sentence writes each category once and one number of the scale with it, before
+    or after each ("a Low grade adds 1 and a High grade adds 3"): "each Low or High grade
+    machine with 1 repair in the last 3 months" scores neither."""
+    said, numbers = folded(sentence), {exact(abs(n)) for n in scores.values()}
+    places = [[*at.finditer(said)] for v in scores if (at := written(v)) is not None]
+    if not all(len(found) == 1 for found in places):
+        return False
+    edges = sorted((m.start(), m.end()) for [m] in places)
+    after = [said[a:b] for a, b in pairwise([*(start for start, _ in edges), len(said)])]
+    before = [said[a:b] for a, b in pairwise([0, *(end for _, end in edges)])]
+    return any(all(len(said_numbers(x) & numbers) == 1 for x in part) for part in (after, before))
 
 
 def _values(

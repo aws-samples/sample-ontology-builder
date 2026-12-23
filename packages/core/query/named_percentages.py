@@ -8,8 +8,10 @@ which:
 
 - two counts, or the amounts of two things in one unit (the nights sold over the nights a room
   could be, the pallets held over what a store can hold): a fraction;
-- an amount over the things of another table (the nights sold over the rooms' days, each a row):
-  a fraction where the amount's unit is known, and is no percentage;
+- an amount over the things of another table (the nights sold over the rooms' days, each a row),
+  or one made of more numbers than the amount it is over (a rate weighted by a table's sales,
+  over the sales another table adds up): a fraction where the amount's unit is known, and is no
+  percentage;
 - a mean of numbers its rows hold (their sum over the count of those rows, or weighted by what
   is added up below): in the unit of those numbers, a fraction only where each row's is one by
   itself (1 where a condition holds, else 0; one column over another);
@@ -92,8 +94,8 @@ def _parts_of_one(snapshot: KnowledgeSnapshot, above: _Side, below: _Side) -> bo
         # rest of each row's number.
         rest = mine - theirs
         return all(_alone(snapshot, f) for f in above.factors if _written(f) in rest)
-    if below.counted and above.percent is None:
-        return False
+    if above.percent is None and (below.counted or len(above.factors) > len(below.factors)):
+        return False  # what its rows' number is of is not known, a percent perhaps
     return bool(above.percent) == bool(below.percent)
 
 

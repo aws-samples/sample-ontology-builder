@@ -36,6 +36,7 @@ SHIFT = table(
         column("state", "string", "code", values=["done", "late", "void"]),
         column("uptime_pct", "double", "measure", unit="%"),
         column("score", "double", "measure"),  # its unit is not known
+        column("crates", "double", "measure"),  # nor is its
         column("hours", "double", "measure", unit="hours"),
         column("open_hours", "double", "measure", unit="hours"),
     ],
@@ -157,8 +158,9 @@ NOT_VOID = Condition(table="yard.shift", column="state", op="!=", value="void")
         (total(op("/", of("hours"), of("open_hours"))), rows()),
         (total(op("*", of("hours"), one_when("done"))), total("hours")),
         (total(op("*", op("/", of("score"), of("open_hours")), of("hours"))), total("hours")),
-        # An amount of a known unit over the rows of another table.
+        # An amount of a known unit over the rows of another table, and one amount over one.
         (total("hours"), rows("yard.dock")),
+        (total("crates"), total("room_hours", "yard.dock")),
     ],
 )
 def test_a_fraction_named_a_percentage_is_shown_as_one(above, below):
@@ -181,6 +183,8 @@ def test_a_fraction_named_a_percentage_is_shown_as_one(above, below):
         (total("score"), total("dock_id", aggregation="count_distinct")),
         (total("score"), rows("yard.dock")),
         (total(op("*", of("score"), of("hours"))), total("hours")),
+        # Weighted by its rows' own number, over what another table adds up (65 as 6,500%).
+        (total(op("*", of("score"), of("crates"))), total("room_hours", "yard.dock")),
         # More than one by a row's own number, and a number with no other column under it.
         (total(one_when("done", otherwise=3)), rows()),
         (total(op("/", of("score"), num(10))), rows()),

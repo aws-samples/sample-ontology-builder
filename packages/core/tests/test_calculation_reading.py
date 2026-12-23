@@ -466,6 +466,20 @@ def test_a_scale_is_held_to_the_definition_s_own_words_before_those_it_names():
     credit = definition("Upkeep credit", "Upkeep credit (grade: Low=3, High=1).")
     sentence = "Wear risk: a Low grade adds 1 and a High grade adds 3, unlike Upkeep credit."
     assert held(definition("Wear risk", sentence), points(1, 3), credit).figure is not None
+    # A number before each says it as well, and a word nothing is written between it and what
+    # attaches to it; both numbers somewhere, with neither category, do not.
+    for scored in (
+        "Wear risk: 1 for a Low grade and 3 for a High grade, unlike Upkeep credit.",
+        "Wear risk: Low는 1점, High는 3점이다. Upkeep credit와 반대다.",
+    ):
+        assert held(definition("Wear risk", scored), points(1, 3), credit).figure is not None
+    for chance in (
+        "Wear risk: Upkeep credit of a Low or High grade machine with 1 repair in 3 months.",
+        "Wear risk: Upkeep credit. Low and High grades alike. Over 3 months. At least 1 repair.",
+        "Wear risk: Upkeep credit of a Low grade with 1 repair, of a High grade, a Low one too, 3.",
+    ):
+        assert held(definition("Wear risk", chance), points(3, 1), credit).figure is not None
+        assert faults(definition("Wear risk", chance), points(1, 3), credit) == ["value_swapped"]
     # Written as a list, it is what the reading is held to, whatever the other's is.
     listed = definition("Wear risk", "Wear risk (grade: Low=1, High=3), unlike Upkeep credit.")
     assert held(listed, points(1, 3), credit).figure is not None
