@@ -293,10 +293,12 @@ def _length_said(r: RelativePeriod, question: str | None, edits: bool) -> bool:
 def _length_told(words: str) -> bool:
     """Whether the person told this length of a question asked back (told_parts.told_here):
     its number whole (7일 is not 27일's, nor 1년 2021년's), and no day of a date (7월 7일)."""
-    from core.query.told_parts import told_here
+    from core.query.told_parts import told_here, unnumbered
 
     said = _saying(words)
-    return any(said.search(re.sub(r"\s+", "", _DATED.sub(" / ", told))) for told in told_here())
+    # A numbered reply ("1. 90일") writes no date.
+    lengths = (_DATED.sub(" / ", unnumbered(told)) for told in told_here())
+    return any(said.search(re.sub(r"\s+", "", told)) for told in lengths)
 
 
 def _saying(words: str) -> re.Pattern[str]:

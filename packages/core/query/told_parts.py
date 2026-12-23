@@ -91,6 +91,9 @@ _WILDCARDS = "%"
 _TRAILING = ".,;:!?\u3002\u3001\uff0c"
 # A person's own reply kept beside the reading of it (terms.with_words).
 _OPEN, _CLOSE = "«", "»"
+# Each of them a meaning holds: a word answered twice joins its meanings in order (" · ",
+# application question_terms).
+_BESIDE = re.compile(rf"\n{_OPEN}(.+?){_CLOSE}(?= · |\Z)", re.S)
 _SHOWN = 160
 # A run of digits in a column's name (tempvar24h, q3_sales): what the name writes of a
 # number, its letters around it no part of it.
@@ -342,6 +345,13 @@ def reply_of(meaning: str) -> str:
     return meaning.strip()
 
 
+def replies_of(meaning: str) -> tuple[str, ...]:
+    """Each of the person's replies a term's meaning holds, in their own words, the oldest
+    first (reply_of: the newest). A word answered twice keeps both: how far back "recently"
+    goes, then the date it is counted on."""
+    return tuple(said.strip() for said in _BESIDE.findall(meaning)) or (meaning.strip(),)
+
+
 def current_replies() -> tuple[str, ...]:
     """This question's replies in the person's own words, excluding selected proposals."""
     current = [a for a in _answered.get() if not a.earlier and a.meaning]
@@ -351,7 +361,7 @@ def current_replies() -> tuple[str, ...]:
 
 
 def told_here() -> tuple[str, ...]:
-    """What the person told of this question, in their own words (reply_of): in reply to what
+    """What the person told of this question, in their own words (replies_of): in reply to what
     it asked back, or in a turn before it of a word it says. A question is recorded as first
     asked: a period given in a reply is in these alone ("how far back is recently?", "the
     past year"). A model's reading of a reply is none of theirs."""
@@ -360,8 +370,9 @@ def told_here() -> tuple[str, ...]:
         dict.fromkeys(
             words
             for a in _answered.get()
-            if (words := reply_of(a.meaning))
-            and (not a.earlier or bool(asked and _asks_for(a.term, asked[0])))
+            if not a.earlier or (asked and _asks_for(a.term, asked[0]))
+            for words in replies_of(a.meaning)
+            if words
         )
     )
 
@@ -461,11 +472,17 @@ def _opened(words: str, at: int) -> bool:
     return before.count("(") > before.count(")")
 
 
-def stated(words: str) -> list[float]:
-    """Numbers the definition requires, apart from list markers and replaced settings."""
+def unnumbered(words: str) -> str:
+    """The words with each number marking an item of a list they make left blank: it numbers
+    the words after it, and is no value of theirs."""
     active = _CLOSED.sub(lambda m: m[0] if _opened(words, m.start()) else " " * len(m[0]), words)
     active = _ITEM_MARK.sub(lambda m: " " * len(m[0]), active)
-    active = _BOLD_ITEM.sub(lambda m: " " * len(m[0]), active)
+    return _BOLD_ITEM.sub(lambda m: " " * len(m[0]), active)
+
+
+def stated(words: str) -> list[float]:
+    """Numbers the definition requires, apart from list markers and replaced settings."""
+    active = unnumbered(words)
     if not (edits := list(_SUPERSEDED.finditer(active))):
         return numbers(active)
     # A quoted example or command remains evidence as written. A change only removes
@@ -1241,9 +1258,17 @@ def said(
         for d in definitions
         if _unspaced(words) in _unspaced(d.words)
         for n in numbers(words)
+        # Told of something else as well ("the last 90 days, over 90 orders"), it is not
+        # the period's alone.
+        if n not in stated(_without(words, d.words))
     }
     found = [u for u in found if u.kind != "number" or (u.term, u.missing) not in of_period]
     return [*(u.note() for u in found), *assumed(definitions, sql)]
+
+
+def _without(words: str, told: str) -> str:
+    """What was told besides `words`, their spacing aside."""
+    return re.sub(r"\s*".join(map(re.escape, _unspaced(words))), " ", told, flags=re.I)
 
 
 def assumed(definitions: Sequence[Told], sql: str) -> list[Note]:

@@ -9,10 +9,11 @@ import pytest
 
 from application.knowledge.change_store import InMemoryChangeRepository
 from application.questions.question_store import KnowledgeAdded, Question, TermAnswer
-from application.questions.question_terms import answered_words, proposed
+from application.questions.question_terms import _add_term, answered_words, proposed
 from core.knowledge.model import Assumption, TermKnowledge
 from core.query.answer import Answer
 from core.query.spec import Clarification
+from core.query.told_parts import beside, replies_of
 
 WHEN = datetime(2026, 12, 4, tzinfo=UTC)
 
@@ -76,3 +77,12 @@ def test_an_answer_to_knoria_s_proposals_is_sent_as_agreed_or_as_offered_and_nev
     assert carried.model_dump(mode="json")["assumption"]["agreed"] == offered[0]
     with pytest.raises(ValueError, match="never taught"):
         proposed(InMemoryChangeRepository(), "p", 1, agreed)
+
+
+def test_a_word_answered_twice_keeps_both_replies_as_the_person_s_own_words():
+    terms: dict[str, TermKnowledge] = {}
+    _add_term(terms, _term("recently", beside("the last 90 days", "90 days please")))
+    _add_term(terms, _term("recently", beside("by the payment date", "by payment date")))
+    assert replies_of(terms["recently"].meaning) == ("90 days please", "by payment date")
+    # Words with no reading beside them are the person's as they stand.
+    assert replies_of("90 days") == ("90 days",)

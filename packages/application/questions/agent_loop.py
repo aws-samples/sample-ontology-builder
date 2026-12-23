@@ -537,9 +537,9 @@ class AgentLoop:
             if missing:
                 line += ": " + "; ".join(missing)
             turn.text += "\n\n" + line
-            if shown := getattr(turn, "published_sections", None):
+            if missing and (shown := getattr(turn, "published_sections", None)):
                 # A page that was sent sections shows them alone: the line is one more,
-                # after them.
+                # after them. A review that failed names nothing to say there.
                 shown.append(
                     PublishedSection(
                         id=f"{turn.composition_id}:{len(shown)}",

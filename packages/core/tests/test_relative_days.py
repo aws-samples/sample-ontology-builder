@@ -1218,6 +1218,15 @@ YEAR = (D(2025, 7, 29), D(2026, 7, 28))
         (("last_n_months", 12), "past 1 year", "4. Recently: the past 1 year.", YEAR),
         (("last_n_months", 12), "지난 1년", "실패는 FAILED입니다. 지난1년으로 봐 주세요.", YEAR),
         (("last_n_days", 90), "90日間", "直近90日間です", (D(2026, 4, 30), D(2026, 7, 28))),
+        # Numbered as an answer to several words: no date ("1. 90").
+        (("last_n_days", 90), "90일", "1. 90일", (D(2026, 4, 30), D(2026, 7, 28))),
+        (("last_n_months", 12), "12개월", "1. 12개월\n2. 취소 제외", YEAR),
+        (("last_n_days", 90), "90 days", "1. 90 days 2. exclude the cancelled ones",
+         (D(2026, 4, 30), D(2026, 7, 28))),
+        # Told, then told of again: both replies are the person's.
+        (("last_n_days", 90), "90일",
+         beside("최근 90일을 뜻한다", "90일로요") + " · " + beside("올린 날로 센다", "올린 날이요"),
+         (D(2026, 4, 30), D(2026, 7, 28))),
     ],
 )  # fmt: skip
 def test_a_length_told_when_recent_was_asked_back_is_the_person_s(asked, length, reply, days):
@@ -1268,6 +1277,9 @@ def test_days_and_a_year_told_in_a_reply_are_stated():
         ("신규 고객", "2026년 7월 27일 이후 가입", "7일", False),
         ("신규 고객", "2026년 7월 7일 이후 가입", "7일", False),
         ("구형 모델", "2021년 이전에 나온 모델", "1년", False),
+        # A reading beside each of two replies that say no length.
+        ("최근", beside("최근 7일로 읽었다", "알아서요") + " · " + beside("올린 날", "올린 날이요"),
+         "7일", False),
     ],
 )  # fmt: skip
 def test_a_length_is_told_by_the_person_of_this_question_whole(term, meaning, length, earlier):
@@ -1333,7 +1345,15 @@ def test_a_reply_s_length_reaches_the_sql_that_runs(asked, length, reply, first)
     assert "told.number_unheld" not in {n.code for n in found.notes}
 
 
-def test_a_number_told_beside_the_length_is_still_said_unheld():
+@pytest.mark.parametrize(
+    ("reply", "number"),
+    [
+        ("최근 90일이고, 77건이 넘는 나라만요", "77"),
+        # The same number as the length's, of something else.
+        ("최근 90 일이고, 90건이 넘는 나라만요", "90"),
+    ],
+)
+def test_a_number_told_beside_the_length_is_still_said_unheld(reply, number):
     written = by_country(period_relative=rel("last_n_days", 90, length="90일"))
     found = answer(
         ASKED_BACK,
@@ -1341,13 +1361,11 @@ def test_a_number_told_beside_the_length_is_still_said_unheld():
         client=FakeModel(written.model_dump(mode="json")),
         model_id="m",
         run_sql=lambda *a: result_rows(),
-        answered=[
-            {"term": "최근", "meaning": "최근 90일이고, 77건이 넘는 나라만요", "asked": "meaning"}
-        ],
+        answered=[{"term": "최근", "meaning": reply, "asked": "meaning"}],
         today=WED,
     )
     unheld = [n for n in found.notes if n.code == "told.number_unheld"]
-    assert [n.params["number"] for n in unheld] == ["77"]
+    assert [n.params["number"] for n in unheld] == [number]
 
 
 def test_a_question_changing_an_answer_keeps_the_length_it_was_over():

@@ -366,6 +366,31 @@ def test_what_was_shown_as_it_was_written_is_never_asked_again(app, client, as_u
     assert all(s == ended["published_sections"][: len(s)] for s in shown)
 
 
+def test_a_review_that_fails_leaves_no_heading_with_nothing_after_it(app, client, as_user):
+    """It names no part of the question: a finished answer ended with a section saying only
+    that requested parts were not verified yet, and not which."""
+
+    class Failing(Reviewer):
+        def converse(self, **request):
+            self.asked += 1
+            raise RuntimeError("ThrottlingException")
+
+    p = project(app, client, as_user)
+    doc = document(app, p)
+    price = {"text": "The published price is 10 USD.", "references": [doc.id]}
+    model = Told(
+        doc.id,
+        tool("get_document_evidence", {"document_id": doc.id, "segment_index": 0}, "read"),
+        tool("begin_answer", {"procedure_asked": False}, "begin"),
+        compositions=[([price], {"procedure_asked": True})],
+    )
+    model.client = Failing(doc.id)
+    receipt = create(client, as_user, p, question="At what price?")
+    ended = snapshots(run(app, model, p, receipt["turn"]["id"]))[-1]
+    assert ended["status"] == "completed" and model.client.asked == 1
+    assert [s["text"] for s in ended["published_sections"]] == [price["text"]]
+
+
 def test_a_queued_section_newer_than_the_read_checkpoint_is_rechecked_before_delivery(
     app, client, as_user, monkeypatch
 ):
