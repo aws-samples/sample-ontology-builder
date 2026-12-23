@@ -1618,6 +1618,12 @@ def test_rows_kept_for_the_asker_s_elsewhere_are_not_held_by_the_price_s_too():
     held, rows = _asked(known, _worth(STOCK), rows_in=[sold])
     assert held.filters == [] and [c.column for c in held.rows_in[0].filters] == ["customer_id"]
     assert rows == [(530,)] and _told(known, held) == ["sales"]
+    # The same of a figure alone, the others of the stock being those the goods say; of one scope
+    # where it is read against one of them.
+    own = _worth(STOCK).model_copy(update={"rows_in": [sold], "label": "sold"})
+    assert _asked(known, own)[1] == [(530,)]
+    assert _asked(known, own, _worth(STOCK), _count(STOCK))[1] == [(530, 30, 1)]
+    assert _asked(known, own, _worth(STOCK), _made("ratio"))[1] == [(530, 544, 0.974265)]
     # What they did not sell is not said to be anyone's: the goods say whose it is.
     unsold = sold.model_copy(update={"present": False})
     held, _ = _asked(known, _worth(STOCK), rows_in=[unsold])

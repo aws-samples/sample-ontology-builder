@@ -523,11 +523,11 @@ def _numbered(
     that counts, as JSON. Rows another table of the term says whose they are of are the asker's
     by it, whoever owns what they name (its sale of a shared product): the sales themselves, the
     lines each of a sale, whether the sales are read or not, and rows kept for theirs elsewhere
-    (rows_in, during). None is left out for the price's. Of rows the term says nothing else of,
-    the ones naming a thing of the asker's are counted, alike by every figure of those rows (an
-    amount and the count beside it), and by no figure of other rows: so not where one is read
-    against theirs (an amount over the number of orders), whose two sides would be of two
-    scopes."""
+    (rows_in, a figure's own or the question's, during). None is left out for the price's. Of
+    rows the term says nothing else of, the ones naming a thing of the asker's are counted, alike
+    by every figure of those rows (an amount and the count beside it), and by no figure of other
+    rows: so not where one is read against theirs (an amount over the number of orders), whose two
+    sides would be of two scopes."""
     level: QuerySpec | InnerQuery = spec if spec.over is None else spec.over
     held = {r.table for t, r in default_filters(snapshot) if t.term == term.term}
     kept = {r.table for r in level.rows_in if r.present}
@@ -541,10 +541,14 @@ def _numbered(
         for i, m in enumerate(level.measures)
         if m.derive is None and m.labels is None
     }
+    told = {
+        i for i in sides if any(r.present and r.table in held for r in level.measures[i].rows_in)
+    }
     read = {
         i: paths
         for i in sides
-        if (paths := _paths_read(at["measures"][i].get("expression"), ref.table or ""))
+        if i not in told
+        and (paths := _paths_read(at["measures"][i].get("expression"), ref.table or ""))
     }
     on: dict[int, list[list[str]]] = {}
     for table in dict.fromkeys(sides[i][0] for i in read):
@@ -553,7 +557,8 @@ def _numbered(
         own = {i: paths for i, paths in read.items() if sides[i][0] == table}
         first, *others = own.values()
         alike = all(paths == first for paths in others)
-        on |= {i: first for i, (t, _) in sides.items() if t == table} if alike else own
+        of = [i for i, (t, _) in sides.items() if t == table and i not in told]
+        on |= dict.fromkeys(of, first) if alike else own
     together = _read_together(spec)
     while on:
         first = next(iter(on.values()))
