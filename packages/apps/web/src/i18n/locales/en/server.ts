@@ -1065,6 +1065,10 @@ export default {
     'Only a review candidate made from a saved analysis can be prepared again.',
   '소스나 분석이 바뀌었습니다. 최신 분석의 후보를 확인해 주세요.':
     'The source or analysis changed. Check the candidate of the latest analysis.',
+  '검토할 계산 기준이 변경되었습니다. 다시 확인해 주세요.':
+    'The calculation rule has changed. Review it again.',
+  '현재 문서와 지식에서 이 계산 기준을 적용할 수 없습니다.':
+    'This rule cannot be applied with the current document and project knowledge.',
   '현재 적용된 지식이 없습니다.': 'There is no knowledge applied yet.',
   '후보 준비 기록이 없습니다.': 'There is no record of the candidate preparation.',
   '후보 준비 작업이 끝났거나 기한이 지났습니다.':
