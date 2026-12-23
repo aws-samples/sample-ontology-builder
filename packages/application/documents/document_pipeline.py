@@ -1543,34 +1543,60 @@ class DocumentPipeline:
     def _bearings_left(
         self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
     ) -> None:
-        """What is left to read of what the document's rules bear on, and its calculations
-        with it, after all its publish or registration owes. A read that fails leaves the
-        document as it was published."""
-        if not self._rules_ahead(document, analysis):
+        """What is left to read of what the document's rules bear on, and with it its
+        calculations and those of the documents it may change, after all its publish or
+        registration owes. A read that fails leaves the document as it was published."""
+        ahead = self._rules_ahead(document, analysis)
+        if not ahead and not self._changed_by(document):
             return
         try:
             if self.start_bearings is not None:
                 self.start_bearings(document.project_id, document.id)
                 return
-            self._read_bearings(document, analysis, remaining_s)
+            if ahead:
+                self._read_bearings(document, analysis, remaining_s)
         except Exception:
             log.exception("what the rules of %s bear on was not read", document.id)
         if self.start_bearings is None:
             self._calculate(document, remaining_s)
 
+    def _changed_by(self, document: Document) -> list[str]:
+        """The other documents whose figures this one may change, read again with its rules
+        (document_definitions.counted_with); none where more are than one is read with."""
+        from application.documents.calculation_readings import MOST_TOLD
+
+        if self.expansion is None or not (self.document_calculations and self.document_bearings):
+            return []
+        try:
+            found = self.expansion.counted_with(document)
+        except Exception as error:
+            log.warning("document.calculations_beside error=%s", type(error).__name__)
+            return []
+        return found if len(found) <= MOST_TOLD else []
+
     def _calculate(self, document: Document, remaining_s: Callable[[], float]) -> bool:
         """The document's calculations, read with what its rules bear on once that is read,
-        onto its definitions as they are registered. Whether the time was too short for some.
-        A read that fails leaves its definitions their words."""
-        reader = self._calculations(document, remaining_s)
-        if self.expansion is None or reader is None:
+        onto its definitions as they are registered; then those of the documents it may
+        change, whose rules are read. Whether the time was too short for some. A read that
+        fails leaves the definitions their words."""
+        if self.expansion is None:
             return False
-        try:
-            self.expansion.calculate(document, reader)
-        except Exception as error:
-            log.warning("document.calculations_skipped error=%s", type(error).__name__)
-            return False
-        return reader.left > 0
+        left = 0
+        for at in [document.id, *self._changed_by(document)]:
+            of = self.documents.get(document.project_id, at)
+            if of is None or of.status != "analyzed" or of.analysis_version is None:
+                continue
+            reader = self._calculations(of, remaining_s)
+            if reader is None:
+                continue
+            try:
+                analysis = load_analysis(self.files, of.project_id, at, of.analysis_version)
+                if at == document.id or not self._rules_ahead(of, analysis):
+                    self.expansion.calculate(of, reader)
+                    left += reader.left
+            except Exception as error:
+                log.warning("document.calculations_skipped error=%s", type(error).__name__)
+        return left > 0
 
     def _read_bearings(
         self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
@@ -1598,9 +1624,9 @@ class DocumentPipeline:
         document_id: str,
         remaining_s: Callable[[], float] = lambda: math.inf,
     ) -> dict[str, Any]:
-        """What is left to read of what a published document's rules bear on, then its
-        calculations with it, read in an invocation of its own (start_bearings). `more`: the
-        time ran out with some left."""
+        """What is left to read of what a published document's rules bear on, then with it
+        its calculations and those it may change, read in an invocation of its own
+        (start_bearings). `more`: the time ran out with some left."""
         from application.documents.statement_bearings import CALL_RESERVE_S, left_of
 
         document = self.documents.get(project_id, document_id)
@@ -1609,12 +1635,13 @@ class DocumentPipeline:
             or document.status != "analyzed"
             or document.analysis_version is None
             or not self.document_bearings
-            or self._by_code(document)
         ):
             return {"document": document_id, "skipped": "not analyzed"}
-        analysis = load_analysis(self.files, project_id, document_id, document.analysis_version)
-        self._read_bearings(document, analysis, remaining_s)
-        more = remaining_s() < CALL_RESERVE_S and bool(left_of(self.files, analysis).parts)
+        more = False
+        if not self._by_code(document):
+            analysis = load_analysis(self.files, project_id, document_id, document.analysis_version)
+            self._read_bearings(document, analysis, remaining_s)
+            more = remaining_s() < CALL_RESERVE_S and bool(left_of(self.files, analysis).parts)
         if not more:
             more = self._calculate(document, remaining_s)
         return {"document": document_id, "more": more}

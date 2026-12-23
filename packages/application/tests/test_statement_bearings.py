@@ -382,10 +382,20 @@ def pipeline_of(client: Any, reading: str = "", **held: Any) -> tuple[DocumentPi
 class Registry:
     """The definitions' registry, noting in `done` each registration, "with calculations"
     where they are read with it, and the calculations read after it. `left`: how many the
-    time is too short for, one round after another."""
+    time is too short for, one round after another. `changes`: the other documents whose
+    figures the published one may change."""
 
-    def __init__(self, done: list[str], fails: bool = False, left: Sequence[int] = ()) -> None:
-        self.done, self.fails, self.left = done, fails, list(left)
+    def __init__(
+        self,
+        done: list[str],
+        fails: bool = False,
+        left: Sequence[int] = (),
+        changes: Sequence[str] = (),
+    ) -> None:
+        self.done, self.fails, self.left, self.changes = done, fails, list(left), list(changes)
+
+    def counted_with(self, _document: Document) -> list[str]:
+        return self.changes
 
     def document(self, _d: Document, _a: DocumentAnalysis, *, comparer: Any, **_: Any) -> None:
         read = comparer.calculations is not None
@@ -393,8 +403,8 @@ class Registry:
         if self.fails:
             raise RuntimeError("the registry did not answer")
 
-    def calculate(self, _document: Document, calculations: Any) -> int:
-        self.done.append("calculated")
+    def calculate(self, document: Document, calculations: Any) -> int:
+        self.done.append("calculated" if document.id == "d" else f"calculated {document.id}")
         if self.fails:
             raise RuntimeError("the registry did not answer")
         calculations.left = self.left.pop(0) if self.left else 0
@@ -440,6 +450,34 @@ def test_the_calculations_are_read_in_the_round_after_the_last_of_the_rules():
     done.clear()
     pipeline, document = pipeline_of(Client(), document_bearings=False)
     pipeline.expansion = Registry(done)  # type: ignore[assignment]
+    pipeline._after_publish(document, BOOK)
+    assert done == ["registered with calculations"]
+
+
+def test_the_figures_a_document_may_change_are_read_again_with_its_rules(monkeypatch):
+    """Of another document published before it: one whose own rules are still to be read is
+    read with them, later, and one gone is none."""
+    done: list[str] = []
+    pipeline, document = pipeline_of(Client(), start_bearings=lambda *_: done.append("started"))
+    pipeline.expansion = Registry(done, changes=["a", "b", "gone"])  # type: ignore[assignment]
+    for other, version in (("a", 4), ("b", 5)):
+        pipeline.documents.put_new(
+            document.model_copy(update={"id": other, "analysis_version": version})
+        )
+        update = {"document_id": other, "version": version}
+        save_analysis(pipeline.files, BOOK.model_copy(update=update))
+    read_bearings(
+        pipeline.files, BOOK.model_copy(update={"document_id": "a", "version": 4}), Client, "m"
+    )
+    assert pipeline.bearings_round("p", "d") == {"document": "d", "more": False}
+    assert done == ["calculated", "calculated a"]
+    # Its own rules read already, a round is started for theirs alone.
+    done.clear()
+    pipeline._after_publish(document, BOOK)
+    assert done == ["registered with calculations", "started"]
+    # Of more documents than a figure is read with, none is read again.
+    done.clear()
+    pipeline.expansion.changes = [f"d{i}" for i in range(99)]  # type: ignore[attr-defined]
     pipeline._after_publish(document, BOOK)
     assert done == ["registered with calculations"]
 

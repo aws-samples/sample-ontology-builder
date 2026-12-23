@@ -1694,15 +1694,7 @@ def with_calculations(
     this document takes its own, unless it says something else by now. Nothing else of a
     card changes. How many rows were written."""
     project = document.project_id
-    rows: list[tuple[str, list[DocumentDefinition]]] = []
-    for prefix in (CONTEXT, f"{PENDING}{document.id}#"):
-        after = ""
-        while True:
-            page, following = records.page(project, prefix, 100, after)
-            rows += [(row.key, _of_row(row.key, row.data)) for row in page]
-            if following is None:
-                break
-            after = following
+    rows = _rows(records, project, f"{PENDING}{document.id}#")
     # One said on two cards is read once.
     held = {_said(d): d for _, found in rows for d in found if d.document_id == document.id}
     read = {
@@ -1720,6 +1712,51 @@ def with_calculations(
         if [calculated(d) for d in found] != found:
             count += _with_calculations(records, project, key, calculated)
     return count
+
+
+def counted_with(
+    records: ExpansionRepository, document: Document, current: KnowledgeSnapshot
+) -> list[str]:
+    """The other documents whose figures this one may change: each with a definition its
+    words compute that names a word of this document, or whose word this one's definitions
+    say. Such a figure is read with the rules of both (application/documents/
+    calculation_readings), and one read before this document was published no longer is."""
+    from core.query.document_calculation import named_in, told_by
+
+    said = [d for _, found in _rows(records, document.project_id, PENDING) for d in found]
+    ours = [d for d in said if d.document_id == document.id and d.word]
+    found: dict[str, None] = {}
+    for d in said if ours else []:
+        if (
+            d.document_id != document.id
+            and d.document_id not in found
+            and computed(d)
+            and (told_by(current, d, (), ours) or named_in(current, d, ours))
+        ):
+            found[d.document_id] = None
+    return list(found)
+
+
+def computed(d: DocumentDefinition) -> bool:
+    """Whether a definition's words say how it is computed: a figure, or a formula."""
+    return bool(d.word and (d.formula or d.kind == "metric") and not d.members)
+
+
+def _rows(
+    records: ExpansionRepository, project: str, pending: str
+) -> list[tuple[str, list[DocumentDefinition]]]:
+    """The rows of the cards and of the notes under `pending`, by key, with the definitions
+    each holds."""
+    rows: list[tuple[str, list[DocumentDefinition]]] = []
+    for prefix in (CONTEXT, pending):
+        after = ""
+        while True:
+            page, following = records.page(project, prefix, 100, after)
+            rows += [(row.key, _of_row(row.key, row.data)) for row in page]
+            if following is None:
+                break
+            after = following
+    return rows
 
 
 def _said(d: DocumentDefinition) -> str:

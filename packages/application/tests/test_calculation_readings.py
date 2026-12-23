@@ -6,15 +6,19 @@ import sys
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from application.artifacts import InMemoryArtifactStore
 from application.documents import calculation_readings as module
 from application.documents.calculation_readings import CalculationReader
+from application.documents.document_pipeline import DocumentPipeline
 from application.documents.document_store import (
     InMemoryDocumentFiles,
     InMemoryDocumentRepository,
+    load_analysis,
     save_analysis,
 )
 from application.documents.statement_bearings import bearings_key
@@ -23,9 +27,14 @@ from application.knowledge.document_definitions import (
     PENDING,
     _context,
     _keep_pending,
+    counted_with,
     with_calculations,
 )
+from application.knowledge.expansion_intake import ExpansionIntake
+from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
+from application.knowledge.identifier_store import InMemoryIdentifierRepository
+from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from core.documents.bearings import Bearing, DocumentBearings
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
@@ -350,6 +359,27 @@ def test_a_definition_that_says_something_else_by_then_is_left_its_words():
     assert d.formula == "distance * 2" and d.calculation is None
 
 
+def test_a_document_may_change_the_figures_that_say_its_words_or_whose_word_it_says():
+    records = InMemoryExpansionRepository()
+    for n, d in enumerate(
+        [
+            definition("Reach", "guide"),
+            definition("Load", "manual", "The Span of the crate, twice."),
+            definition("Pace", "notes"),
+            # No figure: what it means is no computing.
+            definition("Stop", "glossary", "A stop is where Reach ends.").model_copy(
+                update={"kind": "definition"}
+            ),
+            definition("Span", "memo"),
+            definition("Old way", "memo", "Reach was worked out by the old way."),
+        ]
+    ):
+        _keep_pending(records, "p", d.model_copy(update={"candidate_id": f"c{n}"}))
+    assert counted_with(records, published("memo"), KNOWN) == ["guide", "manual"]
+    assert counted_with(records, published("notes"), KNOWN) == []
+    assert counted_with(records, published("nothing"), KNOWN) == []
+
+
 def test_none_is_begun_past_the_time_a_publish_has_and_the_next_registration_goes_on(
     reader, monkeypatch
 ):
@@ -408,3 +438,63 @@ def test_a_reading_not_back_in_time_is_let_go_and_those_read_are_kept(reader, mo
         assert not released.is_set()
     finally:
         released.set()
+
+
+def test_a_memo_published_after_a_guide_changes_the_guide_s_figure(reader, monkeypatch):
+    """From the publication of one to that of the other: the guide's figure is held with its
+    own rules, is used no more once the memo says its word, and is held again with both."""
+    artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    publish_version(artifacts, versions, KNOWN, origin="t", applied="automatic", replaces=None)
+    records = InMemoryExpansionRepository()
+    registry = ExpansionRegistry(records, artifacts)
+
+    def converse(**_: Any) -> Any:
+        raise TimeoutError("only the calculations are read here")
+
+    pipeline = DocumentPipeline(
+        reader.documents,
+        reader.files,
+        artifacts,
+        versions,
+        "synthetic",
+        query_factory=lambda *_: pytest.fail("This test must not query a source"),
+        model_client=lambda: SimpleNamespace(converse=converse),
+        expansion=ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), versions),
+    )
+    asked = []
+
+    def read(_client, _model, _snapshot, d, _others, _shown, rules):
+        asked.append((d.word, [(r.says, r.of) for r in rules]))
+        distance = {"expression": {"column": {"table": "dw.moves", "column": "distance"}}}
+        made = {"table": "dw.moves", "aggregation": "sum", "label": d.word} | distance
+        by = module.dc.document_id(d.document_id, d.word)
+        held = {"id": by, "term": d.word, "kind": "measures", "table": "dw.moves", "words": "-"}
+        return ReadCalculation(held=held | {"measures": [made], "whole": True, "figure": None})
+
+    monkeypatch.setattr(module.dc, "read", read)
+
+    def publish(document: str, rules: dict[str, str], meaning: str = "") -> None:
+        ruled(reader, document, rules, meaning)
+        analysis = load_analysis(reader.files, "p", document, 1)
+        pipeline._after_publish(reader.documents.get("p", document), analysis)
+
+    def figures() -> dict[str, DocumentDefinition]:
+        notes = [n["definition"] for n in kept(records, PENDING)]
+        held = [DocumentDefinition.model_validate(n, context=STORED) for n in notes]
+        return {d.word: d for d in held}
+
+    off, may = "A move called off reaches nothing.", "From 1 May the reach is doubled."
+    publish("guide", {off: "Reach"})
+    first = figures()
+    assert asked == [("Reach", [(off, "")])]
+    assert module.dc.as_read(KNOWN, first["Reach"], list(first.values())) is not None
+    asked.clear()
+    reader.documents.put_new(published("memo").model_copy(update={"name": "Memo.pdf"}))
+    publish("memo", {may: "Old way"}, "Reach was worked out by the old way.")
+    now = figures()
+    # The figure as it was is one read without the memo.
+    assert module.dc.as_read(KNOWN, first["Reach"], list(now.values())) is None
+    assert ("Reach", [(off, ""), (may, "Memo.pdf")]) in asked
+    again = now["Reach"].calculation
+    assert again is not None and again.rules_of == {"guide": 1, "memo": 1}
+    assert module.dc.as_read(KNOWN, now["Reach"], list(now.values())) is not None

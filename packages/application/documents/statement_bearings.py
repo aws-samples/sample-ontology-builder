@@ -39,8 +39,8 @@ CALL_RESERVE_S = LONG_CALL_READ_S + 30
 WRITE_RESERVE_S = 20
 # The invocations one document's reading takes at most: MOST_CALLS parts, READ_AT_ONCE at a
 # time and each asked twice at most, are six calls one after another, two to an invocation
-# where each takes all the time it has; and one for its calculations, read after them. What is
-# left then waits for its next registration.
+# where each takes all the time it has; and one for its calculations and those it may change,
+# read after them. What is left then waits for its next registration.
 ROUNDS = 4
 
 

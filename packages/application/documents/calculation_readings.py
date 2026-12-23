@@ -5,7 +5,7 @@ statement_bearings.py, read first: document_pipeline), with those of another doc
 on a definition its words name or that say its word themselves, and with the names the documents
 give the catalog's codes. A document whose rules were not read is read by its definitions' own
 words. One that needs the rules of another document still to be read waits for them: it is read
-when its document is registered again."""
+once they are (document_pipeline._calculate)."""
 
 import logging
 import math
@@ -26,7 +26,7 @@ from application.documents.document_store import (
 from application.documents.in_time import in_time
 from application.documents.source_knowledge import Blocked, blocked_keys
 from application.documents.statement_bearings import load_bearings
-from application.knowledge.document_definitions import pending
+from application.knowledge.document_definitions import computed, pending
 from application.knowledge.expansion_store import ExpansionRepository
 from core.documents.bearings import DocumentBearings, parts_of
 from core.documents.definition_rules import Rule, rules_on, rules_saying
@@ -81,9 +81,7 @@ class CalculationReader:
     ) -> list[DocumentDefinition]:
         """Keep original order and candidate identity. No question-time model calls."""
         self.left = 0
-        targets = [
-            d for d in definitions if d.word and (d.formula or d.kind == "metric") and not d.members
-        ]
+        targets = [d for d in definitions if computed(d)]
         if not targets or not snapshot.tables:
             return definitions
         project = snapshot.project_id

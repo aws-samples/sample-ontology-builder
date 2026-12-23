@@ -277,6 +277,16 @@ class ExpansionIntake:
             return 0
         return with_calculations(self.registry.records, document, current, calculations)
 
+    def counted_with(self, document: Document) -> list[str]:
+        """The other documents whose figures this one may change
+        (document_definitions.counted_with)."""
+        from application.knowledge.document_definitions import counted_with
+
+        current = self._stored_snapshot(document)
+        if current is None:
+            return []
+        return counted_with(self.registry.records, document, current)
+
     def _stored_snapshot(self, document: Document):
         """The active knowledge as stored (its metric ids those questions read); None
         without one, or without the knowledge repository to read it from."""
