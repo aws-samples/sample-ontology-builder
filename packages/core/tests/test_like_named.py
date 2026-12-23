@@ -509,3 +509,48 @@ def test_the_same_column_names_used_in_a_different_calculation_are_not_the_formu
         wrong = outer.expression.model_copy(update=change)
         measure = outer.model_copy(update={"expression": wrong})
         assert spec_misread(known, QUESTION, spec.model_copy(update={"measures": [measure]}))
+
+
+def test_a_group_key_named_beside_a_tagged_formula_is_not_an_arithmetic_input():
+    from core.query.document_held import minted
+    from core.query.plan.held import placed
+
+    known = _built_on()
+    d = BUILT_ON.model_copy(
+        update={
+            "formula": "SGS = (1 - wobble_a / 10) * steadidx",
+            "named": [*BUILT_ON.named, (READINGS.id, "unit_id")],
+        }
+    )
+    known._document_definitions = [d]
+    held = minted(known, d).held
+    assert held and held.figure
+    requested = QuerySpec(
+        answerable=True,
+        dimensions=[
+            Dimension(table=READINGS.id, column="unit_id", label="Identifier"),
+            Dimension(table=READINGS.id, column="steadidx", label="Index"),
+        ],
+        measures=[
+            Measure(
+                table=READINGS.id,
+                aggregation="max",
+                expression=Expression(definition=held.id),
+                label="Score",
+            )
+        ],
+    )
+    spec = placed(requested, {held.id: held}).spec
+    assert not spec_misread(known, QUESTION, spec)
+    assert spec_misread(
+        known, QUESTION, spec.model_copy(update={"dimensions": spec.dimensions[1:]})
+    )
+    measure = spec.measures[0]
+    for diff in ({"held": None}, {"held": "doc:elsewhere@old"}, {"op": "/"}):
+        changed = measure.expression.model_copy(update=diff)
+        other = measure.model_copy(update={"expression": changed})
+        assert spec_misread(known, QUESTION, spec.model_copy(update={"measures": [other]}))
+    known._document_definitions = [
+        d.model_copy(update={"named": [*BUILT_ON.named, (READINGS.id, "wobble_b")]})
+    ]
+    assert spec_misread(known, QUESTION, spec)

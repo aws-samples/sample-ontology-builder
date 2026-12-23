@@ -232,6 +232,43 @@ def _input_extreme(
     )
 
 
+def _formula_with_key(snapshot: KnowledgeSnapshot, spec: QuerySpec, d: DocumentDefinition) -> bool:
+    """A named identifier can describe whose result to show, outside the arithmetic.
+
+    Require a current tagged calculation matching this very document, plus
+    an unmodified grouping column for every additional identifier it names.
+    """
+    if not d.formula or not any(m.expression and m.expression.held for m in spec.measures):
+        return False
+    from core.query.document_held import minted
+    from core.query.spec import Dimension
+
+    h = minted(snapshot, d, snapshot._document_definitions).held
+    if not h or not h.figure:
+        return False
+    inputs = set(h.figure.columns())
+    named = set(d.named)
+    if not inputs < named or not all(t == h.table for t, _ in named):
+        return False
+    keys = {
+        c.name
+        for t in snapshot.tables
+        if t.id == h.table
+        for c in t.columns
+        if c.role == "identifier"
+    }
+    displayed = {
+        (dim.table, dim.column)
+        for dim in spec.dimensions
+        if dim.column in keys
+        and dim == Dimension(table=h.table, column=dim.column, label=dim.label)
+    }
+    return named - inputs <= displayed and any(
+        m.table == h.table and m.expression == h.figure.model_copy(update={"held": h.tag()})
+        for m in spec.measures
+    )
+
+
 def _computed_over(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, d: DocumentDefinition, like: list[ColumnKnowledge]
 ) -> bool:
@@ -367,6 +404,7 @@ def _misread(
             and spec is not None
             and (
                 _input_extreme(snapshot, question, spec, d, said)
+                or _formula_with_key(snapshot, spec, d)
                 or _computed_over(snapshot, spec, d, like)
             )
         ):
