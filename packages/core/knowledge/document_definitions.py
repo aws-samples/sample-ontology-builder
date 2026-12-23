@@ -148,6 +148,9 @@ class DocumentDefinition(BaseModel):
     # An owner's decision as the registry lists it beside the definitions (weight_reviews.
     # decided): it names the word it is about and is no definition of it.
     _decided: ReviewedWeight | None = PrivateAttr(default=None)
+    # The statements it is, where its document says its word in several (together), in the
+    # document's order. Each is registered by itself: never stored.
+    _parts: list[DocumentDefinition] = PrivateAttr(default_factory=list)
     word: str = Field(description="The word as the document writes it")
     meaning: str = Field(description="What the document says it means, its own words")
     kind: Literal["definition", "metric"] = "definition"
@@ -221,6 +224,57 @@ class DocumentDefinition(BaseModel):
     # every rule the document states, as written (core.documents.rule_sets). Read for the
     # question that names it, never registered. Additive: absent, a word's definition.
     rules: int = Field(default=0, exclude_if=lambda value: not value)
+
+    @property
+    def parts(self) -> list[DocumentDefinition]:
+        """The statements it is: itself, where its document says its word in one."""
+        return self._parts or [self]
+
+
+def together(stated: Sequence[DocumentDefinition]) -> DocumentDefinition:
+    """What a document says of one word in several statements, as the one definition they
+    are: a sentence of its chapter, the next one's exception, the example worked at the end.
+    A reading also states one sentence twice (as a figure and as a definition, alone and with
+    the one after). In the document's order, each kept (`parts`): what is read of the word is
+    read of all of them, and stands while they are these."""
+    first = stated[0]
+    parts = [p for d in stated for p in d.parts]
+    if len(parts) == 1:
+        return first
+    parts.sort(key=lambda d: min((_segment(c) for c in d.citations), default=0))
+    said = {" ".join(p.meaning.casefold().split()): p.meaning for p in parts}
+    # A sentence another one holds whole says nothing beside it.
+    meanings = [m for p, m in said.items() if not any(p != o and p in o for o in said)]
+    whole = first.model_copy(
+        update={
+            "meaning": " ".join(meanings),
+            "quotes": list(dict.fromkeys(q for p in parts for q in p.quotes)),
+            "named": list(dict.fromkeys(n for p in parts for n in p.named)),
+            "formula": next((d.formula for d in stated if d.formula), ""),
+            "citations": list(dict.fromkeys(c for p in parts for c in p.citations)),
+            "calculation": next((p.calculation for p in parts if p.calculation), None),
+        }
+    )
+    whole._parts = parts
+    return whole
+
+
+def one_passage(stated: Sequence[DocumentDefinition]) -> bool:
+    """Whether statements of a word stand in one passage of its document (one alone does)."""
+    first, *more = stated
+    return not more or bool(set(first.citations).intersection(*(d.citations for d in more)))
+
+
+def formulas_written(stated: Iterable[DocumentDefinition]) -> list[str]:
+    """The formulas several statements of one word write, one written twice once."""
+    found = {_squeezed(d.formula): d.formula for d in stated if d.formula}
+    return list(found.values())
+
+
+def _segment(citation: str) -> int:
+    """The segment of its document a citation names (document:{id}#analysis-{v}/segment-{n})."""
+    number = citation.rpartition("/segment-")[2]
+    return int(number) if number.isdigit() else 0
 
 
 # A quote is kept to this many characters (application.knowledge.document_definitions): one

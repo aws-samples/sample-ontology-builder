@@ -558,3 +558,164 @@ def test_a_memo_published_after_a_guide_changes_the_guide_s_figure(reader, monke
     again = now["Reach"].calculation
     assert again is not None and again.rules_of == {"guide": 1, "memo": 1}
     assert module.dc.as_read(KNOWN, now["Reach"], list(now.values())) is not None
+
+
+# ---- a word a document says in several places -----------------------------------------
+
+
+def places(reader: CalculationReader, *each: tuple[int, str, str]) -> list[DocumentDefinition]:
+    """The guide as its analysis states it (segment, word, sentence), its own definitions."""
+    statements = [
+        DocumentStatement(
+            id=f"s{i}",
+            kind="metric",
+            term=word,
+            text=says,
+            evidence=Evidence(segment=n, start=i, end=i + len(says), quote=says),
+        )
+        for i, (n, word, says) in enumerate(each)
+    ]
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id="guide",
+        version=1,
+        created_at=NOW,
+        model="synthetic",
+        prompt_version="1",
+        statements=statements,
+    )
+    save_analysis(reader.files, analysis)
+    return [
+        definition(word, meaning=says).model_copy(
+            update={
+                "quotes": [says],
+                "citations": [f"document:guide#analysis-1/segment-{n}"],
+                "candidate_id": f"c{i}",
+            }
+        )
+        for i, (n, word, says) in enumerate(each)
+    ]
+
+
+FAR = "Reach is how far a move gets."
+OFF = "A move called off is no part of Reach."
+
+
+def registered(definitions: list[DocumentDefinition], *decided: str) -> InMemoryExpansionRepository:
+    """The definitions as candidates, those of `decided` turned down by someone."""
+    records = InMemoryExpansionRepository()
+    for d in definitions:
+        _keep_pending(records, "p", d)
+        key = f"CANDIDATE#{d.candidate_id}"
+        status = "rejected" if d.candidate_id in decided else "open"
+        records.transact("p", {key: None}, {key: {"status": status}})
+    return records
+
+
+def statements_given(monkeypatch, result: ReadCalculation | None = None) -> list[tuple]:
+    """What each definition asked of a model was given of its word: its statements."""
+    asked: list[tuple] = []
+
+    def read(_client, _model, _snapshot, d, others, _shown, _rules, headings=None):
+        asked.append(
+            (d.word, [module.dc.own_words(p) for p in d.parts], [o.word for o in others], headings)
+        )
+        return result or ReadCalculation(
+            held={"id": module.dc.document_id(d.document_id, d.word)},
+            written_with={o.word: module.dc.says(o) for o in others},
+        )
+
+    monkeypatch.setattr(module.dc, "read", read)
+    return asked
+
+
+def test_a_word_said_in_several_places_is_read_once_and_every_place_keeps_it(reader, monkeypatch):
+    # Listed as they were found, not as the document says them.
+    off, far, pace = places(reader, (9, "Reach", OFF), (2, "Reach", FAR), (4, "Pace", "Pace."))
+    asked = statements_given(monkeypatch)
+    records = registered([off, far, pace])
+    found = reader(KNOWN, [off, far, pace], records)
+    assert sorted(asked, key=str) == [("Pace", ["Pace."], [], None), ("Reach", [FAR, OFF], [], {})]
+    of_reach = {d.calculation.held["id"] for d in found[:2]}
+    assert of_reach == {module.dc.document_id("guide", "Reach")}
+    assert [d.candidate_id for d in found] == ["c0", "c1", "c2"]
+
+
+def test_what_is_open_of_it_is_asked_once_and_the_next_registration_asks_no_model(
+    reader, monkeypatch
+):
+    given = places(reader, (2, "Reach", FAR), (9, "Reach", OFF))
+    open_ = ReadCalculation(why="open", detail=["how far"])
+    asked = statements_given(monkeypatch, open_)
+    first, second = reader(KNOWN, given, registered(given))
+    assert first.calculation == open_
+    assert second.calculation is not None and second.calculation.why == "read_together"
+    assert second.calculation.held is None and not second.calculation.lacks
+    again = reader(KNOWN, given, registered(given))
+    assert [d.calculation for d in again] == [first.calculation, second.calculation]
+    assert len(asked) == 1
+    # One of them says something else: the word is read again.
+    now = [given[0], given[1].model_copy(update={"quotes": ["Reach counts every move."]})]
+    reader(KNOWN, now, registered(now))
+    assert [a[1] for a in asked[1:]] == [[FAR, "Reach counts every move."]]
+
+
+def test_a_statement_someone_turned_down_is_no_part_of_it(reader, monkeypatch):
+    given = places(reader, (2, "Reach", FAR), (9, "Reach", OFF))
+    asked = statements_given(monkeypatch)
+    records = registered(given, "c1")
+    far, off = reader(KNOWN, given, records)
+    assert [a[1] for a in asked] == [[FAR]]
+    assert far.calculation.held is not None and off.calculation is None
+    # Nor when the document is analysed again: its statements are no candidates yet.
+    again = [d.model_copy(update={"candidate_id": ""}) for d in given]
+    far, off = reader(KNOWN, again, records)
+    assert [a[1] for a in asked] == [[FAR], [FAR]]
+    assert far.calculation.held is not None and off.calculation is None
+
+
+def test_a_word_against_itself_holds_nothing_of_what_is_built_on_it(reader, monkeypatch):
+    given = places(
+        reader,
+        (2, "Reach", FAR),
+        (9, "Reach", OFF),
+        (3, "Span", "Span is Reach, there and back."),
+    )
+
+    def read(_client, _model, _snapshot, d, others, _shown, _rules, headings=None):
+        if d.word == "Reach":
+            return ReadCalculation(why=module.APART)
+        assert [len(o.parts) for o in others] == [2]
+        return ReadCalculation(held={"id": "span"})
+
+    monkeypatch.setattr(module.dc, "read", read)
+    reach, _, span = reader(KNOWN, given, registered(given))
+    assert reach.calculation.why == module.APART
+    assert (span.calculation.held, span.calculation.why) == (None, "ambiguous_dependency")
+    assert span.calculation.detail == ["Reach"]
+
+
+def test_a_word_two_documents_write_the_same_of_is_one_and_otherwise_none(reader, monkeypatch):
+    [span] = places(reader, (3, "Span", "Span is Reach, there and back."))
+    for document in ("manual", "memo"):
+        reader.documents.put_new(published(document))
+        ruled(reader, document, {})
+    asked = statements_given(monkeypatch)
+
+    def read_with(says: str) -> ReadCalculation:
+        records = InMemoryExpansionRepository()
+        for document, words in (("manual", FAR), ("memo", says)):
+            d = definition("Reach", document, words).model_copy(
+                update={"quotes": [words], "candidate_id": document}
+            )
+            _keep_pending(records, "p", d)
+            key = f"CANDIDATE#{document}"
+            records.transact("p", {key: None}, {key: {"status": "open"}})
+        [found] = reader(KNOWN, [span], records)
+        assert found.calculation is not None
+        return found.calculation
+
+    assert read_with(FAR).held is not None
+    apart = read_with("Reach is what the clerk says.")
+    assert (apart.held, apart.why, apart.detail) == (None, "ambiguous_dependency", ["Reach"])
+    assert [(a[0], a[2]) for a in asked] == [("Span", ["Reach"])]

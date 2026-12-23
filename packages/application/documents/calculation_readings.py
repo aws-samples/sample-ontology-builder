@@ -5,11 +5,16 @@ statement_bearings.py, read first: document_pipeline), with those of another doc
 on a definition its words name or that say its word themselves, and with the names the documents
 give the catalog's codes. A document whose rules were not read is read by its definitions' own
 words. One that needs the rules of another document still to be read waits for them: it is read
-once they are (document_pipeline._calculate)."""
+once they are (document_pipeline._calculate).
+
+What a document says of one word in several statements is read as one definition, each of them
+answered for (core.knowledge.document_definitions.together), and every one of them keeps what was
+read: it has one id, and stands while the document says of the word what it said then."""
 
 import logging
 import math
 import time
+from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -25,15 +30,18 @@ from application.documents.document_store import (
 )
 from application.documents.in_time import in_time
 from application.documents.source_knowledge import Blocked, blocked_keys
-from application.documents.statement_bearings import load_bearings
-from application.knowledge.document_definitions import computed, pending
+from application.documents.statement_bearings import load_bearings, sections_of
+from application.knowledge.document_definitions import computed, pending, set_aside
 from application.knowledge.expansion_store import ExpansionRepository
 from core.documents.bearings import DocumentBearings, parts_of
 from core.documents.definition_rules import Rule, rules_on, rules_saying
 from core.documents.model import DocumentAnalysis
 from core.knowledge.document_definitions import (
+    QUOTED,
     DocumentDefinition,
     ReadCalculation,
+    one_passage,
+    together,
     with_document_labels,
 )
 from core.knowledge.model import KnowledgeSnapshot
@@ -61,6 +69,19 @@ READING_S = 60.0
 # either is not read right, and the definition keeps its words.
 MOST_TOLD = 12
 MOST_RULES = 120
+# Why a word is not held whose own statements say one thing two ways (document_calculation).
+APART = "statements_apart"
+
+
+def _together(
+    stated: list[DocumentDefinition], analysis: DocumentAnalysis | None
+) -> DocumentDefinition:
+    """The statements of one word as one definition, those of one passage as they stand in it."""
+    at = {
+        s.evidence.quote[:QUOTED]: s.evidence.start
+        for s in (analysis.statements if analysis is not None else [])
+    }
+    return together(sorted(stated, key=lambda d: min((at.get(q, 0) for q in d.quotes), default=0)))
 
 
 @dataclass
@@ -88,6 +109,7 @@ class CalculationReader:
         project = snapshot.project_id
         document = targets[0].document_id
         blocked = Blocked(blocked_keys(records, project))
+        own = f"document:{document}"
 
         @cache
         def usable(project_id: str, document_id: str) -> bool:
@@ -97,11 +119,19 @@ class CalculationReader:
         if not usable(project, document):
             return definitions
 
+        undecided = pending(records, project, usable=usable)
         others = [
-            d
-            for d in pending(records, project, usable=usable)
-            if d.document_id != document and not d.metrics and not d.terms
+            d for d in undecided if d.document_id != document and not d.metrics and not d.terms
         ]
+        # What a question reads of this document's words: a statement someone decided
+        # against is none of them, one adopted is.
+        decided = set_aside(records, project, document, undecided)
+        adopted = {
+            (term.term, d.get("meaning"))
+            for term in snapshot.terms
+            if (d := term.document_definition) and term.source == own
+        }
+        stands = [d for d in definitions if (d.word, d.meaning) not in decided - adopted]
         # An earlier version of this document cannot support its replacement.
         for term in snapshot.terms:
             if not term.document_definition:
@@ -118,7 +148,7 @@ class CalculationReader:
                 and usable(project, d.document_id)
             ):
                 others.append(d)
-        others.extend(definitions)
+        others.extend(stands)
         # Which of all their words a text says: read once for every definition.
         words_said = definitions_said(snapshot, [o.word for o in others])
         # The catalog's codes by the names the documents give them, this one's now among them.
@@ -127,18 +157,22 @@ class CalculationReader:
         known = with_document_labels(labelled)
 
         @cache
-        def stated(document_id: str) -> tuple[DocumentAnalysis, DocumentBearings | None] | None:
-            """What a document states and what its rules bear on (nothing, of one with no rule
-            to ask of); None while that is still to be read."""
+        def analysed(document_id: str) -> DocumentAnalysis | None:
             doc = self.documents.get(project, document_id)
             if doc is None or doc.analysis_version is None:
                 return None
-            at = (self.files, project, document_id, doc.analysis_version)
             try:
-                analysis = load_analysis(*at)
+                return load_analysis(self.files, project, document_id, doc.analysis_version)
             except ArtifactNotFound:
                 return None
-            bearings = load_bearings(*at)
+
+        @cache
+        def stated(document_id: str) -> tuple[DocumentAnalysis, DocumentBearings | None] | None:
+            """What a document states and what its rules bear on (nothing, of one with no rule
+            to ask of); None while that is still to be read."""
+            if (analysis := analysed(document_id)) is None:
+                return None
+            bearings = load_bearings(self.files, project, document_id, analysis.version)
             return (
                 None if bearings is None and parts_of(analysis.statements) else (analysis, bearings)
             )
@@ -159,9 +193,10 @@ class CalculationReader:
             built_on = [o.word for o in named]
             # "Fleet load" is a load: what is ruled of Load is ruled of it, its words naming
             # it or not ("worked out the same way").
-            of_words = [w for w in words_said(d.word) if w != d.word and w not in built_on]
+            itself = {p.word for p in d.parts}
+            of_words = [w for w in words_said(d.word) if w not in itself and w not in built_on]
             built_on += of_words
-            of = [document, *(o.document_id for o in named)]
+            of = [document, *(p.document_id for o in named for p in o.parts)]
             of += [o.document_id for o in dc.told_by(snapshot, d, built_on, related)]
             if (many := len(set(of))) > MOST_TOLD:
                 return ReadCalculation(why="rules_many", detail=[f"{many} documents"])
@@ -173,7 +208,8 @@ class CalculationReader:
                 if (held := stated(at)) is None:
                     return None
                 analysis, bearings = held
-                words = [o.word for o in [d, *named] if o.document_id == at] + of_words
+                words = [p.word for o in [d, *named] for p in o.parts if p.document_id == at]
+                words += of_words
                 found = (
                     [] if bearings is None else rules_on(analysis.statements, bearings, words, said)
                 )
@@ -189,6 +225,14 @@ class CalculationReader:
                 return ReadCalculation(why="rules_many", detail=[f"{len(rules)} rules"])
             return rules, {"rules_of": read_in, "of_words": of_words}
 
+        @cache
+        def headings() -> dict[str, str]:
+            """What each segment of this document stands under, by its citation."""
+            if (analysis := analysed(document)) is None:
+                return {}
+            at = f"{own}#analysis-{analysis.version}/segment-"
+            return {f"{at}{n}": title for n, title in sections_of(self.files, analysis).items()}
+
         prefix = document_prefix(project, document)
         shown = None
         basis = ""
@@ -196,33 +240,50 @@ class CalculationReader:
         readings: dict[int, ReadCalculation] = {}
         to_read: list[tuple[DocumentDefinition, list[DocumentDefinition], str]] = []
         hits = by_code = failed = waiting = 0
-        for d in targets:
+
+        def keep(d: DocumentDefinition, result: ReadCalculation) -> None:
+            """Every statement of a word keeps what was read of it: one calculation, of the
+            one id they have. What is still open its owner is asked once, by the first."""
+            for part in d.parts:
+                once = part is d.parts[0] or result.held is not None
+                readings[id(part)] = result if once else ReadCalculation(why="read_together")
+
+        by_word: dict[str, list[DocumentDefinition]] = defaultdict(list)
+        for d in stands:
+            if d.word.strip():
+                by_word[d.word.strip().casefold()].append(d)
+        figures = [
+            _together(those, analysed(document))
+            for those in by_word.values()
+            if any(computed(d) for d in those)
+        ]
+        asked: list[tuple[DocumentDefinition, list[DocumentDefinition]]] = []
+        for d in figures:
             try:
-                related = [o for o in others if o is not d]
-                if minted(snapshot, d, related).held is not None:
+                its_own = {id(part) for part in d.parts}
+                related = [o for o in others if id(o) not in its_own]
+                # One said in several passages is read all the same: a formula one of them
+                # writes says nothing of the others (definition_choice.as_stated).
+                if one_passage(d.parts) and minted(snapshot, d, related).held is not None:
                     by_code += 1
-                    continue
-                # A document's calculation id is based on the word, not its
-                # paragraph. Do not attach two different readings under one id.
-                if any(o.word == d.word and dc.says(o) != dc.says(d) for o in definitions):
-                    readings[id(d)] = ReadCalculation(why="ambiguous_definition")
                     continue
                 if shown is None:
                     shown = dc.catalog_text(known)
                     basis = fingerprint(
                         [1, self.model, shown, text("knowledge/calculation/system"), dc.tool_spec()]
                     )
-                named = dc.named_in(snapshot, d, related, words_said)
-                # A reading can only pin one meaning per word. A conflict will
+                # A reading can only pin one meaning per word. Two documents' own will
                 # never bind at query time, so do not pay for either interpretation.
-                if len({(o.word, dc.says(o)) for o in named}) > len({o.word for o in named}):
-                    readings[id(d)] = ReadCalculation(why="ambiguous_dependency")
+                named, apart = dc.each_as_one(dc.named_in(snapshot, d, related, words_said))
+                if apart:
+                    keep(d, ReadCalculation(why="ambiguous_dependency", detail=apart))
                     continue
+                asked.append((d, named))
                 if (found := ruled(d, named, related)) is None:
                     waiting += 1
                     continue
                 if isinstance(found, ReadCalculation):
-                    readings[id(d)] = found
+                    keep(d, found)
                     continue
                 rules, looked_for = with_rules[id(d)] = found
                 digest = fingerprint(
@@ -233,6 +294,7 @@ class CalculationReader:
                             for o in [d, *named]
                         ],
                         rules,
+                        *([headings()] if len(d.parts) > 1 else []),
                     ]
                 )
                 key = f"{prefix}/calculations/{digest}.json"
@@ -250,7 +312,7 @@ class CalculationReader:
                     to_read.append((d, named, key))
                 else:
                     hits += 1
-                    readings[id(d)] = result
+                    keep(d, result)
             except Exception as error:
                 failed += 1
                 log.warning("document.calculation_failed error=%s", type(error).__name__)
@@ -267,7 +329,8 @@ class CalculationReader:
             if shown is None or time.monotonic() >= until:
                 return None
             rules, looked_for = with_rules[id(d)]
-            result = dc.read(self.client(), self.model, known, d, named, shown, rules)
+            under = {"headings": headings()} if len(d.parts) > 1 else {}
+            result = dc.read(self.client(), self.model, known, d, named, shown, rules, **under)
             if result.held is not None:
                 result = result.model_copy(update=looked_for)
             if result.why != "unwritten":
@@ -290,14 +353,22 @@ class CalculationReader:
                 if result is None:
                     left += 1
                 else:
-                    readings[id(d)] = result
+                    keep(d, result)
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
         self.left = left
+        # What is made of a word whose own statements were found against each other took one.
+        against = {
+            d.word for d, _ in asked if (r := readings.get(id(d.parts[0]))) and r.why == APART
+        }
+        for d, named in asked:
+            held = readings.get(id(d.parts[0]))
+            if held and held.held and (on := [o.word for o in named if o.word in against]):
+                keep(d, ReadCalculation(why="ambiguous_dependency", detail=on))
         log.info(
             "document.calculations targets=%d code=%d held=%d reused=%d failed=%d left=%d "
             "waiting=%d",
-            len(targets),
+            len(figures),
             by_code,
             sum(r.held is not None for r in readings.values()),
             hits,

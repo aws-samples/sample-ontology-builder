@@ -23,7 +23,7 @@ case, and the context's need as any analysis decision's.
 
 import json
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
@@ -1275,6 +1275,23 @@ def pending(
             continue
         found += [d for d in alternatives if held(d)]
     return found
+
+
+def set_aside(
+    records: ExpansionRepository,
+    project: str,
+    document: str,
+    undecided: Iterable[DocumentDefinition],
+) -> set[tuple[str, str]]:
+    """What a document states that is not among the `undecided` (pending): each statement
+    someone decided of, by its word and its meaning (an analysis after reads it again)."""
+    listed = {
+        (d.word, d.meaning)
+        for _, found in _rows(records, project, f"{PENDING}{document}#")
+        for d in found
+        if d.document_id == document
+    }
+    return listed - {(d.word, d.meaning) for d in undecided if d.document_id == document}
 
 
 def pending_revision(records: ExpansionRepository, knowledge: Any) -> Callable[[str], object]:

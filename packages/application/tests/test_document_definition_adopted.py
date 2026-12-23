@@ -505,15 +505,16 @@ def test_document_calculation_publish_and_retry(monkeypatch, tables_first, missi
     [updated] = reader(view, [revised], registry.records)
     assert updated.calculation and updated.calculation.held
     assert len(requests) == 4
-    other = raw.model_copy(update={"meaning": "A different definition"})
-    conflict = reader(view, [raw, other], registry.records)
-    assert all(d.calculation.why == "ambiguous_definition" for d in conflict)
-    assert len(requests) == 4
+    # One sentence the analysis read twice, worded apart: one definition, one calculation.
+    other = raw.model_copy(update={"meaning": "How far a trip gets in an hour"})
+    twice = reader(view, [raw, other], registry.records)
+    assert [t.calculation.held["id"] for t in twice] == [d.calculation.held["id"]] * 2
+    assert len(requests) == 6
     records = registry.records
     records.transact("p", {"SOURCE_BLOCK#guide": None}, {"SOURCE_BLOCK#guide": {}})
     [blocked] = reader(view, [raw], records)
     assert blocked.calculation is None
-    assert len(requests) == 4
+    assert len(requests) == 6
 
 
 def test_optional_reviewed_average_requires_its_score_and_preserves_other_aggregations():

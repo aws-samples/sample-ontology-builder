@@ -15,17 +15,21 @@ from core.query.held import HeldDefinition
 from core.query.spec import Measure
 from core.query.subject_evidence import subject_names
 
+# What of a definition its owner is asked, and the most characters of one question: what its
+# words leave open, and two statements of it against each other, both shown as written.
+_ASKED = {"open": 500, "statements_apart": 3000}
+
 
 def questions(view: KnowledgeSnapshot, d: DocumentDefinition) -> list[dict[str, str]]:
     read = d.calculation
     if not read or read.pair:
         return []
     if read.held is None:
-        if read.why != "open":
-            return []
         # Don't expose validation traces, raw SQL or an arbitrary diagnostic payload.
+        if (most := _ASKED.get(read.why)) is None:
+            return []
         asks = dict.fromkeys(lack.asks.strip() for lack in read.lacks if lack.asks.strip())
-        return [{"kind": "missing", "ask": ask} for ask in asks if len(ask) <= 500][:8]
+        return [{"kind": "missing", "ask": ask} for ask in asks if len(ask) <= most][:8]
     candidate = grouping(view, d)
     if candidate is None:
         return []

@@ -15,7 +15,9 @@ and what its codes mean in a table of them (of 27 definitions of six businesses,
 computed by its own sentence: 2026-12-24). The rules that bear on it are given with it
 (core.documents.definition_rules), those of another document that says its word among them (a
 memo's "from April a repair no longer lowers it"), and the catalog with the names the documents
-give its codes.
+give its codes. A word its document says in several places is one definition, given in all of
+its statements (core.knowledge.document_definitions.together): of 58 statements of a figure
+in the same six, 27 were given to no model because their document says the word again.
 
 The model writes, and code decides (`read`). It is given the document's words, the other
 definitions they name, the rules and the catalog, never a question. What it wrote is kept only
@@ -23,7 +25,9 @@ where:
 
 - every rule given is answered, by its number: carried out by the calculation, the question's
   to say (its period, its groups, how it is shown), or of no effect on the number; one that has
-  an effect and is not written leaves the definition its words (`_unanswered`, `_unwritten`);
+  an effect and is not written leaves the definition its words (`_unanswered`, `_unwritten`).
+  So is every statement of a word said in several, and what is below is asked of the words of
+  them all; two against each other are its owner's to settle, both shown (`_apart`);
 - every number it writes is one the words write, or a rule it carries out, and every number the
   words write is in it or in a clause it quotes exactly as no part of the calculation
   (`_numbers`); where code reads the written formula itself, both compute one value (`_formula`);
@@ -41,17 +45,19 @@ open is not: the model says what is missing and the question its owner would hav
 (ReadCalculation.lacks), and the definition stays its words, as before.
 
 What was read is kept with the definition (DocumentDefinition.calculation) and given to a
-question only as it still stands (`as_read`): the knowledge a question reads binds it, every
-other definition whose calculation stands in it says what it said then, and no other document
-says its words but those it was read with the rules of, each still in that analysis.
+question only as it still stands (`as_read`): the knowledge a question reads binds it, its
+document says of its word what it said then, in the same statements, every other definition
+whose calculation stands in it does too, and no other document says its words but those it was
+read with the rules of, each still in that analysis.
 """
 
 import hashlib
 import json
 import re
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence, Set
+from collections import defaultdict
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from itertools import pairwise
 from typing import Any, Literal
@@ -69,6 +75,8 @@ from core.knowledge.document_definitions import (
     PairWords,
     ReadCalculation,
     analysis_of,
+    formulas_written,
+    together,
 )
 from core.knowledge.identifiers import canonical_tables, physical_ids
 from core.knowledge.json_columns import with_field_columns
@@ -103,9 +111,26 @@ from core.untrusted import BLOCK
 
 
 def says(d: DocumentDefinition) -> str:
-    """The digest of what a definition says of its word: its meaning and its formula."""
+    """The digest of what a definition says of its word: its meaning and its formula; of one
+    its document says in several statements, of all of them."""
+    if len(d.parts) > 1:
+        return said_by(d.parts)
     said = " ".join(f"{d.meaning}\n{d.formula}".split())
     return hashlib.sha256(said.encode()).hexdigest()[:16]
+
+
+def said_by(stated: Iterable[DocumentDefinition]) -> str:
+    """The digest of what statements of one word say together, in any order: of one, or of
+    one said again, its own."""
+    each = sorted({says(d) for d in stated})
+    return each[0] if len(each) == 1 else hashlib.sha256("|".join(each).encode()).hexdigest()[:16]
+
+
+def one_word(a: DocumentDefinition, b: DocumentDefinition) -> bool:
+    """Two statements of one word in one document: a calculation of either has one id."""
+    return a.document_id == b.document_id and (
+        a.word.strip().casefold() == b.word.strip().casefold()
+    )
 
 
 def as_read(
@@ -121,10 +146,18 @@ def as_read(
         return None
     if held.id != document_id(d.document_id, d.word) or not held.whole:
         return None
-    now: dict[str, set[str]] = {}
+    pinned = dict(d.calculation.written_with)
+    # What its document says of its word now, in every statement of it: read of one, it
+    # stands while that is the only one, and of several, while they are those.
+    own = next((w for w in pinned if document_id(d.document_id, w) == held.id), None)
+    read_of = says(d.parts[0]) if own is None else pinned.pop(own)
+    if said_by([*d.parts, *(o for o in others if one_word(o, d))]) != read_of:
+        return None
+    now: dict[str, list[DocumentDefinition]] = {word: [] for word in pinned}
     for o in others:
-        now.setdefault(o.word, set()).add(says(o))
-    if any(now.get(word) != {said} for word, said in d.calculation.written_with.items()):
+        if o.word in now:
+            now[o.word].append(o)
+    if any(not now[word] or said_by(now[word]) != said for word, said in pinned.items()):
         return None
     # Read with the rules of these documents, each in this analysis: one that says its words
     # and is none of them, or is analysed again since, may count it otherwise.
@@ -213,6 +246,25 @@ class RuleUse(BaseModel):
         description="computed: the calculation does what it says. asked: the question's to say "
         "(the period or group a row is in, which groups are shown and how). unchanged: the "
         "number is the same without it. unwritten: it changes the number and is not written"
+    )
+
+
+class StatementUse(BaseModel):
+    """What the calculation does with one of the statements that define the word together."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    n: int = Field(description="the number of the statement in `definition`")
+    use: Literal["computed", "asked", "unchanged", "unwritten", "against"] = Field(
+        description="as of a rule; unchanged too of one that says the same again or works an "
+        "example. against: for the same thing it gives another number, another condition or "
+        "another way than the statement `of`"
+    )
+    of: int | None = Field(default=None, description="of against: the number of that other one")
+    asks: str = Field(
+        default="",
+        description="of against: the question its owner would have to answer, in the language "
+        "of the words",
     )
 
 
@@ -306,6 +358,9 @@ class Reading(BaseModel):
         default=None,
         description="Explicitly once per subject per group. Omit for ordinary grouping.",
     )
+    stated: list[StatementUse] = Field(
+        default=[], description="where `definition` is a list: each of its statements, by number"
+    )
     rules: list[RuleUse] = Field(default=[], description="every rule given, by its number")
     codes: list[CodeSaid] = Field(
         default=[], description="each code used that the words do not write as the code itself"
@@ -361,22 +416,28 @@ def read(
     others: Sequence[DocumentDefinition],
     shown: str,
     rules: Sequence[Rule] = (),
+    headings: Mapping[str, str] | None = None,
 ) -> ReadCalculation:
     """`d`'s words read onto `snapshot` (module doc): held where two readings hold and
     compute one thing, else why not and what its owner is to say. `others`: the project's
     other definitions; those its words name are given to the model beside it. `shown`: the
     catalog as the model reads it (catalog_text). `rules`: those that bear on it
-    (definition_rules), none for a document whose rules were not read."""
+    (definition_rules), none for a document whose rules were not read. `headings`: what each
+    citation of a definition of several statements stands under, as far as its document has
+    headings."""
     view = with_field_columns(snapshot)
-    named = named_in(snapshot, d, others)
+    named, apart = each_as_one(named_in(snapshot, d, others))
+    if apart:
+        return ReadCalculation(why="ambiguous_dependency", detail=apart)
+    under = headings or {}
 
     def ask(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
         return _asked(client, model_id, shown, messages)
 
-    first = _once(ask, view, d, named, rules)
+    first = _once(ask, view, d, named, rules, under)
     if first.held is None:
         return first
-    second = _once(ask, view, d, named, rules, check_repeats=first.pair is not None)
+    second = _once(ask, view, d, named, rules, under, check_repeats=first.pair is not None)
     if second.held is None:
         return second
     a, b = (HeldDefinition.model_validate(x.held) for x in (first, second))
@@ -425,11 +486,49 @@ def named_in(
     return found[1:]
 
 
+def each_as_one(
+    named: Sequence[DocumentDefinition],
+) -> tuple[list[DocumentDefinition], list[str]]:
+    """Each word of `named` as the one definition its document's statements are (together),
+    and the words two documents state otherwise: which is meant is not a reader's to choose.
+    Documents that write the same words of it state one."""
+    stated: dict[str, list[DocumentDefinition]] = defaultdict(list)
+    for o in named:
+        stated[o.word].append(o)
+    found, apart = [], []
+    for word, of in stated.items():
+        by_document: dict[str, list[DocumentDefinition]] = defaultdict(list)
+        for o in of:
+            by_document[o.document_id].append(o)
+        each = [together(those) for those in by_document.values()]
+        same = len({says(o) for o in each}) == 1 or len({_flat(own_words(o)) for o in each}) == 1
+        if same:
+            found.append(together(of))
+        else:
+            apart.append(word)
+    return found, apart
+
+
+def sentences(d: DocumentDefinition) -> list[DocumentDefinition]:
+    """The statements a definition is read from, each to be answered for where they are
+    several: one whose words another holds whole (a sentence read twice, alone and with the
+    next) says nothing of its own."""
+    said = [_flat(own_words(p)) for p in d.parts]
+    return [
+        p
+        for i, p in enumerate(d.parts)
+        if not any(said[i] in o and (said[i] != o or j < i) for j, o in enumerate(said) if j != i)
+    ]
+
+
 def own_words(d: DocumentDefinition) -> str:
     """The document's own words of a definition: what is quoted of it and its formula as
     written; its meaning (the analysis's wording) only where nothing is. A quote that is a
     piece of that formula is said by it whole: of one cut off within ("x (1 - rate)" left
-    out) a reading said the document writes two formulas, and asked which."""
+    out) a reading said the document writes two formulas, and asked which. Of several
+    statements, those of each in the document's order."""
+    if len(d.parts) > 1:
+        return "\n".join(own_words(p) for p in sentences(d))
     whole = "".join(d.formula.split())
     quoted = [q for q in d.quotes if q.strip() and "".join(q.split()).rstrip(".,;") not in whole]
     if d.formula and not any(d.formula in q for q in quoted):
@@ -437,19 +536,23 @@ def own_words(d: DocumentDefinition) -> str:
     return "\n".join(quoted) or d.meaning
 
 
-def _once(
-    ask: Callable[[list[dict[str, Any]]], dict[str, Any] | None],
-    view: KnowledgeSnapshot,
+def _given(
     d: DocumentDefinition,
     named: Sequence[DocumentDefinition],
     rules: Sequence[Rule],
-    *,
-    check_repeats: bool = False,
-) -> ReadCalculation:
-    """One reading, its faults told once."""
+    headings: Mapping[str, str],
+) -> dict[str, Any]:
+    """What the model is given of a definition: its words, or each of its statements by its
+    number and the heading it stands under; the others it names; the rules by their number."""
+    told = sentences(d)
     given: dict[str, Any] = {
         "word": d.word,
-        "definition": own_words(d),
+        "definition": own_words(d)
+        if len(told) == 1
+        else [
+            {"n": n} | ({"at": at} if (at := _under(s, headings)) else {}) | {"says": own_words(s)}
+            for n, s in enumerate(told, 1)
+        ],
         "others": [{"word": o.word, "definition": own_words(o)} for o in named],
     }
     if rules:
@@ -459,6 +562,25 @@ def _once(
             | ({"document": r.of} if r.of else {})
             for n, r in enumerate(rules, 1)
         ]
+    return given
+
+
+def _under(statement: DocumentDefinition, headings: Mapping[str, str]) -> str:
+    return next((at for c in statement.citations if (at := headings.get(c))), "")
+
+
+def _once(
+    ask: Callable[[list[dict[str, Any]]], dict[str, Any] | None],
+    view: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    named: Sequence[DocumentDefinition],
+    rules: Sequence[Rule],
+    headings: Mapping[str, str],
+    *,
+    check_repeats: bool = False,
+) -> ReadCalculation:
+    """One reading, its faults told once."""
+    given = _given(d, named, rules, headings)
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": json.dumps(given, ensure_ascii=False)}]}
     ]
@@ -472,7 +594,7 @@ def _once(
         wrote = ask(messages)
         if wrote is None:
             return ReadCalculation(why="unwritten")
-        found = held_to_words(view, d, named, wrote, rules)
+        found = held_to_words(view, d, named, wrote, rules, headings)
         if isinstance(found, ReadCalculation):
             if found.pair is not None:
                 # A repeated first answer cannot itself confirm the counterfactual.
@@ -533,6 +655,7 @@ def held_to_words(
     named: Sequence[DocumentDefinition],
     wrote: dict[str, Any],
     rules: Sequence[Rule] = (),
+    headings: Mapping[str, str] | None = None,
 ) -> ReadCalculation | list[Fault]:
     """What the model wrote of `d` as a calculation held (or what it says is missing), or
     every fault of it. `view`: the knowledge with its JSON fields as columns."""
@@ -549,10 +672,20 @@ def held_to_words(
     # A table by its physical name is that table, where one table alone has the name.
     reading = canonical_tables(reading, {**physical_ids(view), **view.table_aliases})
     written_with = {o.word: says(o) for o in named}
+    if len(d.parts) > 1:
+        written_with[d.word] = says(d)
+    told = sentences(d) if len(d.parts) > 1 else []
+    told = told if len(told) > 1 else []
+    if apart := _apart(d, told, reading, headings or {}):
+        return ReadCalculation(why="statements_apart", lacks=apart, written_with=written_with)
     if reading.kind == "none" or reading.missing:
         return ReadCalculation(why="open", lacks=reading.missing, written_with=written_with)
-    use = _uses(rules, reading)
-    if unwritten := _unwritten(rules, use):
+    answered = _uses(len(told), reading.stated)
+    use = _uses(len(rules), reading.rules)
+    if unwritten := [
+        *_unwritten([own_words(p) for p in told], answered),
+        *_unwritten([r.says for r in rules], use),
+    ]:
         return ReadCalculation(why="open", lacks=unwritten, written_with=written_with)
     # The words it is written by: a rule it does not carry out says nothing of it.
     carried = [r for n, r in enumerate(rules, 1) if use[n] == "computed"]
@@ -569,10 +702,16 @@ def held_to_words(
     chosen = _relations(view, held)
     if chosen:
         return ReadCalculation(why="open", lacks=chosen, written_with=written_with)
-    same = _formula(d, named, reading)
+    # Another statement, or a rule, that it carries out may take some rows from the formula.
+    more = bool(carried) or list(answered.values()).count("computed") > 1
+    same = _formula(d, named, reading, apart=more)
     faults = [
-        *_unanswered(use),
-        *_undated(rules, reading),
+        *_unanswered(
+            "statement", "`stated`, one against another with its number in `of`", answered
+        ),
+        *_unanswered("rule", "`rules`", use),
+        *_undated("`definition`", [own_words(p) for p in told], reading),
+        *_undated("`rules`", [r.words() for r in rules], reading),
         *([] if same is not False else [_FORMULA_APART]),
         *_numbers(d, named, reading, same is True, rules, done, named_codes, meant),
         *_names(view, d, named, reading, held),
@@ -723,56 +862,93 @@ def _through(view: KnowledgeSnapshot, held: HeldDefinition) -> set[str]:
 # ---- the rules -----------------------------------------------------------------------
 
 
-def _uses(rules: Sequence[Rule], reading: Reading) -> dict[int, str]:
-    """What the reading does with each rule given, by its number: nothing said of one it
-    leaves out or answers two ways."""
-    said: dict[int, set[str]] = {n: set() for n in range(1, len(rules) + 1)}
-    for r in reading.rules:
-        if r.n in said:
-            said[r.n].add(r.use)
+def _uses(given: int, answers: Sequence[RuleUse | StatementUse]) -> dict[int, str]:
+    """What the reading does with each rule (or statement) given, by its number: nothing
+    said of one it leaves out, answers two ways, or puts against none of the others."""
+    said: dict[int, set[str]] = {n: set() for n in range(1, given + 1)}
+    for a in answers:
+        if a.n in said:
+            said[a.n].add("" if a.use == "against" else a.use)
     return {n: next(iter(uses)) if len(uses) == 1 else "" for n, uses in said.items()}
 
 
-def _unwritten(rules: Sequence[Rule], use: dict[int, str]) -> list[CalculationLack]:
-    """The rules that change the number and are not written: what it needs to be one."""
+def _unwritten(given: Sequence[str], use: dict[int, str]) -> list[CalculationLack]:
+    """The words that change the number and are not written: what it needs to be one."""
     return [
-        CalculationLack(name=r.says, why="operation")
-        for n, r in enumerate(rules, 1)
+        CalculationLack(name=words, why="operation")
+        for n, words in enumerate(given, 1)
         if use[n] == "unwritten"
     ]
 
 
-def _unanswered(use: dict[int, str]) -> list[Fault]:
+def _unanswered(what: str, where: str, use: dict[int, str]) -> list[Fault]:
     left = [n for n, said in use.items() if not said]
     if not left:
         return []
     numbers = ", ".join(map(str, left))
     return [
-        Fault("rule_unanswered", f"each rule is answered once in `rules`: say the use of {numbers}")
+        Fault(
+            f"{what}_unanswered",
+            f"each {what} is answered once in {where}: say the use of {numbers}",
+        )
     ]
 
 
-def _undated(rules: Sequence[Rule], reading: Reading) -> list[Fault]:
-    """The rules that say a day, where no condition is on it (or on the one beside it: until
-    the 31st, from the 1st) and it is not said to be of no effect: what holds from a day on,
-    carried out for every row or for none, counts one side of it by the other's rule."""
+def _apart(
+    d: DocumentDefinition,
+    told: Sequence[DocumentDefinition],
+    reading: Reading,
+    headings: Mapping[str, str],
+) -> list[CalculationLack]:
+    """The statements of the word a reading found against each other, as its owner is asked
+    of them: the question, and both as the document writes them. Neither is taken."""
+    asked: dict[tuple[int, int], str] = {}
+    for a in reading.stated:
+        pair = (min(a.n, a.of or 0), max(a.n, a.of or 0))
+        if a.use == "against" and pair[0] >= 1 and pair[0] < pair[1] <= len(told):
+            asked[pair] = asked.get(pair) or " ".join(a.asks.split())
+    return [
+        CalculationLack(
+            name=d.word,
+            why="other",
+            asks="\n".join(
+                [
+                    *([ask] if ask else []),
+                    *(_quoted(told[n - 1], headings) for n in pair),
+                ]
+            ),
+        )
+        for pair, ask in asked.items()
+    ]
+
+
+def _quoted(statement: DocumentDefinition, headings: Mapping[str, str]) -> str:
+    """A statement as its owner is shown it: under its heading, as the document writes it."""
+    at = _under(statement, headings)
+    return (f"[{at}] " if at else "") + f"\u201c{' '.join(own_words(statement).split())}\u201d"
+
+
+def _counted_by(reading: Reading) -> set[date]:
+    """The days a condition of the reading is on, and those beside them: until the 31st is
+    before the 1st."""
     conditions = [m for p in reading.parts() for _, m in _walk(p) if isinstance(m, Condition)]
     on = {day for m in conditions for v in _each(m.value) if (day := day_of(v))}
-    aside = _days("\n".join(x.quote for x in reading.left_out))
-    left = [
-        n
-        for n, r in enumerate(rules, 1)
-        if (days := _days(r.words()))
-        and not days & aside
-        and not any(abs((a - b).days) <= 1 for a in days for b in on)
-    ]
+    return {day + timedelta(days=n) for day in on for n in (-1, 0, 1)}
+
+
+def _undated(where: str, given: Sequence[str], reading: Reading) -> list[Fault]:
+    """The rules (or statements) that say a day, where no condition is on it (_counted_by)
+    and it is not said to be of no effect: what holds from a day on, carried out for every
+    row or for none, counts one side of it by the other's rule."""
+    aside = _days("\n".join(x.quote for x in reading.left_out)) | _counted_by(reading)
+    left = [n for n, words in enumerate(given, 1) if (days := _days(words)) and not days & aside]
     if not left:
         return []
     numbers = ", ".join(map(str, left))
     return [
         Fault(
             "rule_undated",
-            f"no condition is on the day said by {numbers} of `rules`: the rows before it and "
+            f"no condition is on the day said by {numbers} of {where}: the rows before it and "
             "those from it are each counted by their own rule, through a condition on the date "
             "that puts a row in its period. Where the day changes nothing of the number, quote "
             "it in `left_out` as the rule writes it; where it does and cannot be written, the "
@@ -789,13 +965,19 @@ _FORMULA_APART = Fault(
 
 
 def _formula(
-    d: DocumentDefinition, named: Sequence[DocumentDefinition], reading: Reading
+    d: DocumentDefinition,
+    named: Sequence[DocumentDefinition],
+    reading: Reading,
+    *,
+    apart: bool = False,
 ) -> bool | None:
     """Whether the written formula, read by code (core.knowledge.written_formula), computes
     what the reading's figure does; None where code does not read it whole: no formula, one
     of another syntax, a name the figure reads no column of, or a clause of its own numbers
-    (a limit, a mapping) the arithmetic does not say."""
-    if reading.figure is None or not d.formula:
+    (a limit, a mapping) the arithmetic does not say. `apart`: other words tell some rows
+    from the rest ("one called off pays nothing"), and it is the figure of one side."""
+    formulas = formulas_written(d.parts)
+    if reading.figure is None or not formulas:
         return None
     columns: dict[str, dict[str, Expression]] = {}
     for _, m in _walk(reading.figure):
@@ -805,20 +987,46 @@ def _formula(
             for name in {of.column.casefold(), of.column.casefold().rpartition(".")[2]}:
                 columns.setdefault(name, {})[m.model_dump_json()] = m
     bound = {n: next(iter(e.values())) for n, e in columns.items() if len(e) == 1}
-    written = _expression(d, named, bound, ())
-    return None if written is None else figures_alike(written, reading.figure)
+    sides = _sides(reading.figure) if apart else [reading.figure]
+    if len(sides) > _MOST_SIDES:
+        return None
+    written = [_expression(f, d.word, named, bound, ()) for f in formulas]
+    same = [None if w is None else any(figures_alike(w, s) for s in sides) for w in written]
+    return False if False in same else None if None in same else True
+
+
+# The sides of its cases a figure is compared with a formula by, at most.
+_MOST_SIDES = 32
+
+
+def _sides(figure: Expression) -> list[Expression]:
+    """What a figure is on each side of its cases: one of the numbers each case chooses
+    between, in its place. No more than a few past _MOST_SIDES are made."""
+    if figure.case is not None:
+        chosen = [b.then for b in figure.case.branches]
+        chosen += [figure.case.otherwise] if figure.case.otherwise is not None else []
+        return [s for c in chosen for s in _sides(c)][: _MOST_SIDES + 1]
+    if figure.op is not None and figure.left is not None and figure.right is not None:
+        each = [(x, y) for x in _sides(figure.left) for y in _sides(figure.right)]
+        return [
+            figure.model_copy(update={"left": x, "right": y}) for x, y in each[: _MOST_SIDES + 1]
+        ]
+    if figure.sqrt is not None:
+        return [figure.model_copy(update={"sqrt": s}) for s in _sides(figure.sqrt)]
+    return [figure]
 
 
 def _expression(
-    d: DocumentDefinition,
+    formula: str,
+    word: str,
     named: Sequence[DocumentDefinition],
     bound: dict[str, Expression],
     within: tuple[str, ...],
 ) -> Expression | None:
     from core.query.definition_choice import word_forms
 
-    node, _ = checked(d.formula) if d.formula else (None, "")
-    if node is None or numbers_of(d.formula) - numbers_of(" ".join(arithmetic_of(d.formula))):
+    node, _ = checked(formula)
+    if node is None or numbers_of(formula) - numbers_of(" ".join(arithmetic_of(formula))):
         return None
 
     def of(n: Node) -> Expression | None:
@@ -833,7 +1041,10 @@ def _expression(
                 if o.word not in within
                 and n.name.casefold() in {f.casefold() for f in word_forms(o.word)}
             ]
-            return _expression(said[0], named, bound, (*within, d.word)) if len(said) == 1 else None
+            theirs = formulas_written(said[0].parts) if len(said) == 1 else []
+            if len(theirs) != 1:
+                return None
+            return _expression(theirs[0], said[0].word, named, bound, (*within, word))
         if n.sqrt is not None:
             inside = of(n.sqrt)
             return None if inside is None else Expression(sqrt=inside)
@@ -897,8 +1108,12 @@ def _numbers(
             told += f". {_QUOTE_IT}"
         faults.append(Fault("number_invented", told))
     asked = own
+    counted = _counted_by(reading)
+    for written_day, day in _dated(own):  # said by the condition on it
+        if day in counted:
+            asked = asked.replace(written_day, " ")
     if formula_same:
-        for side in arithmetic_of(d.formula):
+        for side in (x for f in formulas_written(d.parts) for x in arithmetic_of(f)):
             asked = asked.replace(side, " ")
     names = {f for o in (d, *named) for f in word_forms(o.word)}
     for clause in reading.left_out:
@@ -1058,7 +1273,7 @@ def _written(
     sides: list[str] = []
     met = [d]
     for at in met:
-        own = arithmetic_of(at.formula) if at.formula else []
+        own = [side for f in formulas_written(at.parts) for side in arithmetic_of(f)]
         sides += own
         text_ = "\n".join(own).replace("\\_", "_")
         met += [
@@ -1092,7 +1307,8 @@ def _scale_words(
     names may score the same codes the other way ("unlike Upkeep credit"). Else those of the
     definitions it names and of the rules carried out (`quotes`) too."""
     own, others = (
-        [text for o in of for text in (*o.quotes, o.formula) if text] for of in ([d], named)
+        [text for o in of for text in (*o.quotes, *formulas_written(o.parts)) if text]
+        for of in ([d], named)
     )
     sentences = [x for text in own for x in re.split(r"(?<=[.!?])\s+|[\n;\u3002]", text)]
     return own if any(_scores(x, scores) for x in sentences) else [*own, *others, *quotes]
@@ -1212,21 +1428,25 @@ _LETTERS = re.compile(
 
 def _days(words: str) -> set[date]:
     """The days the words write, whole: a day of no year is none."""
-    found = {(int(y), int(m), int(d)) for y, m, d in _FIGURES.findall(words)}
-    for before, month, first, after, year in _LETTERS.findall(words):
+    return {day for _, day in _dated(words)}
+
+
+def _dated(words: str) -> Iterator[tuple[str, date]]:
+    """Each day the words write, as it is written."""
+    found = [(m[0], int(m[1]), int(m[2]), int(m[3])) for m in _FIGURES.finditer(words)]
+    for m in _LETTERS.finditer(words):
+        before, month, first, after, year = m.groups()
         for shape in ("%B", "%b"):
             try:
                 of = datetime.strptime(month or first, shape).month
             except ValueError:
                 continue
-            found.add((int(year), of, int(before or after)))
-    days = set()
-    for y, m, d in found:
+            found.append((m[0], int(year), of, int(before or after)))
+    for written, y, month_, d in found:
         try:
-            days.add(date(y, m, d))
+            yield written, date(y, month_, d)
         except ValueError:
             continue
-    return days
 
 
 def _a_day_said(m: BaseModel, value: str, days: Set[date]) -> bool:

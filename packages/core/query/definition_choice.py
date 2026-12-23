@@ -36,7 +36,9 @@ from core.knowledge.document_definitions import (
     concept_names,
     named,
     of_document,
+    one_passage,
     said_at,
+    together,
 )
 from core.knowledge.json_columns import field_columns, field_of
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TermRef
@@ -480,26 +482,30 @@ def as_stated(defined: Sequence[DocumentDefinition]) -> DocumentDefinition | Non
     question's to say, never the first listed. What one passage states of a word in several
     sentences (a formula, and the numbers a factor of it takes) is one definition said in
     all of them: held as two, each hid the other, and a question naming a figure its glossary
-    writes whole was answered that no document defines it (2026-12-23)."""
+    writes whole was answered that no document defines it (2026-12-23). So is what several
+    passages of it say, where its calculation was read of all of them as one (_read_as_one)."""
     if not defined:
         return None
     first = defined[0]
     if all(prose_of(d) == prose_of(first) for d in defined):
         return first
-    places = set(first.citations).intersection(*(d.citations for d in defined))
-    if not places or len({d.document_id for d in defined}) > 1:
+    if len({d.document_id for d in defined}) > 1:
         return None
-    # A sentence another one holds whole says nothing beside it.
-    said = {prose_of(d): d.meaning for d in defined}
-    meanings = [m for p, m in said.items() if not any(p != o and p in o for o in said)]
-    return first.model_copy(
-        update={
-            "meaning": " ".join(meanings),
-            "quotes": list(dict.fromkeys(q for d in defined for q in d.quotes)),
-            "named": list(dict.fromkeys(n for d in defined for n in d.named)),
-            "formula": next((d.formula for d in defined if d.formula), ""),
-            "calculation": next((d.calculation for d in defined if d.calculation), None),
-        }
+    return together(defined) if one_passage(defined) or _read_as_one(defined) else None
+
+
+def _read_as_one(defined: Sequence[DocumentDefinition]) -> bool:
+    """Whether a calculation is held with each of a word's definitions that was read of these
+    and no others: two readings of it did what every one of them says, none against another
+    (core.query.document_calculation)."""
+    from core.query.document_calculation import said_by
+
+    said = said_by(defined)
+    return all(
+        d.calculation is not None
+        and d.calculation.held is not None
+        and d.calculation.written_with.get(d.word) == said
+        for d in defined
     )
 
 
@@ -769,13 +775,16 @@ def with_document_held(
 
 def _executable(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> HeldDefinition | None:
     """A document's definition as a spec computes it by id: its formula minted by code
-    (document_held), else the calculation its words were read into (document_calculation)."""
+    (document_held), else the calculation its words were read into (document_calculation).
+    Of one said in several passages, that calculation alone: it was read of all of them, and
+    a formula one of them writes says nothing of what the others leave out."""
     from core.query.document_calculation import as_read
     from core.query.document_held import minted
 
     # A name of a formula may be another definition's word (document_held: composed).
     others = getattr(snapshot, "_document_definitions", None) or []
-    return minted(snapshot, d, others).held or as_read(snapshot, d, others)
+    by_code = minted(snapshot, d, others).held if one_passage(d.parts) else None
+    return by_code or as_read(snapshot, d, others)
 
 
 def document_term(
