@@ -3,7 +3,7 @@
 import copy
 import json
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -44,6 +44,17 @@ class ExpansionRepository(Protocol):
         *,
         knowledge_version: int | None = None,
     ) -> None: ...
+
+
+def every(records: ExpansionRepository, project: str, prefix: str) -> Iterator[Row]:
+    """Every row of the project whose key begins with `prefix`, read a page at a time."""
+    after = ""
+    while True:
+        rows, following = records.page(project, prefix, 100, after)
+        yield from rows
+        if following is None:
+            return
+        after = following
 
 
 def validate_transaction(

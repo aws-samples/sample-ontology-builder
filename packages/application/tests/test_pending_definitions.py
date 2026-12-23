@@ -1,0 +1,115 @@
+"""Every undecided definition of a project's documents reaches its questions, however many
+documents it holds, and they are read a page of rows at a time
+(application/knowledge/document_definitions.pending)."""
+
+from collections import Counter
+from datetime import UTC, datetime
+
+import pytest
+
+from application.knowledge.document_definitions import CONTEXT, PENDING, pending
+from application.knowledge.expansion_models import ReviewCase
+from application.knowledge.expansion_store import InMemoryExpansionRepository
+from core.knowledge.document_definitions import DocumentDefinition
+
+PROJECT = "p"
+NOW = datetime(2026, 12, 24, tzinfo=UTC)
+EACH = 60
+
+
+class Counted(InMemoryExpansionRepository):
+    """The registry's rows, each read of them counted."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.read: Counter[str] = Counter()
+
+    def get(self, project, key):
+        self.read["get"] += 1
+        return super().get(project, key)
+
+    def page(self, project, prefix, limit=50, after=""):
+        self.read["page"] += 1
+        return super().page(project, prefix, limit, after)
+
+
+def definition(document: str, n: int) -> DocumentDefinition:
+    return DocumentDefinition(
+        word=f"{document} figure {n}",
+        meaning=f"The rows of kind {n} counted for {document}",
+        document_id=document,
+        candidate_id=f"{document}-{n}",
+    )
+
+
+def put(records: InMemoryExpansionRepository, rows: dict[str, dict]) -> None:
+    keys = list(rows)
+    for start in range(0, len(keys), 20):
+        some = keys[start : start + 20]
+        records.transact(PROJECT, dict.fromkeys(some), {key: rows[key] for key in some})
+
+
+@pytest.fixture
+def registry():
+    """Seven documents of sixty definitions, one of each rejected."""
+    records = Counted()
+    rows: dict[str, dict] = {}
+    for d in range(7):
+        for n in range(EACH):
+            held = definition(f"doc-{d}", n)
+            rows[f"CANDIDATE#{held.candidate_id}"] = {"status": "rejected" if n == 7 else "open"}
+            rows[f"{PENDING}{held.document_id}#{held.candidate_id}"] = {
+                "definition": held.model_dump(mode="json")
+            }
+    put(records, rows)
+    records.read.clear()
+    return records
+
+
+def test_the_document_uploaded_last_is_read_however_many_came_before(registry):
+    found = Counter(d.document_id for d in pending(registry, PROJECT))
+    assert found == {f"doc-{d}": EACH - 1 for d in range(7)}
+
+
+def test_a_page_of_rows_is_read_at_a_time_and_each_document_looked_up_once(registry):
+    asked: list[str] = []
+
+    def usable(_project: str, document: str) -> bool:
+        asked.append(document)
+        return document != "doc-3"
+
+    found = {d.document_id for d in pending(registry, PROJECT, usable=usable)}
+    assert found == {"doc-0", "doc-1", "doc-2", "doc-4", "doc-5", "doc-6"}
+    assert asked == [f"doc-{d}" for d in range(7)]
+    # 420 candidates and 420 definitions, a hundred at a time, and the cards' (none).
+    assert registry.read["get"] == 0
+    assert registry.read["page"] <= 11
+
+
+def test_every_card_is_read():
+    records = Counted()
+    rows: dict[str, dict] = {}
+    for n in range(250):
+        held = definition("doc", n)
+        rows[f"CANDIDATE#{held.candidate_id}"] = {"status": "open"}
+        rows[f"CASE#case-{n}"] = ReviewCase(
+            id=f"case-{n}",
+            project_id=PROJECT,
+            target_key=f"term/{n}",
+            kind="term",
+            target=held.word,
+            scope={},
+            question="",
+            state="prepared" if n else "resolved",
+            created_at=NOW,
+            updated_at=NOW,
+        ).model_dump(mode="json")
+        rows[f"{CONTEXT}case-{n}"] = {
+            "definition": {
+                "word": held.word,
+                "alternatives": [held.model_dump(mode="json")],
+            }
+        }
+    put(records, rows)
+    found = [d.word for d in pending(records, PROJECT)]
+    assert len(found) == 249  # the one of the case resolved is not read

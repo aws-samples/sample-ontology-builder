@@ -7,15 +7,12 @@ document, which a question's writers are also given for what it states of their 
 handed to every question of key accounts (2026-12-24). These are the ones to leave out.
 """
 
-from collections.abc import Iterator
-
-from application.knowledge.document_definitions import CONTEXT, PENDING, _held
-from application.knowledge.expansion_store import ExpansionRepository, Row
+from application.knowledge.document_definitions import CANDIDATE, CONTEXT, PENDING, _held
+from application.knowledge.expansion_store import ExpansionRepository, every
 from core.documents.given_rules import plain
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import STORED
 
-CANDIDATE = "CANDIDATE#"
 DECLINED = frozenset({"rejected", "separate"})
 
 
@@ -39,7 +36,7 @@ class DeclinedDefinitions:
     def _listed(self, project: str) -> frozenset[tuple[str, str]]:
         declined = {
             row.key.removeprefix(CANDIDATE): str(row.data.get("case_id", ""))
-            for row in self._rows(project, CANDIDATE)
+            for row in every(self._records, project, CANDIDATE)
             if row.data.get("status") in DECLINED
         }
         if not declined:
@@ -50,7 +47,7 @@ class DeclinedDefinitions:
             held += _held(card.data if card else None)
         held += [
             DocumentDefinition.model_validate(row.data["definition"], context=STORED)
-            for row in self._rows(project, PENDING)
+            for row in every(self._records, project, PENDING)
         ]
         return frozenset(
             (d.document_id, plain(words))
@@ -59,12 +56,3 @@ class DeclinedDefinitions:
             for words in (d.word, d.meaning)
             if words.strip()
         )
-
-    def _rows(self, project: str, prefix: str) -> Iterator[Row]:
-        after = ""
-        while True:
-            rows, following = self._records.page(project, prefix, 100, after)
-            yield from rows
-            if following is None:
-                return
-            after = following

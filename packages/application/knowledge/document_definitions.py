@@ -30,7 +30,11 @@ from typing import Any
 
 from application.knowledge.expansion_models import Candidate, ReviewCase
 from application.knowledge.expansion_registry import ExpansionRegistry
-from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
+from application.knowledge.expansion_store import (
+    ExpansionConflict,
+    ExpansionRepository,
+    every,
+)
 from core.analysis.athena import QueryResult
 from core.documents.model import Document, DocumentAnalysis, DocumentStatement
 from core.documents.resolve import normalized
@@ -76,6 +80,7 @@ from core.query.scan_estimate import upper_bound
 log = logging.getLogger(__name__)
 
 EXTRACTOR = "document-definitions-v1"
+CANDIDATE = "CANDIDATE#"
 CONTEXT = "DECISION_CONTEXT#"
 # A definition whose comparison with its metrics is pending: by document, then candidate.
 PENDING = "DOCUMENT_DEFINITION_PENDING#"
@@ -91,8 +96,6 @@ MOST_DEFINITIONS = 100
 MOST_RULES = 40
 # The definitions of one document compared at once (each its own model call).
 COMPARED_AT_ONCE = 4
-# Cases a question reads its pending definitions from at most.
-_MOST_CASES = 200
 _UNDECIDED = {"open", "prepared", "deferred"}
 
 
@@ -1200,38 +1203,34 @@ def pending(
     from application.knowledge.weight_reviews import decided
 
     found: list[DocumentDefinition] = decided(records, project) if with_decisions else []
-    after = ""
-    while True:
-        rows, following = records.page(project, PENDING, 100, after)
-        for row in rows:
-            d = DocumentDefinition.model_validate(row.data["definition"], context=STORED)
-            candidate = records.get(project, "CANDIDATE#" + d.candidate_id)
-            open_ = candidate is not None and candidate.data.get("status") == "open"
-            if open_ and usable(project, d.document_id):
-                found.append(d)
-        if following is None or len(found) >= _MOST_CASES:
-            break
-        after = following
-    after, read = "", 0
-    while read < _MOST_CASES:
-        rows, following = records.page(project, CONTEXT, 100, after)
-        read += len(rows)
-        for row in rows:
-            held = _held(row.data)
-            if not held:
-                continue
-            case = records.get(project, "CASE#" + row.key.removeprefix(CONTEXT))
-            if case is None or ReviewCase.model_validate(case.data).state not in _UNDECIDED:
-                continue
-            for d in held:
-                candidate = records.get(project, "CANDIDATE#" + d.candidate_id)
-                if candidate is None or candidate.data.get("status") != "open":
-                    continue
-                if usable(project, d.document_id):
-                    found.append(d)
-        if following is None:
-            break
-        after = following
+    # Read a page of rows at a time, and each document looked up once: read one definition
+    # at a time they were cut short past two hundred, in the order of the documents' ids, and
+    # no question was given what the others define (2026-12-24).
+    undecided = {
+        row.key.removeprefix(CANDIDATE)
+        for row in every(records, project, CANDIDATE)
+        if row.data.get("status") == "open"
+    }
+    there: dict[str, bool] = {}
+
+    def held(d: DocumentDefinition) -> bool:
+        if d.candidate_id not in undecided:
+            return False
+        if d.document_id not in there:
+            there[d.document_id] = usable(project, d.document_id)
+        return there[d.document_id]
+
+    for row in every(records, project, PENDING):
+        d = DocumentDefinition.model_validate(row.data["definition"], context=STORED)
+        if held(d):
+            found.append(d)
+    for row in every(records, project, CONTEXT):
+        if not (alternatives := _held(row.data)):
+            continue
+        case = records.get(project, "CASE#" + row.key.removeprefix(CONTEXT))
+        if case is None or ReviewCase.model_validate(case.data).state not in _UNDECIDED:
+            continue
+        found += [d for d in alternatives if held(d)]
     return found
 
 
