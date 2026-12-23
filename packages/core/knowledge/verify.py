@@ -29,6 +29,7 @@ from core.analysis.link_columns import _KEY_TYPES
 from core.analysis.link_relationships import (
     CODES_ALONE,
     LOW_CARDINALITY_PARENT,
+    PARENTS_ALIKE,
     SHORT_NAME,
     Relationship,
 )
@@ -913,11 +914,11 @@ def verify_edited(
 # inner-safe was read on a bounded part of its child (link.discover sets it so), and
 # the join keeps its flag, read as an outer join, as when it was published.
 HELD_JOIN_COVERAGE = 0.99
-# One left unconfirmed for what its name does not say is held by its values as they are now:
-# by this share of the rows naming a key, as measured again. Of all its rows, one in a
-# hundred naming none (a trip not ended yet) would lose it.
+# One left unconfirmed for what its name does not say, or not of which of several parents, is
+# held by its values as they are now: by this share of the rows naming a key, as measured
+# again. Of all its rows, one in a hundred naming none (a trip not ended yet) would lose it.
 HELD_JOIN_FOUND = 0.9
-UNNAMED = frozenset({LOW_CARDINALITY_PARENT, SHORT_NAME, CODES_ALONE})
+UNNAMED = frozenset({LOW_CARDINALITY_PARENT, SHORT_NAME, CODES_ALONE, PARENTS_ALIKE})
 
 
 def hold_published_joins(

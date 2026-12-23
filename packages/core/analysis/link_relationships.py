@@ -227,9 +227,9 @@ CODES_FOUND = 0.9
 # A count runs from 1: a key whose numbers begin past this share of their highest holds few
 # of a count's.
 COUNT_STARTS = 0.1
-# The highest of a key's numbers may be special ones (999: others, 9999: the head office),
-# past the range the rest fill: this share of them, one at least.
-SPECIAL_NUMBERS = 0.1
+# Numbers past any count that a column may write where it counts nothing (997, 998, 999: not
+# known, none, others), as a key's list may hold them too: no more of them than this.
+MARKS = 3
 
 
 def listed(column: Column) -> set[str]:
@@ -248,21 +248,33 @@ def holds_codes(child: Column, parent: Column) -> bool:
     return codes >= CODES_SHARED and codes >= CODES_FOUND * len(mine)
 
 
-def counted_alike(parent: Column) -> bool:
-    """Whether the key's numbers are those any count or list is numbered by: 1, 2, 3 or, in
-    steps, 10, 20, 30, filling their range from its start or near it (2 to 70), all of them
-    or all but the special ones at its end (SPECIAL_NUMBERS: 1 to 60, and 999)."""
-    numbers = sorted({int(v) for v in listed(parent) | parent.values if v.lstrip("-").isdigit()})
-    usual = numbers[: len(numbers) - max(1, int(SPECIAL_NUMBERS * len(numbers)))]
-    keys = max(parent.distinct, len(numbers))
+def _integers(column: Column) -> set[int]:
+    return {int(v) for v in listed(column) | column.values if v.lstrip("-").isdigit()}
 
-    def filled(held: list[int]) -> bool:
-        step = math.gcd(*held) or 1
-        low, high = min(held, default=0) // step, max(held, default=0) // step
-        share = len(held) / len(numbers) if numbers else 1.0
-        return keys * share >= DENSE_SHARE * (high - low + 1) and low <= 1 + COUNT_STARTS * high
 
-    return filled(numbers) or filled(usual)
+def counted_alike(child: Column, parent: Column) -> bool:
+    """Whether the numbers the child holds are those any count or list is numbered by: where
+    the parent's keys run on from 1 or near it (from 2 to 70; in steps, 10, 20, 30), filling
+    their range (DENSE_SHARE), a count is found among them whatever it counts. What is numbered
+    past that run (one 999 for the others, a second band from 901) tells a reference from a
+    count only where the child holds it too, more than a count's own MARKS, and hardly a
+    number there that is no key (CODES_FOUND)."""
+    held = sorted(_integers(parent))
+    if not held:
+        return True
+    each = max(parent.distinct, len(held)) / len(held)  # what one of a sample stands for
+    step, run = 0, None
+    for at, number in enumerate(held, 1):
+        step = math.gcd(step, number)
+        low, high = held[0] // (step or 1), number // (step or 1)
+        filled = at * each >= DENSE_SHARE * (high - low + 1)
+        if at >= MIN_SHARED and filled and low <= 1 + COUNT_STARTS * high:
+            run = number
+    if run is None:
+        return False
+    past = {n for n in _integers(child) if n > run}
+    found = len(past.intersection(held))
+    return found <= MARKS or found < CODES_FOUND * len(past)
 
 
 def points_at(child: Column, parent: Column, names: ShortNames) -> bool:
@@ -279,7 +291,7 @@ def points_at(child: Column, parent: Column, names: ShortNames) -> bool:
         return False
     if _numeric(child) and _numeric(parent):
         return not follows and (
-            said is Said.WHOLE or (said is Said.WORD and not counted_alike(parent))
+            said is Said.WHOLE or (said is Said.WORD and not counted_alike(child, parent))
         )
     return (said is Said.WHOLE and not follows) or (
         said is not Said.NOTHING and holds_codes(child, parent)
@@ -499,7 +511,7 @@ def one_parent_per_column(
         if names is None or child is None or parent is None:
             return False
         said, follows = names.says(child, parent)
-        return (said is not Said.NOTHING and not follows) or points_at(child, parent, names)
+        return said is not Said.NOTHING and not follows
 
     def named_for(rel: Relationship) -> bool:
         [pair] = rel.pairs

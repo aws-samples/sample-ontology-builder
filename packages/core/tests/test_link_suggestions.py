@@ -369,32 +369,73 @@ def test_a_short_list_called_by_one_word_is_no_ones_by_that_word(kind, codes):
     assert {found[pair][0] for pair in kept} == {"shared_domain"}
 
 
-@pytest.mark.parametrize("special", [[999], [9999], [99, 999, 9999]])
-def test_a_special_number_makes_no_reference_of_a_count(special):
-    """Clients 1 to 60 and branches 1 to 30, and a number or a few for what is none of them:
-    the clients a depot serves are still a count of them. Hauliers begin past any count."""
+BRANCH, CHIEF = "sales_day.brn > branch.brn_no", "depot.main_cln > clnt.cln_no"
+
+
+@pytest.mark.parametrize(
+    ("special", "marks", "told"),
+    [
+        ([999], [], {BRANCH}),
+        ([9999], [], {BRANCH}),
+        ([99, 999, 9999], [], {BRANCH}),
+        ([*range(901, 911)], [], {BRANCH, CHIEF}),
+        # The clients fill their range still, to 99: no number of theirs tells anything.
+        ([97, 98, 99], [], set()),
+        # Written by a count as well, where it was not taken or is of none.
+        ([999], [999], {BRANCH}),
+        ([997, 998, 999], [997, 998, 999], {BRANCH}),
+    ],
+)
+def test_a_number_past_the_run_of_a_list_makes_no_reference_of_a_count(special, marks, told):
+    """Clients 1 to 60 and branches 1 to 25, and a number or a few for what is none of them,
+    or those opened since: the clients a depot serves are still a count of them. The one it
+    chiefly serves is a client, where it may be any of those opened since; a day's branch,
+    whose number is a client's too, is told by its word. Hauliers begin past any count."""
     few = [*range(1, 13), 15, 19, 23]
+    count = [*few, *marks]
+    branches = [*range(1, 26), *special]
     found = pairs(
         keyed("clnt", "cln_no", [*range(1, 61), *special], "BIGINT"),
-        keyed("branch", "brn_no", [*range(1, 31), *special], "BIGINT"),
+        keyed("branch", "brn_no", branches, "BIGINT"),
         keyed("haulier", "hlr_no", [*range(201, 231), *special[1:]], "BIGINT"),
         rows(
-            "depot", 600, 9_001, n_cln=drawn(few, "a", "BIGINT"), vst_brn=drawn(few, "b", "BIGINT")
+            "depot",
+            600,
+            9_001,
+            n_cln=drawn(count, "a", "BIGINT"),
+            vst_brn=drawn(count, "b", "BIGINT"),
+            main_cln=drawn([*few, *special], "f", "BIGINT"),
         ),
         rows(
             "sales_day",
             900,
             100_001,
-            new_cln=drawn(few, "c", "BIGINT"),
-            brn=drawn(list(range(1, 31)), "e", "BIGINT"),
+            new_cln=drawn(count, "c", "BIGINT"),
+            brn=drawn(branches, "e", "BIGINT"),
         ),
         rows("trip", 900, 200_001, hlr=drawn(list(range(201, 231)), "d", "BIGINT")),
     )
-    # A day's branch, any of the thirty, is a client's number too: its word tells which.
-    assert joined(found) == {"trip.hlr > haulier.hlr_no", "sales_day.brn > branch.brn_no"}
-    assert found["sales_day.brn > clnt.cln_no"][1] == "link.parent_named_elsewhere"
+    assert joined(found) == {"trip.hlr > haulier.hlr_no"} | told
     counts = ("depot.n_cln > clnt.cln_no", "sales_day.new_cln > clnt.cln_no")
     assert [found[pair] for pair in (*counts, "depot.vst_brn > branch.brn_no")] == [SHORT_NAME] * 3
+
+
+def test_two_lists_numbered_alike_are_told_apart_by_the_word_a_column_says():
+    """Vendors and vehicles, V0001 to V0400 both: every code is one of each, and the word of
+    their keys says which (vhc), whatever stands before it (to_vnd)."""
+    codes = [f"V{n:04}" for n in range(1, 401)]
+    found = pairs(
+        keyed("vendor", "vnd_cd", codes),
+        keyed("vehicle", "vhc_id", codes),
+        rows("invoice", 5000, 7_000_001, to_vnd=drawn(codes, "a"), ref=drawn(codes, "b")),
+        rows("delivery", 5000, 8_000_001, vhc=drawn(codes, "c"), vnd=drawn(codes, "d")),
+    )
+    assert joined(found) == {
+        "invoice.to_vnd > vendor.vnd_cd",
+        "delivery.vhc > vehicle.vhc_id",
+        "delivery.vnd > vendor.vnd_cd",
+    }
+    assert found["delivery.vnd > vehicle.vhc_id"][1] == "link.parent_named_elsewhere"
 
 
 def test_a_suggested_pair_that_could_not_be_measured_is_kept_as_failed():

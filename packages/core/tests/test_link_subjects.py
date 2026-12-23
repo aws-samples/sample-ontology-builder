@@ -209,7 +209,7 @@ def test_a_join_published_before_whole_is_held_when_a_rule_unconfirms_it():
     assert hold_published_joins(fresh, None, []) == (fresh, {})
 
 
-@pytest.mark.parametrize("reason", [LOW_CARDINALITY_PARENT, SHORT_NAME, CODES_ALONE])
+@pytest.mark.parametrize("reason", [LOW_CARDINALITY_PARENT, SHORT_NAME, CODES_ALONE, PARENTS_ALIKE])
 def test_a_join_left_unconfirmed_for_its_name_is_held_by_what_it_finds_now(reason):
     """A trip's end station, empty until it ends, and a status no longer listed: 96 and 90
     rows in a hundred found their parent, and nothing of the rows naming one is lost."""
@@ -253,7 +253,8 @@ def test_a_join_left_unconfirmed_for_its_name_is_held_by_what_it_finds_now(reaso
     doubted = fresh.model_copy(
         update={
             "unconfirmed_pairs": [
-                p.model_copy(update={"reason": PARENTS_ALIKE}) for p in fresh.unconfirmed_pairs
+                p.model_copy(update={"reason": PARENT_NAMED_ELSEWHERE})
+                for p in fresh.unconfirmed_pairs
             ]
         }
     )
