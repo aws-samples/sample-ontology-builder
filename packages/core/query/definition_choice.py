@@ -448,7 +448,7 @@ def _formula_reading(
     found: list[DocumentDefinition] = []
     words: set[str] = set()
     for word, defined in _held_by_word(snapshot, question):
-        if (stated := as_stated([d for d in defined if d in every])) is not None:
+        if (stated := as_stated([d for d in defined if d in every], held)) is not None:
             found.append(stated)
             words.add(word)
     said = len(found)
@@ -467,7 +467,7 @@ def _formula_reading(
             if canon(d.word) not in words:
                 words.add(canon(d.word))
                 same = [o for o in more if canon(o.word) == canon(d.word)]
-                found.append(as_stated(same) or d)
+                found.append(as_stated(same, held) or d)
     return found[:said], found[said:]
 
 
@@ -476,14 +476,17 @@ def _read_in_words(d: DocumentDefinition) -> bool:
     return bool(d.named or d.read_as_words) and not d.usable and not d.structure
 
 
-def as_stated(defined: Sequence[DocumentDefinition]) -> DocumentDefinition | None:
+def as_stated(
+    defined: Sequence[DocumentDefinition], every: Sequence[DocumentDefinition] = ()
+) -> DocumentDefinition | None:
     """The definitions of one word as the one they state, or None where they are not one:
     two documents, or two passages of one, write it otherwise, and which is meant is the
     question's to say, never the first listed. What one passage states of a word in several
     sentences (a formula, and the numbers a factor of it takes) is one definition said in
     all of them: held as two, each hid the other, and a question naming a figure its glossary
     writes whole was answered that no document defines it (2026-12-23). So is what several
-    passages of it say, where its calculation was read of all of them as one (_read_as_one)."""
+    passages of it say, where its calculation was read of all of them as one (_read_as_one),
+    those of `every` definition that say the word by a structure among them."""
     if not defined:
         return None
     first = defined[0]
@@ -491,20 +494,23 @@ def as_stated(defined: Sequence[DocumentDefinition]) -> DocumentDefinition | Non
         return first
     if len({d.document_id for d in defined}) > 1:
         return None
-    return together(defined) if one_passage(defined) or _read_as_one(defined) else None
+    return together(defined) if one_passage(defined) or _read_as_one(defined, every) else None
 
 
-def _read_as_one(defined: Sequence[DocumentDefinition]) -> bool:
+def _read_as_one(
+    defined: Sequence[DocumentDefinition], every: Sequence[DocumentDefinition]
+) -> bool:
     """Whether a calculation is held with each of a word's definitions that was read of these
     and no others: two readings of it did what every one of them says, none against another
     (core.query.document_calculation)."""
-    from core.query.document_calculation import said_by
+    from core.query.document_calculation import one_word, said_by
+    from core.query.document_held import document_id
 
-    said = said_by(defined)
+    said = said_by([*defined, *(o for o in every if one_word(o, defined[0]))])
     return all(
         d.calculation is not None
         and d.calculation.held is not None
-        and d.calculation.written_with.get(d.word) == said
+        and d.calculation.written_with.get(document_id(d.document_id, d.word)) == said
         for d in defined
     )
 
@@ -631,7 +637,7 @@ def referred(snapshot: KnowledgeSnapshot, spec: BaseModel | None) -> list[Docume
         structured = _as_structured(snapshot, held)
         # One of a structure is computed by id only where its calculation is held too.
         by_id = structured is not None and structured.calculation and structured.calculation.held
-        words = None if by_id else as_stated([d for d in held if _read_in_words(d)])
+        words = None if by_id else as_stated([d for d in held if _read_in_words(d)], held)
         if (d := words or structured) is not None:
             found.append(d)
     return found

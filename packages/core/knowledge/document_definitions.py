@@ -96,7 +96,8 @@ class ReadCalculation(BaseModel):
     # (how a result is read, an example): said beside it, never dropped in silence.
     left_out: list[str] = Field(default=[], exclude_if=lambda v: not v)
     # The other definitions its words name, each by what it said when this was read: one
-    # that says something else now makes this one not read.
+    # that says something else now makes this one not read. Of a word its document says in
+    # several statements, by the calculation's own id, what they said together.
     written_with: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
     # The analysis of each other document whose rules it was read with: one analysed again
     # makes this one not read.

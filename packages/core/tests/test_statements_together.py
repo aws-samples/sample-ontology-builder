@@ -183,6 +183,22 @@ def test_the_calculation_stands_while_the_document_says_of_the_word_what_it_said
     assert dc.as_read(HOTEL, mean, [mean, few, theirs]) is not None
 
 
+def test_a_word_is_one_however_it_is_cased_and_another_document_s_is_none_of_it():
+    """A glossary's "stay price" is the chapter's "Stay price"; the memo's is the memo's."""
+    lower = stated(9, FEW, word="stay price", read_as_words=True)
+    both = as_one(stated(3, MEAN, read_as_words=True), lower)
+    theirs = stated(1, "The stay price is told by the desk.", word="stay price", of="memo")
+    for d in both:
+        assert dc.as_read(HOTEL, d, [theirs, *both]) is not None
+        assert dc.as_read(HOTEL, d, [theirs, d]) is None
+    [held] = told("What is the stay price?", *both)
+    assert held.id == dc.document_id("guide", WORD)
+    # The memo's is no definition its words name: they are of the word itself.
+    alone = held_to(together([stated(3, MEAN), lower]), RIGHT)
+    assert dc.named_in(HOTEL, both[0], [theirs, *both]) == []
+    assert isinstance(alone, ReadCalculation) and list(alone.written_with) == [held.id]
+
+
 def test_a_question_is_given_one_definition_of_it_with_the_calculation_read_of_all():
     apart = [stated(3, MEAN, read_as_words=True), stated(9, FEW, read_as_words=True)]
     # Read of neither, which of two places is meant stays the question's to say.
@@ -197,6 +213,25 @@ def test_a_question_is_given_one_definition_of_it_with_the_calculation_read_of_a
     [held] = told("What is the stay price?", *both)
     assert held.id == dc.document_id("guide", WORD)
     assert [f.value for f in held.measures[0].filters] == ["2"]
+
+
+def test_a_statement_read_by_its_structure_is_one_of_them():
+    """Three places, one of them a condition the catalog holds: a question is given that one
+    apart, and the calculation read of all three all the same."""
+    off = {"mapped": True, "table": "hotel.stays", "conditions": [where("=", "X")]}
+    none = stated(12, "A stay called off has no stay price.", usable=True, structure=off)
+    each = [stated(3, MEAN, read_as_words=True), stated(9, FEW, read_as_words=True), none]
+    wrote = average(GUESTS, where("!=", "X"), codes=[quoted("X", "called off")])
+    found = held_to(together(each), wrote | {"stated": uses(*["computed"] * 3)})
+    assert isinstance(found, ReadCalculation) and found.held is not None, found
+    kept = [d.model_copy(update={"calculation": found}) for d in each]
+    assert as_stated(kept[:2]) is None
+    assert as_stated(kept[:2], kept) is not None
+    [held] = told("What is the stay price?", *kept)
+    assert [f.column for f in held.measures[0].filters] == ["guests", "state"]
+    # The one of a structure says something else now: the calculation is no longer theirs.
+    now = none.model_copy(update={"meaning": "A stay called off counts half."})
+    assert told("What is the stay price?", *kept[:2], now) == []
 
 
 def test_a_formula_one_place_writes_is_not_the_calculation_of_all_of_them():

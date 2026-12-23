@@ -337,13 +337,13 @@ def suggested_average(view: KnowledgeSnapshot, question: str) -> list[DocumentDe
         return []
     from core.knowledge.document_definitions import canonical
     from core.query.definition_choice import defined_words
-    from core.query.document_calculation import as_read
+    from core.query.document_calculation import as_read, one_word
 
     if not published and canonical(view)(d.word) in defined_words(view):
         return []
     # The source score and its aggregate may share a code. Only a
     # recorded dependency, still matching its evidence, is not a rival.
-    if any(o is not d and o.word not in d.calculation.written_with for o in matches):
+    if any(not one_word(o, d) and o.word not in d.calculation.written_with for o in matches):
         return []
     held = as_read(view, d, docs)
     if not held:

@@ -149,8 +149,7 @@ def as_read(
     pinned = dict(d.calculation.written_with)
     # What its document says of its word now, in every statement of it: read of one, it
     # stands while that is the only one, and of several, while they are those.
-    own = next((w for w in pinned if document_id(d.document_id, w) == held.id), None)
-    read_of = says(d.parts[0]) if own is None else pinned.pop(own)
+    read_of = pinned.pop(held.id, None) or says(d.parts[0])
     if said_by([*d.parts, *(o for o in others if one_word(o, d))]) != read_of:
         return None
     now: dict[str, list[DocumentDefinition]] = {word: [] for word in pinned}
@@ -479,9 +478,9 @@ def named_in(
         from core.query.definition_choice import definitions_said
 
         said = definitions_said(snapshot, [o.word for o in others])
-    found = [d]
+    found, its_own = [d], d.word.strip().casefold()
     for at in found:
-        named = {*said(own_words(at))} - {d.word}
+        named = {w for w in said(own_words(at)) if w.strip().casefold() != its_own}
         found += [o for o in others if o.word in named and o not in found]
     return found[1:]
 
@@ -672,8 +671,8 @@ def held_to_words(
     # A table by its physical name is that table, where one table alone has the name.
     reading = canonical_tables(reading, {**physical_ids(view), **view.table_aliases})
     written_with = {o.word: says(o) for o in named}
-    if len(d.parts) > 1:
-        written_with[d.word] = says(d)
+    if (said_in_all := says(d)) != says(d.parts[0]):
+        written_with[document_id(d.document_id, d.word)] = said_in_all
     told = sentences(d) if len(d.parts) > 1 else []
     told = told if len(told) > 1 else []
     if apart := _apart(d, told, reading, headings or {}):

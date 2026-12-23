@@ -225,7 +225,7 @@ def _input_extreme(
         decimals=measure.decimals,
     ):
         return False
-    parts = [o for o in docs if o.word != d.word and o.word in d.calculation.written_with]
+    parts = [o for o in docs if o.word in d.calculation.written_with]
     return len(parts) == 1 and any(
         shared <= _tokens(form) and definition_said_at(snapshot, form, question) is not None
         for form in _forms(parts[0])
