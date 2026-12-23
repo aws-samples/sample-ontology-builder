@@ -13,7 +13,9 @@ catalog by the document's model, one differing from a metric made a decision car
 document's publish over knowledge. Until the invocation has less than CALL_RESERVE_S left;
 then the next round, an invocation of its own, goes on after the last document it looked
 at (ROUNDS at most). One whose registration failed stays unread: registered again after
-the next publish that changes the knowledge.
+the next publish that changes the knowledge. One the time ran out on as it was read begins
+the next round, with an invocation's whole time before it; where it had that, it is passed
+over as one that failed.
 """
 
 import logging
@@ -23,7 +25,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field
 
-from application.knowledge.document_definitions import unread_documents
+from application.knowledge.document_definitions import OutOfTime, unread_documents
 from application.knowledge.expansion_store import ExpansionRepository
 from core.bedrock import LONG_CALL_READ_S
 
@@ -73,7 +75,18 @@ class DocumentsBeforeTables:
                 continue
             if remaining_s() < CALL_RESERVE_S:
                 return DocumentsRound(registered=registered, failed=failed, more=True, last=last)
-            if self.register_again(project_id, document_id, remaining_s):
+            try:
+                done = self.register_again(project_id, document_id, remaining_s)
+            except OutOfTime:
+                if registered or failed:
+                    # The next round begins with it, an invocation's whole time before it.
+                    return DocumentsRound(
+                        registered=registered, failed=failed, more=True, last=last
+                    )
+                # It had that: passed over, or every round would begin with it.
+                log.warning("documents_before_tables out_of_time document=%s", document_id)
+                done = False
+            if done:
                 registered += 1
             else:
                 failed += 1

@@ -323,6 +323,10 @@ class DocumentPipeline:
     # document's publish has no time left for it. None: at the end of the publish.
     document_bearings: bool = True
     start_bearings: Callable[[str, str], None] | None = None
+    # Starts the registration of a published document's definitions in an invocation of its
+    # own (the worker's `register_document`), where its publish has no time left to read
+    # them in: (project, document, analysis version). None: they stay as they were.
+    start_registering: Callable[[str, str, int], None] | None = None
 
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]
@@ -1587,11 +1591,8 @@ class DocumentPipeline:
         analysis: DocumentAnalysis,
         remaining_s: Callable[[], float] = lambda: math.inf,
     ) -> None:
-        if self.expansion is not None:
-            from application.knowledge.expansion_intake import observe_document
-
-            comparer = self._comparer(document, remaining_s)
-            observe_document(self.expansion, document, analysis, comparer)
+        if self.expansion is not None and self._registered(document, analysis, remaining_s) is None:
+            self._register_later(document, analysis)
         if self.retire_index:
             try:
                 self.retire_index(document, analysis.version)
@@ -1613,6 +1614,63 @@ class DocumentPipeline:
                 log.exception("document linking could not be started")
         self._bearings_left(document, analysis, remaining_s)
 
+    def _registered(
+        self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
+    ) -> list[str] | None:
+        """The analysis's definitions registered: their candidates, or None where the time
+        ran out before all were read and none was (OutOfTime)."""
+        from application.knowledge.document_definitions import OutOfTime
+        from application.knowledge.expansion_intake import observe_document
+
+        comparer = self._comparer(document, remaining_s)
+        try:
+            return observe_document(self.expansion, document, analysis, comparer) or []
+        except OutOfTime:
+            return None
+
+    def _register_later(self, document: Document, analysis: DocumentAnalysis) -> None:
+        """Its registration begun again in an invocation of its own, all the time of one
+        before it: its publish's went on the publish."""
+        started = False
+        if self.start_registering is not None:
+            try:
+                self.start_registering(document.project_id, document.id, analysis.version)
+                started = True
+            except Exception:
+                log.exception("the registration of document %s was not started", document.id)
+        log.warning(
+            "document.definitions_out_of_time %s",
+            json.dumps({"document": document.id, "version": analysis.version, "later": started}),
+        )
+
+    def register_document(
+        self,
+        project_id: str,
+        document_id: str,
+        version: int,
+        remaining_s: Callable[[], float] = lambda: math.inf,
+    ) -> dict[str, Any]:
+        """A published analysis's definitions registered in an invocation of its own, as its
+        publish left them (_register_later): the analysis's own observations, none made yet.
+        Out of time here too, what was registered before stays, and it is said."""
+        document = self.documents.get(project_id, document_id)
+        if (
+            self.expansion is None
+            or document is None
+            or document.status != "analyzed"
+            or document.analysis_version != version
+        ):
+            return {"document": document_id, "skipped": "not this analysis"}
+        analysis = load_analysis(self.files, project_id, document_id, version)
+        found = self._registered(document, analysis, remaining_s)
+        if found is None:
+            log.warning(
+                "document.definitions_unregistered %s",
+                json.dumps({"document": document_id, "version": version}),
+            )
+            return {"document": document_id, "out_of_time": True}
+        return {"document": document_id, "registered": len(found)}
+
     def register_again(
         self,
         project_id: str,
@@ -1625,7 +1683,10 @@ class DocumentPipeline:
         was published, its definitions kept unread (application/documents/
         documents_before_tables). False when none were: no registry, the document not
         analyzed (or analysed again now), or the registration failed (said; its
-        definitions stay as they were kept). `remaining_s`: as at the publish."""
+        definitions stay as they were kept). `remaining_s`: as at the publish; OutOfTime,
+        with nothing registered, where it is too short for them."""
+        from application.knowledge.document_definitions import OutOfTime
+
         document = self.documents.get(project_id, document_id)
         if (
             self.expansion is None
@@ -1639,6 +1700,8 @@ class DocumentPipeline:
             self.expansion.document(
                 document, analysis, comparer=self._comparer(document, remaining_s), again=True
             )
+        except OutOfTime:
+            raise
         except Exception as error:
             log.warning(
                 "document.registered_again_failed %s",
@@ -1666,16 +1729,13 @@ class DocumentPipeline:
             REGISTER_RESERVE_S,
             CalculationReader,
         )
-        from application.knowledge.document_definitions import Comparer
+        from application.knowledge.document_definitions import Comparer, OutOfTime
         from core.knowledge.definition_structure import structured
 
         def structure(snapshot: KnowledgeSnapshot, tables: list[str], word: str, meaning: str):
-            # Not begun without the time to be read in and the definitions then written: kept
-            # by its words, as one read onto no table. Cut off by the invocation's end, the
-            # document would have none of its definitions registered.
+            # Not begun without the time to be read in and the definitions then written.
             if remaining_s() < REGISTER_RESERVE_S + READING_S:
-                log.warning("document.definition_out_of_time document=%s", document.id)
-                return None
+                raise OutOfTime(document.id)
             client = self._counted(document)
             return structured(client, self.model_id, snapshot, tables, word, meaning, cached=False)
 

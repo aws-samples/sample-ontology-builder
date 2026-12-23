@@ -310,6 +310,30 @@ def _link_document(event: dict[str, Any]) -> dict[str, Any]:
     return _documents().link_entities(event["project_id"], event["document_id"])
 
 
+def _start_registering(project_id: str, document_id: str, version: int) -> None:
+    """The registration of a published document's definitions, in the worker apart from a
+    publish that had no time left for it."""
+    function = get_settings().question_function_name or os.environ.get(
+        "AWS_LAMBDA_FUNCTION_NAME", ""
+    )
+    if function:
+        start(
+            function,
+            {
+                "action": "register_document",
+                "project_id": project_id,
+                "document_id": document_id,
+                "version": version,
+            },
+        )
+
+
+def _register_document(event: dict[str, Any], remaining: Callable[[], float]) -> dict[str, Any]:
+    return _documents().register_document(
+        event["project_id"], event["document_id"], int(event["version"]), remaining
+    )
+
+
 def _start_bearings(project_id: str, document_id: str, round_: int = 0) -> None:
     """Round `round_` (0: as the document's publish starts it) of the reading of what a
     published document's rules bear on, in the worker apart from its publish."""
@@ -657,6 +681,7 @@ def _documents() -> DocumentPipeline:
         ),
         start_linking=_start_linking,
         start_bearings=_start_bearings,
+        start_registering=_start_registering,
         spend=DynamoImportSpend(settings.table_name),
         summary_invoke=overview_with_bedrock(settings.llm_model_id),
         render_office=lambda_renderer(
@@ -1810,6 +1835,7 @@ ACTIONS = {
     "translate_documents": lambda: _translate_documents,
     "link_document": lambda: _link_document,
     "document_bearings": lambda: _document_bearings,
+    "register_document": lambda: _register_document,
     "documents_before_tables": lambda: _documents_before_tables,
     "document_field_dictionaries": lambda: _field_dictionaries,
     "knowledge_index": lambda: _knowledge_index,
@@ -1830,6 +1856,7 @@ _TIMED = {
     "translate_documents",
     "document_publish",
     "document_bearings",
+    "register_document",
     "documents_before_tables",
     "document_field_dictionaries",
 }

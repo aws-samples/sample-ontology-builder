@@ -392,11 +392,19 @@ def _statement_forms(statement: DocumentStatement, written: str) -> dict[str, Te
     }
 
 
+class OutOfTime(Exception):
+    """A document's definitions could not all be read in the time the invocation has. None
+    is registered (register writes once every one is read) and what was registered before
+    stays: kept by its words alone, a definition would lose the table and the conditions it
+    was read onto, and its observation, made once, would refuse the reading made later."""
+
+
 @dataclass
 class Comparer:
     """How a definition is compared, as the document worker assembles it: `structure`
     reads it onto the catalog of some tables (definition_structure.structured, one model
-    call), `measure` counts two figures over the same rows (None: nothing measured)."""
+    call; OutOfTime: there is no time for one), `measure` counts two figures over the same
+    rows (None: nothing measured)."""
 
     structure: Callable[[KnowledgeSnapshot, list[str], str, str], StructuredDefinition | None]
     # (the source's id, the SQL, the most it may scan): its result.
@@ -430,6 +438,8 @@ def compared(
             structure = comparer.structure(
                 snapshot, catalog_slice(snapshot, named), definition.word, definition.meaning
             )
+        except OutOfTime:
+            raise
         except Exception:
             log.exception("document.definition_unread", extra={"word": definition.word})
     if structure is None:
@@ -492,6 +502,8 @@ def _of_no_metric(
         return definition.model_copy(update={"terms": terms})
     try:
         structure = comparer.structure(snapshot, tables, definition.word, definition.meaning)
+    except OutOfTime:
+        raise
     except Exception:
         log.exception("document.definition_unread", extra={"word": definition.word})
         structure = None
@@ -575,6 +587,8 @@ def _of_rule(
         return definition
     try:
         structure = comparer.structure(snapshot, tables, "", definition.meaning)
+    except OutOfTime:
+        raise
     except Exception:
         log.exception("document.rule_unread", extra={"rule": definition.meaning[:80]})
         return definition
@@ -947,7 +961,10 @@ def register(
     `current`, published since the analysis registered them with no knowledge to read
     them on (application/documents/documents_before_tables): the observations a run of
     their own, of the version read on (registration_run), the analysis's own left as they
-    were (an observation is made once: the same one read otherwise is a conflict)."""
+    were (an observation is made once: the same one read otherwise is a conflict).
+
+    Every definition is read before any is written: OutOfTime, raised where the comparer has
+    no time for one, leaves all as it was."""
     read_on = current.version if again and current is not None else None
     found, left = registered_first(definitions_of(document, analysis))
     if left:
