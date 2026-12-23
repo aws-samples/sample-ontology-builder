@@ -196,6 +196,40 @@ def test_a_documents_code_list_labels_a_column_nothing_else_labels_and_is_cited(
     assert len(cited) == 1 and cited[0].params["document"] == "구매 업무 매뉴얼.pdf"
 
 
+def _names(document: str, **names: str) -> DocumentDefinition:
+    labels = [
+        CodeLabel(table="shop.po", column="state_cd", value=v.lstrip("_"), label=m)
+        for v, m in names.items()
+    ]
+    structure = StructuredDefinition(mapped=True, code_labels=labels).model_dump(mode="json")
+    return coded().model_copy(
+        update={"document_id": document, "document_name": document, "structure": structure}
+    )
+
+
+def test_a_code_two_documents_name_apart_is_shown_by_both_and_each_code_s_document_is_said():
+    """The second document's name of a code was dropped, and its other codes were said to be
+    the first's (2026-12-24)."""
+    first = _names("settling.md", _1="정산 중", _2="승인", _3="보류")
+    second = _names("closing.md", _1="반려", _2="승인 완료", _3="On hold", _4="마감 완료")
+    data = with_document_labels(holding(snapshot([ORDERS]), first, second))
+    state = next(c for c in data.table("shop.po").columns if c.name == "state_cd")
+    assert {v: x.display for v, x in state.value_labels.items()} == {
+        "1": "정산 중 / 반려",
+        # The same words with more of them, and another language's: one name, the first's.
+        "2": "승인",
+        "3": "보류",
+        "4": "마감 완료",
+    }
+    assert state.value_labels["1"].meaning == "정산 중 (settling.md) / 반려 (closing.md)"
+    assert state.value_labels["2"].meaning == "승인"
+    assert data._document_labels == {"shop.po.state_cd": "settling.md, closing.md"}
+    # One saying nothing the first does not is not said to have given a label.
+    same = _names("copy.md", _1="정산 중", _2="승인")
+    data = with_document_labels(holding(snapshot([ORDERS]), first, same))
+    assert data._document_labels == {"shop.po.state_cd": "settling.md"}
+
+
 def test_a_column_labelled_already_keeps_its_own_labels():
     own = labelled({"1": "대기", "4": "종료"})
     data = with_document_labels(holding(own, coded()))

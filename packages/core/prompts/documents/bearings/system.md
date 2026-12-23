@@ -10,7 +10,7 @@ number, its section and its words.
 Of each rule ask: would a person computing one of these by the document compute it, place it in
 a period or a group, or show it otherwise if this rule were not there? The rule bears on each
 one of which that is so.
-- `on`: their numbers. A rule of a part (what a completed loan is, which scan returns it) bears
+- `on`: their numbers. A rule of a part (what a completed stay is, which record ends it) bears
   on everything built from that part, whether or not the two share a word.
 - `every`: true, with `on` left empty, for a rule of everything the document defines: its time
   zone, the unit its amounts are kept in, records that are never counted anywhere.

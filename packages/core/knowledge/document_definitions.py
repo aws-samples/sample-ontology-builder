@@ -782,9 +782,27 @@ def _language_of(labels: Iterable[str]) -> str | None:
     return found.most_common(1)[0][0] if found else None
 
 
+# What the documents call a code: (document, name) of each, in the order they are held.
+_CodeNames = list[tuple[str, str]]
+
+
+def _told_apart(names: _CodeNames) -> _CodeNames:
+    """The names documents give one code, those only that say another thing than the first:
+    not its words with more or fewer of them ("승인", "승인 완료"), nor another language's."""
+    kept: _CodeNames = names[:1]
+    for document, name in names[1:]:
+        said = "".join(name.casefold().split())
+        others = ["".join(n.casefold().split()) for _, n in kept]
+        alike = any(said in o or o in said for o in others)
+        languages = {label_language(n) for _, n in kept}
+        if not alike and label_language(name) in {*languages, None}:
+            kept.append((document, name))
+    return kept
+
+
 def _labels_of_the_concept(
     snapshot: KnowledgeSnapshot,
-    given: dict[tuple[str, str], tuple[str, dict[str, str]]],
+    given: dict[tuple[str, str], dict[str, _CodeNames]],
     called: dict[tuple[str, str, str], list[str]],
 ) -> None:
     """The names a document gives a concept's instances (강남점: the store whose store_id
@@ -800,14 +818,14 @@ def _labels_of_the_concept(
                 key = f"{concept.name}\x00{b.identity_scope}"
                 columns[key].append((b.table, b.columns[0]))
                 of[(b.table, b.columns[0])] = key
-    for place, (document, labels) in list(given.items()):
+    for place, labels in list(given.items()):
         held = of.get(place)
         if held is None:
             continue
         for other in columns[held]:
             if other in given:
                 continue
-            given[other] = (document, dict(labels))
+            given[other] = dict(labels)
             for value in labels:
                 called[(*other, value)] = list(called.get((*place, value), []))
 
@@ -824,25 +842,29 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
     catalog says which codes there are and what each is), but where they are in another
     language than the question's and the document's are in the question's, each code the
     document names is shown by the document's name with the catalog's beside it
-    ("완료 (Complete)"; _labels_beside_catalog)."""
+    ("완료 (Complete)"; _labels_beside_catalog). A code two documents name apart is shown by
+    both names, each said with its document to who writes the answer, and labels several
+    documents gave are said as all of theirs: neither is chosen here (2026-12-24)."""
     from core.knowledge.definition_structure import StructuredDefinition
     from core.knowledge.forms import question_language
     from core.knowledge.model import ValueLabel
 
     # (A runner's knowledge may be none: a question it cannot answer.)
     held: list[DocumentDefinition] = getattr(snapshot, "_document_definitions", None) or []
-    given: dict[tuple[str, str], tuple[str, dict[str, str]]] = {}
+    given: dict[tuple[str, str], dict[str, _CodeNames]] = {}
     # code -> the other names the documents call it by: read beside its label (meaning),
     # so a question saying 본점 finds 강남점's code; shown as the label alone.
     called: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     for d in held:
         if not d.structure:
             continue
+        by = d.document_name or d.document_id
         for c in StructuredDefinition.model_validate(d.structure).code_labels:
-            _, names = given.setdefault((c.table, c.column), (d.document_name or d.document_id, {}))
-            names.setdefault(c.value, c.label)
+            names = given.setdefault((c.table, c.column), {}).setdefault(c.value, [])
+            if by not in {document for document, _ in names}:
+                names.append((by, c.label))
             others = called[(c.table, c.column, c.value)]
-            others += [a for a in c.aliases if a not in others and a != names[c.value]]
+            others += [a for a in c.aliases if a not in others and a != names[0][1]]
     if not given:
         return snapshot
     _labels_of_the_concept(snapshot, given, called)
@@ -856,13 +878,18 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
             if found is None:
                 columns.append(col)
                 continue
-            document, named = found
+            apart = {v: _told_apart(names) for v, names in found.items()}
+            named = {v: " / ".join(n for _, n in names) for v, names in apart.items()}
+            document = ", ".join(dict.fromkeys(d for names in apart.values() for d, _ in names))
             own = col.value_labels
             if not own:
-                labels = {
-                    v: ValueLabel(meaning=_with_aliases(m, called[(t.id, col.name, v)]), display=m)
-                    for v, m in named.items()
-                }
+                labels = {}
+                for v, names in apart.items():
+                    each = named[v]
+                    if len(names) > 1:
+                        each = " / ".join(f"{name} ({by})" for by, name in names)
+                    meaning = _with_aliases(each, called[(t.id, col.name, v)])
+                    labels[v] = ValueLabel(meaning=meaning, display=named[v])
                 col = col.model_copy(update={"value_labels": labels})
                 said[key], changed = document, True
             elif (

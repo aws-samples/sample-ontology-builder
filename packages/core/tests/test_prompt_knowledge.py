@@ -423,6 +423,10 @@ def test_a_shown_code_column_says_its_codes_and_one_a_document_explains_is_shown
         "value_labels_from": "Handbook.pdf"
     }
     assert description_shown(known, b, next(c for c in b.columns if c.name == "kd")) == {}
+    # A person of part of the data may not open it: a document says so, no name of it.
+    theirs = known.model_copy()
+    theirs._scoped = True
+    assert description_shown(theirs, b, st)["value_labels_from"] == "a document"
     # Too many to write at every table: said where the table is shown whole.
     assert columns["rg"].value_labels == {}
     whole = detail(known, ["d.a", "d.b"], "anything", compact=True, whole=["d.b"]).table("d.b")

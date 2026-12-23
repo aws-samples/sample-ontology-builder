@@ -31,6 +31,9 @@ def description_shown(
     The reader sees only their columns (firewall.visible)."""
     coded = column.role == "code" or bool(column.value_labels) or bool(column.code_domain)
     told = snapshot._document_labels.get(f"{table.id}.{column.name}")
+    if told and snapshot._scoped:
+        # A person kept from part of the data may not open the document: that one says so.
+        told = "a document"
     by = {"value_labels_from": told} if told and column.value_labels else {}
     if column.description and (
         table.source_id in snapshot.source_context or coded or isinstance(column, FieldColumn)
