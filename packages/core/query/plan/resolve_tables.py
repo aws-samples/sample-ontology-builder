@@ -96,8 +96,9 @@ ANSWER_FIELDS = frozenset(
 # words the code applied before the plan (query/defined_concepts.py), as the question's;
 # the places of the numbers the question compared it with (Measure.stated, places in
 # QuerySpec.stated), read before the plan (query/metric_choice.threshold_choice); the held
-# definition the code expanded it from (Measure.held): what it computes is its own fields'.
-MEASURE_ANSWER_FIELDS = frozenset({"used_terms", "excluded_terms", "stated", "held"})
+# definition the code expanded it from (Measure.held, Measure.narrowed): what it computes is
+# its own fields'.
+MEASURE_ANSWER_FIELDS = frozenset({"used_terms", "excluded_terms", "stated", "held", "narrowed"})
 
 # The whole question a part of a drill-across is of, and the tables its figures count.
 Reading = tuple[QuerySpec, frozenset[str]]

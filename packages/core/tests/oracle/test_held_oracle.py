@@ -3,7 +3,9 @@ id, compiled as plan/held places them, answers as the interpreter counts it with
 substitution of them (interpreter.substituted); and the relations that hold whatever the
 data: tagging changes no rows, a definition's commuted operands none either, its weights
 swapped or its comparison flipped other rows on data of distinct values, and a placed
-spec collapsed refers to what was written.
+spec collapsed refers to what was written. A document's calculation over many rows is counted
+on the rows its reference says, each figure of it: alone in a question, what it is of a
+question asking those conditions of everything.
 
     KNORIA_ORACLE=1 KNORIA_ORACLE_EXAMPLES=10000 mise exec -- uv run pytest \\
         packages/core/tests/oracle/test_held_oracle.py -m oracle -s
@@ -24,16 +26,19 @@ from core.query.spec import (
     Measure,
     QuerySpec,
 )
-from oracle.engine import compare, differ, execute
+from oracle.engine import Refused, Unplanned, compare, differ, execute
 from oracle.generator import (
+    CALCULATION_ROWS,
+    CALCULATIONS,
     HELD_KINDS,
     PAY,
     RandomChooser,
+    calculation_example,
     expression_world,
     held_definition,
     held_example,
 )
-from oracle.interpreter import Answer, interpret
+from oracle.interpreter import Answer, _same_rows, interpret
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
 N = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "1000"))
@@ -178,3 +183,79 @@ def test_a_flipped_comparison_keeps_other_rows(one, flipped):
         other = _both(w, spec, _held_on_amount(flipped, value))
         assert told[0] != other[0] and told[1] != other[1], i
     assert ran >= max(30, N // 30) // 2
+
+
+# A document's calculation over many rows, on the rows its reference says.
+
+
+@pytest.mark.parametrize("said", CALCULATION_ROWS)
+def test_a_calculation_answers_on_the_rows_said_beside_it_as_the_interpreter_writes_it(said):
+    kinds: Counter = Counter()
+    features: Counter = Counter()
+    wrong = []
+    n = max(100, N // 10)
+    for i in range(n):
+        ex, held = calculation_example(RandomChooser(SEED * 1_000_003 + i), None, said)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, held)
+        kinds[out.kind] += 1
+        features.update(ex.features if out.kind == "match" else ())
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unsupported"):
+            wrong.append((i, out.kind, out.detail[:200]))
+        if said != "altered":
+            put = placed(ex.spec, held).spec
+            again = said != "again" and _own_conditions_said(ex.spec, held)
+            assert said == "again" or again or collapsed(put) == ex.spec, i
+            assert placed(put, held).spec == put, i
+    print(said, dict(kinds))
+    assert not wrong, wrong[:5]
+    if said == "altered":
+        # A number the definition does not say: neither answers it, nor the definition's own.
+        assert kinds == {"refused_both": n}
+        return
+    assert kinds["match"] >= n // 3, dict(kinds)
+    for kind in CALCULATIONS:
+        # No player's window reaches a login's rows: the two tables' figures take none.
+        assert bool(features[f"calculation.{kind}"]) == ((said, kind) != ("window", "apart")), kind
+    assert features["calculation.beside_a_figure"] and features["calculation.over"]
+    assert said in ("none", "again") or features["calculation.beside_all"]
+
+
+def _own_conditions_said(spec: QuerySpec, held) -> bool:
+    """Whether a reference says a condition its definition has already, by any writing of its
+    values: written back without."""
+
+    def kept(measures) -> list:
+        found = [c for m in measures for c in m.filters]
+        return [_same_rows(c.model_dump(mode="json", exclude_defaults=True)) for c in found]
+
+    own = kept(m for d in held.values() for m in d.measures)
+    asked = (spec.over or spec).measures
+    return any(c in own for c in kept(m for m in asked if m.definition))
+
+
+def test_a_calculation_of_some_rows_is_the_one_of_a_question_asking_only_those():
+    """No row left out of its denominator, nor of a second table's figure: whatever the data."""
+    ran = 0
+    for i in range(max(200, N // 5)):
+        ex, held = calculation_example(RandomChooser(SEED * 1_000_003 + i), None, "filters")
+        asked = ex.spec.over or ex.spec
+        reference = next(m for m in asked.measures if m.definition and m.filters)
+        if _own_conditions_said(ex.spec, held):
+            continue
+        beside = QuerySpec(answerable=True, measures=[reference], period=asked.period)
+        whole = beside.model_copy(
+            update={
+                "measures": [reference.model_copy(update={"filters": []})],
+                "filters": reference.filters,
+            }
+        )
+        try:
+            one, other = (
+                execute(ex.world.snapshot, placed(s, held).spec, ex.world.rows)[0]
+                for s in (beside, whole)
+            )
+        except Refused, Unplanned:
+            continue
+        ran += 1
+        assert [r[0] for r in one] == pytest.approx([r[0] for r in other]), i
+    assert ran >= max(200, N // 5) // 2

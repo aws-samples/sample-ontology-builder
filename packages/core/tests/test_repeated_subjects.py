@@ -34,8 +34,11 @@ from core.query.spec import (
     Dimension,
     Expression,
     InnerQuery,
+    LabelBranch,
+    Labels,
     Measure,
     MeasureCompare,
+    Narrowed,
     Period,
     QuerySpec,
     RelativePeriod,
@@ -342,6 +345,111 @@ def test_rows_picked_one_by_one_are_the_subjects_never_its_links(policy):
         paired_request(view, asked(held, dimensions=[LINK], top=Top(n=1, rows=True)), held)
 
 
+TOOLS = Condition(table="shop.items", column="kind", op="=", value="tools")
+
+
+def beside(held, **said):
+    """The average with what the question says of its rows alone."""
+    return value(held).model_copy(update=said)
+
+
+def test_a_condition_said_beside_the_average_alone_keeps_its_subjects():
+    rows = ROWS | {
+        "shop.items": [("a", 2, "tools"), ("b", 8, "tools"), ("d", 100, "toys")],
+        "shop.stock": [
+            ("a", "x", 0, "1"),
+            ("b", "x", 1, "2"),
+            ("b", "x", 2, "3"),
+            ("d", "x", 1, "4"),
+        ],
+    }
+    view, _, held = decided("each")
+    spec = asked(held, measures=[LINKS, beside(held, filters=[TOOLS])], dimensions=[LINK])
+    found = expanded(view, spec, held)
+    assert run(view, found, rows) == [("x", 4, 6)]
+    # Reached as the question's own conditions are, and read again as it was.
+    assert found.measures[1].filters[0].via == found.measures[1].expression.column.via
+    assert expanded(view, found, held) == found
+    # Once a group, two aggregations do not tell some of the rows: never every item's average.
+    view, _, held = decided("once")
+    with pytest.raises(Unsupported) as refused:
+        compile_plan(view, expanded(view, spec, held))
+    assert refused.value.params == {"field": "measures[1].repeats"}
+
+
+def test_a_label_of_the_subjects_is_read_on_the_rows_the_average_counts():
+    view, _, held = decided("each")
+    sort = Dimension(
+        table="shop.items",
+        labels=Labels(branches=[LabelBranch(when=TOOLS, label="Tool")], otherwise="Other"),
+        label="Sort",
+    )
+    found = expanded(view, asked(held, dimensions=[LINK, sort]), held)
+    assert [d.table for d in found.dimensions] == ["shop.stock", "shop.stock"]
+    assert sorted(run(view, found, ROWS)) == [
+        ("x", "Other", 8),
+        ("x", "Tool", 2),
+        ("y", "Tool", 4),
+        ("z", "Other", None),
+    ]
+
+
+def test_the_average_of_one_group_said_beside_it_is_counted_as_decided():
+    view, _, held = decided("each")
+    spec = asked(held, measures=[beside(held, filters=[AT_X])])
+    assert run(view, expanded(view, spec, held), ROWS) == [(6,)]
+    for policy in ("once", "each"):
+        # Beside the average of every item, the definition would be counted two ways.
+        view, _, held = decided(policy)
+        assert paired_request(view, spec, held)[1] != held
+        two = asked(held, measures=[value(held), beside(held, filters=[AT_X])])
+        with pytest.raises(Unsupported) as refused:
+            paired_request(view, two, held)
+        assert refused.value.params == {"field": "measures[0].repeats"}
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        {"rows_in": [RowsIn(table="shop.registry")]},
+        {
+            "window": Window(
+                column=ColumnRef(table="shop.stock", column="moved"),
+                anchor=ColumnRef(table="shop.items", column="made"),
+                start_days=0,
+                end_days=7,
+            )
+        },
+    ],
+)
+def test_rows_picked_by_the_subject_beside_the_average_are_not_its_links(said):
+    for policy in ("once", "each"):
+        view, _, held = decided(policy)
+        spec = asked(held, measures=[beside(held, **said)], dimensions=[LINK])
+        with pytest.raises(Unsupported) as refused:
+            paired_request(view, spec, held)
+        assert refused.value.params == {"field": "measures[0].repeats"}
+
+
+def test_a_condition_said_beside_the_average_is_the_subjects_again_with_no_group_asked():
+    view, d, held = decided()
+    through = TOOLS.model_copy(update={"via": [d._weight.route.relation]})
+    spec = asked(held, measures=[beside(held, filters=[through]), LINKS], dimensions=[KIND])
+    found, same = paired_request(view, spec, held)
+    assert same is held and found.measures == [beside(held, filters=[TOOLS]), LINKS]
+    # Another figure's conditions are of its own rows, as written.
+    links = LINKS.model_copy(update={"filters": [through]})
+    spec = asked(held, measures=[value(held), links], dimensions=[KIND])
+    assert paired_request(view, spec, held)[0] == spec
+    # An inner query's too, the question over it as it is.
+    most = Measure(table="over", aggregation="max", column="m0", label="Most")
+    inner = InnerQuery(measures=[beside(held, filters=[through])], dimensions=[KIND])
+    spec = QuerySpec(answerable=True, over=inner, measures=[most])
+    found, _ = paired_request(view, spec, held)
+    assert found.measures == [most]
+    assert found.over == inner.model_copy(update={"measures": [beside(held, filters=[TOOLS])]})
+
+
 def test_what_a_repeated_subject_weighs_is_never_the_models_to_write():
     measure = {"table": "shop.stock", "aggregation": "avg", "column": "units", "label": "Units"}
     written = {
@@ -635,6 +743,10 @@ def test_every_part_of_the_question_has_its_place_in_the_two_aggregations():
     )
     plain = twice(HOW_MANY)
     assert counted_once(plain) is plain
+    # Nor one its reference said more beside.
+    said = {"held": None, "narrowed": Narrowed(tag="doc:1", said={"used_terms": ["new"]})}
+    spoken = counted_once(twice(AVERAGE.model_copy(update=said)))
+    assert spoken == counted_once(twice(AVERAGE))
 
 
 def test_a_question_broken_down_by_the_subject_itself_names_it_once():

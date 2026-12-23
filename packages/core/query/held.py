@@ -127,6 +127,12 @@ def split_tag(tag: str) -> tuple[str, str]:
     return found, digest
 
 
+def tag_of(m: Measure) -> str | None:
+    """The tag of a measure the code expanded from a reference to a definition: one that says
+    which rows it is counted on (Measure.narrowed), or any other (Measure.held)."""
+    return m.narrowed.tag if m.narrowed is not None else m.held
+
+
 def is_session(term: TermKnowledge) -> bool:
     return term.source.startswith(SESSION_SOURCES)
 

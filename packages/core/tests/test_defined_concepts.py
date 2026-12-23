@@ -7,6 +7,8 @@ import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+import pytest
+
 from core.knowledge.model import (
     DefinitionCondition,
     DefinitionRelated,
@@ -14,8 +16,10 @@ from core.knowledge.model import (
     TermKnowledge,
 )
 from core.query.defined_concepts import Refused, named, with_definitions
+from core.query.held import HeldDefinition
 from core.query.plan import compile_plan
-from core.query.spec import Condition, Dimension, Measure, Period, QuerySpec
+from core.query.plan.held import placed
+from core.query.spec import Condition, Derived, Dimension, Measure, Period, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
@@ -222,6 +226,35 @@ def test_one_figure_s_concept_stays_on_it_and_a_listed_one_is_counted_within_its
     # Named, not listed: counted as the spec says, and said (review M02).
     assert (held.spec, held.refused) == (compared, None)
     assert [n.code for n in held.notes] == ["defined.unlisted"]
+
+
+def test_a_documents_rate_is_counted_within_the_concept_its_reference_says():
+    adult = Condition(table="x.films", column="rating", op="=", value="R")
+    rate = HeldDefinition(
+        id="doc:aaaaaaaa",
+        term="성인 등급 비율",
+        kind="measures",
+        table="x.films",
+        measures=[
+            FILMS_COUNTED.model_copy(update={"filters": [adult]}),
+            FILMS_COUNTED,
+            Measure(derive=Derived(op="ratio", of=0, other=1), label="비율"),
+        ],
+        words="R 등급 영화 / 전체 영화",
+        whole=True,
+    )
+    for said, share in (
+        ({}, 2 / 4),
+        ({"used_terms": ["장편 영화"]}, 2 / 3),
+        ({"excluded_terms": ["프리미엄 영화"]}, 0 / 1),
+    ):
+        reference = Measure(definition=rate.id, label="비율", **said)
+        spec = QuerySpec(answerable=True, measures=[reference])
+        rows, kept, _ = counted(placed(spec, {rate.id: rate}).spec, "성인 등급 비율")
+        assert [r[0] for r in rows] == [pytest.approx(share)]
+        # Placed again from what is kept, the concept's conditions once.
+        again = placed(kept, {rate.id: rate}).spec
+        assert counted(again, "성인 등급 비율")[1] == kept
 
 
 def test_rows_required_absent_are_read_in_the_definition_s_days_up_to_the_question_s_end():

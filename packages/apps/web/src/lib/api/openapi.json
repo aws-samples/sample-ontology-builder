@@ -30967,6 +30967,26 @@
     "title": "NarrationView",
     "description": "A narration line as served with its turn (docs/engineering/agents.md): its\nsentence in the turn's language, as the stream's `narration` event said it."
    },
+   "Narrowed": {
+    "properties": {
+     "tag": {
+      "type": "string",
+      "title": "Tag"
+     },
+     "said": {
+      "additionalProperties": true,
+      "type": "object",
+      "title": "Said",
+      "default": {}
+     }
+    },
+    "type": "object",
+    "required": [
+     "tag"
+    ],
+    "title": "Narrowed",
+    "description": "What a measure the code expanded from a reference carries where the reference says which\nof the definition's rows it is counted on (plan/held.py), in place of Measure.held: a\nrelease that knows no such reference reads the measures as they are, the same numbers,\nnever the definition without what was said beside it."
+   },
    "Near": {
     "properties": {
      "table": {

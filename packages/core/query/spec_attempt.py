@@ -188,7 +188,8 @@ def author_reading(
 class HeldReading:
     """The spec with the conversation's held definitions placed (plan/held.py), the notes
     saying each, and what is sent back with the reading's other repairs (an id no
-    definition holds, a definition written by hand otherwise; `correction`) or refused (a
+    definition holds, one written with another number's fields, a definition written by
+    hand otherwise; `correction`) or refused (a
     definition gone, written otherwise again, or one past its sizes; `refused`); the numbers
     of a definition held in parts written elsewhere than they apply (plan/binding.py);
     `unplanned`, a definition no figure of this spec computes as its document or its owner
@@ -242,10 +243,15 @@ def read_held(
         return HeldReading(spec, refused=(refused.code, refused.params))
     except Unsupported as error:
         return HeldReading(spec, unplanned=error)
-    if found.unknown or found.misplaced:
+    if found.unknown or found.misplaced or found.altered:
         if not may_send_back:
-            first = (*found.unknown, *found.misplaced)[0]
-            return HeldReading(spec, refused=("held.unknown", {"definition": first}))
+            if first := (*found.unknown, *found.misplaced):
+                return HeldReading(spec, refused=("held.unknown", {"definition": first[0]}))
+            # A document's number computed another way than it says: no figure of a spec, which
+            # refers to it or does not. A later path writes its own query, told its words.
+            other = found.altered[0]
+            field = f"{other.at}.{other.fields[0]}"
+            return HeldReading(spec, unplanned=Unsupported("plan.unplanned", field=field))
         repairs.append(found.repair(held))
     return HeldReading(
         found.spec,

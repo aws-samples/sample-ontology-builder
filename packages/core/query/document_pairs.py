@@ -17,7 +17,7 @@ planned (plan.unplanned: a later path is told what was settled, `how_counted`), 
 another way.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -31,7 +31,7 @@ from core.knowledge.sql import row_rules, rule_scope
 from core.query.document_calculation import as_read
 from core.query.document_held import document_id
 from core.query.group_evidence import verified_reference
-from core.query.held import HeldDefinition, split_tag
+from core.query.held import HeldDefinition, split_tag, tag_of
 from core.query.notes import Note, note
 from core.query.pair_evidence import identifies
 from core.query.plan import PlanRefusal, compile_plan
@@ -54,6 +54,8 @@ from core.query.spec import (
 # Rows a question picks by its counted table's own subject or dates (or one by one,
 # top.rows): what they say of the subject's rows is not what they say of the link's.
 _OF_THE_COUNTED = ("windows", "rows_in", "during", "near", "funnel")
+# The same said beside the average alone.
+_OF_ITS_ROWS = ("window", "rows_in")
 
 
 def definition_basis(definition: DocumentDefinition) -> str:
@@ -328,14 +330,15 @@ def _defined(m: Measure) -> str | None:
     """The definition a measure is: referred to, or expanded from (its tag)."""
     if m.definition is not None:
         return m.definition
-    return split_tag(m.held)[0] if m.held and "#" not in m.held else None
+    tag = tag_of(m)
+    return split_tag(tag)[0] if tag and "#" not in tag else None
 
 
 def _asks_group(
-    view: KnowledgeSnapshot, rows: QuerySpec | InnerQuery, average: LinkedAverage
+    view: KnowledgeSnapshot, rows: QuerySpec | InnerQuery, average: LinkedAverage, m: Measure
 ) -> bool:
-    """Whether each figure of the question is one group's: broken down by the group, by the
-    name of it, or kept to one of them."""
+    """Whether `m`, the average as the question asks it, is one group's: broken down by the
+    group, by the name of it, or kept to one of them, by the question or beside it alone."""
     names: dict[tuple[str, str], list[str]] = {(average.link, average.group): []}
     if average.owner is not None:
         table, key, relation = average.owner
@@ -356,7 +359,7 @@ def _asks_group(
         named(d)
         for d in rows.dimensions
         if not (d.bins or d.labels or d.rows_in or d.membership or d.time_grain)
-    ) or any(named(c) for c in rows.filters if one(c) and isinstance(c, Condition))
+    ) or any(named(c) for c in (*rows.filters, *m.filters) if one(c) and isinstance(c, Condition))
 
 
 def _path(
@@ -486,15 +489,23 @@ def paired_request(
         return spec, held
     at = next(i for i, m in enumerate(rows.measures) if _defined(m) in averages)
     average = averages[_defined(rows.measures[at]) or ""]
-    if not _asks_group(view, rows, average):
+    of_groups = [
+        _asks_group(view, rows, average, m) for m in rows.measures if _defined(m) in averages
+    ]
+    if not any(of_groups):
         # A question changed from one that asked for them: read from the subject again.
         def back(node: Any) -> list[str]:
             return node.via[1:] if node.via[:1] == [average.relation] else node.via
 
-        return _with(spec, _paths(rows, back)), held
+        return _with(spec, _paths(rows, back, averages)), held
     refused = Unsupported("plan.unplanned", field=f"measures[{at}].repeats")
     if (
-        any(a.route != average.route for a in averages.values())
+        # One of a group beside one of every subject: the definition is counted one way.
+        not all(of_groups)
+        or any(a.route != average.route for a in averages.values())
+        or any(
+            getattr(m, n) for m in rows.measures if _defined(m) in averages for n in _OF_ITS_ROWS
+        )
         or any(getattr(rows, name, None) for name in _OF_THE_COUNTED)
         or (rows.top is not None and rows.top.rows)
         or not _dated_by_links(view, spec, rows, average)
@@ -510,18 +521,28 @@ def paired_request(
         elif _defined(m) is None and m.table == subjects:
             raise refused
         measures.append(m)
-    found = _paths(rows, lambda node: _path(view, average, node, refused))
+    rows = rows.model_copy(update={"measures": measures})
+    found = _paths(rows, lambda node: _path(view, average, node, refused), averages)
     dimensions = [
         d.model_copy(update={"table": average.link}) if d.labels and d.table == subjects else d
         for d in found.dimensions
     ]
-    found = found.model_copy(update={"measures": measures, "dimensions": dimensions})
+    found = found.model_copy(update={"dimensions": dimensions})
     return _with(spec, found), {**held, **{key: a.counted for key, a in averages.items()}}
 
 
-def _paths[T: QuerySpec | InnerQuery](rows: T, path: Callable[[Any], list[str]]) -> T:
-    """`rows` with its breakdowns and conditions reached so."""
+def _paths[T: QuerySpec | InnerQuery](
+    rows: T, path: Callable[[Any], list[str]], averages: Mapping[str, LinkedAverage]
+) -> T:
+    """`rows` with its breakdowns and conditions reached so, those said beside a reference to
+    one of `averages` too: a condition of any other figure is of its own rows."""
     changed = {name: _rewritten(getattr(rows, name), path) for name in ("dimensions", "filters")}
+    changed["measures"] = [
+        m.model_copy(update={"filters": _rewritten(m.filters, path)})
+        if m.filters and _defined(m) in averages
+        else m
+        for m in rows.measures
+    ]
     return rows.model_copy(update=changed)
 
 

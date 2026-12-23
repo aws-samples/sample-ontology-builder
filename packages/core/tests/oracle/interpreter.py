@@ -17,7 +17,8 @@ M0 reads QuerySpec + KnowledgeSnapshot; M1 moves it onto BoundSpec (the rules st
 
 A definition the person gave in the conversation, held (core.query.held), is read by this
 module's own substitution (`substituted`), not by plan/held: each `{"definition": id}` is
-the figure or the condition it names, written in its place, before anything is counted.
+the figure or the condition it names, written in its place, before anything is counted; a
+document's calculation over many rows its measures, on the rows its reference says.
 """
 
 import itertools
@@ -3388,12 +3389,83 @@ def order_dim(dims: list[DimRead]) -> int | None:
 # ======================================================================================
 
 
+def _same_rows(c: Any) -> Any:
+    """(decided) A condition as JSON, one writing for every one of the same rows: its value
+    listed, a list's in one order."""
+    op = {"=": "in", "!=": "not in"}.get(c.get("op"), c.get("op"))
+    if op not in ("in", "not in"):
+        return c
+    value = c.get("value") or []
+    return {**c, "op": op, "value": sorted({value} if isinstance(value, str) else set(value))}
+
+
+def _asks_all(conditions: list[Any]) -> list[Any]:
+    """(decided) `conditions` with an all_of's written one by one."""
+    return [x for c in conditions for x in (_asks_all(c["all_of"]) if "all_of" in c else [c])]
+
+
+def _calculated(measures: list[dict[str, Any]], held: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """(decided) `measures` as JSON, each reference to a calculation over many rows written as
+    its measures: the definition's number where the reference stands, shown as it says, and
+    the figures it is made of after every measure, one that is there already once. The rows
+    the reference says beside the id (conditions, rows elsewhere, a window, another period)
+    are every one of those figures', beside the definition's own: a rate of tyre repairs
+    divides tyre repairs by tyre repairs. A condition the definition has already says nothing
+    more. Anything else beside the id asks a number the definition does not say: Undefined."""
+
+    def counts(m: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in m.items() if k not in ("label", "decimals", "stated") and v}
+
+    out = [dict(m) for m in measures]
+    for at, m in enumerate(measures):
+        if "definition" not in m:
+            continue
+        d = held.get(m["definition"])
+        if d is None or d.kind != "measures":
+            raise Undefined("held.unknown", str(m["definition"]))
+        figures = [f.model_dump(mode="json", exclude_defaults=True) for f in d.measures]
+        rows = {k: m[k] for k in ("filters", "rows_in", "window", "period_shift") if k in m}
+        shown = {k: m[k] for k in ("label", "decimals", "when_missing") if k in m}
+        if other := m.keys() - rows.keys() - shown.keys() - {"definition", "stated"}:
+            raise Undefined("held.altered", ", ".join(sorted(other)))
+        own = [_same_rows(c) for f in figures for c in _asks_all(f.get("filters", []))]
+        if "filters" in rows:
+            asked = _asks_all(rows["filters"])
+            rows["filters"] = [c for c in asked if _same_rows(c) not in own]
+        places: list[int] = []
+        for f in figures:
+            if made := f.get("derive"):
+                f["derive"] = made | {k: places[made[k]] for k in ("of", "other") if k in made}
+            else:
+                for name, value in rows.items():
+                    if isinstance(value, list):
+                        f[name] = [
+                            *f.get(name, []),
+                            *(x for x in value if x not in f.get(name, [])),
+                        ]
+                    elif f.get(name) not in (None, value):
+                        raise Undefined("held.altered", f"{name} beside its own")
+                    else:
+                        f[name] = value
+            if f is figures[-1]:
+                out[at] = {k: v for k, v in f.items() if k not in ("label", "decimals")} | shown
+                continue
+            alike = [
+                j for j, x in enumerate(out) if "definition" not in x and counts(x) == counts(f)
+            ]
+            if not alike:
+                out.append(f)
+            places.append(alike[0] if alike else len(out) - 1)
+    return out
+
+
 def substituted(spec: QuerySpec, held: Mapping[str, Any]) -> QuerySpec:
     """`spec` with each held definition it refers to (`{"definition": id}`) written in its
     place: a figure's expression where a number stands, a condition where a condition
-    stands, one referring to another read through. `held`: id -> a held definition (its
-    `kind`, `figure`, `condition`). An id held nowhere, a cycle, or a kind written where the
-    other stands: Undefined (the spec asks what no definition says)."""
+    stands, one referring to another read through, a calculation over many rows where a
+    measure stands (_calculated). `held`: id -> a held definition (its `kind`, `figure`,
+    `condition`, `measures`). An id held nowhere, a cycle, or a kind written where the other
+    stands: Undefined (the spec asks what no definition says)."""
 
     def written(value: Any, seen: frozenset[str]) -> Any:
         if isinstance(value, dict):
@@ -3410,6 +3482,9 @@ def substituted(spec: QuerySpec, held: Mapping[str, Any]) -> QuerySpec:
         return value
 
     dumped = spec.model_dump(mode="json", exclude_defaults=True)
+    for level in (dumped, dumped.get("over") or {}):
+        if any("definition" in m for m in level.get("measures", [])):
+            level["measures"] = _calculated(level["measures"], held)
     try:
         return QuerySpec.model_validate(written(dumped, frozenset()))
     except ValueError as error:

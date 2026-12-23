@@ -24,7 +24,9 @@ from core.query.spec import (
 )
 
 # What a figure says of how it is shown or was read, never of what it counts.
-_SHOWN = frozenset({"label", "decimals", "held", "stated", "used_terms", "excluded_terms"})
+_SHOWN = frozenset(
+    {"label", "decimals", "held", "narrowed", "stated", "used_terms", "excluded_terms"}
+)
 # The rows or the shape of another kind of question.
 _OTHER_QUESTIONS = ("over", "funnel", "during", "near", "top_share", "records_from")
 
@@ -85,7 +87,8 @@ def counted_once(spec: QuerySpec) -> QuerySpec:
                 raise refused
             outer.append(_over(m, f"m{len(inner)}", "avg"))
             each = Repeats(subject=subject, count="each")
-            inner.append(m.model_copy(update={"decimals": None, "held": None, "repeats": each}))
+            bare = {"decimals": None, "held": None, "narrowed": None}
+            inner.append(m.model_copy(update={**bare, "repeats": each}))
         elif m.table == table and said == {"table", "aggregation"} and m.aggregation == "count":
             outer.append(_over(m, f"m{len(inner)}", "sum"))
             inner.append(m.model_copy(update={"decimals": None}))

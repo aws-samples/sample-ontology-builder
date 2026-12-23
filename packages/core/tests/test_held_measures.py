@@ -4,14 +4,28 @@ stands: its own number in that place, the figures it is computed of after every 
 no place the question's spec names moves; taken out again whole, and compiled as the same
 measures written by hand are. Synthetic tables."""
 
+from datetime import UTC, datetime
+
 import pytest
 from pydantic import ValidationError
 from test_query_semantics import column, compiled, join, run, snapshot, table
 
+from core.knowledge.model import TermKnowledge
 from core.query.held import HeldDefinition, over_many_rows, reference, with_references
 from core.query.plan import PlanRefusal, ResolveError
-from core.query.plan.held import HeldRefused, collapsed, placed, referenced, tagged, unplaced
-from core.query.spec import QuerySpec
+from core.query.plan.errors import Unsupported
+from core.query.plan.held import (
+    _ROWS,
+    Altered,
+    HeldRefused,
+    collapsed,
+    placed,
+    referenced,
+    tagged,
+    unplaced,
+)
+from core.query.spec import Condition, Measure, Overall, QuerySpec, Window
+from core.query.spec_attempt import read_held
 
 MACHINES = table(
     "plant.machines",
@@ -288,3 +302,414 @@ def test_the_writer_is_told_where_it_stands_only_while_one_is_shown():
         "whole": True,
     }
     assert "measures" not in HeldDefinition.model_validate(figure).model_dump(mode="json")
+
+
+# What a reference says of the rows its definition is counted on.
+
+ON_L1 = {"table": "plant.machines", "column": "line", "op": "=", "value": "L1"}
+LONG = {"table": "plant.runs", "column": "hours", "op": ">", "value": "15"}
+REWORK = {"aggregation": "count", "table": "plant.runs", "label": "long runs", "filters": [LONG]}
+RUNS_COUNTED = {"aggregation": "count", "table": "plant.runs", "label": "all runs"}
+SHARE = HeldDefinition(
+    id="doc:cccccccc",
+    term="Long run rate",
+    kind="measures",
+    table="plant.runs",
+    measures=[
+        REWORK,
+        RUNS_COUNTED,
+        {"derive": {"op": "ratio", "of": 0, "other": 1}, "label": "rate"},
+    ],
+    words="runs over 15 hours / runs",
+    whole=True,
+)
+WITH_SHARE = {**HELD, SHARE.id: SHARE}
+
+
+def of_all(*measures: dict, **extra) -> QuerySpec:
+    return QuerySpec.model_validate({"answerable": True, "measures": list(measures), **extra})
+
+
+def test_a_condition_beside_a_reference_is_asked_of_every_figure_its_definition_counts():
+    spec = of_all(told(EER, "L1 효율", decimals=1, filters=[ON_L1]), RUN_COUNT)
+    found = placed(spec, HELD).spec
+    number, runs, energy, hours = found.measures
+    assert (number.label, number.decimals, number.held) == ("L1 효율", 1, None)
+    assert (number.narrowed.tag, number.narrowed.said) == (EER.tag(), {"filters": [ON_L1]})
+    assert runs == spec.measures[1]
+    assert [m.narrowed.tag for m in (energy, hours)] == [f"{EER.tag()}#0", f"{EER.tag()}#1"]
+    assert [m.narrowed.said for m in (energy, hours)] == [{}, {}]
+    # Each says whose rows it counts: the same figure of every machine may stand beside it.
+    assert [m.label for m in (energy, hours)] == ["energy (L1 효율)", "TOH (L1 효율)"]
+    by_hand = of_all(
+        {"derive": {"op": "ratio", "of": 2, "other": 3}, "label": "x", "decimals": 1},
+        RUN_COUNT,
+        ENERGY | {"filters": [ON_L1]},
+        MOST_HOURS | {"filters": [ON_L1]},
+    )
+    assert compiled(SHOT, found).sql == compiled(SHOT, by_hand).sql
+    # 130 kWh over 40 hours; of every machine, 135 over 50.
+    assert run(SHOT, found, ROWS) == [(3.3, 4, 130.0, 40.0)]
+    assert run(SHOT, placed(of_all(told(EER, "x")), HELD).spec, ROWS) == [(2.7, 135.0, 50.0)]
+
+
+def test_a_definition_of_one_figure_is_that_figure_of_the_rows_said():
+    short = {"table": "plant.runs", "column": "hours", "op": "<", "value": "40"}
+    spec = of_all(told(TOH, "짧은 가동", filters=[short]))
+    found = placed(spec, HELD).spec
+    assert run(SHOT, found, ROWS) == [(20.0,)]
+    assert (found.measures[0].narrowed.tag, found.measures[0].held) == (TOH.tag(), None)
+    # Beside the definition's own condition, never in its place.
+    rate = placed(of_all(told(SHARE, "x", filters=[short])), WITH_SHARE).spec
+    assert [[c.value for c in m.filters] for m in rate.measures] == [[], ["15", "40"], ["40"]]
+    assert run(SHOT, rate, ROWS) == [(0.5, 1, 2)]
+
+
+def test_one_definition_of_two_populations_counts_each_apart():
+    spec = of_all(told(EER, "L1", filters=[ON_L1]), told(EER, "전체"))
+    found = placed(spec, HELD).spec
+    assert [m.label for m in found.measures] == [
+        "L1",
+        "전체",
+        "energy (L1)",
+        "TOH (L1)",
+        "energy",
+        "TOH",
+    ]
+    assert run(SHOT, found, ROWS) == [(3.25, 2.7, 130.0, 40.0, 135.0, 50.0)]
+    assert tagged(found) == [EER.tag(), EER.tag()] and referenced(found) == [EER.id]
+    assert collapsed(found) == spec and placed(found, HELD).spec == found
+    # One the question computes of the same rows is that one, of others its own.
+    of_l1 = MOST_HOURS | {"filters": [ON_L1], "label": "L1 hours"}
+    for measure, added in ((of_l1, 3), (MOST_HOURS, 4)):
+        assert len(
+            placed(of_all(measure, told(EER, "x", filters=[ON_L1])), HELD).spec.measures
+        ) == (added)
+
+
+def test_a_figure_two_definitions_count_on_the_same_rows_is_one():
+    spec = of_all(told(TOH, "hours", filters=[ON_L1]), told(EER, "x", filters=[ON_L1]))
+    found = placed(spec, HELD).spec
+    assert [m.label for m in found.measures] == ["hours", "x", "energy (x)"]
+    assert (found.measures[1].derive.of, found.measures[1].derive.other) == (2, 0)
+    assert run(SHOT, found, ROWS) == [(40.0, 3.25, 130.0)]
+
+
+def test_a_definition_kept_with_its_rows_is_still_said_to_be_applied():
+    # A conversation's own (never a document's: that one is said by the document it is of).
+    own = TOH.model_copy(update={"id": "d22222222"})
+    held = {own.id: own}
+    found = placed(of_all(told(own, "x", filters=[ON_L1])), held)
+    again = placed(found.spec, held)
+    assert again == found and [n.code for n in again.notes] == ["held.applied"]
+
+
+def test_a_condition_no_figure_of_a_definition_reaches_is_refused_never_asked_of_the_others():
+    # The energy readings name no run: which of them a run's hours keep is not known.
+    found = placed(of_all(told(EER, "x", filters=[LONG])), HELD).spec
+    with pytest.raises(ResolveError) as refused:
+        compiled(SHOT, found)
+    assert refused.value.code == "path.none"
+
+
+DAYS = {
+    "column": {"table": "plant.runs", "column": "day"},
+    "anchor": {"table": "plant.machines", "column": "since"},
+    "start_days": 1,
+    "end_days": 30,
+}
+SAID = {
+    "filters": [ON_L1],
+    "rows_in": [{"table": "plant.power", "period": {"start": "2026-07-01", "end": "2026-07-31"}}],
+    "used_terms": ["night shift"],
+    "excluded_terms": ["trial run"],
+    "window": DAYS,
+    "period_shift": "previous",
+}
+
+
+@pytest.mark.parametrize("name", sorted(SAID))
+def test_each_field_that_says_the_rows_is_every_figures_and_is_written_back(name):
+    assert set(SAID) == set(_ROWS)
+    spec = of_all(told(EER, "x", **{name: SAID[name]}), RUN_COUNT)
+    found = placed(spec, HELD).spec
+    number, runs, *counted = found.measures
+    said = getattr(spec.measures[0], name)
+    assert said and [getattr(m, name) for m in counted] == [said, said]
+    # The number is made of them: its own rows are none.
+    assert not getattr(number, name) and not getattr(runs, name)
+    # Kept as the spec is stored, a date its text.
+    assert number.narrowed.said == {name: SAID[name]}
+    assert collapsed(found) == spec and placed(found, HELD).spec == found
+
+
+def test_what_a_definition_says_of_its_own_rows_stays_beside_what_is_said():
+    own = MOST_HOURS | {
+        "filters": [LONG],
+        "used_terms": ["day shift"],
+        "excluded_terms": ["trial run"],
+        "window": DAYS,
+    }
+    d = TOH.model_copy(update={"measures": [Measure.model_validate(own)]})
+    m = placed(of_all(told(d, "x", **SAID)), {d.id: d}).spec.measures[0]
+    assert [c.column for c in m.filters] == ["hours", "line"]
+    assert (m.used_terms, m.excluded_terms) == (["day shift", "night shift"], ["trial run"])
+    assert (m.window, m.period_shift) == (Window.model_validate(DAYS), "previous")
+    # Days of its own and other days said beside it are no one reading.
+    for name, other in (("window", DAYS | {"end_days": 7}), ("period_shift", "year_ago")):
+        d = TOH.model_copy(
+            update={"measures": [Measure.model_validate(MOST_HOURS | {name: SAID[name]})]}
+        )
+        with pytest.raises(Unsupported) as refused:
+            placed(of_all(RUN_COUNT, told(d, "x", **{name: other})), {d.id: d})
+        assert (refused.value.code, refused.value.params) == (
+            "plan.unplanned",
+            {"field": f"measures[1].{name}"},
+        )
+
+
+ONE_LINE = ON_L1 | {"op": "in", "value": ["L1"]}
+TWO_LINES = ON_L1 | {"op": "not in", "value": ["L1", "L2"]}
+
+
+@pytest.mark.parametrize(
+    ("own", "again"),
+    [
+        (LONG, LONG),
+        (ONE_LINE, ON_L1),
+        (ON_L1, ONE_LINE),
+        (ONE_LINE | {"op": "not in"}, ON_L1 | {"op": "!="}),
+        (TWO_LINES, TWO_LINES | {"value": ["L2", "L1"]}),
+        (TWO_LINES, TWO_LINES | {"op": "!="}),
+        (LONG, {"all_of": [{"all_of": [LONG]}]}),
+        ({"all_of": [ON_L1, LONG]}, LONG),
+    ],
+)
+def test_a_condition_the_definition_has_already_says_no_other_rows(own, again):
+    kept = Measure.model_validate(REWORK | {"filters": [own]})
+    d = SHARE.model_copy(update={"measures": [kept, *SHARE.measures[1:]]})
+    held = {d.id: d}
+    plain = placed(of_all(told(d, "x")), held).spec
+    # Asked of the runs it divides by too, the rate would be 1 of any rows.
+    assert placed(of_all(told(d, "x", filters=[again])), held).spec == plain
+    # What is said beside it is asked of every figure, and is all the reference said.
+    short = {"table": "plant.runs", "column": "hours", "op": "<", "value": "40"}
+    for filters in ([again, short], [{"all_of": [short, again]}]):
+        number, *counted = placed(of_all(told(d, "x", filters=filters)), held).spec.measures
+        assert number.narrowed.said == {"filters": [short]}
+        assert [m.filters for m in counted] == [
+            [*kept.filters, Condition.model_validate(short)],
+            [Condition.model_validate(short)],
+        ]
+
+
+def test_a_condition_of_other_rows_than_the_definitions_is_asked_as_it_is_written():
+    for other in (
+        LONG | {"value": "20"},
+        LONG | {"op": ">="},
+        ON_L1 | {"op": "!="},
+        {"any_of": [LONG, ON_L1]},
+        {"none_of": [LONG]},
+        {"all_of": [ON_L1, ON_L1 | {"op": "!=", "value": "L2"}]},
+    ):
+        spec = of_all(told(SHARE, "x", filters=[other]))
+        _, *counted = placed(spec, WITH_SHARE).spec.measures
+        assert [m.filters for m in counted] == [
+            [Condition.model_validate(LONG), *spec.measures[0].filters],
+            spec.measures[0].filters,
+        ]
+
+
+def test_a_reference_with_its_rows_is_that_one_again_when_its_definition_changed():
+    spec = of_all(told(TOH, "x", filters=[ON_L1], when_missing="unknown", decimals=1))
+    kept = placed(spec, HELD).spec
+    least = TOH.model_copy(
+        update={"measures": [TOH.measures[0].model_copy(update={"aggregation": "min"})]}
+    )
+    found = placed(kept, {TOH.id: least})
+    assert [n.code for n in found.notes] == ["held.changed"]
+    assert found.spec == placed(spec, {TOH.id: least}).spec
+    assert run(SHOT, found.spec, ROWS) == [(10.0,)]
+    with pytest.raises(HeldRefused) as refused:
+        placed(kept, {EER.id: EER})
+    assert refused.value.code == "held.gone"
+
+
+def test_a_relationship_picked_for_one_figures_condition_stays_when_placed_again():
+    found = placed(of_all(told(EER, "x", filters=[ON_L1])), HELD).spec
+    picked = found.model_copy(deep=True)
+    picked.measures[2].filters[0].via = ["plant.runs.machine_id"]
+    assert placed(picked, HELD).spec == picked
+
+
+def test_an_earlier_release_reads_the_same_figures_of_a_kept_spec():
+    # One that knows no such field: what was said beside the reference is never dropped.
+    spec = of_all(told(EER, "L1", filters=[ON_L1]), RUN_COUNT)
+    found = placed(spec, HELD).spec
+    stored = found.model_dump(mode="json")
+    for m in stored["measures"]:
+        m.pop("narrowed", None)
+        assert "held" not in m
+    before = QuerySpec.model_validate(stored)
+    assert placed(before, HELD).spec == before
+    assert compiled(SHOT, before).sql == compiled(SHOT, found).sql
+
+
+def test_rows_said_of_an_inner_querys_definition_are_its_figures():
+    spec = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "over": {
+                "measures": [told(TOH, "hours", filters=[LONG])],
+                "dimensions": [{"table": "plant.runs", "column": "machine_id", "label": "machine"}],
+            },
+            "measures": [{"aggregation": "count", "table": "over", "column": "m0", "label": "n"}],
+        }
+    )
+    found = placed(spec, HELD).spec
+    assert [c.column for c in found.over.measures[0].filters] == ["hours"]
+    assert run(SHOT, found, {**ROWS, "plant.runs": [("r1", "m1", 10.0), ("r2", "m2", 20.0)]}) == [
+        (1,)
+    ]
+    assert collapsed(found) == spec and placed(found, HELD).spec == found
+    whole = spec.model_copy(deep=True)
+    whole.over.measures[0].overall = Overall()
+    assert placed(whole, HELD).altered == (Altered(TOH.id, "over.measures[0]", ("overall",)),)
+
+
+def test_a_condition_held_by_its_own_id_is_said_beside_a_reference_too():
+    busy = HeldDefinition(
+        id="d11111111",
+        term="busy",
+        kind="condition",
+        table="plant.runs",
+        condition=LONG,
+        words="over 15 hours",
+        whole=True,
+    )
+    held = {**HELD, busy.id: busy}
+    spec = of_all(told(TOH, "x", filters=[{"definition": busy.id}]))
+    found = placed(spec, held)
+    assert [n.code for n in found.notes] == ["held.applied"]
+    assert found.spec.measures[0].filters[0].held == busy.tag()
+    assert unplaced(found.spec) == []
+    assert referenced(found.spec) == [TOH.id, busy.id] and collapsed(found.spec) == spec
+    # Placed again from what was kept, as the condition is now.
+    now = busy.model_copy(update={"condition": Condition.model_validate(LONG | {"value": "45"})})
+    again = placed(found.spec, {**HELD, busy.id: now}).spec
+    assert again.measures[0].filters[0].all_of[0].value == "45"
+
+
+# What computes another number than the definition's.
+
+OTHER = {
+    "metric": "m",
+    "reading": "holders",
+    "aggregation": "sum",
+    "by": "day",
+    "descending": True,
+    "separator": "; ",
+    "table": "plant.machines",
+    "column": "kwh",
+    "expression": {"number": 1},
+    "derive": {"op": "ratio", "of": 0, "other": 1},
+    "gap": {"by": "day", "per": "machine_id"},
+    "between": {
+        "start": {"table": "plant.runs", "column": "day"},
+        "end": {"table": "plant.runs", "column": "day"},
+    },
+    "divide_by": "m",
+    "denominator_scope": "all_rows",
+    "overall": {},
+    "labels": {
+        "branches": [{"when": {"figure": {"measure": 0, "op": ">", "value": 1}}, "label": "y"}]
+    },
+    "ranked_by": "m0",
+}
+
+
+def test_every_other_field_beside_a_reference_is_sent_back_never_left_out():
+    # A field a measure gains later is one of them, until it is said to be the rows'.
+    shown = {"label", "decimals", "when_missing", "stated", "definition"}
+    ours = {"held", "narrowed", "repeats"}
+    assert set(OTHER) == set(Measure.model_fields) - shown - ours - set(_ROWS)
+    for name, value in OTHER.items():
+        found = placed(of_all(told(TOH, "x", **{name: value})), HELD)
+        assert found.altered == (Altered(TOH.id, "measures[0]", (name,)),), name
+        assert found.spec == of_all(told(TOH, "x", **{name: value}))
+        said = found.repair(HELD)
+        assert said.startswith("[held.altered]") and "[held.unknown]" not in said
+        assert f'measures[0]: {{"definition": "{TOH.id}"}} 옆의 {name}\n' in said
+
+
+def test_the_writer_is_told_which_reference_and_which_fields():
+    spec = of_all(told(TOH, "x", metric="m", overall={}), told(EER, "y", ranked_by="m0"))
+    assert placed(spec, HELD).repair(HELD) == (
+        "[held.altered] 자료가 정한 계산을 id로 가리키면서, 그 수를 다른 수로 바꾸는 필드를 함께 "
+        "썼습니다:\n"
+        f'- measures[0]: {{"definition": "{TOH.id}"}} 옆의 metric, overall\n'
+        f'- measures[1]: {{"definition": "{EER.id}"}} 옆의 ranked_by\n'
+        "그 정의의 수를 묻는 질문이면 그 필드를 빼세요. 다른 수를 묻는 질문이면 id로 가리키지 말고 "
+        "그 계산을 쓰세요. 셀 행을 좁히는 filters·rows_in·used_terms·excluded_terms·window·"
+        "period_shift는 id와 함께 써도 됩니다."
+    )
+
+
+def test_what_the_definition_says_already_may_be_written_again():
+    plain = placed(of_all(told(TOH, "x")), HELD).spec
+    for again in (
+        {"table": "plant.runs"},
+        {"table": "plant.runs", "aggregation": "max", "column": "hours"},
+        {"stated": [0]},
+    ):
+        found = placed(of_all(told(TOH, "x", **again)), HELD)
+        assert found.spec == plain and not found.altered
+    # A table one of its figures counts; its number's own fields where it is made of others.
+    for counted in ("plant.power", "plant.runs"):
+        assert not placed(of_all(told(EER, "x", table=counted)), HELD).altered
+    assert placed(of_all(told(EER, "x", aggregation="sum")), HELD).altered
+
+
+def test_ids_and_fields_are_told_together_and_each_once():
+    spec = of_all(told(TOH, "x", overall={}), {"definition": "doc:nothing", "label": "y"})
+    found = placed(spec, HELD)
+    assert (found.unknown, len(found.altered)) == (("doc:nothing",), 1)
+    unknown, altered = found.repair(HELD).split("\n[held.altered]")
+    assert unknown.startswith("[held.unknown]") and "doc:nothing" in unknown
+    assert "overall" in altered and "doc:nothing" not in altered
+    assert "[held.altered]" not in placed(of_all(spec.measures[1].model_dump()), HELD).repair(HELD)
+
+
+def test_a_reference_of_another_number_is_sent_back_once_then_left_to_a_later_path():
+    term = TermKnowledge(
+        term=TOH.term,
+        meaning="longest run",
+        source="document:manual",
+        added_by="u",
+        added_at=datetime(2026, 1, 1, tzinfo=UTC),
+        held=TOH.model_dump(mode="json"),
+    )
+    view = SHOT.model_copy(update={"terms": [term]})
+    spec = of_all(told(TOH, "x", overall={}))
+    first = read_held(view, spec, "longest run", may_send_back=True)
+    assert "[held.altered]" in first.correction and first.unplanned is None
+    again = read_held(view, spec, "longest run", may_send_back=False)
+    assert (again.correction, again.refused, again.spec) == (None, None, spec)
+    assert (again.unplanned.code, again.unplanned.params) == (
+        "plan.unplanned",
+        {"field": "measures[0].overall"},
+    )
+    # An id held nowhere is refused, whatever else was written.
+    lost = of_all(told(TOH, "x", overall={}), {"definition": "doc:nothing", "label": "y"})
+    unknown = read_held(view, lost, "longest run", may_send_back=False)
+    assert unknown.refused == ("held.unknown", {"definition": "doc:nothing"})
+    assert unknown.spec == lost and unknown.unplanned is None
+
+
+def test_a_missing_value_said_beside_a_ratio_of_said_rows_is_still_refused():
+    spec = of_all(told(EER, "x", filters=[ON_L1], when_missing="unknown"))
+    found = placed(spec, HELD).spec
+    assert collapsed(found) == spec
+    with pytest.raises(Unsupported) as refused:
+        compiled(SHOT, found)
+    assert refused.value.params == {"field": "measures[0].when_missing"}

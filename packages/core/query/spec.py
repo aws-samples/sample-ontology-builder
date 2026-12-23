@@ -848,6 +848,20 @@ class Repeats(BaseModel):
     count: Literal["once", "each"]
 
 
+class Narrowed(BaseModel):
+    """What a measure the code expanded from a reference carries where the reference says which
+    of the definition's rows it is counted on (plan/held.py), in place of Measure.held: a
+    release that knows no such reference reads the measures as they are, the same numbers,
+    never the definition without what was said beside it."""
+
+    # As Measure.held writes it: "<id>@<digest>" on the definition's number, "#<k>" after it
+    # on the k-th figure it is computed of.
+    tag: str
+    # On the definition's number, the reference's own fields as JSON: what it is written back
+    # to. No model of the spec's: a walk over its conditions reads each where it is counted.
+    said: dict[str, Any] = {}
+
+
 class Measure(BaseModel):
     """A published metric, an ad-hoc aggregate over one mapped column, a figure derived
     from the other measures, or a label chosen by its group's figures."""
@@ -1008,6 +1022,8 @@ class Measure(BaseModel):
     # On a measure the code expanded from one: "<id>@<digest>" on the definition's number,
     # "<id>@<digest>#<k>" on the k-th figure it is computed of. Never the model's.
     held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
+    # The same of a reference that says which rows it is counted on, and what it says.
+    narrowed: SkipJsonSchema[Narrowed | None] = Field(default=None, exclude_if=_unset)
     # Set by the code on a definition's average over rows that repeat its subject.
     repeats: SkipJsonSchema[Repeats | None] = Field(default=None, exclude_if=_unset)
 

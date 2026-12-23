@@ -24,6 +24,7 @@ from core.knowledge.model import (
     TableKnowledge,
 )
 from core.query.default_filter import defaulted_by
+from core.query.held import tag_of
 from core.query.over_columns import as_inner_columns, direct_dimensions
 from core.query.plan.bound import (
     Additivity,
@@ -240,7 +241,7 @@ def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | Non
                 if getattr(m, name)
                 and (base is None or _as_counted(snapshot, base, name) != getattr(m, name))
             ]
-            if extra == ["when_missing"] and m.held is not None:
+            if extra == ["when_missing"] and tag_of(m) is not None:
                 # Said beside a definition whose number is made of others (held.placed): which
                 # of their rows it is asked of is not said, and never left out.
                 raise Unsupported("plan.unplanned", field=f"measures[{i}].when_missing")

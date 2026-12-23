@@ -11552,6 +11552,24 @@ export interface components {
             at?: string | null;
         };
         /**
+         * Narrowed
+         * @description What a measure the code expanded from a reference carries where the reference says which
+         *     of the definition's rows it is counted on (plan/held.py), in place of Measure.held: a
+         *     release that knows no such reference reads the measures as they are, the same numbers,
+         *     never the definition without what was said beside it.
+         */
+        Narrowed: {
+            /** Tag */
+            tag: string;
+            /**
+             * Said
+             * @default {}
+             */
+            said: {
+                [key: string]: unknown;
+            };
+        };
+        /**
          * Near
          * @description The counted rows of `table` near a row of `target`: one its `filters` keep within
          *     `within_m` metres of the counted row, the straight-line distance on the sphere between

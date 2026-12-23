@@ -256,6 +256,7 @@ def numerical_operand(obj: Any, number: float, words: str, spec: QuerySpec) -> b
                     "clarify",
                     "definition",
                     "held",
+                    "narrowed",
                     "refers",
                     "lacks",
                     "parts",
