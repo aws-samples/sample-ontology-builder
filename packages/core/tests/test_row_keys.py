@@ -282,3 +282,89 @@ def test_keys_the_plan_does_not_compile_leave_the_spec_as_written(monkeypatch, c
     assert found.spec is not None and len(found.spec.dimensions) == 1
     assert any("row_keys.uncompiled" in r.message for r in caplog.records)
     assert not any(r.levelno >= logging.ERROR for r in caplog.records)
+
+
+def _named_area():
+    from core.knowledge.model import Concept, ConceptBinding
+
+    known = KNOWN.model_copy(deep=True)
+    known.tables[0].columns[0].synonyms = ["Area ID"]
+    known.concepts = [
+        Concept(
+            name="area",
+            label="Area",
+            bindings=[
+                ConceptBinding(
+                    table=AREAS.id, columns=["area_id"], identity=True, identity_scope="districts"
+                )
+            ],
+        )
+    ]
+    return known
+
+
+def _specific(spec, words="area ID"):
+    outputs = [spec.outputs[0].model_copy(update={"asked": words}), *spec.outputs[1:]]
+    return spec.model_copy(update={"outputs": outputs})
+
+
+def test_a_named_entity_and_its_exact_identifier_do_not_request_its_other_keys():
+    known = _named_area()
+    q = "Return each area ID and score"
+    spec = _specific(_spec())
+    assert with_row_keys(known, spec, q) is None
+    nested = _specific(
+        _over([AREA_ID], [{"table": "over", "column": "d0", "label": "Registry ID"}])
+    )
+    assert with_row_keys(known, nested, q) is None
+    # Other dimensions deliberately selected by the writer stay put.
+    both = spec.model_copy(
+        update={
+            "dimensions": [
+                *spec.dimensions,
+                Dimension(table=AREAS.id, column="zone_code", label="Zone code"),
+            ]
+        }
+    )
+    # The undeclared column makes this an incomplete list of requested outputs.
+    retained = with_row_keys(known, both, q)
+    assert retained and retained.dimensions[:2] == both.dimensions
+    assert [d.column for d in both.dimensions] == ["area_id", "zone_code"]
+
+
+def test_a_generic_or_ambiguous_id_is_still_disambiguated_as_before():
+    known = _named_area()
+    q = "Return each area ID and score"
+    spec = _specific(_spec())
+    assert with_row_keys(known, spec, "Show the ID and score")
+    assert with_row_keys(known, spec, "Now also show the area ID")
+    assert with_row_keys(known, spec.model_copy(update={"outputs": spec.outputs[:1]}), q)
+    assert with_row_keys(known, spec, q + " and the zone code")
+    assert with_row_keys(known, _specific(_spec(identifier=False)), q)
+    assert with_row_keys(known, _spec(), "Show the registry ID and score")
+    for change in (
+        {"identity_scope": ""},
+        {"aligned": False},
+        {"identity": False},
+        {"columns": ["zone_code"]},
+    ):
+        other = known.model_copy(deep=True)
+        binding = other.concepts[0].bindings[0]
+        other.concepts[0].bindings[0] = binding.model_copy(update=change)
+        assert with_row_keys(other, spec, q)
+    known.tables[0].columns[2].synonyms = ["Area ID"]
+    assert with_row_keys(known, spec, q)
+    known.tables[0].columns[2].synonyms = ["External area ID"]
+    assert with_row_keys(known, spec, "Show the external area ID")
+
+
+def test_a_translation_pending_review_does_not_settle_a_choice_of_keys():
+    known = _named_area()
+    known.concepts[0].i18n = {"ko": TextForm(label="구역", origin="edited", basis="1")}
+    key = known.tables[0].columns[0]
+    key.i18n = {"ko": TextForm(label="구역 ID", origin="edited", basis="2")}
+    spec = _specific(_spec(), "구역 ID")
+    spec.outputs[1] = spec.outputs[1].model_copy(update={"asked": "점수"})
+    assert with_row_keys(known, spec, "구역 ID와 점수") is None
+    key.i18n["ko"].needs_review = True
+    assert with_row_keys(known, spec, "구역 ID와 점수")

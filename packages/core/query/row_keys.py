@@ -3,8 +3,8 @@
 An answer listing rows by an id the person asked to see (an asked output recorded as an
 identifier: asked_outputs.AskedOutput.identifier, or one shown by a column the knowledge holds
 as an identifier, "the order ID" the writer did not record so) shows the id the writer bound
-it to. A row
-often carries several: its table's own key, a code unique to each row, and the key of each
+it to. An exact request for a verified key and its aligned entity names the
+key to show. Otherwise a row often carries several: its own key, a unique code, and the key of each
 table it is one-to-one with (its column joining one), and which the person meant is
 seldom said ("the registry ID" of an area: its own, or its disaster's). Every one of them is
 shown beside the one bound, as a breakdown of its own read from the same row: the groups do
@@ -36,7 +36,7 @@ import re
 from collections.abc import Sequence
 
 from core.knowledge.forms import question_language
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.knowledge.model import ColumnKnowledge, Concept, KnowledgeSnapshot, TableKnowledge
 from core.query.spec import Dimension, Measure, QuerySpec
 
 # An outer breakdown taking an inner query's breakdown as it is (its n-th).
@@ -156,10 +156,96 @@ def _over_keys(
     return spec.model_copy(update={"over": over, "dimensions": [*spec.dimensions, *outer]})
 
 
-def _asked_ids(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str]:
+def _explicit_identity(
+    snapshot: KnowledgeSnapshot, dimension: Dimension, asked: str, question: str
+) -> bool:
+    """The user named the entity and the key the ontology assigns to it."""
+    from core.query.words import is_word_of
+
+    text = asked.strip().casefold()
+    if (
+        not text
+        or not is_word_of(text, question.casefold())
+        or not _plain(dimension)
+        or dimension.via
+    ):
+        return False
+    table = next((t for t in snapshot.tables if t.id == dimension.table), None)
+    if (
+        not table
+        or not table.key_verified
+        or table.key_columns != [dimension.column]
+        or [dimension.column] in table.counted_not_unique
+    ):
+        return False
+
+    def labels(column: ColumnKnowledge | Concept) -> set[str]:
+        return {
+            s.strip().casefold()
+            for s in (
+                column.name,
+                column.label,
+                *column.synonyms,
+                *(
+                    s
+                    for form in column.i18n.values()
+                    if not form.needs_review
+                    for s in [form.label, *form.synonyms]
+                ),
+            )
+            if s.strip()
+        }
+
+    matches = [c for c in table.columns if text in labels(c)]
+    if len(matches) != 1 or matches[0].name != dimension.column or matches[0].role != "identifier":
+        return False
+    # A different key mentioned by the user, even as a longer qualifier of
+    # this one, can refer to another role. Keep normal disambiguation.
+    _, available = _row_keys(snapshot, table)
+    for column in table.columns:
+        if column.name == dimension.column:
+            continue
+        for name in labels(column):
+            if (column.name in available or is_word_of(text, name)) and is_word_of(
+                name, question.casefold()
+            ):
+                return False
+    scopes = [
+        b
+        for concept in snapshot.concepts
+        if any(is_word_of(s, text) for s in labels(concept) if len(s) > 1)
+        for b in concept.bindings
+        if b.table == table.id
+    ]
+    if len(scopes) != 1:
+        return False
+    b = scopes[0]
+    return bool(b.identity and b.aligned and b.identity_scope and b.columns == table.key_columns)
+
+
+def _asked_ids(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> set[str]:
     """The labels of the breakdowns showing an asked output by an id: one the writer recorded
     as an identifier, or one bound to a breakdown of a column the knowledge holds as one (an
     inner query's, for a breakdown taking it as it is)."""
+    from core.query.words import is_word_of
+
+    # Trust the writer's list only if it accounts for the whole projection,
+    # with all requests grounded in the current question. In particular,
+    # a follow-up that retains outputs from earlier turns is not such a list.
+    labels = [x.label.strip().casefold() for x in spec.dimensions]
+    labels.extend(x.label.strip().casefold() for x in spec.measures)
+    requested = [o.column.strip().casefold() for o in spec.outputs]
+    whole = (
+        len(set(labels)) == len(labels)
+        and sorted(labels) == sorted(requested)
+        and all(
+            o.form == "value"
+            and not o.needs
+            and o.asked.strip()
+            and is_word_of(o.asked.strip().casefold(), question.casefold())
+            for o in spec.outputs
+        )
+    )
     roles = {(t.id, c.name): c.role for t in snapshot.tables for c in t.columns}
     by_label = {d.label.strip().casefold(): d for d in spec.dimensions}
     inner = spec.over.dimensions if spec.over is not None else []
@@ -172,6 +258,8 @@ def _asked_ids(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str]:
         if label and (
             o.identifier or (d is not None and roles.get((d.table, d.column)) == "identifier")
         ):
+            if whole and o.identifier and d and _explicit_identity(snapshot, d, o.asked, question):
+                continue
             asked.add(label)
     return asked
 
@@ -179,7 +267,7 @@ def _asked_ids(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str]:
 def with_row_keys(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str) -> QuerySpec | None:
     """The spec with the other keys of each row whose id it shows as asked (module
     docstring) added as breakdowns after its own; None when it shows none to add."""
-    asked = _asked_ids(snapshot, spec)
+    asked = _asked_ids(snapshot, spec, question)
     shaped = (spec.records_from, spec.funnel, spec.during, spec.top_share, spec.near)
     if not asked or any(shaped) or spec.rows_in or spec.combined:
         return None
