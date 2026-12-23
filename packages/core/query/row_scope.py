@@ -52,13 +52,18 @@ class RowScope:
 
 def _now_named(snapshot: KnowledgeSnapshot, concept: str) -> str:
     """The name of what a rule's concept is now: its own while the knowledge holds it, else
-    that of the one the recorded merges put it in (edit.ConceptMerge), one after another."""
+    that of the one the recorded merges put it in (edit.ConceptMerge), one after another. One
+    added again by its name is another than the one merged away before: those merges say
+    nothing of it."""
     if any(c.name == concept for c in snapshot.concepts):
         return concept
+    now = concept
     for edit in snapshot.edits:
-        if edit.get("kind") == "concept.merge" and edit.get("concept") == concept:
-            concept = str(edit.get("into"))
-    return concept
+        if edit.get("kind") == "concept.merge" and edit.get("concept") == now:
+            now = str(edit.get("into"))
+        elif edit.get("kind") == "concept.add" and edit.get("name") == concept:
+            now = concept
+    return now
 
 
 def _places(snapshot: KnowledgeSnapshot, rule: RowScope) -> list[tuple[str, str]]:

@@ -281,6 +281,38 @@ def test_a_rule_follows_the_concept_its_own_was_merged_into():
     assert _reads(scope, "SELECT rental_id FROM dvd.rental", whole) == [(1000,)]
 
 
+def test_a_concept_added_again_is_none_of_what_its_name_was_merged_into_before():
+    from core.knowledge.edit import ConceptAdd, ConceptMerge, ConceptRemove, recorded
+    from core.knowledge.model import Concept
+
+    # An old "store" was merged away; the rule is of today's, added by the same name since.
+    film = Concept(name="film", label="Film")
+    merged = recorded(
+        DVD.model_copy(update={"concepts": [*DVD.concepts, film]}),
+        [ConceptMerge(concept="store", into="film"), ConceptAdd(name="store", label="Store")],
+    )
+    keyed = {
+        "store": DVD.concepts[0].bindings,
+        "film": [
+            ConceptBinding(table="dvd.film", columns=["film_id"], identity=True),
+            ConceptBinding(table="dvd.inventory", columns=["film_id"]),
+        ],
+    }
+    whole = merged.model_copy(
+        update={
+            "concepts": [c.model_copy(update={"bindings": keyed[c.name]}) for c in merged.concepts]
+        }
+    )
+    assert ruled_tables(whole, STORE_1) == ruled_tables(DVD, STORE_1)
+    # Removed, it is of nothing: no row is read, rather than the films' numbered by a store.
+    gone = recorded(whole, [ConceptRemove(concept="store")])
+    assert unheld(gone, STORE_1) == STORE_1
+    assert visible(gone, DataScope(rows=STORE_1)).tables == []
+    # Merged away since, it is what it was merged into then.
+    then = recorded(whole, [ConceptMerge(concept="store", into="film")])
+    assert set(ruled_tables(then, STORE_1)) >= {"dvd.film"} and unheld(then, STORE_1) == ()
+
+
 def test_a_view_is_held_to_the_rules_as_the_whole_knowledge_holds_them():
     # Whose an inventory is is said by a column the person may not see: their SQL reads
     # its kept rows all the same.
