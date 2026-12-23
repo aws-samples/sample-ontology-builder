@@ -6,7 +6,8 @@ weight on the wrong column would pass.
 
 The rows (`_Rows`) hold, for each column either calculation reads, the values that tell its
 readings apart: on both sides of every number it is compared with, each value a condition or
-a mapping names and one none does, and numbers spread over sizes. A date is the minutes to it.
+a mapping names and one none does, and numbers spread over sizes; some the same in two columns
+compared with each other. A date is the minutes to it.
 A row holds a value in every column but one a calculation asks of whether it holds any: what a
 figure is where a value is missing the words seldom say, and where neither does it is not
 decided here; where one does, some rows hold none (a rule that a stay of no head count is left
@@ -23,6 +24,7 @@ from typing import Any
 from core.query.plan.held import _walk, canonical
 from core.query.spec import (
     Between,
+    ColumnsCompared,
     Condition,
     ConditionTree,
     DatePoint,
@@ -103,7 +105,8 @@ class _Column:
     near: set[float] = field(default_factory=set)
     words: set[str] = field(default_factory=set)
     number: bool = False
-    # Counted by its different values: some rows hold the same one.
+    # Counted by its different values, or compared with another column: some rows hold the
+    # same one, of the column or of the two.
     repeats: bool = False
     # Asked of whether it holds a value: some rows hold none.
     missing: bool = False
@@ -140,6 +143,9 @@ class _Rows:
                     at.near |= {n}
                 elif v:
                     at.words |= {v}
+        elif isinstance(m, ColumnsCompared):
+            for ref in (m.column, m.other):
+                self._at(ref.table, ref.column).repeats = True
         elif isinstance(m, NumbersCompared):
             for side in (m.expression, m.other):
                 if side is not None and m.value is not None and side.column is not None:
@@ -170,9 +176,9 @@ class _Rows:
             return None
         if column.words and not column.number:
             return at.choice([*sorted(column.words), *map(str, sorted(column.near)), _NONE_NAMED])
-        if column.repeats:
-            return at.choice(_SIZES)
         near = [n + d for n in sorted(column.near) for d in (-1.0, -0.01, 0.0, 0.01, 1.0)]
+        if column.repeats:
+            return at.choice([*near, *_SIZES])
         size = at.choice(_SIZES) * at.uniform(0.5, 1.5)
         spread = [size, size, -size]
         return at.choice([*near, *spread] if near else spread)
@@ -254,7 +260,8 @@ def _holds(c: Condition | ConditionTree, row: Row) -> bool:
         return a is not None and b is not None and _COMPARED[c.compared.op](a, b)
     if c.columns is not None:
         one, two = (row[x.table, x.column] for x in (c.columns.column, c.columns.other))
-        return one is not None and two is not None and _COMPARED[c.columns.op](one, two)
+        # (One of them compared with a day holds words where the other holds numbers.)
+        return one is not None and two is not None and _COMPARED[c.columns.op](*_paired(one, two))
     raise Uncomputed("condition")
 
 
@@ -278,9 +285,9 @@ def _condition(c: Condition, held: Value) -> bool:
     return _COMPARED[c.op](*pairs[0])
 
 
-def _paired(held: Value, value: str) -> tuple[Any, Any]:
+def _paired(held: Value, value: Value) -> tuple[Any, Any]:
     a, b = _as_number(held), _as_number(value)
-    return (a, b) if a is not None and b is not None else (str(held), value)
+    return (a, b) if a is not None and b is not None else (str(held), str(value))
 
 
 def _figure(measures: Sequence[Measure], at: int, rows: _Rows) -> float | None:

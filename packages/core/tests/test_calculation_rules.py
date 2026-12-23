@@ -236,6 +236,32 @@ def stay(key: str, state: str, came: str = "", left: str = "", **held: Any) -> t
     )
 
 
+def test_a_column_compared_with_another_is_a_value_of_every_row():
+    """ "Came after it was due", of two readings: neither column was on the rows the two are
+    computed on, and the comparison failed with the reading it was of."""
+
+    def counted(*filters: dict) -> HeldDefinition:
+        made = over("count", "late stays", *filters)
+        by = {"id": dc.document_id("guide", "Late stays"), "term": "Late stays"}
+        by |= {"kind": "measures", "table": "hotel.stays"}
+        return HeldDefinition.model_validate(by | {"words": "-", "measures": [made], "whole": True})
+
+    def pair(one: str, sign: str, other: str) -> dict:
+        of = [{"table": "hotel.stays", "column": c} for c in (one, other)]
+        return {"columns": {"column": of[0], "op": sign, "other": of[1]}}
+
+    late = counted(pair("came_at", ">", "due_at"))
+    assert dc.alike(HOTEL, late, counted(pair("due_at", "<", "came_at")))
+    for other in ([pair("came_at", ">=", "due_at")], [pair("came_at", "<", "due_at")], []):
+        assert not dc.alike(HOTEL, late, counted(*other))
+    # Beside a day one of the two is compared with, which is written in words.
+    may = where(">=", "2026-05-01", "due_at")
+    since = counted(pair("came_at", ">", "due_at"), may)
+    assert dc.alike(HOTEL, since, counted(may, pair("due_at", "<", "came_at")))
+    assert not dc.alike(HOTEL, since, late)
+    assert not dc.alike(HOTEL, since, counted(may))
+
+
 def test_a_rule_left_unanswered_or_answered_two_ways_is_told():
     left = measures(PAID, rules=uses("computed"), codes=OFF_SAID)
     [fault] = read_as(TAKINGS, left, OFF, SHOWN)
