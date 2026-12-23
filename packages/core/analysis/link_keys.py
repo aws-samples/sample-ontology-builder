@@ -286,7 +286,8 @@ def names_table_key(child: str, parent: Column) -> bool:
     """The parent table's name, alone (patient of patients) or with a key's suffix
     (vendor_id), the parent column unique
     under any name (a vendor's business_entity_id, an id vendors, people and stores
-    share): the parent's row by the name of what it is. Evidence beside values already
+    share), or what the parent's key itself names (performing_shop of workshops.shop_id):
+    the parent's row by the name of what it is. Evidence beside values already
     shared, not a candidate by itself (a table's other unique columns are named so too)."""
     if not parent.unique:
         return False
@@ -298,7 +299,26 @@ def names_table_key(child: str, parent: Column) -> bool:
     # business_entity_id): the key named by what it is of, read from the schema.
     head, sep, suffix = child.lower().rpartition("_")
     ends = suffix == parent.name.lower().rsplit("_", 1)[-1]
-    return bool(sep and head) and ends and _names_parent(head, parent)
+    if sep and head and ends and _names_parent(head, parent):
+        return True
+    return _names_what_the_key_does(child.lower(), parent)
+
+
+def _names_what_the_key_does(child: str, parent: Column) -> bool:
+    """Whether the child's name is what the parent's key names before its suffix (shop of
+    shop_id), a role perhaps before it (performing_shop), whatever the parent's table is
+    called (workshops). Numbers are held by a key they do not refer to (a player_level of
+    1 to 60 in a table of stages keyed by level_id): of those, only where the table's own
+    name ends in that word too (workshops, of shop_id)."""
+    subject, sep, suffix = parent.name.lower().rpartition("_")
+    if not (sep and subject and suffix in KEY_SUFFIXES):
+        return False
+    if not any(same_word(tail, subject) for tail in _tails(child)):
+        return False
+    table = parent.table.lower()
+    return not _numeric(parent) or any(
+        same_word(table[k:], subject) for k in range(len(table) - len(subject) + 1)
+    )
 
 
 _INTEGER_TEXT = re.compile(r"^-?\d{1,18}$")

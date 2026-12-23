@@ -144,7 +144,8 @@ ROLE_REFERENCE = "link.role_reference"
 # means, so holding them ties nothing. Kept with why, unconfirmed, unless something
 # beside the values says it refers there: the importer declared it, it is one group of a
 # dictionary's codes (parent conditions), or its name points at the parent key
-# (link_keys.names_agree: game_id -> games.game_id; names_table_key: payer -> payers.id).
+# (link_keys.names_agree: game_id -> games.game_id; names_table_key: payer -> payers.id,
+# performing_shop -> workshops.shop_id).
 LOW_CARDINALITY_PARENT = "link.low_cardinality_parent"
 LOW_CARDINALITY = 20
 
