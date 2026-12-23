@@ -22,11 +22,13 @@ restricting_words holds a question's restricting words to.
 import json
 import re
 import unicodedata
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import sqlglot
+from pydantic import BaseModel
 from rdflib import Literal, URIRef, Variable
 from rdflib.namespace import XSD
 from rdflib.plugins.sparql.parserutils import CompValue
@@ -39,7 +41,7 @@ from core.query.notes import Note, note
 from core.query.restricting_words import ASK_UNDEFINED
 
 if TYPE_CHECKING:
-    from core.query.spec import QuerySpec
+    from core.query.spec import Measure, QuerySpec
 
 # The comparisons that keep rows by a value as it is written (a range, a pattern or a
 # function of it is not read here).
@@ -166,6 +168,10 @@ def given(snapshot: KnowledgeSnapshot, question: str, told: Iterable[str] = ()) 
     return Given(question, texts, frozenset(n for t in texts for n in numbers(t)), names, snapshot)
 
 
+# Catalog columns a condition reads, each with its table.
+type _Columns = tuple[tuple[TableKnowledge, ColumnKnowledge], ...]
+
+
 @dataclass(frozen=True)
 class Kept:
     """A condition a written query keeps rows by: the catalog columns it reads (one each
@@ -173,7 +179,7 @@ class Kept:
     a column itself (not a value computed of it), how (=, !=, IN, NOT IN, <, BETWEEN,
     LIKE...), and the literals it compares with: texts and numbers, as written."""
 
-    columns: tuple[tuple[TableKnowledge, ColumnKnowledge], ...]
+    columns: _Columns
     direct: bool
     op: str
     texts: tuple[str, ...] = ()
@@ -463,9 +469,10 @@ def sql_conditions(snapshot: KnowledgeSnapshot, sql: str) -> list[Kept]:
 
 def spec_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Kept]:
     """The conditions of a spec as its writer wrote them: its own, its measures', its row
-    sets' and its inner query's, each on a catalog column; one the code placed for a
-    concept a person defined (Condition.defined) is the definition's, not read. A value is
-    a text where its column holds texts, else a number."""
+    sets' and its inner query's, each on a catalog column, and those on what rows come to
+    (_figure_conditions); one the code placed for a concept a person defined
+    (Condition.defined) is the definition's, not read. A value is a text where its column
+    holds texts, else a number."""
     from core.query.default_filter import _conditions
     from core.query.over_columns import direct_dimensions
 
@@ -503,7 +510,76 @@ def spec_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Kept]:
                 () if text else tuple(values),
             )
         )
-    return found
+    return [*found, *_figure_conditions(snapshot, by_id, spec)]
+
+
+def _nested[T: BaseModel](value: Any, kind: type[T]) -> Iterator[T]:
+    """Each model of `kind` a spec holds, wherever it stands."""
+    if isinstance(value, kind):
+        yield value
+    if isinstance(value, BaseModel):
+        for _, child in value:
+            yield from _nested(child, kind)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _nested(child, kind)
+
+
+def _figure_conditions(
+    snapshot: KnowledgeSnapshot, tables: Mapping[str, TableKnowledge], spec: QuerySpec
+) -> list[Kept]:
+    """The conditions of a spec on what rows come to, never a column compared itself: what a
+    subject's rows in a table come to (rows_in.having), or that it has any there; a number
+    computed on each row; two columns of a row; a group's figure (compare). A word kept so
+    ("big spenders", told "500 or more in all") was read as kept by nothing, and its spec
+    sent back to be written again as it was (2026-12-23: 16 of 16)."""
+    from core.query.spec import ColumnRef, ColumnsCompared, NumbersCompared, RowsIn
+
+    metrics = {m.id: m for m in snapshot.metrics}
+
+    def held(places: Iterable[tuple[str | None, str | None]]) -> _Columns:
+        found = {}
+        for table_id, name in places:
+            table = tables.get(snapshot.table_aliases.get(table_id, table_id)) if table_id else None
+            for c in table.columns if table is not None else ():
+                # Rows counted, or only there: by what says which rows they are, and when.
+                if c.name == name or (name is None and (c.role == "identifier" or is_time(c))):
+                    found[(table_id, c.name)] = (table, c)
+        return tuple(found.values())
+
+    def measured(m: Measure) -> _Columns:
+        metric = metrics.get(m.metric or "")
+        own = (metric.table, metric.target_column) if metric else (m.table, m.column)
+        named = [(r.table, r.column) for r in _nested(m.expression, ColumnRef)]
+        return held([own, *named] if metric or not named else named)
+
+    found: list[Kept] = []
+    for rows in _nested(spec, RowsIn):
+        if rows.having is not None:
+            columns = held([(rows.table, rows.having.column)])
+            found.append(Kept(columns, False, rows.having.op, (), (_plain(rows.having.value),)))
+        found.append(Kept(held([(rows.table, None)]), False, "IN" if rows.present else "NOT IN"))
+    for row in _nested(spec, NumbersCompared):
+        read = [(r.table, r.column) for r in _nested(row, ColumnRef)]
+        found.append(Kept(held(read), False, row.op, (), _numbers(row.value)))
+    for pair in _nested(spec, ColumnsCompared):
+        both = [(r.table, r.column) for r in (pair.column, pair.other)]
+        found.append(Kept(held(both), False, pair.op))
+    for query in (spec, *([spec.over] if spec.over is not None else [])):
+        for c in query.compare:
+            if c.measure < len(query.measures):
+                columns = measured(query.measures[c.measure])
+                found.append(Kept(columns, False, c.op, (), _numbers(c.value)))
+    return [k for k in found if k.columns]
+
+
+def _plain(value: float) -> str:
+    """A number as a person writes it: 500, 0.7, never 500.0 or 1e+16."""
+    return format(Decimal(repr(value)).normalize(), "f")
+
+
+def _numbers(value: float | None) -> tuple[str, ...]:
+    return () if value is None else (_plain(value),)
 
 
 def sent_notes(conditions: list[str]) -> list[Note]:

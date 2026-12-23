@@ -12,7 +12,21 @@ from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, Val
 from core.knowledge.rdf import column_property, table_class
 from core.query.previous_answer import PreviousAnswer, following
 from core.query.sparql import to_sparql
-from core.query.spec import Condition, QuerySpec
+from core.query.spec import (
+    ColumnRef,
+    ColumnsCompared,
+    Condition,
+    ConditionTree,
+    Dimension,
+    Expression,
+    InnerQuery,
+    Measure,
+    MeasureCompare,
+    NumbersCompared,
+    QuerySpec,
+    RowsHaving,
+    RowsIn,
+)
 from core.query.untold_values import given, spec_conditions, sql_conditions, untold, untold_in
 
 FLOWS = table(
@@ -274,3 +288,87 @@ def test_a_json_field_condition_is_its_json_column_s_too_and_an_element_is_no_fi
     # An element of a list or a wildcard names no one field: not compared as itself.
     for path in ("$.legs[0].mode", "$.trade.*"):
         assert _orders(f"json_extract_scalar(o.profile, '{path}') = 'Spot'") == [], path
+
+
+# ---- conditions on what rows come to, never a column compared itself
+
+BUYS = table(
+    "dw.buys",
+    [
+        column("buyer_id", "string", "identifier"),
+        column("bought_on", "date", "time"),
+        column("due_on", "date", "time"),
+        column("amount", "double", "measure"),
+        column("paid", "double", "measure"),
+        column("place", "string", "dimension"),
+    ],
+)
+BOUGHT = snapshot([BUYS])
+
+
+def _figures(**spec) -> list[tuple[set[str], str, tuple[str, ...]]]:
+    """The conditions of a spec that are on no column itself: what each reads, how, its number."""
+    kept = spec_conditions(BOUGHT, QuerySpec(answerable=True, **spec))
+    assert not any(k.texts for k in kept)
+    return [({c.name for _, c in k.columns}, k.op, k.numbers) for k in kept if not k.direct]
+
+
+def test_a_condition_on_what_a_subject_s_rows_come_to_is_read_by_the_column_it_sums():
+    spent = RowsHaving(aggregation="sum", column="amount", op=">=", value=500)
+    there = {"buyer_id", "bought_on", "due_on"}
+    kept = _figures(rows_in=[RowsIn(table="dw.buys", having=spent)])
+    assert kept == [({"amount"}, ">=", ("500",)), (there, "IN", ())]
+    # That it has rows there reads no amount: a word recorded by the amount is not kept so.
+    assert _figures(rows_in=[RowsIn(table="dw.buys", present=False)]) == [(there, "NOT IN", ())]
+    # Rows counted: by what says which they are, and a measure's own rows alike.
+    often = RowsHaving(aggregation="count", op=">", value=0.7)
+    counted = Measure(
+        table="dw.buys",
+        aggregation="count",
+        label="Buyers",
+        rows_in=[RowsIn(table="dw.buys", having=often)],
+    )
+    assert _figures(measures=[counted]) == [(there, ">", ("0.7",)), (there, "IN", ())]
+
+
+def test_a_number_of_a_row_two_columns_of_one_and_a_group_s_figure_are_read_too():
+    def ref(name: str) -> ColumnRef:
+        return ColumnRef(table="dw.buys", column=name)
+
+    left = Expression(
+        op="-", left=Expression(column=ref("amount")), right=Expression(column=ref("paid"))
+    )
+    owed = ConditionTree(compared=NumbersCompared(expression=left, op=">", value=100_000))
+    late = ConditionTree(
+        columns=ColumnsCompared(column=ref("bought_on"), op=">", other=ref("due_on"))
+    )
+    assert _figures(filters=[ConditionTree(all_of=[owed, late])]) == [
+        ({"amount", "paid"}, ">", ("100000",)),
+        ({"bought_on", "due_on"}, ">", ()),
+    ]
+    total = Measure(table="dw.buys", aggregation="sum", column="amount", label="Total")
+    big = MeasureCompare(measure=0, op=">=", value=500)
+    assert _figures(measures=[total], compare=[big]) == [({"amount"}, ">=", ("500",))]
+    # A group compared with another figure has no number, and one an inner query keeps is read.
+    more = MeasureCompare(measure=0, op=">", other=1)
+    assert _figures(measures=[total, total], compare=[more]) == [({"amount"}, ">", ())]
+    each = Dimension(table="dw.buys", column="buyer_id", label="Buyer")
+    inner = InnerQuery(dimensions=[each], measures=[total], compare=[big])
+    assert _figures(over=inner) == [({"amount"}, ">=", ("500",))]
+    # Never a text nothing given says: what a spec keeps so is no value of a column.
+    spec = QuerySpec(answerable=True, measures=[total], compare=[big])
+    assert untold_in(given(BOUGHT, "buyers"), spec_conditions(BOUGHT, spec)) == []
+
+
+def test_a_group_s_figure_a_metric_names_is_read_by_the_metric_s_column():
+    metric = MetricKnowledge(
+        id="dw.buys.total", name="total", label="Total bought", table="dw.buys",
+        aggregation="sum", target_column="amount", time_column="bought_on",
+    )  # fmt: skip
+    known = BOUGHT.model_copy(update={"metrics": [metric]})
+    big = MeasureCompare(measure=0, op=">=", value=500)
+    spec = QuerySpec(
+        answerable=True, measures=[Measure(metric=metric.id, label="Total")], compare=[big]
+    )
+    [read] = spec_conditions(known, spec)
+    assert [c.name for _, c in read.columns] == ["amount"] and not read.direct
