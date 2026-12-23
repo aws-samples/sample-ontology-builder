@@ -24,7 +24,13 @@ from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.execution_trace import mark
 from core.query.grounding import catalog_context
-from core.query.held import held_answered, is_document, is_session, with_references
+from core.query.held import (
+    held_answered,
+    is_document,
+    is_session,
+    over_many_rows,
+    with_references,
+)
 from core.query.held import reference as held_reference
 from core.query.held import shown as shown_held
 from core.query.observation_order import writer_system
@@ -53,6 +59,7 @@ def system() -> str:
         "query/intent/code-sets",
         "query/intent/defined-terms",
         "query/intent/held-definitions",
+        "query/intent/held-measures",
         "query/intent/concepts",
         "query/intent/document-rules",
     )
@@ -68,7 +75,8 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
         *([] if shows_dynamics(snapshot) else ["query/intent/lifecycle"]),
         *([] if code_set_list(snapshot) else ["query/intent/code-sets"]),
         *([] if any(t.structure for t in snapshot.terms) else ["query/intent/defined-terms"]),
-        *([] if shown_held(snapshot) else ["query/intent/held-definitions"]),
+        *([] if (held := shown_held(snapshot)) else ["query/intent/held-definitions"]),
+        *([] if over_many_rows(held.values()) else ["query/intent/held-measures"]),
         *([] if concept_columns(snapshot) else ["query/intent/concepts"]),
         *([] if snapshot._document_rules else ["query/intent/document-rules"]),
     ]
@@ -512,11 +520,11 @@ def tool_spec(
     # The authoring tool always asks for the nullable declaration. Stored legacy
     # QuerySpecs still default to None; only fresh record lists require a table.
     schema["required"] = list(dict.fromkeys([*schema.get("required", []), "records_from"]))
-    if snapshot is not None and shown_held(snapshot):
+    if snapshot is not None and (held := shown_held(snapshot)):
         # A definition held in this conversation is written by its id: the reference is the
         # schema's only while one is (a request without one is as before), for either
         # writer, as the catalog and the rules name it by its id alone for either.
-        schema = with_references(schema)
+        schema = with_references(schema, measures=over_many_rows(held.values()))
     if snapshot and snapshot.identifier_format == "scoped-v1":
         for model in [schema, *schema.get("$defs", {}).values()]:
             field = model.get("properties", {}).get("table")

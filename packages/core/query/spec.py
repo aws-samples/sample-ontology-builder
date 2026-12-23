@@ -978,6 +978,15 @@ class Measure(BaseModel):
         "ranked_by m0). 순위는 이 측정값 자기 조건이 남긴 행 중 그 값이 0보다 큰 행 사이에서 "
         "매긴다",
     )
+    # A calculation over many rows a document defines (a maximum, a total, a rate), by its id
+    # (query/held.py, kind measures): expanded by the code into the definition's own measures
+    # before anything reads the spec (plan/held.placed), never compiled as written. Its
+    # schema is the model's only while one is shown (intent.tool_spec), so a request without
+    # one is as before.
+    definition: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
+    # On a measure the code expanded from one: "<id>@<digest>" on the definition's number,
+    # "<id>@<digest>#<k>" on the k-th figure it is computed of. Never the model's.
+    held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
 
 
 class Dimension(BaseModel):

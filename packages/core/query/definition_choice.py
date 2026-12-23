@@ -549,10 +549,13 @@ def with_document_held(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeS
     """The snapshot with each formula term of this question (document_terms, applied) given
     the executable definition its formula is minted into (core.query.document_held), where
     it is: the writer refers to it by id and the code computes it as written. One the
-    formula is not minted for is its words as before."""
+    formula is not minted for is given the calculation its analysis read its words into
+    (DocumentDefinition.calculation), and one of neither is its words as before."""
+    from core.query.document_calculation import as_read
     from core.query.document_held import minted
 
     by_word = {d.word: d for d in formulas_of(snapshot, question)}
+    by_word |= {d.word: d for d in _usable(snapshot, question) if d.calculation is not None}
     if not by_word:
         return snapshot
     # A name of a formula may be another definition's word (document_held: composed).
@@ -561,11 +564,9 @@ def with_document_held(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeS
     changed = False
     for t in snapshot.terms:
         d = by_word.get(t.term)
-        held = (
-            minted(snapshot, d, others).held
-            if d is not None and t.source.startswith("document:")
-            else None
-        )
+        held = None
+        if d is not None and t.source.startswith("document:"):
+            held = minted(snapshot, d, others).held or as_read(snapshot, d, others)
         if held is not None and t.held is None:
             t = t.model_copy(update={"held": held.model_dump(mode="json")})
             changed = True
@@ -677,7 +678,11 @@ def uncomputed_formulas(
     a JSON field or a group of fields (_describes) is the document's words on that column:
     held to nothing. A document's rules, asked by its name (DocumentDefinition.rules), are
     computed whole or not at all: by every column and every number they name, the spec
-    saying it read them."""
+    saying it read them. One the spec refers to by id (with_document_held) is computed by
+    the code as it is held, whatever else its words name (the column its rows are grouped
+    by, a table)."""
+    from core.query.document_held import document_id
+    from core.query.plan.held import referenced
     from core.query.told_parts import spec_lacks
 
     said, built_on = _formula_reading(snapshot, formula_question(snapshot, question, spec))
@@ -695,9 +700,10 @@ def uncomputed_formulas(
     names = _catalog_names(snapshot)
     read = _computing_reads(snapshot, spec)
     used = _used_terms(spec)
+    placed = set(referenced(spec))
     found = []
     for d in said:
-        if _describes(d, names):
+        if _describes(d, names) or document_id(d.document_id, d.word) in placed:
             continue
         on = _built_on(snapshot, d, every, names)
         built = list(dict.fromkeys(n for e in on for n in _names(e)))

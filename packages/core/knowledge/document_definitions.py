@@ -38,6 +38,23 @@ def stem(written: str) -> str:
     return written
 
 
+class ReadCalculation(BaseModel):
+    """How a document's words compute a definition, read onto the catalog at the document's
+    analysis and held to those words by code (core.query.document_calculation): what a
+    question saying its word refers to by id instead of writing it out. The document's, not
+    approved, as the definition itself is; no part of what was observed of it."""
+
+    # The structure (core.query.held.HeldDefinition, as stored): bound again on the
+    # knowledge a question reads before it is given to one.
+    held: dict[str, Any]
+    # The clauses of the words that state a number the calculation does not use, as written
+    # (how a result is read, an example): said beside it, never dropped in silence.
+    left_out: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    # The other definitions whose own calculations stand in this one, each by what it said
+    # when this was read: one that says something else now makes this one not read.
+    written_with: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
+
+
 class DocumentDefinition(BaseModel):
     """One document's definition of a word, held against the data's while undecided."""
 
@@ -103,6 +120,9 @@ class DocumentDefinition(BaseModel):
     # group). No part of what was observed (its candidate's original): an analysis before
     # it observed the same definition. Additive: absent, none.
     formula: str = Field(default="", exclude_if=lambda value: not value)
+    # How its words compute it, read onto the catalog (ReadCalculation). No part of what was
+    # observed, as the formula is not. Additive: absent, its words alone.
+    calculation: ReadCalculation | None = Field(default=None, exclude_if=lambda v: v is None)
     # How many rules its meaning is: the word is a document's own name, and what it means
     # every rule the document states, as written (core.documents.rule_sets). Read for the
     # question that names it, never registered. Additive: absent, a word's definition.

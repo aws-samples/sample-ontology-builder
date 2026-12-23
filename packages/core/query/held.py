@@ -4,6 +4,11 @@ from the spec (`{"definition": id}`), and expanded by the code before anything r
 spec (plan/held.py). Told "score = 0.6 * behaviour + 0.4 * relation", the model picks the
 subject, the period, the grain and which definition; the formula is the code's.
 
+A document's calculation over many rows (a maximum, a total, a rate of two) is held as the
+measures it is (`kind` measures: its figures in order, the definition's own number last),
+read from the document's words at its analysis (core.query.document_calculation) and referred
+to where a measure stands.
+
 A definition is the conversation's alone: it is held by a session term (a conversation's or
 an evaluation's, TermKnowledge.held) and by what a question taught (KnowledgeAdded.held),
 never by a change set a person reviews (question_terms.proposed strips it, knowledge/edit
@@ -14,14 +19,15 @@ reserved for the project's own (a metric's formula, a document's), none minted h
 
 import hashlib
 import json
+from collections.abc import Iterable
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pydantic_core import PydanticCustomError
 
 from core.knowledge.edit import SESSION_SOURCES
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
-from core.query.spec import CompareOp, Condition, ConditionTree, Expression, ExpressionOp
+from core.query.spec import CompareOp, Condition, ConditionTree, Expression, ExpressionOp, Measure
 
 # A conversation's definition's id: this prefix and its hash.
 SESSION_PREFIX = "d"
@@ -52,7 +58,8 @@ class HeldPart(BaseModel):
 
 class HeldDefinition(BaseModel):
     """A person's definition of a word, held (module doc): a figure computed on each row of
-    `table`, or the rows of it a condition keeps; `whole` when every part was bound to the
+    `table`, the rows of it a condition keeps, or a document's figures over many rows (its
+    `measures`, `table` the last aggregate's); `whole` when every part was bound to the
     catalog and every number is the person's, else the `parts` that were (only the binding
     check reads them)."""
 
@@ -60,10 +67,12 @@ class HeldDefinition(BaseModel):
 
     id: str
     term: str
-    kind: Literal["figure", "condition"]
+    kind: Literal["figure", "condition", "measures"]
     table: str
     figure: Expression | None = None
     condition: Condition | ConditionTree | None = None
+    # Its figures in order, each `derive` of those before it, the definition's number last.
+    measures: list[Measure] = Field(default=[], exclude_if=lambda value: not value)
     # The person's words it was minted from (told_parts.reply_of).
     words: str
     whole: bool
@@ -71,8 +80,10 @@ class HeldDefinition(BaseModel):
 
     @model_validator(mode="after")
     def _one_kind(self) -> Self:
-        if (self.kind == "figure") != (self.figure is not None) or (self.kind == "condition") != (
-            self.condition is not None
+        if (
+            (self.kind == "figure") != (self.figure is not None)
+            or (self.kind == "condition") != (self.condition is not None)
+            or (self.kind == "measures") != bool(self.measures)
         ):
             raise PydanticCustomError("held_kind", "a held definition is the kind it holds")
         session = self.id.startswith(SESSION_PREFIX) and not self.id.startswith(RESERVED_PREFIXES)
@@ -83,7 +94,13 @@ class HeldDefinition(BaseModel):
         return self
 
     def structure(self) -> dict[str, Any]:
-        """Its figure or condition as JSON, its tags left out."""
+        """Its figure, condition or measures as JSON, its tags left out."""
+        if self.measures:
+            return {
+                "measures": [
+                    m.model_dump(mode="json", exclude_defaults=True) for m in self.measures
+                ]
+            }
         found = self.figure if self.figure is not None else self.condition
         assert found is not None
         return found.model_dump(mode="json", exclude_defaults=True)
@@ -186,12 +203,23 @@ _REFERENCE = {
     "Expression": "이 대화에서 정한 정의(reads figure)의 id: 그 식 대신 이것 하나만 쓴다",
     "ConditionTree": "이 대화에서 정한 정의(reads condition)의 id: 그 조건 대신 이것 하나만 쓴다",
 }
+# The same where a measure stands, while a calculation over many rows is shown.
+_MEASURE_REFERENCE = {
+    "Measure": "자료가 정한 계산(reads measures)의 id: 이 측정값의 다른 필드 대신 이것과 "
+    "label만 쓴다",
+}
 
 
-def with_references(schema: dict[str, Any]) -> dict[str, Any]:
+def over_many_rows(shown: Iterable[HeldDefinition]) -> bool:
+    """Whether a definition shown is referred to where a measure stands."""
+    return any(d.kind == "measures" for d in shown)
+
+
+def with_references(schema: dict[str, Any], measures: bool = False) -> dict[str, Any]:
     """`schema` with the reference to a held definition added where a figure (Expression)
-    and a condition tree (ConditionTree) stand."""
-    for name, description in _REFERENCE.items():
+    and a condition tree (ConditionTree) stand; where a measure does too (`measures`), while
+    one shown is a calculation over many rows (over_many_rows)."""
+    for name, description in (_REFERENCE | (_MEASURE_REFERENCE if measures else {})).items():
         found = schema.get("$defs", {}).get(name)
         if found is not None:
             found.setdefault("properties", {})["definition"] = {
