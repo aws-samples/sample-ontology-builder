@@ -4,7 +4,10 @@ A condition on a value ("intcheck = 'Passed'") is the question's when the questi
 person's answer to a question asked back (a term of the conversation), a term or a
 metric's definition, or the code's own scope (the question's periods, its family) says
 that value; or when the value's label, as the knowledge holds it, is what the question
-says. A value read from the catalog's examples of a column alone (its `values`) is no
+says. So is one a document's statement the writer was given says (KnowledgeSnapshot.
+_document_rules): its list of a column's codes, the state it leaves out. Read as nobody's,
+the codes a document lists were sent back of 10 of 36 answers written as it says
+(2026-12-24). A value read from the catalog's examples of a column alone (its `values`) is no
 one's condition: kept, it leaves out rows nobody left out (2026-12-04: a high-risk list
 missing three of its top five to a check no one asked about). Read as structure: the
 values the query compares a column with (or a field of its JSON text, read as a column
@@ -112,12 +115,44 @@ def _said_any(names: Iterable[str], text: str) -> bool:
     return any(name.strip() and _said(name, [text]) for name in names)
 
 
+# What sets a code apart from the words around it: a quote, a bracket, "=" or ":".
+_OPENS, _CLOSES = "\"'(\\[=:\u201c\u2018\u300c\u300e", "\"')\\]=:\u201d\u2019\u300d\u300f"
+# Where a sentence begins.
+_BEGINS = re.compile(r"(?:^|[.!?\u3002\n])\s*$")
+
+
+def _writes(value: str, statement: str) -> bool:
+    """Whether a document's statement writes the value as the data holds it. A page of rules
+    has every short word and small number somewhere, so a code of one or two letters is
+    said in its own case and never as the word a sentence begins with ('A' by "A (settled)",
+    never by "A missing day counts"), and a short number only where it is set apart as a
+    code is ("3 (cancelled)", "'3'", never "3 working days"). Any other value is said as the
+    question says one (_said)."""
+    wanted = unicodedata.normalize("NFKC", value).strip()
+    number = wanted.isdecimal()
+    if len(wanted) > (3 if number else 2):
+        return _said(value, [statement])
+    text = unicodedata.normalize("NFKC", statement)
+    for found in re.finditer(rf"(?<![A-Za-z0-9_]){re.escape(wanted)}(?![A-Za-z0-9_])", text):
+        before, after = text[: found.start()], text[found.end() :]
+        if number:
+            if re.search(rf"[{_OPENS}]\s*$", before) and re.match(rf"\s*[{_CLOSES}]", after):
+                return True
+            if re.match(r"\s*(?:[=:]\s*|\(\s*)[^\W\d_]", after):
+                return True
+        elif not (_BEGINS.search(before) and re.match(r"\s+[^\W\d_]", after)):
+            return True
+    return False
+
+
 @dataclass(frozen=True)
 class Given:
     """What a written query was given (_told), read once: what its values may be said by."""
 
     question: str
     texts: tuple[str, ...]
+    # The documents' statements its writer was given (_writes).
+    rules: tuple[str, ...] = ()
     _numbers: frozenset[float] = field(default=frozenset(), repr=False)
     # Each code dictionary's names of its codes (CodeDomain.values), by its id.
     _names: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
@@ -146,11 +181,15 @@ class Given:
 
     def says(self, column: ColumnKnowledge, value: str) -> bool:
         """Whether a text value of `column` is said: by its letters, or by its label (its
-        own, or its code dictionary's name of it)."""
-        if _said(value, self.texts) or _labelled(column, value, self.question):
+        own, or its code dictionary's name of it), in the question or in a document's
+        statement."""
+        if _said(value, self.texts):
             return True
-        name = self._names.get(column.code_domain or "", {}).get(value)
-        return name is not None and _said_any([name], self.question)
+        name = self._names.get(column.code_domain or "", {}).get(value, "")
+        return any(
+            _labelled(column, value, text) or _said_any([name], text)
+            for text in (self.question, *self.rules)
+        ) or any(_writes(value, statement) for statement in self.rules)
 
     def says_number(self, value: str) -> bool:
         """Whether every number `value` writes is one a given text writes (told_parts'
@@ -161,19 +200,21 @@ class Given:
 
     def quotes(self, words: str) -> bool:
         """Whether `words` are written in a given text as a whole (the question's, a
-        person's reply's)."""
+        person's reply's; never a document's statement, which is not the question's)."""
         return bool(words.strip()) and _said(words, self.texts)
 
 
 def given(snapshot: KnowledgeSnapshot, question: str, told: Iterable[str] = ()) -> Given:
     """What a query written for `question` was given: the question, `told` (what the code
-    put beside it, the conversation's answers), the terms, the metrics' definitions and
-    the source context."""
+    put beside it, the conversation's answers), the terms, the metrics' definitions, the
+    source context and the documents' statements."""
     from core.query.told_parts import numbers
 
     texts = tuple(_told(snapshot, question, told))
+    rules = tuple(rule["says"] for rule in snapshot._document_rules)
     names = {d.id: d.values for d in snapshot.code_domains if d.values}
-    return Given(question, texts, frozenset(n for t in texts for n in numbers(t)), names, snapshot)
+    said = frozenset(n for t in (*texts, *rules) for n in numbers(t))
+    return Given(question, texts, rules, said, names, snapshot)
 
 
 # Catalog columns a condition reads, each with its table.
@@ -600,14 +641,20 @@ def sent_notes(conditions: list[str]) -> list[Note]:
     return found
 
 
-def repair(conditions: list[str], ask: str = ASK_UNDEFINED) -> str:
+def repair(conditions: list[str], ask: str = ASK_UNDEFINED, *, ruled: bool = False) -> str:
     """What the model is told of conditions nothing it was given asks for; `ask`, how its
-    path asks a word back."""
+    path asks a word back; `ruled`, whether it was given documents' statements: a code none
+    of them writes may be how the data holds a state one of them names ("a void line counts
+    for nothing", 'V')."""
+    of_a_rule = (
+        "document_rules가 말로 적은 상태를 그 코드로 읽은 조건이면 그대로 두세요. " if ruled else ""
+    )
     return (
         UNTOLD_SAID
         + " "
         + ", ".join(conditions)
         + ". 질문이 묻지 않은 조건이면 빼세요. 질문의 말이 그 값을 뜻한다면 그대로 두세요. "
-        "질문의 말이 세는 행을 좁히는데 주어진 어디에도 그 뜻이 없다면, 값을 지어내지 말고 "
+        + of_a_rule
+        + "질문의 말이 세는 행을 좁히는데 주어진 어디에도 그 뜻이 없다면, 값을 지어내지 말고 "
         f"answerable=false로 두고 {ask} 되물으세요."
     )

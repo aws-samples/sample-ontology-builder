@@ -8,7 +8,13 @@ from datetime import UTC, date, datetime
 from test_query_semantics import column, snapshot, table
 
 from core.analysis.json_text import JsonField
-from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, ValueLabel
+from core.knowledge.model import (
+    CodeDomain,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TermKnowledge,
+    ValueLabel,
+)
 from core.knowledge.rdf import column_property, table_class
 from core.query.previous_answer import PreviousAnswer, following
 from core.query.sparql import to_sparql
@@ -27,7 +33,14 @@ from core.query.spec import (
     RowsHaving,
     RowsIn,
 )
-from core.query.untold_values import given, spec_conditions, sql_conditions, untold, untold_in
+from core.query.untold_values import (
+    given,
+    repair,
+    spec_conditions,
+    sql_conditions,
+    untold,
+    untold_in,
+)
 
 FLOWS = table(
     "dw.flows",
@@ -372,3 +385,70 @@ def test_a_group_s_figure_a_metric_names_is_read_by_the_metric_s_column():
     )
     [read] = spec_conditions(known, spec)
     assert [c.name for _, c in read.columns] == ["amount"] and not read.direct
+
+
+def _ruled(*says: str) -> KnowledgeSnapshot:
+    view = snapshot([FLOWS])
+    view._document_rules = [{"document": "d", "kind": "rule", "says": one} for one in says]
+    return view
+
+
+def _sent(view: KnowledgeSnapshot, column_: str, value: str) -> list[str]:
+    condition = (
+        f'FILTER(?c = "{value}")' if column_ == "check_status" else f'FILTER(?l = "{value}")'
+    )
+    return untold(view, "List the large flows", _listed(condition))
+
+
+def test_a_code_a_document_s_statement_lists_is_given():
+    """The codes a document says were sent back, written as it says them (2026-12-24: 10 of
+    36 answers over six businesses)."""
+    listed = _ruled("점검 상태는 P(통과), F(불합격)이다.", "Rows of status Partial are left out.")
+    assert _sent(KNOWN, "check_status", "P") == ["flows.check_status = 'P'"]
+    assert _sent(listed, "check_status", "P") == _sent(listed, "check_status", "F") == []
+    assert _sent(listed, "check_status", "Partial") == []
+    # One no statement writes is still no one's condition.
+    assert _sent(listed, "check_status", "Q") == ["flows.check_status = 'Q'"]
+
+
+def test_a_short_code_is_written_by_a_statement_only_as_a_code_is():
+    """A page of rules has the letter "a" and the number 3 somewhere: they say no code."""
+    words = _ruled(
+        "A missing day counts as a day. No branch is left out.", "Within 3 working days."
+    )
+    for value in ("A", "a", "No", "3", "IS"):
+        assert bool(_sent(words, "check_status", value)) == (value != "a"), value
+    for said in ("A (settled) and B (open)", "A = settled", "those of status A are left out"):
+        assert _sent(_ruled(said), "check_status", "A") == [], said
+    for said in ("3 (cancelled)", "3: cancelled", "3 = cancelled", "the code '3'", "「3」は取消"):
+        assert _sent(_ruled(said), "check_status", "3") == [], said
+    for said in ("at 3:15", "3 (15 a day)", "in 3 days", "13 (cancelled)", "rule 3."):
+        assert _sent(_ruled(said), "check_status", "3"), said
+
+
+def test_a_label_a_statement_says_gives_its_code_and_its_numbers_are_given():
+    labelled = FLOWS.model_copy(
+        update={
+            "columns": [
+                c.model_copy(update={"value_labels": {"V": ValueLabel(display="void")}})
+                if c.name == "check_status"
+                else c
+                for c in FLOWS.columns
+            ]
+        }
+    )
+    view = snapshot([labelled])
+    assert _sent(view, "check_status", "V") == ["flows.check_status = 'V'"]
+    view._document_rules = [
+        {"document": "d", "kind": "rule", "says": "A void line is not counted."}
+    ]
+    assert _sent(view, "check_status", "V") == []
+    was = given(_ruled("Late is more than 7 days past due."), "the late flows")
+    assert was.says_number("7") and not was.says_number("8")
+    # A statement's words are not the question's: a word quoted from it narrows nothing asked.
+    assert was.quotes("late flows") and not was.quotes("past due")
+
+
+def test_what_is_sent_back_says_a_rule_s_state_may_be_the_code_only_where_rules_were_given():
+    assert "document_rules" in repair(["flows.check_status = 'V'"], ruled=True)
+    assert "document_rules" not in repair(["flows.check_status = 'V'"])

@@ -594,7 +594,10 @@ def _unsaid(
     lost = untold_in(was_given, conditions)
     unread = restricting_unkept(snapshot, was_given, written.restricting, conditions)
     said = "\n\n".join(
-        [*([untold_repair(lost)] if lost else []), *([restricting_back(unread)] if unread else [])]
+        [
+            *([untold_repair(lost, ruled=bool(was_given.rules))] if lost else []),
+            *([restricting_back(unread)] if unread else []),
+        ]
     )
     return said, [*untold_notes(lost), *restricting_notes(unread)]
 

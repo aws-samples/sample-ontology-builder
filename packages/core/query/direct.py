@@ -1356,7 +1356,7 @@ def _answer_once(
                     *([unasked_repair(unasked, ASK_UNASKED)] if unasked else []),
                     *([unkept_message(lost)] if lost else []),
                     *([unplaced_message([x.said() for x in late])] if late else []),
-                    *([untold_repair(untold)] if untold else []),
+                    *([untold_repair(untold, ruled=bool(was_given.rules))] if untold else []),
                     *([restricting_back(unread)] if unread else []),
                     *([grain_repair(grains)] if grains else []),
                 ]

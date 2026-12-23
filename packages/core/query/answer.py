@@ -1532,6 +1532,7 @@ def _spec_path(
                     len(misbound),
                     len(edit_lost),
                 )
+                rules = state.snapshot._document_rules
                 repairs = [
                     *([condition_coverage.repair(lost)] if lost else []),
                     *([told_parts.spec_repair(told_lost, spec)] if told_lost else []),
@@ -1540,7 +1541,11 @@ def _spec_path(
                     *([spec_edit.unkept_message(edit_lost)] if edit_lost else []),
                     *([told_parts.spec_mapping_repair(unsourced)] if unsourced else []),
                     *([unasked_repair(unasked, SPEC_ASK_UNASKED)] if unasked else []),
-                    *([untold_values.repair(untold, ASK_CLARIFY)] if untold else []),
+                    *(
+                        [untold_values.repair(untold, ASK_CLARIFY, ruled=bool(rules))]
+                        if untold
+                        else []
+                    ),
                     *([restricting_words.sent_back(unread, ASK_CLARIFY)] if unread else []),
                 ]
                 # Said on the answer, coded (what was sent back, and its values); a word
