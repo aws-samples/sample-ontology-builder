@@ -49,7 +49,7 @@ says its words but those it was read with the rules of, each still in that analy
 import hashlib
 import json
 import re
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -81,7 +81,7 @@ from core.query.document_held import document_id
 from core.query.document_statements import folded, written
 from core.query.held import HeldDefinition
 from core.query.plan.expression import exact
-from core.query.plan.held import _walk, literals, said_numbers, written_numbers
+from core.query.plan.held import _walk, literals, own_numbers, said_numbers, written_numbers
 from core.query.same_figures import conditions_alike, figures_alike, measures_alike
 from core.query.spec import (
     Between,
@@ -555,6 +555,11 @@ def held_to_words(
         return ReadCalculation(why="open", lacks=unwritten, written_with=written_with)
     # The words it is written by: a rule it does not carry out says nothing of it.
     done = [r.words() for n, r in enumerate(rules, 1) if use[n] == "computed"]
+    whole = "\n".join([*(own_words(o) for o in (d, *named)), *done])
+    named_codes = {
+        (t.id, c.name, v) for t in view.tables for c in t.columns for v in c.value_labels
+    }
+    meant = _meant(reading, named_codes, whole)
     held = _held(d, named, reading)
     if held is None:
         return [Fault("form", f"kind is {reading.kind}, but its fields are not written")]
@@ -566,9 +571,9 @@ def held_to_words(
     faults = [
         *_unanswered(use),
         *([] if same is not False else [_FORMULA_APART]),
-        *_numbers(d, named, reading, same is True, rules, done),
+        *_numbers(d, named, reading, same is True, rules, done, named_codes, meant),
         *_names(view, d, named, reading, held),
-        *_values(view, d, named, reading, done),
+        *_values(view, d, named, reading, whole, meant),
     ]
     if (refused := unbound(view, held)) is not None:
         faults.append(Fault(refused[0], f"the catalog does not compute it: {refused[1]}"))
@@ -837,11 +842,14 @@ def _numbers(
     formula_same: bool,
     rules: Sequence[Rule],
     done: Sequence[str],
+    named_codes: Set[Code],
+    meant: Set[Code],
 ) -> list[Fault]:
     """The numbers written that no words say, those the words say that it leaves unsaid, and
     a clause quoted that is not theirs. `formula_same`: the arithmetic's own are held by the
     value it computes. `done`: the words of the rules carried out, whose numbers it may write
-    (one it leaves unsaid is not told: a rule may be carried out with fewer)."""
+    (one it leaves unsaid is not told: a rule may be carried out with fewer). `meant`: the
+    codes the words mean, a number itself said by them where rows are kept by it."""
     from core.query.definition_choice import word_forms
 
     own = own_words(d)
@@ -849,11 +857,13 @@ def _numbers(
     every = _powers("\n".join([own, *theirs, *done]))
     said = said_numbers(every) | {-Decimal(n) for n in _BELOW.findall(every)}
     written = {n for p in reading.parts() for n in literals(p)}
+    needed = {n for p in reading.parts() for _, m in _walk(p) for n in _uncoded(m, meant)}
     faults = []
-    if invented := sorted(written - said - _structural(reading)):
-        faults.append(
-            Fault("number_invented", f"numbers the words do not write: {_listed(invented)}")
-        )
+    if invented := sorted(needed - said - _structural(reading)):
+        told = f"numbers the words do not write: {_listed(invented)}"
+        if any(_is_number(v) and Decimal(v) in invented for _, _, v in named_codes):
+            told += f". {_QUOTE_IT}"
+        faults.append(Fault("number_invented", told))
     asked = own
     if formula_same:
         for side in arithmetic_of(d.formula):
@@ -894,6 +904,14 @@ def _numbers(
             )
         )
     return faults
+
+
+def _uncoded(m: BaseModel, meant: Set[Code]) -> Iterator[Decimal]:
+    """The numbers a part writes in its own fields, but the codes the words mean."""
+    if isinstance(m, Condition):
+        kept = [v for v in _each(m.value) if (m.table, m.column, v) not in meant]
+        m = m.model_copy(update={"value": kept})
+    yield from own_numbers(m)
 
 
 def _beside(number: Decimal, words: str) -> str:
@@ -1058,24 +1076,43 @@ def _scores(sentence: str, scores: Mapping[str, float]) -> bool:
     return any(all(len(said_numbers(x) & numbers) == 1 for x in part) for part in (after, before))
 
 
+# A code: its table, its column, and the value as the column holds it.
+Code = tuple[str, str, str]
+
+_QUOTE_IT = (
+    "Where the catalog names the code, quote in `codes` the words that mean it, exactly, from "
+    "the definition or a rule the calculation carries out"
+)
+
+
+def _meant(reading: Reading, named_codes: Set[Code], whole: str) -> set[Code]:
+    """The codes said by the words quoted for them: each one the catalog names (what an
+    undocumented one means is a guess), its words among those the reading is written by."""
+    words = _flat(whole)
+    return {
+        code
+        for c in reading.codes
+        if (code := (c.table, c.column, c.value)) in named_codes
+        and (said := _flat(c.words))
+        and said in words
+    }
+
+
+def _each(value: str | list[str]) -> list[str]:
+    return value if isinstance(value, list) else [value]
+
+
 def _values(
     view: KnowledgeSnapshot,
     d: DocumentDefinition,
     named: Sequence[DocumentDefinition],
     reading: Reading,
-    done: Sequence[str],
+    whole: str,
+    meant: Set[Code],
 ) -> list[Fault]:
-    """The values it reads as numbers or keeps rows by that no words write, nor mean. A yes
-    or no column's are said by its name ("WristFlag ? 1 : 0"); a code's by the words quoted
-    for it, where the catalog names the code: what an undocumented one means is a guess."""
-    whole = "\n".join([*(own_words(o) for o in (d, *named)), *done])
+    """The values it reads as numbers or keeps rows by that no words (`whole`) write, nor
+    mean (`meant`). A yes or no column's are said by its name ("WristFlag ? 1 : 0")."""
     words, days = _flat(whole), _days(whole)
-    names = {(t.id, c.name, v) for t in view.tables for c in t.columns for v in c.value_labels}
-    meant = {
-        (c.table, c.column, c.value)
-        for c in reading.codes
-        if (c.table, c.column, c.value) in names and (said := _flat(c.words)) and said in words
-    }
     flags = {(t.id, c.name) for t in view.tables for c in t.columns if _yes_or_no(c)}
     unsaid = []
     for p in reading.parts():
@@ -1092,8 +1129,7 @@ def _values(
                         )
                     ]
             elif isinstance(m, Condition) and (m.table, m.column) not in flags:
-                values = m.value if isinstance(m.value, list) else [m.value]
-                values = [v for v in values if not _is_number(v)]
+                values = [v for v in _each(m.value) if not _is_number(v)]
             else:
                 continue
             unsaid += [
@@ -1109,9 +1145,7 @@ def _values(
     return [
         Fault(
             "value_unsaid",
-            f"values the words do not say: {', '.join(dict.fromkeys(unsaid))}. Where the "
-            "catalog names the code, quote in `codes` the words that mean it, exactly, from the "
-            "definition or a rule the calculation carries out",
+            f"values the words do not say: {', '.join(dict.fromkeys(unsaid))}. {_QUOTE_IT}",
         )
     ]
 

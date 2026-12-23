@@ -35,6 +35,7 @@ STAYS = table(
         column("rebate", "double", "measure"),
         column("guests", "bigint", "measure"),
         column("beds", "bigint", "measure"),
+        column("sort", "string", "code", values=["1", "2", "3"]),
     ],
     key_columns=["stay_id"],
 )
@@ -57,6 +58,7 @@ def definition(word: str, *quotes: str, of: str = "guide", version: int = 1, **e
 def hotel():
     """The stays, their codes named by the document's own table of them."""
     labels = [CODES | {"value": v, "label": name} for v, name in NAMES]
+    labels += [CODES | {"column": "sort", "value": "2", "label": "walk-in"}]
     known = snapshot([STAYS])
     known._document_definitions = [
         definition("Stay states", "The states.", structure={"mapped": True, "code_labels": labels})
@@ -223,6 +225,7 @@ def stay(key: str, state: str, came: str = "", left: str = "", **held: Any) -> t
         held.get("rebate"),
         held.get("guests"),
         held.get("beds"),
+        held.get("sort"),
     )
 
 
@@ -284,6 +287,27 @@ def test_a_code_is_said_by_the_words_that_mean_it_where_the_documents_name_it():
     assert faults(TAKINGS, wrote, OFF) == ["value_unsaid"]
 
 
+def test_a_code_that_is_a_number_is_said_by_the_words_that_mean_it():
+    d = definition("Walk-ins", "The guests of the walk-in stays.")
+    codes = [CODES | {"column": "sort", "value": "2", "words": "walk-in stays"}]
+
+    def guests(value: str, **extra: Any) -> dict:
+        kept = where("=", value, "sort")
+        return over("sum", "Walk-ins", kept, **({"column": "guests"} | extra))
+
+    assert held(d, measures(guests("2"), codes=codes)).measures[0].filters
+    # Not the words that mean it said, it is a number the document does not write.
+    [untold] = dc.held_to_words(HOTEL, d, [], measures(guests("2")), [])
+    assert untold.code == "number_invented" and "`codes`" in untold.said
+    # A code no document names is a guess whatever is quoted for it, and the number of a code
+    # is no weight.
+    other = [codes[0] | {"value": "3"}]
+    assert faults(d, measures(guests("3"), codes=other)) == ["number_invented"]
+    twice = op("*", {"column": {"table": "hotel.stays", "column": "guests"}}, num(2))
+    weighed = guests("2", column=None, expression=twice)
+    assert faults(d, measures(weighed, codes=codes)) == ["number_invented"]
+
+
 @pytest.mark.parametrize(
     ("values", "labels", "said"),
     [
@@ -325,7 +349,7 @@ def test_a_day_is_said_however_the_words_write_it(from_):
     kept = held(TAKINGS, wrote(paid), OFF, since)
     rows = {
         "hotel.stays": [
-            (key, state, f"2026-{month}-01 00:00:00", None, None, 10.0, None, None, None)
+            (key, state, f"2026-{month}-01 00:00:00", None, None, 10.0, *[None] * 4)
             for key, state, month in (("a", "D", "04"), ("b", "X", "04"), ("c", "X", "05"))
         ]
     }
