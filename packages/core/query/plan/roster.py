@@ -21,10 +21,11 @@ the table that does (fill.unlisted).
 Read of the bound spec, so the table is the one the breakdown reads and no other: two tables
 registering one key, a breakdown by something else beside it (a kind of loan by branch: which
 kinds a branch of no loan has is not known), a time bucket, a snapshot of the things, a
-condition read partly on them, or one on the counted rows' own copy of what the things' rows
-say too (the customer of a repair, and of its shop) is refused, for another path to write. So
-is a project of a default filter, whose scope keeps some of the things, and a family read
-combined, each member of which registers its own.
+condition read partly on them, one on the counted rows' own copy of what the things' rows
+say too (the customer of a repair, and of its shop), or one on what an inner query made of a
+column of theirs (the year a shop opened in, and not of the counted rows') is refused, for
+another path to write. So is a project of a default filter, whose scope keeps some of the
+things, and a family read combined, each member of which registers its own.
 """
 
 import re
@@ -129,12 +130,12 @@ def bound_roster(
 
     if any(of_things(c) for p in tied for c in p.mine) or (tied and not apart):
         raise unplanned  # the things another table's rows keep: not said by their own rows
-    own = []
+    own, things = [], table.knowledge
     for path, condition in kept:
         columns = {c: of_things(c) for c in condition_columns(condition)}
         if not any(columns.values()):
-            said = (_source(c, inner) or c for c in columns)
-            if not apart or any(_said_too(snapshot, c, table.knowledge) for c in said):
+            of = [s for c in columns if (s := _source(c, inner, made=True)) is not None]
+            if not apart or any(of_things(s) or _said_too(snapshot, s, things) for s in of):
                 raise unplanned  # which of the things it keeps is not known
             continue  # a condition of the counted rows: which are counted, not which there are
         found = _moved(condition, columns)
@@ -145,7 +146,7 @@ def bound_roster(
         table=table,
         keys=tuple(keys),
         filters=tuple(own),
-        rules=table_rules(snapshot, table.knowledge),
+        rules=table_rules(snapshot, things),
         source=frozenset(f"{d.source}.fill" for d in asked),
     )
 
@@ -174,16 +175,22 @@ def _plain(d: BoundDimension) -> bool:
     return d.grain is None and not d.bins and d.labels is None and d.rows_in is None
 
 
-def _source(column: BoundColumn, inner: BoundSpec | None) -> BoundColumn | None:
+def _source(
+    column: BoundColumn, inner: BoundSpec | None, *, made: bool = False
+) -> BoundColumn | None:
     """The column of a table that `column` is: itself, or the inner breakdown an inner
-    result's column holds as it is; None for its figure, or a breakdown made of one."""
+    result's column holds as it is; None for its figure, or a breakdown made of one. `made`:
+    of a breakdown made of a column too, that column (the date of its year, the number of its
+    range, whose presence it is)."""
     if inner is None or column.table.id != "over":
         return column
     found = _INNER.fullmatch(column.name)
     at = int(found[1]) if found else len(inner.dimensions)
-    if found is None or at >= len(inner.dimensions) or not _plain(inner.dimensions[at]):
+    if found is None or at >= len(inner.dimensions):
         return None
     d = inner.dimensions[at]
+    if not (made or _plain(d)):
+        return None
     return d.name if found[2] else d.column
 
 

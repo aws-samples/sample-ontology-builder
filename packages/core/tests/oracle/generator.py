@@ -1416,10 +1416,14 @@ def rostered_example(c: Chooser, w: World | None = None) -> Example:
         # Each thing's days (or what it paid on each platform) counted once, then again.
         feats.add("roster.over")
         inner_of = [d.model_copy(update={"fill": False}) for d in dims]
-        beside = _time_column(w, first)
+        beside = Dimension(table=first, column=_time_column(w, first), label="when")
+        if c.chance(0.4):
+            # By the month of the counted rows, or the one each thing's own row says.
+            signed = Dimension(table=PLAYERS, column="signup_on", label="when")
+            beside = c.pick([beside, signed]).model_copy(update={"time_grain": "month"})
         inner = InnerQuery(
             measures=[_measure(c, w, first, feats, allow_rows_in=False)],
-            dimensions=[*inner_of, Dimension(table=first, column=beside, label="when")],
+            dimensions=[*inner_of, beside],
             filters=filters,
             period=period,
         )
@@ -1431,7 +1435,14 @@ def rostered_example(c: Chooser, w: World | None = None) -> Example:
         if c.chance(0.5):
             agg = c.pick(["max", "min", "count_distinct"])
             measures.append(Measure(table="over", column="m0", aggregation=agg, label="of"))
-        kept = [Condition(table="over", column="m0", op=">", value="1")] if c.chance(0.3) else []
+        kept: list[Any] = []
+        if c.chance(0.3):
+            kept.append(Condition(table="over", column="m0", op=">", value="1"))
+        if beside.time_grain and c.chance(0.7):
+            # Of the counted rows it says which are counted; of the things, which there are.
+            month = c.pick(["2026-07-01", "2026-06-01"])
+            kept.append(Condition(table="over", column=f"d{len(dims)}", op="=", value=month))
+            feats.add(f"roster.over.{beside.table}")
         q = QuerySpec(
             answerable=True, over=inner, measures=measures, dimensions=outer, filters=kept
         )

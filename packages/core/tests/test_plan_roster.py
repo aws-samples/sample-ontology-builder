@@ -886,6 +886,56 @@ def test_an_outer_condition_is_of_what_the_inner_breakdown_is_by():
     assert refused(asked, known).code == "plan.unplanned"
 
 
+def _made(table_: str, value: str, **fields) -> tuple[Dimension, Condition]:
+    """An inner breakdown by what it makes of a column, and the outer condition on it."""
+    return Dimension(table=table_, label="made", **fields), where("over", "d1", value)
+
+
+VISITED = RowsIn(table="x.visits", present=True, subject="x.shops")
+
+
+@pytest.mark.parametrize(
+    ("made", "counted"),
+    [
+        # Of the shops: the year one opened in, its bays' range, whether it was visited. A
+        # shop that is not so is none of those asked for, never one at 0.
+        (_made("x.shops", "2020-01-01", column="opened", time_grain="year"), None),
+        (_made("x.shops", "1", column="bays", bins=[2]), None),
+        (_made("x.repairs", "Y", rows_in=VISITED), None),
+        # Of the repairs: which are counted, not which shops there are.
+        (_made("x.repairs", "2026-03-01", column="done_on", time_grain="month"), "s1 s2"),
+    ],
+)
+def test_an_outer_condition_on_what_an_inner_breakdown_makes_of_a_column_is_of_the_column(
+    made, counted
+):
+    shops = SHOPS.model_copy(update={"columns": [*SHOPS.columns, column("bays", "int", "measure")]})
+    known = snapshot([shops, REPAIRS, VISITS], KNOWN.joins)
+    every = Dimension(table="over", column="d0", label="shop", fill=True)
+    breakdown, condition = made
+    asked = over({"dimensions": [shop(fill=False), breakdown]}, [every], filters=[condition])
+    if counted is None:
+        assert refused(asked, known).params == {"field": "dimensions[0].fill"}
+        return
+    rows = ROWS | {"x.shops": [(*r, n) for n, r in enumerate(ROWS["x.shops"])]}
+    found = {r[0]: r[-2] for r in answer(asked, rows, known)}
+    assert [s for s in ("s1", "s2", "s3", "s4") if found[s]] == counted.split()
+
+
+def test_what_an_inner_query_calls_a_row_says_nothing_of_every_one():
+    # No inner breakdown by a label is planned: planned one day, each column its conditions
+    # read would have to be asked for (the last of these is the shop's), not the first alone.
+    named = [
+        LabelBranch(when=where(*b), label=b[2])
+        for b in (("x.repairs", "kind", "chain"), ("x.shops", "region", "north"))
+    ]
+    called = Dimension(table="x.repairs", label="called", labels=Labels(branches=named))
+    every = Dimension(table="over", column="d0", label="shop", fill=True)
+    norths = [where("over", "d1", "north")]
+    asked = over({"dimensions": [shop(fill=False), called]}, [every], filters=norths)
+    assert refused(asked).code == "plan.unplanned"
+
+
 def test_every_one_not_planned_is_answered_by_a_later_path_never_asked_without():
     """Told that the shape is not planned, the writer could only leave the rest out, saying
     nothing: a later path answers what was asked. What can be written another way is."""
