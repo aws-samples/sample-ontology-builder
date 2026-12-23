@@ -13,9 +13,10 @@ from test_query import FakeModel
 
 from core.analysis.athena import QueryResult
 from core.analysis.interpret import Filter
+from core.documents.evidence import GivenRule
 from core.query.answer import answer
 from core.query.readings import as_shown, percent_text, spec_readings, sql_readings
-from core.query.spec import Derived, Dimension, InnerQuery, Measure, QuerySpec
+from core.query.spec import Derived, Dimension, Expression, InnerQuery, Measure, QuerySpec
 
 ALL = metric("d.gadget", "all", "기기 수")
 ON = metric(
@@ -43,6 +44,54 @@ def test_a_share_reads_as_a_percent_and_a_ratio_of_other_things_as_a_number():
         ],
     )
     assert spec_readings(data, derived, ["구분", "전체", "비중"]) == ["", "number", "percent"]
+
+
+def test_a_ratio_its_writer_names_a_percentage_reads_as_one_unless_made_a_hundredfold():
+    """Nights sold over nights a room could be: two things to the knowledge, one percentage
+    to the document that defines it (2026-12-24: 0.76 shown under a name in "(%)")."""
+    data = known(ALL, ON, ROWS, PER)
+    of = Measure(metric=ROWS.id, label="nights sold")
+    over = Measure(metric=ALL.id, label="nights on offer")
+
+    def read(label, first=of, second=over, op="ratio"):
+        made = Measure(label=label, derive=Derived(op=op, of=0, other=1))
+        spec = QuerySpec(answerable=True, measures=[first, second, made])
+        return spec_readings(data, spec, [m.label for m in spec.measures])[2]
+
+    assert read("occupancy") == "number"
+    for named in (
+        "occupancy (%)",
+        "객실 점유율(%)",
+        "稼働率\uff08\uff05\uff09",
+        "occupancy, %",
+        "rate [%]",
+    ):
+        assert read(named) == "percent", named
+    # A sign inside the name is no unit of it, and a difference is no part of anything.
+    assert read("% of plan reached, times") == "number"
+    assert read("gap (%)", op="difference") == "number"
+    # Multiplied on its rows already, the value is the percentage itself: 76 is never 7600%.
+    column = {"column": {"table": "d.gadget", "column": "n"}}
+    hundred = Measure(
+        table="d.gadget",
+        aggregation="sum",
+        label="nights sold",
+        expression={"op": "*", "left": column, "right": {"number": 100}},
+    )
+    assert read("occupancy (%)", first=hundred) == "number"
+    plain = hundred.model_copy(update={"expression": Expression.model_validate(column)})
+    assert read("occupancy (%)", first=plain) == "percent"
+    # A metric that is a ratio by its definition, and an inner one's average, alike.
+    per = QuerySpec(answerable=True, measures=[Measure(metric=PER.id, label="기기당 (%)")])
+    assert spec_readings(data, per, ["기기당 (%)"]) == ["percent"]
+    inner = InnerQuery(
+        dimensions=[Dimension(table="d.gadget", column="state", label="상태")],
+        measures=[Measure(metric=PER.id, label="기기당")],
+    )
+    for named, reading in (("평균 (%)", "percent"), ("평균", "number")):
+        average = Measure(table="over", column="m0", aggregation="avg", label=named)
+        spec = QuerySpec(answerable=True, over=inner, measures=[average])
+        assert spec_readings(data, spec, [named]) == [reading]
 
 
 def test_a_place_read_as_a_fraction_of_the_rows_reads_as_a_percent_and_a_rank_as_a_number():
@@ -183,6 +232,11 @@ def test_usd_rule_applies_to_the_projected_amount_across_sql_paths():
         shown = _read_as(data, result)
         assert shown.column_readings == ["usd", "", "", "", ""]
         assert shown.rows == result.rows
+        # A statement not known to be of the question's tables is the writer's to weigh.
+        [apart] = data._document_rules = [GivenRule(data._document_rules[0])]
+        assert usd_columns(data, sql, cols) == {0}
+        apart.of_tables = False
+        assert not usd_columns(data, sql, cols)
     data._document_rules = []
     data._document_definitions = [
         DocumentDefinition(
