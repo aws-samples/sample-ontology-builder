@@ -822,3 +822,34 @@ def test_reviewed_group_owner_key_keeps_its_join_and_grain(policy, expected):
     view.joins[-1].verification.child_sampled = True
     with pytest.raises(HeldRefused):
         paired_request(view, request, held)
+
+
+def test_unique_code_offers_a_reviewed_measure_without_turning_it_into_a_rule():
+    from core.knowledge.document_definitions import ReviewedWeight
+    from core.query.calculation_review import grouping, suggested_average
+    from core.query.definition_choice import document_term, formulas_of
+
+    view, d = review_example()
+    d.word = "Mean VT-04 value per warehouse"
+    view.tables[0].columns[1].name = "vt04_value"
+    d.calculation.held.update(id=document_id(d.document_id, d.word), term=d.word)
+    d.calculation.held["measures"][0]["column"] = "vt04_value"
+    view._document_definitions = [d]
+    assert not suggested_average(view, "VT-04")
+    route, _, _ = grouping(view, d)
+    d._weight = ReviewedWeight(route=route, policy="once")
+    for text in ("VT-04 평균", "Mean vt04", "各施設のVT\u201104値"):
+        assert suggested_average(view, text) == [d]
+        assert not formulas_of(view, text)
+    for text in ("VT-4", "AVT04", "VT-04B", "VT-040", "VT-04 and VT-05", "Mean value"):
+        assert not suggested_average(view, text)
+    view._document_definitions.append(d.model_copy(update={"word": "Other VT04"}))
+    assert not suggested_average(view, "VT-04")
+    view._document_definitions.pop()
+    view.terms.append(document_term(view, d, added_by="user", at=view.created_at, said="Approved"))
+    assert not suggested_average(view, "VT04")
+    view.terms.clear()
+    d.calculation.held["measures"][0]["column"] = "value"
+    view.tables[0].columns[1].name = "value"
+    d._weight = ReviewedWeight(route=grouping(view, d)[0], policy="once")
+    assert not suggested_average(view, "VT04")

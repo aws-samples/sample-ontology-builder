@@ -6,7 +6,7 @@ definitions they picked of a word a document defines otherwise than the data.
 import logging
 
 from application.questions.question_store import Question
-from core.knowledge.edit import EditError, TermAdd, apply_changes
+from core.knowledge.edit import Change, EditError, TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.semantics import _norm
 from core.query.alike_tables import EACH
@@ -355,7 +355,7 @@ def defined_in_conversation(
     words = {_norm(d.word) for d in held}
     defined = {_norm(w) for t in snapshot.terms for w in [t.term, *t.synonyms] if w.strip()}
     asked = {q.id: q for q in turns}
-    taught: list[TermAdd] = []
+    taught: list[Change] = []
     for q in sorted(turns, key=lambda t: t.asked_at):
         reply = q.term_answer
         if q.id == question.id or q.asked_at > question.asked_at:
@@ -412,11 +412,14 @@ def with_document_terms(
     metric's (definition_choice.document_terms), as terms of this question: read as the
     document defines them, source-based and not approved, said in the answer. Beside
     them, those `prior` refers to by id (definition_choice.referred)."""
+    from core.query.calculation_review import suggested_average
     from core.query.definition_choice import document_terms, referred, with_document_held
 
     if not getattr(snapshot, "_document_definitions", None):
         return snapshot
     also = referred(snapshot, prior)
+    if not also:
+        also = suggested_average(snapshot, question)
     found = document_terms(snapshot, question, also)
     if not found:
         return with_document_held(snapshot, question, prior=prior)

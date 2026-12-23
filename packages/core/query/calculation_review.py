@@ -171,3 +171,70 @@ def current_weight(view: KnowledgeSnapshot, d: DocumentDefinition) -> bool:
         return False
     candidate = grouping(view, d)
     return candidate is not None and candidate[0] == weight.route
+
+
+def _codes(text: str) -> set[str]:
+    """Codes can adjoin another script. Keep all digits, including leading zeroes."""
+    import re
+
+    return {
+        (name + digits).casefold()
+        for name, digits in re.findall(
+            r"(?<![A-Za-z0-9])([A-Za-z]{2,})[-\u2010\u2011\u2013_]?([0-9]+)(?![A-Za-z0-9])", text
+        )
+    }
+
+
+def suggested_average(view: KnowledgeSnapshot, question: str) -> list[DocumentDefinition]:
+    """Offer a reviewed average as a choice, never as a required formula.
+
+    A short code must independently name one document title and the actual
+    measure field. A competing definition, including a person's, takes priority.
+    """
+    docs = view._document_definitions
+    if not any(d._weight for d in docs):
+        return []
+    codes = _codes(question)
+    if len(codes) != 1:
+        return []
+    matches = [d for d in docs if codes & _codes(d.word)]
+    reviewed = [d for d in matches if d._weight]
+    if len(reviewed) != 1:
+        return []
+    d = reviewed[0]
+    if (
+        not d._weight
+        or d.pending
+        or d.equivalent
+        or not d.calculation
+        or not d.calculation.held
+        or not d.read_as_words
+        or not current_weight(view, d)
+    ):
+        return []
+    if any(codes & _codes(name) for t in view.terms for name in [t.term, *t.synonyms]):
+        return []
+    if any(
+        codes & _codes(name)
+        for m in view.metrics
+        if m.status == "valid"
+        for name in [m.name, m.label, *m.synonyms]
+    ):
+        return []
+    from core.knowledge.document_definitions import canonical
+    from core.query.definition_choice import defined_words
+    from core.query.document_calculation import as_read
+
+    if canonical(view)(d.word) in defined_words(view):
+        return []
+    # The source score and its aggregate may share a code. Only a
+    # recorded dependency, still matching its evidence, is not a rival.
+    if any(o is not d and o.word not in d.calculation.written_with for o in matches):
+        return []
+    held = as_read(view, d, docs)
+    if not held:
+        return []
+    field = (held.measures[0].column or "").rsplit(".", 1)[-1]
+    if not codes & _codes(field):
+        return []
+    return [d]

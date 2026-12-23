@@ -515,3 +515,43 @@ def test_document_calculation_publish_and_retry(monkeypatch, tables_first, missi
     [blocked] = reader(view, [raw], records)
     assert blocked.calculation is None
     assert len(requests) == 4
+
+
+def test_optional_reviewed_average_requires_its_score_and_preserves_other_aggregations():
+    from test_document_pairs import review_example
+
+    from core.knowledge.document_definitions import DocumentDefinition, ReviewedWeight
+    from core.query.calculation_review import grouping
+    from core.query.document_calculation import says
+    from core.query.document_held import document_id
+    from core.query.held import held_in
+    from core.query.spec_attempt import read_held
+
+    view, d = review_example()
+    d.word = "Mean VT-04 value per warehouse"
+    key = document_id(d.document_id, d.word)
+    view.tables[0].columns[1].name = "vt04_value"
+    d.calculation.held.update(id=key, term=d.word)
+    d.calculation.held["measures"][0]["column"] = "vt04_value"
+    part = DocumentDefinition(word="VT-04 value", meaning="Reading per item", document_id="guide")
+    d.calculation.written_with = {part.word: says(part)}
+    d._weight = ReviewedWeight(route=grouping(view, d)[0], policy="once")
+    view._document_definitions = [part, d]
+    question = "VT-04의 최댓값 하나만 알려줘"
+    choice = with_documents(view, question)
+    assert key in held_in(choice)
+    raw = QuerySpec(
+        answerable=True,
+        measures=[
+            Measure(table="shop.items", column="vt04_value", aggregation="max", label="Peak")
+        ],
+    )
+    assert read_held(choice, raw, question, may_send_back=False).spec == raw
+    assert not held_in(view)
+    view.metrics = [RENTALS.model_copy(update={"synonyms": ["VT04"], "status": "valid"})]
+    assert not held_in(with_documents(view, question))
+    view.metrics.clear()
+    part.meaning = "Different population"
+    assert not held_in(with_documents(view, question))
+    view._document_definitions = [d]
+    assert not held_in(with_documents(view, question))
