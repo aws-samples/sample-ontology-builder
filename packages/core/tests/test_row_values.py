@@ -398,6 +398,43 @@ def test_a_column_referring_to_a_ruled_one_holds_what_that_keeps():
     assert told(seen, "d.sale", "clerk_id").value_labels == {}
 
 
+def test_names_kept_in_a_column_of_their_own_are_all_told_as_another_s():
+    """Which store "Hill" is, the knowledge does not say: what names either is not shown, the
+    person's own with it; what names none is."""
+    bare = [column("shop_id", "string", "identifier", values=["1", "2"]),
+            column("shop_name", "string", "attribute", values=["Hill", "Harbour"])]  # fmt: skip
+    shops = table("d.shop", bare, role="dimension", names={"shop_id": "shop_name"})
+    keys = [column(name, "string", "identifier") for name in ("sale_id", "shop_id")]
+    sale = table("d.sale", keys)
+    whole = snapshot([shops, sale], [join("d.sale", "d.shop", ("shop_id", "shop_id"))])
+    held = [
+        _definition("closing discount", "The Harbour store's closing discount, 5,000 won each"),
+        _definition("own discount", "The Hill store's opening discount"),
+        _definition("sales", "The number of sales"),
+        _definition("returns", "Sales brought back within 14 days"),
+        _definition("per store", structure={"table": "d.sale", "column": "shop_id"}),
+    ]
+    for place in ("d.shop", "d.sale"):
+        rule = RowScope(table=place, column="shop_id", values=frozenset({"1"}))
+        _, kept = scoped(visible(whole, DataScope(rows=(rule,))), held)
+        assert [d.word for d in kept] == ["sales", "returns", "per store"], place
+    # Said beside the key itself, each name is of a value: the person's own is theirs.
+    labels = {"1": ValueLabel(meaning="Hill"), "2": ValueLabel(meaning="Harbour")}
+    keyed = table("d.shop", [column("shop_id", "string", "identifier", value_labels=labels)],
+                  role="dimension")  # fmt: skip
+    listed = whole.model_copy(update={"tables": [keyed, sale]})
+    for place in ("d.shop", "d.sale"):
+        rule = RowScope(table=place, column="shop_id", values=frozenset({"1"}))
+        _, kept = scoped(visible(listed, DataScope(rows=(rule,))), held)
+        assert [d.word for d in held if d not in kept] == ["closing discount"], place
+    # Or in a document.
+    names = _definition("names", structure={"code_labels": [_label("d.shop.shop_id", "1", "Hill")]})
+    rule = RowScope(table="d.shop", column="shop_id", values=frozenset({"1"}))
+    _, kept = scoped(visible(whole, DataScope(rows=(rule,))), [names, *held])
+    assert "own discount" in {d.word for d in kept}
+    assert "closing discount" not in {d.word for d in kept}
+
+
 def _definition(word: str, meaning: str = "", **more: Any) -> DocumentDefinition:
     structure = {"mapped": True, **more.pop("structure", {})}
     return DocumentDefinition(

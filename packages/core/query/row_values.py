@@ -17,6 +17,9 @@ the documents' definitions they are read with (document_definitions.scoped):
   a part, a definition would say another thing. Of a metric whose description alone names one,
   the description is.
 - Of any item, a description naming one is not shown, nor another word for it that does.
+- Where the names of a rule's values are in a column of their own (a store's name beside its
+  key), whose name each is is not known: every one the sample holds is another's, a
+  definition of the person's own store by its name with them.
 
 A name people call a value by is said in any letters; so is the value itself, as a word of its
 own ("busan" by "Busan closes in March", "North" by no "northern"), but one of three letters

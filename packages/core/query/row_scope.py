@@ -221,6 +221,7 @@ def _names(
         for j in whole.joins
         if len(j.pairs) == 1 and j.child_table in found
     ]
+    ruled = set(kept)
     while new := {(c, p) for c, p in refers if p in kept and c not in kept}:
         for child, parent in new:
             kept[child] = kept.get(child, kept[parent]) & kept[parent]
@@ -232,14 +233,20 @@ def _names(
     lists = {d.id: d.values for d in whole.code_domains}
     of_rows = {d.id for d in whole.code_domains if d.table in found}
     naming |= {(t.id, c.name) for t in whole.tables for c in t.columns if c.code_domain in of_rows}
+    # What the values are called is said beside them, or beside the key they refer to.
+    named = {parent: kept[child] for child, parent in refers if child in ruled} | kept
     called: list[tuple[bool, str, Iterable[str]]] = []
     for t in whole.tables:
         # A daily copy's rows are named by its key beside the day.
         own = [c for c in t.key_columns if c not in t.temporal_partition_keys]
         if t.id in found and len(own) == 1:
             naming.add((t.id, own[0]))
+        # A name in a column of its own (a store's, beside its key) is of a row the knowledge
+        # does not say: each may be another's.
+        apart = {name for key, name in t.names.items() if (t.id, key) in named}
+        called += [(False, "", c.values) for c in t.columns if c.name in apart]
         for c in t.columns:
-            if (values := kept.get((t.id, c.name))) is None:
+            if (values := named.get((t.id, c.name))) is None:
                 continue
             listed = lists.get(c.code_domain or "", {})
             for value in {*values, *c.values, *c.value_labels, *listed}:
