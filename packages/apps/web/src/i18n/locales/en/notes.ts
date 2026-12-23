@@ -447,6 +447,12 @@ export default {
   figure: {
     document_definition_used:
       "'{{word}}' was counted by the definition in the document '{{document}}' (source-based, not approved): {{definition}}",
+    repeated_once:
+      "'{{word}}': a {{subject}} that appears more than once in a {{group}} was counted once. {{by}}",
+    repeated_each:
+      "'{{word}}': a {{subject}} that appears more than once in a {{group}} was counted each time. {{by}}",
+    repeated_by_owner: 'Its owner decided this.',
+    repeated_by_document: 'Its document says so.',
     document_definition:
       "The document '{{document}}' defines '{{word}}' too: {{definition}} Whether it is the same as the data's metric is not compared yet, so the metric's definition was used.",
     other_definition:

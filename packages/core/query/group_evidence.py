@@ -6,6 +6,7 @@ from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, TableKnowledg
 from core.query.held import HeldDefinition
 from core.query.join_contract import VERSION, signature
 from core.query.spec import Measure
+from core.query.words import bounded
 
 
 def verified_reference(
@@ -51,11 +52,13 @@ def verified_reference(
     )
 
 
-def _mentions(text: str, name: str) -> bool:
-    return bool(
-        name.strip()
-        and re.search(rf"(?<!\w){re.escape(name.strip().casefold())}(?!\w)", text.casefold())
-    )
+def mentions(text: str, name: str) -> bool:
+    """Whether `text` says `name`: as a word of its own, or contained in a script written
+    without spaces between words or with a particle right after one (words.bounded)."""
+    wanted, said = name.strip().casefold(), text.casefold()
+    if not bounded(wanted):
+        return wanted in said
+    return bool(wanted and re.search(rf"(?<!\w){re.escape(wanted)}(?!\w)", said))
 
 
 def group_hint(snapshot: KnowledgeSnapshot, held: HeldDefinition) -> dict[str, dict[str, str]]:
@@ -110,12 +113,12 @@ def group_hint(snapshot: KnowledgeSnapshot, held: HeldDefinition) -> dict[str, d
     if child is None or not any(c.name == m.column for c in child.columns):
         return {}
     keys = {c.name: c for c in child.columns if c.role == "identifier"}
-    written = {key for key in keys if _mentions(doc.formula, key)}
+    written = {key for key in keys if mentions(doc.formula, key)}
     edges = {e.id: e for e in snapshot.joins if e.child_table == child.id}
     candidates = set()
     for concept in snapshot.concepts:
         names = [concept.name, concept.label, *concept.synonyms]
-        if not any(_mentions(q, n) for q in doc.quotes for n in names if len(n.strip()) > 1):
+        if not any(mentions(q, n) for q in doc.quotes for n in names if len(n.strip()) > 1):
             continue
         for binding in concept.bindings:
             if (

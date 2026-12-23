@@ -93,26 +93,23 @@ def definition_digest(d: DocumentDefinition) -> str:
     if d.calculation and d.calculation.pair:
         said["pair"] = d.calculation.pair.model_dump(mode="json")
     if d._weight:
-        said["reviewed_weight"] = d._weight.model_dump(mode="json")
+        # What was decided, never on which wordings: one added to them decides nothing new.
+        said["reviewed_weight"] = d._weight.model_dump(mode="json", exclude={"wordings"})
     return _digest(json.dumps(said, sort_keys=True, ensure_ascii=False))
 
 
 def held_digest(held: Iterable[DocumentDefinition]) -> str:
     """One digest of every definition held, each field of each (where it is said too: which
-    of a document's readings is its newest is told by it), in any order."""
-    return _digest(
-        "\n".join(
-            sorted(
-                json.dumps(
-                    d.model_dump(mode="json")
-                    | ({"reviewed_weight": d._weight.model_dump(mode="json")} if d._weight else {}),
-                    sort_keys=True,
-                    ensure_ascii=False,
-                )
-                for d in held
-            )
-        )
-    )
+    of a document's readings is its newest is told by it) and each owner's decision listed
+    with them, in any order."""
+
+    def whole(d: DocumentDefinition) -> str:
+        said = d.model_dump(mode="json")
+        if decision := d._weight or d._decided:
+            said["reviewed_weight"] = decision.model_dump(mode="json")
+        return json.dumps(said, sort_keys=True, ensure_ascii=False)
+
+    return _digest("\n".join(sorted(whole(d) for d in held)))
 
 
 def _tables_read(snapshot: KnowledgeSnapshot, sql: str) -> set[str]:

@@ -55,6 +55,7 @@ from core.query.plan.nodes import (
 )
 from core.query.plan.periods import LOCAL_ZONE, today
 from core.query.plan.render import derive_notes, describe, explain_text
+from core.query.plan.repeats import counted_once
 from core.query.plan.resolve import resolve
 from core.query.plan.rewrite import share_scans
 from core.query.plan.single import plan_single
@@ -237,6 +238,8 @@ def compile_plan(
     asked = in_spec(snapshot, spec)
     if asked is not None:
         raise Unsupported(SPEC_CODE, column=asked)
+    # An average counting each subject once in a group, as the two aggregations it is.
+    spec = counted_once(spec)
     # Definition table family.combined: a table read with its family's members, planned on their
     # rows' cover together (plan/combined.py).
     view, members = combined_view(snapshot, spec)

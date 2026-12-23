@@ -555,6 +555,16 @@ KO = {
     "figure.document_definition_used": (
         "'{word}'은(는) 문서 '{document}'의 정의(자료 기준, 미승인)로 셌습니다: {definition}"
     ),
+    # How a document's average counted a subject its rows repeat in one group, and who
+    # settled it (query/document_pairs.repeat_notes).
+    "figure.repeated_once": (
+        "'{word}': 한 {group}에 같은 {subject}이(가) 여러 번 있어도 한 번만 셌습니다. {by}"
+    ),
+    "figure.repeated_each": (
+        "'{word}': 한 {group}에 같은 {subject}이(가) 여러 번 있으면 있는 횟수만큼 셌습니다. {by}"
+    ),
+    "figure.repeated_by_owner": "담당자가 정한 기준입니다.",
+    "figure.repeated_by_document": "문서가 정한 기준입니다.",
     # A definition in hand (a person's answer to what was asked back, a document's
     # definition of a word the question says) that the answer's SQL does not hold all of
     # (query/told_parts.py): what it left out, said rather than answered in silence.

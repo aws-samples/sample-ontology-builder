@@ -605,7 +605,10 @@ def _compiled(
             told=told,
             said=public_message() if record_shape else error.text,
             refusal=_refusal(UNVERIFIED, {}) if record_shape else _refusal(error.code, params),
-            ended=record_shape,
+            # A repeated subject's weight is the code's to say, never the writer's (spec
+            # Repeats): written again, its shape is as unplanned.
+            ended=record_shape
+            or (error.code == "plan.unplanned" and str(params.get("field")).endswith(".repeats")),
             figures=error.figures if isinstance(error, plan_compiler.PartUnmet) else (),
         )
     except Exception as error:  # the plan's mistake: coded, kept, a later path tries
@@ -1392,6 +1395,19 @@ def _spec_path(
                     "refusal": _refusal(code, params),
                 }
             ), None
+        if held.unplanned is not None:
+            # A definition no figure of this spec computes as its document or its owner says
+            # (query/document_pairs.py): written again it is the same, so a later path, told
+            # what was settled, writes its own query.
+            error = held.unplanned
+            field = unplanned_field(error.params.get("field", ""))
+            return result.model_copy(
+                update={
+                    "spec": spec,
+                    "message": error.text,
+                    "refusal": _refusal(error.code, error.params),
+                }
+            ), _fell("compile", error.text, shape=field, code=error.code)
         spec = held.spec
         held_said = [
             *held.notes,

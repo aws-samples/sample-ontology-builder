@@ -7,9 +7,10 @@ change the weighting. An owner choice is separate from what the document actuall
 from pydantic import ValidationError
 
 from core.knowledge.document_definitions import DocumentDefinition, ReviewedWeight, WeightRoute
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
+from core.knowledge.proposal_identity import fingerprint
 from core.query.document_held import document_id
-from core.query.group_evidence import _mentions, verified_reference
+from core.query.group_evidence import mentions, verified_reference
 from core.query.held import HeldDefinition
 from core.query.spec import Measure
 from core.query.subject_evidence import subject_names
@@ -35,16 +36,27 @@ def questions(view: KnowledgeSnapshot, d: DocumentDefinition) -> list[dict[str, 
 def grouping(
     view: KnowledgeSnapshot, d: DocumentDefinition
 ) -> tuple[WeightRoute | None, str, str] | None:
-    """Suggest one grouping. Offer a decision only if each link also has its own key."""
+    """The one grouping its owner is asked about, with what it calls the subject and the
+    group: none when the document's words name several (groupings). No route where a link
+    has no key of its own: asked about, never decided."""
+    found = groupings(view, d)
+    return found[0] if len(found) == 1 else None
+
+
+def groupings(
+    view: KnowledgeSnapshot, d: DocumentDefinition
+) -> list[tuple[WeightRoute | None, str, str]]:
+    """Every grouping the document's words name in which its average's subject may repeat:
+    the rows of a table linking subjects to groups, by verified references alone."""
     read = d.calculation
     if not read or not read.held or read.pair:
-        return None
+        return []
     if read.why or read.lacks or d.metrics or d.terms:
-        return None
+        return []
     try:
         held = HeldDefinition.model_validate(read.held)
     except ValidationError:
-        return None
+        return []
     if (
         held.id != document_id(d.document_id, d.word)
         or held.term != d.word
@@ -52,15 +64,15 @@ def grouping(
         or held.kind != "measures"
         or len(held.measures) != 1
     ):
-        return None
+        return []
     m = held.measures[0]
     if not m.column or m != Measure(
         table=held.table, column=m.column, aggregation="avg", label=m.label
     ):
-        return None
+        return []
     tables = {t.id: t for t in view.tables}
     if held.table not in tables:
-        return None
+        return []
     from core.knowledge.json_columns import field_column, field_columns
 
     source = tables[held.table]
@@ -70,14 +82,15 @@ def grouping(
         if field:
             value = field_column(*field)
     if value is None:
-        return None
+        return []
     edges = {e.id: e for e in view.joins}
-    choices = set()
+    choices: dict[tuple[str, str, str, str, str], tuple[str, str]] = {}
     for link, ref in subject_names(view, held.table):
         child = tables[link]
+        columns = {c.name: c for c in child.columns}
         for concept in view.concepts:
             if not any(
-                _mentions(d.word, name) and any(_mentions(q, name) for q in d.quotes)
+                mentions(d.word, name) and any(mentions(q, name) for q in d.quotes)
                 for name in [concept.name, concept.label, *concept.synonyms]
                 if len(name.strip()) > 1
             ):
@@ -117,23 +130,28 @@ def grouping(
                     and set(child.key_columns) <= {ref, group}
                 ):
                     continue
-                columns = {c.name: c for c in child.columns}
                 if columns[group].role != "identifier":
                     continue
-                choices.add(
-                    (
-                        link,
-                        ref,
-                        group,
-                        edge.id,
-                        b.identity_scope,
-                        columns[ref].label or ref,
-                        columns[group].label or group,
-                    )
+                choices[link, ref, group, edge.id, b.identity_scope] = (
+                    columns[ref].label or ref,
+                    columns[group].label or group,
                 )
-    if len(choices) != 1:
-        return None
-    link, ref, group, group_relation, scope, subject, group_label = choices.pop()
+    return [
+        (_route(view, held, value, choice), subject, group)
+        for choice, (subject, group) in sorted(choices.items())
+    ]
+
+
+def _route(
+    view: KnowledgeSnapshot,
+    held: HeldDefinition,
+    value: ColumnKnowledge,
+    choice: tuple[str, str, str, str, str],
+) -> WeightRoute | None:
+    """The grouping as a decision names it: only when each link is told from every other by
+    a verified key of its own, and one reference reaches the subject."""
+    link, ref, group, group_relation, scope = choice
+    tables = {t.id: t for t in view.tables}
     child = tables[link]
     links = [
         e
@@ -149,14 +167,10 @@ def grouping(
         or len(links) != 1
         or not any(c.name == child.key_columns[0] and c.role == "identifier" for c in child.columns)
     ):
-        return None, subject, group_label
-    from core.knowledge.proposal_identity import fingerprint
-    from core.query.document_pairs import definition_basis
-
-    # A publication changes the snapshot number. Bind to the physical
-    # endpoints and types as well as to the IDs, which can be reused.
-    owner_edge = edges[group_relation]
-    owner_table = tables[owner_edge.parent_table]
+        return None
+    column = held.measures[0].column or ""
+    owner_edge = next(e for e in view.joins if e.id == group_relation)
+    # Bind to the physical endpoints and types as well as to the ids, which can be reused.
     evidence = fingerprint(
         [
             [
@@ -165,21 +179,19 @@ def grouping(
                 t.database,
                 t.name,
                 t.key_columns,
-                value.type if t is source else None,
+                value.type if t.id == held.table else None,
                 sorted((c.name, c.type) for c in t.columns if c.name in names),
             ]
             for t, names in (
-                (tables[held.table], {links[0].pairs[0][1], m.column.split(".")[0]}),
+                (tables[held.table], {links[0].pairs[0][1], column.split(".")[0]}),
                 (child, {ref, group, child.key_columns[0]}),
-                (owner_table, {owner_edge.pairs[0][1]}),
+                (tables[owner_edge.parent_table], {owner_edge.pairs[0][1]}),
             )
         ]
     )
-    route = WeightRoute(
+    return WeightRoute(
         project=view.project_id,
-        version=view.version,
-        candidate=d.candidate_id,
-        basis=definition_basis(d),
+        average=fingerprint([held.table, column, "avg"]),
         table=link,
         subject_reference=ref,
         subject_key=links[0].pairs[0][1],
@@ -190,12 +202,45 @@ def grouping(
         group_scope=scope,
         evidence=evidence,
     )
-    return route, subject, group_label
+
+
+def wordings(d: DocumentDefinition) -> list[str]:
+    """What the document says of the word, as a decision remembers it: its meaning and its
+    quoted sentences, each apart. A document analysed again is often told in other words
+    while the sentences it quotes are the same, or cut otherwise while its meaning is: the
+    decision holds while one of the two stands, and is asked again once neither does."""
+
+    def told(kind: str, texts: list[str]) -> list[str]:
+        said = sorted({" ".join(t.split()).casefold() for t in texts} - {""})
+        return [fingerprint([kind, *said])] if said else []
+
+    return [*told("meaning", [d.meaning]), *told("quotes", d.quotes)]
+
+
+def decides(view: KnowledgeSnapshot, d: DocumentDefinition, choice: ReviewedWeight) -> bool:
+    """Whether an owner's decision is one about this definition as `view` holds it: the
+    same average, the same grouping by the same tables, and words the document still says.
+    Neither a new version of the knowledge nor a new analysis of the document undoes it."""
+    return bool(set(choice.wordings) & set(wordings(d))) and any(
+        route == choice.route for route, _, _ in groupings(view, d)
+    )
+
+
+def weighed(
+    view: KnowledgeSnapshot, d: DocumentDefinition, choice: ReviewedWeight | None
+) -> DocumentDefinition:
+    """`d` with its owner's decision where it holds of it (decides); `d` itself otherwise:
+    a decision about other words, or about tables this reader is not shown, is none."""
+    if choice is None or not decides(view, d, choice):
+        return d
+    found = d.model_copy()
+    found._weight = choice
+    return found
 
 
 def published_copy(view: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefinition | None:
-    from core.query.document_pairs import definition_basis
-
+    """The definition as a person adopted it: the project's one term of its word, saying
+    what the document does, unedited since."""
     matches = [t for t in view.terms if t.term == d.word]
     if len(matches) != 1:
         return None
@@ -206,47 +251,20 @@ def published_copy(view: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDe
         copy = DocumentDefinition.model_validate(term.document_definition)
     except ValueError:
         return None
-    if copy.candidate_id != d.candidate_id or definition_basis(copy) != definition_basis(d):
+    if copy.candidate_id != d.candidate_id or _computed(copy) != _computed(d):
         return None
     return copy
 
 
-def adopted_weight(
-    view: KnowledgeSnapshot, term: DocumentDefinition, review: DocumentDefinition
-) -> ReviewedWeight | None:
-    """Rebind a decision only to the exact published copy and its verified endpoints."""
-    from core.query.document_pairs import definition_basis
-
-    choice = review._weight
-    if (
-        not choice
-        or choice.route.version > view.version
-        or not term.candidate_id
-        or not published_copy(view, term)
-    ):
-        return None
-    if term.candidate_id != review.candidate_id or definition_basis(term) != definition_basis(
-        review
-    ):
-        return None
-    current = grouping(view, term)
-    if not current or not current[0]:
-        return None
-    if current[0] != choice.route.model_copy(update={"version": view.version}):
-        return None
-    return ReviewedWeight(route=current[0], policy=choice.policy)
+def _computed(d: DocumentDefinition) -> object:
+    read = d.calculation.model_dump(mode="json", exclude={"pair"}) if d.calculation else None
+    return d.document_id, d.word, d.meaning, d.formula, d.quotes, read
 
 
 def current_weight(view: KnowledgeSnapshot, d: DocumentDefinition) -> bool:
-    weight = d._weight
-    if (
-        weight is None
-        or weight.route.project != view.project_id
-        or weight.route.version != view.version
-    ):
-        return False
-    candidate = grouping(view, d)
-    return candidate is not None and candidate[0] == weight.route
+    """Whether the decision `d` carries still holds of it on `view` (a view is narrowed,
+    edited or read again between the question and its answer)."""
+    return d._weight is not None and decides(view, d, d._weight)
 
 
 def _codes(text: str) -> set[str]:

@@ -836,6 +836,17 @@ class Labels(BaseModel):
     )
 
 
+class Repeats(BaseModel):
+    """How an average over rows that repeat one subject counts it, as the document that
+    defines it says or its owner decided (query/document_pairs.py): `once` in each group of
+    the answer (plan/repeats.py), or at `each` of its rows. Never the model's to say: what a
+    repeated subject weighs is a business decision."""
+
+    # The column of the measure's table that names the subject.
+    subject: str
+    count: Literal["once", "each"]
+
+
 class Measure(BaseModel):
     """A published metric, an ad-hoc aggregate over one mapped column, a figure derived
     from the other measures, or a label chosen by its group's figures."""
@@ -987,6 +998,8 @@ class Measure(BaseModel):
     # On a measure the code expanded from one: "<id>@<digest>" on the definition's number,
     # "<id>@<digest>#<k>" on the k-th figure it is computed of. Never the model's.
     held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
+    # Set by the code on a definition's average over rows that repeat its subject.
+    repeats: SkipJsonSchema[Repeats | None] = Field(default=None, exclude_if=_unset)
 
 
 class Dimension(BaseModel):

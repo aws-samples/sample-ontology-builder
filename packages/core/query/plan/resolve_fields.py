@@ -399,6 +399,9 @@ def _measure(
     """`name`: its output's, when not m{index}; `divide`: False, its metric's denominator
     is another part's (read apart and divided after they meet)."""
     source = source or f"measures[{index}]"
+    if m.repeats is not None and m.repeats.count == "once":
+        # Two aggregations, of a question's own figures alone (plan/repeats.py).
+        raise Unsupported("plan.unplanned", field=f"{source}.repeats")
     agg: Aggregation
     metric = metric or (_metric(snapshot, m.metric) if m.metric else None)
     if metric is not None:
@@ -576,6 +579,7 @@ def _measure(
         overall=BoundOverall(tuple(m.overall.within), f"{source}.overall")
         if m.overall is not None
         else None,
+        weighed=m.repeats is not None,
     )
     if time is not None:
         return TimedMeasure(time=bound_column(table, time), **common)

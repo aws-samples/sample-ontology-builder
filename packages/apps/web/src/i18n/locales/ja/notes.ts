@@ -430,6 +430,12 @@ export default {
   figure: {
     document_definition_used:
       "'{{word}}' は文書 '{{document}}' の定義(資料基準、未承認)で数えました: {{definition}}",
+    repeated_once:
+      "'{{word}}': 同じ {{subject}} が 1 つの {{group}} に複数回あっても 1 回だけ数えました。{{by}}",
+    repeated_each:
+      "'{{word}}': 同じ {{subject}} が 1 つの {{group}} に複数回あれば、その回数だけ数えました。{{by}}",
+    repeated_by_owner: '担当者が決めた基準です。',
+    repeated_by_document: '文書が決めた基準です。',
     document_definition:
       "文書 '{{document}}' にも '{{word}}' の定義があります: {{definition}} データの指標と同じかまだ比較できていないため、指標の定義で答えました。",
     other_definition:

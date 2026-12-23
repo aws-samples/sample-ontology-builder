@@ -25,7 +25,6 @@ import json
 import logging
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -1080,36 +1079,6 @@ def _pending_key(document_id: str, candidate_id: str) -> str:
     return f"{PENDING}{document_id}#{candidate_id}"
 
 
-def _reviewed_update(previous: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
-    """Translations can change independently of the calculation and its source.
-
-    Compute from the latest revision on every write attempt. A replacement
-    invalidates outstanding review tokens even if the old formula later returns.
-    """
-    if "weight_change" not in previous and "owner_weight" not in previous:
-        return incoming
-
-    def evidence(body: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "definition": {k: v for k, v in body["definition"].items() if k != "i18n"},
-            "calculation_diagnostic": body.get("calculation_diagnostic"),
-        }
-
-    updated = dict(incoming)
-    if evidence(previous) == evidence(incoming):
-        for key in ("owner_weight", "weight_change"):
-            if key in previous:
-                updated[key] = previous[key]
-    else:
-        updated.pop("owner_weight", None)
-        # This is a freshness marker. Owner decisions have their own immutable
-        # audit entries, which a document refresh must not overwrite.
-        updated["weight_change"] = fingerprint(
-            ["revised", previous.get("weight_change"), evidence(incoming)]
-        )
-    return updated
-
-
 def _keep_pending(records: ExpansionRepository, project: str, held: DocumentDefinition) -> None:
     """A definition pending of its comparison, kept apart from the cards."""
     key = _pending_key(held.document_id, held.candidate_id)
@@ -1118,11 +1087,10 @@ def _keep_pending(records: ExpansionRepository, project: str, held: DocumentDefi
         body["calculation_diagnostic"] = held.calculation.model_dump(mode="json")
     for _ in range(4):
         row = records.get(project, key)
-        updated = _reviewed_update(row.data, body) if row else body
-        if row and updated == row.data:
+        if row and row.data == body:
             return
         try:
-            records.transact(project, {key: row.revision if row else None}, {key: updated})
+            records.transact(project, {key: row.revision if row else None}, {key: body})
             return
         except ExpansionConflict:
             continue
@@ -1193,14 +1161,18 @@ def pending(
     records: ExpansionRepository,
     project: str,
     *,
-    include_adopted_weights: bool = False,
+    with_decisions: bool = False,
     usable: Callable[[str, str], bool] = lambda _project, _document: True,
 ) -> list[DocumentDefinition]:
     """The documents' definitions whose card is not decided yet: its case open, prepared
     or deferred, its candidate open (not adopted, rejected or kept apart), its document
     still `usable` (not deleted or blocked); and those pending of their comparison (no
-    card: said beside an answer, never asked), whose candidate is open."""
-    found: list[DocumentDefinition] = []
+    card: said beside an answer, never asked), whose candidate is open. `with_decisions`:
+    what owners decided of their averages listed with them, those adopted as terms among
+    them (weight_reviews.decided: a question's list, document_definitions.for_questions)."""
+    from application.knowledge.weight_reviews import decided
+
+    found: list[DocumentDefinition] = decided(records, project) if with_decisions else []
     after = ""
     while True:
         rows, following = records.page(project, PENDING, 100, after)
@@ -1208,28 +1180,7 @@ def pending(
             d = DocumentDefinition.model_validate(row.data["definition"], context=STORED)
             candidate = records.get(project, "CANDIDATE#" + d.candidate_id)
             open_ = candidate is not None and candidate.data.get("status") == "open"
-            if (
-                include_adopted_weights
-                and candidate
-                and candidate.data.get("status") == "adopted"
-                and "owner_weight" in row.data
-            ):
-                from application.knowledge.weight_reviews import restore
-
-                d._adoption_review = True
-                if usable(project, d.document_id):
-                    # Missing or corrupt proof suppresses the adopted calculation.
-                    with suppress(ValueError):
-                        restore(d, row.data)
-                found.append(d)
-            elif open_ and usable(project, d.document_id):
-                if "owner_weight" in row.data:
-                    from application.knowledge.weight_reviews import restore
-
-                    try:
-                        restore(d, row.data)
-                    except ValueError:
-                        continue
+            if open_ and usable(project, d.document_id):
                 found.append(d)
         if following is None or len(found) >= _MOST_CASES:
             break
@@ -1392,9 +1343,8 @@ def _review_questions(
     if result and result[0]["kind"] == "repeat_weight":
         from application.knowledge.weight_reviews import offer
 
-        record = pending_rows.get(_pending_key(original.document_id, candidate_id))
-        if record:
-            result[0].update(offer(snapshot, matched[0], record, published=published))
+        if _pending_key(original.document_id, candidate_id) in pending_rows:
+            result[0].update(offer(records, snapshot, matched[0], published=published))
     if published and not (result and result[0].get("token")):
         return []
     return result
@@ -1476,28 +1426,19 @@ def compared_in(
             published = item["status"] == "adopted" and item["case_state"] == "resolved"
             if not published and (item["status"] != "open" or item["case_state"] not in _UNDECIDED):
                 continue
-            stale = not published and read_on[candidate_id][1] != review.version
-            if stale and (
-                read_on[candidate_id][1] > review.version
-                or not pending_rows.get(_pending_key(document.id, candidate_id), {}).get(
-                    "owner_weight"
-                )
-            ):
-                continue
-            definition = item["definition"]
+            if read_on[candidate_id][1] > review.version:
+                continue  # read on knowledge this review does not hold yet
+            # What is missing of the definition as it is held, whatever was published since
+            # it was read: another version's figures answer none of it.
             if missing := _review_questions(
                 registry.records,
                 review,
-                definition,
+                item["definition"],
                 candidate_id,
                 case_ids[candidate_id],
                 pending_rows,
                 published=published,
             ):
-                # Old observations cannot supply new review questions. Only a
-                # saved choice verified against this exact route can resurface.
-                if stale and not (missing[0].get("previous") or missing[0].get("current")):
-                    continue
                 item["questions"] = missing
     # Observations deliberately omit translations. A later translation/backfill
     # stores them beside the candidate without changing the observation's identity.
@@ -1712,8 +1653,6 @@ def _with_texts(
             )
             if body and before.formula != now[0].formula:
                 body.pop("calculation_diagnostic", None)
-            if body:
-                body = _reviewed_update(row.data, body)
         written = 0
         if body is not None:
             try:

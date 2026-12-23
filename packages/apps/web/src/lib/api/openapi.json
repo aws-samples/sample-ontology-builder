@@ -36041,6 +36041,29 @@
     ],
     "title": "ReopenRejection"
    },
+   "Repeats": {
+    "properties": {
+     "subject": {
+      "type": "string",
+      "title": "Subject"
+     },
+     "count": {
+      "type": "string",
+      "enum": [
+       "once",
+       "each"
+      ],
+      "title": "Count"
+     }
+    },
+    "type": "object",
+    "required": [
+     "subject",
+     "count"
+    ],
+    "title": "Repeats",
+    "description": "How an average over rows that repeat one subject counts it, as the document that\ndefines it says or its owner decided (query/document_pairs.py): `once` in each group of\nthe answer (plan/repeats.py), or at `each` of its rows. Never the model's to say: what a\nrepeated subject weighs is a business decision."
+   },
    "ReplacedTable": {
     "properties": {
      "upload_id": {

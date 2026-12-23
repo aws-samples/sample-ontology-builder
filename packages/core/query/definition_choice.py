@@ -1122,6 +1122,8 @@ def used_definition_notes(
     ]
     words = {(d.document_id, d.word) for d in said}
     said += [d for d in referred(snapshot, spec) if (d.document_id, d.word) not in words]
+    from core.query.document_pairs import repeat_notes
+
     return [
         note(
             "figure.document_definition_used",
@@ -1130,7 +1132,7 @@ def used_definition_notes(
             definition=d.meaning[:200],
         )
         for d in said
-    ]
+    ] + repeat_notes(snapshot, spec)
 
 
 # The most a question back offers of the documents' definitions its term is about.

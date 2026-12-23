@@ -716,6 +716,11 @@ SAID_NOTES = frozenset(
         # Knowledge beside what was read.
         "figure.document_definition",
         "figure.document_definition_used",
+        # A document's average, by the labels of the rows that repeat its subject.
+        "figure.repeated_once",
+        "figure.repeated_each",
+        "figure.repeated_by_owner",
+        "figure.repeated_by_document",
         # A definition in hand the SQL left part of out, in its own words (told_parts).
         "told.number_unheld",
         "told.value_unheld",

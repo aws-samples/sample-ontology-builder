@@ -14009,6 +14009,22 @@ export interface components {
             change_id: string;
         };
         /**
+         * Repeats
+         * @description How an average over rows that repeat one subject counts it, as the document that
+         *     defines it says or its owner decided (query/document_pairs.py): `once` in each group of
+         *     the answer (plan/repeats.py), or at `each` of its rows. Never the model's to say: what a
+         *     repeated subject weighs is a business decision.
+         */
+        Repeats: {
+            /** Subject */
+            subject: string;
+            /**
+             * Count
+             * @enum {string}
+             */
+            count: "once" | "each";
+        };
+        /**
          * ReplacedTable
          * @description A table imported again (csv_reimport.py) as it stood: in the warehouse and the
          *     knowledge until the new one is ready, and as it is kept when that one is not.

@@ -36,6 +36,7 @@ from core.query.membership_intent import requested_time
 from core.query.notes import Note, note
 from core.query.path import Fallthrough
 from core.query.plan.binding import Misbound, misbound
+from core.query.plan.errors import Unsupported
 from core.query.plan.held import (
     HandWritten,
     HeldRefused,
@@ -189,12 +190,15 @@ class HeldReading:
     saying each, and what is sent back with the reading's other repairs (an id no
     definition holds, a definition written by hand otherwise; `correction`) or refused (a
     definition gone, written otherwise again, or one past its sizes; `refused`); the numbers
-    of a definition held in parts written elsewhere than they apply (plan/binding.py)."""
+    of a definition held in parts written elsewhere than they apply (plan/binding.py);
+    `unplanned`, a definition no figure of this spec computes as its document or its owner
+    says (query/document_pairs.py): no rewriting of it does, a later path may."""
 
     spec: QuerySpec
     notes: tuple[Note, ...] = ()
     correction: str | None = None
     refused: tuple[str, dict[str, Any]] | None = None
+    unplanned: Unsupported | None = None
     misbound: tuple[Misbound, ...] = ()
 
 
@@ -229,13 +233,15 @@ def read_held(
         else:
             return HeldReading(spec, refused=("held.unapplied", {"term": hand.unequal[0].term}))
     try:
-        if snapshot._document_definitions or spec.over:
+        if snapshot._document_definitions:
             from core.query.document_pairs import paired_request
 
             spec, held = paired_request(snapshot, spec, held)
         found = placed(spec, held)
     except HeldRefused as refused:
         return HeldReading(spec, refused=(refused.code, refused.params))
+    except Unsupported as error:
+        return HeldReading(spec, unplanned=error)
     if found.unknown or found.misplaced:
         if not may_send_back:
             first = (*found.unknown, *found.misplaced)[0]

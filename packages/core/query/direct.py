@@ -36,7 +36,7 @@ from core.knowledge.definitions import catalog_marks
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.json_columns import field_names
 from core.knowledge.labels import table_labels
-from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge, TermKnowledge
 from core.knowledge.row_identity import row_identity_of
 from core.knowledge.semantics import (
     catalog_counts,
@@ -458,6 +458,7 @@ def catalog(
             {
                 "term": t.term,
                 "meaning": t.meaning,
+                **({"counted": how} if (how := _how_counted(snapshot, t)) else {}),
                 **(
                     {
                         "synonyms": t.synonyms,
@@ -470,6 +471,14 @@ def catalog(
             for t in snapshot.terms
         ],
     }
+
+
+def _how_counted(snapshot: KnowledgeSnapshot, term: TermKnowledge) -> str:
+    """What a document or its owner settled of a subject its average repeats, by the names
+    this catalog gives the columns."""
+    from core.query.document_pairs import how_counted
+
+    return how_counted(snapshot, term, lambda table, column: f"{table}.{column}")
 
 
 def described(snapshot: KnowledgeSnapshot, tables: set[str]) -> dict[str, Any]:

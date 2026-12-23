@@ -458,10 +458,9 @@ def test_document_calculation_publish_and_retry(monkeypatch, tables_first, missi
         [item] = compared_in(registry, doc, review=view)
         assert item["questions"] == [{"kind": "missing", "ask": "Which trips count?"}]
         assert "questions" not in compared_in(registry, doc)[0]
-        assert (
-            "questions"
-            not in compared_in(registry, doc, review=view.model_copy(update={"version": 2}))[0]
-        )
+        # Knowledge published since answers none of it: still missing, still asked.
+        later = view.model_copy(update={"version": 2})
+        assert compared_in(registry, doc, review=later)[0]["questions"] == item["questions"]
         assert len(requests) == 1
         assert pending(registry.records, "p")[0].calculation is None
         return
@@ -518,10 +517,9 @@ def test_document_calculation_publish_and_retry(monkeypatch, tables_first, missi
 
 
 def test_optional_reviewed_average_requires_its_score_and_preserves_other_aggregations():
-    from test_document_pairs import review_example
+    from test_document_pairs import decision, review_example
 
-    from core.knowledge.document_definitions import DocumentDefinition, ReviewedWeight
-    from core.query.calculation_review import grouping
+    from core.knowledge.document_definitions import DocumentDefinition
     from core.query.document_calculation import says
     from core.query.document_held import document_id
     from core.query.held import held_in
@@ -535,7 +533,7 @@ def test_optional_reviewed_average_requires_its_score_and_preserves_other_aggreg
     d.calculation.held["measures"][0]["column"] = "vt04_value"
     part = DocumentDefinition(word="VT-04 value", meaning="Reading per item", document_id="guide")
     d.calculation.written_with = {part.word: says(part)}
-    d._weight = ReviewedWeight(route=grouping(view, d)[0], policy="once")
+    d._weight = decision(view, d, "once")
     view._document_definitions = [part, d]
     question = "VT-04의 최댓값 하나만 알려줘"
     choice = with_documents(view, question)
@@ -575,52 +573,37 @@ def test_optional_reviewed_average_requires_its_score_and_preserves_other_aggreg
     assert not held_in(with_documents(view, question))
 
 
-def test_a_translation_retry_retains_the_latest_review_and_a_replacement_invalidates_it(
-    monkeypatch,
-):
+def test_a_definition_written_again_leaves_the_owners_decision_as_it_is():
+    """Whatever writes a definition's row (an analysis, a translation, another release)
+    writes nothing of what was decided of it: a row of its own."""
     from application.knowledge.document_definitions import _keep_pending, _pending_key
-    from application.knowledge.expansion_store import ExpansionConflict, InMemoryExpansionRepository
-    from core.knowledge.document_definitions import DocumentDefinition
+    from application.knowledge.expansion_store import InMemoryExpansionRepository
+    from application.knowledge.weight_reviews import DECIDED, _key, decided
+    from core.knowledge.document_definitions import DocumentDefinition, ReviewedWeight, WeightRoute
     from core.knowledge.model import TextForm
 
     d = DocumentDefinition(word="Volume", meaning="Units", document_id="doc", candidate_id="id")
     records = InMemoryExpansionRepository()
-    key = _pending_key("doc", "id")
+    names = [n for n in WeightRoute.model_fields]
+    choice = ReviewedWeight(
+        route=WeightRoute(**{n: n for n in names}), policy="once", wordings=["w"]
+    )
+    key = _key("doc", d.word)
+    assert key.startswith(DECIDED)
+    body = {"document": "doc", "word": d.word, "decision": choice.model_dump(mode="json")}
+    records.transact("p", {key: None}, {key: body})
     _keep_pending(records, "p", d)
-    write = records.transact
-
-    def set_choice(value, stamp):
-        row = records.get("p", key)
-        write(
-            "p",
-            {key: row.revision},
-            {key: {**row.data, "owner_weight": {"policy": value}, "weight_change": stamp}},
-        )
-
-    set_choice("once", "first")
     translated = d.model_copy(
         update={"i18n": {"ja": TextForm(label="数量", origin="edited", basis="words")}}
     )
-
-    def concurrent(*args):
-        set_choice("each", "second")
-        monkeypatch.setattr(records, "transact", write)
-        raise ExpansionConflict("another editor submitted a decision")
-
-    monkeypatch.setattr(records, "transact", concurrent)
     _keep_pending(records, "p", translated)
-    latest = records.get("p", key)
-    assert latest.data["owner_weight"] == {"policy": "each"}
-    assert latest.data["weight_change"] == "second"
-    assert latest.data["definition"]["i18n"]["ja"]["label"] == "数量"
-    _keep_pending(records, "p", translated)
-    assert records.get("p", key).revision == latest.revision
-
     _keep_pending(records, "p", translated.model_copy(update={"formula": "Volume = units * 2"}))
-    changed = records.get("p", key).data
-    assert "owner_weight" not in changed
-    assert changed["weight_change"] not in ("first", "second")
-    _keep_pending(records, "p", d)
-    reverted = records.get("p", key).data
-    assert "owner_weight" not in reverted
-    assert reverted["weight_change"] not in ("first", "second", changed["weight_change"])
+    row = records.get("p", _pending_key("doc", "id"))
+    assert set(row.data) == {"definition"} and row.data["definition"]["formula"]
+    [about] = decided(records, "p")
+    assert (about.document_id, about.word, about._decided) == ("doc", "Volume", choice)
+    # Withdrawn, or kept by a release that says it otherwise: none.
+    for given in (None, {"policy": "twice"}):
+        revision = records.get("p", key).revision
+        records.transact("p", {key: revision}, {key: {**body, "decision": given}})
+        assert decided(records, "p") == []

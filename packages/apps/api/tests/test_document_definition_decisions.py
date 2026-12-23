@@ -459,74 +459,110 @@ def _weight_setup(app, client, as_user):
         snapshot = app.state.question_runner.snapshot(project, "bob")
         return next(item for item in snapshot._document_definitions if item.word == d.word)
 
-    def repeat_registration():
-        register(registry, doc, analysis, view, comparer)
+    def repeat_registration(meaning="", quote=""):
+        """The document analysed and registered once more, as it says it now."""
+        stated = analysis.statements[0]
+        text, said = meaning or stated.text, quote or q
+        evidence = Evidence(segment=0, quote=said, start=0, end=len(said))
+        again = analysis.model_copy(
+            update={
+                "version": doc.analysis_version + 1 if meaning or quote else doc.analysis_version,
+                "statements": [stated.model_copy(update={"text": text, "evidence": evidence})],
+            }
+        )
+        doc.analysis_version = again.version
+        app.state.documents.put(doc)
+        app.state.document_files.put_json(
+            analysis_key(project, doc.id, again.version), again.model_dump_json()
+        )
+        register(registry, doc, again, view, comparer)
 
     return view, root, d, read, submit, current, repeat_registration
 
 
-def test_owner_can_reconfirm_the_same_route_after_an_unrelated_knowledge_change(
-    app, client, as_user
-):
-    view, _, d, read, submit, current, _ = _weight_setup(app, client, as_user)
-    project = view.project_id
-    assert submit(read()[0]["questions"][0], "once").status_code == 200
-    old = read()[0]["questions"][0]
-    assert old["current"] == "once"
-    changed = view.model_copy(deep=True)
-    changed.version = 2
-    changed.tables[0].label += " (inventory)"
-    version = publish_version(
-        app.state.artifacts,
-        app.state.knowledge,
-        changed,
-        origin="test",
-        applied="approved",
-        replaces=1,
-    )
-    assert version.version == 2 and app.state.knowledge.active(project).version == 2
-    assert submit(old, "each").status_code == 409
-    assert all(
-        i.word != d.word
-        for i in app.state.question_runner.snapshot(project, "bob")._document_definitions
-    )
-    assert not read("jun")
-    renewed = read()[0]["questions"][0]
-    assert renewed["current"] == "" and renewed["previous"] == "once"
-    assert renewed["token"] != old["token"]
-    assert submit(renewed, "once").status_code == 200
-    assert submit(renewed, "each").status_code == 409
-    assert current()._weight.policy == "once" and current()._weight.route.version == 2
-    active = read()[0]["questions"][0]
-    assert active["current"] == "once" and "previous" not in active
-    assert submit(active, "clear").status_code == 200
-    assert current()._weight is None
-    assert not read()
-
-
-def test_a_different_link_key_cannot_offer_to_renew_the_previous_choice(app, client, as_user):
-    view, _, d, read, submit, current, _ = _weight_setup(app, client, as_user)
-    assert submit(read()[0]["questions"][0], "each").status_code == 200
-    old = read()[0]["questions"][0]
-    link_id = current()._weight.route.table
-    changed = view.model_copy(deep=True, update={"version": 2})
-    link = next(t for t in changed.tables if t.id == link_id)
-    key = next(c for c in link.columns if c.name == link.key_columns[0])
-    link.columns.append(key.model_copy(update={"name": "replacement_id"}))
-    link.key_columns = ["replacement_id"]
+def _publish_next(app, view, change):
+    changed = view.model_copy(deep=True, update={"version": view.version + 1})
+    change(changed)
     publish_version(
         app.state.artifacts,
         app.state.knowledge,
         changed,
         origin="test",
         applied="approved",
-        replaces=1,
+        replaces=view.version,
     )
-    assert app.state.knowledge.active(view.project_id).version == 2
-    assert not read()
+    assert app.state.knowledge.active(view.project_id).version == changed.version
+    return changed
+
+
+def test_a_decision_and_an_unanswered_card_outlive_an_unrelated_knowledge_change(
+    app, client, as_user
+):
+    view, _, _, read, submit, current, _ = _weight_setup(app, client, as_user)
+    waiting = read()[0]["questions"][0]
+
+    def renamed(knowledge):
+        knowledge.tables[0].label += " (inventory)"
+
+    second = _publish_next(app, view, renamed)
+    # Nobody answered it: it is still asked, and may be answered from the page opened before.
+    assert read()[0]["questions"][0] == waiting
+    assert not read("jun")
+    assert submit(waiting, "once").status_code == 200
+    _publish_next(app, second, renamed)
+    kept = read()[0]["questions"][0]
+    assert kept["current"] == "once" and "previous" not in kept
+    assert current()._weight.policy == "once"
+    assert submit(waiting, "each").status_code == 409
+    assert submit(kept, "clear").status_code == 200
+    assert current()._weight is None
+    assert read()[0]["questions"][0]["current"] == ""
+
+
+def test_a_decision_outlives_the_document_analysed_again_until_it_says_something_else(
+    app, client, as_user
+):
+    _, _, _, read, submit, current, register_again = _weight_setup(app, client, as_user)
+    first = read()[0]["questions"][0]
+    assert submit(first, "once").status_code == 200
+    # Read again in other words, what it quotes the same: another candidate, one decision.
+    register_again(meaning="The mean of the values of a warehouse's products.")
+    again = read()[0]["questions"][0]
+    assert again["candidate"] != first["candidate"] and again["current"] == "once"
+    assert current()._weight.policy == "once"
+    # Confirmed so, it holds for those words too.
+    assert submit(again, "once").status_code == 200
+    assert len(current()._weight.wordings) == 3
+    other = "At a warehouse, the average product value is of its goods in stock."
+    register_again(meaning="The mean of the values of a warehouse's products.", quote=other)
+    assert read()[0]["questions"][0]["current"] == "once"
+    # Neither what it means nor what it quotes is what was decided on: asked again, the
+    # definition itself still there.
+    register_again(meaning="Goods in stock, averaged.", quote=other)
+    asked = read()[0]["questions"][0]
+    assert asked["current"] == "" and asked["previous"] == "once"
+    assert current()._weight is None
+    assert submit(asked, "each").status_code == 200
+    assert current()._weight.policy == "each" and len(current()._weight.wordings) == 2
+
+
+def test_another_key_of_the_links_is_asked_about_anew(app, client, as_user):
+    view, _, _, read, submit, current, _ = _weight_setup(app, client, as_user)
+    assert submit(read()[0]["questions"][0], "each").status_code == 200
+    old = read()[0]["questions"][0]
+    link_id = current()._weight.route.table
+
+    def replaced(knowledge):
+        link = next(t for t in knowledge.tables if t.id == link_id)
+        key = next(c for c in link.columns if c.name == link.key_columns[0])
+        link.columns.append(key.model_copy(update={"name": "replacement_id"}))
+        link.key_columns = ["replacement_id"]
+
+    _publish_next(app, view, replaced)
+    asked = read()[0]["questions"][0]
+    assert asked["current"] == "" and "previous" not in asked
     assert submit(old, "once").status_code == 409
-    snapshot = app.state.question_runner.snapshot(view.project_id, "bob")
-    assert not any(i.word == d.word for i in snapshot._document_definitions)
+    assert current()._weight is None
 
 
 def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, as_user):
@@ -608,13 +644,12 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
     assert applied.status_code == 200, applied.text
 
     assert current()._weight.policy == "once"
-    assert current()._weight.route.version == 2
     from application.questions.conversation_state import with_documents
     from core.knowledge.document_definitions import held_in_view
     from core.query.held import held_in
 
     assert not pending(registry.records, project)
-    stored_weights = pending(registry.records, project, include_adopted_weights=True)
+    listed = pending(registry.records, project, with_decisions=True)
     published = app.state.question_runner.snapshot(project, "bob")
     assert held_in(with_documents(published, d.word))
     assert not any(
@@ -622,7 +657,7 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
     )
     for change in ("source", "key", "type", "quote", "inactive"):
         modified = published.model_copy(deep=True)
-        proofs = stored_weights
+        proofs = listed
         if change == "source":
             modified.tables[0].name = "substitute"
         elif change == "key":
@@ -632,12 +667,14 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
         elif change == "quote":
             modified.terms[0].document_definition["quotes"] = ["Different formula"]
         else:
+            # The document is gone: the term people adopted from it stays, as decided.
             proofs = pending(
-                registry.records, project, include_adopted_weights=True, usable=lambda *_: False
+                registry.records, project, with_decisions=True, usable=lambda *_: False
             )
         visible, defs = held_in_view(modified, proofs, whole=True)
-        assert not any(t.term == d.word for t in visible.terms), change
-        assert not any(item.word == d.word for item in defs), change
+        assert any(t.term == d.word for t in visible.terms), change
+        [found] = [item for item in defs if item.word == d.word]
+        assert bool(found._weight) == (change == "inactive"), change
     after = read()[0]["questions"][0]
     assert after["current"] == "once"
     assert submit(after, "each").status_code == 200

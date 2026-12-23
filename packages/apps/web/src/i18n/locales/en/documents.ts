@@ -299,7 +299,7 @@ export default {
     weightScope: 'Applies when averaging this metric by this group.',
     currentWeight: 'The project currently uses {{choice}}.',
     previousWeight:
-      'The previous choice ({{choice}}) is inactive. Project knowledge has changed. Choose a rule to apply it.',
+      'The previous choice ({{choice}}) is inactive. The definition in the document or the way its data connects has changed. Choose a rule to apply it.',
     chooseWeight: 'Choose a rule',
     applyWeight: 'Apply to project',
     weightError: 'Unable to apply this rule. Review the document and current knowledge.',

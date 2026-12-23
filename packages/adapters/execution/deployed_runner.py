@@ -117,7 +117,7 @@ def deployed_runner(
         definitions=partial(
             pending_definitions,
             expansion,
-            include_adopted_weights=True,
+            with_decisions=True,
             usable=usable_documents(documents, expansion),
         ),
         definitions_revision=pending_revision(expansion, versions),

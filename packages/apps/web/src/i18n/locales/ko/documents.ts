@@ -290,7 +290,7 @@ export default {
     weightScope: '이 지표를 해당 그룹별로 평균 낼 때 적용합니다.',
     currentWeight: '현재 프로젝트 기준은 {{choice}}입니다.',
     previousWeight:
-      '이전 기준인 {{choice}}은 현재 적용되지 않습니다. 지식이 변경되어 기준을 다시 선택해야 합니다.',
+      '이전 기준인 {{choice}}은 현재 적용되지 않습니다. 문서의 정의나 데이터 연결이 바뀌어 기준을 다시 선택해야 합니다.',
     chooseWeight: '기준 선택',
     applyWeight: '프로젝트에 적용',
     weightError: '기준을 적용하지 못했습니다. 문서와 지식을 다시 확인하세요.',

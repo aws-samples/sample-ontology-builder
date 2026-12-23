@@ -1,18 +1,16 @@
-"""A reviewer's explicit subject/group choice for a document average."""
-
-from dataclasses import replace
+"""A document's average over rows that repeat its subjects: as the document says each counts,
+or as its owner decided."""
 
 import pytest
 from test_query_semantics import column, join, run, snapshot, table
 
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
-from core.query.document_calculation import as_read
 from core.query.document_held import document_id
-from core.query.document_pairs import PairScope, definition_basis, preview_average
+from core.query.document_pairs import average_over_links, computes
 from core.query.held import HeldDefinition
 from core.query.join_contract import JoinVerification, signature
 from core.query.plan.held import placed
-from core.query.spec import Measure
+from core.query.spec import Dimension, Measure, QuerySpec
 
 
 def example():
@@ -55,21 +53,29 @@ def example():
         document_id="guide",
         calculation=ReadCalculation(held=held.model_dump(mode="json")),
     )
-    return (
-        view,
-        d,
-        PairScope("p", 1, definition_basis(d), edge.id, child.id, "item", "sku", "location"),
+    return view, d, dict(relation=edge.id, link=child.id, subject="item", group="location")
+
+
+def over_links(view, d, route, count="once"):
+    return average_over_links(view, d, [], count=count, **route)
+
+
+def by_group(average):
+    """The average asked for each of its groups, as the code expands it."""
+    asked = QuerySpec(
+        answerable=True,
+        measures=[Measure(definition=average.counted.id, label="Mean")],
+        dimensions=[Dimension(table=average.link, column=average.group, label="Group")],
     )
+    return placed(asked, {average.counted.id: average.counted}).spec
 
 
-def test_pair_preview_counts_subjects_not_events_or_distinct_values():
-    view, d, decision = example()
+def test_each_subject_counts_once_not_each_event_or_distinct_value():
+    view, d, route = example()
     before = d.model_dump_json()
-    preview = preview_average(view, d, [], decision)
-    assert preview is not None
-    held = as_read(view, preview.definition, [])
-    assert held is not None
-    spec = placed(preview.request, {held.id: held}).spec
+    average = over_links(view, d, route)
+    assert average is not None and computes(view, average)
+    spec = by_group(average)
     rows = {
         "shop.items": [("a", 2), ("b", 2), ("c", 8), ("d", None)],
         "shop.stock": [("a", "x"), ("b", "x"), ("c", "x"), ("a", "y"), ("d", "z")],
@@ -84,36 +90,27 @@ def test_pair_preview_counts_subjects_not_events_or_distinct_values():
 @pytest.mark.parametrize(
     "changes",
     [
-        {"project": "other"},
-        {"version": 2},
-        {"definition_basis": "stale"},
-        {"subject_key": "value"},
         {"relation": "other"},
-        {"group_key": "item"},
-        {"group_key": "absent"},
-        {"subject_reference": "location"},
+        {"link": "shop.items"},
+        {"group": "item"},
+        {"group": "absent"},
+        {"subject": "location"},
     ],
 )
-def test_scope_is_specific(changes):
-    view, d, decision = example()
-    assert preview_average(view, d, [], replace(decision, **changes)) is None
+def test_a_route_of_other_columns_is_none(changes):
+    view, d, route = example()
+    assert over_links(view, d, route | changes) is None
 
 
 @pytest.mark.parametrize(
-    "change",
-    ["wording", "evidence", "filtered", "hidden", "duplicate", "sampled", "renamed", "key"],
+    "change", ["filtered", "hidden", "duplicate", "sampled", "renamed", "key", "metric"]
 )
-def test_modified_inputs_cannot_reuse_a_decision(change):
-    view, d, decision = example()
-    if change == "wording":
-        d.meaning = "Average over all events."
-    elif change == "evidence":
-        d.citations = ["a revised edition"]
-    elif change == "filtered":
+def test_modified_inputs_are_no_average_over_links(change):
+    view, d, route = example()
+    if change == "filtered":
         d.calculation.held["measures"][0]["filters"] = [
             dict(table="shop.items", column="value", op=">", value="1")
         ]
-        decision = replace(decision, definition_basis=definition_basis(d))
     elif change == "hidden":
         view.tables[1].columns.pop()
     elif change == "duplicate":
@@ -122,16 +119,31 @@ def test_modified_inputs_cannot_reuse_a_decision(change):
         view.joins[0].verification.child_sampled = True
     elif change == "renamed":
         view.joins[0].pairs = [("location", "sku")]
+    elif change == "metric":
+        d.metrics = ["mean_value"]
     else:
         view.tables[0].key_verified = False
-    assert preview_average(view, d, [], decision) is None
+    assert over_links(view, d, route) is None
+
+
+def test_each_link_counts_only_where_a_key_tells_it_from_the_others():
+    view, d, route = example()
+    link = view.tables[1]
+    assert over_links(view, d, route, "each") is None
+    link.columns.append(column("link_id", "string", "identifier"))
+    link.key_columns = ["link_id"]
+    assert over_links(view, d, route, "each") is None
+    link.key_verified = True
+    assert over_links(view, d, route, "each") is not None
+    link.key_columns = ["item"]
+    assert over_links(view, d, route, "each") is None
 
 
 @pytest.mark.parametrize(
     "change", ["missing", "scope", "other_source", "mismatch", "stale_type", "incomplete"]
 )
 def test_link_requires_current_evidence(change):
-    view, d, decision = example()
+    view, d, route = example()
     proof = view.joins[0].verification
     if change == "missing":
         view.joins[0].verification = None
@@ -145,15 +157,14 @@ def test_link_requires_current_evidence(change):
         proof.parent_types["sku"] = "integer"
     else:
         proof.all_child_rows_matched = False
-    assert preview_average(view, d, [], decision) is None
+    assert over_links(view, d, route) is None
 
 
 @pytest.mark.parametrize("reason", ["open", "readings_apart"])
 def test_diagnostics_are_never_executable(reason):
-    view, d, decision = example()
+    view, d, route = example()
     d.calculation.why = reason
-    decision = replace(decision, definition_basis=definition_basis(d))
-    assert preview_average(view, d, [], decision) is None
+    assert over_links(view, d, route) is None
 
 
 QUOTE = (
@@ -185,7 +196,6 @@ def linked():
     from test_held_answer import TODAY
 
     from core.knowledge.model import TermKnowledge
-    from core.query.spec import Dimension, QuerySpec
 
     view, d = extracted(record(), record() | {"repeat_weight": "unchanged"})
     assert d.calculation.pair and d.calculation.pair.words.quote == QUOTE
@@ -232,8 +242,11 @@ def test_from_document_to_answer_without_manually_constructing_a_scope():
         check=False,
     )
     assert result.status == "answered", result.message
-    assert result.spec.over
+    assert result.spec.measures[0].repeats.count == "once"
     assert {r[0]: float(r[1]) for r in result.rows} == {"x": 4, "y": 2}
+    said = next(n for n in result.notes if n.code == "figure.repeated_once")
+    assert said.params["group"] == "location" and said.params["subject"] == "item"
+    assert said.params["by"].code == "figure.repeated_by_document"
 
 
 def test_readings_must_agree_on_grain_and_quote():
@@ -249,33 +262,42 @@ def test_readings_must_agree_on_grain_and_quote():
 
 
 def test_pair_replay_and_other_requests():
+    from core.query.plan import PlanRefusal, compile_plan
     from core.query.spec_attempt import read_held
 
     view, spec = linked()
 
     def expand(asked):
-        return read_held(view, asked, "Average item value by location", may_send_back=False)
+        return read_held(view, asked, "Average item value by location", may_send_back=False).spec
 
     result = expand(spec)
-    assert result.spec.over
-    assert expand(result.spec).spec == result.spec
-    assert not expand(spec.model_copy(update={"dimensions": []})).spec.over
-    assert expand(spec.model_copy(update={"measures": spec.measures * 2})).refused
+    assert result.measures[0].repeats.count == "once" and result.dimensions == spec.dimensions
+    assert expand(result) == result
+    # Another question of it is the document's own average, one row a subject.
+    whole = expand(spec.model_copy(update={"dimensions": []}))
+    assert whole.measures[0].table == "shop.items" and whole.measures[0].repeats is None
+    twice = expand(spec.model_copy(update={"measures": spec.measures * 2}))
+    assert [m.repeats.count for m in twice.measures] == ["once", "once"]
+    # A link no longer proven: never its groups' average counted another way.
     view.joins[0].verification.child_sampled = True
-    assert expand(spec).refused
-    assert expand(result.spec).refused
+    for asked in (spec, result):
+        again = expand(asked)
+        assert again.measures[0].repeats is None
+        with pytest.raises(PlanRefusal):
+            compile_plan(view, again)
 
 
-def test_previous_pair_cannot_fall_back_to_an_unscoped_average():
+def test_a_kept_answer_is_never_counted_as_nothing_settled_it():
+    from core.query.plan import PlanRefusal, compile_plan
     from core.query.spec_attempt import read_held
 
     view, spec = linked()
-    previous = read_held(view, spec, "Average item value by location", may_send_back=False).spec
-    assert previous.over
+    kept = read_held(view, spec, "Average item value by location", may_send_back=False).spec
     view._document_definitions[0].calculation.pair = None
-    assert read_held(view, previous, "", may_send_back=False, replayed=True).refused
-    view._document_definitions = []
-    assert read_held(view, previous, "", may_send_back=False, replayed=True).refused
+    again = read_held(view, kept, "", may_send_back=False, replayed=True)
+    assert "held.changed" in [n.code for n in again.notes]
+    with pytest.raises(PlanRefusal):
+        compile_plan(view, again.spec)
 
 
 @pytest.mark.parametrize(
@@ -291,18 +313,16 @@ def test_names_alone_do_not_establish_a_link(quote):
     assert d.calculation.held is None
 
 
-def test_conflicting_binding_and_extra_filter_are_not_ignored():
-    from core.query.spec import Condition
+def test_a_second_reading_of_the_word_does_not_hide_what_the_document_said():
     from core.query.spec_attempt import read_held
 
     view, spec = linked()
-    filtered = spec.model_copy(
-        update={"filters": [Condition(table="shop.items", column="value", op=">", value="5")]}
-    )
-    assert read_held(view, filtered, "", may_send_back=False).refused
     d = view._document_definitions[0]
     view._document_definitions.append(d.model_copy(update={"calculation": None}))
-    assert read_held(view, spec, "", may_send_back=False).refused
+    for held in (view._document_definitions, view._document_definitions[::-1]):
+        view._document_definitions = held
+        found = read_held(view, spec, "", may_send_back=False).spec
+        assert found.measures[0].repeats.count == "once"
 
 
 @pytest.mark.parametrize(
@@ -671,6 +691,15 @@ def review_example():
     return view, d
 
 
+def decision(view, d, policy):
+    """What the owner decided of the one grouping asked about."""
+    from core.knowledge.document_definitions import ReviewedWeight
+    from core.query.calculation_review import grouping, wordings
+
+    route, _, _ = grouping(view, d)
+    return ReviewedWeight(route=route, policy=policy, wordings=wordings(d))
+
+
 def test_review_asks_about_weight_only_for_a_possible_repeated_pair():
     from core.query.calculation_review import questions
 
@@ -692,63 +721,7 @@ def test_review_asks_about_weight_only_for_a_possible_repeated_pair():
     assert not questions(view, d)
 
 
-def test_reviewed_grouping_replays_only_the_approved_grain():
-    from core.knowledge.document_definitions import ReviewedWeight, for_questions
-    from core.query.calculation_review import grouping
-    from core.query.definitions_read import definition_digest, held_digest
-    from core.query.document_pairs import paired_request
-    from core.query.plan.held import HeldRefused
-    from core.query.spec import Dimension, QuerySpec
-
-    view, d = review_example()
-    route, _, _ = grouping(view, d)
-    h = HeldDefinition.model_validate(d.calculation.held)
-    held = {h.id: h}
-    plain = QuerySpec(answerable=True, measures=[Measure(definition=h.id, label="Cost")])
-    request = plain.model_copy(
-        update={
-            "dimensions": [Dimension(table=route.table, column=route.group_key, label="Warehouse")]
-        }
-    )
-    rows = {
-        "shop.items": [("a", 2), ("b", 8), ("c", None)],
-        "shop.stock": [
-            ("a", "x", 0, "1"),
-            ("b", "x", 1, "2"),
-            ("b", "x", 2, "3"),
-            ("c", "z", 1, "4"),
-        ],
-        "shop.registry": [("a",), ("b",), ("c",)],
-        "shop.warehouses": [("x",), ("z",)],
-    }
-    prior = None
-    digests = set()
-    for policy, expected in (("once", 5), ("each", 6)):
-        d._weight = ReviewedWeight(route=route, policy=policy)
-        view._document_definitions = for_questions(view, [d])
-        assert view._document_definitions
-        assert paired_request(view, plain, held) == (plain, held)
-        spec, values = paired_request(view, request, held)
-        expanded = placed(spec, values).spec
-        assert dict(run(view, expanded, rows)) == {"x": expected, "z": None}
-        assert paired_request(view, expanded, held)[0] == spec
-        assert definition_digest(d) not in digests and held_digest([d]) not in digests
-        digests.update((definition_digest(d), held_digest([d])))
-        if prior:
-            with pytest.raises(HeldRefused):
-                paired_request(view, prior, held)
-        prior = expanded
-        assert not for_questions(view.model_copy(update={"version": 2}), [d])
-        assert not for_questions(view.model_copy(update={"tables": view.tables[:-1]}), [d])
-        assert DocumentDefinition.model_validate_json(d.model_dump_json())._weight is None
-    d._weight = None
-    view._document_definitions = [d]
-    with pytest.raises(HeldRefused):
-        paired_request(view, prior, held)
-
-
-def test_grouped_reading_keeps_writer_declarations_without_swallowing_filters():
-    from core.query.spec import QuerySpec
+def test_grouped_reading_keeps_writer_declarations():
     from core.query.spec_attempt import read_held
 
     view, request = linked()
@@ -762,71 +735,14 @@ def test_grouped_reading_keeps_writer_declarations_without_swallowing_filters():
     }
     request = QuerySpec.model_validate(request.model_dump() | fields)
     first = read_held(view, request, "Average item value for each location", may_send_back=False)
-    assert first.spec.over and not first.refused
+    assert first.spec.measures[0].repeats and not first.refused
     for name in fields:
         assert getattr(first.spec, name) == getattr(request, name)
     assert read_held(view, first.spec, "", may_send_back=False, replayed=True).spec == first.spec
-    filtered = QuerySpec.model_validate(
-        request.model_dump()
-        | {"filters": [{"table": "shop.stock", "column": "location", "op": "=", "value": "x"}]}
-    )
-    assert read_held(view, filtered, "", may_send_back=False).refused
-
-
-@pytest.mark.parametrize("policy,expected", [("once", 5), ("each", 6)])
-def test_reviewed_group_owner_key_keeps_its_join_and_grain(policy, expected):
-    from core.knowledge.document_definitions import ReviewedWeight
-    from core.query.calculation_review import grouping
-    from core.query.document_pairs import paired_request
-    from core.query.plan.held import HeldRefused
-    from core.query.spec import Dimension, QuerySpec
-
-    view, d = review_example()
-    route, _, _ = grouping(view, d)
-    d._weight = ReviewedWeight(route=route, policy=policy)
-    view._document_definitions = [d]
-    h = HeldDefinition.model_validate(d.calculation.held)
-    held = {h.id: h}
-    dim = Dimension(table="shop.warehouses", column="id", label="Warehouse")
-    request = QuerySpec(
-        answerable=True, measures=[Measure(definition=h.id, label="Value")], dimensions=[dim]
-    )
-    rows = {
-        "shop.items": [("a", 2), ("b", 8), ("c", None)],
-        "shop.stock": [
-            ("a", "x", 0, "1"),
-            ("b", "x", 1, "2"),
-            ("b", "x", 2, "3"),
-            ("c", "z", 1, "4"),
-        ],
-        "shop.registry": [("a",), ("b",), ("c",)],
-        "shop.warehouses": [("x",), ("z",)],
-    }
-    for path in ([], [route.group_relation]):
-        dim.via = path
-        spec, values = paired_request(view, request, held)
-        assert spec.over
-        group = spec.over.dimensions[1]
-        assert (group.table, group.column, group.via) == (
-            dim.table,
-            dim.column,
-            [route.group_relation],
-        )
-        expanded = placed(spec, values).spec
-        assert dict(run(view, expanded, rows)) == {"x": expected, "z": None}
-        assert paired_request(view, expanded, held)[0] == spec
-    dim.via = [route.relation]
-    with pytest.raises(HeldRefused):
-        paired_request(view, request, held)
-    dim.via = []
-    view.joins[-1].verification.child_sampled = True
-    with pytest.raises(HeldRefused):
-        paired_request(view, request, held)
 
 
 def test_unique_code_offers_a_reviewed_measure_without_turning_it_into_a_rule():
-    from core.knowledge.document_definitions import ReviewedWeight
-    from core.query.calculation_review import grouping, suggested_average
+    from core.query.calculation_review import suggested_average
     from core.query.definition_choice import document_term, formulas_of
 
     view, d = review_example()
@@ -836,8 +752,7 @@ def test_unique_code_offers_a_reviewed_measure_without_turning_it_into_a_rule():
     d.calculation.held["measures"][0]["column"] = "vt04_value"
     view._document_definitions = [d]
     assert not suggested_average(view, "VT-04")
-    route, _, _ = grouping(view, d)
-    d._weight = ReviewedWeight(route=route, policy="once")
+    d._weight = decision(view, d, "once")
     for text in ("VT-04 평균", "Mean vt04", "各施設のVT\u201104値"):
         assert suggested_average(view, text) == [d]
         assert not formulas_of(view, text)
@@ -851,5 +766,5 @@ def test_unique_code_offers_a_reviewed_measure_without_turning_it_into_a_rule():
     view.terms.clear()
     d.calculation.held["measures"][0]["column"] = "value"
     view.tables[0].columns[1].name = "value"
-    d._weight = ReviewedWeight(route=grouping(view, d)[0], policy="once")
+    d._weight = decision(view, d, "once")
     assert not suggested_average(view, "VT04")

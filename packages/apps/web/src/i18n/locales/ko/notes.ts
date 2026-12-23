@@ -437,6 +437,12 @@ export default {
   figure: {
     document_definition_used:
       "'{{word}}'은(는) 문서 '{{document}}'의 정의(자료 기준, 미승인)로 셌습니다: {{definition}}",
+    repeated_once:
+      "'{{word}}': 한 {{group}}에 같은 {{subject}}이(가) 여러 번 있어도 한 번만 셌습니다. {{by}}",
+    repeated_each:
+      "'{{word}}': 한 {{group}}에 같은 {{subject}}이(가) 여러 번 있으면 있는 횟수만큼 셌습니다. {{by}}",
+    repeated_by_owner: '담당자가 정한 기준입니다.',
+    repeated_by_document: '문서가 정한 기준입니다.',
     document_definition:
       "문서 '{{document}}'에도 '{{word}}'의 정의가 있습니다: {{definition}} 데이터의 지표와 같은지 아직 비교하지 못해, 지표의 정의로 답했습니다.",
     other_definition:

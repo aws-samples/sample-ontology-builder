@@ -99,13 +99,15 @@ class ReadCalculation(BaseModel):
     written_with: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
 
 
-class WeightRoute(BaseModel, frozen=True, extra="forbid"):
-    """The precise grouping an owner can review. Only the server builds this route."""
+class WeightRoute(BaseModel, frozen=True):
+    """The grouping an owner weighs a repeated subject in, as the catalog holds it. Only the
+    server builds one. It says what was decided about, never when it was read: a version of
+    the knowledge, an analysis of the document or a candidate's id is no part of it."""
 
     project: str
-    version: int
-    candidate: str
-    basis: str
+    # The average weighed, as it is computed: its table, its column.
+    average: str
+    # The rows linking subjects to groups: which column names each, and their own key.
     table: str
     subject_reference: str
     subject_key: str
@@ -114,22 +116,31 @@ class WeightRoute(BaseModel, frozen=True, extra="forbid"):
     relation: str
     group_relation: str
     group_scope: str
+    # The physical tables, keys and types of the three, which an id reused names otherwise.
     evidence: str
 
 
-class ReviewedWeight(BaseModel, frozen=True, extra="forbid"):
+class ReviewedWeight(BaseModel, frozen=True):
+    """An owner's decision about one word of a document: what a subject repeated in a group
+    weighs in its average there."""
+
     route: WeightRoute
     policy: Literal["once", "each"]
+    # What the document said of the word each time it was decided (calculation_review.
+    # wordings): the decision holds while the document still says one of them.
+    wordings: list[str]
 
 
 class DocumentDefinition(BaseModel):
     """One document's definition of a word, held against the data's while undecided."""
 
-    # Set only by the registry reader. Never take project decisions from an
-    # extraction, a term payload, or a model's rendering of the document.
+    # The owner's decision, where it holds of this definition on the knowledge read
+    # (calculation_review.weighed). Set from the registry's row alone, never from an
+    # extraction, a term's payload or a model's rendering of the document.
     _weight: ReviewedWeight | None = PrivateAttr(default=None)
-    # Registry lookup only. Never treat this copy as an undecided definition.
-    _adoption_review: bool = PrivateAttr(default=False)
+    # An owner's decision as the registry lists it beside the definitions (weight_reviews.
+    # decided): it names the word it is about and is no definition of it.
+    _decided: ReviewedWeight | None = PrivateAttr(default=None)
     word: str = Field(description="The word as the document writes it")
     meaning: str = Field(description="What the document says it means, its own words")
     kind: Literal["definition", "metric"] = "definition"
@@ -594,11 +605,11 @@ def read_unread(
     (application/documents/documents_before_tables). One kept with another's formula is
     given its own first (as_quoted). On the whole knowledge, never a person's view: one
     naming a column kept from them is then no definition of theirs (scoped, within_view)."""
-    held = [as_quoted(d) for d in held]
-    if not any(unread(d) for d in held):
+    held = [d if d._decided else as_quoted(d) for d in held]
+    if not any(unread(d) for d in held if not d._decided):
         return held
     columns = _columns(whole)
-    return [formulas(whole, d, columns) for d in held]
+    return [d if d._decided else formulas(whole, d, columns) for d in held]
 
 
 # The analysis of its document a definition was read in, as its citation names it
@@ -636,24 +647,18 @@ def for_questions(
 ) -> list[DocumentDefinition]:
     """The documents' definitions a question is read with: those still undecided, as the
     knowledge now holds their metrics (still_held), each word of a document as its newest
-    analysis read it (newest_readings), and those adopted as terms (adopted)."""
-    reviews = {d.candidate_id: d for d in held if d._adoption_review and d.candidate_id}
-    undecided = [d for d in held if not d._adoption_review]
-    found = list(still_held(snapshot, newest_readings(undecided)))
-    for term in adopted(snapshot):
-        if (review := reviews.get(term.candidate_id)) is not None:
-            from core.query.calculation_review import adopted_weight
-
-            if snapshot is None or not (choice := adopted_weight(snapshot, term, review)):
-                continue
-            term._weight = choice
-        found.append(term)
-    if snapshot is None or not any(d._weight for d in found):
+    analysis read it (newest_readings), and those adopted as terms (adopted). An owner's
+    decision listed among them (_decided) is given to each it holds of; one it does not hold
+    of now (its document says something else, its tables are not in this view) is read as
+    one never decided."""
+    decided = {(d.document_id, _norm(d.word)): d._decided for d in held if d._decided}
+    read = newest_readings([d for d in held if d._decided is None])
+    found = [*still_held(snapshot, read), *adopted(snapshot)]
+    if snapshot is None or not decided:
         return found
-    from core.query.calculation_review import current_weight
+    from core.query.calculation_review import weighed
 
-    # Never expose an inaccessible or stale grouping as an ordinary unweighted definition.
-    return [d for d in found if not d._weight or current_weight(snapshot, d)]
+    return [weighed(snapshot, d, decided.get((d.document_id, _norm(d.word)))) for d in found]
 
 
 def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> bool:
@@ -758,20 +763,7 @@ def held_in_view(
     as terms, whose code labels and route rules still read (for_questions); for a person
     of a scope, those of what their view holds alone (scoped): one reading a table or
     column kept from them is no definition of theirs."""
-    view, found = (view, for_questions(view, held)) if whole else scoped(view, held)
-    # The adopted term also carries a textual description. Don't let a later
-    # path fall back to those words when its reviewed calculation is withheld.
-    missing = {d.candidate_id for d in held if d._adoption_review} - {
-        d.candidate_id for d in found if d._weight
-    }
-    if missing:
-        terms = [
-            t
-            for t in view.terms
-            if (t.document_definition or {}).get("candidate_id") not in missing
-        ]
-        view = view.model_copy(update={"terms": terms})
-    return view, found
+    return (view, for_questions(view, held)) if whole else scoped(view, held)
 
 
 def _language_of(labels: Iterable[str]) -> str | None:

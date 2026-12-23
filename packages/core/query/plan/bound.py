@@ -331,6 +331,8 @@ class TimedMeasure:
     count_all_inputs: bool = False
     # Counted over the question's rows, not each group's (definition table measure.overall).
     overall: BoundOverall | None = None
+    # What a subject its rows repeat weighs is decided (spec Repeats): at each of them.
+    weighed: bool = False
 
 
 @dataclass(frozen=True)
@@ -364,6 +366,7 @@ class TimelessMeasure:
     expression: BoundExpression | None = None
     count_all_inputs: bool = False
     overall: BoundOverall | None = None
+    weighed: bool = False
 
 
 BoundMeasure = TimedMeasure | TimelessMeasure

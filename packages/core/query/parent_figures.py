@@ -14,7 +14,8 @@ the breakdown (drill-across). BIRD-Interact s2 (2026-12-07): of 422 QuerySpec an
 runs replayed on their knowledge, the 14 read so were all wrong, none of the 200 right ones.
 
 A sum is not refused: a parent's value summed over its child's rows is also what a unit price
-summed over its sales makes. A published metric is as published.
+summed over its sales makes. A published metric is as published. A document's average whose
+repeated subject the document or its owner said the weight of (spec Repeats) is as decided.
 """
 
 from collections.abc import Iterator
@@ -84,7 +85,7 @@ def _parent_read(spec: BoundSpec, measure: BoundMeasure) -> BoundTable | None:
     """The parent whose columns alone an average reads over the counted table's rows, when
     no group is one row of the counted table, nor one parent row beside a breakdown of its
     own."""
-    if measure.agg != "avg" or measure.metric:
+    if measure.agg != "avg" or measure.metric or measure.weighed:
         return None
     shaped = (measure.window, measure.gap, measure.between, measure.by, measure.overall)
     if any(shaped) or measure.rows_in or measure.divided_by is not None:

@@ -59,6 +59,7 @@ from core.query.call_ended import called, ended
 from core.query.chosen_call import one_call
 from core.query.context import converse_within
 from core.query.data_availability import shown_availability
+from core.query.document_pairs import how_counted
 from core.query.execution_trace import mark
 from core.query.grounding import catalog_context
 from core.query.knowledge_use import given as knowledge_given
@@ -269,10 +270,16 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         for m in snapshot.metrics
         if m.status == "valid" and m.table in offered
     ]
+
+    def said(table: str, column: str) -> str:
+        return str(column_property(snapshot, table, column))
+
     terms = [
         {
             "term": t.term,
             "meaning": t.meaning,
+            # What was settled of a subject its average repeats (query/document_pairs.py).
+            **({"counted": how} if (how := how_counted(snapshot, t, said)) else {}),
             # The asker's scope, required where the question names no other
             # (query/sparql/defaulted).
             **({"default_filter": True} if t.default_filter else {}),
