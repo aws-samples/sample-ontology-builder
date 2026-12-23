@@ -474,6 +474,32 @@ def test_i5_a_figure_that_does_not_add_up_is_not_shared_run_or_summed():
     bug("bug.additive", check_i5, along)
 
 
+def test_i5_a_figure_left_unknown_by_a_missing_value_is_not_added_over_groups():
+    """A total over the groups would leave out the group whose figure is unknown
+    (measure.when_missing); beside one figure of the same group, the sum is empty with it."""
+    by_status = Dimension(table="dw.orders", column="status", label="s")
+    share = Measure(label="비중", derive=Derived(op="share", of=0))
+    running = Measure(label="누적", derive=Derived(op="running_total", of=0))
+    both = Measure(label="합", derive=Derived(op="sum", of=0, other=1))
+    counted = Measure(table="dw.orders", aggregation="count", label="건수")
+    by_day = {"period": JULY.model_copy(update={"column": ORDERED_ON})}
+    for asked, others, fields, refused in (
+        (share, [], {"dimensions": [by_status]}, True),
+        (running, [], by_day, True),
+        (both, [counted], {"dimensions": [by_status]}, False),
+    ):
+        _, plan = derived_plan(asked, measures=[amount(), *others], **fields)
+        check_i5(plan)
+        grouped = next(n for n in walk(plan) if isinstance(n, Aggregate))
+        first, *rest = grouped.measures
+        unknown = replace(first, measure=replace(first.measure, whole=True))
+        changed = _anywhere(plan, grouped, replace(grouped, measures=(unknown, *rest)))
+        if refused:
+            bug("bug.additive", check_i5, changed)
+        else:
+            check_i5(changed)
+
+
 def _lookback(**fields):
     """A month's figure beside the month before (a Combine), and its parts."""
     bound, plan = derived_plan(
