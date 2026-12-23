@@ -122,32 +122,49 @@ def _measure(
         base = None
     if base is None:
         return None
-    # A tree of conditions (cond.tree) is one condition of the rows counted, as written.
+    return base[0], base[1], base[2] | _conditions(measure)
+
+
+def _conditions(asked: Measure | QuerySpec | InnerQuery) -> frozenset[str]:
+    """What a figure, or a whole question, holds its rows to, as written: a tree of
+    conditions (cond.tree) is one condition of the rows counted."""
     own = {
         _condition(f.table, f) if isinstance(f, Condition) else f"tree {f.model_dump_json()}"
-        for f in measure.filters
+        for f in asked.filters
     }
-    own |= {f"rows_in {r.model_dump_json()}" for r in measure.rows_in}
-    return base[0], base[1], base[2] | frozenset(own)
+    return frozenset(own | {f"rows_in {r.model_dump_json()}" for r in asked.rows_in})
 
 
-def _within(snapshot: KnowledgeSnapshot, numerator: _Counted, denominator: _Counted) -> bool:
+def _asked_of_all(asked: QuerySpec | InnerQuery) -> frozenset[str]:
+    """The question's own conditions, those every figure of it holds its rows to, in each
+    form a figure's own are written in (_measure: a count of rows keeps the whole of one)."""
+    return _conditions(asked) | {f.model_dump_json(exclude_defaults=True) for f in asked.filters}
+
+
+def _within(
+    snapshot: KnowledgeSnapshot,
+    numerator: _Counted,
+    denominator: _Counted,
+    of_all: frozenset[str],
+) -> bool:
     """Whether the numerator's subjects are some of the denominator's: the same subjects
     under every condition the denominator has and more; or, of another table's rows, those
     of the subjects the denominator counts (its table the concept's instances) that every
     condition of it holds of too: the tickets a gate let in, over the tickets sold, both
     of those paid for (2026-12-23: read as a number, 0.5 under "attendance percentage",
-    and passed on by its review for no percentage)."""
-    if numerator[0] != denominator[0]:
+    and passed on by its review for no percentage). A condition of the whole question
+    (`of_all`) is one of both, whichever writes it again (2026-12-24: the paid tickets of a
+    metric of them, over the scans of a question asked of paid tickets only)."""
+    if numerator[0] != denominator[0] or not denominator[2] <= numerator[2] | of_all:
         return False
     if numerator[1] == denominator[1]:
-        return denominator[2] < numerator[2]
+        return bool(numerator[2] - denominator[2])
     whole = any(
         f"concept:{c.name}" == denominator[0]
         and any(b.table == denominator[1] and b.identity for b in c.bindings)
         for c in snapshot.concepts
     )
-    return whole and denominator[2] <= numerator[2]
+    return whole
 
 
 def _parts(
@@ -179,11 +196,11 @@ def _measure_at(spec: QuerySpec, columns: list[str], index: int) -> Measure | No
 def _reading(
     snapshot: KnowledgeSnapshot,
     measure: Measure,
-    measures: list[Measure],
+    asked: QuerySpec | InnerQuery,
     inner: InnerQuery | None,
 ) -> Reading:
-    """How one figure reads, among the `measures` its derive names, over `inner` when it
-    takes an inner query's figure (module docstring)."""
+    """How one figure reads, among the measures of the question `asked` its derive names,
+    over `inner` when it takes an inner query's figure (module docstring)."""
     op = measure.derive.op if measure.derive is not None else None
     if op in ("share", "change_rate") or op in FRACTION_PLACES:
         return "percent"
@@ -192,10 +209,12 @@ def _reading(
         at = int(taken[1])
         if measure.aggregation not in _AMONG or at >= len(inner.measures):
             return "number"
-        return _reading(snapshot, inner.measures[at], inner.measures, None)
-    parts = _parts(snapshot, measure, measures)
+        return _reading(snapshot, inner.measures[at], inner, None)
+    parts = _parts(snapshot, measure, asked.measures)
     numerator, denominator = parts if parts is not None else (None, None)
-    share = numerator and denominator and _within(snapshot, numerator, denominator)
+    if numerator is None or denominator is None:
+        return "number"
+    share = _within(snapshot, numerator, denominator, _asked_of_all(asked))
     return "percent" if share else "number"
 
 
@@ -206,9 +225,7 @@ def spec_readings(
     found: list[Reading] = []
     for index in range(len(columns)):
         measure = _measure_at(spec, columns, index)
-        found.append(
-            "" if measure is None else _reading(snapshot, measure, spec.measures, spec.over)
-        )
+        found.append("" if measure is None else _reading(snapshot, measure, spec, spec.over))
     return found
 
 

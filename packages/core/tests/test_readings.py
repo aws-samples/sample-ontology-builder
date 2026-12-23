@@ -345,6 +345,59 @@ def test_a_column_added_up_under_more_conditions_is_a_share_of_its_whole():
     assert _ratio_of(data, earlier, added("cost")) == "number"
 
 
+def test_a_condition_the_whole_question_holds_is_one_of_both_figures():
+    # Asked of the paid tickets only, the sold ones by a figure of the paid: the scans are
+    # of paid ones too, though only the question says so. Read as a number, 0.75 stood
+    # under "attendance percentage" and the review passed the answer on.
+    from core.query.spec import Condition, RowsIn
+
+    data, scanned, sold = _gated(paid_for=False)
+    [paid] = sold.filters
+    ratio = Measure(label="Ratio", derive=Derived(op="ratio", of=0, other=1))
+
+    def reads(part: Measure, whole: Measure, **asked) -> str:
+        spec = QuerySpec(answerable=True, measures=[part, whole, ratio], **asked)
+        return spec_readings(data, spec, [part.label, whole.label, "Ratio"])[-1]
+
+    assert reads(scanned, sold) == "number"
+    assert reads(scanned, sold, filters=[paid]) == "percent"
+    unpaid = paid.model_copy(update={"value": "no"})
+    assert reads(scanned, sold, filters=[unpaid]) == "number"
+    # So over an inner query, whose own conditions its figures hold.
+    inner = InnerQuery(
+        dimensions=[Dimension(table="d.scan", column="ticket_id", label="Ticket")],
+        measures=[scanned, sold, ratio],
+        filters=[paid],
+    )
+    averaged = Measure(table="over", column="m2", aggregation="avg", label="Average")
+    spec = QuerySpec(answerable=True, over=inner, measures=[averaged])
+    assert spec_readings(data, spec, ["Average"]) == ["percent"]
+    bare = spec.model_copy(update={"over": inner.model_copy(update={"filters": []})})
+    assert spec_readings(data, bare, ["Average"]) == ["number"]
+
+    # Rows counted, of one table: the part has a condition of its own beside the shared one,
+    # written as a count's own are. With none of its own it is the whole again, no part.
+    def rows(*filters, **more) -> Measure:
+        return Measure(
+            label="+".join([*(f.column for f in filters), *more, "rows"]),
+            table="d.gadget",
+            aggregation="count",
+            filters=list(filters),
+            **more,
+        )
+
+    data = known(ALL)
+    on = Condition(table="d.gadget", column="state", op="=", value="on")
+    kept = on.model_copy(update={"column": "country", "value": "KR"})
+    assert reads(rows(on), rows(kept)) == "number"
+    assert reads(rows(on), rows(kept), filters=[kept]) == "percent"
+    assert reads(rows(), rows(kept), filters=[kept]) == "number"
+    paying = RowsIn(table="d.signup")
+    held = rows(rows_in=[paying])
+    assert reads(rows(on), held) == "number"
+    assert reads(rows(on), held, rows_in=[paying]) == "percent"
+
+
 def test_a_metric_adding_a_column_up_is_a_share_s_part_as_the_column_is():
     whole = metric("d.gadget", "spent", "비용", aggregation="sum").model_copy(
         update={"target_column": "cost"}
