@@ -442,6 +442,73 @@ def test_the_unit_a_question_says_picks_the_figure_in_it(units, word, question):
         assert namesake_choice(data, read(mine), said)[1] is not None
 
 
+def _reading(*metrics: MetricKnowledge) -> QuerySpec:
+    measures = [Measure(metric=m.id, label=m.label) for m in metrics]
+    return QuerySpec(answerable=True, measures=measures)
+
+
+@pytest.mark.parametrize(
+    "units, word, question",
+    [
+        # What the question keeps, or how far back it looks, is no unit of the figure's.
+        (("minutes", "hours"), "watch time", "How long is watch time for shows under 30 minutes?"),
+        (("days", "hours"), "use", "What was the use in the last 7 days?"),
+        (("minutes", "hours"), "시청 시간", "30 minutes 이내인 영상의 시청 시간은?"),
+        (("minutes", "hours"), "시청 시간", "30분 이내인 영상의 시청 시간은?"),
+        (("USD", "KRW"), "매출", "1,000USD 이상인 주문의 지난달 매출은?"),
+        (("minutes", "hours"), "視聴時間", "30 minutes 以内の動画の視聴時間は？"),  # noqa: RUF001
+        (("minutes", "hours"), "視聴時間", "30分以内の動画の視聴時間は？"),  # noqa: RUF001
+        (("minutes", "hours"), "視聴時間", "長さが30 minutes以内の動画の視聴時間は？"),  # noqa: RUF001
+        (("USD", "JPY"), "売上", "1,000 USD 以上の注文の先月の売上は？"),  # noqa: RUF001
+    ],
+)
+def test_the_unit_of_an_amount_the_question_says_picks_no_figure(units, word, question):
+    data, members = _sold(word, *units)
+    assert metric_asked(data, question) is not None
+    for m in members:
+        assert metric_choice(data, _reading(m), question)[1] is not None
+        assert namesake_choice(data, _reading(m), question)[1] is not None
+
+
+@pytest.mark.parametrize(
+    "units, word, question",
+    [
+        (("USD", "KRW"), "revenue", "What was the revenue last month in KRW, not in USD?"),
+        (("USD", "KRW"), "매출", "지난달 매출을 USD 말고 KRW로?"),
+        (("USD", "JPY"), "売上", "先月の売上を USD ではなく JPY で？"),  # noqa: RUF001
+    ],
+)
+def test_two_units_said_pick_neither_figure(units, word, question):
+    data, members = _sold(word, *units)
+    # The spec reads which is meant, or both; of one alone, it is asked.
+    assert metric_asked(data, question) is None
+    for m in members:
+        assert metric_choice(data, _reading(m), question)[1] is not None
+        assert namesake_choice(data, _reading(m), question)[1] is not None
+    assert metric_choice(data, _reading(*members), question)[1] is None
+    assert namesake_choice(data, _reading(*members), question)[1] is None
+
+
+@pytest.mark.parametrize(
+    "units, word, question",
+    [
+        # A date before it is no amount of it, and an amount's unit no other figure's.
+        (("USD", "KRW"), "revenue", "What was the 2026 USD revenue?"),
+        (("USD", "KRW"), "revenue", "What was the Q3 USD revenue?"),
+        (("USD", "KRW"), "매출", "7월 USD 매출은?"),
+        (("USD", "JPY"), "売上", "7月の USD 売上は？"),  # noqa: RUF001
+        (("minutes", "days"), "use", "Total use in minutes over the last 7 days?"),
+        (("minutes", "hours"), "시청 시간", "2 hours 이상인 영상의 시청 시간은 몇 minutes?"),
+    ],
+)
+def test_a_unit_the_question_asks_for_still_picks_the_figure_in_it(units, word, question):
+    data, [mine, other] = _sold(word, *units)
+    assert metric_asked(data, question) is None
+    assert metric_choice(data, _reading(mine), question) == (_reading(mine), None)
+    assert namesake_choice(data, _reading(mine), question) == (_reading(mine), None, None)
+    assert metric_choice(data, _reading(other), question)[1] is not None
+
+
 def test_a_unit_both_are_named_by_tells_neither():
     data, [mine, _] = _sold("revenue", "USD", "KRW")
     data.metrics[1].synonyms.append("USD")

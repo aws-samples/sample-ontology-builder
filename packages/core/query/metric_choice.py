@@ -248,19 +248,37 @@ def _told_apart(
     )
 
 
+# An amount right before a unit ("30 minutes", "1,000 usd", "3-5 days"): it measures something
+# of the question's own. A year is none ("2026 usd revenue").
+_AMOUNT = re.compile(r"(?<![a-z0-9_.,])(?!(?:19|20)\d\d\s*$)\d[\d.,]*\+?\s*$")
+
+
+def _units_said(
+    members: Sequence[MetricKnowledge], said: str, tables: Mapping[str, TableKnowledge]
+) -> set[str]:
+    """Those of `members` whose unit the question (`said`, normalised) says: the one its label
+    ends with, by which none of the others is called ("USD revenue" of the revenue in USD and
+    the one in KRW). An amount's unit is the amount's ("shows under 30 minutes", "the last 7
+    days"), whatever the figure is in."""
+    found = set()
+    for m in members:
+        others = set().union(*(names_of(o) for o in members if o.id != m.id))
+        for unit in names_of(m) - figure_names(m, tables) - others:
+            if any(not _AMOUNT.search(said[:at]) for at in _occurrences(unit, said)):
+                found.add(m.id)
+    return found
+
+
 def _unit_said(
     m: MetricKnowledge,
     others: Iterable[MetricKnowledge],
     said: str,
     tables: Mapping[str, TableKnowledge],
 ) -> bool:
-    """Whether the question (`said`, normalised) says the unit `m`'s label ends with, which
-    none of `others` is called by ("USD revenue" of the revenue in USD and the one in KRW). A
-    unit names no figure (name_collisions.figure_names), so it is never the word asked
-    about; beside one, it says which."""
-    unit = names_of(m) - figure_names(m, tables)
-    theirs = set().union(*(names_of(o) for o in others))
-    return any(_occurrences(u, said) for u in unit - theirs)
+    """Whether the question says `m`'s unit and none of `others`'. A unit names no figure
+    (name_collisions.figure_names), so it is never the word asked about; beside one, it says
+    which. Two of them said leave it open ("in KRW, not USD")."""
+    return _units_said([m, *others], said, tables) == {m.id}
 
 
 def _condition_said(
@@ -358,6 +376,8 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
             for m in members
         ):
             continue
+        if len(_units_said(members, said, tables)) > 1:
+            continue  # both may be asked for, or one and not the other: the spec reads which
         if any(
             len(n) > len(collision.word) and collision.word in n and _occurrences(n, said)
             for m in valid.values()
