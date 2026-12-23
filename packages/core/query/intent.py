@@ -52,6 +52,11 @@ def system_all() -> str:
     return text("query/intent/system-all")
 
 
+# What the writer is told of the documents' statements, sent with them alone: how any path
+# reads them, and how a spec writes what they give.
+DOCUMENT_RULES = ("query/semantics/document-rules", "query/intent/document-figures")
+
+
 def system() -> str:
     """The prompt of knowledge that shows neither (as before them)."""
     return without(
@@ -62,7 +67,7 @@ def system() -> str:
         "query/intent/held-definitions",
         "query/intent/held-measures",
         "query/intent/concepts",
-        "query/semantics/document-rules",
+        *DOCUMENT_RULES,
     )
 
 
@@ -79,7 +84,7 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
         *([] if (held := shown_held(snapshot)) else ["query/intent/held-definitions"]),
         *([] if over_many_rows(held.values()) else ["query/intent/held-measures"]),
         *([] if concept_columns(snapshot) else ["query/intent/concepts"]),
-        *([] if snapshot._document_rules else ["query/semantics/document-rules"]),
+        *([] if snapshot._document_rules else DOCUMENT_RULES),
     ]
     sent = without("query/intent/system-all", *left_out)
     if snapshot.identifier_format == "scoped-v1":

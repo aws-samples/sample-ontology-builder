@@ -221,7 +221,13 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # two totals of 30 turns were broken down by grower with every statement given).
         # Repinned 2026-12-24: a figure a document calls unknown while one of its values is
         # missing is `when_missing` (measure.when_missing).
-        == "c05520c30f51b677565b545dea9cae03398a70706eee90178b5f5b9d6fa33eb6"
+        # Repinned 2026-12-24: a word a document defines is settled by it and never asked
+        # back, two documents defining it apart are (also_defined_in), and those tied with
+        # the last place are shown where the document says so; how a spec writes what they
+        # give is its writer's alone (query/intent/document-figures). Measured on six
+        # businesses read for the first time: 7 of 36 turns were asked back, 4 of them a word
+        # their documents define.
+        == "e91c6b716d9d436ff820b3760742a80536690a506fcbafd850f5ab1afb303f03"
     )
 
 

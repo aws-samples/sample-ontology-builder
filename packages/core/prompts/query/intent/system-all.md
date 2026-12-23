@@ -78,7 +78,7 @@ missing: a confident guess becomes a wrong number a person trusts.
   table can choose different relationships. When the role is not stated, leave `via`
   empty: the host uses a unique path or asks the person to choose among ambiguous
   relationships. Never infer the role from coverage, join order, or path length.
-{{> query/intent/concepts}}{{> query/semantics/document-rules}}- When one table answers the question as asked (a total over every value of a column
+{{> query/intent/concepts}}{{> query/semantics/document-rules}}{{> query/intent/document-figures}}- When one table answers the question as asked (a total over every value of a column
   the question does not narrow), answer from it and state the assumption in `reason`;
   ask back only when the choice would change the number and nothing favors one table.
   Tables of one kind kept per product (one per game, per service) beside a common table
