@@ -227,7 +227,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # give is its writer's alone (query/intent/document-figures). Measured on six
         # businesses read for the first time: 7 of 36 turns were asked back, 4 of them a word
         # their documents define.
-        == "e91c6b716d9d436ff820b3760742a80536690a506fcbafd850f5ab1afb303f03"
+        # Repinned 2026-12-24: that word in another language, spelling or form is that word.
+        # Of the 7 asked back, two were answered right by the spec that was not run: "end of
+        # May" of a guide's month-end, "utilisation" of one written in Korean.
+        == "efcfa162f53fbacb4948d10ff02da106403c33f70c3b19ccd0c696403570abe1"
     )
 
 
