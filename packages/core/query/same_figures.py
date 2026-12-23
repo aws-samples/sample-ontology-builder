@@ -6,9 +6,11 @@ weight on the wrong column would pass.
 
 The rows (`_Rows`) hold, for each column either calculation reads, the values that tell its
 readings apart: on both sides of every number it is compared with, each value a condition or
-a mapping names and one none does, and numbers spread over sizes. A row holds a value in
-every column: what a figure is where a value is missing the words seldom say, and it is not
-decided here. A calculation that uses what is not computed here (Uncomputed) is the same
+a mapping names and one none does, and numbers spread over sizes. A date is the minutes to it.
+A row holds a value in every column but one a calculation asks of whether it holds any: what a
+figure is where a value is missing the words seldom say, and where neither does it is not
+decided here; where one does, some rows hold none (a rule that a stay of no head count is left
+out: 2026-12-24). A calculation that uses what is not computed here (Uncomputed) is the same
 only as one written the same (core.query.plan.held.canonical).
 """
 
@@ -20,8 +22,10 @@ from typing import Any
 
 from core.query.plan.held import _walk, canonical
 from core.query.spec import (
+    Between,
     Condition,
     ConditionTree,
+    DatePoint,
     Expression,
     Mapped,
     Measure,
@@ -29,7 +33,7 @@ from core.query.spec import (
 )
 
 Key = tuple[str, str]
-Value = float | str
+Value = float | str | None
 Row = dict[Key, Value]
 
 # How many sets of rows two calculations are computed on, and the rows of a table in one:
@@ -39,6 +43,10 @@ _ROWS = 40
 # Sizes a number is taken from, beside those around the numbers it is compared with.
 _SIZES = (0.05, 0.4, 0.9, 1.3, 2.5, 7.0, 11.0, 26.0, 70.0, 130.0, 480.0, 1900.0, 26000.0)
 _NONE_NAMED = "\x00none of those named"
+# Of a column asked of whether it holds a value, the share of rows that hold none.
+_MISSING = 0.2
+# The minutes of a unit a time is told in.
+_MINUTES = {"minute": 1.0, "hour": 60.0, "day": 1440.0}
 
 
 class Uncomputed(Exception):
@@ -97,6 +105,8 @@ class _Column:
     number: bool = False
     # Counted by its different values: some rows hold the same one.
     repeats: bool = False
+    # Asked of whether it holds a value: some rows hold none.
+    missing: bool = False
 
 
 class _Rows:
@@ -119,6 +129,10 @@ class _Rows:
             self._at(m.column.table, m.column.column).number = True
         elif isinstance(m, Mapped):
             self._at(m.table, m.column).words |= {str(n.value) for n in m.numbers}
+        elif isinstance(m, DatePoint):
+            self._at(m.table, m.column).number = True
+        elif isinstance(m, Condition) and m.op in ("is null", "is not null"):
+            self._at(m.table, m.column).missing = True
         elif isinstance(m, Condition):
             at = self._at(m.table, m.column)
             for v in m.value if isinstance(m.value, list) else [m.value]:
@@ -152,6 +166,8 @@ class _Rows:
         return self._made[table]
 
     def _value(self, column: _Column, at: random.Random) -> Value:
+        if column.missing and at.random() < _MISSING:
+            return None
         if column.words and not column.number:
             return at.choice([*sorted(column.words), *map(str, sorted(column.near)), _NONE_NAMED])
         if column.repeats:
@@ -212,6 +228,17 @@ _COMPARED: dict[str, Callable[[Any, Any], bool]] = {
 }
 
 
+def _lasted(between: Between, row: Row) -> float | None:
+    """The time between two dates of a row; not one picked among other rows."""
+    ends = (between.start, between.end)
+    if any(p.pick or p.filters or p.per for p in ends):
+        raise Uncomputed("picked date")
+    start, end = (_as_number(row[p.table, p.column]) for p in ends)
+    if start is None or end is None:
+        return None
+    return (end - start) / _MINUTES[between.unit]
+
+
 def _holds(c: Condition | ConditionTree, row: Row) -> bool:
     if isinstance(c, Condition):
         return _condition(c, row[c.table, c.column])
@@ -226,18 +253,20 @@ def _holds(c: Condition | ConditionTree, row: Row) -> bool:
         b = c.compared.value if c.compared.other is None else _number(c.compared.other, row)
         return a is not None and b is not None and _COMPARED[c.compared.op](a, b)
     if c.columns is not None:
-        a_, b_ = c.columns.column, c.columns.other
-        return _COMPARED[c.columns.op](row[a_.table, a_.column], row[b_.table, b_.column])
+        one, two = (row[x.table, x.column] for x in (c.columns.column, c.columns.other))
+        return one is not None and two is not None and _COMPARED[c.columns.op](one, two)
     raise Uncomputed("condition")
 
 
 def _condition(c: Condition, held: Value) -> bool:
     if c.op == "is null":
-        return False
+        return held is None
     if c.op == "is not null":
-        return True
+        return held is not None
     if c.code_set is not None or c.op in ("like", "not like"):
         raise Uncomputed(c.op)
+    if held is None:  # in no comparison's rows, in a complement's
+        return c.op in ("!=", "not in")
     values = c.value if isinstance(c.value, list) else [c.value]
     pairs = [_paired(held, v) for v in values]
     if c.op == "in":
@@ -276,11 +305,13 @@ def _figure(measures: Sequence[Measure], at: int, rows: _Rows) -> float | None:
             raise Uncomputed(m.aggregation)
         order = sorted(kept, key=lambda r: str(r[m.table or "", m.by or ""]))
         return _as_number(order[0 if m.aggregation == "first" else -1][m.table, m.column])
-    if m.aggregation == "count" and m.column is None and m.expression is None:
+    if m.aggregation == "count" and m.column is None and m.expression is None and not m.between:
         return float(len(kept))
     if m.aggregation == "count_distinct" and m.column is not None:
-        return float(len({r[m.table, m.column] for r in kept}))
-    if m.expression is not None:
+        return float(len({r[m.table, m.column] for r in kept} - {None}))
+    if m.between is not None:
+        values = [_lasted(m.between, r) for r in kept]
+    elif m.expression is not None:
         values = [_number(m.expression, r) for r in kept]
     elif m.column is not None:
         values = [_as_number(r[m.table, m.column]) for r in kept]

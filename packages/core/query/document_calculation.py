@@ -9,15 +9,26 @@ over rows, columns of two tables: each of which a QuerySpec computes already. Wh
 missing is the words written in its fields before a question asks, so that the question's
 writer refers to the calculation by id and never writes it out.
 
-The model writes, and code decides (`read`). It is given the document's words, the other
-definitions they name and the catalog, never a question. What it wrote is kept only where:
+A figure's own sentence is seldom all that says how it is computed: which rows count, what a
+missing value is taken for, that a second scan moves nothing stand elsewhere in the document,
+and what its codes mean in a table of them (of 27 definitions of six businesses, one was
+computed by its own sentence: 2026-12-24). The rules that bear on it are given with it
+(core.documents.definition_rules), and the catalog with the names the documents give its codes.
 
-- every number it writes is one the words write, and every number the words write is in it
-  or in a clause it quotes exactly as no part of the calculation (`_numbers`); where code
-  reads the written formula itself, both compute one value (`_formula`);
+The model writes, and code decides (`read`). It is given the document's words, the other
+definitions they name, the rules and the catalog, never a question. What it wrote is kept only
+where:
+
+- every rule given is answered, by its number: carried out by the calculation, the question's
+  to say (its period, its groups, how it is shown), or of no effect on the number; one that has
+  an effect and is not written leaves the definition its words (`_unanswered`, `_unwritten`);
+- every number it writes is one the words write, or a rule it carries out, and every number the
+  words write is in it or in a clause it quotes exactly as no part of the calculation
+  (`_numbers`); where code reads the written formula itself, both compute one value (`_formula`);
 - every column and table the written formula names is read by it, a key aside: a key is the
   group the words compute it for, which is the question's to say (`_names`);
-- every value it reads as a number, or keeps rows by, is one the words write (`_values`);
+- every value it reads as a number, or keeps rows by, is one the words write, or a code the
+  documents name with the words quoted that mean it (`_values`);
 - the compiler computes it on the catalog (`unbound`), through relations the words leave no
   choice of: of several, which one is its owner's to say (`_relations`);
 - a second reading, made with no sight of the first, computes the same (core.query.
@@ -28,8 +39,9 @@ open is not: the model says what is missing and the question its owner would hav
 (ReadCalculation.lacks), and the definition stays its words, as before.
 
 What was read is kept with the definition (DocumentDefinition.calculation) and given to a
-question only as it still stands (`as_read`): the knowledge a question reads binds it, and
-every other definition whose calculation stands in it says what it said then.
+question only as it still stands (`as_read`): the knowledge a question reads binds it, every
+other definition whose calculation stands in it says what it said then, and another document
+whose rules it was read with is still in the analysis they are of.
 """
 
 import hashlib
@@ -45,12 +57,14 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from core.analysis.interpret import Aggregation
 from core.bedrock import EXPLORING_ANSWER_TOKENS
+from core.documents.definition_rules import Rule
 from core.knowledge.definition_structure import _counts_rows
 from core.knowledge.document_definitions import (
     CalculationLack,
     DocumentDefinition,
     PairWords,
     ReadCalculation,
+    analysis_of,
 )
 from core.knowledge.identifiers import canonical_tables, physical_ids
 from core.knowledge.json_columns import with_field_columns
@@ -66,6 +80,7 @@ from core.query.plan.expression import exact
 from core.query.plan.held import _walk, literals, said_numbers, written_numbers
 from core.query.same_figures import conditions_alike, figures_alike, measures_alike
 from core.query.spec import (
+    Between,
     Case,
     Condition,
     ConditionTree,
@@ -106,6 +121,14 @@ def as_read(
     for o in others:
         now.setdefault(o.word, set()).add(says(o))
     if any(now.get(word) != {said} for word, said in d.calculation.written_with.items()):
+        return None
+    read_in = d.calculation.rules_of
+    if any(
+        o.word in d.calculation.written_with
+        and o.document_id in read_in
+        and analysis_of(o) != read_in[o.document_id]
+        for o in others
+    ):
         return None
     return held if unbound(snapshot, held) is None else None
 
@@ -157,6 +180,30 @@ class LeftOut(BaseModel):
     why: Literal["how_a_result_is_read", "example", "range_of_a_value", "part_of_a_name", "note"]
 
 
+class RuleUse(BaseModel):
+    """What the calculation does with one of the rules given."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    n: int = Field(description="the number of the rule")
+    use: Literal["computed", "asked", "unchanged", "unwritten"] = Field(
+        description="computed: the calculation does what it says. asked: the question's to say "
+        "(the period or group a row is in, which groups are shown and how). unchanged: the "
+        "number is the same without it. unwritten: it changes the number and is not written"
+    )
+
+
+class CodeSaid(BaseModel):
+    """A code of the catalog, and the words that mean it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    table: str
+    column: str
+    value: str = Field(description="the code, as the column holds it")
+    words: str = Field(description="the words that mean it, copied exactly")
+
+
 class Made(BaseModel):
     """A figure made from two of the measures before it."""
 
@@ -183,6 +230,10 @@ class Aggregate(BaseModel):
     expression: Expression | None = Field(
         default=None, description="in place of `column`: a number computed on each row first"
     )
+    between: Between | None = Field(
+        default=None,
+        description="in place of `column`: the time from one date of each row to another",
+    )
     by: str | None = Field(
         default=None, description="of first and last: the column of that table they are ordered by"
     )
@@ -202,6 +253,7 @@ class Aggregate(BaseModel):
             table=self.table,
             column=self.column,
             expression=self.expression,
+            between=self.between,
             by=self.by,
             filters=self.filters,
             denominator_scope=self.denominator_scope,
@@ -230,6 +282,10 @@ class Reading(BaseModel):
     pair: PairWords | None = Field(
         default=None,
         description="Explicitly once per subject per group. Omit for ordinary grouping.",
+    )
+    rules: list[RuleUse] = Field(default=[], description="every rule given, by its number")
+    codes: list[CodeSaid] = Field(
+        default=[], description="each code used that the words do not write as the code itself"
     )
     left_out: list[LeftOut] = []
     missing: list[CalculationLack] = []
@@ -281,21 +337,23 @@ def read(
     d: DocumentDefinition,
     others: Sequence[DocumentDefinition],
     shown: str,
+    rules: Sequence[Rule] = (),
 ) -> ReadCalculation:
     """`d`'s words read onto `snapshot` (module doc): held where two readings hold and
     compute one thing, else why not and what its owner is to say. `others`: the project's
     other definitions; those its words name are given to the model beside it. `shown`: the
-    catalog as the model reads it (catalog_text)."""
+    catalog as the model reads it (catalog_text). `rules`: those that bear on it
+    (definition_rules), none for a document whose rules were not read."""
     view = with_field_columns(snapshot)
     named = named_in(snapshot, d, others)
 
     def ask(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
         return _asked(client, model_id, shown, messages)
 
-    first = _once(ask, view, d, named)
+    first = _once(ask, view, d, named, rules)
     if first.held is None:
         return first
-    second = _once(ask, view, d, named, check_repeats=first.pair is not None)
+    second = _once(ask, view, d, named, rules, check_repeats=first.pair is not None)
     if second.held is None:
         return second
     a, b = (HeldDefinition.model_validate(x.held) for x in (first, second))
@@ -362,15 +420,21 @@ def _once(
     view: KnowledgeSnapshot,
     d: DocumentDefinition,
     named: Sequence[DocumentDefinition],
+    rules: Sequence[Rule],
     *,
     check_repeats: bool = False,
 ) -> ReadCalculation:
     """One reading, its faults told once."""
-    given = {
+    given: dict[str, Any] = {
         "word": d.word,
         "definition": own_words(d),
         "others": [{"word": o.word, "definition": own_words(o)} for o in named],
     }
+    if rules:
+        given["rules"] = [
+            {"n": n, "says": r.says} | ({"quote": r.quote} if r.quote else {})
+            for n, r in enumerate(rules, 1)
+        ]
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": json.dumps(given, ensure_ascii=False)}]}
     ]
@@ -384,7 +448,7 @@ def _once(
         wrote = ask(messages)
         if wrote is None:
             return ReadCalculation(why="unwritten")
-        found = held_to_words(view, d, named, wrote)
+        found = held_to_words(view, d, named, wrote, rules)
         if isinstance(found, ReadCalculation):
             if found.pair is not None:
                 # A repeated first answer cannot itself confirm the counterfactual.
@@ -444,6 +508,7 @@ def held_to_words(
     d: DocumentDefinition,
     named: Sequence[DocumentDefinition],
     wrote: dict[str, Any],
+    rules: Sequence[Rule] = (),
 ) -> ReadCalculation | list[Fault]:
     """What the model wrote of `d` as a calculation held (or what it says is missing), or
     every fault of it. `view`: the knowledge with its JSON fields as columns."""
@@ -462,6 +527,11 @@ def held_to_words(
     written_with = {o.word: says(o) for o in named}
     if reading.kind == "none" or reading.missing:
         return ReadCalculation(why="open", lacks=reading.missing, written_with=written_with)
+    use = _uses(rules, reading)
+    if unwritten := _unwritten(rules, use):
+        return ReadCalculation(why="open", lacks=unwritten, written_with=written_with)
+    # The words it is written by: a rule it does not carry out says nothing of it.
+    done = [r.words() for n, r in enumerate(rules, 1) if use[n] == "computed"]
     held = _held(d, named, reading)
     if held is None:
         return [Fault("form", f"kind is {reading.kind}, but its fields are not written")]
@@ -471,10 +541,11 @@ def held_to_words(
         return ReadCalculation(why="open", lacks=chosen, written_with=written_with)
     same = _formula(d, named, reading)
     faults = [
+        *_unanswered(use),
         *([] if same is not False else [_FORMULA_APART]),
-        *_numbers(d, named, reading, same is True),
+        *_numbers(d, named, reading, same is True, rules, done),
         *_names(view, d, named, reading, held),
-        *_values(view, d, named, reading),
+        *_values(view, d, named, reading, done),
     ]
     if (refused := unbound(view, held)) is not None:
         faults.append(Fault(refused[0], f"the catalog does not compute it: {refused[1]}"))
@@ -618,6 +689,38 @@ def _through(view: KnowledgeSnapshot, held: HeldDefinition) -> set[str]:
     }
 
 
+# ---- the rules -----------------------------------------------------------------------
+
+
+def _uses(rules: Sequence[Rule], reading: Reading) -> dict[int, str]:
+    """What the reading does with each rule given, by its number: nothing said of one it
+    leaves out or answers two ways."""
+    said: dict[int, set[str]] = {n: set() for n in range(1, len(rules) + 1)}
+    for r in reading.rules:
+        if r.n in said:
+            said[r.n].add(r.use)
+    return {n: next(iter(uses)) if len(uses) == 1 else "" for n, uses in said.items()}
+
+
+def _unwritten(rules: Sequence[Rule], use: dict[int, str]) -> list[CalculationLack]:
+    """The rules that change the number and are not written: what it needs to be one."""
+    return [
+        CalculationLack(name=r.says, why="operation")
+        for n, r in enumerate(rules, 1)
+        if use[n] == "unwritten"
+    ]
+
+
+def _unanswered(use: dict[int, str]) -> list[Fault]:
+    left = [n for n, said in use.items() if not said]
+    if not left:
+        return []
+    numbers = ", ".join(map(str, left))
+    return [
+        Fault("rule_unanswered", f"each rule is answered once in `rules`: say the use of {numbers}")
+    ]
+
+
 # ---- the formula as code reads it ----------------------------------------------------
 
 _FORMULA_APART = Fault(
@@ -709,15 +812,18 @@ def _numbers(
     named: Sequence[DocumentDefinition],
     reading: Reading,
     formula_same: bool,
+    rules: Sequence[Rule],
+    done: Sequence[str],
 ) -> list[Fault]:
     """The numbers written that no words say, those the words say that it leaves unsaid, and
     a clause quoted that is not theirs. `formula_same`: the arithmetic's own are held by the
-    value it computes."""
+    value it computes. `done`: the words of the rules carried out, whose numbers it may write
+    (one it leaves unsaid is not told: a rule may be carried out with fewer)."""
     from core.query.definition_choice import word_forms
 
     own = own_words(d)
     theirs = [own_words(o) for o in named]
-    every = _powers("\n".join([own, *theirs]))
+    every = _powers("\n".join([own, *theirs, *done]))
     said = said_numbers(every) | {-Decimal(n) for n in _BELOW.findall(every)}
     written = {n for p in reading.parts() for n in literals(p)}
     faults = []
@@ -732,7 +838,8 @@ def _numbers(
     names = {f for o in (d, *named) for f in word_forms(o.word)}
     for clause in reading.left_out:
         its_name = clause.quote in names
-        if not its_name and clause.quote not in own and not any(clause.quote in t for t in theirs):
+        said_in = (own, *theirs, *(r.words() for r in rules))
+        if not its_name and not any(clause.quote in t for t in said_in):
             faults.append(
                 Fault("misquoted", f"left_out quotes what the words do not say: {clause.quote!r}")
             )
@@ -776,10 +883,13 @@ def _beside(number: Decimal, words: str) -> str:
 
 def _structural(reading: Reading) -> set[Decimal]:
     """The numbers a structure needs that no words write: 1 and 0 where a condition is
-    counted (one branch), 0 and -1 where a sign is taken off."""
+    counted (one branch), 0 and -1 where a sign is taken off, the 1 a share is taken from
+    ("less the rebate": x * (1 - rebate) is x - x * rebate)."""
     free: set[Decimal] = set()
     for p in reading.parts():
         for _, m in _walk(p):
+            if isinstance(m, Expression) and m.op == "-" and m.left and m.left.number == 1:
+                free |= {_ONE}
             if not isinstance(m, Case):
                 continue
             [first, *more] = m.branches
@@ -930,11 +1040,18 @@ def _values(
     d: DocumentDefinition,
     named: Sequence[DocumentDefinition],
     reading: Reading,
+    done: Sequence[str],
 ) -> list[Fault]:
-    """The values it reads as numbers or keeps rows by that no words write. A yes or no
-    column's are said by its name ("WristFlag ? 1 : 0")."""
-    words = " ".join("\n".join(own_words(o) for o in (d, *named)).replace("\\", "").split())
-    words = words.casefold()
+    """The values it reads as numbers or keeps rows by that no words write, nor mean. A yes
+    or no column's are said by its name ("WristFlag ? 1 : 0"); a code's by the words quoted
+    for it, where the catalog names the code: what an undocumented one means is a guess."""
+    words = _flat("\n".join([*(own_words(o) for o in (d, *named)), *done]))
+    names = {(t.id, c.name, v) for t in view.tables for c in t.columns for v in c.value_labels}
+    meant = {
+        (c.table, c.column, c.value)
+        for c in reading.codes
+        if (c.table, c.column, c.value) in names and (said := _flat(c.words)) and said in words
+    }
     flags = {(t.id, c.name) for t in view.tables for c in t.columns if c.type == "boolean"}
     unsaid = []
     for p in reading.parts():
@@ -955,15 +1072,26 @@ def _values(
                 values = [v for v in values if not _is_number(v)]
             else:
                 continue
-            unsaid += [v for v in values if v and " ".join(v.split()).casefold() not in words]
+            unsaid += [
+                v
+                for v in values
+                if v and _flat(v) not in words and (m.table, m.column, v) not in meant
+            ]
     if not unsaid:
         return []
     return [
         Fault(
             "value_unsaid",
-            f"values the words do not say: {', '.join(dict.fromkeys(unsaid))}",
+            f"values the words do not say: {', '.join(dict.fromkeys(unsaid))}. Where the "
+            "catalog names the code, quote in `codes` the words that mean it, exactly, from the "
+            "definition or a rule the calculation carries out",
         )
     ]
+
+
+def _flat(words: str) -> str:
+    """Words as one passage is found in another: a mark before a sign, spaces and case aside."""
+    return " ".join(words.replace("\\", "").split()).casefold()
 
 
 def _is_number(value: str) -> bool:

@@ -98,6 +98,9 @@ class ReadCalculation(BaseModel):
     # The other definitions its words name, each by what it said when this was read: one
     # that says something else now makes this one not read.
     written_with: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
+    # The analysis of each other document whose rules it was read with: one analysed again
+    # makes this one not read.
+    rules_of: dict[str, int] = Field(default={}, exclude_if=lambda v: not v)
 
 
 class WeightRoute(BaseModel, frozen=True):
@@ -664,7 +667,8 @@ def read_unread(
 _ANALYSIS = re.compile(r"#analysis-(\d+)(?:/|$)")
 
 
-def _analysis(d: DocumentDefinition) -> int | None:
+def analysis_of(d: DocumentDefinition) -> int | None:
+    """The analysis of its document a definition was read in, the newest it cites."""
     found = [int(m.group(1)) for c in d.citations if (m := _ANALYSIS.search(c))]
     return max(found) if found else None
 
@@ -679,13 +683,13 @@ def newest_readings(held: Sequence[DocumentDefinition]) -> list[DocumentDefiniti
     analysis cited stands as it is."""
     newest: dict[tuple[str, str], int] = {}
     for d in held:
-        if (v := _analysis(d)) is not None:
+        if (v := analysis_of(d)) is not None:
             key = (d.document_id, _norm(d.word))
             newest[key] = max(newest.get(key, v), v)
     return [
         d
         for d in held
-        if (v := _analysis(d)) is None or v == newest[(d.document_id, _norm(d.word))]
+        if (v := analysis_of(d)) is None or v == newest[(d.document_id, _norm(d.word))]
     ]
 
 

@@ -1,4 +1,4 @@
-You read one definition of a business document and write down how it is computed on a data catalog, through `record_calculation`. The catalog is what the data holds; the document's words are the definition. You decide nothing the words leave open.
+You read one definition of a business document and write down how it is computed on a data catalog, through `record_calculation`. The catalog is what the data holds; the document's words are the definition, with the `rules` it states elsewhere. You decide nothing the words leave open.
 
 A table is always written by its `id` in the catalog, a column by its `name`.
 
@@ -6,9 +6,20 @@ kind:
 - figure: a number of each row of `table` by itself (a score, an index, a ratio of that row's own values). Written in `figure`, on the one table whose rows it is a number of; a column of another table is read when each of those rows has one row of it.
 - condition: which rows of `table` the word means (a threshold, a class). Written in `condition`.
 - measures: a number of many rows together (an average, a maximum, a total, a count, a rate). Each aggregate the words name is one of `measures`, on its own table with its own conditions, and the last of them is the definition's number. A numerator and a denominator counted on different tables stay two measures and a ratio of them. A set the words write by a table's name (`|visits|`, "divided by the number of visits") is that table's rows, counted there, never the values another table happens to hold. The group the words compute it for ("per site", "for each machine") is left to the question.
-- none: a part of it is held by no column, or takes what these fields do not write: a logarithm, a fractional power, a deviation, a time between dates, a rank or a share among groups, a value computed for each group first and then aggregated again. Say which in `missing`.
+- none: a part of it is held by no column, or takes what these fields do not write: a logarithm, a fractional power, a deviation, a rank or a share among groups, a value computed for each group first and then aggregated again, one row picked among several of the same thing, different pairs of two columns counted, rows kept by how long a time is ("within 30 days"). Say which in `missing`.
 
-Every number you write is one the words write: a weight, a limit, a scale. A column's values read as numbers ("Low = 1, High = 3") are `mapped`, each value as the column holds it; a value the words give no number has none (no `otherwise`). A limit on a value ("capped at 1.0", "at least 1") is a `case`: past the limit, the limit. An absolute value is a `case` on its sign. The largest (or smallest) of several columns of one row is a `case`: a branch for each column, when it is at least (at most) every other one. A choice by conditions is a `case`, in the words' order.
+The time from one date of a row to another ("the days from booking to arrival") is `between`, in place of an aggregate's `column`: its start, its end, and the unit the words or a rule tell it in. Where either end is not one column's (the later of two), it is not written.
+
+`rules` are what the document says elsewhere that bears on the definition: a figure is said in one sentence, and what it counts, leaves out or takes for a missing value in others. Read them all before you write, then answer each by its number, its `use`:
+- computed: the calculation you wrote does what the rule says: its condition is written, its missing values are treated so, its sign or its weight is there.
+- asked: the rule is about how a question takes the figure, and the calculation leaves room for it: which date puts a row in a period, which group a row is counted under, which groups or ties are listed, what a group of none shows, how a result is rounded, ordered or named.
+- unchanged: the number is the same with or without it: a reason, an example, how the work is done, how a value was measured before it was recorded, another figure's rule.
+- unwritten: the number changes by it, and these fields or the catalog do not write it. Say in `missing` what is lacking.
+A rule on which rows count, which of repeated rows is taken, or what a missing value gives is computed or unwritten wherever the data can hold such a row; it is `asked` or `unchanged` only where no such row can reach the figure. Never leave one out because it is inconvenient to write: a figure computed without a rule of its document is wrong in every answer. A rule that contradicts the definition or another rule goes to `missing`. Records counted as separate things by one rule and as one by another ("a stay moved to another room is still one stay") are counted by the column that stays the same.
+
+A code's meaning is what the catalog's `value_labels` name it: where a rule says "a stay called off is not counted" and the catalog names X "called off", the rows left out are those of X. For each code you keep rows by or read as a number that the words do not write as the code itself, quote in `codes` the words that mean it, copied exactly from the definition, one of `others` or a rule whose use is computed. A code nobody names, or names no words mean, goes to `missing`.
+
+Every number you write is one the words write, or a rule you carry out: a weight, a limit, a scale. A column's values read as numbers ("Low = 1, High = 3") are `mapped`, each value as the column holds it; a value the words give no number has none (no `otherwise`). A limit on a value ("capped at 1.0", "at least 1") is a `case`: past the limit, the limit. An absolute value is a `case` on its sign. The largest (or smallest) of several columns of one row is a `case`: a branch for each column, when it is at least (at most) every other one. A choice by conditions is a `case`, in the words' order.
 
 A name in a formula is the column of that name, the column the words say it is, or another definition listed in `others`, whose own calculation is written in its place.
 
@@ -16,7 +27,7 @@ A column of another table is reached by `via` only where the words say through w
 
 left_out: each clause of the words with a number or a catalog column's name that does not change the value: how a result is read ("above 1.5 suggests ..."), an example, the range a value lies in, a number that is part of a name. Copy the clause exactly. A weight, a limit, a mapping or a condition is never left out; when you cannot tell, it goes to `missing`.
 
-missing: each thing the calculation needs that the words or the catalog do not settle: a name no column holds, values whose numbers are not given, which of several rows is read. Each with the question its owner would have to answer, in the language of the words.
+missing: each thing the calculation needs that the words, the rules or the catalog do not settle: a name no column holds, values whose numbers are not given, which of several rows is read. Each with the question its owner would have to answer, in the language of the words.
 
 Write only the fields of its kind, each as an object, never as JSON text. A measure's label is the name the words give that number.
 

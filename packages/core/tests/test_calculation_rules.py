@@ -1,0 +1,365 @@
+"""A definition's calculation read with the rules of its document that bear on it, and with
+the names the documents give its codes: a rule left out of it in silence would be left out of
+every answer. A hotel's stays; the models are fakes."""
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from test_calculation_reading import Writes, col, num, op
+from test_query_semantics import column, run, snapshot, table
+
+from core.documents.bearings import Bearing, DocumentBearings
+from core.documents.definition_rules import Rule, rules_on
+from core.documents.model import DocumentStatement, Evidence
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    ReadCalculation,
+    with_document_labels,
+)
+from core.query import document_calculation as dc
+from core.query.held import HeldDefinition
+
+STAYS = table(
+    "hotel.stays",
+    [
+        column("stay_id", "string", "identifier"),
+        column("state", "string", "code", values=["B", "D", "X", "Q"]),
+        column("due_at", "timestamp", "time"),
+        column("came_at", "timestamp", "time"),
+        column("left_at", "timestamp", "time"),
+        column("price", "double", "measure"),
+        column("rebate", "double", "measure"),
+        column("guests", "bigint", "measure"),
+        column("beds", "bigint", "measure"),
+    ],
+    key_columns=["stay_id"],
+)
+CODES = {"table": "hotel.stays", "column": "state"}
+NAMES = [("B", "booked"), ("D", "departed"), ("X", "called off")]
+
+
+def definition(word: str, *quotes: str, of: str = "guide", version: int = 1, **extra: Any):
+    return DocumentDefinition(
+        word=word,
+        meaning="\n".join(quotes),
+        document_id=of,
+        document_name=f"{of}.pdf",
+        quotes=list(quotes),
+        citations=[f"document:{of}#analysis-{version}/segment-0"],
+        **extra,
+    )
+
+
+def hotel():
+    """The stays, their codes named by the document's own table of them."""
+    labels = [CODES | {"value": v, "label": name} for v, name in NAMES]
+    known = snapshot([STAYS])
+    known._document_definitions = [
+        definition("Stay states", "The states.", structure={"mapped": True, "code_labels": labels})
+    ]
+    return with_document_labels(known)
+
+
+HOTEL = hotel()
+
+
+def where(sign: str, value: Any, of: str = "state") -> dict:
+    return {"table": "hotel.stays", "column": of, "op": sign, "value": value}
+
+
+def over(aggregation: str, label: str, *filters: dict, **extra: Any) -> dict:
+    return {
+        "aggregation": aggregation,
+        "table": "hotel.stays",
+        "filters": list(filters),
+        "label": label,
+        **extra,
+    }
+
+
+def measures(*made: dict, **extra: Any) -> dict:
+    return {"kind": "measures", "measures": list(made), **extra}
+
+
+def uses(*each: str) -> list[dict]:
+    return [{"n": n, "use": use} for n, use in enumerate(each, 1)]
+
+
+def quoted(value: str, words: str) -> dict:
+    return CODES | {"value": value, "words": words}
+
+
+def read_as(d: DocumentDefinition, wrote: dict, *rules: Rule, named: tuple = ()):
+    return dc.held_to_words(HOTEL, d, named, wrote, rules)
+
+
+def held(d: DocumentDefinition, wrote: dict, *rules: Rule) -> HeldDefinition:
+    found = read_as(d, wrote, *rules)
+    assert isinstance(found, ReadCalculation) and found.held, found
+    return HeldDefinition.model_validate(found.held)
+
+
+def faults(d: DocumentDefinition, wrote: dict, *rules: Rule) -> list[str]:
+    found = read_as(d, wrote, *rules)
+    assert isinstance(found, list), found
+    return [f.code for f in found]
+
+
+# ---- which rules a definition is read with -------------------------------------------
+
+
+def said(n: int, kind: str, text: str, term: str = "", quote: str | None = None):
+    quote = text if quote is None else quote
+    at = Evidence(segment=0, start=0, end=len(quote), quote=quote)
+    return DocumentStatement(id=f"s{n}", kind=kind, term=term, text=text, evidence=at)
+
+
+BOOK = [
+    said(0, "rule", "Hours are counted in UTC."),
+    said(1, "metric", "Takings are what the stays paid.", "Takings"),
+    said(2, "rule", "A stay called off pays nothing."),
+    said(3, "rule", "A late stay is one that left past noon.", "Late stay"),
+    said(4, "rule", "Noon is the hotel's own.", quote="Noon is ours."),
+    said(5, "metric", "Beds taken over beds.", "Fill"),
+    said(6, "rule", "A cot is no bed."),
+    said(7, "rule", "A stay called  off pays Nothing."),
+    said(8, "rule", "Nobody read what this one is of."),
+]
+
+
+def bears(*each: Bearing, unread: tuple[str, ...] = ()) -> DocumentBearings:
+    return DocumentBearings(
+        project_id="p",
+        document_id="guide",
+        analysis_version=1,
+        model="m",
+        created_at=datetime(2026, 12, 24, tzinfo=UTC),
+        bearings=list(each),
+        unread=list(unread),
+    )
+
+
+KNOWN = bears(
+    Bearing(statement="s0", every=True),
+    Bearing(statement="s2", on=["s1"], role="counts"),
+    Bearing(statement="s3", on=["s1"], role="computes"),
+    Bearing(statement="s4", on=["s3"], role="date"),
+    Bearing(statement="s6", on=["s5"], role="counts"),
+    Bearing(statement="s7", on=["s1"], role="counts"),
+    unread=("s8",),
+)
+
+
+def test_a_definition_s_rules_are_those_that_bear_on_it_and_on_them_in_the_document_s_order():
+    found = rules_on(BOOK, KNOWN, ["takings"], ["Takings are what the stays paid."])
+    # The rule of its rule, those of everything the document defines, and the one nobody
+    # placed, which may be its own. One said twice is given once; another figure's is not.
+    assert found == [
+        Rule("Hours are counted in UTC."),
+        Rule("A stay called off pays nothing."),
+        Rule("A late stay is one that left past noon."),
+        Rule("Noon is the hotel's own.", "Noon is ours."),
+        Rule("Nobody read what this one is of."),
+    ]
+    assert Rule("A cot is no bed.") in rules_on(BOOK, KNOWN, ["Fill"], [])
+
+
+def test_what_the_analysis_says_of_a_definition_past_its_quote_is_a_rule_of_it():
+    more = said(9, "metric", "Wait runs to the door, from the hour booked.", "Wait", "Wait runs.")
+    found = rules_on([*BOOK, more], KNOWN, ["Wait"], ["Wait runs."])
+    assert found[-1] == Rule("Wait runs to the door, from the hour booked.", "Wait runs.")
+
+
+def test_a_word_the_document_does_not_state_has_no_rules():
+    assert rules_on(BOOK, KNOWN, ["Laundry"], []) == []
+
+
+# ---- every rule given is answered ----------------------------------------------------
+
+TAKINGS = definition("Takings", "Takings are what the stays paid.")
+OFF = Rule("A stay called off pays nothing.")
+SHOWN = Rule("Amounts are shown to 2 decimal places.")
+PAID = over("sum", "Takings", where("!=", "X"), column="price")
+OFF_SAID = [quoted("X", "called off")]
+
+
+def test_a_calculation_is_held_where_every_rule_given_is_answered():
+    kept = held(
+        TAKINGS, measures(PAID, rules=uses("computed", "asked"), codes=OFF_SAID), OFF, SHOWN
+    )
+    rows = {"hotel.stays": [stay("a", "D", price=70.0), stay("b", "X", price=20.0)]}
+    assert run(HOTEL, dc.alone(kept), rows) == [(70.0,)]
+
+
+def stay(key: str, state: str, came: str = "", left: str = "", **held: Any) -> tuple:
+    day = "2026-01-01 "
+    return (
+        key,
+        state,
+        None,
+        day + came if came else None,
+        day + left if left else None,
+        held.get("price"),
+        held.get("rebate"),
+        held.get("guests"),
+        held.get("beds"),
+    )
+
+
+def test_a_rule_left_unanswered_or_answered_two_ways_is_told():
+    left = measures(PAID, rules=uses("computed"), codes=OFF_SAID)
+    [fault] = read_as(TAKINGS, left, OFF, SHOWN)
+    assert fault.code == "rule_unanswered" and "2" in fault.said
+    both = [*uses("computed", "asked"), {"n": 2, "use": "computed"}]
+    assert faults(TAKINGS, measures(PAID, rules=both, codes=OFF_SAID), OFF, SHOWN) == [
+        "rule_unanswered"
+    ]
+
+
+def test_a_rule_that_changes_the_number_and_is_not_written_leaves_it_its_words():
+    dropped = measures(over("sum", "Takings", column="price"), rules=uses("unwritten"))
+    found = read_as(TAKINGS, dropped, OFF)
+    assert isinstance(found, ReadCalculation)
+    assert (found.held, found.why) == (None, "open")
+    assert [(x.name, x.why) for x in found.lacks] == [(OFF.says, "operation")]
+
+
+def test_a_number_is_said_by_the_rule_the_calculation_carries_out_and_by_no_other():
+    half = Rule("A stay called off pays half (0.5).")
+    due = {
+        "case": {
+            "branches": [
+                {"when": where("=", "X"), "then": op("*", num(0.5), col("price", "hotel.stays"))}
+            ],
+            "otherwise": col("price", "hotel.stays"),
+        }
+    }
+    wrote = over("sum", "Takings", expression=due)
+    assert held(TAKINGS, measures(wrote, rules=uses("computed"), codes=OFF_SAID), half).measures
+    aside = measures(wrote, rules=uses("unchanged"), codes=OFF_SAID)
+    assert faults(TAKINGS, aside, half) == ["number_invented", "value_unsaid"]
+    # Its numbers need not all be written: what it says may be done with fewer.
+    late = Rule("A stay called off pays nothing, within 7 days or not.")
+    assert held(TAKINGS, measures(PAID, rules=uses("computed"), codes=OFF_SAID), late).whole
+
+
+# ---- a code by the name the documents give it ----------------------------------------
+
+
+def test_a_code_is_said_by_the_words_that_mean_it_where_the_documents_name_it():
+    answered = {"rules": uses("computed")}
+    assert held(TAKINGS, measures(PAID, **answered, codes=OFF_SAID), OFF).whole
+    # No words quoted for it, or none of the document's: the code is a guess.
+    assert faults(TAKINGS, measures(PAID, **answered), OFF) == ["value_unsaid"]
+    made_up = [quoted("X", "cancelled")]
+    assert faults(TAKINGS, measures(PAID, **answered, codes=made_up), OFF) == ["value_unsaid"]
+    # A code nobody named is not said by any words quoted for it.
+    unnamed = over("sum", "Takings", where("!=", "Q"), column="price")
+    wrote = measures(unnamed, **answered, codes=[quoted("Q", "called off")])
+    assert faults(TAKINGS, wrote, OFF) == ["value_unsaid"]
+
+
+# ---- the time between two dates ------------------------------------------------------
+
+STAYED = definition("Time stayed", "Time stayed is the minutes from coming to leaving.")
+
+
+def lasted(start: str = "came_at", end: str = "left_at", unit: str = "minute", **extra) -> dict:
+    ends = {
+        side: {"table": "hotel.stays", "column": of}
+        for side, of in (("start", start), ("end", end))
+    }
+    return over("avg", "Time stayed", between=ends | {"unit": unit}, **extra)
+
+
+def test_the_time_from_one_date_of_a_row_to_another_is_a_figure():
+    kept = held(STAYED, measures(lasted()))
+    rows = {"hotel.stays": [stay("a", "D", "10:00", "10:30"), stay("b", "D", "11:00", "12:30")]}
+    assert run(HOTEL, dc.alone(kept), rows) == [(60.0,)]
+
+
+@pytest.mark.parametrize(
+    ("other", "one"),
+    [
+        (lasted(), True),
+        (lasted(unit="hour"), False),
+        (lasted("left_at", "came_at"), False),
+        (lasted("due_at"), False),
+        (over("avg", "Time stayed", column="guests"), False),
+    ],
+)
+def test_two_readings_of_a_time_are_one_where_they_run_between_the_same_dates(other, one):
+    a, b = (held(STAYED, measures(m)) for m in (lasted(), other))
+    assert dc.alike(HOTEL, a, b) is one
+    assert dc.alike(HOTEL, b, a) is one
+
+
+# ---- what a missing value counts as --------------------------------------------------
+
+
+def fill(*filters: dict) -> dict:
+    made = [over("sum", of, *filters, column=of) for of in ("guests", "beds")]
+    return measures(*made, {"derive": {"op": "ratio", "of": 0, "other": 1}, "label": "Fill"})
+
+
+def test_readings_that_treat_a_missing_value_apart_are_apart():
+    of = definition("Fill", "Fill is the guests over the beds.")
+    counted = {"table": "hotel.stays", "column": "guests", "op": "is not null", "value": ""}
+    left, kept = held(of, fill(counted)), held(of, fill())
+    assert dc.alike(HOTEL, left, left) and dc.alike(HOTEL, kept, kept)
+    assert not dc.alike(HOTEL, left, kept) and not dc.alike(HOTEL, kept, left)
+
+
+# ---- the readings --------------------------------------------------------------------
+
+
+def test_the_reader_is_given_the_rules_by_number_and_one_of_none_is_asked_as_before():
+    wrote = measures(PAID, rules=uses("computed", "asked"), codes=OFF_SAID)
+    model = Writes(wrote, wrote)
+    noon = Rule("Noon is the hotel's own.", "Noon is ours.")
+    found = dc.read(model, "m", HOTEL, TAKINGS, [TAKINGS], "the catalog", [OFF, noon])
+    assert found.held is not None and model.asked[0] == model.asked[1]
+    given = json.loads(model.asked[0][0]["content"][0]["text"])
+    assert given["rules"] == [
+        {"n": 1, "says": OFF.says},
+        {"n": 2, "says": noon.says, "quote": noon.quote},
+    ]
+    plain = over("sum", "Takings", column="price")
+    model = Writes(measures(plain), measures(plain))
+    assert dc.read(model, "m", HOTEL, TAKINGS, [TAKINGS], "the catalog").held is not None
+    assert set(json.loads(model.asked[0][0]["content"][0]["text"])) == {
+        "word",
+        "definition",
+        "others",
+    }
+
+
+def test_a_rule_unanswered_is_told_once_then_not_held():
+    left, whole = (
+        measures(PAID, rules=uses(*each), codes=OFF_SAID)
+        for each in (["computed"], ["computed", "asked"])
+    )
+
+    def read(*records: dict) -> ReadCalculation:
+        model = Writes(*records)
+        return dc.read(model, "m", HOTEL, TAKINGS, [TAKINGS], "the catalog", [OFF, SHOWN])
+
+    assert read(left, whole, whole).held is not None
+    found = read(left, left)
+    assert (found.held, found.why) == (None, "rule_unanswered")
+
+
+def test_a_calculation_read_with_another_document_s_rules_stands_while_they_do():
+    note = definition("Rebate", "A rebate is what a guest is given back.", of="note", version=3)
+    kept = dc.held_to_words(
+        HOTEL, TAKINGS, [note], measures(over("sum", "Takings", column="price"))
+    )
+    assert isinstance(kept, ReadCalculation)
+    read = TAKINGS.model_copy(
+        update={"calculation": kept.model_copy(update={"rules_of": {"note": 3}})}
+    )
+    assert dc.as_read(HOTEL, read, [read, note]) is not None
+    later = note.model_copy(update={"citations": ["document:note#analysis-4/segment-0"]})
+    assert dc.as_read(HOTEL, read, [read, later]) is None
