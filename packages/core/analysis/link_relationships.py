@@ -106,8 +106,8 @@ class Relationship(BaseModel):
     # day: a child row joins the parent row of its own day, not the newest one.
     aligned_on: Pair | None = None
     aligned_coverage: float | None = None
-    # Its days were asked and answered (link_dates.align): with none paired above, they were
-    # found not to. Additive.
+    # Whether its days pair is known (link_dates.align): they were asked and answered, or a
+    # table of it is not kept by the day. With none paired above, they do not. Additive.
     days_read: bool = False
     error: str = ""
     # Failed because the engine turned its measuring away (QueryFailed.transient, after

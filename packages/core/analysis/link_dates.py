@@ -88,13 +88,15 @@ def align(
     """A join between two daily tables is checked day by day: if the parent holds one
     row per key each day and the child still finds it on earlier days, the join pairs
     the days too. Otherwise a question over a period would attach every day of the child
-    to the parent's newest day. Answered, it is so said (days_read), paired or not."""
+    to the parent's newest day. Known paired or not, it is so said (days_read): its days
+    were asked and answered, or one of its tables is not kept by the day."""
     if rel.measurement is None:
         return
     child_profile, parent_profile = profiles.get(rel.child_table), profiles.get(rel.parent_table)
     child = date_key(child_profile) if child_profile else None
     parent = date_key(parent_profile) if parent_profile else None
     if child is None or parent is None:
+        rel.days_read = child_profile is not None and parent_profile is not None
         return
     child_day, parent_day = _day(child[1]), _day(parent[1])
     assert child_day is not None and parent_day is not None  # date_key keeps only a day

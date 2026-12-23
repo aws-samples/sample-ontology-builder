@@ -148,9 +148,10 @@ def discover(
     Arrays flattened into tables of their own (flattened_candidates) are both. A key
     struct flattened into columns of its own proposes the tables holding its leaves
     (struct_candidates): candidates beside the values', not directed.
-    `by_day`: the joins the published version pairs by the day (verify.joins_by_day). One left
-    unconfirmed here may stay published (verify.hold_published_joins), and is asked of the
-    days there are now as a join is: else a question of a newer day is refused of it."""
+    `by_day`: the published joins asked of their days as a join found here is, though a rule
+    leaves them unconfirmed (verify.joins_by_day): they may stay published
+    (verify.hold_published_joins). Not asked, one paired by the day answers no newer day, and
+    one not paired goes on giving every day of the child its parent's newest."""
     flattened = flattened_candidates(profiles)
     # What the source's material says (comments, declared keys, its structure), marked so
     # on what is measured of it: never taken for a coincidence later (assemble.beside_keys).
@@ -543,7 +544,7 @@ def discover(
         def check(rel: Relationship) -> None:
             align(rel, by_id, filters, reading("align"))
 
-        # A join, or one published by the day that a rule leaves unconfirmed now.
+        # A join, or one published before that a rule leaves unconfirmed now.
         dated = [
             rel
             for rel in relationships

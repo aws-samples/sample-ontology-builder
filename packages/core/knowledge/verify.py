@@ -928,10 +928,9 @@ def _measured_again(
 ) -> JoinKnowledge:
     """A held join saying of itself what this analysis measured, as one it confirms does
     (assemble.measured_join): rows that found their parent when it was published may find
-    none now, and a query or a foreign key told to Ontop goes by its coverage. The days two
-    daily tables are paired on are asked again of a join published by them (joins_by_day):
-    those there are now, a question of a later one being refused else. Not answered, they
-    stay as published."""
+    none now, and a query or a foreign key told to Ontop goes by its coverage. Whether its
+    days pair is asked again too (joins_by_day), paired by them when published or not: it is
+    paired by those there are now, or is not. Not answered, it stays as published."""
     now = measured_join(rel, snapshot.project_id, snapshot.table(join.child_table).source_id)
     proof, before, by_day = now.verification, join.verification, now
     if join.aligned_on and not rel.days_read:
@@ -965,13 +964,14 @@ def _named(snapshot: KnowledgeSnapshot, source_id: str | None) -> dict[str, str]
 def joins_by_day(
     snapshot: KnowledgeSnapshot, source_id: str
 ) -> frozenset[tuple[str, str, tuple[tuple[str, str], ...]]]:
-    """The joins of a source's tables the version pairs by the day, by the source's names:
-    what the link stage asks the days of again (link.discover)."""
+    """The version's joins the link stage asks the days of again (link.discover), by the
+    source's names for its tables: those that may be held (hold_published_joins), paired by
+    the day or not. Published of one day, two daily tables pair none yet."""
     names = {id_: name for name, id_ in _named(snapshot, source_id).items()}
     return frozenset(
         (names[j.child_table], names[j.parent_table], tuple(j.pairs))
         for j in snapshot.joins
-        if j.aligned_on
+        if len(j.pairs) == 1
         and not j.parent_conditions
         and j.child_table in names
         and j.parent_table in names

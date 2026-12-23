@@ -689,10 +689,15 @@ def test_a_join_between_daily_tables_pairs_the_days_when_each_day_has_one_parent
     rel = joined()
     align(rel, profiles, filters, answering("300", "100", "1", "3"))
     assert rel.aligned_on is None
-    # A table without a daily partition is joined as it is.
-    rel = joined()
+    assert rel.days_read
+    # A table without a daily partition is joined as it is: known, and not asked.
+    rel, asked = joined(), len(sent)
     align(rel, {**profiles, "db.users": table("users", [])}, filters, answering("1", "1", "1", "3"))
-    assert rel.aligned_on is None
+    assert (rel.aligned_on, rel.days_read, len(sent)) == (None, True, asked)
+    # Of a table this analysis holds no profile of, nothing is known.
+    rel = joined()
+    align(rel, {"db.sales": daily("sales")}, filters, answering("1", "1", "1", "3"))
+    assert (rel.aligned_on, rel.days_read, len(sent)) == (None, False, asked)
 
 
 def test_a_small_dated_dimension_is_read_as_a_dictionary_of_its_newest_day():

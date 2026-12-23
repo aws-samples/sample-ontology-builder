@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
 
 from core.analysis import link
+from core.analysis.athena import QueryFailed
 from core.analysis.link_declared import declared_candidates, flattened_candidates
 from core.analysis.link_relationships import (
     CODES_ALONE,
@@ -33,7 +34,7 @@ from core.analysis.link_relationships import (
     judge,
 )
 from core.analysis.profile import PartitionPin
-from core.knowledge.assemble import measured_join
+from core.knowledge.assemble import assemble, measured_join
 from core.knowledge.identifier_references import remap_references
 from core.knowledge.model import (
     ColumnKnowledge,
@@ -44,6 +45,7 @@ from core.knowledge.model import (
 )
 from core.knowledge.verify import HELD_JOIN_COVERAGE, hold_published_joins, joins_by_day
 from core.query.join_contract import JoinVerification
+from core.sources.catalog import Catalog, Column, Table
 
 DEVICES = 600
 
@@ -334,11 +336,12 @@ def test_a_held_join_says_of_itself_what_is_found_now(found, repeated, whole, sa
     assert held.verification.model_copy(update={"aligned_days": []}) == fresh_join.verification
 
 
+@pytest.mark.parametrize("by_day", [True, False])
 @pytest.mark.parametrize("paired", [True, False, None])
-def test_a_held_join_is_paired_by_the_days_read_now(paired):
-    """Published by the day, and left unconfirmed since: asked of its days again, by the
-    source's names for its tables (the knowledge has ids registered for them), it is paired by
-    those there are now, or no longer; not answered, by those it was published with."""
+def test_a_held_join_is_paired_by_the_days_read_now(paired, by_day):
+    """Published by the day or not, and left unconfirmed since: asked of its days again, by
+    the source's names for its tables (the knowledge has ids registered for them), it is
+    paired by those there are now, or is not; not answered, as it was published."""
     ids = {"db.logs": "table_1", "db.devices": "table_2"}
     published, analysed = published_and_again([("devices", 0.96)], {"devices": SHORT_NAME})
     previous, fresh = remap_references(published, ids), remap_references(analysed, ids)
@@ -348,9 +351,11 @@ def test_a_held_join_is_paired_by_the_days_read_now(paired):
     [join] = previous.joins
     before = join.model_copy(
         update={
-            "aligned_on": ("dt", "dt"),
-            "aligned_coverage": 1.0,
-            "verification": proof.model_copy(update={"aligned_days": ["20261204"]}),
+            "aligned_on": ("dt", "dt") if by_day else None,
+            "aligned_coverage": 1.0 if by_day else None,
+            "verification": proof.model_copy(
+                update={"aligned_days": ["20261204"] if by_day else []}
+            ),
         }
     )
     previous = previous.model_copy(update={"joins": [before]})
@@ -388,22 +393,25 @@ def test_a_held_join_is_paired_by_the_days_read_now(paired):
     assert (held.aligned_on, held.aligned_coverage, held.verification.aligned_days) == {
         True: (("dt", "dt"), 0.93, days),
         False: (None, None, []),
-        None: (("dt", "dt"), 1.0, ["20261204"]),
+        None: (("dt", "dt"), 1.0, ["20261204"]) if by_day else (None, None, []),
     }[paired]
     # Another source's tables of the same names are not these.
     assert hold_published_joins(fresh, previous, [rel], "another")[1] == {}
 
 
-def test_a_join_published_by_the_day_is_asked_of_its_days_whatever_is_left_of_it():
-    """Fifteen stations, a list of each day: a trip's start_station names one of too few to be
-    joined by the word alone. Published by the day before, its days are asked again, by one
-    query; of a pair no version published, none is."""
-    days = [f"2026120{n}" for n in range(1, 9)]
+DAYS = [f"2026120{n}" for n in range(1, 9)]
 
-    def stored(held: list[str]) -> duckdb.DuckDBPyConnection:
+
+def trips_of_each_day(whole: str = "", refused: bool = False):
+    """Fifteen stations and the trips that start at one, a list of each for each of the DAYS
+    (of `whole`, a table kept by the day no longer, the last alone), as the link stage has
+    them: their profiles and filters, its query (`refused`: none asking the days answered),
+    and of each it asked, whether it asked the days."""
+
+    def stored(days: list[str]) -> duckdb.DuckDBPyConnection:
         db = duckdb.connect()
         db.execute("CREATE SCHEMA tpch")
-        each = f"(SELECT unnest([{', '.join(repr(d) for d in held)}]) AS dt)"
+        each = f"(SELECT unnest([{', '.join(repr(d) for d in days)}]) AS dt)"
         db.execute(
             "CREATE TABLE tpch.bike_station AS SELECT 'ST' || i AS station_id, 'at ' || i AS "
             f"station_nm, dt FROM range(1, 16) t(i), {each}"
@@ -412,24 +420,40 @@ def test_a_join_published_by_the_day_is_asked_of_its_days_whatever_is_left_of_it
             "CREATE TABLE tpch.trip AS SELECT CAST(700000 + i AS BIGINT) AS trip_id, 'ST' || "
             f"(1 + hash(i, 1) % 15) AS start_station, dt FROM range(900) t(i), {each}"
         )
+        if whole:
+            db.execute(f"DELETE FROM tpch.{whole} WHERE dt < '{days[-1]}'")
+            db.execute(f"ALTER TABLE tpch.{whole} DROP COLUMN dt")
         return db
 
-    profiles = linkbench.profiles(stored(days[-1:]))
+    profiles = linkbench.profiles(stored(DAYS[-1:]))
     for profile in profiles:
-        profile.partition = PartitionPin(
-            values={"dt": days[-1]},
-            partition_count=len(days),
-            first={"dt": days[0]},
-            last={"dt": days[-1]},
-            temporal_keys=["dt"],
-        )
-    filters = {f"tpch.{p.table}": f" WHERE \"dt\" = '{days[-1]}'" for p in profiles}
-    answer, asked = linkbench.querier(stored(days)), []
+        if profile.table != whole:
+            profile.partition = PartitionPin(
+                values={"dt": DAYS[-1]},
+                partition_count=len(DAYS),
+                first={"dt": DAYS[0]},
+                last={"dt": DAYS[-1]},
+                temporal_keys=["dt"],
+            )
+    filters = {
+        f"tpch.{p.table}": f" WHERE \"dt\" = '{DAYS[-1]}'" if p.partition else "" for p in profiles
+    }
+    answer, asked = linkbench.querier(stored(DAYS)), []
 
     def query(sql: str):
         asked.append("c.d = p.d" in sql)
+        if refused and asked[-1]:
+            raise QueryFailed("too many queries")
         return answer(sql)
 
+    return profiles, filters, query, asked
+
+
+def test_a_published_join_is_asked_of_its_days_whatever_is_left_of_it():
+    """Fifteen stations, a list of each day: a trip's start_station names one of too few to be
+    joined by the word alone. Published before, its days are asked again, by one query; of a
+    pair no version published, none is."""
+    profiles, filters, query, asked = trips_of_each_day()
     pair = ("tpch.trip", "tpch.bike_station", (("start_station", "station_id"),))
     for by_day in ((), {pair}):
         asked.clear()
@@ -442,6 +466,76 @@ def test_a_join_published_by_the_day_is_asked_of_its_days_whatever_is_left_of_it
         assert rel.verification.aligned_days == (
             ["20261208", "20261207", "20261206", "20261201", "20261204"] if by_day else []
         )
+
+
+@pytest.mark.parametrize("by_day", [True, False])
+@pytest.mark.parametrize("now", ["each day", "bike_station", "trip", "refused"])
+def test_a_held_join_pairs_its_days_while_both_its_tables_are_kept_by_the_day(now, by_day):
+    """Published of its first day alone, not paired, or paired: with eight days held, a trip is
+    joined to the station of its own day, not to the newest day's for every trip. One of the
+    two tables kept by the day no longer (its list of the last day alone), no day is left to
+    pair, and none is asked. Not answered, it is paired or not as it was published."""
+    daily = now in ("each day", "refused")
+    profiles, filters, query, asked = trips_of_each_day("" if daily else now, now == "refused")
+    tables = [
+        Table(
+            database="tpch",
+            name=p.table,
+            columns=[Column(name=c.name, type=c.type) for c in p.columns],
+        )
+        for p in profiles
+    ]
+
+    def version(relationships: list[Relationship]) -> KnowledgeSnapshot:
+        """As published: its tables by the ids registered for them."""
+        snapshot = assemble(
+            project_id="p",
+            version=1,
+            source_id="s",
+            run_id="r",
+            catalog=Catalog(captured_at=datetime.now(UTC), databases=["tpch"], tables=tables),
+            profiles={f"tpch.{p.table}": p for p in profiles},
+            relationships=relationships,
+            interpretations={},
+        )
+        return remap_references(snapshot, {"tpch.trip": "table_1", "tpch.bike_station": "table_2"})
+
+    before = JoinKnowledge(
+        id="start",
+        child_table="table_1",
+        parent_table="table_2",
+        pairs=[("start_station", "station_id")],
+        cardinality="N:1",
+        inner_safe=True,
+        coverage=1.0,
+        aligned_on=("dt", "dt") if by_day else None,
+        aligned_coverage=1.0 if by_day else None,
+        verification=JoinVerification(
+            signature="start_station",
+            measured_at=datetime.now(UTC),
+            project_id="p",
+            source_id="s",
+            aligned_days=["20261201", "20261202"] if by_day else [],
+        ),
+    )
+    previous = version([]).model_copy(update={"joins": [before]})
+    found = link.discover(profiles, filters, query, by_day=joins_by_day(previous, "s"))
+    snapshot, report = hold_published_joins(
+        version(found.relationships), previous, found.relationships, "s"
+    )
+    [held] = [j for j in snapshot.joins if j.child_table == "table_1"]
+    assert report == {LOW_CARDINALITY_PARENT: ["start"]}
+    assert (held.id, held.coverage, held.inner_safe) == ("start", 1.0, True)
+    assert held.verification is not None and before.verification is not None
+    assert sum(asked) == daily
+    days = ["20261208", "20261207", "20261206", "20261201", "20261204"]
+    assert (held.aligned_on, held.aligned_coverage, held.verification.aligned_days) == (
+        (("dt", "dt"), 1.0, days)
+        if now == "each day"
+        else (before.aligned_on, before.aligned_coverage, before.verification.aligned_days)
+        if now == "refused"
+        else (None, None, [])
+    )
 
 
 def test_a_log_joins_both_device_tables_one_row_to_one_on_another_key():

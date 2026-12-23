@@ -554,8 +554,8 @@ class Pipeline:
     def _link_values(
         self, project_id: str, source_id: str, catalog: Catalog
     ) -> tuple[Markers, DefinedValues, Collection[Named]]:
-        """Missing markers, positive code exceptions and the published joins paired by the
-        day, always in the source's scope."""
+        """Missing markers, positive code exceptions and the published joins whose days are
+        asked again, always in the source's scope."""
         defined: DefinedValues = {}
         for table in catalog.tables:
             for column in [*table.columns, *table.partition_keys]:
