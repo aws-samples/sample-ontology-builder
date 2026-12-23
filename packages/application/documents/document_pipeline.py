@@ -318,9 +318,10 @@ class DocumentPipeline:
     texts: Any = None
 
     document_calculations: bool = True
-    # Reads what each rule of the document bears on (statement_bearings), in an invocation
-    # of its own where `start_bearings` starts one (the worker's `document_bearings`): a long
-    # document's publish has no time left for it. None: at the end of the publish.
+    # Reads what each rule of the document bears on (statement_bearings), and its calculations
+    # with it, in an invocation of its own where `start_bearings` starts one (the worker's
+    # `document_bearings`): a long document's publish has no time left for it. None: at the
+    # end of the publish.
     document_bearings: bool = True
     start_bearings: Callable[[str, str], None] | None = None
     # Starts the registration of a published document's definitions in an invocation of its
@@ -1525,23 +1526,51 @@ class DocumentPipeline:
         kept = self.knowledge.get(project_id, version)
         return load_snapshot(self.artifacts, kept) if kept else None
 
-    def _bearings_left(
-        self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
-    ) -> None:
-        """What is left to read of what the document's rules bear on (statement_bearings),
-        after all its publish or registration owes: a question alone reads it. A page read by
-        code has none; a read that fails leaves the document as it was published."""
+    def _rules_ahead(self, document: Document, analysis: DocumentAnalysis) -> bool:
+        """Whether some of what the document's rules bear on is still to be read
+        (statement_bearings): its calculations are read with it, after it. A page read by
+        code has none."""
         if not self.document_bearings or self._by_code(document):
-            return
+            return False
         from application.documents.statement_bearings import left_of
 
         try:
-            if self.start_bearings is None:
-                self._read_bearings(document, analysis, remaining_s)
-            elif left_of(self.files, analysis).parts:
+            return bool(left_of(self.files, analysis).parts)
+        except Exception:
+            log.exception("what the rules of %s bear on was not found", document.id)
+            return False
+
+    def _bearings_left(
+        self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
+    ) -> None:
+        """What is left to read of what the document's rules bear on, and its calculations
+        with it, after all its publish or registration owes. A read that fails leaves the
+        document as it was published."""
+        if not self._rules_ahead(document, analysis):
+            return
+        try:
+            if self.start_bearings is not None:
                 self.start_bearings(document.project_id, document.id)
+                return
+            self._read_bearings(document, analysis, remaining_s)
         except Exception:
             log.exception("what the rules of %s bear on was not read", document.id)
+        if self.start_bearings is None:
+            self._calculate(document, remaining_s)
+
+    def _calculate(self, document: Document, remaining_s: Callable[[], float]) -> bool:
+        """The document's calculations, read with what its rules bear on once that is read,
+        onto its definitions as they are registered. Whether the time was too short for some.
+        A read that fails leaves its definitions their words."""
+        reader = self._calculations(document, remaining_s)
+        if self.expansion is None or reader is None:
+            return False
+        try:
+            self.expansion.calculate(document, reader)
+        except Exception as error:
+            log.warning("document.calculations_skipped error=%s", type(error).__name__)
+            return False
+        return reader.left > 0
 
     def _read_bearings(
         self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
@@ -1569,8 +1598,9 @@ class DocumentPipeline:
         document_id: str,
         remaining_s: Callable[[], float] = lambda: math.inf,
     ) -> dict[str, Any]:
-        """What is left to read of what a published document's rules bear on, read in an
-        invocation of its own (start_bearings). `more`: the time ran out with some left."""
+        """What is left to read of what a published document's rules bear on, then its
+        calculations with it, read in an invocation of its own (start_bearings). `more`: the
+        time ran out with some left."""
         from application.documents.statement_bearings import CALL_RESERVE_S, left_of
 
         document = self.documents.get(project_id, document_id)
@@ -1585,6 +1615,8 @@ class DocumentPipeline:
         analysis = load_analysis(self.files, project_id, document_id, document.analysis_version)
         self._read_bearings(document, analysis, remaining_s)
         more = remaining_s() < CALL_RESERVE_S and bool(left_of(self.files, analysis).parts)
+        if not more:
+            more = self._calculate(document, remaining_s)
         return {"document": document_id, "more": more}
 
     def _after_publish(
@@ -1626,7 +1658,7 @@ class DocumentPipeline:
         from application.knowledge.document_definitions import OutOfTime, Superseded
         from application.knowledge.expansion_intake import observe_document
 
-        comparer = self._comparer(document, remaining_s)
+        comparer = self._comparer(document, remaining_s, self._rules_ahead(document, analysis))
         try:
             return observe_document(self.expansion, document, analysis, comparer) or []
         except OutOfTime:
@@ -1709,10 +1741,9 @@ class DocumentPipeline:
         ):
             return False
         analysis = load_analysis(self.files, project_id, document_id, document.analysis_version)
+        comparer = self._comparer(document, remaining_s, self._rules_ahead(document, analysis))
         try:
-            self.expansion.document(
-                document, analysis, comparer=self._comparer(document, remaining_s), again=True
-            )
+            self.expansion.document(document, analysis, comparer=comparer, again=True)
         except OutOfTime:
             raise
         except Superseded:
@@ -1734,17 +1765,31 @@ class DocumentPipeline:
             self._bearings_left(document, analysis, remaining_s)
         return True
 
+    def _calculations(self, document: Document, remaining_s: Callable[[], float]) -> Any:
+        """Who reads the document's calculations (calculation_readings), its cost the
+        document's; None where none are read."""
+        if not self.document_calculations or self._by_code(document):
+            return None
+        from application.documents.calculation_readings import CalculationReader
+
+        return CalculationReader(
+            self.files,
+            self.documents,
+            self._model_for(document),
+            lambda: self._counted(document),
+            remaining_s,
+        )
+
     def _comparer(
-        self, document: Document, remaining_s: Callable[[], float] = lambda: math.inf
+        self,
+        document: Document,
+        remaining_s: Callable[[], float] = lambda: math.inf,
+        rules_ahead: bool = False,
     ) -> Any:
         """How the document's definitions are compared with the metrics: read onto the
         catalog by the document's model (its cost the document's), measured on the
-        tables' source."""
-        from application.documents.calculation_readings import (
-            READING_S,
-            REGISTER_RESERVE_S,
-            CalculationReader,
-        )
+        tables' source. `rules_ahead`: its calculations wait for its rules (_rules_ahead)."""
+        from application.documents.calculation_readings import READING_S, REGISTER_RESERVE_S
         from application.knowledge.document_definitions import Comparer, OutOfTime
         from core.knowledge.definition_structure import structured
         from core.query.context import ModelBusy
@@ -1769,15 +1814,7 @@ class DocumentPipeline:
             # Stopped past `cap` by the engine too, beside the bound checked before it.
             return self.query_factory(source, lambda _: None, cap)(sql)
 
-        calculations = None
-        if self.document_calculations and not self._by_code(document):
-            calculations = CalculationReader(
-                self.files,
-                self.documents,
-                self._model_for(document),
-                lambda: self._counted(document),
-                remaining_s,
-            )
+        calculations = None if rules_ahead else self._calculations(document, remaining_s)
         return Comparer(
             structure=structure,
             measure=measure,

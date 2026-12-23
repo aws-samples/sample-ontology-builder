@@ -1,21 +1,39 @@
-"""Optional document-time calculations. Only a complete reading enters the definition."""
+"""Optional document-time calculations. Only a complete reading enters the definition.
+
+Each is read with the rules of its document that bear on it (application/documents/
+statement_bearings.py, read first: document_pipeline), with those of another document that bear
+on a definition its words name, and with the names the documents give the catalog's codes. A
+document whose rules were not read is read by its definitions' own words."""
 
 import logging
 import math
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from typing import Any
 
 from application.artifacts import ArtifactNotFound
-from application.documents.document_store import DocumentRepository, JsonFiles, document_prefix
+from application.documents.document_store import (
+    DocumentRepository,
+    JsonFiles,
+    document_prefix,
+    load_analysis,
+)
 from application.documents.in_time import in_time
 from application.documents.source_knowledge import Blocked, blocked_keys
+from application.documents.statement_bearings import load_bearings
 from application.knowledge.document_definitions import pending
 from application.knowledge.expansion_store import ExpansionRepository
-from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
+from core.documents.bearings import DocumentBearings
+from core.documents.definition_rules import Rule, rules_on
+from core.documents.model import DocumentAnalysis
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    ReadCalculation,
+    with_document_labels,
+)
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.prompts import text
@@ -46,6 +64,8 @@ class CalculationReader:
     client: Callable[[], Any]
     # The seconds left of the invocation.
     remaining_s: Callable[[], float] = lambda: math.inf
+    # Of the last document read, how many the time was too short for.
+    left: int = field(default=0, init=False)
 
     def __call__(
         self,
@@ -54,6 +74,7 @@ class CalculationReader:
         records: ExpansionRepository,
     ) -> list[DocumentDefinition]:
         """Keep original order and candidate identity. No question-time model calls."""
+        self.left = 0
         targets = [
             d for d in definitions if d.word and (d.formula or d.kind == "metric") and not d.members
         ]
@@ -93,9 +114,45 @@ class CalculationReader:
             ):
                 others.append(d)
         others.extend(definitions)
+        # The catalog's codes by the names the documents give them, this one's now among them.
+        labelled = snapshot.model_copy()
+        labelled._document_definitions = others
+        known = with_document_labels(labelled)
+
+        @cache
+        def stated(document_id: str) -> tuple[DocumentAnalysis, DocumentBearings] | None:
+            """What a document states and what its rules bear on; None while that is not read."""
+            doc = self.documents.get(project, document_id)
+            if doc is None or doc.analysis_version is None:
+                return None
+            at = (self.files, project, document_id, doc.analysis_version)
+            bearings = load_bearings(*at)
+            return None if bearings is None else (load_analysis(*at), bearings)
+
+        def ruled(
+            d: DocumentDefinition, named: list[DocumentDefinition]
+        ) -> tuple[list[Rule], dict[str, int]]:
+            """The rules a definition is read with, its own document's first, and the analysis
+            of each other document they are of. None while its own document's are not read."""
+            rules: list[Rule] = []
+            read_in: dict[str, int] = {}
+            if stated(document) is None:
+                return rules, read_in
+            said = [dc.own_words(o) for o in [d, *named]]
+            for of in dict.fromkeys(o.document_id for o in [d, *named]):
+                if (held := stated(of)) is None:
+                    continue
+                words = [o.word for o in [d, *named] if o.document_id == of]
+                found = rules_on(held[0].statements, held[1], words, said)
+                rules += [r for r in found if r not in rules]
+                if found and of != document:
+                    read_in[of] = held[0].version
+            return rules, read_in
+
         prefix = document_prefix(project, document)
         shown = None
         basis = ""
+        with_rules: dict[int, tuple[list[Rule], dict[str, int]]] = {}
         readings: dict[int, ReadCalculation] = {}
         to_read: list[tuple[DocumentDefinition, list[DocumentDefinition], str]] = []
         hits = by_code = failed = 0
@@ -111,7 +168,7 @@ class CalculationReader:
                     readings[id(d)] = ReadCalculation(why="ambiguous_definition")
                     continue
                 if shown is None:
-                    shown = dc.catalog_text(snapshot)
+                    shown = dc.catalog_text(known)
                     basis = fingerprint(
                         [1, self.model, shown, text("knowledge/calculation/system"), dc.tool_spec()]
                     )
@@ -121,6 +178,7 @@ class CalculationReader:
                 if len({(o.word, dc.says(o)) for o in named}) > len({o.word for o in named}):
                     readings[id(d)] = ReadCalculation(why="ambiguous_dependency")
                     continue
+                rules, read_in = with_rules[id(d)] = ruled(d, named)
                 digest = fingerprint(
                     [
                         basis,
@@ -128,6 +186,7 @@ class CalculationReader:
                             (o.document_id, o.word, o.meaning, o.formula, dc.own_words(o))
                             for o in [d, *named]
                         ],
+                        rules,
                     ]
                 )
                 key = f"{prefix}/calculations/{digest}.json"
@@ -136,6 +195,8 @@ class CalculationReader:
                 except ArtifactNotFound, ValueError:
                     result = None
                 if result is not None and result.held is not None:
+                    # Of the same rules, in another analysis of the document they are of.
+                    result = result.model_copy(update={"rules_of": read_in})
                     kept = d.model_copy(update={"calculation": result})
                     if dc.as_read(snapshot, kept, related) is None:
                         result = None
@@ -159,7 +220,10 @@ class CalculationReader:
             d, related, key = one
             if shown is None or time.monotonic() >= until:
                 return None
-            result = dc.read(self.client(), self.model, snapshot, d, related, shown)
+            rules, read_in = with_rules[id(d)]
+            result = dc.read(self.client(), self.model, known, d, related, shown, rules)
+            if result.held is not None:
+                result = result.model_copy(update={"rules_of": read_in})
             if result.why != "unwritten":
                 self.files.put_json(key, result.model_dump_json())
             return result
@@ -183,6 +247,7 @@ class CalculationReader:
                     readings[id(d)] = result
         finally:
             pool.shutdown(wait=False, cancel_futures=True)
+        self.left = left
         log.info(
             "document.calculations targets=%d code=%d held=%d reused=%d failed=%d left=%d",
             len(targets),

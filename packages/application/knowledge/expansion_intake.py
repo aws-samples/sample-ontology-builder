@@ -267,6 +267,16 @@ class ExpansionIntake:
             again=again,
         )
 
+    def calculate(self, document: Document, calculations: Any) -> int:
+        """The document's calculations read on the active knowledge onto its definitions as
+        they are registered (document_definitions.with_calculations)."""
+        from application.knowledge.document_definitions import with_calculations
+
+        current = self._stored_snapshot(document)
+        if current is None:
+            return 0
+        return with_calculations(self.registry.records, document, current, calculations)
+
     def _stored_snapshot(self, document: Document):
         """The active knowledge as stored (its metric ids those questions read); None
         without one, or without the knowledge repository to read it from."""

@@ -1,9 +1,11 @@
 """What a published document's rules bear on (core.documents.bearings), read by the
 document's model once it is published, and kept beside its analysis.
 
-A question alone reads it, with the document's statements (adapters.execution.evidence.
-KeptSheets), and nothing waits for it: a document whose rules were not read is given to a
-question as one analysed before this was. It is read after the document's definitions are
+A question reads it with the document's statements (adapters.execution.evidence.KeptSheets),
+and a definition's calculation is read with the rules that bear on it (application/documents/
+calculation_readings): read after it, and carried onto the definitions already registered
+(document_pipeline). Nothing else waits for it: a document whose rules were not read is given
+to a question as one analysed before this was. It is read after the document's definitions are
 registered and its links started, a call begun only with the time one may take left of the
 invocation (CALL_RESERVE_S). What was read stays: the next registration asks only of what is
 left, a call that did not answer or was not begun, and adds to it (`read_bearings`); of
@@ -37,8 +39,9 @@ CALL_RESERVE_S = LONG_CALL_READ_S + 30
 WRITE_RESERVE_S = 20
 # The invocations one document's reading takes at most: MOST_CALLS parts, READ_AT_ONCE at a
 # time and each asked twice at most, are six calls one after another, two to an invocation
-# where each takes all the time it has. What is left then waits for its next registration.
-ROUNDS = 3
+# where each takes all the time it has; and one for its calculations, read after them. What is
+# left then waits for its next registration.
+ROUNDS = 4
 
 
 def bearings_key(project_id: str, document_id: str, version: int) -> str:

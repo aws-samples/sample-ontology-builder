@@ -6,15 +6,30 @@ import sys
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from application.documents import calculation_readings as module
 from application.documents.calculation_readings import CalculationReader
-from application.documents.document_store import InMemoryDocumentFiles, InMemoryDocumentRepository
+from application.documents.document_store import (
+    InMemoryDocumentFiles,
+    InMemoryDocumentRepository,
+    save_analysis,
+)
+from application.documents.statement_bearings import bearings_key
+from application.knowledge.document_definitions import (
+    CONTEXT,
+    PENDING,
+    _context,
+    _keep_pending,
+    with_calculations,
+)
 from application.knowledge.expansion_store import InMemoryExpansionRepository
-from core.documents.model import Document
+from core.documents.bearings import Bearing, DocumentBearings
+from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
+from core.knowledge.model import STORED
 
 sys.path.insert(0, str(Path(__file__).parents[2] / "core" / "tests"))
 from test_query_semantics import column, snapshot, table
@@ -24,35 +39,90 @@ KNOWN = snapshot([table("dw.moves", [column("distance", "double", "measure")])])
 WORDS = ["Reach", "Pace", "Load", "Wait", "Drift", "Yield"]
 
 
-def definition(word: str) -> DocumentDefinition:
+def definition(word: str, document: str = "guide", meaning: str = "") -> DocumentDefinition:
     return DocumentDefinition(
-        document_id="guide",
+        document_id=document,
         document_name="Guide.pdf",
         word=word,
-        meaning=f"{word} is worked out as this page says.",
+        meaning=meaning or f"{word} is worked out as this page says.",
         kind="metric",
         citations=[],
         quotes=[],
     )
 
 
+def published(document: str) -> Document:
+    return Document(
+        id=document,
+        project_id="p",
+        name="Guide.pdf",
+        media_type="application/pdf",
+        uploaded_by="alice",
+        uploaded_at=NOW,
+        status="analyzed",
+        analysis_version=1,
+        sha256="a" * 64,
+    )
+
+
 @pytest.fixture
 def reader() -> CalculationReader:
     documents = InMemoryDocumentRepository()
-    documents.put_new(
-        Document(
-            id="guide",
-            project_id="p",
-            name="Guide.pdf",
-            media_type="application/pdf",
-            uploaded_by="alice",
-            uploaded_at=NOW,
-            status="analyzed",
-            analysis_version=1,
-            sha256="a" * 64,
-        )
-    )
+    documents.put_new(published("guide"))
     return CalculationReader(InMemoryDocumentFiles(), documents, "synthetic", object)
+
+
+def ruled(
+    reader: CalculationReader, document: str, rules: dict[str, str], meaning: str = ""
+) -> None:
+    """The document as its analysis states it (each word and `rules`, by what they say: the
+    word each bears on), and what its rules bear on kept beside it."""
+    words = {w: f"s{i}" for i, w in enumerate(dict.fromkeys(rules.values()))}
+
+    def said(at: str, kind: str, text: str, term: str = "") -> DocumentStatement:
+        evidence = Evidence(segment=0, start=0, end=len(text), quote=text)
+        return DocumentStatement(id=at, kind=kind, term=term, text=text, evidence=evidence)
+
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id=document,
+        version=1,
+        created_at=NOW,
+        model="synthetic",
+        prompt_version="1",
+        statements=[
+            *(
+                said(at, "metric", definition(w, meaning=meaning).meaning, w)
+                for w, at in words.items()
+            ),
+            *(said(f"r{i}", "rule", says) for i, says in enumerate(rules)),
+        ],
+    )
+    save_analysis(reader.files, analysis)
+    found = DocumentBearings(
+        project_id="p",
+        document_id=document,
+        analysis_version=1,
+        model="synthetic",
+        created_at=NOW,
+        bearings=[
+            Bearing(statement=f"r{i}", on=[words[w]], role="counts")
+            for i, w in enumerate(rules.values())
+        ],
+    )
+    reader.files.put_json(bearings_key("p", document, 1), found.model_dump_json())
+
+
+def rules_given(monkeypatch) -> dict[str, list[str]]:
+    """What each definition asked of a model was given of the rules, as it is asked."""
+    given: dict[str, list[str]] = {}
+
+    def read(_client, _model, _snapshot, d, _others, _shown, rules):
+        given[d.word] = [r.says for r in rules]
+        return ReadCalculation(why="missing", detail=[d.word])
+
+    monkeypatch.setattr(module.dc, "read", read)
+    return given
 
 
 def run(reader: CalculationReader) -> dict[str, list[str] | None]:
@@ -68,7 +138,7 @@ def test_calculations_are_read_some_at_once_and_each_kept_with_its_own(reader, m
     together = threading.Barrier(2)
     asked = []
 
-    def read(_client, _model, _snapshot, d, _others, _shown):
+    def read(_client, _model, _snapshot, d, _others, _shown, _rules):
         asked.append(d.word)
         together.wait(timeout=20)
         return ReadCalculation(why="missing", detail=[d.word])
@@ -83,7 +153,7 @@ def test_calculations_are_read_some_at_once_and_each_kept_with_its_own(reader, m
 def test_a_reading_that_fails_leaves_its_definition_s_words_and_is_read_again(reader, monkeypatch):
     failing = {"Load"}
 
-    def read(_client, _model, _snapshot, d, _others, _shown):
+    def read(_client, _model, _snapshot, d, _others, _shown, _rules):
         if d.word in failing:
             raise TimeoutError("throttled")
         return ReadCalculation(why="missing", detail=[d.word])
@@ -94,13 +164,154 @@ def test_a_reading_that_fails_leaves_its_definition_s_words_and_is_read_again(re
     assert run(reader)["Load"] == ["Load"]
 
 
+def test_a_definition_is_read_with_the_rules_that_bear_on_it_and_again_when_they_change(
+    reader, monkeypatch
+):
+    given = rules_given(monkeypatch)
+    # Its rules not read: by its own words, as before.
+    assert run(reader) == {w: [w] for w in WORDS} and given == {w: [] for w in WORDS}
+    given.clear()
+    ruled(reader, "guide", {"A move called off reaches nothing.": "Reach"})
+    run(reader)
+    assert given == {"Reach": ["A move called off reaches nothing."]}
+    given.clear()
+    run(reader)
+    assert given == {}
+    ruled(
+        reader,
+        "guide",
+        {"A move called off reaches nothing.": "Reach", "Idle time is no pace.": "Pace"},
+    )
+    run(reader)
+    assert given == {"Pace": ["Idle time is no pace."]}
+
+
+def test_the_rules_of_another_document_s_word_are_given_and_pinned(reader, monkeypatch):
+    """What a definition names by a word of another document is counted as that one says."""
+    records = InMemoryExpansionRepository()
+    reader.documents.put_new(published("manual"))
+    span = definition("Span", "manual").model_copy(update={"candidate_id": "c1"})
+    _keep_pending(records, "p", span)
+    records.transact("p", {"CANDIDATE#c1": None}, {"CANDIDATE#c1": {"status": "open"}})
+    reach = definition("Reach", meaning="The Span of a move, twice.")
+    ruled(reader, "manual", {"A span is measured on the ground.": "Span"})
+    ruled(reader, "guide", {"A move called off reaches nothing.": "Reach"}, reach.meaning)
+    asked = []
+    held = ReadCalculation.model_validate(
+        {"held": {"id": "reach", "table": "dw.moves", "expression": {"column": "distance"}}}
+    )
+
+    def read(_client, _model, _snapshot, d, others, _shown, rules):
+        asked.append((d.word, [o.word for o in others], [r.says for r in rules]))
+        return held
+
+    monkeypatch.setattr(module.dc, "read", read)
+    [found] = reader(KNOWN, [reach], records)
+    rules = ["A move called off reaches nothing.", "A span is measured on the ground."]
+    assert asked == [("Reach", ["Span"], rules)]
+    assert found.calculation is not None and found.calculation.rules_of == {"manual": 1}
+
+
+def test_the_catalog_is_shown_with_the_names_the_document_gives_its_codes(reader, monkeypatch):
+    coded = snapshot(
+        [table("dw.moves", [column("state", "string", "dimension", values=["OK", "XX"])])]
+    )
+    seen = []
+
+    def read(_client, _model, view, _d, _others, shown, _rules):
+        seen.append((shown, view))
+        return ReadCalculation(why="missing", detail=["-"])
+
+    monkeypatch.setattr(module.dc, "read", read)
+    said = definition("Call off", meaning="A move whose state is XX was called off.")
+    said.kind = "definition"
+    said.structure = {
+        "mapped": True,
+        "table": "dw.moves",
+        "code_labels": [
+            {"table": "dw.moves", "column": "state", "value": "XX", "label": "called off"}
+        ],
+    }
+    reader(coded, [definition("Reach"), said], InMemoryExpansionRepository())
+    [(shown, view)] = seen
+    assert "called off" in shown
+    [state] = [c for c in view.tables[0].columns if c.name == "state"]
+    assert state.value_labels["XX"].meaning == "called off"
+
+
+def kept(records: InMemoryExpansionRepository, prefix: str) -> list[dict[str, Any]]:
+    return [row.data for row in records.page("p", prefix)[0]]
+
+
+def test_the_calculations_read_after_the_registration_are_carried_onto_its_definitions(caplog):
+    """What the rules bear on is read once the definitions are registered, and their
+    calculations after it: onto the cards and the pending notes as they are by then."""
+    records = InMemoryExpansionRepository()
+    reach = definition("Reach").model_copy(update={"candidate_id": "c1"})
+    pace = definition("Pace").model_copy(update={"candidate_id": "c2"})
+    load = definition("Load").model_copy(update={"candidate_id": "c3", "metrics": ["load"]})
+    theirs = definition("Load", "manual").model_copy(update={"metrics": ["load"]})
+    for d in (reach, pace):
+        _keep_pending(records, "p", d)
+    card = _context(KNOWN, "case", [load, theirs])
+    records.transact("p", {CONTEXT + "case": None}, {CONTEXT + "case": card})
+    held = ReadCalculation.model_validate(
+        {"held": {"id": "x", "table": "dw.moves", "expression": {"column": "distance"}}}
+    )
+    open_ = ReadCalculation(why="open", detail=["which move is counted"])
+    asked = []
+
+    def calculations(current, definitions, given):
+        assert current is KNOWN and given is records
+        asked.append([d.word for d in definitions])
+        by = {"Reach": held, "Pace": open_, "Load": held}
+        return [d.model_copy(update={"calculation": by[d.word]}) for d in definitions]
+
+    guide = published("guide")
+    assert with_calculations(records, guide, KNOWN, calculations) == 3
+    assert [sorted(a) for a in asked] == [["Load", "Pace", "Reach"]]
+    notes = {n["definition"]["word"]: n for n in kept(records, PENDING)}
+    assert notes["Reach"]["definition"]["calculation"]["held"]["id"] == "x"
+    assert "calculation_diagnostic" not in notes["Reach"]
+    # One not held stays its words, what is asked of it beside them.
+    assert "calculation" not in notes["Pace"]["definition"]
+    assert notes["Pace"]["calculation_diagnostic"] == open_.model_dump(mode="json")
+    [now] = kept(records, CONTEXT)
+    ours, other = now["definition"]["alternatives"]
+    assert ours["calculation"]["held"]["id"] == "x" and "calculation" not in other
+    assert {k: v for k, v in now.items() if k != "definition"} == {
+        k: v for k, v in card.items() if k != "definition"
+    }
+    # Read the same again, nothing is written.
+    assert with_calculations(records, guide, KNOWN, calculations) == 0
+
+
+def test_a_definition_that_says_something_else_by_then_is_left_its_words():
+    records = InMemoryExpansionRepository()
+    reach = definition("Reach").model_copy(update={"candidate_id": "c1"})
+    _keep_pending(records, "p", reach)
+    held = ReadCalculation.model_validate(
+        {"held": {"id": "x", "table": "dw.moves", "expression": {"column": "distance"}}}
+    )
+
+    def calculations(_current, definitions, _records):
+        # Registered again while it was read.
+        _keep_pending(records, "p", reach.model_copy(update={"formula": "distance * 2"}))
+        return [d.model_copy(update={"calculation": held}) for d in definitions]
+
+    assert with_calculations(records, published("guide"), KNOWN, calculations) == 0
+    [note] = kept(records, PENDING)
+    d = DocumentDefinition.model_validate(note["definition"], context=STORED)
+    assert d.formula == "distance * 2" and d.calculation is None
+
+
 def test_none_is_begun_past_the_time_a_publish_has_and_the_next_registration_goes_on(
     reader, monkeypatch
 ):
     now = [0.0]
     asked = []
 
-    def read(_client, _model, _snapshot, d, _others, _shown):
+    def read(_client, _model, _snapshot, d, _others, _shown, _rules):
         asked.append(d.word)
         now[0] += module.READ_FOR_S / 2
         return ReadCalculation(why="missing", detail=[d.word])
@@ -118,7 +329,7 @@ def test_the_calculations_are_read_within_the_time_the_invocation_has_left(reade
     own time left none is begun, and the definitions are registered with their words."""
     asked = []
 
-    def read(_client, _model, _snapshot, d, _others, _shown):
+    def read(_client, _model, _snapshot, d, _others, _shown, _rules):
         asked.append(d.word)
         return ReadCalculation(why="missing", detail=[d.word])
 
@@ -133,7 +344,7 @@ def test_a_reading_not_back_in_time_is_let_go_and_those_read_are_kept(reader, mo
     begun, released = threading.Event(), threading.Event()
     answered = []
 
-    def read(_client, _model, _snapshot, d, _others, _shown):
+    def read(_client, _model, _snapshot, d, _others, _shown, _rules):
         if d.word == WORDS[-1]:
             begun.set()
             released.wait(30)

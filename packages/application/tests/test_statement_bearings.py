@@ -5,6 +5,7 @@ the publication's way."""
 import json
 import logging
 import threading
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -379,18 +380,29 @@ def pipeline_of(client: Any, reading: str = "", **held: Any) -> tuple[DocumentPi
 
 
 class Registry:
-    """The definitions' registry, noting each registration in `done`."""
+    """The definitions' registry, noting in `done` each registration, "with calculations"
+    where they are read with it, and the calculations read after it. `left`: how many the
+    time is too short for, one round after another."""
 
-    def __init__(self, done: list[str], fails: bool = False) -> None:
-        self.done, self.fails = done, fails
+    def __init__(self, done: list[str], fails: bool = False, left: Sequence[int] = ()) -> None:
+        self.done, self.fails, self.left = done, fails, list(left)
 
-    def document(self, document: Document, analysis: DocumentAnalysis, **_: Any) -> None:
-        self.done.append("registered")
+    def document(self, _d: Document, _a: DocumentAnalysis, *, comparer: Any, **_: Any) -> None:
+        read = comparer.calculations is not None
+        self.done.append("registered with calculations" if read else "registered")
         if self.fails:
             raise RuntimeError("the registry did not answer")
 
+    def calculate(self, _document: Document, calculations: Any) -> int:
+        self.done.append("calculated")
+        if self.fails:
+            raise RuntimeError("the registry did not answer")
+        calculations.left = self.left.pop(0) if self.left else 0
+        return 1
+
 
 def test_a_published_document_is_registered_and_linked_before_its_rules_are_read():
+    """And its calculations after them, with what they bear on."""
     done: list[str] = []
 
     class Reading(Client):
@@ -406,9 +418,41 @@ def test_a_published_document_is_registered_and_linked_before_its_rules_are_read
     )
     pipeline.expansion = Registry(done)  # type: ignore[assignment]
     pipeline._after_publish(document, BOOK)
-    assert done == ["registered", "retired", "ready", "linked", "read"]
-    # Registered again: read already, nothing asked.
-    assert pipeline.register_again("p", "d") and done[5:] == ["registered"]
+    assert done == ["registered", "retired", "ready", "linked", "read", "calculated"]
+    # Registered again: read already, nothing asked, and the calculations with it.
+    assert pipeline.register_again("p", "d") and done[6:] == ["registered with calculations"]
+
+
+def test_the_calculations_are_read_in_the_round_after_the_last_of_the_rules():
+    """In the invocation of its own where the rules are read in one: never while some are
+    left, for as long as the time was too short for some of them, and by their words where
+    no rule is read (document_bearings off)."""
+    done: list[str] = []
+    pipeline, document = pipeline_of(Client(), start_bearings=lambda *_: done.append("started"))
+    pipeline.expansion = Registry(done, left=[2])  # type: ignore[assignment]
+    pipeline._after_publish(document, BOOK)
+    assert done == ["registered", "started"]
+    assert pipeline.bearings_round("p", "d", lambda: 5.0)["more"] and done[2:] == []
+    assert pipeline.bearings_round("p", "d")["more"] and done[2:] == ["calculated"]
+    assert not pipeline.bearings_round("p", "d")["more"] and done[3:] == ["calculated"]
+    pipeline.document_calculations = False
+    assert not pipeline.bearings_round("p", "d")["more"] and len(done) == 4
+    done.clear()
+    pipeline, document = pipeline_of(Client(), document_bearings=False)
+    pipeline.expansion = Registry(done)  # type: ignore[assignment]
+    pipeline._after_publish(document, BOOK)
+    assert done == ["registered with calculations"]
+
+
+def test_rules_that_cannot_be_read_leave_the_calculations_to_their_words(caplog):
+    """A model that does not answer for the rules is asked for the calculations all the
+    same, and a registry that does not take them leaves the document published."""
+    done: list[str] = []
+    pipeline, document = pipeline_of(Client(fails=True))
+    pipeline.expansion = Registry(done, fails=True)  # type: ignore[assignment]
+    pipeline._after_publish(document, BOOK)
+    assert done == ["registered", "calculated"]
+    assert "document.calculations_skipped error=RuntimeError" in caplog.text
 
 
 def test_a_publish_short_of_time_leaves_its_rules_to_the_next_registration():

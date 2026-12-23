@@ -392,6 +392,13 @@ def _statement_forms(statement: DocumentStatement, written: str) -> dict[str, Te
     }
 
 
+# The document's definitions with their calculations read (application/documents/
+# calculation_readings).
+type Calculations = Callable[
+    [KnowledgeSnapshot, list[DocumentDefinition], ExpansionRepository], list[DocumentDefinition]
+]
+
+
 class OutOfTime(Exception):
     """A document's definitions could not all be read in the time the invocation has: none is
     left for one, or the model was too busy to answer one. None is registered (register writes
@@ -419,13 +426,7 @@ class Comparer:
     # What one measuring query may scan at most: one whose bound (scan_estimate.
     # upper_bound) is past it, or not known, is not run; the comparison stays pending.
     scan_limit_bytes: int = MEASURE_SCAN_BYTES
-    calculations: (
-        Callable[
-            [KnowledgeSnapshot, list[DocumentDefinition], ExpansionRepository],
-            list[DocumentDefinition],
-        ]
-        | None
-    ) = None
+    calculations: Calculations | None = None
     # Whether the analysis read is still the document's: asked once all is read, before any
     # of it is written, and again before anything is taken for gone (None: never asked).
     current: Callable[[], bool] | None = None
@@ -804,11 +805,7 @@ def _context(
     metrics = list(dict.fromkeys(i for d in held for i in d.metrics))
     need = _need(snapshot, held, metrics)
     registration = classify(grounded=True, need=need)
-    diagnostics = {
-        fingerprint([d.document_id, d.candidate_id, d.word]): d.calculation.model_dump(mode="json")
-        for d in held
-        if d.calculation is not None and d.calculation.held is None
-    }
+    diagnostics = _unheld(held)
     return {
         **({"calculation_diagnostics": diagnostics} if diagnostics else {}),
         **registration.model_dump(mode="json"),
@@ -826,6 +823,16 @@ def _context(
             "word": held[0].word,
             "alternatives": [d.model_dump(mode="json") for d in held],
         },
+    }
+
+
+def _unheld(held: list[DocumentDefinition]) -> dict[str, Any]:
+    """What a card keeps of the calculations read and not held, beside its alternatives (a
+    release before reads a calculation there as one that is)."""
+    return {
+        fingerprint([d.document_id, d.candidate_id, d.word]): d.calculation.model_dump(mode="json")
+        for d in held
+        if d.calculation is not None and d.calculation.held is None
     }
 
 
@@ -1673,6 +1680,96 @@ def with_formulas(
                 break
             after = following
     return count
+
+
+def with_calculations(
+    records: ExpansionRepository,
+    document: Document,
+    current: KnowledgeSnapshot,
+    calculations: Calculations,
+) -> int:
+    """The calculations of the document's definitions read on `current` once they are
+    registered (what its rules bear on is read after: application/documents/
+    document_pipeline), carried onto them: each card's and pending note's alternative of
+    this document takes its own, unless it says something else by now. Nothing else of a
+    card changes. How many rows were written."""
+    project = document.project_id
+    rows: list[tuple[str, list[DocumentDefinition]]] = []
+    for prefix in (CONTEXT, f"{PENDING}{document.id}#"):
+        after = ""
+        while True:
+            page, following = records.page(project, prefix, 100, after)
+            rows += [(row.key, _of_row(row.key, row.data)) for row in page]
+            if following is None:
+                break
+            after = following
+    # One said on two cards is read once.
+    held = {_said(d): d for _, found in rows for d in found if d.document_id == document.id}
+    read = {
+        said: d.calculation
+        for said, d in zip(held, calculations(current, list(held.values()), records), strict=True)
+        if d.calculation is not None
+    }
+
+    def calculated(d: DocumentDefinition) -> DocumentDefinition:
+        found = read.get(_said(d)) if d.document_id == document.id else None
+        return d if found is None else d.model_copy(update={"calculation": found})
+
+    count = 0
+    for key, found in rows:
+        if [calculated(d) for d in found] != found:
+            count += _with_calculations(records, project, key, calculated)
+    return count
+
+
+def _said(d: DocumentDefinition) -> str:
+    """A definition by what a calculation of it is read from."""
+    return fingerprint([d.candidate_id, d.word, d.meaning, d.formula, d.quotes, d.citations])
+
+
+def _of_row(key: str, data: dict[str, Any]) -> list[DocumentDefinition]:
+    """The definitions a card's or a pending note's row holds, each with what was read of its
+    calculation, held or not."""
+    if key.startswith(CONTEXT):
+        return _held(data)
+    d = DocumentDefinition.model_validate(data["definition"], context=STORED)
+    if d.calculation is None and data.get("calculation_diagnostic"):
+        d.calculation = ReadCalculation.model_validate(data["calculation_diagnostic"])
+    return [d]
+
+
+def _with_calculations(
+    records: ExpansionRepository,
+    project: str,
+    key: str,
+    calculated: Callable[[DocumentDefinition], DocumentDefinition],
+) -> int:
+    for _ in range(4):
+        row = records.get(project, key)
+        if row is None:
+            return 0
+        before = _of_row(key, row.data)
+        now = [calculated(d) for d in before]
+        if now == before:
+            return 0
+        written = [d.model_dump(mode="json") for d in now]
+        apart = _unheld(now)
+        if key.startswith(CONTEXT):
+            definition = {**row.data["definition"], "alternatives": written}
+            name, kept = "calculation_diagnostics", apart
+        else:
+            definition = written[0]
+            name, kept = "calculation_diagnostic", next(iter(apart.values()), {})
+        body = {k: v for k, v in row.data.items() if k != name} | {"definition": definition}
+        try:
+            records.transact(
+                project, {key: row.revision}, {key: body | ({name: kept} if kept else {})}
+            )
+            return 1
+        except ExpansionConflict:
+            continue
+    log.warning("document.calculation_unkept key=%s", key)
+    return 0
 
 
 def _with_texts(
