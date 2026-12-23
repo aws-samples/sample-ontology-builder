@@ -8,7 +8,7 @@ from core.query.dimension_order import requested_dimension_order
 from core.query.intent import to_spec, tool_spec
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.requested_entity import entity_reply_words
-from core.query.spec import DimensionOrder, QuerySpec, Sort, Top
+from core.query.spec import DimensionOrder, QuerySpec, Sort, Top, TopPerGroup
 
 
 def test_explicit_sort_comes_from_the_current_clarification_and_survives_storage():
@@ -56,9 +56,12 @@ def test_additive_edit_retains_only_the_same_dimension_and_new_measure_sort_wins
 
 
 def test_dimension_order_refuses_out_of_range_and_conflicting_saved_fields():
+    first = DimensionOrder(dimension=0)
     for spec in (
         _asked(dimension_order=DimensionOrder(dimension=4)),
-        _asked(dimension_order=DimensionOrder(dimension=0), sort=Sort(measure=1)),
+        _asked(dimension_order=DimensionOrder(dimension=1)),
+        _asked(dimension_order=first, sort=Sort(measure=1)),
+        _asked(dimension_order=first, top_per_group=TopPerGroup(dimension=0, n=1)),
     ):
         with pytest.raises(PlanRefusal) as error:
             compile_plan(SHOP, spec)

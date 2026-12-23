@@ -18,7 +18,16 @@ from core.query.plan import PlanRefusal, compile_plan
 from core.query.requested_entity import entity_reply_words
 from core.query.review import _shown
 from core.query.service_choice import asked_by_person
-from core.query.spec import Derived, Dimension, Measure, QuerySpec, Sort, Top
+from core.query.spec import (
+    Derived,
+    Dimension,
+    InnerQuery,
+    Measure,
+    QuerySpec,
+    Sort,
+    Top,
+    TopPerGroup,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from oracle.engine import differ
@@ -153,14 +162,35 @@ def test_newest_day_first_cuts_the_oldest_period_at_the_row_limit():
     ]
 
 
+OF_MONTHS = InnerQuery(
+    measures=[Measure(metric="dw.pay.revenue", label="R")], dimensions=[BY_MONTH]
+)
+
+
 @pytest.mark.parametrize(
     "changes",
-    [{"sort": Sort(measure=0)}, {"top": Top(n=2)}, {"dimensions": []}],
+    [
+        {"sort": Sort(measure=0)},
+        {"top": Top(n=2)},
+        {"offset": 1},
+        {"top_per_group": TopPerGroup(dimension=0, n=1)},
+        {"dimensions": []},
+        {"dimensions": [BY_MONTH.model_copy(update={"time_grain": None})]},
+        {
+            "over": OF_MONTHS,
+            "measures": [Measure(table="over", column="m0", aggregation="max", label="M")],
+            "dimensions": [Dimension(table="over", column="d0", label="Month", time_grain="month")],
+        },
+    ],
+    ids=["sort", "top", "offset", "first_of_each", "no_axis", "no_grain", "over"],
 )
 def test_calendar_order_never_substitutes_for_a_rank_or_an_absent_axis(changes):
     with pytest.raises(PlanRefusal) as error:
         compile_plan(PAYING, monthly(newest_period_first=True).model_copy(update=changes))
-    assert error.value.code == "plan.unplanned"
+    assert (error.value.code, error.value.params) == (
+        "plan.unplanned",
+        {"field": "newest_period_first"},
+    )
 
 
 def test_only_a_calendar_order_request_enables_the_writer_field():

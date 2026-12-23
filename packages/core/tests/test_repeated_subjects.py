@@ -22,21 +22,26 @@ from core.query.held import HeldDefinition
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.errors import Unsupported
 from core.query.plan.held import placed
+from core.query.plan.repeats import counted_once
 from core.query.spec import (
+    ColumnRef,
     Condition,
     ConditionTree,
     Derived,
     Dimension,
+    Expression,
     InnerQuery,
     Measure,
     MeasureCompare,
     Period,
     QuerySpec,
     RelativePeriod,
+    Repeats,
     RowsIn,
     Sort,
     Top,
     TopPerGroup,
+    Window,
 )
 
 # Item b is in warehouse x twice: once a warehouse, x is (2 + 8) / 2; at each link, (2 + 8 + 8) / 3.
@@ -265,8 +270,6 @@ def test_what_a_repeated_subject_weighs_is_never_the_models_to_write():
 
 
 def test_a_period_is_of_the_date_the_question_names_or_the_only_one_there_is():
-    from core.query.spec import ColumnRef
-
     view, _, held = decided()
     view.tables[1].columns.append(column("moved", "date", "time"))
     rows = ROWS | {
@@ -479,3 +482,111 @@ def test_wordings_are_the_meaning_and_the_quotes_each_apart():
     same = d.model_copy(update={"meaning": f"  {d.meaning.upper()} "})
     assert wordings(same) == wordings(d) and len(wordings(d)) == 2
     assert not set(wordings(d.model_copy(update={"meaning": "x", "quotes": []}))) & set(wordings(d))
+
+
+ONCE = Repeats(subject="item", count="once")
+AVERAGE = Measure(
+    table="shop.stock",
+    aggregation="avg",
+    expression=Expression(column=ColumnRef(table="shop.items", column="value")),
+    label="Value",
+    decimals=2,
+    held="doc:1",
+    repeats=ONCE,
+)
+HOW_MANY = LINKS.model_copy(update={"decimals": 0})
+SUBJECTS = Measure(
+    table="shop.stock", aggregation="count_distinct", column="item", label="Items", decimals=1
+)
+
+
+def twice(*measures, dimensions=(LINK,), **fields):
+    return QuerySpec(
+        answerable=True, measures=list(measures), dimensions=list(dimensions), **fields
+    )
+
+
+def test_every_part_of_the_question_has_its_place_in_the_two_aggregations():
+    """What keeps rows is the inner question's; how a figure is shown, its order and its first n
+    the outer one's, and no inner figure says it is a document's or how it is rounded."""
+    moved = Dimension(table="shop.stock", column="moved", label="Month", time_grain="month")
+    days = Window(
+        column=ColumnRef(table="shop.stock", column="moved"),
+        anchor=ColumnRef(table="shop.items", column="made"),
+        end_days=90,
+    )
+    kept = {"windows": [days], "rows_in": [RowsIn(table="shop.registry")]}
+    spec = twice(
+        AVERAGE, HOW_MANY, SUBJECTS, dimensions=[LINK, moved], filters=[AT_X], top=Top(n=1), **kept
+    )
+    bare = {"decimals": None, "held": None}
+    each = Repeats(subject="item", count="each")
+    inner = InnerQuery(
+        measures=[
+            AVERAGE.model_copy(update=bare | {"repeats": each}),
+            HOW_MANY.model_copy(update=bare),
+        ],
+        dimensions=[LINK, moved, Dimension(table="shop.stock", column="item", label="item")],
+        filters=[AT_X],
+        **kept,
+    )
+    outer = [
+        ("m0", "avg", "Value", 2),
+        ("m1", "sum", "Links", 0),
+        ("d2", "count_distinct", "Items", 1),
+    ]
+    assert counted_once(spec) == QuerySpec(
+        answerable=True,
+        over=inner,
+        measures=[
+            Measure(table="over", column=c, aggregation=a, label=label, decimals=decimals)
+            for c, a, label, decimals in outer
+        ],
+        dimensions=[
+            Dimension(table="over", column="d0", label="Warehouse"),
+            Dimension(table="over", column="d1", label="Month", time_grain="month"),
+        ],
+        top=Top(n=1),
+    )
+    plain = twice(HOW_MANY)
+    assert counted_once(plain) is plain
+
+
+def test_a_question_broken_down_by_the_subject_itself_names_it_once():
+    by = Dimension(table="shop.stock", column="item", label="Item no")
+    got = counted_once(twice(AVERAGE, SUBJECTS, dimensions=[LINK, by]))
+    assert got.over.dimensions == [LINK, by]
+    assert [m.column for m in got.measures] == ["m0", "d1"]
+    assert [(d.column, d.label) for d in got.dimensions] == [("d0", "Warehouse"), ("d1", "Item no")]
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        # Of another subject, of no average, of some of the rows, of another table's rows.
+        AVERAGE.model_copy(update={"repeats": Repeats(subject="units", count="once")}),
+        AVERAGE.model_copy(update={"aggregation": "sum"}),
+        AVERAGE.model_copy(update={"filters": [AT_X]}),
+        HOW_MANY.model_copy(update={"filters": [AT_X]}),
+        HOW_MANY.model_copy(update={"table": "shop.items"}),
+        SUBJECTS.model_copy(update={"column": "location"}),
+        SUBJECTS.model_copy(update={"table": "shop.items"}),
+    ],
+)
+def test_a_figure_two_aggregations_do_not_tell_is_never_told_another_way(second):
+    with pytest.raises(Unsupported) as refused:
+        counted_once(twice(HOW_MANY, AVERAGE, second))
+    assert refused.value.params == {"field": "measures[1].repeats"}
+
+
+@pytest.mark.parametrize("field", ["over", "funnel", "during", "near", "top_share", "records_from"])
+def test_another_kind_of_question_is_not_the_two_aggregations(field):
+    with pytest.raises(Unsupported):
+        counted_once(twice(AVERAGE).model_copy(update={field: True}))
+
+
+@pytest.mark.parametrize("field", ["bins", "labels", "rows_in", "membership", "fill"])
+def test_a_breakdown_the_outer_question_cannot_read_back_is_not_planned(field):
+    made = LINK.model_copy(update={field: True})
+    with pytest.raises(Unsupported):
+        counted_once(twice(AVERAGE).model_copy(update={"dimensions": [made]}))
