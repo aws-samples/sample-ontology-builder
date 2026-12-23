@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from botocore.exceptions import ClientError, ReadTimeoutError
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_document_definitions import PROJECT, analysis, document, knowledge_snapshot
@@ -30,7 +31,7 @@ from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from core.documents.model import Document
-from core.knowledge.definition_structure import StructuredDefinition
+from core.knowledge.definition_structure import StructuredDefinition, structured
 
 KEY_ACCOUNT = ("definition", "Key account", "A key account is a vendor whose active_flag is Y.")
 PREFERRED = ("definition", "Preferred", "A preferred vendor is one whose active_flag is Y.")
@@ -141,6 +142,53 @@ def test_a_document_analysed_again_with_no_time_left_keeps_what_it_held(monkeypa
     # Asked for twice, it says the same.
     assert work.pipeline.register_document(PROJECT, "guide", 2, lambda: 800.0) == later
     assert work.held() == [("shop.vendor", 1, "analysis-2")]
+
+
+BUSY = [
+    ClientError({"Error": {"Code": "ThrottlingException", "Message": "Too many"}}, "Converse"),
+    ReadTimeoutError(endpoint_url="https://bedrock-runtime"),
+]
+
+
+@pytest.mark.parametrize("mode", ["observe", "review"])
+@pytest.mark.parametrize("busy", BUSY, ids=["throttled", "timed out"])
+def test_a_document_analysed_again_while_the_model_is_busy_keeps_what_it_held(
+    monkeypatch, caplog, mode, busy
+):
+    """Kept by its words alone, it lost its table and conditions for good (2026-12-24)."""
+    answers: list[Any] = []
+
+    def converse(**_: Any) -> Any:
+        if isinstance(answer := answers[-1], Exception):
+            raise answer
+        use = {"toolUse": {"toolUseId": "1", "name": "record_definition", "input": answer}}
+        usage = {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2}
+        return {"output": {"message": {"content": [use]}}, "usage": usage, "stopReason": "tool_use"}
+
+    work = Publishing(monkeypatch, mode)
+    monkeypatch.setattr("core.knowledge.definition_structure.structured", structured)
+    work.pipeline.model_client = lambda: SimpleNamespace(converse=converse)
+    work.tables()
+    answers.append(WHOLE)
+    work.publish(800.0)
+    assert work.held() == [("shop.vendor", 1, "analysis-1")] and work.started == []
+    answers.append(busy)
+    work.publish(800.0, version=2)
+    assert work.held() == [("shop.vendor", 1, "analysis-1")]
+    assert work.started == [(PROJECT, "guide", 2)]
+    # Busy in the invocation of its own too: said, and what was held stays.
+    asked = (PROJECT, "guide", 2, lambda: 800.0)
+    found = work.pipeline.register_document(*asked)
+    assert found == {"document": "guide", "out_of_time": True}
+    assert work.held() == [("shop.vendor", 1, "analysis-1")]
+    assert "definitions_unregistered" in caplog.text
+    answers.append(WHOLE)
+    assert work.pipeline.register_document(*asked) == {"document": "guide", "registered": 1}
+    assert work.held() == [("shop.vendor", 1, "analysis-2")]
+    # An answer it cannot be read from, however often it is asked, holds up none of them.
+    answers.append({"mapped": "perhaps", "conditions": 3})
+    work.publish(800.0, version=3)
+    assert work.held() == [("", 0, "analysis-3")] and len(work.started) == 1
 
 
 def test_a_document_first_published_with_no_time_left_is_registered_by_what_it_starts(

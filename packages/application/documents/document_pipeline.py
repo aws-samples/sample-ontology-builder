@@ -1747,13 +1747,20 @@ class DocumentPipeline:
         )
         from application.knowledge.document_definitions import Comparer, OutOfTime
         from core.knowledge.definition_structure import structured
+        from core.query.context import ModelBusy
 
         def structure(snapshot: KnowledgeSnapshot, tables: list[str], word: str, meaning: str):
             # Not begun without the time to be read in and the definitions then written.
             if remaining_s() < REGISTER_RESERVE_S + READING_S:
                 raise OutOfTime(document.id)
             client = self._counted(document)
-            return structured(client, self.model_id, snapshot, tables, word, meaning, cached=False)
+            asked = (client, self.model_id, snapshot, tables, word, meaning)
+            try:
+                return structured(*asked, cached=False)
+            except ModelBusy as error:
+                # Not answered in the time it had, whatever was asked: asked again later, it
+                # may be. One it cannot read however often it is asked is kept by its words.
+                raise OutOfTime(document.id) from error
 
         def measure(source_id: str, sql: str, cap: int) -> QueryResult:
             source = self.sources.get(document.project_id, source_id) if self.sources else None

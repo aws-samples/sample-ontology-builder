@@ -393,10 +393,11 @@ def _statement_forms(statement: DocumentStatement, written: str) -> dict[str, Te
 
 
 class OutOfTime(Exception):
-    """A document's definitions could not all be read in the time the invocation has. None
-    is registered (register writes once every one is read) and what was registered before
-    stays: kept by its words alone, a definition would lose the table and the conditions it
-    was read onto, and its observation, made once, would refuse the reading made later."""
+    """A document's definitions could not all be read in the time the invocation has: none is
+    left for one, or the model was too busy to answer one. None is registered (register writes
+    once every one is read) and what was registered before stays: kept by its words alone, a
+    definition would lose the table and the conditions it was read onto, and its observation,
+    made once, would refuse the reading made later."""
 
 
 class Superseded(Exception):
@@ -409,8 +410,8 @@ class Superseded(Exception):
 class Comparer:
     """How a definition is compared, as the document worker assembles it: `structure`
     reads it onto the catalog of some tables (definition_structure.structured, one model
-    call; OutOfTime: there is no time for one), `measure` counts two figures over the same
-    rows (None: nothing measured)."""
+    call; OutOfTime: there is no time for one, or it was not answered), `measure` counts two
+    figures over the same rows (None: nothing measured)."""
 
     structure: Callable[[KnowledgeSnapshot, list[str], str, str], StructuredDefinition | None]
     # (the source's id, the SQL, the most it may scan): its result.
