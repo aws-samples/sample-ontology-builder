@@ -12,7 +12,11 @@ from pathlib import Path as FilePath
 import pytest
 
 from core.analysis.athena import QueryResult
-from core.knowledge.document_definitions import DocumentDefinition, newest_readings
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    ReadCalculation,
+    newest_readings,
+)
 from core.knowledge.model import TermKnowledge, TermRef
 from core.query import direct
 from core.query.answer import answer
@@ -187,23 +191,72 @@ def test_a_document_s_definition_read_in_as_the_question_s_term_is_in_hand_in_it
     assert in_hand(_documented(), documents=False) == []
 
 
-def test_the_100_a_document_s_percentage_multiplies_by_is_held_by_a_share_shown_as_one():
-    # "times 100" of a document's percentage: an answer showing its share as a percentage
-    # holds it, though its SQL keeps the fraction. Another number of the document is said
-    # unheld all the same, and so is the 100 where nothing is shown as a percentage.
+def _unheld_numbers(known, **extra) -> list[object]:
+    notes = said(known, "SELECT SUM(amt) / 2 FROM dw.sales", **extra)
+    return [n.params["number"] for n in notes if n.code == "told.number_unheld"]
+
+
+SHARE = r"Margin score = \frac{amt}{500} \times 100"
+
+
+@pytest.mark.parametrize(
+    "meaning, formula",
+    [
+        ("Margin score is amt / 500 \u00d7 100.", ""),
+        ("Margin score is 100 * amt / 500.", ""),
+        (r"Margin score is $\frac{amt}{500} \times 100\%$.", ""),
+        ("Margin score is amt / 500 x 100", ""),
+        # Its words write no sign: its formula does, as the code reads it.
+        ("Margin score is amt over 500 times 100.", SHARE),
+    ],
+)
+def test_the_100_a_document_s_percentage_multiplies_by_is_held_by_a_share_shown_as_one(
+    meaning, formula
+):
+    # An answer showing its share as a percentage holds the document's 100, though its SQL
+    # keeps the fraction. Another number of the document is said unheld all the same, and so
+    # is the 100 where nothing is shown as a percentage.
     known = _documented()
-    known._document_definitions[0].meaning = "Margin score is amt over 500 times 100."
-    sql = "SELECT SUM(amt) / 2 FROM dw.sales"
-
-    def unheld_of(**extra) -> list[object]:
-        notes = said(known, sql, **extra)
-        return [n.params["number"] for n in notes if n.code == "told.number_unheld"]
-
-    assert unheld_of() == ["500", "100"]
-    assert unheld_of(percentages=True) == ["500"]
+    known._document_definitions[0].meaning = meaning
+    known._document_definitions[0].formula = formula
+    assert sorted(_unheld_numbers(known)) == ["100", "500"]
+    assert _unheld_numbers(known, percentages=True) == ["500"]
     # A person's own 100 is said as before: theirs to be told of.
     with told_with([{"term": "big spenders", "meaning": "Those paying 100 or more."}]):
-        assert unheld_of(percentages=True) == ["100", "500"]
+        assert _unheld_numbers(known, percentages=True) == ["100", "500"]
+
+
+def test_the_100_a_calculation_multiplies_by_is_read_of_it_too():
+    known = _documented()
+    d = known._document_definitions[0]
+    d.meaning = "Margin score is the share of the amount, times 100."
+    assert _unheld_numbers(known, percentages=True) == ["100"]
+    amount = {"column": {"table": "dw.sales", "column": "amt"}}
+    d.calculation = ReadCalculation(
+        held={"measures": [{"expression": {"op": "*", "left": {"number": 100.0}, "right": amount}}]}
+    )
+    assert _unheld_numbers(known, percentages=True) == []
+    d.calculation.held["measures"][0]["expression"]["op"] = "-"
+    assert _unheld_numbers(known, percentages=True) == ["100"]
+
+
+@pytest.mark.parametrize(
+    "meaning, formula",
+    [
+        ("A seller with a margin score has at least 100 sales.", ""),
+        # Emphasis, a longer number, and one more 100 than the formula multiplies by.
+        ("A seller with a margin score has at least **100** sales.", ""),
+        ("Margin score is amt \u00d7 1000 of sellers with 100 sales.", ""),
+        ("Margin score is amt / 500 \u00d7 100, of sellers with 100 sales.", ""),
+        ("Margin score is amt over 500 times 100, of sellers with 100 sales.", SHARE),
+    ],
+)
+def test_a_100_a_document_compares_with_is_said_unheld_whatever_is_shown(meaning, formula):
+    known = _documented()
+    known._document_definitions[0].meaning = meaning
+    known._document_definitions[0].formula = formula
+    assert "100" in _unheld_numbers(known)
+    assert "100" in _unheld_numbers(known, percentages=True)
 
 
 def test_one_document_s_word_is_read_as_its_newest_analysis_read_it():

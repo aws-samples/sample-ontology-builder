@@ -52,7 +52,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from itertools import chain, pairwise
 from typing import Any, Literal
@@ -62,8 +62,9 @@ from pydantic import BaseModel, Field
 from sqlglot import exp
 from sqlglot.tokenizer_core import TokenType
 
+from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge
-from core.knowledge.written_formula import formula_said
+from core.knowledge.written_formula import _TIMES, checked, formula_said
 from core.query import value_mappings
 from core.query.counted_days import counted_by, day_written, days_kept_by
 from core.query.notes import Note, note
@@ -100,8 +101,15 @@ _OPEN, _CLOSE = "«", "»"
 # application question_terms).
 _BESIDE = re.compile(rf"\n{_OPEN}(.+?){_CLOSE}(?= · |\Z)", re.S)
 _SHOWN = 160
-# What a percentage is a share times, as a number unheld is said.
+# What a percentage is a share times, as a number unheld is said, and written as a factor:
+# beside a multiplication sign (an asterisk of an emphasis, "**100**", is none).
 _HUNDRED = "100"
+_SIGN = "|".join(
+    [*(re.escape(t) for t in _TIMES if t != "*"), r"(?<!\*)\*(?!\*)", r"(?<=\s)[xX](?=\s)"]
+)
+_TIMES_100 = re.compile(
+    rf"(?:{_SIGN})\s*100(?![\w*]|[.,]\d)|(?<![\w.,*])100\s*(?:{_SIGN})",
+)
 # A run of digits in a column's name (tempvar24h, q3_sales): what the name writes of a
 # number, its letters around it no part of it.
 _NAME_DIGITS = re.compile(r"\d+")
@@ -193,6 +201,8 @@ class Told:
     earlier: bool = False
     # A document's definition, no person's answer.
     document: bool = False
+    # The 100 its words write says a share in percent: every one of them multiplies.
+    percent: bool = False
 
     def payload(self) -> dict[str, Any]:
         return {
@@ -418,15 +428,41 @@ def in_hand(
                 continue
             own = t.source.removeprefix("document:")
             d = next((d for d in definitions if d.document_id == own and d.word == t.term), None)
-            words = d.meaning if d is not None else ""
-            if words.strip():
-                columns = tuple(r.column for r in t.refers if r.column)
-                formula = formula_said(d.formula) if d is not None else ""
-                found.setdefault(
-                    _flat(words),
-                    Told(t.term, words.strip(), columns, formula=formula, document=True),
+            if d is not None and d.meaning.strip():
+                told = Told(
+                    t.term,
+                    d.meaning.strip(),
+                    tuple(r.column for r in t.refers if r.column),
+                    formula=formula_said(d.formula),
+                    document=True,
+                    percent=_in_percent(d),
                 )
+                found.setdefault(_flat(d.meaning), told)
     return list(found.values())
+
+
+def _in_percent(d: DocumentDefinition) -> bool:
+    """Whether each 100 a definition's words write is what it multiplies a share by: beside a
+    sign there, in its formula as the code reads it, or in the calculation its words were
+    read as. One it compares with ("at least 100 sales") is a value the SQL holds or lacks."""
+    written = [_value(m) for m in _NUMBER.finditer(d.meaning)].count(float(_HUNDRED))
+    if not written:
+        return False
+    formula, _ = checked(d.formula) if d.formula else (None, "")
+    held = d.calculation.held if d.calculation is not None else None
+    counted = (_multiplied(asdict(formula) if formula else None), _multiplied(held))
+    return written <= max(len(_TIMES_100.findall(d.meaning)), *counted)
+
+
+def _multiplied(x: Any) -> int:
+    """How many times a calculation's tree multiplies by 100."""
+    if isinstance(x, list):
+        return sum(map(_multiplied, x))
+    if not isinstance(x, dict):
+        return 0
+    sides = [x.get("left") or {}, x.get("right") or {}] if x.get("op") == "*" else []
+    own = any(side.get("number") == float(_HUNDRED) for side in sides)
+    return own + sum(map(_multiplied, x.values()))
 
 
 def _flat(text: str) -> str:
@@ -1336,7 +1372,8 @@ def said(
     is said not applied, never silently. `lengths`: the person's words its period's length
     was read from (relative_days.told_lengths): their number is held by the period, whose
     days are what the SQL writes. `percentages`: it shows a share as its percentage
-    (readings.py): the 100 a document's definition multiplies it by is held by that."""
+    (readings.py): the 100 a document's definition multiplies it by (_in_percent) is held by
+    that."""
     definitions = in_hand(snapshot)
     days = days_kept_by(spec) if spec is not None else frozenset()
     found = [
@@ -1362,8 +1399,7 @@ def said(
         if n not in stated(_without(words, d.words))
     }
     if percentages:
-        documents = {d.term for d in definitions if d.document}
-        of_period |= {(term, _HUNDRED) for term in documents}
+        of_period |= {(d.term, _HUNDRED) for d in definitions if d.percent}
     found = [u for u in found if u.kind != "number" or (u.term, u.missing) not in of_period]
     return [*(u.note() for u in found), *assumed(definitions, sql, parts, days)]
 

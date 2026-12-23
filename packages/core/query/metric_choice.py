@@ -240,10 +240,27 @@ def _told_apart(
     tables: Mapping[str, TableKnowledge],
 ) -> bool:
     """Whether the question (`said`, normalised) says a name only `m` of `members` has,
-    longer than the word they share."""
-    others = set().union(*(figure_names(o, tables) for o in members if o.id != m.id))
-    own = figure_names(m, tables) - others
-    return any(n in said for n in own if len(n) > len(collision.word))
+    longer than the word they share, or the unit only it is in."""
+    rest = [o for o in members if o.id != m.id]
+    own = figure_names(m, tables) - set().union(*(figure_names(o, tables) for o in rest))
+    return any(n in said for n in own if len(n) > len(collision.word)) or _unit_said(
+        m, rest, said, tables
+    )
+
+
+def _unit_said(
+    m: MetricKnowledge,
+    others: Iterable[MetricKnowledge],
+    said: str,
+    tables: Mapping[str, TableKnowledge],
+) -> bool:
+    """Whether the question (`said`, normalised) says the unit `m`'s label ends with, which
+    none of `others` is called by ("USD revenue" of the revenue in USD and the one in KRW). A
+    unit names no figure (name_collisions.figure_names), so it is never the word asked
+    about; beside one, it says which."""
+    unit = names_of(m) - figure_names(m, tables)
+    theirs = set().union(*(names_of(o) for o in others))
+    return any(_occurrences(u, said) for u in unit - theirs)
 
 
 def _condition_said(
@@ -632,8 +649,10 @@ def namesake_choice(
             continue
         others = set().union(*(figure_names(m, tables) for m in alternatives.values()))
         own = figure_names(chosen, tables)
-        if any(n in said for n in own - others if n):
-            continue  # the question says a name only the spec's has
+        if any(n in said for n in own - others if n) or _unit_said(
+            chosen, alternatives.values(), said, tables
+        ):
+            continue  # the question says a name, or the unit, only the spec's has
         members = [chosen, *alternatives.values()]
         picked = _decided(snapshot, members) or _by_term(snapshot, members, said)
         if picked is not None:
@@ -710,8 +729,8 @@ def _across(
         table = _norm(table_label(snapshot, m.table))
         return any(n and _occurrences(n, said) for n in [*figure_names(m, tables), table])
 
-    if says(chosen):
-        return None  # the person named the spec's figure, or its table
+    if says(chosen) or _unit_said(chosen, others, said, tables):
+        return None  # the person named the spec's figure, its table or its unit
     saying = [o for o in others if says(o)]
     if len(saying) == 1:
         return switched(saying[0])

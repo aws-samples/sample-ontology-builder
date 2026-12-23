@@ -3,14 +3,17 @@ as the owner decided, whatever else it asks of the groups (query/document_pairs.
 query/plan/repeats.py)."""
 
 import json
+from datetime import UTC, datetime
 
 import pytest
 from pydantic import ValidationError
 from test_document_pairs import decision, review_example
-from test_query_semantics import column, run
+from test_query_semantics import column, join, run, table
 
 from core.knowledge.document_definitions import DocumentDefinition, for_questions
+from core.knowledge.model import TermKnowledge, TermRef
 from core.query.calculation_review import questions, wordings
+from core.query.default_filter import with_default_filters
 from core.query.document_held import document_id
 from core.query.document_pairs import (
     how_counted,
@@ -248,6 +251,88 @@ def test_what_nobody_settled_beside_the_groups_goes_to_a_later_path(fields):
         paired_request(view, asked(held, dimensions=[LINK], **fields), held)
     assert refused.value.code == "plan.unplanned"
     assert refused.value.params["field"] == "measures[0].repeats"
+
+
+def _marked(view, *marks: str) -> dict:
+    """ROWS with one more column of the items: the mark of b, and of the rest."""
+    return ROWS | {"shop.items": [(*r, marks[r[0] != "b"]) for r in ROWS["shop.items"]]}
+
+
+@pytest.mark.parametrize("policy", ["once", "each"])
+def test_an_asker_s_own_items_are_the_ones_averaged_at_each_warehouse(policy):
+    """The default filter holds the item each stock row reads its value of, as it holds the
+    items of the document's own average: another customer's was averaged in, saying nothing."""
+    ours = TermKnowledge(
+        term="our company",
+        meaning="our own items",
+        refers=[TermRef(table="shop.items", column="owner", values=["c1"])],
+        default_filter=True,
+        source="t",
+        added_by="u",
+        added_at=datetime.now(UTC),
+    )
+    view, _, held = decided(policy)
+    view.tables[0].columns.append(column("owner", "string", "identifier"))
+    view.terms.append(ours)
+    rows = _marked(view, "c2", "c1")
+    spec = with_default_filters(view, expanded(view, asked(held, dimensions=[LINK]), held), "")
+    assert spec.defaulted == ["our company"]
+    assert run(view, spec, rows) == [("y", 4), ("x", 2), ("z", None)]
+    # So of any number a counted row reads of another table's.
+    worth = Expression(column=ColumnRef(table="shop.items", column="value"))
+    total = Measure(table="shop.stock", aggregation="sum", expression=worth, label="Worth")
+    spec = with_default_filters(view, asked(held, measures=[total]), "")
+    assert run(view, spec, rows) == [(6,)]
+
+
+@pytest.mark.parametrize("policy", ["once", "each"])
+def test_a_rule_about_the_subjects_rows_alone_is_left_to_a_path_applying_it(policy):
+    """An item's cancelled entry is in no average of the items; the stock naming the item is
+    not left out by it (rule_scope), so its value was averaged at each warehouse."""
+    view, _, held = decided(policy)
+    items = view.tables[0]
+    items.columns.append(column("gone", "string", "code", excludes_rows_when="Y"))
+    rows = _marked(view, "Y", "N")
+    grouped = asked(held, dimensions=[LINK])
+    items.role = "event"
+    with pytest.raises(Unsupported) as refused:
+        paired_request(view, grouped, held)
+    assert (refused.value.code, refused.value.params) == (
+        "plan.unplanned",
+        {"field": "measures[0].repeats"},
+    )
+    assert run(view, expanded(view, asked(held), held), rows) == [(3,)]
+    # A rule about the item itself leaves its stock out too.
+    items.role = "dimension"
+    without = [("y", 4), ("x", 2), ("z", None)]
+    assert run(view, expanded(view, grouped, held), rows) == without
+    # Beside it, one more about its rows alone.
+    items.columns.append(
+        column("void", "string", "code", excludes_rows_when="Y", exclusion_scope="row")
+    )
+    with pytest.raises(Unsupported):
+        paired_request(view, grouped, held)
+
+
+def test_a_rule_of_what_the_subject_refers_to_is_the_links_too():
+    view, _, held = decided()
+    items = view.tables[0]
+    items.columns.append(column("maker", "string", "identifier"))
+    makers = table(
+        "shop.makers",
+        [
+            column("maker", "string", "identifier"),
+            column("closed", "string", "code", excludes_rows_when="Y"),
+        ],
+        role="dimension",
+        key_columns=["maker"],
+        key_verified=True,
+    )
+    view.tables.append(makers)
+    view.joins.append(join("shop.items", "shop.makers", ("maker", "maker")))
+    rows = _marked(view, "m2", "m1") | {"shop.makers": [("m1", "N"), ("m2", "Y")]}
+    spec = expanded(view, asked(held, dimensions=[LINK]), held)
+    assert run(view, spec, rows) == [("y", 4), ("x", 2), ("z", None)]
 
 
 @pytest.mark.parametrize("policy", ["once", "each"])

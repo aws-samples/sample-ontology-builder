@@ -27,6 +27,7 @@ from core.knowledge.document_definitions import QUOTED, DocumentDefinition, Pair
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.knowledge.proposal_identity import fingerprint
+from core.knowledge.sql import row_rules, rule_scope
 from core.query.document_calculation import as_read
 from core.query.document_held import document_id
 from core.query.group_evidence import verified_reference
@@ -445,6 +446,24 @@ def _dated_by_links(
     return time_of(spec, parent, None) == (None, [])
 
 
+def _ruled_by_links(view: KnowledgeSnapshot, average: LinkedAverage) -> bool:
+    """Whether the link's rows leave out every subject its own table does. A rule about the
+    subject itself is theirs too (row_rules' inherited); one about its rows alone (a cancelled
+    order: rule_scope) is not, and the document's average is without those rows."""
+    tables = {t.id: t for t in view.tables}
+    parent = tables[average.source.table]
+    rules = row_rules(view, parent)
+    marking = {parent.id} if rules.own else set()
+    marking |= {t.id for i in rules.inherited for t in i.marks}
+    carried = {
+        t.id
+        for i in row_rules(view, tables[average.link]).inherited
+        if i.joins[0].id == average.relation
+        for t in i.marks
+    }
+    return marking <= carried and all(rule_scope(parent, c) == "entity" for c, _ in rules.own)
+
+
 def paired_request(
     view: KnowledgeSnapshot, spec: QuerySpec, held: dict[str, HeldDefinition]
 ) -> tuple[QuerySpec, dict[str, HeldDefinition]]:
@@ -479,6 +498,7 @@ def paired_request(
         or any(getattr(rows, name, None) for name in _OF_THE_COUNTED)
         or (rows.top is not None and rows.top.rows)
         or not _dated_by_links(view, spec, rows, average)
+        or not _ruled_by_links(view, average)
     ):
         raise refused
     subjects = average.source.table

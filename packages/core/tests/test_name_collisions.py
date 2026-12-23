@@ -6,6 +6,8 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, snapshot, table
 
@@ -391,3 +393,80 @@ def test_a_word_beside_the_unit_still_asks_which_figure_it_names():
     assert [c.word for c in data.name_collisions] == ["ledger amount"]
     asking = metric_asked(data, "What is the ledger amount in cents?")
     assert asking is not None and asking.term == "ledger amount"
+
+
+def _sold(word: str, *units: str) -> tuple:
+    """A sale's amount kept in each of `units`, each its own metric, both called `word`."""
+    sales = table(
+        "d.sales",
+        [
+            column("sale_id", "string", "identifier"),
+            *(column(f"amount_{i}", "double", "measure", unit=u) for i, u in enumerate(units)),
+        ],
+    )
+    metrics = [
+        metric("d.sales", f"m{i}", f"Whole {word} ({u})", synonyms=[word], aggregation="sum")
+        for i, u in enumerate(units)
+    ]
+    metrics = [m.model_copy(update={"target_column": f"amount_{i}"}) for i, m in enumerate(metrics)]
+    return with_name_collisions(snapshot([sales], metrics=metrics)), metrics
+
+
+@pytest.mark.parametrize(
+    "units, word, question",
+    [
+        # Shorter than the word, before it, and longer than it, after it.
+        (("USD", "KRW"), "매출", "지난달 USD 매출은?"),
+        (("USD", "KRW"), "revenue", "What was the revenue in USD last month?"),
+        (("minutes", "hours"), "use", "Total use in minutes last month?"),
+    ],
+)
+def test_the_unit_a_question_says_picks_the_figure_in_it(units, word, question):
+    data, [mine, other] = _sold(word, *units)
+    assert [c.word for c in data.name_collisions] == [word]
+
+    def read(m: MetricKnowledge) -> QuerySpec:
+        return QuerySpec(answerable=True, measures=[Measure(metric=m.id, label=word)])
+
+    assert metric_asked(data, question) is None
+    assert metric_choice(data, read(mine), question) == (read(mine), None)
+    assert namesake_choice(data, read(mine), question) == (read(mine), None, None)
+    # The one in another unit was not asked for: which is meant is asked.
+    assert metric_choice(data, read(other), question)[1] is not None
+    assert namesake_choice(data, read(other), question)[1] is not None
+    # Neither unit said, or one inside another word, tells nothing.
+    for said in (question.replace(units[0], ""), question.replace(units[0], f"{units[0]}x")):
+        asking = metric_asked(data, said)
+        assert asking is not None and asking.term == word
+        assert metric_choice(data, read(mine), said)[1] is not None
+        assert namesake_choice(data, read(mine), said)[1] is not None
+
+
+def test_a_unit_both_are_named_by_tells_neither():
+    data, [mine, _] = _sold("revenue", "USD", "KRW")
+    data.metrics[1].synonyms.append("USD")
+    spec = QuerySpec(answerable=True, measures=[Measure(metric=mine.id, label="revenue")])
+    question = "What was the revenue in USD last month?"
+    assert metric_choice(data, spec, question)[1] is not None
+    assert namesake_choice(data, spec, question)[1] is not None
+
+
+def test_the_unit_said_keeps_the_figure_read_and_never_moves_it_to_another_table_s():
+    from core.knowledge.model import DefinitionPair
+
+    ledger, [posted, _] = _amounts()
+    branches = table("d.branch", [column("branch_total", "double", "measure", unit="USD")])
+    total = metric("d.branch", "total", "Branch total (USD)", aggregation="sum").model_copy(
+        update={"target_column": "branch_total"}
+    )
+    data = snapshot(
+        [ledger, branches],
+        metrics=[posted, total],
+        definition_pairs=[DefinitionPair(metrics=(posted.id, total.id))],
+    )
+    # The model's own label says a word of the other's name: asked, unless the unit says it.
+    spec = QuerySpec(answerable=True, measures=[Measure(metric=posted.id, label="Branch sum")])
+    assert namesake_choice(data, spec, "The sum in April?")[1] is not None
+    assert namesake_choice(data, spec, "The sum in cents in April?") == (spec, None, None)
+    # A unit names no figure: the other one's is no reason to read it in place of this one.
+    assert namesake_choice(data, spec, "The sum in USD in April?")[1] is not None

@@ -365,8 +365,8 @@ _WRITTEN: TypeAdapter[Condition | ConditionTree] = TypeAdapter(Condition | Condi
 
 def _level_tables(snapshot: KnowledgeSnapshot, level: Any) -> set[str]:
     """The tables whose rows a query level (the spec, or its inner query) counts: its
-    figures' (and their denominators'), its breakdowns', its conditions', its funnel's and
-    the dates its during and windows read."""
+    figures' (their denominators' and what each row's number reads), its breakdowns', its
+    conditions', its funnel's and the dates its during and windows read."""
     metrics = {m.id: m for m in snapshot.metrics}
     found: set[str] = set()
     for m in level.measures:
@@ -375,6 +375,9 @@ def _level_tables(snapshot: KnowledgeSnapshot, level: Any) -> set[str]:
         below = m.divide_by or (metric.divide_by if metric else None)
         if below in metrics:
             found.add(metrics[below].table)
+        if m.expression is not None:
+            # A number each row reads of another's (the value of the item a stock row names).
+            found |= {table for table, _ in m.expression.columns()}
     found |= {d.table for d in level.dimensions}
     found |= {table for c in level.filters for table, _ in condition_columns(c)}
     if isinstance(level, QuerySpec):
