@@ -21,10 +21,15 @@ from core.knowledge.model import (
     ConceptBinding,
     DefinitionCondition,
     DefinitionStructure,
+    Filter,
     Individual,
     KnowledgeSnapshot,
     Meaning,
     MeaningDecision,
+    MetricComputation,
+    MetricKnowledge,
+    NameCollision,
+    RelationType,
     TermKnowledge,
     TermRef,
     TextForm,
@@ -239,6 +244,158 @@ def test_a_rule_names_its_column_in_any_case():
     """The SQL reads it in any case; what the knowledge holds of it is found by its name."""
     rule = RowScope(table="d.sale", column="SHOP_ID", values=frozenset({"1"}))
     assert told(visible(WHOLE, DataScope(rows=(rule,))), "d.sale", "shop_id").values == ["1"]
+
+
+def _metric(name: str, *filters: tuple[str, str, str | list[str]], **more: Any) -> MetricKnowledge:
+    said = {"label": name.replace("_", " "), "aggregation": "count"} | more
+    held = [Filter(column=c, op=op, value=v) for c, op, v in filters]
+    return MetricKnowledge(
+        id=f"d.sale.{name}", name=name, table="d.sale", target_column=None, time_column=None,
+        filters=held, **said,
+    )  # fmt: skip
+
+
+def _with_metrics(*metrics: MetricKnowledge, **more: Any) -> KnowledgeSnapshot:
+    return WHOLE.model_copy(update={"metrics": list(metrics), **more})
+
+
+def test_a_metric_of_the_others_is_none_of_theirs_nor_one_over_it():
+    of_2 = ("shop_id", "=", "2")
+    kept = [
+        _metric("sales"),
+        _metric("own", ("shop_id", "=", "1")),
+        _metric("own_part", divide_by="d.sale.own"),
+        _metric("won", ("stage", "=", "W")),
+        _metric("returned", ("note", "is not null", "")),
+    ]
+    left = [
+        _metric("special", of_2),
+        _metric("rest", ("shop_id", "not in", ["2"])),
+        _metric("bobs", ("clerk_id", "=", "C2")),
+        _metric("part", divide_by="d.sale.special"),
+        _metric("part_of_part", divide_by="d.sale.part"),
+        _metric("harbour_sales"),
+        _metric("quayside", label="Sales of the Harbour store"),
+        _metric("seaside", synonyms=["HARBOUR takings"]),
+        _metric(
+            "coast",
+            i18n={"ko": TextForm(label="Harbour 매출", origin="generated", basis="b")},
+        ),
+    ]
+    collide = [
+        NameCollision(word="part", metrics=["d.sale.part", "d.sale.own_part"]),
+        NameCollision(word="sold", metrics=["d.sale.sales", "d.sale.own", "d.sale.special"]),
+    ]
+    seen = visible(_with_metrics(*kept, *left, name_collisions=collide), HILL)
+    assert [m.name for m in seen.metrics] == [m.name for m in kept]
+    assert [(c.word, c.metrics) for c in seen.name_collisions] == [
+        ("sold", ["d.sale.sales", "d.sale.own"])
+    ]
+    # A person of every row has them all.
+    assert len(visible(_with_metrics(*kept, *left), DataScope(denied_columns=frozenset(
+        {"d.product.name"})
+    )).metrics) == len(kept) + len(left)  # fmt: skip
+
+
+def test_a_metric_s_words_and_what_waits_on_it_name_none_of_the_others():
+    told_of = "Sales, the Harbour store closing in March"
+    hidden = MetricComputation(
+        aggregation="count", target_column=None, time_column=None,
+        filters=[Filter(column="shop_id", op="=", value="2")],
+    )  # fmt: skip
+    plain = hidden.model_copy(update={"filters": []})
+    metric = _metric(
+        "sales",
+        description=told_of,
+        i18n={"ko": TextForm(label="매출", description="Harbour 폐점", origin="edited", basis="b")},
+        proposed=_metric("sales", ("shop_id", "=", "2")), proposed_by="run-2",
+        declined=[hidden, plain],
+        unknowns=["Is the Harbour store counted?", "Are returns counted?"],
+        unknown_forms={
+            "Is the Harbour store counted?": {"ko": form("Harbour?")},
+            "Are returns counted?": {"ko": form("반품?")},
+        },
+        problems=["no row of Harbour", "slow"],
+    )  # fmt: skip
+    [seen] = visible(_with_metrics(metric), HILL).metrics
+    assert (seen.label, seen.description, seen.i18n["ko"].label) == ("sales", "", "매출")
+    assert seen.i18n["ko"].description == "" and seen.proposed is None and not seen.proposed_by
+    assert seen.declined == [plain] and seen.problems == ["slow"]
+    assert seen.unknowns == ["Are returns counted?"] == list(seen.unknown_forms)
+    # What is proposed of the person's own rows waits as it did.
+    own = metric.model_copy(update={"proposed": _metric("sales", ("shop_id", "=", "1"))})
+    [seen] = visible(_with_metrics(own), HILL).metrics
+    assert seen.proposed is not None and seen.proposed_by == "run-2"
+
+
+def test_no_item_s_words_name_the_others_wherever_they_are_kept():
+    """The name in each text of each item: what is left of it is what an item is called."""
+    says = "The Harbour store closes in March"
+    words = {"synonyms": ["Harbour", "Hill"], "description": says}
+    forms = {"ko": TextForm(label="가게", **words, origin="generated", basis="b")}
+    texts = {**words, "i18n": forms}
+    [shop_concept] = WHOLE.concepts
+
+    def table_with(table_id: str, name: str = "", **more: Any) -> list:
+        return [
+            t.model_copy(
+                update=more
+                if not name
+                else {
+                    "columns": [
+                        c.model_copy(update=more) if c.name == name else c for c in t.columns
+                    ]
+                }
+            )
+            if t.id == table_id
+            else t
+            for t in WHOLE.tables
+        ]
+
+    named = {
+        "a ruled column": {"tables": table_with("d.sale", "shop_id", **texts)},
+        "another column": {"tables": table_with("d.sale", "stage", **texts)},
+        "its comment": {"tables": table_with("d.sale", "stage", source_description=says)},
+        "a table of all": {"tables": table_with("d.product", description=says, grain=says)},
+        "its column": {"tables": table_with("d.product", "name", **texts)},
+        "a concept": {"concepts": [shop_concept.model_copy(update=texts)]},
+        "a relation": {"relation_types": [
+            RelationType(name="near", label="near", description=says, domain="shop", range="")]},
+        "a thing": {"individuals": [
+            Individual(name="Spring sale", description=says, i18n={"ko": form(says)})]},
+        "a term's word": {"terms": [term("Harbour stock"), term("HARBOUR")]},
+        "a term's meaning": {"terms": [term("stock", meaning=says)]},
+        "a term in another language": {"terms": [term("stock", meaning="rest", i18n=forms)]},
+        "a term's synonym": {"terms": [term("stock", meaning="rest", synonyms=["Harbour"])]},
+    }  # fmt: skip
+    for what, more in named.items():
+        whole = WHOLE.model_copy(update={"individuals": [], "terms": [], "metrics": [], **more})
+        assert "Harbour" in whole.model_dump_json(exclude={"terms": {"__all__": {"source"}}})
+        seen = visible(whole, HILL)
+        assert "harbour" not in seen.model_dump_json().lower(), what
+        assert "harbour" not in str(catalog(seen)).lower(), what
+    # The other words of it stay, and what does not name one is as it was.
+    concept = visible(WHOLE.model_copy(update=named["a concept"]), HILL).concepts[0]
+    assert (concept.label, concept.synonyms) == ("Store", ["Hill"])
+    [thing] = visible(WHOLE.model_copy(update=named["a thing"]), HILL).individuals
+    assert (thing.name, thing.description) == ("Spring sale", "")
+    [left] = visible(WHOLE.model_copy(update=named["a term's synonym"]), HILL).terms
+    assert (left.term, left.synonyms) == ("stock", [])
+
+
+def test_a_column_referring_to_a_ruled_one_holds_what_that_keeps():
+    """A rule of the stores' table by its key: a sale's store is told by the same values."""
+    rule = RowScope(table="d.shop", column="shop_id", values=frozenset({"1"}))
+    whole = _with_metrics(
+        _metric("hill_sales", ("shop_id", "=", "1")), _metric("others", ("shop_id", "=", "2"))
+    )
+    seen = visible(whole, DataScope(rows=(rule,)))
+    assert [m.name for m in seen.metrics] == ["hill_sales"]
+    assert told(seen, "d.sale", "shop_id").values == ["1"]
+    assert {t.term for t in seen.terms} >= {"hill sales"}
+    assert not {t.term for t in seen.terms} & {"harbour sales", "all but harbour", "seaside"}
+    # Which clerks are of the store is not said by their number.
+    assert told(seen, "d.sale", "clerk_id").value_labels == {}
 
 
 def _definition(word: str, meaning: str = "", **more: Any) -> DocumentDefinition:

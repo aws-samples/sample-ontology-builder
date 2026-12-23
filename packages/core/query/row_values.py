@@ -12,9 +12,11 @@ the documents' definitions they are read with (document_definitions.scoped):
   (a partner of the US alone, shown to one who reads Korea's rows: 2026-12-24). What its codes
   mean stays, for it does not say whose they are, but not where the codes are the rows of a
   restricted table themselves (its key, a column referring to it).
-- A definition or a term naming a value kept from them by a condition or a code's name, a
-  document's definition naming one in its words, and a named thing of a concept a rule is of
-  are left out whole: cut to a part, a definition would say another thing.
+- A definition, a term or a metric naming a value kept from them, by a condition, by a code's
+  name or in its words, and a named thing of a concept a rule is of are left out whole: cut to
+  a part, a definition would say another thing. Of a metric whose description alone names one,
+  the description is.
+- Of any item, a description naming one is not shown, nor another word for it that does.
 
 A name people call a value by is said in any letters; so is the value itself, as a word of its
 own ("busan" by "Busan closes in March", "North" by no "northern"), but one of three letters
@@ -25,12 +27,17 @@ is said as before."""
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from pydantic import BaseModel
+
 from core.knowledge.model import (
     CodeDomain,
     CodeSet,
     ColumnKnowledge,
     Individual,
     KnowledgeSnapshot,
+    Meaning,
+    MetricComputation,
+    MetricKnowledge,
     RowIdentity,
     TableKnowledge,
     TermKnowledge,
@@ -104,11 +111,17 @@ def definition_kept(names: RowNames, definition: Any) -> bool:
 
 
 def term_kept(names: RowNames, term: TermKnowledge) -> TermKnowledge | None:
-    """The term as the person may read it: one that names only values kept from them is
-    none of theirs, as one read through a table kept from them is. A default the project
-    counts by holds for everyone, whatever it names."""
+    """The term as the person may read it: one whose word or meaning names a value kept from
+    them, or that points at such values alone, is none of theirs, as one read through a table
+    kept from them is. A default the project counts by holds for everyone, whatever it
+    names."""
     if term.default_scope or term.default_filter:
         return term
+    forms = term.i18n.values()
+    if says_another(
+        names, term.term, term.meaning, *(x for f in forms for x in (f.label, f.description))
+    ):
+        return None
     structure = term.structure.model_dump(mode="json") if term.structure else None
     if not all(values_kept(names, *said) for said in _said_values(structure)):
         return None
@@ -123,7 +136,51 @@ def term_kept(names: RowNames, term: TermKnowledge) -> TermKnowledge | None:
         refers.append(ref)
     if term.refers and not refers:
         return None
-    return term.model_copy(update={"refers": refers})
+    return _worded(names, term.model_copy(update={"refers": refers}))
+
+
+def _called(item: Any) -> list[str]:
+    """All that an item is called by, in every language."""
+    forms = item.i18n.values()
+    return [*item.synonyms, *(x for f in forms for x in (f.label, *f.synonyms))]
+
+
+def _counts(names: RowNames, table: str, computed: MetricKnowledge | MetricComputation) -> bool:
+    """Whether what a metric counts by names values the person may see alone."""
+    return all(
+        values_kept(names, table, f.column, f.value if isinstance(f.value, list) else [f.value])
+        for f in computed.filters
+        if f.value not in ("", [])
+    )
+
+
+def metric_kept(names: RowNames, metric: MetricKnowledge) -> MetricKnowledge | None:
+    """The metric as the person may read it: none where a condition of it, or what it is
+    called, names a value kept from them. What is proposed for it, what was declined and what
+    is not settled of it are held to the same."""
+    if not _counts(names, metric.table, metric):
+        return None
+    if says_another(names, metric.name, metric.label, *_called(metric)):
+        return None
+    proposed = metric.proposed and metric_kept(names, metric.proposed)
+    open_points = [x for x in metric.unknowns if not says_another(names, x)]
+    return _worded(
+        names,
+        metric.model_copy(
+            update={
+                "proposed": proposed or None,
+                "proposed_by": metric.proposed_by if proposed else None,
+                "declined": [d for d in metric.declined if _counts(names, metric.table, d)],
+                "problems": [x for x in metric.problems if not says_another(names, x)],
+                "unknowns": open_points,
+                "unknown_forms": {
+                    x: _forms(names, forms)
+                    for x, forms in metric.unknown_forms.items()
+                    if x in open_points
+                },
+            }
+        ),
+    )
 
 
 def individual_kept(names: RowNames, thing: Individual) -> bool:
@@ -157,11 +214,29 @@ def _code_set(view: RowView, found: CodeSet) -> CodeSet | None:
     return found.model_copy(update={"codes": codes})
 
 
+# The texts of an item said of what it is: left out where they name another's.
+_TEXTS = ("description", "source_description", "grain", "definition", "scope_note")
+
+
 def _forms(names: RowNames, forms: Mapping[str, TextForm]) -> dict[str, TextForm]:
-    return {
-        lang: f.model_copy(update={"description": ""}) if says_another(names, f.description) else f
-        for lang, f in forms.items()
-    }
+    return {lang: _worded(names, form) for lang, form in forms.items()}
+
+
+def _worded[T: BaseModel](names: RowNames, item: T) -> T:
+    """An item with none of its descriptions, nor of the other words for it, that names a
+    value kept from the person, in any language."""
+    texts = {f: x for f in _TEXTS if (x := getattr(item, f, None))}
+    words = getattr(item, "synonyms", None) or []
+    forms = getattr(item, "i18n", None) or {}
+    said = (x for f in forms.values() for x in (f.description, *f.synonyms))
+    if not says_another(names, *texts.values(), *words, *said):
+        return item
+    told: dict[str, Any] = {f: "" for f, x in texts.items() if says_another(names, x)}
+    if words:
+        told["synonyms"] = [w for w in words if not says_another(names, w)]
+    if forms:
+        told["i18n"] = _forms(names, forms)
+    return item.model_copy(update=told)
 
 
 def _column(names: RowNames, table: str, column: ColumnKnowledge) -> ColumnKnowledge:
@@ -181,7 +256,6 @@ def _column(names: RowNames, table: str, column: ColumnKnowledge) -> ColumnKnowl
                 ],
             }
         )
-    said, source = column.description, column.source_description
     return column.model_copy(
         update={
             "values": [v for v in column.values if v in kept],
@@ -189,9 +263,6 @@ def _column(names: RowNames, table: str, column: ColumnKnowledge) -> ColumnKnowl
             "value_dynamics": {v: d for v, d in column.value_dynamics.items() if v in kept},
             "value_observations": [o for o in column.value_observations if o.value in kept],
             "no_value_groups": _groups(names, table, column.no_value_groups),
-            "description": "" if says_another(names, said) else said,
-            "source_description": "" if says_another(names, source) else source,
-            "i18n": _forms(names, column.i18n),
         }
     )
 
@@ -217,27 +288,40 @@ def _identities(names: RowNames, table: str, found: list[RowIdentity]) -> list[R
     ]
 
 
-def _table(names: RowNames, table: TableKnowledge) -> TableKnowledge:
-    told = table.description
-    return table.model_copy(
-        update={
-            "columns": [_column(names, table.id, c) for c in table.columns],
-            "row_identities": _identities(names, table.id, table.row_identities),
-            "proposed_row_identities": _identities(names, table.id, table.proposed_row_identities),
-            "description": "" if says_another(names, told) else told,
-            "i18n": _forms(names, table.i18n),
+def _table(view: RowView, table: TableKnowledge) -> TableKnowledge:
+    names, columns = view.names, table.columns
+    told: dict[str, Any] = {}
+    if table.id in view.found:
+        columns = [_column(names, table.id, c) for c in columns]
+        told = {
+            f: _identities(names, table.id, getattr(table, f))
+            for f in ("row_identities", "proposed_row_identities")
         }
-    )
+    told["columns"] = [_worded(names, c) for c in columns]
+    return _worded(names, table.model_copy(update=told))
+
+
+def _meaning(names: RowNames, meaning: Meaning) -> Meaning:
+    labels = {k: x for k, x in meaning.labels.items() if not says_another(names, x)}
+    others = {
+        k: [x for x in words if not says_another(names, x)]
+        for k, words in meaning.alt_labels.items()
+    }
+    return _worded(names, meaning.model_copy(update={"labels": labels, "alt_labels": others}))
 
 
 def rows_kept(seen: KnowledgeSnapshot, view: RowView) -> KnowledgeSnapshot:
     """A person's view with what was read off the restricted tables' rows as they may be told
-    it (module docstring); its terms and named things are told by term_kept and
-    individual_kept, where the view leaves out what is made of one it does."""
+    it (module docstring); its metrics, terms and named things are told by metric_kept,
+    term_kept and individual_kept, where the view leaves out what is made of one it does."""
     names = view.names
     return seen.model_copy(
         update={
-            "tables": [_table(names, t) if t.id in view.found else t for t in seen.tables],
+            "tables": [_table(view, t) for t in seen.tables],
+            "concepts": [_worded(names, c) for c in seen.concepts],
+            "relation_types": [_worded(names, r) for r in seen.relation_types],
+            "individuals": [_worded(names, i) for i in seen.individuals],
+            "meanings": [_meaning(names, m) for m in seen.meanings],
             "code_domains": [_domain(view, d) for d in seen.code_domains],
             "code_sets": [s for found in seen.code_sets if (s := _code_set(view, found))],
         }

@@ -120,7 +120,8 @@ class RowNames:
     """What a person's rules keep and keep from them, as the whole knowledge names it: read
     by what it says to them (row_values)."""
 
-    # (table, column) -> the values they may see of each column a rule is of (kept_values).
+    # (table, column) -> the values they may see of each column a rule is of (kept_values),
+    # and of each referring to one of those: its values are the same ones.
     kept: Mapping[tuple[str, str], frozenset[str]]
     # The other columns whose values are rows of a restricted table themselves: its key, and
     # those referring to it. Which of them the person may read is not known.
@@ -215,6 +216,14 @@ def _names(
     whole: KnowledgeSnapshot, rows: Sequence[RowScope], found: Mapping[str, Restriction]
 ) -> RowNames:
     kept = kept_values(whole, rows)
+    refers = [
+        ((j.child_table, j.pairs[0][0]), (j.parent_table, j.pairs[0][1]))
+        for j in whole.joins
+        if len(j.pairs) == 1 and j.child_table in found
+    ]
+    while new := {(c, p) for c, p in refers if p in kept and c not in kept}:
+        for child, parent in new:
+            kept[child] = kept.get(child, kept[parent]) & kept[parent]
     naming: set[tuple[str, str]] = set()
     for j in whole.joins:
         if j.parent_table in found and len(j.pairs) == 1:
@@ -225,11 +234,9 @@ def _names(
     naming |= {(t.id, c.name) for t in whole.tables for c in t.columns if c.code_domain in of_rows}
     called: list[tuple[bool, str, Iterable[str]]] = []
     for t in whole.tables:
-        if t.id not in found:
-            continue
         # A daily copy's rows are named by its key beside the day.
         own = [c for c in t.key_columns if c not in t.temporal_partition_keys]
-        if len(own) == 1:
+        if t.id in found and len(own) == 1:
             naming.add((t.id, own[0]))
         for c in t.columns:
             if (values := kept.get((t.id, c.name))) is None:

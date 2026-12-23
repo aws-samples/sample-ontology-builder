@@ -30,7 +30,7 @@ from core.knowledge.model import (
 from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules, with_row_rules
 from core.query.recursive_with import named_by_list
 from core.query.row_scope import RowScope, row_view
-from core.query.row_values import individual_kept, rows_kept, term_kept
+from core.query.row_values import individual_kept, metric_kept, rows_kept, term_kept
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 
 # Statements that change something, wherever they appear in the tree.
@@ -730,21 +730,35 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         return ok(m.table, m.target_column, m.time_column, *(f.column for f in m.filters))
 
     metrics = [m for m in snapshot.metrics if computes(m)]
+    if held is not None:
+        metrics = [theirs for m in metrics if (theirs := metric_kept(held.names, m))]
     metric_ids = {m.id for m in metrics}
+
+    def divides(m) -> bool:
+        return m.divide_by is None or m.divide_by in metric_ids
+
+    # One divided by a metric left out is, and so is one divided by that.
+    while left_out := {m.id for m in metrics if not divides(m)} & metric_ids:
+        metric_ids -= left_out
+
+    def proposes(m) -> bool:
+        return m.proposed is not None and computes(m.proposed) and divides(m.proposed)
+
     metrics = [
         m.model_copy(
             update={
-                "proposed": m.proposed if m.proposed and computes(m.proposed) else None,
-                "proposed_by": m.proposed_by if m.proposed and computes(m.proposed) else None,
+                "proposed": m.proposed if proposes(m) else None,
+                "proposed_by": m.proposed_by if proposes(m) else None,
                 "declined": [
                     d
                     for d in m.declined
                     if ok(m.table, d.target_column, d.time_column, *(f.column for f in d.filters))
+                    and divides(d)
                 ],
             }
         )
         for m in metrics
-        if m.divide_by is None or m.divide_by in metric_ids
+        if m.id in metric_ids
     ]
     concepts = []
     for concept in snapshot.concepts:
