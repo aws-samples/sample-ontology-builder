@@ -23,8 +23,8 @@ column's: the default still holds. Figures of several such tables aggregated apa
 members, each with its own column) are each held to their own table's share
 (plan/resolve._part_spec); a spec the plan refuses only with the default is never answered without
 it (answer.py: a later path, or a refusal that says so, scope.default_filter_unreached). A table
-read only for a number of each counted row (a price) is held where the term says nothing else of
-whose those rows are (_numbered).
+read only for a number of each counted row (a price) is held where nothing else says whose those
+rows are, and no figure of other rows is read against theirs (_numbered).
 
 A path writing its own SQL (Ontop, the model's SQL) is not rewritten here: SQL leaving a
 column the default holds unconditioned (unapplied_defaults; held to its values only
@@ -38,6 +38,7 @@ Both SQL-writing paths reject a missing default before execution.
 import json
 import re
 from collections import Counter
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 import sqlglot
@@ -46,14 +47,21 @@ from sqlglot import exp
 
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.labels import name_words, note_names
-from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TermRef
 from core.query.alike_tables import _mentioned, _read, named_values
 from core.query.notes import Note, note
+from core.query.over_columns import INNER_NAME
 from core.query.spec import (
+    ColumnsCompared,
     Condition,
     ConditionTree,
+    InnerQuery,
+    Measure,
+    MeasureCompare,
+    NumbersCompared,
     QuerySpec,
     condition_columns,
+    condition_leaves,
     required,
 )
 from core.query.stated_scopes import every_of, kind_said, left_out, stated
@@ -365,6 +373,14 @@ def _condition(ref: TermRef) -> Condition:
 _WRITTEN: TypeAdapter[Condition | ConditionTree] = TypeAdapter(Condition | ConditionTree)
 
 
+def _counts(metrics: dict[str, MetricKnowledge], m: Measure) -> tuple[str, str | None]:
+    """The table whose rows a measure counts, and the one its denominator does (None: it has
+    none)."""
+    metric = metrics.get(m.metric or "")
+    below = metrics.get(m.divide_by or (metric.divide_by if metric else None) or "")
+    return metric.table if metric else m.table or "", below.table if below else None
+
+
 def _level_tables(snapshot: KnowledgeSnapshot, level: Any) -> set[str]:
     """The tables whose rows a query level (the spec, or its inner query) counts: its
     figures' (and their denominators'), its breakdowns', its conditions', its funnel's and
@@ -373,11 +389,7 @@ def _level_tables(snapshot: KnowledgeSnapshot, level: Any) -> set[str]:
     metrics = {m.id: m for m in snapshot.metrics}
     found: set[str] = set()
     for m in level.measures:
-        metric = metrics.get(m.metric) if m.metric else None
-        found.add(metric.table if metric else m.table or "")
-        below = m.divide_by or (metric.divide_by if metric else None)
-        if below in metrics:
-            found.add(metrics[below].table)
+        found |= {table for table in _counts(metrics, m) if table}
     found |= {d.table for d in level.dimensions}
     found |= {table for c in level.filters for table, _ in condition_columns(c)}
     if isinstance(level, QuerySpec):
@@ -420,38 +432,143 @@ def _paths_read(number: Any, table: str) -> list[list[str]]:
     return [path for i, path in enumerate(found) if path not in found[:i]]
 
 
+def _named_rows(snapshot: KnowledgeSnapshot, table: str, but: str) -> set[str]:
+    """`table`, and the tables one row of it names a row of by the published joins (N:1),
+    however far (a line's sale, and the sale's shop), none of them by way of `but`."""
+    found: set[str] = set()
+    new = {table}
+    while new:
+        found |= new
+        new = {j.parent_table for j in snapshot.joins if j.child_table in new} - found - {but}
+    return found
+
+
+def _figures(level: QuerySpec | InnerQuery, *places: int | None) -> set[int]:
+    """The measures of `level` at `places`, a derived one as those it is made of."""
+    found: set[int] = set()
+    seen: set[int] = set()
+    left = [i for i in places if i is not None]
+    while left:
+        i = left.pop()
+        if i in seen or not 0 <= i < len(level.measures):
+            continue
+        seen.add(i)
+        derived = level.measures[i].derive
+        if derived is None:
+            found.add(i)
+        else:
+            left += [j for j in (derived.of, derived.other) if j is not None]
+    return found
+
+
+def _against(level: QuerySpec | InnerQuery) -> list[set[int]]:
+    """The measures of `level` it reads one against another: what each figure made of
+    others is made of, and what each comparison of figures compares."""
+    compared = list(level.compare)
+    for m in level.measures:
+        for branch in m.labels.branches if m.labels is not None else []:
+            compared += [x for x in condition_leaves(branch.when) if isinstance(x, MeasureCompare)]
+    made = [_figures(level, i) for i, m in enumerate(level.measures) if m.derive is not None]
+    return made + [_figures(level, c.measure, c.other) for c in compared]
+
+
+def _compared(conditions: Iterable[Condition | ConditionTree]) -> Iterator[list[str]]:
+    """The columns each comparison of two of a row's numbers or columns reads."""
+    for x in (x for c in conditions for x in condition_leaves(c)):
+        if isinstance(x, ColumnsCompared):
+            yield [x.column.column, x.other.column]
+        elif isinstance(x, NumbersCompared):
+            sides = [x.expression, *([x.other] if x.other is not None else [])]
+            yield [column for e in sides for _, column in e.columns()]
+
+
+def _read_together(spec: QuerySpec) -> list[set[int]]:
+    """The figures read one against another (_against), as measures of the level that counts
+    them: of an inner query, by what is asked over it too (its amounts over its orders, summed
+    or of each of its rows)."""
+    inner = spec.over
+    if inner is None:
+        return _against(spec)
+
+    def of(columns: Iterable[str | None]) -> set[int]:
+        named = [INNER_NAME.match(c or "") for c in columns]
+        return _figures(inner, *(int(n[2]) for n in named if n is not None and n[1] == "m"))
+
+    outer = [
+        of([m.column, *(c for _, c in (m.expression.columns() if m.expression else []))])
+        for m in spec.measures
+    ]
+    conditions = [
+        *spec.filters,
+        *(c for m in spec.measures for c in m.filters),
+        *(b.when for d in spec.dimensions if d.labels for b in d.labels.branches),
+    ]
+    return [
+        *_against(inner),
+        *outer,
+        *(set[int]().union(*(outer[i] for i in places)) for places in _against(spec)),
+        *(of(columns) for columns in _compared(conditions)),
+    ]
+
+
 def _numbered(
-    snapshot: KnowledgeSnapshot, level: Any, at: dict[str, Any], term: TermKnowledge, ref: TermRef
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    at: dict[str, Any],
+    term: TermKnowledge,
+    ref: TermRef,
 ) -> list[tuple[dict[str, Any], list[str]]]:
     """Where the default's table is read by the number figures compute on each row and nothing
-    else (the price of the product a sale names), with the path it is read on. Rows the term
-    holds by a table of their own are the asker's already, whoever owns what they name (its
-    sale of a shared product): none is left out for it. Of rows the term says nothing of, the
-    ones naming a thing of the asker's are counted, alike by every figure of those rows (an
-    amount and the count it is divided by), and by no figure of other rows."""
+    else (the price of the product a sale names), with the path it is read on; `at`: the level
+    that counts, as JSON. Rows another table of the term says whose they are of are the asker's
+    by it, whoever owns what they name (its sale of a shared product): the sales themselves, the
+    lines each of a sale, whether the sales are read or not, and rows kept for theirs elsewhere
+    (rows_in, during). None is left out for the price's. Of rows the term says nothing else of,
+    the ones naming a thing of the asker's are counted, alike by every figure of those rows (an
+    amount and the count beside it), and by no figure of other rows: so not where one is read
+    against theirs (an amount over the number of orders), whose two sides would be of two
+    scopes."""
+    level: QuerySpec | InnerQuery = spec if spec.over is None else spec.over
     held = {r.table for t, r in default_filters(snapshot) if t.term == term.term}
-    if held & _level_tables(snapshot, level):
+    kept = {r.table for r in level.rows_in if r.present}
+    if isinstance(level, QuerySpec) and level.during is not None:
+        kept.add(level.during.table)
+    if held & (_level_tables(snapshot, level) | kept):
         return []
     metrics = {m.id: m for m in snapshot.metrics}
-    counts = {
-        i: metrics[m.metric].table if m.metric in metrics else m.table
+    sides = {
+        i: _counts(metrics, m)
         for i, m in enumerate(level.measures)
         if m.derive is None and m.labels is None
     }
     read = {
         i: paths
-        for i in counts
+        for i in sides
         if (paths := _paths_read(at["measures"][i].get("expression"), ref.table or ""))
     }
-    if not read:
-        return []
-    alike = next(iter(read.values()))
-    if any(paths != alike for paths in read.values()):
-        return [(at["measures"][i], path) for i, paths in read.items() for path in paths]
-    rows = {counts[i] for i in read}
-    if rows == set(counts.values()):
-        return [(at, path) for path in alike]
-    return [(at["measures"][i], path) for i in counts if counts[i] in rows for path in alike]
+    on: dict[int, list[list[str]]] = {}
+    for table in dict.fromkeys(sides[i][0] for i in read):
+        if held & _named_rows(snapshot, table, ref.table or ""):
+            continue
+        own = {i: paths for i, paths in read.items() if sides[i][0] == table}
+        first, *others = own.values()
+        alike = all(paths == first for paths in others)
+        on |= {i: first for i, (t, _) in sides.items() if t == table} if alike else own
+    together = _read_together(spec)
+    while on:
+        first = next(iter(on.values()))
+        whole = on.keys() == sides.keys() and all(paths == first for paths in on.values())
+        # A denominator is held with the whole level, never by its figure's own conditions.
+        tables = {sides[i][0] for i in on} if whole else set[str]()
+        lone = {i for i in on if sides[i][1] is not None and sides[i][1] not in tables}
+        lone |= {i for places in together if places - on.keys() for i in places & on.keys()}
+        if not lone:
+            if whole:
+                return [(at, path) for path in first]
+            return [(at["measures"][i], path) for i, paths in on.items() for path in paths]
+        apart = {sides[i][0] for i in lone}
+        on = {i: paths for i, paths in on.items() if sides[i][0] not in apart}
+    return []
 
 
 def _places(
@@ -472,7 +589,7 @@ def _places(
     if level is not None and ref.table in _level_tables(snapshot, level):
         found.append((at, []))
     elif level is not None:
-        found += _numbered(snapshot, level, at, term, ref)
+        found += _numbered(snapshot, spec, at, term, ref)
         if not any(where is at for where, _ in found):
             found += [
                 (own, [])

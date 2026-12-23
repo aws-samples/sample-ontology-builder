@@ -19,7 +19,7 @@ import pytest
 
 from core.analysis.athena import QueryResult
 from core.knowledge.edit import EditError, TermAdd, TermUpdate, apply_change
-from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, TermRef
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TermRef
 from core.query.default_filter import (
     DEFAULT_UNAPPLIED,
     default_filter_notes,
@@ -32,11 +32,15 @@ from core.query.plan import answer_rows, compile_plan
 from core.query.spec import (
     ColumnRef,
     Condition,
+    ConditionTree,
     Derived,
     Dimension,
+    During,
     Expression,
     InnerQuery,
     Measure,
+    MeasureCompare,
+    NumbersCompared,
     QuerySpec,
     RowsIn,
     StatedScope,
@@ -1298,6 +1302,20 @@ def _priced(*held: str, gifts: bool = False) -> KnowledgeSnapshot:
         terms=[
             ours(refers=[TermRef(table=t, column="customer_id", values=["c-001"]) for t in held])
         ],
+        metrics=[_number(t) for t in (SALES, LINES)],
+    )
+
+
+def _number(of: str) -> MetricKnowledge:
+    """How many rows of a table, as a metric."""
+    return MetricKnowledge(
+        id=f"{of}.n",
+        name="n",
+        label=f"number of {of}",
+        table=of,
+        aggregation="count",
+        target_column=None,
+        time_column=None,
     )
 
 
@@ -1311,17 +1329,21 @@ def _worth(of: str = SALES, via: str | None = None) -> Measure:
     return Measure(table=of, aggregation="sum", expression=number, label="amount")
 
 
-def _count(of: str = SALES) -> Measure:
-    return Measure(table=of, aggregation="count", label="n")
+def _count(of: str = SALES, over: str | None = None) -> Measure:
+    """How many rows of a table, or that over how many of another (_number)."""
+    below = f"{over}.n" if over else None
+    return Measure(table=of, aggregation="count", label="n", divide_by=below)
 
 
-def _asked(known: KnowledgeSnapshot, *measures: Measure, **fields) -> tuple[QuerySpec, list]:
+def _asked(
+    known: KnowledgeSnapshot, *measures: Measure, data=PRICED, **fields
+) -> tuple[QuerySpec, list]:
     """The spec the asker's default makes of `measures`, and its rows."""
     spec = QuerySpec(answerable=True, measures=list(measures), **fields)
     held = with_default_filters(known, spec, "판매 금액은?")
     assert with_default_filters(known, held, "판매 금액은?") == held
     compiled = compile_plan(known, held, today_is=T)
-    ran = [list(r) for r in _ran(loaded(known, PRICED), compiled.sql)]
+    ran = [list(r) for r in _ran(loaded(known, data), compiled.sql)]
     own, _ = answer_rows(compiled, ran)
     return held, sorted(tuple(_plain(v) for v in r) for r in own)
 
@@ -1332,24 +1354,12 @@ def _told(known: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
 
 @pytest.mark.parametrize("held", [(SALES, GOODS), (GOODS, SALES)])
 def test_the_rows_held_are_the_same_whichever_table_the_default_names_first(held):
-    from core.knowledge.model import MetricKnowledge
-
     known = _priced(*held)
     of_sales, rows = _asked(known, _count(), _worth())
     assert [c.table for c in of_sales.filters] == [SALES] and rows == [(4, 1110)]
     assert of_sales.measures == [_count(), _worth()]
     # The lines' worth beside how many there are for each sale: held by the sales, all of it.
-    sales = MetricKnowledge(
-        id=f"{SALES}.n",
-        name="n",
-        label="number of sales",
-        table=SALES,
-        aggregation="count",
-        target_column=None,
-        time_column=None,
-    )
-    known = known.model_copy(update={"metrics": [sales]})
-    for_each = _count(LINES).model_copy(update={"divide_by": sales.id})
+    for_each = _count(LINES, SALES)
     worth = _worth(LINES, f"{LINES}->{GOODS}")
     of_lines, rows = _asked(known, worth, for_each)
     assert [c.table for c in of_lines.filters] == [SALES] and rows == [(200, 0.25)]
@@ -1457,3 +1467,195 @@ def test_other_rows_beside_them_are_counted_as_they_are_alone():
         ["price", "customer_id"],
     ]
     assert rows == [(30, 1)]
+
+
+# The goods a line names, not those its sale does.
+SOLD = f"{LINES}->{GOODS}"
+BY_SALE = Dimension(table=SALES, column="sale_id", label="sale")
+
+
+def _made(op: str, of: int = 0, other: int = 1) -> Measure:
+    return Measure(label=op, derive=Derived(op=op, of=of, other=other))
+
+
+@pytest.mark.parametrize("held", [(SALES, GOODS), (GOODS, SALES)])
+def test_a_line_is_whose_its_sale_is_never_whose_the_thing_sold_is(held):
+    """Each line is of a sale, whose own table says whose it is: c-002's sale of c-001's thing is
+    not c-001's. A question reading no sale counts every line, and says of none that it is."""
+    known = _priced(*held)
+    worth = _worth(LINES, SOLD)
+    alone, rows = _asked(known, worth)
+    assert (alone.defaulted, alone.filters, rows) == ([], [], [(210,)])
+    assert _asked(known, worth, _count(LINES))[1] == [(210, 2)]
+    # Beside its sales, the lines of them.
+    beside, rows = _asked(known, worth, _count())
+    assert [c.table for c in beside.filters] == [SALES] and rows == [(200, 4)]
+    # The stock is of no sale: only the goods say whose it is, beside the lines as alone.
+    assert _asked(known, _worth(STOCK))[1] == [(30,)]
+    assert _asked(known, _worth(STOCK), _count(LINES))[1] == [(30, 2)]
+    assert _asked(known, _worth(STOCK), worth)[1] == [(30, 210)]
+
+
+def test_whose_a_row_is_is_said_however_far_but_not_by_way_of_the_thing_priced():
+    buyers = table(
+        "dw.buyers",
+        [column("customer_id", "string", "identifier")],
+        role="dimension",
+        key_columns=["customer_id"],
+        key_verified=True,
+    )
+    known = _priced(buyers.id, GOODS)
+    of = [join(t, buyers.id, ("customer_id", "customer_id")) for t in (SALES, GOODS)]
+    known = known.model_copy(
+        update={"tables": [*known.tables, buyers], "joins": [*known.joins, *of]}
+    )
+    # A line's sale names its buyer; the stock, only the one whose thing it is.
+    assert _asked(known, _worth(LINES, SOLD))[1] == [(210,)]
+    assert _asked(known, _worth(STOCK))[1] == [(30,)]
+
+
+def _over(column: str, aggregation: str = "sum") -> Measure:
+    return Measure(table="over", column=column, aggregation=aggregation, label=column)
+
+
+def _inner(column: str) -> Expression:
+    return Expression(column=ColumnRef(table="over", column=column))
+
+
+# Each sale's lines' worth, and how many sales it is.
+EACH = InnerQuery(measures=[_worth(LINES, SOLD), _count()], dimensions=[BY_SALE])
+
+
+@pytest.mark.parametrize(
+    "measures, fields, rows",
+    [
+        ([_worth(LINES, SOLD), _count(), _made("ratio")], {}, [(210, 5, 42)]),
+        ([_worth(LINES, SOLD), _count(), _made("difference")], {}, [(210, 5, 205)]),
+        # Another figure of the lines is of the same ones.
+        ([_worth(LINES, SOLD), _count(), _made("ratio"), _count(LINES)], {}, [(210, 5, 42, 2)]),
+        # A denominator's rows: of the sales, or every line where the stock is counted as well.
+        ([_worth(LINES, SOLD), _count(LINES, SALES)], {}, [(210, 0.4)]),
+        ([_worth(LINES, SOLD), _count(LINES, LINES), _count(STOCK)], {}, [(210, 1, 3)]),
+        # The sales whose lines are worth more than so many.
+        (
+            [_worth(LINES, SOLD), _count()],
+            {"dimensions": [BY_SALE], "compare": [MeasureCompare(measure=0, op=">", other=1)]},
+            [("s1", 200, 1), ("s4", 10, 1)],
+        ),
+        # The same asked over an inner query: of its sums, of each of its rows, inside it.
+        ([_over("m0"), _over("m1"), _made("ratio")], {"over": EACH}, [(210, 5, 42)]),
+        (
+            [
+                Measure(
+                    table="over",
+                    aggregation="avg",
+                    expression=Expression(op="/", left=_inner("m0"), right=_inner("m1")),
+                    label="each",
+                )
+            ],
+            {"over": EACH},
+            [(42,)],
+        ),
+        (
+            [Measure(table="over", aggregation="count", label="n")],
+            {
+                "over": EACH,
+                "filters": [
+                    ConditionTree(
+                        compared=NumbersCompared(
+                            expression=_inner("m0"), op=">", other=_inner("m1")
+                        )
+                    )
+                ],
+            },
+            [(2,)],
+        ),
+        (
+            [_over("m2", "avg")],
+            {"over": EACH.model_copy(update={"measures": [*EACH.measures, _made("ratio")]})},
+            [(42,)],
+        ),
+    ],
+    ids=[
+        "ratio",
+        "difference",
+        "beside",
+        "of-sales",
+        "of-lines",
+        "compared",
+        "over",
+        "over-each",
+        "over-compared",
+        "inside",
+    ],
+)
+def test_figures_read_one_against_another_are_of_one_scope(measures, fields, rows):
+    """The worth of the lines selling c-001's things over the number of everyone's sales is no
+    figure of either: both are counted whole, and nothing says otherwise."""
+    held, found = _asked(_priced(GOODS), *measures, **fields)
+    assert found == rows and held.defaulted == []
+
+
+def test_figures_of_the_asker_s_things_are_read_one_against_another_so():
+    known = _priced(GOODS)
+    worth = _worth(LINES, SOLD)
+    each = [*(m.model_copy(update={"label": m.table}) for m in (worth, _worth(STOCK)))]
+    assert _asked(known, *each, _made("ratio"))[1] == [(10, 30, 0.333333)]
+    assert _asked(known, worth, _count(LINES), _made("ratio"))[1] == [(10, 1, 10)]
+    # The count beside a table's worth is of the same rows, another table's worth beside both.
+    assert _asked(known, worth, _count(LINES), _worth(STOCK))[1] == [(10, 1, 30)]
+    # A denominator of the same rows, held with them.
+    assert _asked(known, worth, _count(LINES, LINES))[1] == [(10, 1)]
+    # One read against none keeps to them, beside two that are.
+    held, rows = _asked(known, worth, _count(), _made("ratio"), _worth(STOCK))
+    assert rows == [(210, 5, 42, 30)] and _told(known, held) == ["goods"]
+
+
+def test_rows_kept_for_the_asker_s_elsewhere_are_not_held_by_the_price_s_too():
+    """The stock of what c-001's sales sold, a shared thing's too."""
+    known = _priced(SALES, GOODS)
+    sold = RowsIn(table=SALES, within="ever")
+    held, rows = _asked(known, _worth(STOCK), rows_in=[sold])
+    assert held.filters == [] and [c.column for c in held.rows_in[0].filters] == ["customer_id"]
+    assert rows == [(530,)] and _told(known, held) == ["sales"]
+    # What they did not sell is not said to be anyone's: the goods say whose it is.
+    unsold = sold.model_copy(update={"present": False})
+    held, _ = _asked(known, _worth(STOCK), rows_in=[unsold])
+    assert [c.table for c in held.filters] == [GOODS]
+
+
+def test_rows_inside_the_asker_s_periods_are_not_held_by_the_price_s_too():
+    """What was sold of a shared thing while c-001's offer of it lasted."""
+    known = _priced("dw.offers", GOODS)
+    sales = known.table(SALES)
+    sales.columns.append(column("sold_on", "date", "time"))
+    offers = table(
+        "dw.offers",
+        [
+            *(column(n, "string", "identifier") for n in ("offer_id", "sku", "customer_id")),
+            *(column(n, "date", "time") for n in ("from_on", "to_on")),
+        ],
+        key_columns=["offer_id"],
+        key_verified=True,
+    )
+    known = known.model_copy(
+        update={
+            "tables": [*known.tables, offers],
+            "joins": [*known.joins, join(offers.id, GOODS, ("sku", "sku"))],
+        }
+    )
+    first, last = date(2026, 9, 1), date(2026, 9, 30)
+    data = {
+        **PRICED,
+        SALES: [(*r, date(2026, 9, i)) for i, r in enumerate(PRICED[SALES], 1)],
+        offers.id: [("f1", "shared", "c-001", first, last), ("f2", "own", "c-002", first, last)],
+    }
+    lasting = During(
+        column=ColumnRef(table=SALES, column="sold_on"),
+        table=offers.id,
+        start="from_on",
+        end="to_on",
+    )
+    held, rows = _asked(known, _worth(), data=data, during=lasting)
+    assert held.filters == [] and [c.column for c in held.during.filters] == ["customer_id"]
+    assert rows == [(100,)] and _told(known, held) == ["offers"]
