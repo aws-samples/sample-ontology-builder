@@ -9,9 +9,9 @@ read, against the definition and the knowledge as they are then (calculation_rev
 the same average, the same grouping, words the document still says). It is never part of a
 definition's payload, so an extraction can neither author one nor drop one.
 
-A card shows what stands now, or what was decided of the same grouping before the document's
-words changed, to be confirmed again. A decision withdrawn leaves its row and its marker: a
-card opened before it is refused. Each change is kept (its audit row).
+A card shows what stands now, or what was decided before the document's words or the tables
+and keys it is grouped by changed, to be decided again. A decision withdrawn leaves its row
+and its marker: a card opened before it is refused. Each change is kept (its audit row).
 """
 
 from collections.abc import Callable
@@ -24,7 +24,14 @@ from core.documents.model import Document
 from core.knowledge.document_definitions import DocumentDefinition, ReviewedWeight
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
-from core.query.calculation_review import decides, grouping, published_copy, weighed, wordings
+from core.query.calculation_review import (
+    decides,
+    grouping,
+    published_copy,
+    same_grouping,
+    weighed,
+    wordings,
+)
 from core.query.document_held import document_id
 
 Choice = Literal["once", "each", "clear"]
@@ -76,7 +83,8 @@ def offer(
 ) -> dict[str, str]:
     """What the owner may decide of `d`, for its card: the candidate, a token of all the
     decision is made on, and the policy that stands (`current`) or did before the document's
-    words changed (`previous`); nothing where the grouping cannot be decided."""
+    words or the grouping changed (`previous`); nothing where the grouping cannot be
+    decided."""
     option = grouping(view, d)
     if not option or not option[0] or not d.candidate_id or not d.citations:
         return {}
@@ -88,10 +96,8 @@ def offer(
     said = [route.model_dump(mode="json"), subject, group, sorted(wordings(d)), published]
     token = fingerprint([*said, row.data.get("change") if row else None])
     found = {"candidate": d.candidate_id, "token": token, "current": ""}
-    if saved and decides(view, d, saved):
-        found["current"] = saved.policy
-    elif saved and saved.route == route:
-        found["previous"] = saved.policy
+    if saved:
+        found["current" if decides(view, d, saved) else "previous"] = saved.policy
     return found
 
 
@@ -156,7 +162,11 @@ def decide(
             raise ExpansionConflict("Nothing to withdraw")
     else:
         # Confirmed again in other words, it is held to those said before too.
-        same = before is not None and (before.route, before.policy) == (option[0], choice)
+        same = (
+            before is not None
+            and before.policy == choice
+            and same_grouping(before.route, option[0])
+        )
         said = [*(before.wordings if before and same else []), *wordings(d)]
         after = ReviewedWeight(
             route=option[0],

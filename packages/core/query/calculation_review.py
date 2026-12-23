@@ -217,12 +217,22 @@ def wordings(d: DocumentDefinition) -> list[str]:
     return [*told("meaning", [d.meaning]), *told("quotes", d.quotes)]
 
 
+def same_grouping(one: WeightRoute | None, other: WeightRoute | None) -> bool:
+    """Whether two name one grouping: the same average over the same tables by the same keys.
+    Which concept binds the group (`group_scope`, by its name) is no part of it: merged into
+    another, or named otherwise, it groups the same rows."""
+    if one is None or other is None:
+        return False
+    named = {"group_scope": ""}
+    return one.model_copy(update=named) == other.model_copy(update=named)
+
+
 def decides(view: KnowledgeSnapshot, d: DocumentDefinition, choice: ReviewedWeight) -> bool:
     """Whether an owner's decision is one about this definition as `view` holds it: the
     same average, the same grouping by the same tables, and words the document still says.
     Neither a new version of the knowledge nor a new analysis of the document undoes it."""
     return bool(set(choice.wordings) & set(wordings(d))) and any(
-        route == choice.route for route, _, _ in groupings(view, d)
+        same_grouping(route, choice.route) for route, _, _ in groupings(view, d)
     )
 
 

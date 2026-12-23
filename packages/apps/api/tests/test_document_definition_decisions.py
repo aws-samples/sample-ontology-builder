@@ -560,9 +560,43 @@ def test_another_key_of_the_links_is_asked_about_anew(app, client, as_user):
 
     _publish_next(app, view, replaced)
     asked = read()[0]["questions"][0]
-    assert asked["current"] == "" and "previous" not in asked
+    # What was decided of the other key is said, and decides nothing until it is chosen again.
+    assert asked["current"] == "" and asked["previous"] == "each"
     assert submit(old, "once").status_code == 409
     assert current()._weight is None
+    assert submit(asked, "once").status_code == 200
+    assert "previous" not in read()[0]["questions"][0]
+
+
+def test_a_decision_outlives_the_concept_of_its_group_merged_into_another(app, client, as_user):
+    """The tables and keys it was decided on are the same: the name the group goes by is not."""
+    from core.knowledge.edit import ConceptMerge, apply_changes
+    from core.query.document_pairs import linked_average
+
+    view, _, _, read, submit, current, _ = _weight_setup(app, client, as_user)
+    assert submit(read()[0]["questions"][0], "once").status_code == 200
+    decided = current()._weight
+
+    def merged(knowledge):
+        depot = knowledge.concepts[1].model_copy(
+            update={"name": "depot", "label": "Depot", "identifiers": [], "synonyms": []}
+        )
+        knowledge.concepts.append(depot)
+        after = apply_changes(knowledge, [ConceptMerge(concept="warehouse", into="depot")])
+        knowledge.concepts[:] = after.concepts
+
+    _publish_next(app, view, merged)
+    snapshot = app.state.question_runner.snapshot(view.project_id, "bob")
+    assert "warehouse" not in {c.name for c in snapshot.concepts}
+    kept = read()[0]["questions"][0]
+    assert kept["current"] == "once" and "previous" not in kept
+    assert current()._weight == decided
+    assert linked_average(snapshot, current(), snapshot._document_definitions) is not None
+    # Confirmed on the concept as it is named now, it is one decision still.
+    assert submit(kept, "once").status_code == 200
+    again = current()._weight
+    assert again.wordings == decided.wordings
+    assert again.route.group_scope != decided.route.group_scope
 
 
 def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, as_user):
