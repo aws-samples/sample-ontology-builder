@@ -49,8 +49,9 @@ open is not: the model says what is missing and the question its owner would hav
 What was read is kept with the definition (DocumentDefinition.calculation) and given to a
 question only as it still stands (`as_read`): the knowledge a question reads binds it, its
 document says of its word what it said then, in the same statements, every other definition
-whose calculation stands in it does too, and no other document says its words but those it was
-read with the rules of, each still in that analysis.
+whose calculation stands in it does too, no other document says its words but those it was
+read with the rules of, each still in that analysis, and none defines its word that was read
+to nothing held, or to another figure (`read_otherwise`).
 """
 
 import hashlib
@@ -130,9 +131,35 @@ def said_by(stated: Iterable[DocumentDefinition]) -> str:
 
 def one_word(a: DocumentDefinition, b: DocumentDefinition) -> bool:
     """Two statements of one word in one document: a calculation of either has one id."""
-    return a.document_id == b.document_id and (
-        a.word.strip().casefold() == b.word.strip().casefold()
-    )
+    return a.document_id == b.document_id and same_word(a, b)
+
+
+def same_word(a: DocumentDefinition, b: DocumentDefinition) -> bool:
+    return a.word.strip().casefold() == b.word.strip().casefold()
+
+
+def read_otherwise(
+    view: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    result: ReadCalculation,
+    others: Iterable[DocumentDefinition],
+) -> list[str]:
+    """The other documents whose own reading of the word of `d` holds nothing, or another
+    figure than `result`. Both were read with the rules of both: what one could not be
+    computed by, or is computed otherwise by, the other is no surer of. One not read yet, or
+    whose words compute nothing, says nothing against it."""
+    found: list[str] = []
+    for o in others:
+        read_ = o.calculation
+        if o.document_id == d.document_id or o.document_id in found or not same_word(o, d):
+            continue
+        if read_ is None or read_.why == "read_together":
+            continue
+        if read_.held is None or not alike(
+            view, *(HeldDefinition.model_validate(r.held) for r in (result, read_))
+        ):
+            found.append(o.document_id)
+    return found
 
 
 def as_read(
@@ -147,6 +174,9 @@ def as_read(
     except ValidationError:
         return None
     if held.id != document_id(d.document_id, d.word) or not held.whole:
+        return None
+    # Another document defines the word and was read otherwise: theirs is to settle first.
+    if any(o.document_id in d.calculation.otherwise and same_word(o, d) for o in others):
         return None
     pinned = dict(d.calculation.written_with)
     # What its document says of its word now, in every statement of it: read of one, it

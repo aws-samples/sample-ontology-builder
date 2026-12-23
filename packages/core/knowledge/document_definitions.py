@@ -105,6 +105,9 @@ class ReadCalculation(BaseModel):
     # The words of other definitions that its own word holds ("Fleet load": "Load"): what is
     # ruled of them it was read with too.
     of_words: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    # The other documents that define its word and were read to nothing held, or to another
+    # figure: while one of them says the word, this one is not used.
+    otherwise: list[str] = Field(default=[], exclude_if=lambda v: not v)
 
 
 class WeightRoute(BaseModel, frozen=True):

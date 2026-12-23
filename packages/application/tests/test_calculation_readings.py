@@ -251,6 +251,44 @@ def test_what_a_document_rules_of_its_own_definition_of_the_word_is_given(
     assert given == ({} if decided else {"Reach": [memo, guide]})
 
 
+def test_a_word_another_document_was_read_otherwise_of_waits_for_its_owner(reader, monkeypatch):
+    """The guide's figure is held, and the memo's of the same word is not, or is another: the
+    guide's is used once the memo's definition is settled, with no model asked again."""
+    each = both_define_reach(reader)
+
+    def figure(of: DocumentDefinition, column: str) -> ReadCalculation:
+        by = module.dc.document_id(of.document_id, of.word)
+        summed = {"table": "dw.moves", "aggregation": "sum", "label": "Reach", "column": column}
+        held = {"id": by, "term": "Reach", "kind": "measures", "table": "dw.moves", "words": "-"}
+        return ReadCalculation(held=held | {"measures": [summed], "whole": True})
+
+    asked = []
+
+    def read(_client, _model, _snapshot, d, _others, _shown, _rules):
+        asked.append(d.document_id)
+        return figure(d, "distance")
+
+    monkeypatch.setattr(module.dc, "read", read)
+    known = snapshot(
+        [table("dw.moves", [column(n, "double", "measure") for n in ("distance", "climb")])]
+    )
+    settled = [
+        (ReadCalculation(why="open"), False),
+        (figure(each["memo"], "climb"), False),
+        (figure(each["memo"], "distance"), True),
+        (ReadCalculation(why="read_together"), True),
+        (None, True),
+    ]
+    for memo, stands in settled:
+        beside = each["memo"].model_copy(update={"calculation": memo})
+        [found] = reader(known, [each["guide"]], registered([each["guide"], beside]))
+        assert found.calculation is not None and found.calculation.held
+        assert (module.dc.as_read(known, found, [found, beside]) is not None) is stands
+        # Turned down, or withdrawn with its document, it is no longer in the way.
+        assert module.dc.as_read(known, found, [found]) is not None
+    assert asked == ["guide"]
+
+
 def test_a_document_that_says_the_word_is_read_with_it_once_its_own_rules_are(reader, monkeypatch):
     """A memo that changes a guide's figure from a day on: its rules of that word are given,
     and until they are read the guide's figure waits, read by neither."""

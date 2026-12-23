@@ -6,6 +6,8 @@ on a definition its words name, or on that document's own definition of its word
 its word themselves, and with the names the documents give the catalog's codes. A document whose
 rules were not read is read by its definitions' own words. One that needs the rules of another
 document still to be read waits for them: it is read once they are (document_pipeline._calculate).
+Where another document defines the word and was read to nothing held, or to another figure, that
+is kept with the calculation, which is not used while the other says the word.
 
 What a document says of one word in several statements is read as one definition, each of them
 answered for (core.knowledge.document_definitions.together), and every one of them keeps what was
@@ -379,6 +381,8 @@ class CalculationReader:
                 continue
             if on := [o.word for o in named if o.word in against]:
                 keep(d, ReadCalculation(why="ambiguous_dependency", detail=on))
+            elif of := dc.read_otherwise(snapshot, d, held, beside):
+                keep(d, held.model_copy(update={"otherwise": of}))
         log.info(
             "document.calculations targets=%d code=%d held=%d reused=%d failed=%d left=%d "
             "waiting=%d",
