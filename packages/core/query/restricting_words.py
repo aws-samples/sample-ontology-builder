@@ -17,7 +17,9 @@ from the query's conditions as untold_values reads them, never from the question
 - a word recorded that no condition of the query reads, by none of the columns it was
   recorded by, nor carried by a term or a metric the query uses, is unread: dropped;
 - a word whose condition compares its column with a number nothing given writes is a
-  cut-off guessed (a text value nothing says is untold_values' own finding).
+  cut-off guessed (a text value nothing says is untold_values' own finding). A day as far
+  from the day asked as the word's own definition says ("active: logged in within the last
+  7 days") writes that definition's number, whatever its digits are (counted_days).
 
 Either goes back to the writer once, with its own send-back, told to keep the rows by
 what is given or, with nothing given defining the word, to ask it back (`undefined`,
@@ -139,12 +141,28 @@ def unkept(
                 f"{table.name}.{column.name} {k.op} {n}"
                 for k, table, column in reading
                 for n in k.numbers
-                if not given.says_number(n)
+                if not given.says_number(n) and not _counted(snapshot, record.words, k.op, n)
             )
         )
         if guessed:
             found.append(Unkept(record, "guessed", guessed))
     return found
+
+
+def _counted(snapshot: KnowledgeSnapshot, words: str, op: str, value: str) -> bool:
+    """Whether `value` is a day no one had to make up: counted from the day asked by a length
+    the word's definitions (told_parts.defining_numbers) or the word itself says, or the day
+    asked itself, where the rows end."""
+    from core.query.counted_days import counted_by, day_written, ends_now
+    from core.query.told_parts import defining_numbers, numbers
+
+    day = day_written(value)
+    if day is None:
+        return False
+    if ends_now(op, day):
+        return True
+    said = {*defining_numbers(snapshot, words), *numbers(words)}
+    return any(counted_by(n, (day,)) for n in said)
 
 
 def sent_notes(missed: Sequence[Unkept]) -> list[Note]:

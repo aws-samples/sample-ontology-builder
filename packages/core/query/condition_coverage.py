@@ -9,15 +9,18 @@ returning user's 14 days absent read as the metric's own definition). Which word
 a condition, and the number they compare, are the writer's to list (QuerySpec.stated, kind
 number: its words, and its value with its units multiplied out); each is checked to be the
 question's words, and its value is looked for in the rest of the spec, or is a measure's
-own (Measure.stated: the number its metric's reading is picked at). No word of the
-question is read here as a number, a unit or a comparison (dates, periods and a top N are
-not listed so: their own checks see them). Only said, never inferred: a condition worded
-without a number is not looked for.
+own (Measure.stated: the number its metric's reading is picked at). A length of time since a
+day ("not logged in for 90 days") is held by the day a condition compares with, counted from
+the day asked (counted_days). No word of the question is read here as a number, a unit or a
+comparison (dates, periods and a top N are not listed so: their own checks see them). Only
+said, never inferred: a condition worded without a number is not looked for.
 """
 
 import json
 import re
+from collections import Counter
 
+from core.query.counted_days import counted_by, days_kept_by
 from core.query.plan.periods import said_in
 from core.query.spec import QuerySpec, Stated
 
@@ -40,7 +43,8 @@ def dropped(question: str, spec: QuerySpec) -> list[str]:
     """The stated conditions whose value the spec holds nowhere (as any number in it, its
     list of what the question states and its measures' places in that list aside). A number
     a measure compares its own column with (Measure.stated) is that measure's: its reading
-    holds it (metric_choice.threshold_choice)."""
+    holds it (metric_choice.threshold_choice). One only a day of its conditions holds
+    (counted_days) is held once: said of two things, one of them may be no length of time."""
     conditions = numbers(question, spec)
     if not conditions or not spec.answerable:
         return []
@@ -55,10 +59,17 @@ def dropped(question: str, spec: QuerySpec) -> list[str]:
         for m in (*spec.measures, *(spec.over.measures if spec.over else ()))
         for place in m.stated
     }
+    missing = [
+        s for place, s in conditions.items() if place not in of_measures and s.value not in held
+    ]
+    if not missing:
+        return []
+    days = days_kept_by(spec)
+    times = Counter(s.value for s in conditions.values())
     return [
         s.quote
-        for place, s in conditions.items()
-        if place not in of_measures and s.value not in held
+        for s in missing
+        if s.value is None or times[s.value] > 1 or not counted_by(s.value, days)
     ]
 
 

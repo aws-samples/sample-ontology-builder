@@ -42,6 +42,7 @@ from core.query.code_set_choice import code_set_choice
 from core.query.column_schema import ColumnRole, ColumnSchema, read_schema, unknown_schema
 from core.query.computed_terms import as_asked
 from core.query.context import UNANSWERED, ContextTooLarge, ModelBusy
+from core.query.counted_days import asked_on
 from core.query.data_dates import held_to_days, measured_days
 from core.query.default_filter import (
     DEFAULT_UNAPPLIED,
@@ -5797,6 +5798,7 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
                 [question, *(str(t.get("question", "")) for t in options.get("history") or ())],
                 earlier=earlier,
             ),
+            asked_on(options.get("today")),
             lifting(snapshot, question) as (snapshot, chosen_all),
         ):
             given = _rows_said(_answer(question, snapshot, **options))

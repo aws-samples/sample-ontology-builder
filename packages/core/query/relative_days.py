@@ -19,13 +19,14 @@ read here as saying a period: what it says is the writer's structure, checked ag
 
 import re
 from collections.abc import Sequence
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from core.knowledge.days import newest_day
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.sql import coverage
 from core.query.asked_words import READER
 from core.query.asked_words import asked as asked_sentence
+from core.query.counted_days import day_written as _day
 from core.query.notes import Note, note
 from core.query.plan.errors import ResolveError
 from core.query.plan.periods import check_quote, clock_from, relative_days, said_in
@@ -467,20 +468,6 @@ def _relabelled(measure: Measure, weeks: dict[str | None, tuple[date, date]]) ->
     first, last = week
     label = _LABEL_RANGE.sub(f"{first.month}/{first.day}~{last.month}/{last.day}", measure.label)
     return measure.model_copy(update={"label": label})
-
-
-def _day(value: str) -> date | None:
-    """The calendar day a condition's value writes (2026-09-24, 20260924, with a time
-    after it or not); None for any other value."""
-    text = value.strip()
-    for size, shape in ((10, "%Y-%m-%d"), (8, "%Y%m%d")):
-        head = text[:size]
-        if len(head) == size and (len(text) == size or not text[size].isdigit()):
-            try:
-                return datetime.strptime(head, shape).date()
-            except ValueError:
-                continue
-    return None
 
 
 def _whole_day(day: date) -> list[str]:

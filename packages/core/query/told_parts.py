@@ -11,7 +11,9 @@ never shown). What can be checked of it is checked by code, never by reading its
   literal, or by a part the writer listed for it (its values as the SQL writes them: 5%
   of a fraction column is 0.05), or by a column the SQL reads whose name or description
   writes it: the "24" of "24-hour variation" read as a column `tempvar24h` is the
-  column's own, no value to compare with;
+  column's own, no value to compare with; or by a day the SQL compares the part's column
+  with, counted from the day asked by it: "logged in within the last 7 days" written as the
+  day 7 days back (_counted_part), never by the day the question's own period begins on;
 - every value it writes between quote marks (a label to put on rows, a value to keep rows
   by) is written by the SQL as it is told: a text literal of it, or an output or a column
   of that name (BIRD-Interact s2g: a told label written shorter, its last words alone),
@@ -46,11 +48,13 @@ never left out in silence.
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
-from itertools import pairwise
+from datetime import date
+from itertools import chain, pairwise
 from typing import Any, Literal
 
 import sqlglot
@@ -58,9 +62,10 @@ from pydantic import BaseModel, Field
 from sqlglot import exp
 from sqlglot.tokens import TokenType
 
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge
 from core.knowledge.written_formula import formula_said
 from core.query import value_mappings
+from core.query.counted_days import counted_by, day_written, days_kept_by
 from core.query.notes import Note, note
 from core.query.spec import QuerySpec
 
@@ -497,6 +502,41 @@ def stated(words: str) -> list[float]:
     return numbers("".join(keep))
 
 
+def _counted_in(words: str, days: Collection[date]) -> frozenset[float]:
+    """The numbers of a definition's `words` that `days`, the days a query keeps rows by, hold:
+    each is as far from the day asked as one of them (counted_days). One written twice is left
+    to be written itself, as only one of its places may say a length of time ("90 orders within
+    90 days"); so is one the person's questions say too, whose day may be their own period's."""
+    if not days:
+        return frozenset()
+    times = Counter(_value(m) for m in _NUMBER.finditer(unnumbered(words)))
+    theirs = {n for asked in _asked.get() for n in numbers(asked)}
+    return frozenset(
+        n for n in stated(words) if times[n] == 1 and n not in theirs and counted_by(n, days)
+    )
+
+
+def _names(item: TermKnowledge | MetricKnowledge) -> list[str]:
+    """Every name a term or a metric goes by, in each language of its knowledge."""
+    own = [item.term] if isinstance(item, TermKnowledge) else [item.name, item.label]
+    others = [w for form in item.i18n.values() for w in (form.label, *form.synonyms)]
+    return [name for name in (*own, *item.synonyms, *others) if name.strip()]
+
+
+def defining_numbers(snapshot: KnowledgeSnapshot, words: str) -> set[float]:
+    """The numbers written by what defines `words`, a question's own: the answers and the
+    documents' definitions in hand, the terms and the metrics whose name says them or is said
+    by them ("active" and "active customer")."""
+
+    def named(names: Sequence[str]) -> bool:
+        return any(_asks_for(name, words) or _spoken(words, [name]) for name in names)
+
+    said = [t.words for t in in_hand(snapshot) if named([t.term])]
+    said += [t.meaning for t in snapshot.terms if named(_names(t))]
+    said += [m.description for m in snapshot.metrics if named(_names(m))]
+    return {n for text in said for n in stated(text)}
+
+
 @dataclass(frozen=True)
 class _Ordering:
     """An order a SQL writes that decides what its answer shows or holds (_orderings): the
@@ -517,7 +557,7 @@ class _Ordering:
 class _Read:
     """What a SQL holds: its literals' numbers and texts, the columns it reads, its
     outputs, the tables it reads (their names), the orders it writes (_orderings), its
-    tokens (_tokens)."""
+    tokens (_tokens), the days it compares a column with (_days_compared)."""
 
     numbers: frozenset[float]
     texts: frozenset[str]
@@ -526,6 +566,25 @@ class _Read:
     tables: frozenset[str] = frozenset()
     orderings: tuple[_Ordering, ...] = ()
     tokens: tuple[tuple[str, str], ...] = ()
+    days: frozenset[tuple[str, date]] = frozenset()
+
+
+# How a SQL compares a column with a day.
+_COMPARISONS = (exp.EQ, exp.GT, exp.GTE, exp.LT, exp.LTE, exp.Between, exp.In)
+
+
+def _days_compared(tree: exp.Expr) -> frozenset[tuple[str, date]]:
+    """Each day `tree` compares a column with, by the column's name: a date however it is
+    written (DATE '2026-09-24', date_parse('20260924', '%Y%m%d')), or a day's number
+    (20260924). A comparison holding a query of its own is read by that query's."""
+    found: set[tuple[str, date]] = set()
+    for part in tree.find_all(*_COMPARISONS):
+        if part.find(exp.Query) is not None:
+            continue
+        days = {day_written(str(v.this)) for v in part.find_all(exp.Literal)}
+        columns = {c.name.casefold() for c in part.find_all(exp.Column) if c.name}
+        found |= {(column, day) for column in columns for day in days if day is not None}
+    return frozenset(found)
 
 
 # A function numbering rows by their order: the first is 1, which its SQL need not write.
@@ -589,6 +648,7 @@ def _read(sql: str) -> _Read:
         frozenset(tables),
         _orderings(tree),
         tokens,
+        _days_compared(tree),
     )
 
 
@@ -889,6 +949,17 @@ def _names_only(
     return _spoken(bare, said) and (several or not _stored(snapshot, bare))
 
 
+def _counted_part(read: _Read, told: Told, part: ToldPart) -> frozenset[float]:
+    """The numbers of an applied part a day of the SQL holds, counted from the day asked: the
+    day it compares one of the part's own columns with. A part listing no column is read by any
+    day the SQL compares with, held as a whole definition is (_counted_in)."""
+    columns = {c.rsplit(".", 1)[-1].casefold() for c in part.columns}
+    if not columns:
+        return _counted_in(told.words, {day for _, day in read.days})
+    days = {day for column, day in read.days if column in columns}
+    return frozenset(n for n in stated(part.quote) if counted_by(n, days))
+
+
 def _asks_for(term: str, question: str) -> bool:
     """Whether the question says a definition's word, in any form it goes by."""
     from core.query.definition_choice import word_forms
@@ -964,6 +1035,7 @@ def unheld(
     sql: str,
     snapshot: KnowledgeSnapshot | None = None,
     shown: Sequence[str] = (),
+    days: Collection[date] = (),
 ) -> list[Unheld]:
     """What each definition in hand says that `sql` does not hold (module docstring), the
     writer's `parts` read against it: a part whose quote is no definition's words is none
@@ -971,11 +1043,12 @@ def unheld(
     (unsourced, with no definition in hand too). `snapshot`: the catalog whose columns'
     names and descriptions hold their own numbers (_named_numbers). `shown`: the columns
     the answer shows by names its SQL does not write (a QuerySpec's labels, its SQL's
-    outputs d0, m0), outputs of its own."""
+    outputs d0, m0), outputs of its own. `days`: the days the conditions of the spec it was
+    compiled from compare with, which may hold a length a definition says (_counted_in)."""
     if not sql.strip():
         return []
     return [
-        *_unheld(definitions, parts, sql, snapshot, shown),
+        *_unheld(definitions, parts, sql, snapshot, shown, days),
         *unsourced(definitions, sql, snapshot),
     ]
 
@@ -986,6 +1059,7 @@ def _unheld(
     sql: str,
     snapshot: KnowledgeSnapshot | None,
     shown_columns: Sequence[str] = (),
+    days: Collection[date] = (),
 ) -> list[Unheld]:
     if not definitions:
         return []
@@ -1027,14 +1101,16 @@ def _unheld(
                 declined |= {c.rsplit(".", 1)[-1].casefold() for c in part.columns}
                 found.append(Unheld("declined", told.term, part.quote, why=part.why_not.strip()))
                 continue
-            if missing := _unwritten(read, part, named, names_only):
+            held = replace(read, numbers=read.numbers | _counted_part(read, told, part))
+            if missing := _unwritten(held, part, named, names_only):
                 found.append(Unheld("part", told.term, part.quote, ", ".join(missing)))
         if told.earlier and asked and not _asks_for(told.term, asked[0]):
             # Told in a turn before it, of a word this question does not say: what its
             # writer applies of it is checked above, the rest is no part of this question.
             continue
+        written = read.numbers | _counted_in(told.words, days)
         for n in stated(told.words):
-            if n not in covered and n not in named and n not in read.numbers:
+            if n not in covered and n not in named and n not in written:
                 shown = f"{n:g}"
                 found.append(Unheld("number", told.term, _piece(told.words, n), shown))
         # A value it writes between quote marks (a label to put on rows, a value to keep
@@ -1240,9 +1316,10 @@ def said(
     was read from (relative_days.told_lengths): their number is held by the period, whose
     days are what the SQL writes."""
     definitions = in_hand(snapshot)
+    days = days_kept_by(spec) if spec is not None else frozenset()
     found = [
         u
-        for u in unheld(definitions, parts, sql, snapshot, shown)
+        for u in unheld(definitions, parts, sql, snapshot, shown, days)
         if mappings or u.kind != "mapping"
     ]
     if spec is not None and sql.strip():
@@ -1263,7 +1340,7 @@ def said(
         if n not in stated(_without(words, d.words))
     }
     found = [u for u in found if u.kind != "number" or (u.term, u.missing) not in of_period]
-    return [*(u.note() for u in found), *assumed(definitions, sql)]
+    return [*(u.note() for u in found), *assumed(definitions, sql, parts, days)]
 
 
 def _without(words: str, told: str) -> str:
@@ -1271,15 +1348,29 @@ def _without(words: str, told: str) -> str:
     return re.sub(r"\s*".join(map(re.escape, _unspaced(words))), " ", told, flags=re.I)
 
 
-def assumed(definitions: Sequence[Told], sql: str) -> list[Note]:
+def assumed(
+    definitions: Sequence[Told],
+    sql: str,
+    parts: Sequence[ToldPart] = (),
+    days: Collection[date] = (),
+) -> list[Note]:
     """Each proposal the person agreed to that `sql` computes with (every number it writes
-    held by the SQL; one writing none, always), said as this analysis's assumption: of
-    this conversation only, never kept in the knowledge."""
-    held = _read(sql).numbers if sql.strip() else frozenset()
+    held by the SQL, or by a day of it as unheld reads one; one writing none, always), said
+    as this analysis's assumption: of this conversation only, never kept in the knowledge."""
+    read = _read(sql) if sql.strip() else None
+
+    def held(told: Told) -> set[float]:
+        if read is None:
+            return set()
+        flat = _flat(told.words)
+        own = [p for p in parts if p.applied and _flat(p.quote) in flat]
+        counted = (_counted_part(read, told, part) for part in own)
+        return {*read.numbers, *_counted_in(told.words, days), *chain.from_iterable(counted)}
+
     return [
         note("told.assumed", term=d.term, assumption=d.assumption)
         for d in definitions
-        if d.assumption and set(numbers(d.assumption)) <= held
+        if d.assumption and set(numbers(d.assumption)) <= held(d)
     ]
 
 
@@ -1321,23 +1412,26 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
     answerable spec holds nowhere (_held_to: none told in a turn before it, which this
     question may well not apply: a follow-up is never sent back to write an earlier turn's
     thresholds, BIRD-Interact s2u polar_2): in none of its fields but its free words, nor in
-    a metric it names (which holds its own conditions)."""
+    a metric it names (which holds its own conditions), nor as the length of time a day of its
+    conditions is counted by (_counted_in)."""
     held_to = _held_to(snapshot, spec, earlier=False)
     if held_to is None:
         return []
     definitions, written, metrics = held_to
     held = set(numbers(json.dumps([written, metrics], ensure_ascii=False)))
+    days = days_kept_by(spec)
     from core.query.measurement_windows import held_windows, numerical_operand
     from core.query.percent_conditions import holds_percentage
 
     missing = []
     for told in definitions:
         required, durations = held_windows(snapshot, spec, told.words)
+        counted = _counted_in(told.words, days)
         for n in stated(required):
             if n in durations:
                 satisfied = numerical_operand([written, metrics], n, required, spec)
             else:
-                satisfied = n in held or n in numbers(told.term)
+                satisfied = n in held or n in counted or n in numbers(told.term)
             if not satisfied:
                 clause = _piece(told.words, n)
                 if not holds_percentage(snapshot, spec, clause, n):
