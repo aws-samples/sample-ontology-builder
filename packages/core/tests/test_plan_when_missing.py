@@ -99,6 +99,19 @@ def test_a_group_with_a_value_missing_has_no_figure_and_the_others_theirs(aggreg
     assert not [n for n in planned.notes if n.code == "measure.when_missing"]
 
 
+def test_the_plan_explained_says_which_figure_is_unknown_where_a_value_is_missing():
+    usual = weight("avg", when_missing=None)
+    node = compile_plan(KNOWN, spec(weight(), usual, dimensions=[FARM]), today_is=T).explain_json
+    while node["node"] != "Aggregate":
+        node = node["input"]
+    assert [m.get("when_missing") for m in node["measures"]] == ["unknown", None]
+    # And where it was asked: the field is read by its own figure alone.
+    assert [m["source"] for m in node["measures"]] == [
+        ["measures[0]", "measures[0].when_missing"],
+        ["measures[1]"],
+    ]
+
+
 def test_a_row_the_figure_does_not_count_leaves_it_known():
     # The load sent back was not weighed; it is no load of the question's, nor of the
     # figure's own condition.

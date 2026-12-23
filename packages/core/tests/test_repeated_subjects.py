@@ -670,6 +670,22 @@ def test_another_kind_of_question_is_not_the_two_aggregations(field):
         counted_once(twice(AVERAGE).model_copy(update={field: True}))
 
 
+def test_a_repeated_subject_of_an_inner_query_is_left_to_a_later_path_as_it_is_to_be_counted():
+    """The refusal names how it counts: told only that something is not planned, the writer
+    could leave just that out (answer._kept_whole)."""
+    inner = AVERAGE.model_copy(update={"decimals": None, "held": None})
+    asked_over = QuerySpec(
+        answerable=True,
+        over=InnerQuery(measures=[inner], dimensions=[LINK]),
+        measures=[Measure(table="over", aggregation="max", column="m0", label="Most")],
+    )
+    view, _, _ = decided()
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(view, asked_over)
+    assert refused.value.code == "plan.unplanned"
+    assert refused.value.params["field"].endswith(".repeats")
+
+
 @pytest.mark.parametrize("field", ["bins", "labels", "rows_in", "membership", "fill"])
 def test_a_breakdown_the_outer_question_cannot_read_back_is_not_planned(field):
     made = LINK.model_copy(update={field: True})

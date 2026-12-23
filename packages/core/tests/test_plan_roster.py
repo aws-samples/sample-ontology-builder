@@ -15,7 +15,7 @@ from core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
 from core.query.plan.bound import BoundTree
 from core.query.plan.check import check_i10, check_plan
 from core.query.plan.errors import PlanBug, Unsupported
-from core.query.plan.nodes import Filter, Meet, Roster, own_scans, walk
+from core.query.plan.nodes import Filter, Meet, Roster, Scan, own_scans, walk
 from core.query.plan.resolve import resolve
 from core.query.plan.roster import bound_roster, one_roster
 from core.query.spec import (
@@ -223,6 +223,29 @@ def test_a_key_of_the_counted_rows_names_the_table_that_registers_it():
 def test_a_column_the_registered_ones_share_is_a_row_of_each_of_its_values():
     asked = spec([COUNT], [REGION.model_copy(update={"fill": True})])
     assert answer(asked) == [("east", 0), ("north", 3), ("south", 0), (None, 2)]
+
+
+def test_a_registered_row_of_no_value_in_the_breakdown_is_none_of_the_things():
+    """A shop of no region is no region: a row of no name at 0 would be read as one."""
+    shops = [*ROWS["x.shops"], ("s5", "Elm", None, date(2024, 1, 1), "N")]
+    asked = spec([COUNT], [REGION.model_copy(update={"fill": True})])
+    north = {**ROWS, "x.shops": shops, "x.repairs": ROWS["x.repairs"][:3]}
+    assert answer(asked, north) == [("east", 0), ("north", 3), ("south", 0)]
+    # Its repairs are counted, as any of no region are.
+    of_it = {**north, "x.repairs": [("r8", "s5", date(2026, 3, 4), "tyre", 1.0, 1.0)]}
+    assert answer(asked, of_it) == [("east", 0), ("north", 0), ("south", 0), (None, 1)]
+
+
+def test_every_registered_one_is_said_by_each_breakdown_it_is_shown_by():
+    [said] = [n for n in compiled(spec([COUNT], [NAMED, REGION])).notes if n.code == "roster.every"]
+    assert said.params == {"table": "shops", "breakdown": "shop, region"}
+
+
+def test_the_first_rows_of_the_registered_ones_are_not_every_one_of_them():
+    # The first two shops, each a row, and every shop: both cannot be shown.
+    shops = Measure(table="x.shops", aggregation="count", label="shops")
+    error = refused(spec([shops], [NAMED], period=None, top=Top(n=2, rows=True)))
+    assert (error.code, error.params) == ("plan.unplanned", {"field": "top"})
 
 
 def test_a_condition_on_the_registered_ones_keeps_them_and_one_on_the_rows_does_not():
@@ -714,6 +737,11 @@ def test_what_no_one_key_registers_is_broken_down_by_the_table_that_does():
     game = Dimension(table="g.logins", column="game", label="game")
     for asked in ([SERVER], [game, SERVER], [SERVER.model_copy(update={"column": "device"})]):
         assert refused(spec([LOGINS], asked, period=None), GAMES).code == "fill.unlisted"
+    # Whatever role the column was given: the relation says it names a server.
+    coded = GAMES.model_copy(deep=True)
+    [server] = [c for c in coded.table("g.logins").columns if c.name == "server"]
+    server.role = "code"
+    assert refused(spec([LOGINS], [SERVER], period=None), coded).code == "fill.unlisted"
     # No relation says it either: an identifier the counted rows alone hold.
     alone = snapshot([t for t in GAMES.tables if t.id == "g.logins"])
     assert refused(spec([LOGINS], [SERVER], period=None), alone).code == "fill.unlisted"
@@ -1103,6 +1131,45 @@ def test_the_registered_ones_are_read_by_their_rules_and_nothing_else():
     with pytest.raises(PlanBug) as error:
         check_i10(plan, replace(bound, roster=None))
     assert error.value.code == "bug.roster"
+
+
+def test_a_plan_whose_registered_ones_are_not_the_ones_asked_is_a_bug_said_by_its_part():
+    """Each part of roster.every is held apart: a plan breaking one is refused for it, and
+    not by another that happens to fail with it."""
+    asked = spec([COUNT, HOURS], [NAMED], filters=[where("x.shops", "region", "north")])
+    bound = resolve(KNOWN, asked, today=T)
+    plan = compiled(asked).plan
+    [roster] = [n for n in walk(plan) if isinstance(n, Roster)]
+
+    def broken(of=bound, **fields) -> dict:
+        changed = _with(plan, lambda n: replace(n, **fields) if isinstance(n, Roster) else None)
+        with pytest.raises(PlanBug) as error:
+            check_i10(changed, of)
+        assert error.value.code == "bug.roster"
+        return error.value.params
+
+    def every(drop=None, table=None):
+        """The things, read without the conditions of one kind, or of another table."""
+
+        def swap(node):
+            if isinstance(node, Filter) and node.scope == drop:
+                return _with(node.input, swap)
+            return replace(node, table=table) if table and isinstance(node, Scan) else None
+
+        return _with(roster.every, swap)
+
+    # Nobody asked for them.
+    assert broken(replace(bound, roster=None)) == {"detail": "unasked"}
+    # The repairs' own rows read as the shops.
+    [counted] = own_scans(roster.input)
+    assert broken(every=every(table=counted.table)) == {"detail": "table"}
+    # The bench its rule leaves out, or a shop of another region, shown at 0.
+    assert broken(every=every(drop="rule")) == {"detail": "conditions"}
+    assert broken(every=every(drop="row")) == {"detail": "conditions"}
+    # A figure with nothing said of it for a shop of no repair, or one the groups do not hold.
+    assert broken(figures=roster.figures[:1]) == {"detail": "figures"}
+    more = replace(roster.figures[0], name="m9")
+    assert broken(figures=(*roster.figures, more)) == {"detail": "figures"}
 
 
 def _with(node, swap):

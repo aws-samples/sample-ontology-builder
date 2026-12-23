@@ -271,6 +271,24 @@ def test_a_time_with_a_day_and_days_written_in_two_ways_are_compared_by_their_da
     assert days("<", right, left)[1] == (named if said else [])
 
 
+def test_a_time_compared_with_a_day_is_said_wherever_the_comparison_is_written():
+    """A row's number, its label or a figure's own condition reads the time as its day too."""
+    known = snapshot([ARRIVALS], [])
+    late = columns("came_at", ">", "due_on", "net.arrivals")
+    late["columns"]["column"]["table"] = "net.arrivals"
+    one = {"table": "net.arrivals", "label": "late"}
+    number = {"case": {"branches": [{"when": late, "then": {"number": 1}}]}}
+    labels = {"branches": [{"when": late, "label": "late"}], "otherwise": "in time"}
+    arrivals = {**one, "aggregation": "count"}
+    for asked in (
+        spec(measures=[{**one, "aggregation": "sum", "expression": number}]),
+        spec(measures=[{**arrivals, "filters": [late]}]),
+        spec(measures=[arrivals], dimensions=[{**one, "labels": labels}]),
+    ):
+        said = [n.params for n in compile_plan(known, asked, today_is=T).notes]
+        assert {"time": "arrivals.came_at", "day": "arrivals.due_on"} in said
+
+
 @pytest.mark.parametrize(
     ("left", "right"), [("scan_text", "came_at"), ("scan_text", "scan_code"), ("came_at", "note")]
 )

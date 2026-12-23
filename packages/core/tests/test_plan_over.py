@@ -62,6 +62,50 @@ def test_the_inner_rows_are_counted_again_by_their_own_columns():
     assert rows == [(0,)]
 
 
+def test_a_condition_on_the_inner_rows_is_said_by_the_inner_names():
+    """What the note calls the column is what the question called it, not its place (d1)."""
+    payer, platform = PER_PAYER.dimensions
+    month = Dimension(table="dw.pay", column="paid_on", label="달", time_grain="month")
+    for by, column_, value, named in (
+        (platform, "d1", "aos", "플랫폼"),
+        (month, "d1", "2026-06-01", "달"),
+        (platform, "m0", "100", "결제액"),
+    ):
+        _, c = answer(
+            QuerySpec(
+                answerable=True,
+                over=PER_PAYER.model_copy(update={"dimensions": [payer, by]}),
+                measures=[Measure(table="over", aggregation="count", label="행")],
+                filters=[Condition(table="over", column=column_, op="!=", value=value)],
+            )
+        )
+        [said] = [n for n in c.notes if n.code == "filter.null_kept"]
+        assert said.params["column"].split(".")[-1] == named
+
+
+def test_steps_beside_a_tree_over_inner_rows_are_left_to_another_path_not_crashed():
+    from core.query.spec import ConditionTree, Funnel
+
+    steps = Funnel.model_validate(
+        {
+            "table": "dw.pay",
+            "subject": "guid",
+            "time": "paid_on",
+            "steps": [{"label": "first"}, {"label": "second"}],
+        }
+    )
+    either = ConditionTree(
+        any_of=[
+            Condition(table="over", column="m0", op=">", value="100"),
+            Condition(table="over", column="d1", op="=", value="aos"),
+        ]
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        answer(QuerySpec(answerable=True, over=PER_PAYER, funnel=steps, filters=[either]))
+    assert refused.value.code == "plan.unplanned"
+    assert refused.value.params == {"field": "filters[0]"}
+
+
 def test_the_period_is_the_inner_query_s():
     one_day = PER_PAYER.model_copy(
         update={"period": Period(start=date(2026, 7, 3), end=date(2026, 7, 3))}

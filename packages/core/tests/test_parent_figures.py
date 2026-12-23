@@ -16,7 +16,7 @@ from core.query.answer import answer
 from core.query.parent_figures import CODE, parent_over_child
 from core.query.plan import compile_plan
 from core.query.refusals import to_person
-from core.query.spec import QuerySpec
+from core.query.spec import QuerySpec, Repeats
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query import FakeModel
@@ -135,6 +135,17 @@ def test_a_sum_a_figure_of_the_child_s_own_and_a_one_to_one_parent_are_kept():
     assert _refused(_spec([region], expression=times_power)) is None
     one = JoinKnowledge.model_validate(TO_STATION.model_dump() | {"cardinality": "1:1"})
     assert _refused(_spec([region]), snapshot([SIGNALS, OBSERVATORIES], [one])) is None
+
+
+def test_an_average_a_person_said_how_to_weigh_is_kept_as_they_said():
+    """Each signal counts its observatory once more, as decided (measure.repeats): it is no
+    slip of the reading, which the refusal would have it read again."""
+    region = _by(OBSERVATORIES.id, "region", VIA)
+    spec = _spec([region])
+    spec.measures[0].repeats = Repeats(subject="observatory", count="each")
+    assert _refused(spec) is None
+    spec.measures[0].repeats = None
+    assert _refused(spec) is not None
 
 
 # The parent's own rows averaged, the child's counted beside them on the breakdown.

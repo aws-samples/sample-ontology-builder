@@ -352,6 +352,42 @@ def test_the_plan_counts_breaks_down_and_counts_over_who_each_row_is():
     assert _planned(subjects, known) == {(5,)}
 
 
+def test_every_registered_account_beside_rows_named_by_the_other_id_is_left_to_another_path():
+    """An account of no row is shown at 0 under one id; the rows of a marker are named by the
+    other, which no table of accounts registers: which of the two it is of is not said."""
+    from datetime import date
+
+    from test_query_semantics import join
+
+    from core.query.plan import PlanRefusal, compile_plan
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    accounts = TableKnowledge(
+        id="dw.accounts", source_id="s", database="dw", name="accounts", role="dimension",
+        columns=[column("account_ref")], key_columns=["account_ref"], key_verified=True,
+    )  # fmt: skip
+    registered = join("dw.sales", "dw.accounts", ("account_ref", "account_ref"))
+    by_account = Dimension(table="dw.sales", column="account_ref", label="who", fill=True)
+    asked = QuerySpec(
+        answerable=True,
+        measures=[Measure(table="dw.sales", aggregation="count", label="rows")],
+        dimensions=[by_account],
+    )
+
+    def planned(known):
+        known = known.model_copy(
+            update={"tables": [*known.tables, accounts], "joins": [registered]}
+        )
+        return compile_plan(known, asked, today_is=date(2026, 7, 30))
+
+    with pytest.raises(PlanRefusal) as refused:
+        planned(_known_with_identity())
+    assert refused.value.code == "plan.unplanned"
+    assert refused.value.params == {"field": "dimensions[0].fill"}
+    # Of one id each, every account is.
+    assert "roster.every" in [n.code for n in planned(knowing()).notes]
+
+
 def test_the_direct_catalog_says_who_a_column_s_rows_are_and_how_to_count_them():
     from core.query.direct import catalog, system
 
