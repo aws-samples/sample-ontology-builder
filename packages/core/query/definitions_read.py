@@ -55,7 +55,7 @@ from core.knowledge.identifiers import physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
-from core.query.definition_choice import FORMULA_DEPTH, definition_said_at
+from core.query.definition_choice import FORMULA_DEPTH, said_by_name
 from core.query.document_held import composed_of, document_id, document_ids
 from core.query.evaluate import read_only_tables
 
@@ -183,7 +183,7 @@ def read_with(
         by_word[canon(d.word)].append(d)
 
     def said(text: str, group: list[DocumentDefinition], by_name: bool) -> bool:
-        if any(definition_said_at(snapshot, d.word, text, names=names) is not None for d in group):
+        if any(said_by_name(snapshot, d, text, names=names) is not None for d in group):
             return True
         if not by_name:
             return False

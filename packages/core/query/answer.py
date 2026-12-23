@@ -34,7 +34,7 @@ from core.query import plan as plan_compiler
 from core.query.alike_tables import chosen_notes, family_asked, family_choice, family_gate
 from core.query.asked_outputs import AskedOutput
 from core.query.asked_words import asked as asked_sentence
-from core.query.assumed_words import assumed_asked
+from core.query.assumed_words import assumed_asked, person_said
 from core.query.catalog_lacks import Found, lacks_all
 from core.query.catalog_lacks import found as found_held
 from core.query.claims import attempt_shown, held_note, held_spec_reason, held_to_sql
@@ -1343,7 +1343,9 @@ def _spec_path(
         written = (
             authored.spec
             if authored.replayed
-            else assumed_asked(state.snapshot, authored.spec, answered)
+            else assumed_asked(
+                state.snapshot, authored.spec, answered, person_said(question, history, answered)
+            )
         )
         spec = as_asked(written, answered)
         if (word := asked_again(state.snapshot, written, spec, answered)) is not None:

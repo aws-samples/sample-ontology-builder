@@ -6,7 +6,11 @@ synonym or document (spec.AssumedTerm): its guess at what the person means. The 
 not given on the guess: the words are asked back in one question (kind "term"), what each
 means, and read as the person says once answered in this conversation (`answered`). A word
 the knowledge names (a term or its synonym, a metric's name, label or synonym, a document's
-definition) is the knowledge's to define, never asked here.
+definition), in any of the project's languages or spelled otherwise, is the knowledge's to
+define, never asked here. Nor is a word of a document's own statement the person never said:
+"settlement date", in the rule a figure is computed by, asked back of someone who asked for
+that figure, asks what they cannot know. The column it was read as is shown with the answer,
+as every guess is.
 
 Over four BIRD-Interact full runs (2026-12-06/07) the QuerySpec's answers resting on such a
 reading were right 21 times of 92, its other answers 172 of 368; of first turns, 10 of 64.
@@ -14,11 +18,14 @@ The 2026-10-08 ruling: a definition the knowledge does not hold is asked at ques
 the person's answer offered to be kept as knowledge.
 """
 
-from collections.abc import Mapping, Sequence
-from typing import Literal
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, Literal
 
+from core.knowledge.document_definitions import called, said_at
 from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.semantics import _norm
 from core.query.asked_words import asked, quoted_words
+from core.query.document_statements import said, statements
 from core.query.spec import AlsoAsked, AssumedTerm, Clarification, QuerySpec
 
 
@@ -84,13 +91,41 @@ def _key(word: str) -> str:
 
 
 def known_words(snapshot: KnowledgeSnapshot) -> set[str]:
-    """The words (casefolded) the knowledge names: its terms and their synonyms, its
-    metrics' names, labels and synonyms, its documents' defined words."""
+    """The words (casefolded) the knowledge names, in each language it is kept in: its terms
+    and their synonyms, its metrics' names, labels and synonyms, its documents' defined
+    words."""
     words = {t.term for t in snapshot.terms} | {s for t in snapshot.terms for s in t.synonyms}
     words |= {w for m in snapshot.metrics for w in (m.name, m.label, *m.synonyms)}
+    for item in (*snapshot.terms, *snapshot.metrics):
+        words |= {w for form in item.i18n.values() for w in (form.label, *form.synonyms)}
     documented = getattr(snapshot, "_document_definitions", None) or []
-    words |= {d.word for d in documented}
+    words |= {name for d in documented for name in called(d)}
     return {_key(w) for w in words if w.strip()}
+
+
+def _named_otherwise(snapshot: KnowledgeSnapshot, word: str, known: Iterable[str]) -> bool:
+    """Whether a word is one the knowledge names, written otherwise (said_at: its spacing, a
+    hyphen, one or several of it): the whole of it, never a longer word holding one."""
+    whole = (0, len(_norm(word)))
+    return any(said_at(snapshot, name, word, names={}) == whole for name in known)
+
+
+def person_said(
+    question: str,
+    history: Sequence[Mapping[str, Any]] | None,
+    answered: Sequence[Mapping[str, Any]] | None,
+) -> list[str]:
+    """What the person wrote in this conversation: the question, those before it, and the
+    replies to what was asked back."""
+    asked_before = [str(turn.get("question", "")) for turn in history or ()]
+    replies = [str(given.get("meaning", "")) for given in answered or ()]
+    return [text for text in (question, *asked_before, *replies) if text.strip()]
+
+
+def _a_document_s_own(snapshot: KnowledgeSnapshot, word: str, person: Sequence[str]) -> bool:
+    """A word a document's statement given with the question writes and the person did not."""
+    given = [s.whole for s in statements(snapshot)]
+    return bool(given) and not said(word, person) and said(word, given)
 
 
 def _reads_as(word: AssumedTerm) -> Literal["stored", "condition"]:
@@ -100,10 +135,15 @@ def _reads_as(word: AssumedTerm) -> Literal["stored", "condition"]:
 
 
 def unasked(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, answered: Sequence[Mapping[str, str]] | None
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    answered: Sequence[Mapping[str, str]] | None,
+    person: Sequence[str] | None = None,
 ) -> list[AssumedTerm]:
     """The words an answerable spec reads by its writer's guess that no one answered in this
-    conversation and the knowledge does not name, each once, in the writer's order."""
+    conversation and the knowledge does not name, each once, in the writer's order. `person`:
+    what the person wrote in it (person_said); a word of a document's own that they did not is
+    none of these."""
     if not spec.answerable or spec.clarify is not None:
         return []
     given = {_key(str(g.get("term", ""))) for g in answered or ()}
@@ -119,6 +159,8 @@ def unasked(
             and key not in given
             and key not in known
             and not (period and key in period)
+            and not _named_otherwise(snapshot, word.term, known)
+            and not (person is not None and _a_document_s_own(snapshot, word.term, person))
             and not _declared_output(snapshot, spec, word)
         ):
             found.setdefault(key, word)
@@ -126,12 +168,15 @@ def unasked(
 
 
 def assumed_asked(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, answered: Sequence[Mapping[str, str]] | None
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    answered: Sequence[Mapping[str, str]] | None,
+    person: Sequence[str] | None = None,
 ) -> QuerySpec:
     """`spec`, or, where it rests on words its writer guessed (unasked), those words asked
     back in its place: one question naming each, the first its term, the others asked with
     it (computed_terms.as_asked keeps them to those still to ask)."""
-    words = unasked(snapshot, spec, answered)
+    words = unasked(snapshot, spec, answered, person)
     if not words:
         return spec
     first, *rest = words

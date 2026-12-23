@@ -29,6 +29,7 @@ from core.knowledge.definition_structure import StructuredDefinition, described
 from core.knowledge.document_definitions import (
     FORMULA_NAME,
     DocumentDefinition,
+    called,
     canonical,
     concept_names,
     named,
@@ -155,8 +156,10 @@ def _held_by_word(
         named = [valid[i] for d in held for i in [*d.metrics, *d.pending] if i in valid]
         # Said as a word of the question (said_at: at its edges, a particle after it), or
         # as a name of a metric it is held against.
-        # By any form a text says it by ("Confirmation Confidence Score (CCS)": "CCS").
-        own = definition_said_at(snapshot, held[0].word, question, names=names)
+        # By any form a text says it by ("Confirmation Confidence Score (CCS)": "CCS"), and
+        # by its name in the question's language.
+        places = [said_by_name(snapshot, d, question, names=names) for d in held]
+        own = max((at for at in places if at), key=lambda at: at[1] - at[0], default=None)
         if own is None and classify and held[0].read_as_words:
             base = held[0].word.removesuffix(" Classification")
             if base != held[0].word and len(base.split()) >= 2:
@@ -540,6 +543,19 @@ def definition_said_at(
     return None
 
 
+def said_by_name(
+    snapshot: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    text: str,
+    *,
+    names: dict[str, set[str]] | None = None,
+) -> tuple[int, int] | None:
+    """Where a question says a definition by any of its names (called): its document's word,
+    or the same word in another of the project's languages; the longest such place."""
+    found = [definition_said_at(snapshot, name, text, names=names) for name in called(d)]
+    return max((at for at in found if at), key=lambda at: at[1] - at[0], default=None)
+
+
 def referred(snapshot: KnowledgeSnapshot, spec: BaseModel | None) -> list[DocumentDefinition]:
     """The documents' definitions a spec already written refers to by id: what a question
     changing that answer is read with, whether or not it says their words. The spec it
@@ -645,7 +661,7 @@ def _adopted_calculation(
         )
         or (
             document_id(d.document_id, d.word) not in prior_ids
-            and definition_said_at(snapshot, d.word, question) is None
+            and said_by_name(snapshot, d, question) is None
         )
     ):
         return None
@@ -786,7 +802,7 @@ def formula_question(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec
             original
             and not _usable(snapshot, question)
             and not _listings(snapshot, question)
-            and not any(definition_said_at(snapshot, d.word, revised) for d in original)
+            and not any(said_by_name(snapshot, d, revised) for d in original)
         ):
             return revised
     return question

@@ -49,9 +49,9 @@ from core.query.context import converse_within
 from core.query.definition_choice import (
     defined_words,
     definition_option,
-    definition_said_at,
     prose_of,
     read_as_term,
+    said_by_name,
 )
 from core.query.spec import Clarification
 from core.untrusted import BLOCK
@@ -103,7 +103,7 @@ def candidates(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefin
             continue
         if canon(d.word) in defined:
             continue
-        if definition_said_at(snapshot, d.word, question, names=names) is not None:
+        if said_by_name(snapshot, d, question, names=names) is not None:
             continue
         found.setdefault((d.document_id, canon(d.word), prose_of(d)), d)
     return list(found.values())

@@ -342,6 +342,20 @@ def _variants(
     return {f for f in found if f.strip()}
 
 
+# Between two letters of a Latin word a hyphen is its spelling, as a space is (re-order,
+# reorder; month-end, month end).
+_HYPHEN = r"(?<=[^\W\d_])[-\u2010\u2011](?=[^\W\d_])"
+_JOINT = re.compile(rf"\s|{_HYPHEN}")
+
+
+def called(definition: DocumentDefinition) -> list[str]:
+    """What a definition is called: its document's word, and that word in the project's
+    other languages (`i18n`, prepared with the document's analysis): a question asked in one
+    of those says it by that ("common menu", of a guide written in Japanese)."""
+    labels = [form.label for form in definition.i18n.values() if form.label.strip()]
+    return list(dict.fromkeys([definition.word, *labels]))
+
+
 def said_at(
     snapshot: KnowledgeSnapshot,
     word: str,
@@ -352,18 +366,18 @@ def said_at(
 ) -> tuple[int, int] | None:
     """Where the question says `word` as a word of its own (its variants, or itself
     alone when `exact`; a particle after it allowed, a letter of another word not;
-    spacing either way): the longest such span, or None. `names`: the snapshot's
-    concept_names, when read already."""
+    spacing and hyphens either way): the longest such span, or None. `names`: the
+    snapshot's concept_names, when read already."""
     asked = _norm(question)
-    squeezed = "".join(asked.split())
+    squeezed = _JOINT.sub("", asked)
     best: tuple[int, int] | None = None
     for variant in {_norm(word)} if exact else _variants(snapshot, word, names):
-        compact = _compact(variant)
+        compact = _JOINT.sub("", variant)
         # Said in no spacing at all, it is said in none (its pattern spaces it alone).
         if compact not in squeezed:
             continue
         # Spacing either way: a compound written as one or in words (구매금액, 구매 금액).
-        spaced = r"\s*".join(re.escape(ch) for ch in compact)
+        spaced = rf"(?:\s|{_HYPHEN})*".join(re.escape(ch) for ch in compact)
         pattern = rf"(?<!{_WORD_EDGE}){spaced}(?:{_PARTICLES})?(?!{_WORD_EDGE})"
         for hit in re.finditer(pattern, asked):
             if best is None or hit.end() - hit.start() > best[1] - best[0]:

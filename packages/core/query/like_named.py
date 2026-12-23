@@ -203,11 +203,11 @@ def _input_extreme(
     if measure.aggregation not in ("min", "max") or not measure.column:
         return False
     from core.query.calculation_review import grouping
-    from core.query.definition_choice import definition_said_at
+    from core.query.definition_choice import definition_said_at, said_by_name
     from core.query.document_calculation import as_read
     from core.query.spec import Measure
 
-    if definition_said_at(snapshot, d.word, question) is not None:
+    if said_by_name(snapshot, d, question) is not None:
         return False
     option = grouping(snapshot, d)
     if not option or not option[0]:

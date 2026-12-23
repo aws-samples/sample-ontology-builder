@@ -8,10 +8,10 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from core.knowledge.document_definitions import DocumentDefinition
-from core.knowledge.model import TermKnowledge, TermRef
+from core.knowledge.model import TermKnowledge, TermRef, TextForm
 from core.query.answer import answer
 from core.query.asked_words import READER
-from core.query.assumed_words import assumed_asked, unasked
+from core.query.assumed_words import assumed_asked, person_said, unasked
 from core.query.spec import AlsoAsked, AssumedTerm
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -78,6 +78,50 @@ def test_a_word_the_knowledge_names_is_the_knowledge_s_never_asked():
         DocumentDefinition(word="Big Market", meaning="m", document_id="d")
     ]
     assert unasked(documented, guessed("big market"), None) == []
+
+
+def test_a_word_the_knowledge_names_in_another_language_or_spelling_is_never_asked():
+    def english(label: str, *synonyms: str) -> dict[str, TextForm]:
+        form = TextForm(label=label, synonyms=[*synonyms], origin="generated", basis="b")
+        return {"en": form}
+
+    out_of_stock = DocumentDefinition(
+        word="결품", meaning="m", document_id="d", i18n=english("Stockout")
+    )
+    documented = SNAPSHOT.model_copy()
+    documented._document_definitions = [out_of_stock]
+    said = guessed("stock-outs", "Stock Out", "stockout", "결품은")
+    assert unasked(documented, said, None) == []
+    # A longer word holding it is another word.
+    [longer] = unasked(documented, guessed("stockout cost"), None)
+    assert longer.term == "stockout cost"
+    metric = SNAPSHOT.metrics[0]
+    named = metric.model_copy(update={"i18n": english("Turnover", "takings")})
+    in_english = SNAPSHOT.model_copy(update={"metrics": [named]})
+    assert unasked(SNAPSHOT, guessed("turnover", "takings"), None) != []
+    assert unasked(in_english, guessed("turnover", "takings"), None) == []
+
+
+def test_a_word_of_the_document_s_own_statement_is_not_asked_of_who_never_said_it():
+    """A rule given with the question says how its figure is computed in the document's words:
+    the person asked for the figure, and cannot say what the document means by them."""
+    given = SNAPSHOT.model_copy()
+    given._document_rules = [
+        {"kind": "metric", "about": "Handling time",
+         "says": "Handling time runs from the notice date to the settlement date."}
+    ]  # fmt: skip
+    spec = guessed("settlement date")
+    asked_for = person_said("Handling time by country in May?", None, None)
+    assert unasked(given, spec, None, asked_for) == []
+    # Said by the person, now or before, it is theirs to say what they mean by it.
+    said = person_said("By settlement date, then?", [{"question": "Handling time?"}], None)
+    before = person_said("And in June?", [{"question": "Claims by settlement date"}], None)
+    replied = person_said("Handling time?", None, [{"term": "x", "meaning": "the settlement date"}])
+    for words in (said, before, replied, None):
+        assert [w.term for w in unasked(given, spec, None, words)] == ["settlement date"]
+    # A word neither wrote is the writer's own: asked, as before.
+    assert unasked(given, guessed("closing day"), None, asked_for) != []
+    assert unasked(SNAPSHOT, spec, None, asked_for) != []
 
 
 def test_only_an_answer_resting_on_a_guess_is_asked():
