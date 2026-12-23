@@ -1,14 +1,13 @@
 """Schema linking finds a question's tables by their words, sends what they need beside
 them, and the knowledge sent holds those tables alone."""
 
-import random
 import sys
 from pathlib import Path
 
 import pytest
 
 from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, TermRef
-from core.query.linking import Bm25, any_said, documents, expanded, restricted, said, tokens
+from core.query.linking import Bm25, documents, expanded, restricted, tokens
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, join, snapshot, table
@@ -171,64 +170,6 @@ def test_a_long_korean_word_is_said_however_it_is_spaced_a_short_one_as_written(
     assert not said("가입", "추가 입력 건수")
     # Latin words stay as written.
     assert not said("main country", "maincountry")
-
-
-def test_any_of_many_words_is_said_where_one_of_them_is():
-    """One pass of a text finds what reading each word apart does, in every alphabet, however
-    it is spaced and whatever stands beside it."""
-    chance = random.Random(20261224)
-    letters = ["ab", "abz0", "가나다", "店東ア", "éß", "a가", "b.+(|[-^$\\"]
-    gaps = ["", "", " ", "  ", "\u3000", "\n", "\x1f", "\xa0", "\u200b", "-"]
-    beside = ["", " ", "은", "의", "は", "s", "9", "(", ".", "z", "\0", "B"]
-
-    def word() -> str:
-        of = chance.choice(letters)
-        return "".join(
-            chance.choice(of) + (chance.choice(gaps) if chance.random() < 0.2 else "")
-            for _ in range(chance.randint(1, 7))
-        )
-
-    def written(some: str) -> str:
-        spaced = "".join(
-            c + (chance.choice(gaps) if chance.random() < 0.2 else "")
-            for c in some
-            if not c.isspace() or chance.random() < 0.5
-        )
-        return chance.choice([some, some.upper(), spaced])
-
-    found = 0
-    for _ in range(6000):
-        words = [word() for _ in range(chance.randint(0, 6))]
-        near = [*words, word(), word()]
-        text = "".join(
-            chance.choice(beside) + written(chance.choice(near)) + chance.choice(beside)
-            for _ in range(chance.randint(0, 3))
-        )
-        each = any(said(w, text.lower()) for w in words)
-        assert any_said(frozenset(words))(text) == each, (words, text)
-        found += each
-    assert 1500 < found < 4500
-    # Each beginning the next, however many: no pattern is too deep to be read.
-    nested = frozenset("점" * n for n in range(5, 900))
-    assert any_said(nested)("본" + "점" * 5) and not any_said(nested)("점" * 4 + "본")
-
-
-def test_a_code_is_said_as_a_word_of_its_own_a_short_one_as_it_is_written():
-    codes = any_said(frozenset({"IN", "NO", "busan", "North", "SEOUL-1", "제주 본점"}), codes=True)
-    for text in (
-        "The amount of orders in the shop; no return is counted, INTL ones are",
-        "Sales of the northern coast, of Northampton and of xbusan",
-        "seoul-12",
-    ):
-        assert not codes(text), text
-    for text in (
-        "Orders of IN alone", "IN의 주문", "(NO)", "Busan closes in March", "BUSAN's", "the north",
-        "at Seoul-1.", "제주본점은 3월에 폐점",
-    ):  # fmt: skip
-        assert codes(text), text
-    # A name of two letters is one in any: people say it so.
-    assert any_said(frozenset({"in"}))("Sold IN full")
-    assert not any_said(frozenset())("anything") and not any_said(frozenset({" "}))(" ")
 
 
 def test_not_picking_asks_the_model_nothing_and_links_by_names_and_bm25():

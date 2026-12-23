@@ -30,7 +30,7 @@ from core.knowledge.model import (
 from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules, with_row_rules
 from core.query.recursive_with import named_by_list
 from core.query.row_scope import RowScope, row_view
-from core.query.row_values import individual_kept, metric_kept, rows_kept, term_kept
+from core.query.row_values import individual_kept, knowing, metric_kept, rows_kept, terms_kept
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 
 # Statements that change something, wherever they appear in the tree.
@@ -793,13 +793,18 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         refers = [r for r in term.refers if ok(r.table, r.column)]
         if term.refers and not refers:
             continue
-        theirs = term.model_copy(update={"refers": refers})
-        if held is not None and (theirs := term_kept(held.names, theirs)) is None:
-            continue
-        terms.append(theirs)
-    terms = _defined_seen(
-        terms, ok, {t.term for t in snapshot.terms}, (names, {c.name for c in snapshot.concepts})
-    )
+        terms.append(term.model_copy(update={"refers": refers}))
+
+    def made_of_seen(some: list[TermKnowledge]) -> list[TermKnowledge]:
+        every = {t.term for t in snapshot.terms}
+        return _defined_seen(some, ok, every, (names, {c.name for c in snapshot.concepts}))
+
+    if held is None:
+        terms = made_of_seen(terms)
+    else:
+        told = knowing(held.names, tables, metrics)
+        terms, told = terms_kept(told, terms, made_of_seen)
+        held = replace(held, names=told)
     # A named thing said one of a concept or a concept defined kept from them is said one of
     # none to them (review E10): the thing is theirs, the hidden one's name is not.
     hidden = ({c.name for c in snapshot.concepts} - names) | (

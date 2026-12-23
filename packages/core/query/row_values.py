@@ -12,22 +12,28 @@ the documents' definitions they are read with (document_definitions.scoped):
   (a partner of the US alone, shown to one who reads Korea's rows: 2026-12-24). What its codes
   mean stays, for it does not say whose they are, but not where the codes are the rows of a
   restricted table themselves (its key, a column referring to it).
-- A definition, a term or a metric naming a value kept from them, by a condition, by a code's
-  name or in its words, and a named thing of a concept a rule is of are left out whole: cut to
-  a part, a definition would say another thing. Of a metric whose description alone names one,
-  the description is.
+- A metric, a term or a definition naming a value kept from them by a condition or by a code's
+  name, and a named thing of a concept a rule is of, are left out whole: cut to a part, one
+  would say another thing. So is a term or a definition that is of the very name of one, or
+  says one in what it says; a term that points at the person's own rows, without that meaning.
+  What a metric is called is no reason: it counts the rows they read.
 - Of any item, a description naming one is not shown, nor another word for it that does.
 - Where the names of a rule's values are in a column of their own (a store's name beside its
   key), whose name each is is not known: every one the sample holds is another's, a
   definition of the person's own store by its name with them.
 
-A name people call a value by is said in any letters; so is the value itself, as a word of its
-own ("busan" by "Busan closes in March", "North" by no "northern"), but one of three letters
-or fewer only as it is stored ("IN" by no "in" of a sentence). What a text says of such rows by
-no name the knowledge or a document gives them cannot be told, and how many rows the whole has
-is said as before."""
+The longest name wins. A department's name is an ordinary word as often as not: 영업 is in
+"영업이익" (an amount) and "영업일" (a day), and a store's in one's own store's (제주 in
+"제주공항점"). A text says another's name only where it says no longer name of the knowledge
+there (RowNames.longer): one the person's own rows go by, a table's, a column's or a metric's,
+or that of a term or a definition they may read, written onto more letters. A name in Latin
+letters is said as a word of its own ("West", by no "Lowest"), in any letters, and so is the
+value itself, but one of three letters or fewer only as it is stored ("IN" by no "in" of a
+sentence: names_said). What a text says of such rows by no name the knowledge or a document
+gives them cannot be told, and how many rows the whole has is said as before."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 from pydantic import BaseModel
@@ -47,18 +53,62 @@ from core.knowledge.model import (
     TermRef,
     TextForm,
 )
+from core.query.names_said import names_said, said_at
 from core.query.row_scope import RowNames, RowView
 
 
-def says_another(names: RowNames, *texts: str) -> bool:
-    """Whether a text names a value kept from the person: by a name people call it by, or by
-    the value itself as a code is said (linking.any_said)."""
-    from core.query.linking import any_said
-
-    if not (names.others or names.codes):
+def says_another(names: RowNames, *texts: str, of: Iterable[str] = ()) -> bool:
+    """Whether a text names a value kept from the person: anywhere but within a longer name it
+    says there (RowNames.longer), or within the item's own (`of`: the word a definition is of)
+    where that one is written onto more letters."""
+    others, text = names.of_others, "\0".join(texts)
+    if not others.said(text):
         return False
-    text = "\0".join(texts)
-    return any_said(names.others)(text) or any_said(names.codes, codes=True)(text)
+    longer = names_said(names.longer).places(text)
+    longer += [at for word in of if others.said(word) and others.joined(word)
+               for at in said_at(word, text)]  # fmt: skip
+    return any(not any(a <= x and y <= b for a, b in longer) for x, y in others.places(text))
+
+
+def knowing(
+    names: RowNames, tables: Iterable[TableKnowledge], metrics: Iterable[MetricKnowledge]
+) -> RowNames:
+    """`names` beside what the tables, columns and metrics the person sees are called, in every
+    language: what a text may be saying where it says another's within one. The other words of
+    a column that holds the others' values, or their names, may be those names: left out."""
+    known: set[str] = set()
+
+    def called(item: Any, *, words: bool = True) -> None:
+        forms = item.i18n.values()
+        known.update((item.name, item.label, *(f.label for f in forms)))
+        if words:
+            known.update(item.synonyms, *(f.synonyms for f in forms))
+
+    for t in tables:
+        called(t, words=False)
+        for c in t.columns:
+            called(c, words=(t.id, c.name) not in names.holding)
+    for m in metrics:
+        called(m)
+    return replace(names, known=frozenset(known))
+
+
+def _own(word: str, forms: Mapping[str, TextForm]) -> list[str]:
+    """What a term or a definition is called, in every language."""
+    return [word, *(f.label for f in forms.values() if f.label)]
+
+
+def _is_another(names: RowNames, word: str, forms: Mapping[str, TextForm]) -> bool:
+    """Whether a term or a definition is of the very name of a value kept from the person. By
+    its name in another language only where no table, column or metric is called so ("매출",
+    in English "Sales", is not the Sales department)."""
+    others = names.of_others
+    if others.named(word):
+        return True
+    return any(
+        others.named(f.label) and not names_said(names.longer).named(f.label)
+        for f in forms.values()
+    )
 
 
 def values_kept(names: RowNames, table: str, column: str, values: Iterable[str]) -> bool:
@@ -104,27 +154,54 @@ def with_documents_names(names: RowNames, held: Iterable[Any]) -> RowNames:
 
 def definition_kept(names: RowNames, definition: Any) -> bool:
     """Whether a document's definition says nothing of the rows kept from the person: by no
-    value a condition of it or a code it names holds, nor in its words."""
+    value a condition of it or a code it names holds, by its word, their very name, nor in
+    what it says. A longer word than such a name ("영업일" beside 영업) is no saying of it."""
     read = [definition.structure, definition.calculation and definition.calculation.held]
     if not all(values_kept(names, *said) for part in read for said in _said_values(part)):
         return False
-    forms = definition.i18n.values()
-    words = [definition.word, definition.meaning, definition.formula, *definition.quotes]
-    return not says_another(names, *words, *(x for f in forms for x in (f.label, f.description)))
+    if _is_another(names, definition.word, definition.i18n):
+        return False
+    said = [definition.meaning, definition.formula, *definition.quotes]
+    said += [f.description for f in definition.i18n.values()]
+    return not says_another(names, *said, of=_own(definition.word, definition.i18n))
+
+
+def _called(items: Iterable[Any]) -> frozenset[str]:
+    """What the terms or the documents' definitions are called. A default the project counts
+    by is held for everyone as it is: what it is called says nothing of whose rows."""
+    return frozenset(
+        word
+        for x in items
+        if not (getattr(x, "default_scope", None) or getattr(x, "default_filter", None))
+        for word in _own(x.term if isinstance(x, TermKnowledge) else x.word, x.i18n)
+    )
+
+
+def definitions_kept(
+    names: RowNames, held: Sequence[Any], terms: Iterable[TermKnowledge]
+) -> list[Any]:
+    """The documents' definitions a person is read with (definition_kept), beside what the
+    terms they may read are called and what those definitions are: each is read once more
+    beside the others' words, no further."""
+    names = replace(names, defined=_called(terms))
+    kept = [definition_kept(names, d) for d in held]
+    beside = replace(
+        names,
+        defined=names.defined | _called(d for d, k in zip(held, kept, strict=True) if k),
+    )
+    if beside.longer != names.longer:
+        kept = [k or definition_kept(beside, d) for d, k in zip(held, kept, strict=True)]
+    return [d for d, k in zip(held, kept, strict=True) if k]
 
 
 def term_kept(names: RowNames, term: TermKnowledge) -> TermKnowledge | None:
-    """The term as the person may read it: one whose word or meaning names a value kept from
-    them, or that points at such values alone, is none of theirs, as one read through a table
-    kept from them is. A default the project counts by holds for everyone, whatever it
-    names."""
+    """The term as the person may read it: one of a condition on a value kept from them, of
+    such values alone, or of the very name of one, is none of theirs, as one read through a
+    table kept from them is. One whose meaning names one is told by what it points at, its
+    conditions and values all theirs, without that meaning; a term of its meaning alone is
+    none of theirs. A default the project counts by holds for everyone, whatever it names."""
     if term.default_scope or term.default_filter:
         return term
-    forms = term.i18n.values()
-    if says_another(
-        names, term.term, term.meaning, *(x for f in forms for x in (f.label, f.description))
-    ):
-        return None
     structure = term.structure.model_dump(mode="json") if term.structure else None
     if not all(values_kept(names, *said) for said in _said_values(structure)):
         return None
@@ -137,15 +214,41 @@ def term_kept(names: RowNames, term: TermKnowledge) -> TermKnowledge | None:
                 continue
             ref = ref.model_copy(update={"values": left})
         refers.append(ref)
-    if term.refers and not refers:
+    if (term.refers and not refers) or _is_another(names, term.term, term.i18n):
         return None
-    return _worded(names, term.model_copy(update={"refers": refers}))
+    called, told = _own(term.term, term.i18n), term.model_copy(update={"refers": refers})
+    # What its structure keeps in words, and the document's it was adopted from: said whole.
+    read, form = term.document_definition or {}, term.structure
+    words = [
+        *(form.unmapped if form else ()),
+        *(r.target for r in (form.relations if form else ())),
+    ]
+    words += [read.get("meaning") or "", read.get("formula") or "", *(read.get("quotes") or ())]
+    if says_another(names, *words, of=called):
+        return None
+    if says_another(names, term.meaning, *(f.description for f in term.i18n.values()), of=called):
+        if refers != term.refers or not (form or any(r.values for r in refers)):
+            return None
+        bare = {k: f.model_copy(update={"description": ""}) for k, f in term.i18n.items()}
+        told = told.model_copy(update={"meaning": "", "i18n": bare})
+    return _worded(names, told)
 
 
-def _called(item: Any) -> list[str]:
-    """All that an item is called by, in every language."""
-    forms = item.i18n.values()
-    return [*item.synonyms, *(x for f in forms for x in (f.label, *f.synonyms))]
+def terms_kept(
+    names: RowNames,
+    terms: Sequence[TermKnowledge],
+    left: Callable[[list[TermKnowledge]], list[TermKnowledge]],
+) -> tuple[list[TermKnowledge], RowNames]:
+    """The terms as the person may read them (term_kept; `left`: those whose definitions are
+    made of nothing kept from them), and `names` with what those are called: each is read once
+    more beside the others' words, no further."""
+
+    def read(beside: RowNames) -> list[TermKnowledge]:
+        return left([k for t in terms if (k := term_kept(beside, t))])
+
+    kept = read(names)
+    beside = replace(names, defined=_called(kept))
+    return (kept if beside.longer == names.longer else read(beside)), beside
 
 
 def _counts(names: RowNames, table: str, computed: MetricKnowledge | MetricComputation) -> bool:
@@ -158,32 +261,33 @@ def _counts(names: RowNames, table: str, computed: MetricKnowledge | MetricCompu
 
 
 def metric_kept(names: RowNames, metric: MetricKnowledge) -> MetricKnowledge | None:
-    """The metric as the person may read it: none where a condition of it, or what it is
-    called, names a value kept from them. What is proposed for it, what was declined and what
-    is not settled of it are held to the same."""
+    """The metric as the person may read it: none where a condition of it names a value kept
+    from them. What it is called is no reason: it counts the rows they read ("영업이익", an
+    amount, to one kept from the 영업 department). What is proposed for it and what was
+    declined are held to the same; its words are told by rows_kept."""
     if not _counts(names, metric.table, metric):
         return None
-    if says_another(names, metric.name, metric.label, *_called(metric)):
-        return None
-    proposed = metric.proposed and metric_kept(names, metric.proposed)
-    open_points = [x for x in metric.unknowns if not says_another(names, x)]
-    return _worded(
-        names,
-        metric.model_copy(
-            update={
-                "proposed": proposed or None,
-                "proposed_by": metric.proposed_by if proposed else None,
-                "declined": [d for d in metric.declined if _counts(names, metric.table, d)],
-                "problems": [x for x in metric.problems if not says_another(names, x)],
-                "unknowns": open_points,
-                "unknown_forms": {
-                    x: _forms(names, forms)
-                    for x, forms in metric.unknown_forms.items()
-                    if x in open_points
-                },
-            }
-        ),
+    theirs = metric.proposed and _counts(names, metric.table, metric.proposed)
+    return metric.model_copy(
+        update={
+            "proposed": metric.proposed if theirs else None,
+            "proposed_by": metric.proposed_by if theirs else None,
+            "declined": [d for d in metric.declined if _counts(names, metric.table, d)],
+        }
     )
+
+
+def _metric(names: RowNames, metric: MetricKnowledge) -> MetricKnowledge:
+    """A metric's words, those of what is proposed for it and what is not settled of it."""
+    open_points = [x for x in metric.unknowns if not says_another(names, x)]
+    forms = {x: _forms(names, f) for x, f in metric.unknown_forms.items() if x in open_points}
+    told = {
+        "proposed": _metric(names, metric.proposed) if metric.proposed else None,
+        "problems": [x for x in metric.problems if not says_another(names, x)],
+        "unknowns": open_points,
+        "unknown_forms": forms,
+    }
+    return _worded(names, metric.model_copy(update=told))
 
 
 def individual_kept(names: RowNames, thing: Individual) -> bool:
@@ -236,7 +340,7 @@ def _worded[T: BaseModel](names: RowNames, item: T) -> T:
         return item
     told: dict[str, Any] = {f: "" for f, x in texts.items() if says_another(names, x)}
     if words:
-        told["synonyms"] = [w for w in words if not says_another(names, w)]
+        told["synonyms"] = [w for w in words if not says_another(names, w, of=(w,))]
     if forms:
         told["i18n"] = _forms(names, forms)
     return item.model_copy(update=told)
@@ -315,12 +419,14 @@ def _meaning(names: RowNames, meaning: Meaning) -> Meaning:
 
 def rows_kept(seen: KnowledgeSnapshot, view: RowView) -> KnowledgeSnapshot:
     """A person's view with what was read off the restricted tables' rows as they may be told
-    it (module docstring); its metrics, terms and named things are told by metric_kept,
-    term_kept and individual_kept, where the view leaves out what is made of one it does."""
+    it (module docstring); which metrics, terms and named things are theirs is said by
+    metric_kept, terms_kept and individual_kept, where the view leaves out what is made of one
+    it does."""
     names = view.names
     return seen.model_copy(
         update={
             "tables": [_table(view, t) for t in seen.tables],
+            "metrics": [_metric(names, m) for m in seen.metrics],
             "concepts": [_worded(names, c) for c in seen.concepts],
             "relation_types": [_worded(names, r) for r in seen.relation_types],
             "individuals": [_worded(names, i) for i in seen.individuals],

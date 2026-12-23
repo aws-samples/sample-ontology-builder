@@ -30,6 +30,7 @@ from functools import cached_property
 from sqlglot import exp
 
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.names_said import Names, names_said
 
 
 @dataclass(frozen=True)
@@ -129,13 +130,35 @@ class RowNames:
     # The concepts a rule is of, by their names now.
     concepts: frozenset[str]
     # What people call the values kept, and those kept from them: the names a code list, a
-    # dictionary or a document gives them, in small letters (said in any).
+    # dictionary or a document gives them, in small letters (said in any: names_said).
     mine: frozenset[str] = frozenset()
     others: frozenset[str] = frozenset()
-    # The values themselves, as stored: a text names one by a word of its own, a short one
-    # only as it is written ("IN" is a country, "in" is not: linking.any_said).
+    # The values themselves, as stored: a short one is said only as it is written ("IN" is a
+    # country, "in" is not).
     my_codes: frozenset[str] = frozenset()
     codes: frozenset[str] = frozenset()
+    # The columns that hold those values, or what they are called: their other words may be
+    # some of those names.
+    holding: frozenset[tuple[str, str]] = frozenset()
+    # What the tables, columns and metrics the person sees are called (row_values.knowing),
+    # and the terms and definitions they may read (row_values.terms_kept).
+    known: frozenset[str] = frozenset()
+    defined: frozenset[str] = frozenset()
+
+    @cached_property
+    def of_others(self) -> Names:
+        return names_said(self.others, self.codes)
+
+    @cached_property
+    def longer(self) -> frozenset[str]:
+        """The names that hold another's within them: a text that says one there says no
+        other's ("영업이익", an amount, says nothing of the 영업 department; one's own
+        "제주공항점", nothing of "제주"). One of a table, a column or a metric is, as long as
+        it or longer; one of a term or a definition where the other's name is written onto
+        more letters, for as a word of its own it may be just that ("the West region")."""
+        others = self.of_others
+        defined = {x for x in others.said_in(self.defined) if others.joined(x)}
+        return others.said_in({*self.known, *self.mine, *self.my_codes}) | defined
 
     @cached_property
     def all_mine(self) -> frozenset[str]:
@@ -235,6 +258,7 @@ def _names(
     naming |= {(t.id, c.name) for t in whole.tables for c in t.columns if c.code_domain in of_rows}
     # What the values are called is said beside them, or beside the key they refer to.
     named = {parent: kept[child] for child, parent in refers if child in ruled} | kept
+    holding = set(named)
     called: list[tuple[bool, str, Iterable[str]]] = []
     for t in whole.tables:
         # A daily copy's rows are named by its key beside the day.
@@ -244,6 +268,7 @@ def _names(
         # A name in a column of its own (a store's, beside its key) is of a row the knowledge
         # does not say: each may be another's.
         apart = {name for key, name in t.names.items() if (t.id, key) in named}
+        holding |= {(t.id, name) for name in apart}
         called += [(False, "", c.values) for c in t.columns if c.name in apart]
         for c in t.columns:
             if (values := named.get((t.id, c.name))) is None:
@@ -257,6 +282,7 @@ def _names(
         kept,
         frozenset(naming - set(kept)),
         frozenset(_now_named(whole, r.concept) for r in rows if r.concept),
+        holding=frozenset(holding | naming),
     ).calling(called)
 
 

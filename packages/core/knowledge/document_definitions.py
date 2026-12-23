@@ -744,20 +744,22 @@ def scoped(
     the others (row_values.definition_kept: "2 is the Jeju store, closing in March"); the
     terms adopted from one not theirs are taken out of the view too, their words naming what
     it reads."""
-    from core.query.row_values import definition_kept, with_documents_names
+    from core.query.row_values import definitions_kept, with_documents_names
 
-    view = snapshot._row_view
-    names = with_documents_names(view.names, held) if view is not None else None
-
-    def theirs(d: DocumentDefinition) -> bool:
-        return within_view(snapshot, d) and (names is None or definition_kept(names, d))
-
-    kept = [d for d in for_questions(snapshot, held) if theirs(d)]
+    asked = for_questions(snapshot, held)
+    adopted = {
+        i: DocumentDefinition.model_validate(t.document_definition)
+        for i, t in enumerate(snapshot.terms)
+        if t.document_definition is not None
+    }
+    read = [d for d in (*asked, *adopted.values()) if within_view(snapshot, d)]
+    if (view := snapshot._row_view) is not None:
+        written = [t for i, t in enumerate(snapshot.terms) if i not in adopted]
+        read = definitions_kept(with_documents_names(view.names, held), read, written)
+    theirs = {id(d) for d in read}
+    kept = [d for d in asked if id(d) in theirs]
     terms = [
-        t
-        for t in snapshot.terms
-        if t.document_definition is None
-        or theirs(DocumentDefinition.model_validate(t.document_definition))
+        t for i, t in enumerate(snapshot.terms) if i not in adopted or id(adopted[i]) in theirs
     ]
     if len(terms) != len(snapshot.terms):
         snapshot = snapshot.model_copy(update={"terms": terms})

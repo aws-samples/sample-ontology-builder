@@ -19,10 +19,9 @@ import logging
 import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
-from os.path import commonprefix
 from typing import Any, Literal
 
 from core.bedrock import SHORT_ANSWER_TOKENS, tokens_of
@@ -35,6 +34,7 @@ from core.knowledge.model import (
 )
 from core.prompts import text
 from core.query.context import ContextTooLarge, converse_within, estimated_tokens
+from core.query.names_said import SPACED
 from core.query.seeds import Seeds
 from core.query.table_pick_cache import TablePickCache, digest, request_key
 from core.untrusted import BLOCK
@@ -194,12 +194,6 @@ class Bm25:
         return sorted(scored, key=lambda s: -s[1])
 
 
-# A word of other letters this long is said however it is spaced: Korean is written
-# both ways ("주요국가", "주요 국가"); a shorter one only as written ("가입" is in no
-# "추가 입력").
-SPACED = 4
-
-
 def said(word: str, asked: str) -> bool:
     """Whether the question (lower-cased) says a term's word: a short Latin word (an
     abbreviation such as a product's two or three letters) only as a word of its own,
@@ -214,63 +208,6 @@ def said(word: str, asked: str) -> bool:
         return True
     plain = re.sub(r"\s+", "", word)
     return not word.isascii() and len(plain) >= SPACED and plain in re.sub(r"\s+", "", asked)
-
-
-def _any_of(words: Iterable[str], deep: int = 16) -> str:
-    """A pattern of any of the words, what they begin with alike written once (as deep as
-    `deep` beginnings within one another)."""
-    alike: dict[str, list[str]] = defaultdict(list)
-    for word in sorted(words, reverse=True):  # the longest of one beginning first
-        alike[word[:1]].append(word)
-    found = []
-    for these in alike.values():
-        if len(these) == 1 or not deep:
-            found += [re.escape(word) for word in these]
-            continue
-        begun = commonprefix(these)
-        found.append(re.escape(begun) + _any_of([w[len(begun) :] for w in these], deep - 1))
-    return f"(?:{'|'.join(found)})"
-
-
-@lru_cache(maxsize=64)
-def any_said(words: frozenset[str], *, codes: bool = False) -> Callable[[str], bool]:
-    """Whether a text says any of `words`, at one pass of it however many they are: each as
-    `said` reads it. Of `codes`, the values a column stores, a Latin one only as a word of
-    its own ("North", in no "northern"), and one of three letters or fewer only as it is
-    written, small or capital ("IN", in no sentence's "in")."""
-    exact, alone, within, spaced = set[str](), set[str](), set[str](), set[str]()
-    for given in words:
-        word = given.strip().lower()
-        if not word:
-            continue
-        short = word.isascii() and len(word) <= 3
-        if codes and short:
-            exact.add(given.strip())
-        elif short or (codes and word.isascii()):
-            alone.add(word)
-        else:
-            within.add(word)
-            if not word.isascii() and len(plain := "".join(word.split())) >= SPACED:
-                spaced.add(plain)
-
-    def looked(for_: set[str], *, apart: bool = False) -> Callable[[str], Any]:
-        if not for_:
-            return lambda _: None
-        found = _any_of(for_)
-        if apart:
-            found = rf"(?<![A-Za-z0-9]){found}(?![A-Za-z0-9])"
-        return re.compile(found).search
-
-    exactly, apart = looked(exact, apart=True), looked(alone, apart=True)
-    inside, plainly = looked(within), looked(spaced)
-
-    def says(text: str) -> bool:
-        low = text.lower()
-        return bool(
-            exactly(text) or apart(low) or inside(low) or (spaced and plainly("".join(low.split())))
-        )
-
-    return says
 
 
 def expanded(

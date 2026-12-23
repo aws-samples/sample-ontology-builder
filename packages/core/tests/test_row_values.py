@@ -6,6 +6,7 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
 from test_query_semantics import column, join, snapshot, table
 
 from core.analysis.json_text import JsonField
@@ -274,13 +275,12 @@ def test_a_metric_of_the_others_is_none_of_theirs_nor_one_over_it():
         _metric("bobs", ("clerk_id", "=", "C2")),
         _metric("part", divide_by="d.sale.special"),
         _metric("part_of_part", divide_by="d.sale.part"),
+    ]
+    # What it is called is no reason: it counts the rows they read.
+    kept += [
         _metric("harbour_sales"),
         _metric("quayside", label="Sales of the Harbour store"),
         _metric("seaside", synonyms=["HARBOUR takings"]),
-        _metric(
-            "coast",
-            i18n={"ko": TextForm(label="Harbour 매출", origin="generated", basis="b")},
-        ),
     ]
     collide = [
         NameCollision(word="part", metrics=["d.sale.part", "d.sale.own_part"]),
@@ -334,6 +334,7 @@ def test_no_item_s_words_name_the_others_wherever_they_are_kept():
     words = {"synonyms": ["Harbour", "Hill"], "description": says}
     forms = {"ko": TextForm(label="가게", **words, origin="generated", basis="b")}
     texts = {**words, "i18n": forms}
+    bare = {"description": says, "i18n": {"ko": form(says)}}
     [shop_concept] = WHOLE.concepts
 
     def table_with(table_id: str, name: str = "", **more: Any) -> list:
@@ -354,15 +355,15 @@ def test_no_item_s_words_name_the_others_wherever_they_are_kept():
 
     named = {
         "a ruled column": {"tables": table_with("d.sale", "shop_id", **texts)},
-        "another column": {"tables": table_with("d.sale", "stage", **texts)},
+        "another column": {"tables": table_with("d.sale", "stage", **bare)},
         "its comment": {"tables": table_with("d.sale", "stage", source_description=says)},
         "a table of all": {"tables": table_with("d.product", description=says, grain=says)},
-        "its column": {"tables": table_with("d.product", "name", **texts)},
+        "its column": {"tables": table_with("d.product", "name", **bare)},
         "a concept": {"concepts": [shop_concept.model_copy(update=texts)]},
         "a relation": {"relation_types": [
             RelationType(name="near", label="near", description=says, domain="shop", range="")]},
         "a thing": {"individuals": [
-            Individual(name="Spring sale", description=says, i18n={"ko": form(says)})]},
+            Individual(name="Spring sale", **bare)]},
         "a term's word": {"terms": [term("Harbour stock"), term("HARBOUR")]},
         "a term's meaning": {"terms": [term("stock", meaning=says)]},
         "a term in another language": {"terms": [term("stock", meaning="rest", i18n=forms)]},
@@ -593,6 +594,187 @@ def test_a_thousand_names_are_looked_for_at_one_pass_of_each_definition():
     said = "번 구역에 두는 재고의 수로, 제품은 매장 안에서 옮긴 것을 다시 세지 않는다."
     held = [_definition(f"용어 {i} 재고", f"{i}{said}") for i in range(4000)]
     held.append(_definition("폐점 재고", "제 77호 매장에 남은 재고"))
+    begun = time.process_time()
+    found = {d.word for d in scoped(seen, held)[1]}
+    assert time.process_time() - begun < 3
+    assert {d.word for d in held} - found == {"폐점 재고"}
+
+
+FIRST = DataScope(rows=(RowScope(table="d.dept", column="dept_id", values=frozenset({"1"})),))
+
+
+def _departments(*labels: str, sale: dict[str, Any] | None = None, **more: Any) -> Any:
+    """Sales by department, no. 1 the person's, the names of all given."""
+    numbers = {str(i): ValueLabel(meaning=x) for i, x in enumerate(labels, 1)}
+    key = {"values": [*numbers], "value_labels": numbers}
+    depts = table(
+        "d.dept",
+        [column("dept_id", "string", "identifier", **key)],
+        role="dimension",
+        key_columns=["dept_id"],
+    )
+    sold = [column(x, "string", "identifier") for x in ("sale_id", "dept_id")]
+    sales = table("d.sale", [*sold, column("day", "date", "time")], **(sale or {}))
+    joined = [join("d.sale", "d.dept", ("dept_id", "dept_id"))]
+    return snapshot([depts, sales], joined).model_copy(update=more)
+
+
+def _shown(whole: KnowledgeSnapshot, *held: DocumentDefinition) -> dict[str, Any]:
+    view, read = scoped(visible(whole, FIRST), held)
+    return {
+        "metrics": {m.label: m.description for m in view.metrics},
+        "terms": {t.term: t.meaning for t in view.terms},
+        "definitions": [d.word for d in read],
+        "table": next(t for t in view.tables if t.id == "d.sale").description,
+    }
+
+
+@pytest.mark.parametrize(
+    ("departments", "metrics", "terms", "definition", "table_of", "closing"),
+    [
+        (
+            ("인사", "영업", "생산"),
+            {"영업이익": "영업이익은 매출에서 비용을 뺀 금액이다", "생산량": "만든 제품의 수"},
+            {"영업일": "주말과 공휴일을 뺀 날"},
+            ("영업이익률", "영업이익을 매출로 나눈 비율", ["영업이익률은 영업이익 / 매출이다"]),
+            "영업일마다 한 행",
+            "영업 부서는 3월에 없어진다",
+        ),
+        (
+            ("East", "West", "Sales"),
+            {"Lowest price": "The lowest price of the day", "Net sales": "Net sales of the day"},
+            {"Northwestern route": "A way across"},
+            ("Lowest price held", "The lowest price kept a week", ["Lowest price / days"]),
+            "One row per lowest price",
+            "West closes in March",
+        ),
+    ],
+)
+def test_an_ordinary_word_a_department_goes_by_hides_no_longer_name_that_holds_it(
+    departments, metrics, terms, definition, table_of, closing
+):
+    """ "영업" (a department) is in "영업이익" (an amount) as a part of another word, "West" in
+    "Lowest" as nothing: only what says the department is kept from who reads another's."""
+    word, meaning, quotes = definition
+    whole = _departments(
+        *departments,
+        sale={"description": table_of},
+        metrics=[
+            _metric(f"m{i}", label=label, description=said)
+            for i, (label, said) in enumerate(metrics.items())
+        ],
+        terms=[term(w, meaning=said) for w, said in terms.items()],
+    )
+    ratio = _definition(word, meaning, quotes=quotes)
+    assert _shown(whole, ratio) == {
+        "metrics": metrics, "terms": terms, "definitions": [word], "table": table_of,
+    }  # fmt: skip
+    # What says it, beside a longer name too, is none of theirs, wherever it is said.
+    for said in (closing, f"{next(iter(metrics))}. {closing}"):
+        whole = _departments(
+            *departments,
+            sale={"description": said},
+            metrics=[_metric("m0", label=next(iter(metrics)), description=said)],
+            terms=[term(next(iter(terms)), meaning=said)],
+        )
+        assert _shown(whole, _definition(word, said)) == {
+            "metrics": {next(iter(metrics)): ""}, "terms": {}, "definitions": [], "table": "",
+        }  # fmt: skip
+
+
+def test_the_person_s_own_name_holding_another_s_is_their_own():
+    """One's own 제주공항점, beside another's 제주."""
+    whole = _departments(
+        "제주공항점",
+        "제주",
+        metrics=[_metric("stock", ("dept_id", "=", "1"), label="제주공항점 재고")],
+        terms=[term("제주공항점 할인", meaning="제주공항점의 할인"), term("제주 할인")],
+    )
+    held = [_definition("제주공항점 마감"), _definition("마감", "제주는 3월에 닫는다")]
+    assert _shown(whole, *held) == {
+        "metrics": {"제주공항점 재고": ""}, "terms": {"제주공항점 할인": "제주공항점의 할인"},
+        "definitions": ["제주공항점 마감"], "table": "",
+    }  # fmt: skip
+
+
+def test_a_term_told_by_what_it_points_at_stays_without_the_words_naming_another():
+    says = "영업 부서도 세는 수"
+    of_mine = DefinitionStructure(
+        table="d.sale",
+        conditions=[DefinitionCondition(table="d.sale", column="dept_id", op="=", value="1")],
+    )
+    mine = TermRef(table="d.dept", column="dept_id", values=["1"])
+    both = TermRef(table="d.dept", column="dept_id", values=["1", "2"])
+    whole = _departments(
+        "인사",
+        "영업",
+        terms=[
+            term("우리 매출", meaning=says, structure=of_mine, i18n={"en": form("영업 too")}),
+            term("우리 부서", mine, meaning=says),
+            # Of its words alone, of a part of what it was, or of a table and nothing in it.
+            term("전체 매출", meaning=says),
+            term("두 부서", both, meaning=says),
+            term("매출표", TermRef(table="d.sale"), meaning=says),
+            # Of the very name of another's.
+            term("영업", mine, meaning="우리 것"),
+        ],
+    )
+    view = visible(whole, FIRST)
+    assert [(t.term, t.meaning) for t in view.terms] == [("우리 매출", ""), ("우리 부서", "")]
+    assert view.terms[0].structure == of_mine and view.terms[0].i18n["en"].description == ""
+
+
+def test_a_name_that_may_be_another_s_covers_no_sentence_of_theirs():
+    """The other words of a column that holds their names may be those names; so may a term's
+    that says one as a word of its own, and one of a term kept from the person as well."""
+    closing = "제주점 할인은 3월에 끝난다"
+    held = [_definition("행사", closing), _definition("행사 2", "제주점할인은 3월에 끝난다")]
+
+    def read(**more: Any) -> list[str]:
+        return _shown(_departments("강남점", "제주점", **more), *held)["definitions"]
+
+    assert read() == []
+    # Said by a metric's name, an amount, it is one: the longer name is what the text says.
+    assert read(metrics=[_metric("off", label="제주점 할인")]) == ["행사", "행사 2"]
+    assert read(terms=[term("제주점 할인", meaning="깎아 준 금액")]) == []
+    assert read(terms=[term("제주점할인", meaning="깎아 준 금액")]) == ["행사", "행사 2"]
+    of_2 = DefinitionCondition(table="d.sale", column="dept_id", op="=", value="2")
+    made_of_another_s = [
+        term("그 매출", structure=DefinitionStructure(table="d.sale", conditions=[of_2])),
+        term("제주점할인", meaning="깎아 준 금액", structure=DefinitionStructure(uses=["그 매출"])),
+    ]
+    assert read(terms=made_of_another_s) == []
+    # The other words of the rule's column, against those of one that holds no name.
+    for name, expected in (("dept_id", []), ("day", ["행사 3"])):
+        whole = _departments("강남점", "제주점")
+        [depts, sales] = whole.tables
+        columns = [
+            c.model_copy(update={"synonyms": ["제주점"]}) if c.name == name else c
+            for c in sales.columns
+        ]
+        whole.tables = [depts, sales.model_copy(update={"columns": columns})]
+        assert _shown(whole, _definition("행사 3", "제주점은 3월"))["definitions"] == expected
+
+
+def test_what_is_read_beside_a_kept_word_is_read_once_more_and_no_further():
+    """영업월, said by 영업일, which is theirs; 영업연도, said by 영업월, not known in time."""
+    words = {"영업일": "쉬지 않는 날", "영업월": "영업일의 달", "영업연도": "영업월의 해"}
+    whole = _departments("인사", "영업", terms=[term(w, meaning=x) for w, x in words.items()])
+    assert list(_shown(whole)["terms"]) == ["영업일", "영업월"]
+    held = [_definition(w, x) for w, x in words.items()]
+    assert _shown(_departments("인사", "영업"), *held)["definitions"] == ["영업일", "영업월"]
+
+
+def test_three_thousand_names_beside_four_thousand_longer_ones_are_read_within_a_second():
+    """Every definition says one of the others' names, within a longer one or by itself."""
+    names = [f"구역{i:04d}" for i in range(3000)]
+    held = [
+        _definition(f"{names[i % 3000]}번대 {i}", f"{names[i % 3000]}번대에 두는 재고의 수 {i}")
+        for i in range(1, 4000)
+    ]
+    held.append(_definition("폐점 재고", "구역0077 매장에 남은 재고"))
+    terms = [term(f"{x}번대", meaning="두는 곳") for x in names[1:]]
+    seen = visible(_departments(*names, terms=terms), FIRST)
     begun = time.process_time()
     found = {d.word for d in scoped(seen, held)[1]}
     assert time.process_time() - begun < 3
