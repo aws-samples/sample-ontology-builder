@@ -287,6 +287,9 @@ def test_stored_report_replay_retains_the_clock_that_prevented_a_query(kind, tmp
             def sql_runner(self, project, knowledge):
                 return ScopedSql.sql_runner(held, project, knowledge)
 
+            def read_with(self, project, scope, knowledge, text):
+                return knowledge
+
             def ask(self, project, text, knowledge, *, pins=None, engine=None, **kwargs):
                 knowledge = pinned(knowledge, pins) if pins is not None else knowledge
                 return answer(
