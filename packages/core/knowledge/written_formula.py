@@ -120,18 +120,45 @@ _ABBREVIATION = re.compile(r"\s+\(([A-Z][A-Z0-9_]{1,15})\)$")
 _EQUATION_START = r"(?:^|[:\uff1a]|\${1,2}|\\\[|\\\()[ \t]*"
 
 
+def another_says(formula: str, word: str, text: str) -> bool:
+    """Whether the name a formula is written by is another word's in the text too: beside
+    "Stock ratio (SR)", "Service reach (SR)"."""
+    name = re.sub(r"^\\\w+\{(.*)\}$", r"\1", formula.partition("=")[0].strip()).strip()
+    own = " ".join(word.partition("(")[0].split()).casefold()
+    for at in re.finditer(rf"\([ \t]*{re.escape(name)}[ \t]*\)", text, re.IGNORECASE):
+        line = text[: at.start()].rpartition("\n")[2]
+        if not " ".join(re.sub(r"[*_`]", "", line).split()).casefold().endswith(own):
+            return True
+    return False
+
+
+def titled_formula(title: str, text: str) -> str | None:
+    """The one formula of a text whose whole left side is `title`; None of none or several."""
+    literal = re.escape(title.strip())
+    wrapped = rf"\\(?:text|mathrm|textit|textbf|operatorname)\{{[ \t]*{literal}[ \t]*\}}"
+    pattern = (
+        rf"(?:^[ \t]*|\$|\\\[|\\\()[ \t]*((?:{wrapped}|{literal})[ \t]*=(?!=)[ \t]*(\S[^\r\n]*))"
+    )
+    found: dict[str, str] = {}
+    for match in re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE):
+        found.setdefault(match[2].strip(), match[1].strip())
+    return next(iter(found.values())) if len(found) == 1 else None
+
+
 def written_formula(forms: list[str], text: str) -> str | None:
     """The formula a text writes for a word said by any of `forms` ("Volatility-Adjusted
     Spread = \\frac{...}{...}, \\text{where ...}"): the rest of the line after the word and
-    "=", as written, its clause of words too; None where no line writes one. The word is
+    "=", as written, its clause of words too; None where no line writes one, or where they
+    write several that differ: which is the word's, the text alone does not say. The word is
     matched whole (no letter or digit beside it), its case aside."""
     names = sorted({f.strip() for f in forms if f.strip()}, key=lambda f: (-len(f), f))
+    equations: dict[str, str] = {}
     for form in names:
-        direct = re.search(
-            rf"(?<![\w\\-]){re.escape(form)}[ \t]*=(?!=)[ \t]*([^\r\n]+)", text, re.IGNORECASE
-        )
-        if direct and direct[1].strip():
-            return f"{form} = {direct[1].strip()}"
+        pattern = rf"(?<![\w\\-]){re.escape(form)}[ \t]*=(?!=)[ \t]*([^\r\n]+)"
+        for match in re.finditer(pattern, text, re.IGNORECASE):
+            rhs = match[1].strip()
+            if rhs:
+                equations.setdefault(rhs, f"{form} = {rhs}")
     abbreviations: set[str] = set()
     for form in names:
         # A short name printed in the definition's title, e.g. "Mass-flow ratio (MFR)".
@@ -144,8 +171,7 @@ def written_formula(forms: list[str], text: str) -> str | None:
             initials = "".join(part[0] for part in parts)
             if initials.casefold() == alias[1].casefold():
                 abbreviations.add(alias[1])
-    found: set[str] = set()
-    for form in set(names) | abbreviations:
+    for form in sorted(set(names) | abbreviations, key=lambda f: (-len(f), f)):
         literal = re.escape(form)
         # A typesetting command is part of the written left-hand side. Keep the matched
         # spelling and the right-hand side from the same line, including any qualifier.
@@ -153,8 +179,9 @@ def written_formula(forms: list[str], text: str) -> str | None:
         lhs = rf"(?:{wrapped}|{literal})" if form in abbreviations else wrapped
         pattern = rf"{_EQUATION_START}({lhs}[ \t]*=(?!=)[ \t]*(\S[^\r\n]*))"
         for match in re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE):
-            found.add(match[1].strip())
-    return found.pop() if len(found) == 1 else None
+            rhs = match[2].strip()
+            equations.setdefault(rhs, match[1].strip())
+    return next(iter(equations.values())) if len(equations) == 1 else None
 
 
 def arithmetic_of(formula: str) -> list[str]:

@@ -35,7 +35,7 @@ from core.documents.model import (
     StatementShape,
 )
 from core.knowledge.model import KnowledgeSnapshot
-from core.knowledge.written_formula import written_formula
+from core.knowledge.written_formula import another_says, titled_formula, written_formula
 from core.languages import LANGUAGE_NAMES
 from core.prompts import text
 from core.untrusted import BLOCK
@@ -600,15 +600,75 @@ def validate(
 def _formula(item: ExtractedStatement, found: Evidence, by_index: dict[int, Segment]) -> str:
     """The formula the statement's own segment writes for its word (written_formula), as
     written: of a definition or a metric of a word, by its word or a synonym it says."""
-    return formula_in(item.kind, item.term, item.synonyms, by_index.get(found.segment))
+    return formula_in(item.kind, item.term, item.synonyms, by_index.get(found.segment), found)
 
 
-def formula_in(kind: str, term: str, synonyms: list[str], segment: Segment | None) -> str:
+def formula_in(
+    kind: str,
+    term: str,
+    synonyms: list[str],
+    segment: Segment | None,
+    evidence: Evidence | None = None,
+) -> str:
     """The formula `segment` writes for a definition's or a metric's word `term` (or a
-    synonym), as written; "" for any other statement, or where no line writes one."""
+    synonym), as written; "" for any other statement, or where no line writes one. Where its
+    names write several, or one a page gives another word too (Content Authenticity Score and
+    Coordinated Activity Score, both CAS: the second was kept with the first's formula,
+    2026-12-20), only the statement's own place in the page says which is its own (`evidence`:
+    _own_formula), and none is where that does not single one out."""
     if segment is None or kind not in {"definition", "metric"} or not term.strip():
         return ""
-    return written_formula([term, *synonyms], segment.text) or ""
+    forms = [term, *synonyms]
+    found = written_formula(forms, segment.text)
+    placed = (
+        evidence is not None
+        and evidence.segment == segment.index
+        and 0 <= evidence.start < evidence.end
+        and segment.text[evidence.start : evidence.end] == evidence.quote
+    )
+    if evidence is None or not placed or (found and not another_says(found, term, segment.text)):
+        return found or ""
+    return _own_formula(term, forms, segment.text, evidence, found) or ""
+
+
+_BLANK_LINE = re.compile(r"\r?\n[^\S\r\n]*\r?\n")
+
+
+def _own_formula(
+    term: str, forms: list[str], page: str, evidence: Evidence, only: str | None
+) -> str | None:
+    """The one formula a statement's own place in its page writes for its word: the line it
+    quotes, whole (a quote may end before its line does); else its paragraph's, where the
+    paragraph is headed by the word or holds the page's `only` one of its names; else the
+    one whose whole left side is the word."""
+    start, end, quote = evidence.start, evidence.end, evidence.quote
+    quoted = [name for name in forms if titled_formula(name, quote)]
+    if quoted and "\n" not in quote and "\r" not in quote:
+        till = page.find("\n", end)
+        line = page[page.rfind("\n", 0, start) + 1 : till if till >= 0 else len(page)]
+        if any(titled_formula(name, line) for name in quoted) and (
+            whole := written_formula(forms, line)
+        ):
+            return whole
+    titled = titled_formula(term, page)
+    if page.find(quote) != page.rfind(quote):
+        # Written in several places, it is found at the first: which is its own is not known.
+        return titled
+    before, after = 0, len(page)
+    for blank in _BLANK_LINE.finditer(page):
+        if blank.end() <= start:
+            before = blank.end()
+        elif blank.start() >= end:
+            after = blank.start()
+            break
+        else:  # a quote of two paragraphs
+            return None
+    paragraph = page[before:after]
+    heading = next((" ".join(s.split()) for s in paragraph.splitlines() if s.strip()), "")
+    said = {" ".join(form.split()).casefold() for form in forms if form.strip()}
+    headed = {heading.casefold(), heading.partition("(")[0].strip().casefold()} & said
+    written = written_formula(forms, paragraph)
+    return written if written and (headed or written == only) else titled
 
 
 def with_written_formulas(
@@ -626,7 +686,7 @@ def with_written_formulas(
             if index not in texts:
                 texts[index] = segment(index)
             synonyms = s.shape.synonyms if s.shape else []
-            if written := formula_in(s.kind, s.term, synonyms, texts[index]):
+            if written := formula_in(s.kind, s.term, synonyms, texts[index], s.evidence):
                 s = s.model_copy(update={"formula": written})
         found.append(s)
     return found

@@ -43,6 +43,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 
+from pydantic import BaseModel
+
 from core.knowledge.concept_inference import numeric_columns
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.json_columns import field_columns
@@ -92,6 +94,15 @@ class Composed:
 
     read: tuple[DocumentDefinition, ...]
     whole: bool
+
+
+def document_ids(spec: BaseModel | None) -> set[str]:
+    """The documents' definitions a spec computes by id, expanded or not."""
+    from core.query.plan.held import referenced
+
+    if spec is None:
+        return set()
+    return {i for i in referenced(spec) if i.startswith(DOCUMENT_PREFIX)}
 
 
 def document_id(document: str, word: str) -> str:

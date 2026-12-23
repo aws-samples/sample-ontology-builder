@@ -39,6 +39,7 @@ from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
 from core.knowledge.written_formula import formula_said
 from core.query.asked_words import asked
+from core.query.held import HeldDefinition
 from core.query.metric_choice import metric_option
 from core.query.notes import Note, note
 from core.query.over_columns import INNER_NAME
@@ -271,20 +272,24 @@ def _usable(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefiniti
     of the word is a meaning too: one naming another column's code (Failed as a diagnostic
     log's state, beside Failed as a device's) is a second one, and the word is read with
     neither (2026-12-01: the code list was not counted, and the device's was taken)."""
+    found = (_as_structured(snapshot, held) for _, held in _held_by_word(snapshot, question))
+    return [d for d in found if d is not None]
+
+
+def _as_structured(
+    snapshot: KnowledgeSnapshot, held: Sequence[DocumentDefinition]
+) -> DocumentDefinition | None:
+    """The one structure the definitions of a word are read as (_usable), or None."""
     from core.knowledge.definition_structure import StructuredDefinition
 
-    found = []
-    for _, held in _held_by_word(snapshot, question):
-        # One of codes alone (its code_labels, no rows counted) is shown as value labels
-        # (with_document_labels), no term.
-        usable = [d for d in held if d.usable and d.structure and not _no_reading(d.structure)]
-        ways = {_way(snapshot, StructuredDefinition.model_validate(d.structure)) for d in usable}
-        codes = [
-            d.structure for d in held if d.usable and d.structure and _codes_alone(d.structure)
-        ]
-        if len(ways) == 1 and all(_codes_within(c, usable[0].structure) for c in codes):
-            found.append(usable[0])
-    return found
+    # One of codes alone (its code_labels, no rows counted) is shown as value labels
+    # (with_document_labels), no term.
+    usable = [d for d in held if d.usable and d.structure and not _no_reading(d.structure)]
+    ways = {_way(snapshot, StructuredDefinition.model_validate(d.structure)) for d in usable}
+    codes = [d.structure for d in held if d.usable and d.structure and _codes_alone(d.structure)]
+    if len(ways) == 1 and all(_codes_within(c, usable[0].structure) for c in codes):
+        return usable[0]
+    return None
 
 
 def _way(snapshot: KnowledgeSnapshot, structure: StructuredDefinition) -> str:
@@ -411,15 +416,14 @@ def _formula_reading(
     """_formulas apart: those of the words the question says, and those found in their
     words after."""
     held: list[DocumentDefinition] = snapshot._document_definitions
-    every = [d for d in held if (d.named or d.read_as_words) and not d.usable and not d.structure]
+    every = [d for d in held if _read_in_words(d)]
     if not every:
         return [], []
     found: list[DocumentDefinition] = []
     words: set[str] = set()
     for word, defined in _held_by_word(snapshot, question):
-        mine = [d for d in defined if d in every]
-        if mine and all(prose_of(d) == prose_of(mine[0]) for d in mine):
-            found.append(mine[0])
+        if (stated := as_stated([d for d in defined if d in every])) is not None:
+            found.append(stated)
             words.add(word)
     said = len(found)
     canon = canonical(snapshot)
@@ -436,8 +440,43 @@ def _formula_reading(
         for d in more:
             if canon(d.word) not in words:
                 words.add(canon(d.word))
-                found.append(d)
+                same = [o for o in more if canon(o.word) == canon(d.word)]
+                found.append(as_stated(same) or d)
     return found[:said], found[said:]
+
+
+def _read_in_words(d: DocumentDefinition) -> bool:
+    """A definition a question is given as its document's words (formulas_of)."""
+    return bool(d.named or d.read_as_words) and not d.usable and not d.structure
+
+
+def as_stated(defined: Sequence[DocumentDefinition]) -> DocumentDefinition | None:
+    """The definitions of one word as the one they state, or None where they are not one:
+    two documents, or two passages of one, write it otherwise, and which is meant is the
+    question's to say, never the first listed. What one passage states of a word in several
+    sentences (a formula, and the numbers a factor of it takes) is one definition said in
+    all of them: held as two, each hid the other, and a question naming a figure its glossary
+    writes whole was answered that no document defines it (2026-12-23)."""
+    if not defined:
+        return None
+    first = defined[0]
+    if all(prose_of(d) == prose_of(first) for d in defined):
+        return first
+    places = set(first.citations).intersection(*(d.citations for d in defined))
+    if not places or len({d.document_id for d in defined}) > 1:
+        return None
+    # A sentence another one holds whole says nothing beside it.
+    said = {prose_of(d): d.meaning for d in defined}
+    meanings = [m for p, m in said.items() if not any(p != o and p in o for o in said)]
+    return first.model_copy(
+        update={
+            "meaning": " ".join(meanings),
+            "quotes": list(dict.fromkeys(q for d in defined for q in d.quotes)),
+            "named": list(dict.fromkeys(n for d in defined for n in d.named)),
+            "formula": next((d.formula for d in defined if d.formula), ""),
+            "calculation": next((d.calculation for d in defined if d.calculation), None),
+        }
+    )
 
 
 def words_to_find_by(snapshot: KnowledgeSnapshot, question: str) -> str:
@@ -499,34 +538,73 @@ def definition_said_at(
     return None
 
 
-def document_terms(snapshot: KnowledgeSnapshot, question: str) -> list[TermKnowledge]:
+def referred(snapshot: KnowledgeSnapshot, spec: BaseModel | None) -> list[DocumentDefinition]:
+    """The documents' definitions a spec already written refers to by id: what a question
+    changing that answer is read with, whether or not it says their words. The spec it
+    changes holds their ids alone, and a turn without them was refused for a definition
+    the conversation did not hold, or asked the person for what the document says
+    (2026-12-23: "add a percentile column" to an answer by a glossary's score). Of a word
+    stated twice, the one its question was read with (as_stated, _as_structured). One of a
+    word the person has since defined is theirs now."""
+    from core.query.document_held import document_id, document_ids
+
+    ids = document_ids(spec)
+    if not ids:
+        return []
+    canon, defined = canonical(snapshot), defined_words(snapshot)
+    stated: dict[str, list[DocumentDefinition]] = defaultdict(list)
+    for d in snapshot._document_definitions:
+        if (by := document_id(d.document_id, d.word)) in ids and canon(d.word) not in defined:
+            stated[by].append(d)
+    found = []
+    for held in stated.values():
+        structured = _as_structured(snapshot, held)
+        # One of a structure is computed by id only where its calculation is held too.
+        by_id = structured is not None and structured.calculation and structured.calculation.held
+        words = None if by_id else as_stated([d for d in held if _read_in_words(d)])
+        if (d := words or structured) is not None:
+            found.append(d)
+    return found
+
+
+def document_terms(
+    snapshot: KnowledgeSnapshot, question: str, also: Sequence[DocumentDefinition] = ()
+) -> list[TermKnowledge]:
     """The documents' definitions a question saying their words is read with, as terms
     of that question only: source-based, not approved (자료 기준, 미승인), each its
     document's words and the structure it was read as (what the paths count by); a list
     of figures, each figure it names (_listing_term); a formula, its words and the columns
-    it names (_formulas)."""
+    it names (_formulas). `also`: those the answer it changes was read with (referred)."""
     terms = [_listing_term(snapshot, d) for d in _listings(snapshot, question)]
-    for d in _usable(snapshot, question):
-        terms.append(
-            document_term(
-                snapshot, d, added_by="document", at=datetime.now(UTC), said="자료 기준(미승인)"
-            )
-        )
-    for d in formulas_of(snapshot, question):
-        name = d.document_name or d.document_id
-        said = "문서가 정한 규칙 전체(원문)" if d.rules else "정의(식)"
-        terms.append(
-            TermKnowledge(
-                term=d.word,
-                synonyms=[f for f in word_forms(d.word) if f != d.word],
-                meaning=f"자료 기준(미승인), 문서 '{name}'의 {said}: {formula_words(d)}",
-                refers=[TermRef(table=t, column=c) for t, c in d.named],
-                source=f"document:{d.document_id}",
-                added_by="document",
-                added_at=datetime.now(UTC),
-            )
-        )
+    terms += [_structured_term(snapshot, d) for d in _usable(snapshot, question)]
+    terms += [_formula_term(d) for d in formulas_of(snapshot, question)]
+    said = {t.term for t in terms}
+    for d in also:
+        if d.word not in said:
+            said.add(d.word)
+            structured = d.usable and d.structure is not None
+            terms.append(_structured_term(snapshot, d) if structured else _formula_term(d))
     return terms
+
+
+def _structured_term(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> TermKnowledge:
+    return document_term(
+        snapshot, d, added_by="document", at=datetime.now(UTC), said="자료 기준(미승인)"
+    )
+
+
+def _formula_term(d: DocumentDefinition) -> TermKnowledge:
+    name = d.document_name or d.document_id
+    said = "문서가 정한 규칙 전체(원문)" if d.rules else "정의(식)"
+    return TermKnowledge(
+        term=d.word,
+        synonyms=[f for f in word_forms(d.word) if f != d.word],
+        meaning=f"자료 기준(미승인), 문서 '{name}'의 {said}: {formula_words(d)}",
+        refers=[TermRef(table=t, column=c) for t, c in d.named],
+        source=f"document:{d.document_id}",
+        added_by="document",
+        added_at=datetime.now(UTC),
+    )
 
 
 # A formula as its document writes it, beside the reading's words of it: what a reading of
@@ -545,28 +623,28 @@ def formula_words(d: DocumentDefinition, most: int | None = None) -> str:
     return _AS_WRITTEN.format(meaning=meaning, formula=formula_said(d.formula))
 
 
-def with_document_held(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeSnapshot:
+def with_document_held(
+    snapshot: KnowledgeSnapshot, question: str, also: Sequence[DocumentDefinition] = ()
+) -> KnowledgeSnapshot:
     """The snapshot with each formula term of this question (document_terms, applied) given
     the executable definition its formula is minted into (core.query.document_held), where
     it is: the writer refers to it by id and the code computes it as written. One the
     formula is not minted for is given the calculation its analysis read its words into
     (DocumentDefinition.calculation), and one of neither is its words as before."""
-    from core.query.document_calculation import as_read
-    from core.query.document_held import minted
-
-    by_word = {d.word: d for d in formulas_of(snapshot, question)}
-    by_word |= {d.word: d for d in _usable(snapshot, question) if d.calculation is not None}
+    by_word = {d.word: d for d in also}
+    by_word |= {d.word: d for d in formulas_of(snapshot, question)}
+    by_word |= {
+        d.word: d for d in _usable(snapshot, question) if d.calculation and d.calculation.held
+    }
     if not by_word:
         return snapshot
-    # A name of a formula may be another definition's word (document_held: composed).
-    others = getattr(snapshot, "_document_definitions", None) or []
     terms = []
     changed = False
     for t in snapshot.terms:
         d = by_word.get(t.term)
         held = None
         if d is not None and t.source.startswith("document:"):
-            held = minted(snapshot, d, others).held or as_read(snapshot, d, others)
+            held = _executable(snapshot, d)
         if held is not None and t.held is None:
             t = t.model_copy(update={"held": held.model_dump(mode="json")})
             changed = True
@@ -576,6 +654,17 @@ def with_document_held(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeS
     kept = snapshot.model_copy(update={"terms": terms})
     kept._document_definitions = snapshot._document_definitions
     return kept
+
+
+def _executable(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> HeldDefinition | None:
+    """A document's definition as a spec computes it by id: its formula minted by code
+    (document_held), else the calculation its words were read into (document_calculation)."""
+    from core.query.document_calculation import as_read
+    from core.query.document_held import minted
+
+    # A name of a formula may be another definition's word (document_held: composed).
+    others = getattr(snapshot, "_document_definitions", None) or []
+    return minted(snapshot, d, others).held or as_read(snapshot, d, others)
 
 
 def document_term(
@@ -976,7 +1065,15 @@ def used_definition_notes(
     snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None = None
 ) -> list[Note]:
     """What an answer read with a document's definition says: whose, and that it is the
-    document's, not approved (figure.document_definition_used)."""
+    document's, not approved (figure.document_definition_used): of each word the question
+    says, and of each the spec refers to by id (referred: the answer it changes said it)."""
+    said = [
+        *_usable(snapshot, question),
+        *_listings(snapshot, question),
+        *formulas_of(snapshot, formula_question(snapshot, question, spec)),
+    ]
+    words = {(d.document_id, d.word) for d in said}
+    said += [d for d in referred(snapshot, spec) if (d.document_id, d.word) not in words]
     return [
         note(
             "figure.document_definition_used",
@@ -984,11 +1081,7 @@ def used_definition_notes(
             document=d.document_name or d.document_id,
             definition=d.meaning[:200],
         )
-        for d in [
-            *_usable(snapshot, question),
-            *_listings(snapshot, question),
-            *formulas_of(snapshot, formula_question(snapshot, question, spec)),
-        ]
+        for d in said
     ]
 
 
@@ -1053,20 +1146,20 @@ def definition_option(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> Opt
         columns = {c.column for c in structure.conditions} | {
             x for c in structure.comparisons for x in (c.column, c.other)
         }
+        read_as = _executable(snapshot, d) if d.calculation and d.calculation.held else None
         return Option(
             label=label,
             description=description,
             meaning=f"{said}: {d.meaning} [카탈로그로: {described(snapshot, structure)}]",
             refers=[TermRef(table=structure.table, column=c) for c in sorted(columns)]
             or [TermRef(table=structure.table)],
+            held=read_as.model_dump(mode="json") if read_as is not None else None,
         )
     if d.usable:
         read, refers = _listing_read(snapshot, d)
         meaning = f"{said}: {d.meaning} {read}"
         return Option(label=label, description=description, meaning=meaning, refers=refers)
-    from core.query.document_held import minted
-
-    held = minted(snapshot, d, getattr(snapshot, "_document_definitions", None) or []).held
+    held = _executable(snapshot, d)
     return Option(
         label=label,
         description=description,

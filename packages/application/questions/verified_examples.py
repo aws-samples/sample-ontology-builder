@@ -769,7 +769,8 @@ def definitions_changed(case: VerifiedQuery, now: Current) -> tuple[str, tuple[s
     view, held = held_in_view(
         _within(now.knowledge, case), now.definitions, whole=_of_everything(case)
     )
-    why, keys = changes(case.document_definitions, read_with(view, held, case.question, case.sql))
+    read = read_with(view, held, case.question, case.sql, case.spec)
+    why, keys = changes(case.document_definitions, read)
     found = (why, tuple(keys))
     with _HELD_LOCK:
         if len(_READ) >= _HELD_MOST:

@@ -205,7 +205,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-10: the separator said in the passage the three paths share
         # (query/semantics/separator): the characters between values and whether the
         # person fixed them (`separator_exact`), the list measure's the same characters.
-        == "35b73ffe0b8483f52df16c7a2fb2e83d755e485f56a35e7bfde589189713dbd1"
+        # Repinned 2026-12-23: a term whose definition reads measures is one of `measures`
+        # by its id, its group the question's (query/intent/held-measures); the rule is sent
+        # only where one is held, so no request without one changed.
+        == "d411e447257ad739518d090aa5374fdfa20744327d6c34d6bc43545ae01210c3"
     )
 
 

@@ -21,6 +21,8 @@ Read with (`read_with`), from what the answer carried, never a model's reading:
 - each whose code labels name a column of a table its SQL reads, or of a table holding
   that column's concept alike (with_document_labels labels both);
 - each route rule of rows its SQL reads, or read through (route_rules.routes);
+- each its spec computes by id: a question changing an answer says no word of the
+  definition that answer was computed with (definition_choice.referred);
 - each whose word their words say, as deep as a formula's reader is given them
   (definition_choice.FORMULA_DEPTH): a formula built on another, a list's figures, the
   rest of another word;
@@ -41,6 +43,8 @@ import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 
+from pydantic import BaseModel
+
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     canonical,
@@ -52,13 +56,16 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
 from core.query.definition_choice import FORMULA_DEPTH, definition_said_at
-from core.query.document_held import composed_of
+from core.query.document_held import composed_of, document_id, document_ids
 from core.query.evaluate import read_only_tables
 
 # What says where a definition was said and how it is shown, never what it says: read
 # again (another analysis's citation, its words prepared in another language, its document
 # renamed, a card's reasons, the case it is registered under), it is the same definition.
 _SAID_BY = frozenset({"citations", "quotes", "i18n", "document_name", "reasons", "case_id"})
+# What was made of its words, never what they say: how they are computed on the catalog
+# (core.query.document_calculation), read again whenever either changes.
+_MADE_OF = frozenset({"calculation"})
 # The one entry of a reading past what code reads in full, its value why (module doc). No
 # key of a definition is it: each has its "#" (definition_key).
 UNVERIFIABLE = "unverifiable"
@@ -77,9 +84,10 @@ def definition_key(d: DocumentDefinition) -> str:
 
 
 def definition_digest(d: DocumentDefinition) -> str:
-    """The digest of what a definition says (its every field but where and how it is said:
-    _SAID_BY), whatever order its fields were written in."""
-    said = d.model_dump(mode="json", exclude=set(_SAID_BY))
+    """The digest of what a definition says (its every field but where and how it is said,
+    _SAID_BY, and what was made of it, _MADE_OF), whatever order its fields were written
+    in."""
+    said = d.model_dump(mode="json", exclude=set(_SAID_BY | _MADE_OF))
     return _digest(json.dumps(said, sort_keys=True, ensure_ascii=False))
 
 
@@ -144,12 +152,17 @@ def field_sources_current(recorded: Mapping[str, str] | None, current: Mapping[s
 
 
 def read_with(
-    snapshot: KnowledgeSnapshot, held: Sequence[DocumentDefinition], question: str, sql: str
+    snapshot: KnowledgeSnapshot,
+    held: Sequence[DocumentDefinition],
+    question: str,
+    sql: str,
+    spec: BaseModel | None = None,
 ) -> dict[str, str]:
     """Of `held`, the documents' definitions a question asked in `snapshot` is read with
     (as for_questions or scoped hold them for its reader: snapshot._document_definitions),
-    those `question` and its `sql` are read with (module doc), each key's digest; two of one
-    key, one digest of both. Past what code reads in full: {UNVERIFIABLE: why}."""
+    those `question` and its `sql` are read with (module doc) and those its `spec` computes
+    by id (a follow-up's of the answer it changes says no word of them), each key's digest;
+    two of one key, one digest of both. Past what code reads in full: {UNVERIFIABLE: why}."""
     sources = field_sources(snapshot)
     if not held:
         return sources
@@ -199,10 +212,13 @@ def read_with(
             for r in structure.get("reads") or []
         )
 
+    ids = document_ids(spec)
     read: list[DocumentDefinition] = []
     words: set[str] = set()
     for word, group in by_word.items():
-        if said(question, group, by_name=True):
+        if said(question, group, by_name=True) or any(
+            document_id(d.document_id, d.word) in ids for d in group
+        ):
             read += group
             words.add(word)
         else:

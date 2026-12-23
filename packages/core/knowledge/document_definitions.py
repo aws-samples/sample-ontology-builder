@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TextForm
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm, label_language
-from core.knowledge.written_formula import read_formula
+from core.knowledge.written_formula import numbers_of, read_formula
 
 # The endings a word may have beyond a name and still name its figure: a plural, or a
 # count's or a total's ending (compacted).
@@ -127,6 +127,41 @@ class DocumentDefinition(BaseModel):
     # every rule the document states, as written (core.documents.rule_sets). Read for the
     # question that names it, never registered. Additive: absent, a word's definition.
     rules: int = Field(default=0, exclude_if=lambda value: not value)
+
+
+# A quote is kept to this many characters (application.knowledge.document_definitions): one
+# as long may be cut off.
+QUOTED = 300
+# What sets a formula apart in a line (TeX's $ and brackets), and the stop of its sentence.
+_SET_APART = re.compile(r"^\s*(?:\$+|\\[\[(])\s*|[\s.,;]*(?:\$+|\\[\])])?[\s.,;]*$")
+
+
+def as_quoted(d: DocumentDefinition) -> DocumentDefinition:
+    """A definition with no other's formula. `formula` is found in the segment by its word's
+    forms, and two words of one page may share one (Content Authenticity Score and Coordinated
+    Activity Score, both CAS): the second was given the first's, as its document's own. Where
+    its quote writes a formula of that name that is no part of the one found, the quoted one
+    is its own; quoted in part (its meaning says numbers the quote does not), it has none but
+    its words. The columns it named were the other formula's too: unread again (read_unread)."""
+    if "=" not in d.formula:
+        return d
+    found = _squeezed(d.formula)
+    for quoted in (line for q in d.quotes if len(q) < QUOTED for line in q.splitlines()):
+        line = _SET_APART.sub("", quoted)
+        own = _squeezed(line)
+        name, wrote, _ = own.partition("=")
+        if not wrote or name != found.partition("=")[0] or own in found or found in own:
+            continue
+        if read_formula(line):
+            whole = numbers_of(d.meaning) <= numbers_of(line)
+            own_formula = {"formula": line if whole else ""}
+            return d.model_copy(update={**own_formula, "named": [], "read_as_words": False})
+    return d
+
+
+def _squeezed(formula: str) -> str:
+    """A formula as two copies of it compare: neither its spaces nor what sets it apart."""
+    return "".join(_SET_APART.sub("", formula).split())
 
 
 def _compact(text: str) -> str:
@@ -480,11 +515,12 @@ def read_unread(
     knowledge/document_definitions.register) read on `whole`, the project's knowledge, as
     the document's words with the columns its formula names (formulas): as it would have
     been read had the tables come first, until its document is registered again on it
-    (application/documents/documents_before_tables). On the whole knowledge, never a
-    person's view: one naming a column kept from them is then no definition of theirs
-    (scoped, within_view)."""
+    (application/documents/documents_before_tables). One kept with another's formula is
+    given its own first (as_quoted). On the whole knowledge, never a person's view: one
+    naming a column kept from them is then no definition of theirs (scoped, within_view)."""
+    held = [as_quoted(d) for d in held]
     if not any(unread(d) for d in held):
-        return list(held)
+        return held
     columns = _columns(whole)
     return [formulas(whole, d, columns) for d in held]
 

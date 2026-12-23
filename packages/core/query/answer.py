@@ -5865,7 +5865,8 @@ def answer(question: str, snapshot: KnowledgeSnapshot, **options: Any) -> Answer
         sql = update.get("sql", given.sql)
         if update.get("status", given.status) == "answered" and sql:
             held = getattr(snapshot, "_document_definitions", None) or []
-            update["document_definitions"] = read_with(snapshot, held, formula_words, sql)
+            spec = update.get("spec", given.spec)
+            update["document_definitions"] = read_with(snapshot, held, formula_words, sql, spec)
             if formula_words != question:
                 update["corrected_request"] = formula_words
         from core.query.display_outputs import requested

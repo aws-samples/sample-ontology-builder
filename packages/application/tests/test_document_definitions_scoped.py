@@ -245,15 +245,12 @@ UNREAD = [
 ]
 
 
-def test_a_definition_its_document_read_before_the_tables_is_read_on_the_whole_knowledge():
-    """Read on the whole knowledge, the columns its formula names (as had the tables come
-    first), then held to a person's view as every other: one whose formula names a column
-    kept from them is not theirs, though it names one they may read beside it."""
+def reading(held: list[DocumentDefinition]) -> QuestionRunner:
     artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
     publish_version(
         artifacts, versions, knowledge(), origin="t", applied="automatic", replaces=None
     )
-    runner = QuestionRunner(
+    return QuestionRunner(
         InMemoryQuestionRepository(),
         versions,
         artifacts,
@@ -261,10 +258,36 @@ def test_a_definition_its_document_read_before_the_tables_is_read_on_the_whole_k
         "unused",
         model_client=unused,
         query_factory=unused,
-        definitions=lambda _project: UNREAD,
+        definitions=lambda _project: held,
     )
+
+
+def test_a_definition_its_document_read_before_the_tables_is_read_on_the_whole_knowledge():
+    """Read on the whole knowledge, the columns its formula names (as had the tables come
+    first), then held to a person's view as every other: one whose formula names a column
+    kept from them is not theirs, though it names one they may read beside it."""
+    runner = reading(UNREAD)
     whole = {d.word: d for d in runner.snapshot("p", scope=EVERYTHING)._document_definitions}
     assert whole["순결제액"].read_as_words
     assert whole["순결제액"].named == [(PAYMENT, "amount")]
     assert whole["등급 결제액"].named == [(PAYMENT, "amount"), (PAYMENT, "card_grade")]
     assert words(runner.snapshot("p", scope=SCOPE)) == {"순결제액"}
+
+
+def test_a_definition_kept_with_anothers_formula_is_held_to_a_view_by_its_own():
+    """Kept with the formula of another score of the same short name, and the column that
+    one names: read with the formula its document quotes, it is theirs who may read what
+    that names, and not theirs where that is what is kept from them."""
+
+    def score(own: str, others: str) -> DocumentDefinition:
+        return DocumentDefinition(
+            word=f"{own} 점수", meaning=f"점수(CAS)는 {own}에 3을 곱한 값", document_id="guide",
+            formula=f"CAS = {others} * 2", quotes=[f"CAS = {own} * 3"],
+            named=[(PAYMENT, own), (PAYMENT, others)], read_as_words=True,
+        )  # fmt: skip
+
+    runner = reading([score("amount", "card_grade"), score("card_grade", "amount")])
+    whole = {d.word: d for d in runner.snapshot("p", scope=EVERYTHING)._document_definitions}
+    assert whole["amount 점수"].formula == "CAS = amount * 3"
+    assert whole["amount 점수"].named == [(PAYMENT, "amount")]
+    assert words(runner.snapshot("p", scope=SCOPE)) == {"amount 점수"}

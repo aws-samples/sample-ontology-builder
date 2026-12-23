@@ -15,7 +15,7 @@ from core.query.follow_up import continues_unanswered
 from core.query.previous_answer import PreviousAnswer, UnansweredRequest
 from core.query.question_limit import QUESTION_CHARACTERS
 from core.query.relative_days import YEAR_PICKED, picked_year
-from core.query.spec import Clarification, Option
+from core.query.spec import Clarification, Option, QuerySpec
 from core.query.terms import term_from_option
 
 log = logging.getLogger(__name__)
@@ -392,25 +392,32 @@ def defined_in_conversation(
     return kept
 
 
-def with_documents(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeSnapshot:
+def with_documents(
+    snapshot: KnowledgeSnapshot, question: str, *, prior: QuerySpec | None = None
+) -> KnowledgeSnapshot:
     """The snapshot a question is read with beside the documents: their definitions of
-    the words it says (with_document_terms), then their code labels (last: an edit
+    the words it says and of those the answer it changes was computed with (`prior`,
+    that answer's spec: with_document_terms), then their code labels (last: an edit
     applied before builds a snapshot without them). One reading for every path that
     asks: a person's question, its parts, an evaluation's case."""
     from core.knowledge.document_definitions import with_document_labels
 
-    return with_document_labels(with_document_terms(snapshot, question), question)
+    return with_document_labels(with_document_terms(snapshot, question, prior=prior), question)
 
 
-def with_document_terms(snapshot: KnowledgeSnapshot, question: str) -> KnowledgeSnapshot:
+def with_document_terms(
+    snapshot: KnowledgeSnapshot, question: str, *, prior: QuerySpec | None = None
+) -> KnowledgeSnapshot:
     """The snapshot with the documents' definitions the question's words are of no
     metric's (definition_choice.document_terms), as terms of this question: read as the
-    document defines them, source-based and not approved, said in the answer."""
-    from core.query.definition_choice import document_terms, with_document_held
+    document defines them, source-based and not approved, said in the answer. Beside
+    them, those `prior` refers to by id (definition_choice.referred)."""
+    from core.query.definition_choice import document_terms, referred, with_document_held
 
     if not getattr(snapshot, "_document_definitions", None):
         return snapshot
-    found = document_terms(snapshot, question)
+    also = referred(snapshot, prior)
+    found = document_terms(snapshot, question, also)
     if not found:
         return snapshot
     held = snapshot._document_definitions
@@ -422,4 +429,4 @@ def with_document_terms(snapshot: KnowledgeSnapshot, question: str) -> Knowledge
     kept._document_definitions = held
     # A formula among them held as the definition it is minted into (document_held): after
     # the edit, which takes no held definition of any term that is not a session's.
-    return with_document_held(kept, question)
+    return with_document_held(kept, question, also)

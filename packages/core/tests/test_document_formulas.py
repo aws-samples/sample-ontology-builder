@@ -7,9 +7,12 @@ every formula of the knowledge base was asked back as unknown)."""
 from test_query_semantics import column, snapshot, table
 
 from core.knowledge.document_definitions import (
+    QUOTED,
     DocumentDefinition,
+    as_quoted,
     for_questions,
     formulas,
+    read_unread,
     still_held,
     within_view,
 )
@@ -96,6 +99,92 @@ def test_a_word_two_documents_write_otherwise_is_read_with_neither():
     other = CCS.model_copy(update={"meaning": "CCS equals DecodeConf alone.", "document_id": "d2"})
     shot = _asked(CCS, other)
     assert document_terms(shot, "average CCS") == []
+
+
+def _in(segment, d):
+    return d.model_copy(update={"citations": [f"document:{d.document_id}#analysis-1/{segment}"]})
+
+
+WEIGHT = _said(
+    "Confirmation Confidence Score",
+    "The SNQI weight is 1.0 above 20 and 0.6 below; SnrDb is what is compared.",
+)
+SHORT = _said("Confirmation Confidence Score", "CCS equals (1 minus FalsePosProb)")
+
+
+def test_what_one_passage_states_of_a_word_in_two_sentences_is_one_definition():
+    whole = CCS.model_copy(
+        update={"word": "Confirmation Confidence Score", "formula": "CCS = (1 - FalsePosProb) x w"}
+    )
+    shot = _asked(_in("segment-0", WEIGHT), _in("segment-0", whole), _in("segment-0", SHORT))
+
+    [term] = [t for t in document_terms(shot, "average Confirmation Confidence Score")][:1]
+
+    assert whole.meaning in term.meaning and WEIGHT.meaning in term.meaning
+    assert "CCS = (1 - FalsePosProb) x w" in term.meaning
+    # A sentence another holds whole is not said beside it.
+    assert term.meaning.count("(1 minus FalsePosProb)") == 1
+    assert {r.column for r in term.refers} == {"FalsePosProb", "DecodeConf", "SnrDb"}
+
+
+def test_two_passages_of_one_document_that_write_a_word_otherwise_are_read_with_neither():
+    apart = CCS.model_copy(update={"meaning": "CCS equals DecodeConf alone."})
+    shot = _asked(_in("segment-0", CCS), _in("segment-7", apart))
+    assert document_terms(shot, "average CCS") == []
+
+
+def test_a_formula_built_on_a_word_one_passage_states_twice_is_read_with_both():
+    again = _said(SNQI.word, "SNQI counts only signals whose DecodeConf is above 0.2.")
+    shot = _asked(CCS, _in("segment-3", SNQI), _in("segment-3", again))
+
+    [_, built_on] = document_terms(shot, "average CCS")
+
+    assert SNQI.meaning in built_on.meaning and again.meaning in built_on.meaning
+
+
+# Two scores of one page, both CAS: the second kept with the first's formula.
+ANOTHERS = "CAS = 0.3 \\times \\text{SnrDb} + 0.7"
+OWN = "$CAS = 0.5 \\times \\text{DecodeConf} + 0.5 \\times \\text{FalsePosProb}.$"
+COORDINATED = _said(
+    "Coordinated Activity Score",
+    "CAS is 0.5 x DecodeConf + 0.5 x FalsePosProb.",
+    formula=ANOTHERS,
+    quotes=[OWN],
+    named=[("lab.signals", c) for c in ("DecodeConf", "FalsePosProb", "SnrDb")],
+    read_as_words=True,
+)
+
+
+def test_a_definition_kept_with_anothers_formula_is_read_with_the_one_its_document_quotes():
+    [read] = read_unread(SHOT, [COORDINATED])
+    assert read.formula == OWN.strip("$.") and read.read_as_words
+    # Nor the column that formula named.
+    assert read.named == [("lab.signals", "DecodeConf"), ("lab.signals", "FalsePosProb")]
+    shot = SHOT.model_copy()
+    shot._document_definitions = for_questions(shot, [read])
+    [term] = document_terms(shot, "Average Coordinated Activity Score?")
+    assert "DecodeConf" in term.meaning and "SnrDb" not in term.meaning
+
+
+def test_a_formula_its_quote_does_not_gainsay_is_kept_as_found():
+    def of(formula, *quotes, meaning=COORDINATED.meaning):
+        given = {"formula": formula, "quotes": list(quotes), "meaning": meaning}
+        return COORDINATED.model_copy(update=given)
+
+    whole = OWN.strip("$.")
+    for held in (
+        of(whole, OWN),  # the same one, its fences and stop aside
+        of(f"{whole}, where both are shares", OWN),
+        of(ANOTHERS),  # nothing quoted
+        of(ANOTHERS, "The score of a coordinated signal, CAS for short."),
+        of(ANOTHERS, OWN.replace("CAS", "CBS")),  # another name's
+        of(ANOTHERS, OWN + " " * QUOTED),  # as long as a quote is kept: it may be cut off
+        of("", OWN),
+    ):
+        assert as_quoted(held) is held
+    # Quoted in part (its words say 0.5 twice and a limit the line does not): its words alone.
+    part = of(ANOTHERS, OWN, meaning=f"{COORDINATED.meaning} At most 0.9 is counted.")
+    assert as_quoted(part).formula == ""
 
 
 def test_a_formula_of_a_column_the_reader_may_not_read_is_not_theirs():

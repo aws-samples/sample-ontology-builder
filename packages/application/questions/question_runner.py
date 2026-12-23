@@ -1066,7 +1066,13 @@ class QuestionRunner(TermLearning, NewestData):
         # A document's definition of a word the question says that no metric holds, and
         # its code labels on the columns nothing else labels (with_documents); the rules of
         # a document it names before them.
-        snapshot = self.read_with(question.project_id, scope, snapshot, question.question)
+        snapshot = self.read_with(
+            question.project_id,
+            scope,
+            snapshot,
+            question.question,
+            prior=previous.spec if previous is not None else None,
+        )
 
         chain = self._replies(question, snapshot) if question.term_answer else []
         unanswered = unanswered_before(turns, question, chain) if previous is None else None
@@ -1533,13 +1539,20 @@ class QuestionRunner(TermLearning, NewestData):
         return view
 
     def read_with(
-        self, project_id: str, scope: DataScope, snapshot: KnowledgeSnapshot, question: str
+        self,
+        project_id: str,
+        scope: DataScope,
+        snapshot: KnowledgeSnapshot,
+        question: str,
+        *,
+        prior: QuerySpec | None = None,
     ) -> KnowledgeSnapshot:
         """The snapshot a question is read with beside the documents (with_documents), the
         rules of one it names among them: every path that asks reads it so, a person's
-        question, its parts, an evaluation's case."""
+        question, its parts, an evaluation's case. `prior`: the spec of the answer a
+        follow-up changes."""
         named = self._with_named_rules(project_id, scope, snapshot, question)
-        return with_documents(named, question)
+        return with_documents(named, question, prior=prior)
 
     def _with_named_rules(
         self, project_id: str, scope: DataScope, snapshot: KnowledgeSnapshot, question: str
