@@ -165,12 +165,20 @@ def long(count: int, *, words_of=lambda i: "", kind_of=lambda i: "rule", gap: in
     )
 
 
-def test_of_a_long_document_the_statements_found_and_the_rules_beside_them_are_given():
+def test_of_a_long_document_the_statements_found_and_the_rules_beside_them_come_first(monkeypatch):
     book = long(200, words_of=lambda i: "word" if i == 21 else "")
-    given = given_rules(snapshot(), ["dw.loans"], [About(book, (20, 60))])
+
+    def given() -> list[int]:
+        found = given_rules(snapshot(), ["dw.loans"], [About(book, (20, 60))])
+        return [int(w[:3]) for w in words(found)]
+
     # Up to BESIDE away on either side; a definition of another word is not beside it.
     beside = [17, 18, 19, 20, 22, 23, *range(57, 64)]
-    assert [int(w[:3]) for w in words(given)] == beside
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 1_300)
+    assert given() == beside
+    # Then the document as it goes on, as much as fits.
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 2_099)
+    assert given() == [*range(7), *beside]
 
 
 def test_the_nearest_rules_are_given_first_where_not_all_fit(monkeypatch):
@@ -387,8 +395,14 @@ def test_a_rule_known_to_bear_on_nothing_found_is_not_given_for_standing_beside_
 
 
 def test_what_the_question_is_of_is_given_before_the_rest_of_any_document(monkeypatch):
-    """A short page of exceptions is not crowded out by the handbook before it."""
-    page = sheet("page", said("An exception.", start=0), said("Another.", start=9_000))
+    """A short page of exceptions is not crowded out by the handbook before it: all of it is
+    about the question's tables."""
+    page = sheet(
+        "page",
+        said("An exception.", start=0, about=["e"]),
+        said("Another.", start=9_000, about=["e"]),
+        links=[("e", "table", "dw.loans")],
+    )
     monkeypatch.setattr(module, "MOST_CHARACTERS", 320)
     given = given_rules(snapshot(), ["dw.loans"], [About(handbook(pad=100), (2,)), About(page)])
     said_of = {
@@ -402,6 +416,59 @@ def test_what_the_question_is_of_is_given_before_the_rest_of_any_document(monkey
         "Timely returns over completed loans",
         "A second scan moves nothing",
     ]
+
+
+def leave(count: int = 6) -> Sheet:
+    """Rules of staff leave, one of them naming a branch as the loans do."""
+    return sheet(
+        "leave",
+        said("Each branch keeps its own calendar.", about=["e"]),
+        *(said(f"Leave rule {i}.") for i in range(count)),
+        links=[("e", "table", "dw.loans")],
+    )
+
+
+def test_a_document_of_other_matters_takes_no_room_the_ones_of_the_question_need(monkeypatch):
+    book = handbook()
+    rest = sum(len(s.text) for s in book.said)
+    monkeypatch.setattr(module, "MOST_CHARACTERS", rest + 40)
+    # Shorter than what the handbook has left, and about the tables by one statement of seven:
+    # the handbook, half of it to the point, is given whole before it.
+    given = given_rules(snapshot(), ["dw.loans"], [About(leave()), About(book, (2,))])
+    assert [g["says"] for g in given if g["document"] == "book.md"] == [s.text for s in book.said]
+    assert [g["says"] for g in given if g["document"] == "leave.md"] == [
+        "Each branch keeps its own calendar."
+    ]
+    # Of nothing known to be of the question, the whole or nothing.
+    apart = [sheet("leave", *leave().said)]
+    given = given_rules(snapshot(), ["dw.loans"], [About(book, (2,))], apart)
+    assert {g["document"] for g in given} == {"book.md"}
+
+
+def test_what_fits_of_a_document_is_its_rules_before_what_bears_on_nothing_and_its_facts(
+    monkeypatch,
+):
+    pages = sheet(
+        "d",
+        said("The desk is on the left.", "fact"),
+        said("Vans are washed on Mondays."),
+        said("The figure is a count.", "metric", word="Figure"),
+        said("A return is a scan.", "definition", word="Return", segment=3),
+        said("A second scan moves nothing.", segment=4),
+        said("Ask the desk.", segment=5),
+    )._replace(read=frozenset({1, 4}), bears=((3, 4),))
+
+    def given(most: int) -> list[int]:
+        monkeypatch.setattr(module, "MOST_CHARACTERS", most)
+        found = given_rules(snapshot(), ["dw.loans"], [About(pages, (2,))])
+        return [i for i, s in enumerate(pages.said) if s.text in words(found)]
+
+    sizes = [len(s.text) for s in pages.said]
+    order = [2, 3, 4, 5, 1, 0]
+    for n in range(1, len(order) + 1):
+        assert given(sum(sizes[i] for i in order[:n])) == sorted(order[:n])
+    # As the document goes on: what comes after one that does not fit waits for it.
+    assert given(sizes[2] + sizes[3] - 1) == [2]
 
 
 def test_what_nothing_places_is_given_last_each_only_whole(monkeypatch):

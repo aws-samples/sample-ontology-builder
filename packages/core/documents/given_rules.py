@@ -16,14 +16,18 @@ its words come nearest to, what is linked to these tables), each with all it is 
 finance note which money is in it (2026-12-24: of 36 questions over six businesses, 6 were
 asked back for the part another document states, the handbook having taken all the room). The
 rules of everything a document defines come with the first thing taken from it. A rule whose
-bearing was not read is given where it stands beside one of those. Then the rest of each
-document about the question's tables that fits whole, in the document's order, but what is
-known to be about other tables alone; then each document nothing ties to any table that fits:
-what it is about is not known, never known to be something else.
+bearing was not read is given where it stands beside one of those. Then the rest, but what is
+known to be about other tables alone. First comes the document most of which is known to be of
+the question, to its point or about its tables, as much of it as fits, its rules before its
+facts: beside the questions of six businesses the documents they needed were 42% to 100% so,
+those of other matters (staff leave, safety on site) at most 15%. One nothing of which is known
+to be is given whole or not at all, those about the question's tables before those nothing ties
+to any table: what such a one is about is not known, never known to be something else.
 """
 
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
+from functools import partial
 from typing import Any, NamedTuple
 
 from core.documents.evidence import DocumentEvidence
@@ -136,23 +140,32 @@ def given_rules(
     asked, left = set(tables), MOST_CHARACTERS
     sheets = [*(sheet for sheet, _ in about), *unplaced]
     here: list[set[int]] = []
+    of_them: list[set[int]] = []
     for n, sheet in enumerate(sheets):
         # Of a document nothing places, nothing is known to be about other tables.
         places = _places(snapshot, sheet) if n < len(about) else {}
         here.append({i for i, s in enumerate(sheet.said) if _here(s, places, asked)})
+        of_them.append({i for i in here[n] if _tables_of(sheet.said[i], places) & asked})
     chosen: list[set[int]] = [set() for _ in sheets]
     for n, i in _to_the_point(snapshot, sheets, here, [found for _, found in about]):
         size = len(sheets[n].said[i].text)
         if i in here[n] and i not in chosen[n] and size <= left:
             chosen[n].add(i)
             left -= size
-    # The rest of each that fits, the shortest first: a page of exceptions is not crowded out
-    # by its handbook.
+    # Then the rest, first of the document most of which is known to be of the question: the
+    # rules of staff leave take no room a handbook's own are left out for.
+    share = [len(chosen[n] | of_them[n]) / max(1, len(here[n])) for n in range(len(sheets))]
     more = [_length(sheets[n], here[n] - chosen[n]) for n in range(len(sheets))]
-    for n in sorted(range(len(sheets)), key=lambda n: (n >= len(about), more[n])):
+    for n in sorted(range(len(sheets)), key=lambda n: (-share[n], n >= len(about), more[n])):
         if more[n] <= left:
             chosen[n] = here[n]
             left -= more[n]
+        elif share[n]:
+            for i in sorted(here[n] - chosen[n], key=partial(_rest_first, sheets[n])):
+                if len(sheets[n].said[i].text) > left:
+                    break
+                chosen[n].add(i)
+                left -= len(sheets[n].said[i].text)
     return [
         entry
         for sheet, kept in zip(sheets, chosen, strict=True)
@@ -277,6 +290,16 @@ def _to_the_point(
     yield from sorted(near, key=lambda at: (near[at], at))
 
 
+def _rest_first(sheet: Sheet, at: int) -> tuple[int, int]:
+    """The order a document is given in where not all of it fits: what defines and rules,
+    then the rules read to bear on nothing it defines, then its facts, each as it says them."""
+    said = sheet.said[at]
+    if said.kind not in RULE_KINDS:
+        return 2, at
+    idle = at in sheet.read and at not in sheet.every and not any(r == at for _, r in sheet.bears)
+    return int(idle and not said.term), at
+
+
 def _gap(one: Said, other: Said) -> int | None:
     """How far apart two statements stand in their page's text; None for two that are not
     beside each other."""
@@ -284,9 +307,13 @@ def _gap(one: Said, other: Said) -> int | None:
     return apart if one.segment == other.segment and apart <= BESIDE else None
 
 
+def _tables_of(said: Said, places: dict[str, set[str]]) -> set[str]:
+    return set().union(*(places.get(node, set()) for node in said.about))
+
+
 def _here(said: Said, places: dict[str, set[str]], asked: set[str]) -> bool:
     """A statement but for one of other tables alone."""
-    of = set().union(*(places.get(node, set()) for node in said.about))
+    of = _tables_of(said, places)
     return not of or bool(of & asked)
 
 
