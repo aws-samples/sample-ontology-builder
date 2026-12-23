@@ -14,9 +14,14 @@ the documents' definitions they are read with (document_definitions.scoped):
   restricted table themselves (its key, a column referring to it).
 - A metric, a term or a definition naming a value kept from them by a condition or by a code's
   name, and a named thing of a concept a rule is of, are left out whole: cut to a part, one
-  would say another thing. So is a term or a definition that is of the very name of one, or
-  says one in what it says; a term that points at the person's own rows, without that meaning.
-  What a metric is called is no reason: it counts the rows they read.
+  would say another thing. Of the others, what one counts decides, not the words it is said in:
+  a metric, a term that points at something and a definition read onto the tables count the
+  rows the person reads ("순이익: 영업이익에서 법인세를 뺀 값", to one kept from the 영업
+  department).
+- A definition nothing of the data is read by tells what a document says of a thing. Of the
+  things whose rows the rules keep (a store: RowNames.of_rows), one that names another's is
+  none of theirs; of anything else, its words are the whole project's, as a term's are that
+  points at nothing. One of either that is of the very name of another's is not shown.
 - Of any item, a description naming one is not shown, nor another word for it that does.
 - Where the names of a rule's values are in a column of their own (a store's name beside its
   key), whose name each is is not known: every one the sample holds is another's, a
@@ -99,16 +104,11 @@ def _own(word: str, forms: Mapping[str, TextForm]) -> list[str]:
 
 
 def _is_another(names: RowNames, word: str, forms: Mapping[str, TextForm]) -> bool:
-    """Whether a term or a definition is of the very name of a value kept from the person. By
-    its name in another language only where no table, column or metric is called so ("매출",
-    in English "Sales", is not the Sales department)."""
-    others = names.of_others
-    if others.named(word):
-        return True
-    return any(
-        others.named(f.label) and not names_said(names.longer).named(f.label)
-        for f in forms.values()
-    )
+    """Whether a term or a definition is of the very name of a value kept from the person, in
+    any language: a name no table, column or metric they see is called by ("Sales", an amount,
+    is not the Sales department)."""
+    others, longer = names.of_others, names_said(names.longer)
+    return any(others.named(x) and not longer.named(x) for x in _own(word, forms))
 
 
 def values_kept(names: RowNames, table: str, column: str, values: Iterable[str]) -> bool:
@@ -138,6 +138,17 @@ def _said_values(part: Any, table: str = "") -> Iterable[tuple[str, str, list[st
         yield from _said_values(each, table)
 
 
+def _reads(part: Any) -> bool:
+    """Whether a stored definition is read onto the data: a part of it names a table."""
+    if isinstance(part, list):
+        return any(_reads(each) for each in part)
+    if not isinstance(part, Mapping):
+        return False
+    return bool(isinstance(part.get("table"), str) and part["table"]) or any(
+        _reads(each) for each in part.values()
+    )
+
+
 def with_documents_names(names: RowNames, held: Iterable[Any]) -> RowNames:
     """`names` with what the documents' definitions (`held`) call the values of the columns
     the rules are of."""
@@ -153,17 +164,26 @@ def with_documents_names(names: RowNames, held: Iterable[Any]) -> RowNames:
 
 
 def definition_kept(names: RowNames, definition: Any) -> bool:
-    """Whether a document's definition says nothing of the rows kept from the person: by no
-    value a condition of it or a code it names holds, by its word, their very name, nor in
-    what it says. A longer word than such a name ("영업일" beside 영업) is no saying of it."""
-    read = [definition.structure, definition.calculation and definition.calculation.held]
+    """Whether a document's definition is one the person may be read with: by no value a
+    condition of it or a code it names holds. Read onto the tables by none, it is theirs
+    whatever words it is said in. Read by nothing, it is not where it is of the very name of
+    another's (a figure of that name is a figure), nor where it is of the things the rules
+    keep the rows of and names another's. A longer word than such a name ("영업일" beside 영업)
+    is no saying of it."""
+    held = definition.calculation and definition.calculation.held
+    read = [definition.structure, held]
     if not all(values_kept(names, *said) for part in read for said in _said_values(part)):
         return False
-    if _is_another(names, definition.word, definition.i18n):
+    if any(_reads(part) for part in read):
+        return True
+    if definition.kind != "metric" and _is_another(names, definition.word, definition.i18n):
         return False
-    said = [definition.meaning, definition.formula, *definition.quotes]
+    if names.of_rows.isdisjoint(definition.concepts):
+        return True
+    called = _own(definition.word, definition.i18n)
+    said = [*called, definition.meaning, definition.formula, *definition.quotes]
     said += [f.description for f in definition.i18n.values()]
-    return not says_another(names, *said, of=_own(definition.word, definition.i18n))
+    return not says_another(names, *said, of=called)
 
 
 def _called(items: Iterable[Any]) -> frozenset[str]:
@@ -196,14 +216,20 @@ def definitions_kept(
 
 def term_kept(names: RowNames, term: TermKnowledge) -> TermKnowledge | None:
     """The term as the person may read it: one of a condition on a value kept from them, of
-    such values alone, or of the very name of one, is none of theirs, as one read through a
-    table kept from them is. One whose meaning names one is told by what it points at, its
-    conditions and values all theirs, without that meaning; a term of its meaning alone is
-    none of theirs. A default the project counts by holds for everyone, whatever it names."""
+    such values alone or of a relation to a thing of one's name is none of theirs, as one
+    read through a table kept from them is. One of their values beside others' is told of
+    theirs, where its words name none of the rest.
+    One that points at nothing is not theirs where it is of the very name of another's, and
+    one adopted from a document's definition only as that is (definition_kept). A default the
+    project counts by holds for everyone, whatever it names."""
     if term.default_scope or term.default_filter:
         return term
     structure = term.structure.model_dump(mode="json") if term.structure else None
     if not all(values_kept(names, *said) for said in _said_values(structure)):
+        return None
+    # A named thing it is told by ("near the Harbour store") is one of the rows too.
+    related = [r.target for r in term.structure.relations] if term.structure else []
+    if any(_is_another(names, said, {}) for said in related):
         return None
     refers: list[TermRef] = []
     for ref in term.refers:
@@ -214,24 +240,25 @@ def term_kept(names: RowNames, term: TermKnowledge) -> TermKnowledge | None:
                 continue
             ref = ref.model_copy(update={"values": left})
         refers.append(ref)
-    if (term.refers and not refers) or _is_another(names, term.term, term.i18n):
+    if term.refers and not refers:
         return None
-    called, told = _own(term.term, term.i18n), term.model_copy(update={"refers": refers})
-    # What its structure keeps in words, and the document's it was adopted from: said whole.
-    read, form = term.document_definition or {}, term.structure
-    words = [
-        *(form.unmapped if form else ()),
-        *(r.target for r in (form.relations if form else ())),
-    ]
-    words += [read.get("meaning") or "", read.get("formula") or "", *(read.get("quotes") or ())]
-    if says_another(names, *words, of=called):
+    if not (_reads(structure) or refers) and _is_another(names, term.term, term.i18n):
         return None
-    if says_another(names, term.meaning, *(f.description for f in term.i18n.values()), of=called):
-        if refers != term.refers or not (form or any(r.values for r in refers)):
+    if term.document_definition is not None and not definition_kept(names, _adopted(term)):
+        return None
+    if refers != term.refers:
+        said = [term.meaning, *(f.description for f in term.i18n.values())]
+        if says_another(names, *said, of=_own(term.term, term.i18n)):
             return None
-        bare = {k: f.model_copy(update={"description": ""}) for k, f in term.i18n.items()}
-        told = told.model_copy(update={"meaning": "", "i18n": bare})
-    return _worded(names, told)
+    others, longer = names.of_others, names_said(names.longer)
+    known = [w for w in term.synonyms if not others.named(w) or longer.named(w)]
+    return term.model_copy(update={"refers": refers, "synonyms": known})
+
+
+def _adopted(term: TermKnowledge) -> Any:
+    from core.knowledge.document_definitions import DocumentDefinition
+
+    return DocumentDefinition.model_validate(term.document_definition)
 
 
 def terms_kept(

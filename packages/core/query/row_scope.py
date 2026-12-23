@@ -129,6 +129,8 @@ class RowNames:
     naming: frozenset[tuple[str, str]]
     # The concepts a rule is of, by their names now.
     concepts: frozenset[str]
+    # Those of the things the values a rule is of name, whichever way it is said (_things).
+    of_rows: frozenset[str] = frozenset()
     # What people call the values kept, and those kept from them: the names a code list, a
     # dictionary or a document gives them, in small letters (said in any: names_said).
     mine: frozenset[str] = frozenset()
@@ -235,6 +237,22 @@ def a_name(said: str) -> bool:
     return len(said.strip()) > 1 and any(c.isalpha() for c in said)
 
 
+def _things(whole: KnowledgeSnapshot, places: Iterable[tuple[str, str]]) -> frozenset[str]:
+    """The concepts of the things the values of these columns name: those a column is the key
+    of (a sale's store_id), or, of none (a store's city), those of its table's own rows."""
+    keyed: dict[tuple[str, str], set[str]] = defaultdict(set)
+    own: dict[str, set[str]] = defaultdict(set)
+    for concept in whole.concepts:
+        for b in concept.bindings:
+            if b.aligned and len(b.columns) == 1:
+                keyed[(b.table, b.columns[0])].add(concept.name)
+            if b.identity:
+                own[b.table].add(concept.name)
+    return frozenset(
+        name for place in places for name in (keyed.get(place) or own.get(place[0], ()))
+    )
+
+
 def _names(
     whole: KnowledgeSnapshot, rows: Sequence[RowScope], found: Mapping[str, Restriction]
 ) -> RowNames:
@@ -282,6 +300,7 @@ def _names(
         kept,
         frozenset(naming - set(kept)),
         frozenset(_now_named(whole, r.concept) for r in rows if r.concept),
+        of_rows=_things(whole, ruled),
         holding=frozenset(holding | naming),
     ).calling(called)
 
