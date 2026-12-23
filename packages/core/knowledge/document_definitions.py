@@ -740,14 +740,24 @@ def scoped(
     snapshot: KnowledgeSnapshot, held: Sequence[DocumentDefinition]
 ) -> tuple[KnowledgeSnapshot, list[DocumentDefinition]]:
     """A person's view and the documents' definitions they are read with (for_questions),
-    of what the view holds only (within_view); the terms adopted from one it does not hold
-    are taken out of the view too, their words naming what it reads."""
-    kept = [d for d in for_questions(snapshot, held) if within_view(snapshot, d)]
+    of what the view holds only (within_view) and, for one kept to some rows, naming none of
+    the others (row_values.definition_kept: "2 is the Jeju store, closing in March"); the
+    terms adopted from one not theirs are taken out of the view too, their words naming what
+    it reads."""
+    from core.query.row_values import definition_kept, with_documents_names
+
+    view = snapshot._row_view
+    names = with_documents_names(view.names, held) if view is not None else None
+
+    def theirs(d: DocumentDefinition) -> bool:
+        return within_view(snapshot, d) and (names is None or definition_kept(names, d))
+
+    kept = [d for d in for_questions(snapshot, held) if theirs(d)]
     terms = [
         t
         for t in snapshot.terms
         if t.document_definition is None
-        or within_view(snapshot, DocumentDefinition.model_validate(t.document_definition))
+        or theirs(DocumentDefinition.model_validate(t.document_definition))
     ]
     if len(terms) != len(snapshot.terms):
         snapshot = snapshot.model_copy(update={"terms": terms})

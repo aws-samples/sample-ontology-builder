@@ -29,7 +29,8 @@ from core.knowledge.model import (
 )
 from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules, with_row_rules
 from core.query.recursive_with import named_by_list
-from core.query.row_scope import RowScope, kept_values, row_view
+from core.query.row_scope import RowScope, row_view
+from core.query.row_values import individual_kept, rows_kept, term_kept
 from core.query.sql_reads import Condition, Range, conditions_of, joins_of, ranges_of
 
 # Statements that change something, wherever they appear in the tree.
@@ -778,7 +779,10 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         refers = [r for r in term.refers if ok(r.table, r.column)]
         if term.refers and not refers:
             continue
-        terms.append(term.model_copy(update={"refers": refers}))
+        theirs = term.model_copy(update={"refers": refers})
+        if held is not None and (theirs := term_kept(held.names, theirs)) is None:
+            continue
+        terms.append(theirs)
     terms = _defined_seen(
         terms, ok, {t.term for t in snapshot.terms}, (names, {c.name for c in snapshot.concepts})
     )
@@ -790,7 +794,10 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     individuals = [
         i.model_copy(update={"kind_of": None}) if i.kind_of in hidden else i
         for i in snapshot.individuals
+        if held is None or individual_kept(held.names, i)
     ]
+    # A business meaning is theirs by an item of it they see, never by its name alone.
+    linked = {x.meaning_id for x in (*metrics, *terms, *concepts) if x.meaning_id}
 
     def both(axis) -> bool:
         return ok(axis.table, axis.column) and ok(axis.other_table, axis.other_column)
@@ -806,6 +813,11 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             "shared_domains": [a for a in snapshot.shared_domains if both(a)],
             "unconfirmed_pairs": [a for a in snapshot.unconfirmed_pairs if both(a)],
             "code_domains": domains,
+            "code_sets": [
+                s.model_copy(update={"columns": [c for c in s.columns if ok(*c.rsplit(".", 1))]})
+                for s in snapshot.code_sets
+                if ok(s.table, s.code_column, *(c for c, _ in s.key), *(s.valid or ()))
+            ],
             "concepts": concepts,
             "concept_relations": relations,
             # An end not said ("") is any concept (edit.py RelationTypeAdd).
@@ -834,6 +846,13 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                 if len(kept := [i for i in c.metrics if i in {m.id for m in metrics}]) > 1
             ],
             "terms": terms,
+            "meanings": [
+                m
+                if m.broader is None or m.broader in linked
+                else m.model_copy(update={"broader": None})
+                for m in snapshot.meanings
+                if m.id in linked
+            ],
             "individuals": individuals,
             # A family combined only where every member and its identity key is seen: one
             # a member of which is kept from them is another family to them (and asked).
@@ -862,8 +881,8 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     # A field a newer release wrote is kept for those who read everything; here it is
     # not decided, so it is not shown.
     seen = _known_only(seen)
-    if scope.rows:
-        seen = _rows_kept(seen, kept_values(snapshot, scope.rows))
+    if held is not None:
+        seen = rows_kept(seen, held)
     for table in seen.tables:
         table._month_clock_hidden = table.id in hidden_clocks
     seen._source_context = None
@@ -872,32 +891,6 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     # One person's view: nothing measured on it is shared (value_probe's kept answers).
     seen._scoped = True
     return seen
-
-
-def _rows_kept(
-    seen: KnowledgeSnapshot, kept: dict[tuple[str, str], frozenset[str]]
-) -> KnowledgeSnapshot:
-    """The view with each ruled column's sampled values and value names of the rows the
-    person may read only: another store's code or name is no value of theirs."""
-    if not kept:
-        return seen
-    tables = []
-    for t in seen.tables:
-        columns = [
-            c.model_copy(
-                update={
-                    "values": [v for v in c.values if v in kept[(t.id, c.name)]],
-                    "value_labels": {
-                        v: label for v, label in c.value_labels.items() if v in kept[(t.id, c.name)]
-                    },
-                }
-            )
-            if (t.id, c.name) in kept
-            else c
-            for c in t.columns
-        ]
-        tables.append(t.model_copy(update={"columns": columns}))
-    return seen.model_copy(update={"tables": tables})
 
 
 def _known_only(value):

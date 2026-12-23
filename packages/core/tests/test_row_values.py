@@ -1,0 +1,337 @@
+"""What a person kept to some rows is told of the others (core.query.row_values): of the
+column a rule is of, what it keeps; of any other column of those tables no sampled value, nor
+the names of their rows; no definition, term or named thing saying one of the others."""
+
+from datetime import UTC, datetime
+from typing import Any
+
+from test_query_semantics import column, join, snapshot, table
+
+from core.analysis.json_text import JsonField
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    scoped,
+    with_document_labels,
+)
+from core.knowledge.model import (
+    CodeDomain,
+    CodeSet,
+    Concept,
+    ConceptBinding,
+    DefinitionCondition,
+    DefinitionStructure,
+    Individual,
+    KnowledgeSnapshot,
+    Meaning,
+    MeaningDecision,
+    TermKnowledge,
+    TermRef,
+    TextForm,
+    ValueDynamics,
+    ValueLabel,
+)
+from core.query.firewall import EVERYTHING, DataScope, visible
+from core.query.intent import catalog
+from core.query.row_scope import RowScope
+
+NOW = datetime(2026, 12, 24, tzinfo=UTC)
+STORES = "2 is the Harbour store, 1 the Hill store"
+
+
+def form(said: str) -> TextForm:
+    return TextForm(description=said, origin="generated", basis="b")
+
+
+SHOP = table(
+    "d.shop",
+    [
+        column(
+            "shop_id", "string", "identifier", values=["1", "2"], description=STORES,
+            source_description="the store's number", i18n={"ko": form(STORES)},
+            value_labels={"1": ValueLabel(meaning="Hill"), "2": ValueLabel(display="Harbour")},
+        ),
+        column("manager", "string", "attribute", values=["Kim", "Lee"]),
+    ],
+    role="dimension", key_columns=["shop_id"], description="Our two stores, Hill and Harbour",
+)  # fmt: skip
+CLERK = table(
+    "d.clerk",
+    [
+        column("clerk_id", "string", "code", values=["C1", "C2"],
+               value_labels={"C1": ValueLabel(meaning="Ann"), "C2": ValueLabel(meaning="Bob")}),
+        column("shop_id", "string", "identifier", values=["1", "2"]),
+    ],
+    role="dimension", key_columns=["clerk_id", "dt"], temporal_partition_keys=["dt"],
+)  # fmt: skip
+SALE = table(
+    "d.sale",
+    [
+        column("sale_id", "string", "identifier"),
+        column("shop_id", "string", "identifier", values=["2", "1"]),
+        column("clerk_id", "string", "code", values=["C1", "C2"], code_domain="clerks",
+               value_labels={"C2": ValueLabel(meaning="Bob")}),
+        column("partner", "string", "dimension", values=["Hanbit", "Acme Defense"]),
+        column("stage", "string", "code", values=["W", "L", "X9"],
+               value_labels={"W": ValueLabel(meaning="won"), "L": ValueLabel(meaning="lost")},
+               value_dynamics={v: ValueDynamics(kind="sticky") for v in ("W", "X9")}),
+        column("note", "string", "attribute", json_fields=[
+            JsonField(path=["city"], kind="text", seen=9, values=["Busan"], values_complete=True)]),
+        column("product_id", "string", "identifier", values=["P1"]),
+    ],
+)  # fmt: skip
+PRODUCT = table(
+    "d.product",
+    [
+        column("product_id", "string", "identifier", values=["P1", "P2"]),
+        column("name", "string", "attribute", values=["Kettle", "Lamp"]),
+    ],
+    role="dimension",
+)
+JOINS = [
+    join("d.clerk", "d.shop", ("shop_id", "shop_id")),
+    join("d.sale", "d.shop", ("shop_id", "shop_id")),
+    join("d.sale", "d.clerk", ("clerk_id", "clerk_id")),
+    join("d.sale", "d.product", ("product_id", "product_id")),
+]
+
+
+def term(word: str, *refers: TermRef, **more: Any) -> TermKnowledge:
+    said = {"meaning": word, "source": "person", "added_by": "kim", "added_at": NOW} | more
+    return TermKnowledge(term=word, refers=list(refers), **said)
+
+
+def shop(value: str | list[str], op: str = "=") -> DefinitionStructure:
+    held = DefinitionCondition(table="d.sale", column="shop_id", op=op, value=value)
+    return DefinitionStructure(table="d.sale", conditions=[held])
+
+
+WHOLE: KnowledgeSnapshot = snapshot(
+    [SHOP, CLERK, SALE, PRODUCT],
+    JOINS,
+    terms=[
+        term("harbour sales", structure=shop("2")),
+        term("all but harbour", structure=shop(["2"], "not in")),
+        term("made of it", structure=DefinitionStructure(uses=["harbour sales"])),
+        term("hill sales", structure=shop("1")),
+        term("seaside", TermRef(table="d.shop", column="shop_id", values=["2"])),
+        term("own stores", TermRef(table="d.shop", column="shop_id", values=["1", "2"])),
+        term("Bob's", TermRef(table="d.sale", column="clerk_id", values=["C2"])),
+        term("won deals", TermRef(table="d.sale", column="stage", values=["W"]), meaning_id="m1"),
+        term("ours", TermRef(table="d.sale", column="shop_id", values=["2"]), default_filter=True),
+    ],
+    individuals=[
+        Individual(name="Hill", kind_of="shop"),
+        Individual(name="Pier", kind_of="shop"),
+        Individual(name="harbour", kind_of=None),
+        Individual(name="Spring sale", kind_of=None),
+    ],
+    meanings=[
+        Meaning(
+            id=i,
+            labels={"en": f"meaning {i}"},
+            broader=broader,
+            decision=MeaningDecision(decided_by="kim", decided_at=NOW, evidence=["said"]),
+        )
+        for i, broader in (("m1", "m2"), ("m2", None))
+    ],
+    code_sets=[
+        CodeSet(id=i, name=i, table=t, code_column=c, key=[("grp", "1")], codes=codes, columns=on)
+        for i, t, c, codes, on in (
+            ("team", "d.clerk", "clerk_id", ["C1", "C2"], ["d.sale.clerk_id"]),
+            ("flagships", "d.shop", "shop_id", ["1", "2"], ["d.sale.shop_id", "d.gone.shop_id"]),
+            ("kitchen", "d.product", "product_id", ["P1"], ["d.sale.product_id"]),
+        )
+    ],
+).model_copy(
+    update={
+        "concepts": [
+            Concept(
+                name="shop",
+                label="Store",
+                bindings=[
+                    ConceptBinding(table="d.shop", columns=["shop_id"], identity=True),
+                    ConceptBinding(table="d.clerk", columns=["shop_id"]),
+                    ConceptBinding(table="d.sale", columns=["shop_id"]),
+                ],
+            )
+        ],
+        "code_domains": [
+            CodeDomain(
+                id="clerks", table="d.clerk", code_column="clerk_id", label_column="name",
+                values={"C1": "Ann", "C2": "Bob"},
+            )
+        ],
+    }
+)  # fmt: skip
+HILL = DataScope(rows=(RowScope(concept="shop", values=frozenset({"1"})),))
+
+
+def told(seen: KnowledgeSnapshot, table_id: str, name: str):
+    return next(c for c in seen.table(table_id).columns if c.name == name)
+
+
+def test_a_column_a_rule_is_of_tells_what_it_keeps_alone():
+    seen = visible(WHOLE, HILL)
+    own = told(seen, "d.shop", "shop_id")
+    assert own.values == ["1"] and set(own.value_labels) == {"1"}
+    # Its description names the other store; its comment names none.
+    assert own.description == "" and own.source_description == "the store's number"
+    assert own.i18n["ko"].description == "" and seen.table("d.shop").description == ""
+    assert told(seen, "d.sale", "shop_id").values == ["1"]
+    # The knowledge itself, and a person's of all of it, are as they were.
+    assert visible(WHOLE, EVERYTHING) is WHOLE and told(WHOLE, "d.shop", "manager").values
+
+
+def test_any_other_column_of_their_tables_tells_no_sampled_value_nor_whose_rows():
+    seen = visible(WHOLE, HILL)
+    assert told(seen, "d.shop", "manager").values == []
+    assert told(seen, "d.sale", "partner").values == []
+    # What a code means is not whose it is; a code nobody says the meaning of is a value.
+    stage = told(seen, "d.sale", "stage")
+    assert stage.values == [] and set(stage.value_labels) == set("WL")
+    assert set(stage.value_dynamics) == {"W"}
+    # The names of a restricted table's own rows are its rows': by its key (a daily copy's
+    # beside the day), by a column referring to it, and by the dictionary read from it.
+    assert told(seen, "d.clerk", "clerk_id").value_labels == {}
+    assert told(seen, "d.sale", "clerk_id").value_labels == {}
+    assert seen.code_domains[0].values == {}
+    [city] = told(seen, "d.sale", "note").json_fields
+    assert city.values == [] and city.values_complete is None and city.path == ["city"]
+    # A table no rule reaches is read whole, and told whole.
+    assert told(seen, "d.product", "name").values == ["Kettle", "Lamp"]
+    said = str(catalog(seen))
+    for kept_from_them in ("Harbour", "Lee", "Acme", "Bob", "X9", "Busan"):
+        assert kept_from_them not in said, kept_from_them
+    assert "Hill" in said and "Kettle" in said and "Bob" in str(catalog(WHOLE))
+
+
+def test_a_set_of_codes_is_the_person_s_part_of_it():
+    seen = visible(WHOLE, HILL)
+    assert {s.id: (s.codes, s.columns) for s in seen.code_sets} == {
+        "flagships": (["1"], ["d.sale.shop_id"]),
+        "kitchen": (["P1"], ["d.sale.product_id"]),
+    }
+    # One of a table kept from a person whole is none of theirs either.
+    some = DataScope(tables=frozenset({"d.sale", "d.product"}))
+    assert [s.id for s in visible(WHOLE, some).code_sets] == ["kitchen"]
+
+
+def test_a_term_naming_the_others_is_none_of_theirs_nor_one_made_of_it():
+    seen = {t.term: t for t in visible(WHOLE, HILL).terms}
+    assert set(seen) == {"hill sales", "own stores", "won deals", "ours"}
+    assert seen["own stores"].refers[0].values == ["1"]
+    # A default is the project's for everyone: a figure without it would be another.
+    assert seen["ours"].refers[0].values == ["2"]
+
+
+def test_a_named_thing_of_a_ruled_concept_is_theirs_by_a_name_of_what_they_keep():
+    assert [i.name for i in visible(WHOLE, HILL).individuals] == ["Hill", "Spring sale"]
+
+
+def test_a_business_meaning_is_theirs_by_an_item_they_see():
+    [linked] = visible(WHOLE, HILL).meanings
+    assert linked.id == "m1" and linked.broader is None
+    assert visible(WHOLE, DataScope(tables=frozenset({"d.product"}))).meanings == []
+
+
+def test_a_rule_names_its_column_in_any_case():
+    """The SQL reads it in any case; what the knowledge holds of it is found by its name."""
+    rule = RowScope(table="d.sale", column="SHOP_ID", values=frozenset({"1"}))
+    assert told(visible(WHOLE, DataScope(rows=(rule,))), "d.sale", "shop_id").values == ["1"]
+
+
+def _definition(word: str, meaning: str = "", **more: Any) -> DocumentDefinition:
+    structure = {"mapped": True, **more.pop("structure", {})}
+    return DocumentDefinition(
+        word=word, meaning=meaning or word, document_id="plan", document_name="plan.md",
+        candidate_id=word, citations=["document:plan#analysis-1/segment-0"], usable=True,
+        structure=structure, **more,
+    )  # fmt: skip
+
+
+def _label(place: str, value: str, said: str, *aliases: str) -> dict[str, Any]:
+    table_id, name = place.rsplit(".", 1)
+    return {
+        "table": table_id, "column": name, "value": value, "label": said, "aliases": [*aliases],
+    }  # fmt: skip
+
+
+def _is(place: str, value: str | list[str], op: str = "=") -> dict[str, Any]:
+    table_id, name = place.rsplit(".", 1)
+    return {"table": table_id, "column": name, "op": op, "value": value}
+
+
+CLOSING = _definition(
+    "store names",
+    structure={
+        "code_labels": [
+            _label("d.shop.shop_id", "1", "Hill", "Upper"),
+            _label("d.shop.shop_id", "2", "Harbour, closing in March", "Quay"),
+        ]
+    },
+)
+
+
+def _read_with(*held: DocumentDefinition, scope: DataScope = HILL) -> set[str]:
+    return {d.word for d in scoped(visible(WHOLE, scope), [CLOSING, *held])[1]}
+
+
+def test_a_document_s_definition_naming_the_others_is_not_read_with():
+    of_stage = {"code_labels": [_label("d.sale.stage", "W", "won")]}
+    either = _is("d.sale.shop_id", ["1", "2"], "in")
+    related = {"related_rows": [{"table": "d.sale", "conditions": [either]}]}
+    kept = [
+        _definition("won", structure={"conditions": [_is("d.sale.stage", "W")]}),
+        _definition("hill's", structure={"conditions": [_is("d.sale.shop_id", "1")]}),
+        _definition("stage names", structure=of_stage),
+        _definition("per store", structure={"table": "d.sale", "column": "shop_id"}),
+        _definition("upper hill", "Sales of the Hill store, also called Upper"),
+    ]
+    left = [
+        _definition("harbour's", structure={"conditions": [_is("d.sale.shop_id", "2")]}),
+        _definition("not harbour's", structure={"conditions": [_is("d.sale.shop_id", "2", "!=")]}),
+        _definition("both", structure=related),
+        _definition("clerks", structure={"code_labels": [_label("d.clerk.clerk_id", "C1", "Ann")]}),
+        # By no condition: in its words, by the name a document gives it.
+        _definition("closing stock", "What is left in the Quay store"),
+        _definition("closing stock 2", "Stock", i18n={"ko": form("QUAY 재고")}),
+        _definition("closing stock 3", "Stock", quotes=["the harbour, closing in march"]),
+    ]
+    assert _read_with(*kept, *left) == {d.word for d in kept}
+    # Kept to some tables and to no rows, or to nothing: as they were.
+    tables = DataScope(tables=frozenset(t.id for t in WHOLE.tables))
+    assert _read_with(*kept, *left, scope=tables) == {d.word for d in [CLOSING, *kept, *left]}
+
+
+def test_a_term_adopted_from_a_definition_naming_the_others_leaves_their_view():
+    taken = [
+        term(word, document_definition=_definition(word, meaning).model_dump(mode="json"))
+        for word, meaning in (("quay stock", "Stock of the Quay store"), ("stock", "What is left"))
+    ]
+    whole = WHOLE.model_copy(update={"terms": taken})
+    view, _ = scoped(visible(whole, HILL), [CLOSING])
+    assert [t.term for t in view.terms] == ["stock"]
+
+
+def test_no_name_a_document_gives_another_store_is_shown_beside_a_code():
+    bare = WHOLE.model_copy(
+        update={
+            "tables": [
+                t.model_copy(
+                    update={
+                        "columns": [
+                            c.model_copy(update={"value_labels": {}, "description": ""})
+                            for c in t.columns
+                        ]
+                    }
+                )
+                for t in WHOLE.tables
+            ]
+        }
+    )
+    for scope, expected in ((EVERYTHING, {"1", "2"}), (HILL, set())):
+        view = visible(bare, scope)
+        view._document_definitions = (
+            [CLOSING] if scope == EVERYTHING else scoped(view, [CLOSING])[1]
+        )
+        assert set(told(with_document_labels(view), "d.shop", "shop_id").value_labels) == expected

@@ -66,8 +66,10 @@ def _places(snapshot: KnowledgeSnapshot, rule: RowScope) -> list[tuple[str, str]
     key alike (an aligned binding of one column), a table's on that table's own column."""
     if rule.table:
         table = next((t for t in snapshot.tables if t.id == rule.table), None)
-        columns = {c.name.lower() for c in table.columns} if table else set()
-        return [(rule.table, rule.column)] if rule.column.lower() in columns else []
+        # As the knowledge writes it: what it holds of the column is found by its name.
+        columns = {c.name.lower(): c.name for c in table.columns} if table else {}
+        column = columns.get(rule.column.lower())
+        return [(rule.table, column)] if column is not None else []
     name = _now_named(snapshot, rule.concept)
     concept = next((c for c in snapshot.concepts if c.name == name), None)
     known = {t.id for t in snapshot.tables}
@@ -108,6 +110,24 @@ class Restriction:
 
 
 @dataclass(frozen=True)
+class RowNames:
+    """What a person's rules keep and keep from them, as the whole knowledge names it: read
+    by what it says to them (row_values)."""
+
+    # (table, column) -> the values they may see of each column a rule is of (kept_values).
+    kept: Mapping[tuple[str, str], frozenset[str]]
+    # The other columns whose values are rows of a restricted table themselves: its key, and
+    # those referring to it. Which of them the person may read is not known.
+    naming: frozenset[tuple[str, str]]
+    # The concepts a rule is of, by their names now.
+    concepts: frozenset[str]
+    # What the values kept are called, and those kept from them: codes, and the names a code
+    # list, a dictionary or a document gives them, in small letters.
+    mine: frozenset[str]
+    others: frozenset[str]
+
+
+@dataclass(frozen=True)
 class RowView:
     """The restrictions of a person's rules as the whole knowledge holds them, kept on the
     view they see of it (KnowledgeSnapshot._row_view, firewall.visible): a concept, a column
@@ -120,6 +140,7 @@ class RowView:
     fenced: frozenset[str]
     # Of each restricted table, seen or not: (its source, database, name).
     places: Mapping[str, tuple[str, str, str]]
+    names: RowNames
 
     def of(self, rows: Sequence[RowScope]) -> bool:
         """Whether `rows` are the rules this was worked out for."""
@@ -138,7 +159,54 @@ def row_view(whole: KnowledgeSnapshot, rows: tuple[RowScope, ...]) -> RowView | 
         return kept  # a view seen again as the same person sees it
     found, fenced = restrictions(whole, rows)
     places = {t.id: (t.source_id, t.database, t.name) for t in whole.tables if t.id in found}
-    return RowView(rows, dict(whole.table_aliases), found, frozenset(fenced), places)
+    names = _names(whole, rows, found)
+    return RowView(rows, dict(whole.table_aliases), found, frozenset(fenced), places, names)
+
+
+def a_name(said: str) -> bool:
+    """Whether a value or a label can be told in a text: two characters or more, one of them
+    a letter ("2" is in any)."""
+    return len(said.strip()) > 1 and any(c.isalpha() for c in said)
+
+
+def _names(
+    whole: KnowledgeSnapshot, rows: Sequence[RowScope], found: Mapping[str, Restriction]
+) -> RowNames:
+    kept = kept_values(whole, rows)
+    naming: set[tuple[str, str]] = set()
+    for j in whole.joins:
+        if j.parent_table in found and len(j.pairs) == 1:
+            [(column, key)] = j.pairs
+            naming |= {(j.child_table, column), (j.parent_table, key)}
+    lists = {d.id: d.values for d in whole.code_domains}
+    of_rows = {d.id for d in whole.code_domains if d.table in found}
+    naming |= {(t.id, c.name) for t in whole.tables for c in t.columns if c.code_domain in of_rows}
+    mine: set[str] = set()
+    others: set[str] = set()
+    for t in whole.tables:
+        if t.id not in found:
+            continue
+        # A daily copy's rows are named by its key beside the day.
+        own = [c for c in t.key_columns if c not in t.temporal_partition_keys]
+        if len(own) == 1:
+            naming.add((t.id, own[0]))
+        for c in t.columns:
+            if (values := kept.get((t.id, c.name))) is None:
+                continue
+            listed = lists.get(c.code_domain or "", {})
+            for value in {*values, *c.values, *c.value_labels, *listed}:
+                label = c.value_labels.get(value)
+                called = {value, listed.get(value, "")}
+                called |= {label.meaning, label.display} if label else set()
+                into = mine if value in values else others
+                into |= {x.strip().lower() for x in called if a_name(x)}
+    return RowNames(
+        kept,
+        frozenset(naming - set(kept)),
+        frozenset(_now_named(whole, r.concept) for r in rows if r.concept),
+        frozenset(mine),
+        frozenset(others - mine),
+    )
 
 
 def rule_reads(
