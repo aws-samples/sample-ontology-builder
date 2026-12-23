@@ -626,6 +626,35 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
     def seen(table: Any, *names: Any) -> bool:
         return table in columns and all(n in columns[table] for n in names if n)
 
+    if definition.calculation and (pair := definition.calculation.pair):
+        # The original subject average does not itself reference the link table.
+        # The document also names these keys, even for a request without grouping.
+        from core.knowledge.json_columns import field_names
+
+        raw = definition.calculation.held or {}
+        measures = raw.get("measures")
+        if (
+            not isinstance(measures, list)
+            or len(measures) != 1
+            or not isinstance(measures[0], dict)
+        ):
+            return False
+        value = measures[0].get("column")
+        parent = next((t for t in snapshot.tables if t.id == raw.get("table")), None)
+        edge = next((j for j in snapshot.joins if j.id == pair.relation), None)
+        if (
+            edge is None
+            or parent is None
+            or parent.id != edge.parent_table
+            or not isinstance(value, str)
+            or not (seen(parent.id, value) or value in field_names(parent))
+            or edge.child_table != pair.words.table
+            or edge.pairs != [(pair.words.subject_reference, pair.subject_key)]
+            or not seen(edge.child_table, pair.words.subject_reference, pair.words.group_key)
+            or not seen(edge.parent_table, pair.subject_key)
+        ):
+            return False
+
     s: dict[str, Any] = definition.structure or {}
     if s.get("table") and not seen(s["table"], s.get("column")):
         return False

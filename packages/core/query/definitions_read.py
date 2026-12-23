@@ -88,6 +88,10 @@ def definition_digest(d: DocumentDefinition) -> str:
     _SAID_BY, and what was made of it, _MADE_OF), whatever order its fields were written
     in."""
     said = d.model_dump(mode="json", exclude=set(_SAID_BY | _MADE_OF))
+    # A change of grouping semantics can alter the answer even when the
+    # summary and the scalar formula are identical. Older unpaired digests stay stable.
+    if d.calculation and d.calculation.pair:
+        said["pair"] = d.calculation.pair.model_dump(mode="json")
     return _digest(json.dumps(said, sort_keys=True, ensure_ascii=False))
 
 

@@ -5,7 +5,6 @@ today's row counts. The preview is local to one query: never store the rewritten
 definition in place of its original, or apply it to another breakdown.
 """
 
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -16,6 +15,7 @@ from core.knowledge.proposal_identity import fingerprint
 from core.query.document_calculation import as_read
 from core.query.held import DOCUMENT_PREFIX, HeldDefinition, split_tag
 from core.query.join_contract import VERSION, signature
+from core.query.pair_evidence import identifies
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.held import HeldRefused, collapsed, placed
 from core.query.spec import ColumnRef, Dimension, Expression, InnerQuery, Measure, QuerySpec
@@ -180,27 +180,20 @@ def _verified_pair(
     others: Sequence[DocumentDefinition],
     words: PairWords,
 ) -> tuple[PairBinding, PairPreview] | None:
-    link = next((t for t in view.tables if t.id == words.table), None)
+    read = definition.calculation
     if (
-        link is None
-        or words.quote not in definition.quotes
+        words.quote not in definition.quotes
         or len(words.quote) >= QUOTED
-        or any(
-            not name
-            or not re.search(
-                rf"(?<![\w.]){re.escape(link.name)}\.{re.escape(name)}(?![\w.])", words.quote
-            )
-            for name in (words.subject_reference, words.group_key)
-        )
+        or not read
+        or not read.held
+        or not identifies(view, read.held.get("table", ""), words)
     ):
-        return None
-    if not definition.calculation or not definition.calculation.held:
         return None
     links = [
         edge
         for edge in view.joins
         if edge.child_table == words.table
-        and edge.parent_table == definition.calculation.held.get("table")
+        and edge.parent_table == read.held.get("table")
         and len(edge.pairs) == 1
         and edge.pairs[0][0] == words.subject_reference
     ]

@@ -219,6 +219,10 @@ class Reading(BaseModel):
     measures: list[Aggregate] = Field(
         default=[], description="of measures: its aggregates, the definition's number last"
     )
+    repeat_weight: Literal["unchanged", "increases", "unspecified"] | None = Field(
+        default=None,
+        description="Only when check_repeats is true: effect on one subject's weight in its group.",
+    )
     pair: PairWords | None = Field(
         default=None,
         description="Explicitly once per subject per group. Omit for ordinary grouping.",
@@ -287,7 +291,7 @@ def read(
     first = _once(ask, view, d, named)
     if first.held is None:
         return first
-    second = _once(ask, view, d, named)
+    second = _once(ask, view, d, named, check_repeats=first.pair is not None)
     if second.held is None:
         return second
     a, b = (HeldDefinition.model_validate(x.held) for x in (first, second))
@@ -354,6 +358,8 @@ def _once(
     view: KnowledgeSnapshot,
     d: DocumentDefinition,
     named: Sequence[DocumentDefinition],
+    *,
+    check_repeats: bool = False,
 ) -> ReadCalculation:
     """One reading, its faults told once."""
     given = {
@@ -364,6 +370,11 @@ def _once(
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": [{"text": json.dumps(given, ensure_ascii=False)}]}
     ]
+    if check_repeats:
+        # The second reader sees neither the first choice nor the keys it picked.
+        messages[0]["content"][0]["text"] = json.dumps(
+            {**given, "check_repeats": True}, ensure_ascii=False
+        )
     faults: list[Fault] = []
     for attempt in range(2):
         wrote = ask(messages)
@@ -371,6 +382,11 @@ def _once(
             return ReadCalculation(why="unwritten")
         found = held_to_words(view, d, named, wrote)
         if isinstance(found, ReadCalculation):
+            if found.pair is not None:
+                # A repeated first answer cannot itself confirm the counterfactual.
+                effect = wrote.get("repeat_weight")
+                if effect != ("unchanged" if check_repeats else None):
+                    return ReadCalculation(why="pair_weight_unconfirmed")
             return found
         faults = found
         if attempt == 0:

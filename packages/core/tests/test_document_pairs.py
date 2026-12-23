@@ -187,7 +187,7 @@ def linked():
     from core.knowledge.model import TermKnowledge
     from core.query.spec import Dimension, QuerySpec
 
-    view, d = extracted(record(), record())
+    view, d = extracted(record(), record() | {"repeat_weight": "unchanged"})
     assert d.calculation.pair and d.calculation.pair.words.quote == QUOTE
     view._document_definitions = [DocumentDefinition.model_validate_json(d.model_dump_json())]
     view.terms = [
@@ -303,3 +303,119 @@ def test_conflicting_binding_and_extra_filter_are_not_ignored():
     d = view._document_definitions[0]
     view._document_definitions.append(d.model_copy(update={"calculation": None}))
     assert read_held(view, spec, "", may_send_back=False).refused
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [
+        ("en", "Catalog item", "Stock room", "Count every Catalog item once per Stock room."),
+        ("ko", "자재 식별자", "창고 번호", "'창고 번호'별로 '자재 식별자'를 한 번만 반영한다."),
+        ("ja", "商品番号", "倉庫番号", "「倉庫番号」ごとに「商品番号」を一度だけ数える。"),
+    ],
+)
+def test_confirmed_pair_by_catalog_names(terms):
+    from test_calculation_reading import Writes
+
+    from core.knowledge.forms import basis
+    from core.knowledge.model import TextForm
+    from core.query.document_calculation import read
+    from core.query.pair_evidence import identifies
+
+    lang, a, b, q = terms
+    view, d, _ = example()
+    d = d.model_copy(update={"quotes": [q], "calculation": None})
+    left, right = view.tables[1].columns
+    left.synonyms = [a]
+    right.label = "Storage identifier"
+    translated = TextForm(label=b, origin="edited", basis=basis(right.label, "", []))
+    right.i18n[lang] = translated
+    item = record(q)
+    read_back = read(
+        Writes(item, item | {"repeat_weight": "unchanged"}), "m", view, d, [], "catalog"
+    )
+    assert read_back.pair is not None
+    pair = read_back.pair.words
+    assert identifies(view, "shop.items", pair)
+    translated.needs_review = True
+    assert not identifies(view, "shop.items", pair)
+    translated.needs_review = False
+    right.description = "Updated"
+    assert not identifies(view, "shop.items", pair)
+
+
+def test_ambiguous_aliases_and_overlapping_names_do_not_prove_two_keys():
+    from core.knowledge.document_definitions import PairWords
+    from core.query.pair_evidence import identifies
+
+    view, _, _ = example()
+    left, right = view.tables[1].columns
+    left.label = "Part code"
+    right.label = "Part code group"
+    w = PairWords.model_validate(record("Count each Part code group once.")["pair"])
+    assert not identifies(view, "shop.items", w)
+    w.quote = "Count each Part code only once per Part code group."
+    assert identifies(view, "shop.items", w)
+    view.tables[1].columns.append(
+        column("other", "string", "identifier", synonyms=["Part code group"])
+    )
+    assert not identifies(view, "shop.items", w)
+    view.tables[1].columns.pop()
+    view.tables.append(table("shop.returns", [left, right]))
+    view.joins.append(join("shop.returns", "shop.items", ("item", "sku")))
+    assert not identifies(view, "shop.items", w)
+
+
+def test_second_reading_tests_repetition_without_disclosing_first_answer():
+    import json
+
+    from test_calculation_reading import Writes
+
+    from core.query.document_calculation import read
+
+    view, d, _ = example()
+    d = d.model_copy(update={"quotes": [QUOTE], "calculation": None})
+    first = record()
+    ordinary = {k: v for k, v in first.items() if k != "pair"}
+    client = Writes(first, ordinary)
+    result = read(client, "m", view, d, [], "catalog")
+    assert result.why == "readings_apart" and result.held is None
+    a, b = client.asked
+    one, two = (json.loads(req[0]["content"][0]["text"]) for req in [a, b])
+    assert two.pop("check_repeats") is True
+    assert one == two and "pair" not in two
+    client = Writes(ordinary, ordinary)
+    result = read(client, "m", view, d, [], "catalog")
+    assert result.held and result.pair is None
+    assert client.asked[0] == client.asked[1]
+
+
+def test_hidden_group_keys_remove_the_document_and_changed_pair_expires_cached_answers():
+    from core.knowledge.document_definitions import within_view
+    from core.query.definitions_read import definition_digest
+
+    view, d = extracted(record(), record() | {"repeat_weight": "unchanged"})
+    assert within_view(view, d)
+    no_pair = d.model_copy(deep=True)
+    no_pair.calculation.pair = None
+    assert definition_digest(d) != definition_digest(no_pair)
+    assert definition_digest(no_pair) == definition_digest(
+        d.model_copy(update={"calculation": None})
+    )
+    view.tables[1].columns.pop()
+    assert not within_view(view, d)
+    assert within_view(view, no_pair)
+    view, d = extracted(record(), record() | {"repeat_weight": "unchanged"})
+    view.joins.clear()
+    assert not within_view(view, d)
+    view, d = extracted(record(), record() | {"repeat_weight": "unchanged"})
+    view.tables[0].columns.pop()
+    assert not within_view(view, d)
+
+
+@pytest.mark.parametrize("effect", [None, "increases", "unspecified"])
+def test_repeating_the_first_choice_does_not_verify_weight(effect):
+    quote = "Count each stock.item for every record in stock.location, do not deduplicate."
+    wrong = record(quote)
+    second = wrong if effect is None else wrong | {"repeat_weight": effect}
+    _, d = extracted(wrong, second, quote=quote)
+    assert d.calculation.held is None and d.calculation.why == "pair_weight_unconfirmed"
