@@ -331,6 +331,9 @@ def test_a_second_reading_of_the_word_does_not_hide_what_the_document_said():
         ("en", "Catalog item", "Stock room", "Count every Catalog item once per Stock room."),
         ("ko", "자재 식별자", "창고 번호", "'창고 번호'별로 '자재 식별자'를 한 번만 반영한다."),
         ("ja", "商品番号", "倉庫番号", "「倉庫番号」ごとに「商品番号」を一度だけ数える。"),
+        # Named in a sentence, a particle right after each.
+        ("ko", "자재", "창고", "자재는 창고마다 한 번만 반영한다."),
+        ("ja", "商品", "倉庫", "商品は倉庫ごとに一度だけ数える。"),
     ],
 )
 def test_confirmed_pair_by_catalog_names(terms):
@@ -541,7 +544,7 @@ def entity_link():
         key_verified=True,
     )
     view.tables.append(owner)
-    facts.columns[0].source_description = "Key matching code from registry (FK)."
+    facts.columns[0].source_description = "An item's own number: the registry's code."
     child.columns[0].source_description = "References registry(code)."
     for left, right, a, b in (
         (child, owner, "item", "code"),
@@ -599,9 +602,9 @@ def test_subject_entity_in_a_separate_table_survives_only_while_verified():
         lambda v: v.joins.pop(3),
         lambda v: setattr(v.joins[3].verification, "child_sampled", True),
         lambda v: setattr(v.joins[2], "cardinality", "N:1"),
-        lambda v: setattr(
-            v.tables[0].columns[0], "source_description", "code from registry (not an FK)"
-        ),
+        lambda v: setattr(v.tables[0].columns[0], "source_description", "An item's own code."),
+        lambda v: setattr(v.tables[0].columns[0], "source_description", "As the registry says."),
+        lambda v: setattr(v.tables[0].columns[0], "source_description", "code from registrations"),
         lambda v: setattr(
             v.tables[1].columns[0], "source_description", "References registry(other)."
         ),

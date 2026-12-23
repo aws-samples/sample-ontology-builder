@@ -1001,6 +1001,12 @@ class Measure(BaseModel):
     # Set by the code on a definition's average over rows that repeat its subject.
     repeats: SkipJsonSchema[Repeats | None] = Field(default=None, exclude_if=_unset)
 
+    @model_validator(mode="after")
+    def _weighed_by_the_code(self, info: ValidationInfo) -> Self:
+        if self.repeats is not None and (info.context or {}).get("model"):
+            raise PydanticCustomError("repeats_server_only", "repeats is server-issued")
+        return self
+
 
 class Dimension(BaseModel):
     table: str

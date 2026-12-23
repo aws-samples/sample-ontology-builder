@@ -8,23 +8,20 @@ import re
 from collections import defaultdict
 
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
-from core.query.group_evidence import verified_reference
+from core.query.group_evidence import mentions, verified_reference
 
 
 def _extension(
     view: KnowledgeSnapshot, facts: TableKnowledge, owner: TableKnowledge, key: str
 ) -> bool:
-    """Both primary keys and both directions of the correspondence are measured."""
+    """Both primary keys and both directions of the correspondence are measured, and the
+    facts' key is described as the owner's: its description names that table and its key, in
+    whatever words. Ids that only coincide (every table numbered alike) name neither."""
     if len(facts.key_columns) != 1:
         return False
     fact_key = facts.key_columns[0]
     source = next((c.source_description for c in facts.columns if c.name == fact_key), "")
-    # Accept a structured reference or a source FK annotation naming both keys.
-    table, column = re.escape(owner.name), re.escape(key)
-    if not (
-        re.search(rf"(?<!\w){table}\s*\(\s*{column}\s*\)", source, re.I)
-        or re.search(rf"(?<!\w){column}\s+\w+\s+{table}\s*\(FK\)", source, re.I)
-    ):
+    if not (mentions(source, owner.name) and mentions(source, key)):
         return False
     return all(
         any(

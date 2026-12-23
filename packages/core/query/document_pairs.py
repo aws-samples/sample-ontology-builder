@@ -50,8 +50,8 @@ from core.query.spec import (
     Repeats,
 )
 
-# Rows a question picks by its counted table's own subject or dates: what they say of the
-# subject's rows is not what they say of the link's.
+# Rows a question picks by its counted table's own subject or dates (or one by one,
+# top.rows): what they say of the subject's rows is not what they say of the link's.
 _OF_THE_COUNTED = ("windows", "rows_in", "during", "near", "funnel")
 
 
@@ -477,6 +477,7 @@ def paired_request(
     if (
         any(a.route != average.route for a in averages.values())
         or any(getattr(rows, name, None) for name in _OF_THE_COUNTED)
+        or (rows.top is not None and rows.top.rows)
         or not _dated_by_links(view, spec, rows, average)
     ):
         raise refused

@@ -2,13 +2,22 @@
 as the owner decided, whatever else it asks of the groups (query/document_pairs.py,
 query/plan/repeats.py)."""
 
+import json
+
 import pytest
+from pydantic import ValidationError
 from test_document_pairs import decision, review_example
 from test_query_semantics import column, run
 
 from core.knowledge.document_definitions import DocumentDefinition, for_questions
-from core.query.calculation_review import wordings
-from core.query.document_pairs import how_counted, paired_request, repeat_notes
+from core.query.calculation_review import questions, wordings
+from core.query.document_held import document_id
+from core.query.document_pairs import (
+    how_counted,
+    linked_average,
+    paired_request,
+    repeat_notes,
+)
 from core.query.held import HeldDefinition
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.errors import Unsupported
@@ -236,6 +245,25 @@ def test_what_nobody_settled_beside_the_groups_goes_to_a_later_path(fields):
     assert refused.value.params["field"] == "measures[0].repeats"
 
 
+@pytest.mark.parametrize("policy", ["once", "each"])
+def test_rows_picked_one_by_one_are_the_subjects_never_its_links(policy):
+    view, _, held = decided(policy)
+    with pytest.raises(Unsupported):
+        paired_request(view, asked(held, dimensions=[LINK], top=Top(n=1, rows=True)), held)
+
+
+def test_what_a_repeated_subject_weighs_is_never_the_models_to_write():
+    measure = {"table": "shop.stock", "aggregation": "avg", "column": "units", "label": "Units"}
+    written = {
+        "answerable": True,
+        "measures": [measure | {"repeats": {"subject": "item", "count": "once"}}],
+    }
+    assert QuerySpec.model_validate(written).measures[0].repeats
+    with pytest.raises(ValidationError, match="server-issued"):
+        QuerySpec.model_validate(written, context={"model": True})
+    assert "epeats" not in json.dumps(QuerySpec.model_json_schema())
+
+
 def test_a_period_is_of_the_date_the_question_names_or_the_only_one_there_is():
     from core.query.spec import ColumnRef
 
@@ -421,6 +449,29 @@ def test_a_decision_is_about_the_tables_as_they_were(change):
     else:
         d.calculation.held["measures"][0]["column"] = "kind"
     assert listed(view, d, choice)[0]._weight is None
+
+
+@pytest.mark.parametrize(
+    "warehouse, word, quote, unnamed",
+    [
+        ("창고", "창고별 평균 상품 가치", "창고에 있는 상품 가치의 평균이다.", "상품의 평균이다."),
+        ("倉庫", "倉庫別の平均商品価値", "倉庫にある商品の価値を平均する。", "商品を平均する。"),
+    ],
+)
+def test_a_group_named_with_a_particle_right_after_it_is_asked_about(
+    warehouse, word, quote, unnamed
+):
+    view, d = review_example()
+    next(c for c in view.concepts if c.name == "warehouse").label = warehouse
+    d.word, d.meaning, d.quotes = word, quote, [quote]
+    d.calculation.held.update(id=document_id(d.document_id, word), term=word, words=quote)
+    asks = [{"kind": "repeat_weight", "subject": "item", "group": "Warehouse"}]
+    assert questions(view, d) == asks
+    d._weight = decision(view, d, "once")
+    view._document_definitions = [d]
+    assert linked_average(view, d, [d]) is not None
+    d.quotes = [unnamed]
+    assert not questions(view, d)
 
 
 def test_wordings_are_the_meaning_and_the_quotes_each_apart():
