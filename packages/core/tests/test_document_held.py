@@ -353,3 +353,131 @@ def test_native_square_root_is_preserved_when_composed_into_another_definition()
     assert got.held is not None
     assert got.held.figure.left.sqrt.column.column == "biddepth"
     assert got.held.figure.right.column.column == "askdepth"
+
+
+def _split_record(*, third=False):
+    from test_query_semantics import join
+
+    from core.knowledge.model import Concept, ConceptBinding
+    from core.query.join_contract import JoinVerification, signature
+
+    def part(name, identifier, amount):
+        return table(
+            name,
+            [column(identifier, "string", "identifier"), column(amount, "double", "measure")],
+            key_columns=[identifier],
+            key_verified=True,
+        )
+
+    base = part("c.products", "sku", "price")
+    parts = [part("c.rates", "product", "rate")]
+    if third:
+        parts.append(part("c.fees", "item", "fee"))
+    view = snapshot([base, *parts])
+    bindings = [
+        ConceptBinding(table=base.id, columns=["sku"], identity=True, identity_scope="products")
+    ]
+
+    def link(child, parent):
+        ref, key = child.key_columns[0], parent.key_columns[0]
+        edge = join(child.id, parent.id, (ref, key))
+        edge.parent_unique = edge.inner_safe = True
+        edge.cardinality = "1:1"
+        edge.coverage = 1.0
+        edge.verification = JoinVerification(
+            measured_at=view.created_at,
+            project_id=view.project_id,
+            source_id=child.source_id,
+            signature=signature(edge.pairs, []),
+            child_sampled=False,
+            all_child_rows_matched=True,
+            child_types={ref: "string"},
+            parent_types={key: "string"},
+        )
+        view.joins.append(edge)
+        return edge.id
+
+    for t in parts:
+        bindings.append(
+            ConceptBinding(
+                table=t.id, columns=t.key_columns, join=link(t, base), identity_scope="products"
+            )
+        )
+        if third:
+            link(base, t)
+    view.concepts = [Concept(name="product", label="Product", bindings=bindings)]
+    d = _doc("Cost", "Cost = price * rate" + (" + fee" if third else ""))
+    d.named = [(t.id, t.columns[1].name) for t in view.tables]
+    return view, d
+
+
+@pytest.mark.parametrize("third", [False, True])
+def test_a_verified_split_record_binds_by_concept_and_keeps_its_routes(third):
+    from test_query_semantics import run
+
+    from core.query.document_calculation import alone
+
+    view, d = _split_record(third=third)
+    held = minted(view, d).held
+    assert held and held.figure
+    assert held.table == ("c.products" if third else "c.rates")
+    assert {name for _, name in held.figure.columns()} == {c for _, c in d.named}
+    rows = {"c.products": [("a", 20), ("b", 10)], "c.rates": [("b", 3), ("a", 2)]}
+    if third:
+        rows["c.fees"] = [("a", 1), ("b", 5)]
+    assert run(view, alone(held), rows) == [(38.0 if third else 35.0,)]
+    assert all(
+        edge.id in held.figure.model_dump_json()
+        for edge in view.joins
+        if edge.child_table == held.table
+    )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "ambiguous",
+        "wrong_key",
+        "unmatched",
+        "sampled",
+        "many",
+        "unverified",
+        "scope",
+        "missing_link",
+        "source",
+        "partition",
+        "pending",
+        "number",
+        "reverse",
+    ],
+)
+def test_relationship_coverage_alone_cannot_bind_a_split_record(fault):
+    view, d = _split_record(third=fault == "reverse")
+    edge = view.joins[0]
+    if fault == "ambiguous":
+        view.joins.append(edge.model_copy(update={"id": "another"}))
+    elif fault == "wrong_key":
+        view.concepts[0].bindings[1].columns = ["another"]
+    elif fault == "unmatched":
+        edge.verification.all_child_rows_matched = False
+    elif fault == "sampled":
+        edge.verification.child_sampled = True
+    elif fault == "many":
+        edge.cardinality = "N:1"
+    elif fault == "unverified":
+        view.tables[1].key_verified = False
+    elif fault == "scope":
+        view.concepts[0].bindings[1].identity_scope = "warehouse"
+    elif fault == "missing_link":
+        view.concepts.clear()
+    elif fault == "source":
+        d.named.pop()
+    elif fault == "partition":
+        view.tables[1].latest_partition = {"day": "2025-05-10"}
+    elif fault == "pending":
+        d.pending = ["competing"]
+    elif fault == "number":
+        d.formula = "Cost = (1 - rate) * price, each factor is capped at 1.0"
+    elif fault == "reverse":
+        view.joins.pop()
+    assert minted(view, d).held is None

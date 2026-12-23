@@ -1,7 +1,7 @@
 """A document's formula held as an executable definition for a question saying its word:
 the formula as its segment writes it (DocumentDefinition.formula), read by code with its
 grouping kept (core.knowledge.written_formula), each name bound to a column of numbers of
-one table, checked on small values against the formula as written, and minted into the
+one record, checked on small values against the formula as written, and minted into the
 structure a conversation's definition is (core.query.held.HeldDefinition): a figure on each
 row of that table, referenced by its id from the spec and expanded by the code (plan/
 held.placed). Told "Volatility-Adjusted Spread = \\frac{Spread Percentage}{volmeter \\times
@@ -31,8 +31,8 @@ What is not minted, and why (Minted.why): no formula written; a formula the read
 not read, or whose value differs from the formula as written; words after it saying a
 number it does not (a rule it does not read: "each component is capped at 1.0"); a name
 no column of the catalog is, or that two tables' columns are (which, nobody can tell); a
-column not of numbers; names in more than one table (a figure of one row is of one
-table); a figure of more nodes than one the code computes holds (spec.EXPRESSION_NODES:
+column not of numbers; tables with no verified shared record;
+a figure of more nodes than one the code computes holds (spec.EXPRESSION_NODES:
 figure_too_large, never an error). Each said with its reason, for the measurement of the
 definitions (2026-12-08 audit §12).
 """
@@ -48,7 +48,7 @@ from pydantic import BaseModel
 from core.knowledge.concept_inference import numeric_columns
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.json_columns import field_columns
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot
 from core.knowledge.written_formula import Node, arithmetic_of, checked, evaluate, numbers_of
 from core.query.held import DOCUMENT_PREFIX, HeldDefinition
 from core.query.spec import EXPRESSION_NODES, ColumnRef, Expression
@@ -112,6 +112,81 @@ def document_id(document: str, word: str) -> str:
     return DOCUMENT_PREFIX + hashlib.sha256(key.encode()).hexdigest()[:8]
 
 
+def _same_record(view: KnowledgeSnapshot, tables: set[str]) -> tuple[str, dict[str, str]] | None:
+    """A record split across tables, linked by a single aligned concept.
+
+    One child can supply its own values and its parent's. With multiple children
+    the identity table must also reach every child by the reverse key, with a
+    complete measurement in both directions. Never choose between roles.
+    """
+    from core.query.group_evidence import verified_reference
+
+    by_id = {t.id: t for t in view.tables}
+    if not tables <= by_id.keys():
+        return None
+    edges: dict[tuple[str, str], list[JoinKnowledge]] = {}
+    for edge in view.joins:
+        pair = (edge.child_table, edge.parent_table)
+        if pair[0] in tables and pair[1] in tables:
+            edges.setdefault(pair, []).append(edge)
+
+    def route(source: str, target: str, ref: str, key: str) -> str | None:
+        candidates = edges.get((source, target), [])
+        if len(candidates) != 1:
+            return None
+        join = candidates[0]
+        child, parent = by_id[source], by_id[target]
+        if (
+            join.cardinality != "1:1"
+            or not join.inner_safe
+            or join.coverage != 1
+            or join.pairs != [(ref, key)]
+            or not verified_reference(view, join, parent, child)
+            or not child.key_verified
+            or ([ref] != child.key_columns and [ref] not in child.unique_sets)
+            or [ref] in child.counted_not_unique
+            or [key] in parent.counted_not_unique
+            or child.latest_partition
+            or parent.latest_partition
+        ):
+            return None
+        return join.id
+
+    choices = set()
+    for concept in view.concepts:
+        bindings = [b for b in concept.bindings if b.table in tables and b.aligned]
+        for owner in bindings:
+            if not owner.identity or not owner.identity_scope or len(owner.columns) != 1:
+                continue
+            members = [b for b in bindings if b.identity_scope == owner.identity_scope]
+            if len(members) != len(tables) or {m.table for m in members} != tables:
+                continue
+            key = owner.columns[0]
+            paths = {}
+            root = owner.table
+            for b in members:
+                if b is owner:
+                    continue
+                if b.identity or len(b.columns) != 1 or not b.join:
+                    break
+                ref = b.columns[0]
+                if route(b.table, owner.table, ref, key) != b.join:
+                    break
+                if len(tables) == 2:
+                    root = b.table
+                    paths[owner.table] = b.join
+                elif back := route(owner.table, b.table, key, ref):
+                    paths[b.table] = back
+                else:
+                    break
+            else:
+                choices.add((root, tuple(sorted(paths.items()))))
+    if len(choices) != 1:
+        return None
+    root, routes = choices.pop()
+    return root, dict(routes)
+
+
 def minted(
     snapshot: KnowledgeSnapshot,
     d: DocumentDefinition,
@@ -135,11 +210,34 @@ def minted(
             return Minted(None, "not_number")
         bound[name] = places[0]
     tables = {table for table, _ in bound.values()}
-    if len(tables) != 1:
-        return Minted(None, "tables_apart" if tables else "no_column")
+    if not tables:
+        return Minted(None, "no_column")
+    root = next(iter(tables))
+    routes: dict[str, str] = {}
+    if len(tables) > 1:
+        # A rule in the following clause can reuse a constant of the formula
+        # ("1 - a / b, each component capped at 1"). Check the clause itself.
+        sides = arithmetic_of(d.formula)
+        if len(sides) != 1 or numbers_of(d.formula.partition("=")[2].partition(sides[0])[2]):
+            return Minted(None, "clause_number")
+        if (
+            d.calculation
+            or walk.used
+            or d.negated
+            or d.pending
+            or d.equivalent
+            or d.metrics
+            or d.terms
+            or set(d.named) != set(bound.values())
+        ):
+            return Minted(None, "tables_apart")
+        same = _same_record(snapshot, tables)
+        if same is None:
+            return Minted(None, "tables_apart")
+        root, routes = same
     if node.size() > EXPRESSION_NODES:
         return Minted(None, "figure_too_large")
-    figure = _expression(node, bound)
+    figure = _expression(node, bound, routes)
     if not _same_values(node, figure, bound):
         return Minted(None, "value_differs")
     return Minted(
@@ -147,7 +245,7 @@ def minted(
             id=document_id(d.document_id, d.word),
             term=d.word,
             kind="figure",
-            table=next(iter(tables)),
+            table=root,
             figure=figure,
             # Composed: each part's formula as written after the whole's.
             words="; ".join([d.formula, *(u.formula for u in walk.used)]),
@@ -258,17 +356,25 @@ def _composed(node: Node, parts: dict[str, Node]) -> Node:
     )
 
 
-def _expression(node: Node, bound: dict[str, tuple[str, str]]) -> Expression:
+def _expression(
+    node: Node, bound: dict[str, tuple[str, str]], routes: dict[str, str]
+) -> Expression:
     if node.sqrt is not None:
-        return Expression(sqrt=_expression(node.sqrt, bound))
+        return Expression(sqrt=_expression(node.sqrt, bound, routes))
     if node.number is not None:
         return Expression(number=node.number)
     if node.name is not None:
         table, column = bound[node.name]
-        return Expression(column=ColumnRef(table=table, column=column))
+        return Expression(
+            column=ColumnRef(
+                table=table, column=column, via=[routes[table]] if table in routes else []
+            )
+        )
     assert node.left is not None and node.right is not None and node.op is not None
     return Expression(
-        op=node.op, left=_expression(node.left, bound), right=_expression(node.right, bound)
+        op=node.op,
+        left=_expression(node.left, bound, routes),
+        right=_expression(node.right, bound, routes),
     )
 
 
