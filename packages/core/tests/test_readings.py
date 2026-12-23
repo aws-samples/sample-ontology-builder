@@ -80,7 +80,11 @@ def test_a_ratio_its_writer_names_a_percentage_reads_as_one_unless_made_a_hundre
     )
     assert read("occupancy (%)", first=hundred) == "number"
     plain = hundred.model_copy(update={"expression": Expression.model_validate(column)})
-    assert read("occupancy (%)", first=plain) == "percent"
+    other = Measure(table="d.signup", aggregation="count", label="nights on offer")
+    assert read("occupancy (%)", first=other, second=plain) == "percent"
+    # Over the rows it is a number of, a mean of what those hold: in their unit, not known here
+    # (test_named_percentages).
+    assert read("occupancy (%)", first=plain) == "number"
     # A metric that is a ratio by its definition, and an inner one's average, alike.
     per = QuerySpec(answerable=True, measures=[Measure(metric=PER.id, label="기기당 (%)")])
     assert spec_readings(data, per, ["기기당 (%)"]) == ["percent"]

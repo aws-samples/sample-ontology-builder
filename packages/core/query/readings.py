@@ -15,9 +15,9 @@ subject) is a number: 3 devices per upload is never 300%.
 
 But one its writer names as a percentage, as the question or a document gives it
 ("Occupancy (%)": the nights sold over the nights a room could be), is shown as its name
-says: what it divides are two different things to the knowledge, and its values stood as
-0.76 under "(%)" (2026-12-24). It holds of a figure over another as divided, never of one
-made a hundredfold on its rows already.
+says where what it divides makes it a fraction (named_percentages): two different things to
+the knowledge, its values stood as 0.76 under "(%)" (2026-12-24). A mean of a column kept in
+percent is named so too, and is one already.
 
 A figure over an inner query (spec.over) that is one of an inner figure's values or lies
 among them (their average, least, most, median or percentile, a subject's first or last)
@@ -29,11 +29,11 @@ to a person and to whoever reads the answer for them (as_shown: the review of it
 """
 
 import re
-import unicodedata
 from collections.abc import Sequence
 from typing import Literal
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
+from core.query.named_percentages import fraction, named_percent
 from core.query.spec import FRACTION_PLACES, Condition, InnerQuery, Measure, QuerySpec
 
 Reading = Literal["percent", "number", ""]
@@ -42,10 +42,6 @@ Reading = Literal["percent", "number", ""]
 _Counted = tuple[str, str, frozenset[str]]
 # An outer figure taking an inner query's n-th figure (table "over", column "mN").
 _INNER = re.compile(r"m(\d+)")
-# A name saying its figure is a percentage: it ends in the sign ("Occupancy (%)").
-_NAMED_PERCENT = re.compile(r"%\s*[)\]]?\s*$")
-# A row's number made a hundredfold, or a value read as a hundred (Expression.number).
-_HUNDRED = re.compile(r'"number":100(?:\.0+)?[,}]')
 # Statistics whose value is one of the values or lies among them: of shares, a share.
 _AMONG = frozenset({"avg", "min", "max", "median", "p90", "p95", "p99", "first", "last"})
 
@@ -196,24 +192,6 @@ def _parts(
     return _measure(snapshot, measure, dividing=True), _metric(snapshot, over)
 
 
-def _named_percent(
-    snapshot: KnowledgeSnapshot, label: str, measure: Measure, measures: list[Measure]
-) -> bool:
-    """Whether `label` names a percentage and `measure` is one figure over another as
-    divided (module docstring)."""
-    if not _NAMED_PERCENT.search(unicodedata.normalize("NFKC", label)):
-        return False
-    if measure.derive is None:
-        metric = next((m for m in snapshot.metrics if m.id == measure.metric), None)
-        if not (measure.divide_by or (metric is not None and metric.divide_by)):
-            return False
-        return not _HUNDRED.search(measure.model_dump_json())
-    sides = [measure.derive.of, measure.derive.other]
-    if measure.derive.op != "ratio" or not all(i is not None and i < len(measures) for i in sides):
-        return False
-    return not any(_HUNDRED.search(measures[i].model_dump_json()) for i in sides if i is not None)
-
-
 def _measure_at(spec: QuerySpec, columns: list[str], index: int) -> Measure | None:
     named = next((m for m in spec.measures if m.label == columns[index]), None)
     if named is not None:
@@ -238,10 +216,10 @@ def _reading(
         at = int(taken[1])
         if measure.aggregation not in _AMONG or at >= len(inner.measures):
             return "number"
-        if _named_percent(snapshot, measure.label, inner.measures[at], inner.measures):
+        if named_percent(measure.label) and fraction(snapshot, inner.measures[at], inner.measures):
             return "percent"
         return _reading(snapshot, inner.measures[at], inner, None)
-    if _named_percent(snapshot, measure.label, measure, asked.measures):
+    if named_percent(measure.label) and fraction(snapshot, measure, asked.measures, inner):
         return "percent"
     parts = _parts(snapshot, measure, asked.measures)
     numerator, denominator = parts if parts is not None else (None, None)
