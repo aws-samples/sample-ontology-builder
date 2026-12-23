@@ -30,8 +30,11 @@ from core.query.default_filter import (
 from core.query.path import PathAnswer
 from core.query.plan import answer_rows, compile_plan
 from core.query.spec import (
+    ColumnRef,
     Condition,
+    Derived,
     Dimension,
+    Expression,
     InnerQuery,
     Measure,
     QuerySpec,
@@ -1234,3 +1237,223 @@ def test_the_scope_said_in_another_role_of_the_table_is_not_held_in_this_one_too
     held = with_default_filters(known, direct, "우리 회사가 직접 업로드한 건수")
     assert held.defaulted == []
     assert [(c.column, c.value) for c in held.filters] == [("uploader_customer_id", "c-001")]
+
+
+# A number each row reads of another table (measure.expression): the price of what was sold.
+SALES, LINES, STOCK, GOODS = "dw.sales", "dw.lines", "dw.stock", "dw.goods"
+GIFT = f"{SALES}->{GOODS}=gift"
+PRICED = {
+    GOODS: [
+        ("own", "c-001", 10.0),
+        ("shared", "common", 100.0),
+        ("nobody's", None, 1000.0),
+        ("theirs", "c-002", 7.0),
+    ],
+    # Of c-001: its own thing, a shared one, one of nobody's and one no table lists.
+    SALES: [
+        ("s1", "own", "own", "c-001", 1.0),
+        ("s2", "shared", "own", "c-001", 1.0),
+        ("s3", "nobody's", "own", "c-001", 1.0),
+        ("s4", "own", "shared", "c-002", 1.0),
+        ("s5", "unlisted", "own", "c-001", 1.0),
+    ],
+    LINES: [("l1", "s1", "shared", 2.0), ("l2", "s4", "own", 1.0)],
+    STOCK: [("k1", "own", 3.0), ("k2", "shared", 5.0), ("k3", "theirs", 2.0)],
+}
+
+
+def _priced(*held: str, gifts: bool = False) -> KnowledgeSnapshot:
+    """Goods with a price and an owner, and what refers to them; the default on `held`."""
+
+    def rows(id_: str, *names: str):
+        texts = [column(n, "string", "identifier") for n in names]
+        return table(
+            id_, [*texts, column("qty", "double", "measure")], key_columns=[names[0]]
+        ).model_copy(update={"key_verified": True})
+
+    goods = table(
+        GOODS,
+        [
+            column("sku", "string", "identifier"),
+            column("customer_id", "string", "identifier", label="고객사"),
+            column("price", "double", "measure"),
+        ],
+        role="dimension",
+        key_columns=["sku"],
+        key_verified=True,
+    )
+    joins = [join(t, GOODS, ("sku", "sku")) for t in (SALES, LINES, STOCK)]
+    joins.append(join(LINES, SALES, ("sale_id", "sale_id")))
+    if gifts:
+        gift = join(SALES, GOODS, ("gift_sku", "sku"))
+        joins.append(gift.model_copy(update={"id": GIFT}))
+    return snapshot(
+        [
+            goods,
+            rows(SALES, "sale_id", "sku", "gift_sku", "customer_id"),
+            rows(LINES, "line_id", "sale_id", "sku"),
+            rows(STOCK, "stock_id", "sku"),
+        ],
+        joins,
+        terms=[
+            ours(refers=[TermRef(table=t, column="customer_id", values=["c-001"]) for t in held])
+        ],
+    )
+
+
+def _worth(of: str = SALES, via: str | None = None) -> Measure:
+    price = ColumnRef(table=GOODS, column="price", via=[via] if via else [])
+    number = Expression(
+        op="*",
+        left=Expression(column=ColumnRef(table=of, column="qty")),
+        right=Expression(column=price),
+    )
+    return Measure(table=of, aggregation="sum", expression=number, label="amount")
+
+
+def _count(of: str = SALES) -> Measure:
+    return Measure(table=of, aggregation="count", label="n")
+
+
+def _asked(known: KnowledgeSnapshot, *measures: Measure, **fields) -> tuple[QuerySpec, list]:
+    """The spec the asker's default makes of `measures`, and its rows."""
+    spec = QuerySpec(answerable=True, measures=list(measures), **fields)
+    held = with_default_filters(known, spec, "판매 금액은?")
+    assert with_default_filters(known, held, "판매 금액은?") == held
+    compiled = compile_plan(known, held, today_is=T)
+    ran = [list(r) for r in _ran(loaded(known, PRICED), compiled.sql)]
+    own, _ = answer_rows(compiled, ran)
+    return held, sorted(tuple(_plain(v) for v in r) for r in own)
+
+
+def _told(known: KnowledgeSnapshot, spec: QuerySpec) -> list[str]:
+    return [str(n.params["column"]).split(".")[0] for n in default_filter_notes(known, spec)]
+
+
+@pytest.mark.parametrize("held", [(SALES, GOODS), (GOODS, SALES)])
+def test_the_rows_held_are_the_same_whichever_table_the_default_names_first(held):
+    from core.knowledge.model import MetricKnowledge
+
+    known = _priced(*held)
+    of_sales, rows = _asked(known, _count(), _worth())
+    assert [c.table for c in of_sales.filters] == [SALES] and rows == [(4, 1110)]
+    assert of_sales.measures == [_count(), _worth()]
+    # The lines' worth beside how many there are for each sale: held by the sales, all of it.
+    sales = MetricKnowledge(
+        id=f"{SALES}.n",
+        name="n",
+        label="number of sales",
+        table=SALES,
+        aggregation="count",
+        target_column=None,
+        time_column=None,
+    )
+    known = known.model_copy(update={"metrics": [sales]})
+    for_each = _count(LINES).model_copy(update={"divide_by": sales.id})
+    worth = _worth(LINES, f"{LINES}->{GOODS}")
+    of_lines, rows = _asked(known, worth, for_each)
+    assert [c.table for c in of_lines.filters] == [SALES] and rows == [(200, 0.25)]
+    assert of_lines.measures == [worth, for_each]
+
+
+def test_rows_the_default_holds_are_all_counted_whoever_s_the_thing_they_name_is():
+    """c-001's sales of a shared thing are its sales, and their price is what they sold for."""
+    known = _priced(SALES, GOODS)
+    held, rows = _asked(known, _worth())
+    assert [(c.table, c.column) for c in held.filters] == [(SALES, "customer_id")]
+    assert held.measures == [_worth()] and _told(known, held) == ["sales"]
+    assert rows == [(1110,)]
+    # The count is the one it is alone, beside the amount too: of the thing no table lists too.
+    assert _asked(known, _count())[1] == [(4,)]
+    assert _asked(known, _count(), _worth())[1] == [(4, 1110)]
+    # Of two references to the goods, the one said: no condition of the code's own on them.
+    both = _priced(SALES, GOODS, gifts=True)
+    assert _asked(both, _count(), _worth(via=f"{SALES}->{GOODS}"))[1] == [(4, 1110)]
+    assert _asked(both, _worth(via=GIFT))[1] == [(40,)]
+    # The same for each sale of an inner query.
+    each = InnerQuery(
+        measures=[_worth()],
+        dimensions=[Dimension(table=SALES, column="sale_id", label="sale")],
+    )
+    most = Measure(table="over", aggregation="max", column="m0", label="most")
+    inner, rows = _asked(known, most, over=each)
+    assert [c.table for c in inner.over.filters] == [SALES] and rows == [(1000,)]
+
+
+def test_rows_held_by_another_table_of_the_default_s_are_held_so():
+    # The lines of its sales, held by the sale each is of: a shared thing's line is counted.
+    known = _priced(SALES, GOODS)
+    direct = f"{LINES}->{GOODS}"
+    by_sale = Dimension(table=SALES, column="sale_id", label="sale")
+    held, rows = _asked(known, _worth(LINES, direct), dimensions=[by_sale])
+    assert [c.table for c in held.filters] == [SALES] and rows == [("s1", 200)]
+
+
+def test_rows_the_default_says_nothing_of_are_those_naming_a_thing_of_the_asker_s():
+    """What is counted then is said, and is one count for an amount and what stands beside it:
+    an amount of two sales over the count of five is no price of a sale."""
+    known = _priced(GOODS)
+    held, rows = _asked(known, _worth())
+    assert [(c.table, c.column) for c in held.filters] == [(GOODS, "customer_id")]
+    assert _told(known, held) == ["goods"] and rows == [(20,)]
+    held, rows = _asked(known, _count(), _worth())
+    assert _told(known, held) == ["goods"] and rows == [(2, 20)]
+    each = Measure(label="each", derive=Derived(op="ratio", of=1, other=0))
+    held, rows = _asked(known, _count(), _worth(), each)
+    assert [c.table for c in held.filters] == [GOODS] and rows == [(2, 20, 10)]
+    # The count alone reads no goods: every sale, as nothing says whose they are.
+    held, rows = _asked(known, _count())
+    assert (held.defaulted, held.filters, rows) == ([], [], [(5,)])
+
+
+def test_the_default_is_held_on_the_path_the_number_is_read_on():
+    known = _priced(GOODS, gifts=True)
+    sold = _worth(via=f"{SALES}->{GOODS}")
+    held, rows = _asked(known, _count(), sold)
+    assert [c.via for c in held.filters] == [[f"{SALES}->{GOODS}"]] and rows == [(2, 20)]
+    # Another default on the goods is held on that path too, whichever is placed first.
+    line = ours(refers=[TermRef(table=GOODS, column="sku", values=["own"])]).model_copy(
+        update={"term": "우리 제품"}
+    )
+    two = known.model_copy(update={"terms": [*known.terms, line]})
+    held, rows = _asked(two, _count(), sold)
+    assert [(c.column, c.via) for c in held.filters] == [
+        ("customer_id", [f"{SALES}->{GOODS}"]),
+        ("sku", [f"{SALES}->{GOODS}"]),
+    ]
+    assert rows == [(2, 20)]
+    # Two numbers read on two paths: each of its own things, and the count of neither.
+    given = _worth(via=GIFT)
+    held, rows = _asked(known, _count(), sold, given)
+    assert held.filters == [] and [len(m.filters) for m in held.measures] == [0, 1, 1]
+    assert rows == [(5, 20, 40)] and _told(known, held) == ["goods"]
+    # One number of both: a sale whose thing and gift are both the asker's.
+    prices = [m.expression.right for m in (sold, given)]
+    total = sold.model_copy(
+        update={"expression": Expression(op="+", left=prices[0], right=prices[1])}
+    )
+    held, rows = _asked(known, total)
+    assert [c.via for c in held.filters] == [[f"{SALES}->{GOODS}"], [GIFT]] and rows == [(20,)]
+
+
+def test_other_rows_beside_them_are_counted_as_they_are_alone():
+    """The worth of the asker's things in stock beside how many lines were sold: the lines
+    read no price, and whose goods they are of is not asked of them."""
+    known = _priced(GOODS)
+    held, rows = _asked(known, _worth(STOCK), _count(LINES))
+    assert held.filters == [] and [len(m.filters) for m in held.measures] == [1, 0]
+    assert rows == [(30, 2)] and _told(known, held) == ["goods"]
+    # Each figure of the stock's rows is of the same ones.
+    held, rows = _asked(known, _count(STOCK), _worth(STOCK), _count(LINES))
+    assert [[c.table for c in m.filters] for m in held.measures] == [[GOODS], [GOODS], []]
+    assert rows == [(1, 30, 2)]
+    # Nor is one left out that reads the goods by a condition of its own.
+    dear = Condition(table=GOODS, column="price", op=">", value="5")
+    lines = _count(LINES).model_copy(update={"filters": [dear.model_copy()]})
+    lines.filters[0].via = [f"{LINES}->{GOODS}"]
+    held, rows = _asked(known, _worth(STOCK), lines)
+    assert [[c.column for c in m.filters] for m in held.measures] == [
+        ["customer_id"],
+        ["price", "customer_id"],
+    ]
+    assert rows == [(30, 1)]

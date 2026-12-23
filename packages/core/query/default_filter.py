@@ -22,7 +22,9 @@ kind ("전체 지역", alike_tables.all_scopes: every member of a family of tabl
 column's: the default still holds. Figures of several such tables aggregated apart (a family's
 members, each with its own column) are each held to their own table's share
 (plan/resolve._part_spec); a spec the plan refuses only with the default is never answered without
-it (answer.py: a later path, or a refusal that says so, scope.default_filter_unreached).
+it (answer.py: a later path, or a refusal that says so, scope.default_filter_unreached). A table
+read only for a number of each counted row (a price) is held where the term says nothing else of
+whose those rows are (_numbered).
 
 A path writing its own SQL (Ontop, the model's SQL) is not rewritten here: SQL leaving a
 column the default holds unconditioned (unapplied_defaults; held to its values only
@@ -365,8 +367,9 @@ _WRITTEN: TypeAdapter[Condition | ConditionTree] = TypeAdapter(Condition | Condi
 
 def _level_tables(snapshot: KnowledgeSnapshot, level: Any) -> set[str]:
     """The tables whose rows a query level (the spec, or its inner query) counts: its
-    figures' (their denominators' and what each row's number reads), its breakdowns', its
-    conditions', its funnel's and the dates its during and windows read."""
+    figures' (and their denominators'), its breakdowns', its conditions', its funnel's and
+    the dates its during and windows read. One a figure's number of each row alone is read of
+    (measure.expression) counts none: _numbered."""
     metrics = {m.id: m for m in snapshot.metrics}
     found: set[str] = set()
     for m in level.measures:
@@ -375,9 +378,6 @@ def _level_tables(snapshot: KnowledgeSnapshot, level: Any) -> set[str]:
         below = m.divide_by or (metric.divide_by if metric else None)
         if below in metrics:
             found.add(metrics[below].table)
-        if m.expression is not None:
-            # A number each row reads of another's (the value of the item a stock row names).
-            found |= {table for table, _ in m.expression.columns()}
     found |= {d.table for d in level.dimensions}
     found |= {table for c in level.filters for table, _ in condition_columns(c)}
     if isinstance(level, QuerySpec):
@@ -406,46 +406,114 @@ def _rows_ins(written: dict[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
+def _paths_read(number: Any, table: str) -> list[list[str]]:
+    """The paths a number computed on each row (an expression written as JSON) reads
+    `table`'s columns on, each once: a column's own, a mapped one's, a case's conditions'."""
+    if isinstance(number, list):
+        found = [path for child in number for path in _paths_read(child, table)]
+    elif isinstance(number, dict):
+        found = [path for child in number.values() for path in _paths_read(child, table)]
+        if number.get("table") == table and number.get("column"):
+            found.append(number.get("via") or [])
+    else:
+        found = []
+    return [path for i, path in enumerate(found) if path not in found[:i]]
+
+
+def _numbered(
+    snapshot: KnowledgeSnapshot, level: Any, at: dict[str, Any], term: TermKnowledge, ref: TermRef
+) -> list[tuple[dict[str, Any], list[str]]]:
+    """Where the default's table is read by the number figures compute on each row and nothing
+    else (the price of the product a sale names), with the path it is read on. Rows the term
+    holds by a table of their own are the asker's already, whoever owns what they name (its
+    sale of a shared product): none is left out for it. Of rows the term says nothing of, the
+    ones naming a thing of the asker's are counted, alike by every figure of those rows (an
+    amount and the count it is divided by), and by no figure of other rows."""
+    held = {r.table for t, r in default_filters(snapshot) if t.term == term.term}
+    if held & _level_tables(snapshot, level):
+        return []
+    metrics = {m.id: m for m in snapshot.metrics}
+    counts = {
+        i: metrics[m.metric].table if m.metric in metrics else m.table
+        for i, m in enumerate(level.measures)
+        if m.derive is None and m.labels is None
+    }
+    read = {
+        i: paths
+        for i in counts
+        if (paths := _paths_read(at["measures"][i].get("expression"), ref.table or ""))
+    }
+    if not read:
+        return []
+    alike = next(iter(read.values()))
+    if any(paths != alike for paths in read.values()):
+        return [(at["measures"][i], path) for i, paths in read.items() for path in paths]
+    rows = {counts[i] for i in read}
+    if rows == set(counts.values()):
+        return [(at, path) for path in alike]
+    return [(at["measures"][i], path) for i in counts if counts[i] in rows for path in alike]
+
+
 def _places(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, written: dict[str, Any], ref: TermRef
-) -> list[dict[str, Any]]:
-    """Where in `written` (spec as JSON) the rows of the default's table are counted: the
-    level that counts them (the spec, or its inner query), else each figure whose own
-    conditions read the table; each rows_in and during of it. The one set of places a
-    default is both decided by and placed at (decided on what the spec reads and placed
-    on its levels only, a figure's own condition on the table would be noted scoped and
-    counted unscoped)."""
-    found: list[dict[str, Any]] = []
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    written: dict[str, Any],
+    term: TermKnowledge,
+    ref: TermRef,
+) -> list[tuple[dict[str, Any], list[str]]]:
+    """Where in `written` (spec as JSON) the rows of the default's table are counted, with the
+    path its condition is on there: the level that counts them (the spec, or its inner query),
+    else each figure whose own conditions read the table, or whose number of each row does
+    (_numbered); each rows_in and during of it. The one set of places a default is both
+    decided by and placed at (decided on what the spec reads and placed on its levels only, a
+    figure's own condition on the table would be noted scoped and counted unscoped)."""
+    found: list[tuple[dict[str, Any], list[str]]] = []
     level, at = (spec.over, written["over"]) if spec.over is not None else (spec, written)
     if level is not None and ref.table in _level_tables(snapshot, level):
-        found.append(at)
+        found.append((at, []))
     elif level is not None:
-        found += [
-            at["measures"][i]
-            for i, m in enumerate(level.measures)
-            if any(table == ref.table for c in m.filters for table, _ in condition_columns(c))
-        ]
-    found += [r for r in _rows_ins(written) if r.get("table") == ref.table]
+        found += _numbered(snapshot, level, at, term, ref)
+        if not any(where is at for where, _ in found):
+            found += [
+                (own, [])
+                for own, m in zip(at["measures"], level.measures, strict=True)
+                if any(table == ref.table for c in m.filters for table, _ in condition_columns(c))
+            ]
+    found += [(r, []) for r in _rows_ins(written) if r.get("table") == ref.table]
     if written.get("during") and written["during"].get("table") == ref.table:
-        found.append(written["during"])
+        found.append((written["during"], []))
     return found
 
 
-def _placed(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> QuerySpec:
+def _placed(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    term: TermKnowledge,
+    ref: TermRef,
+    asked: QuerySpec,
+) -> QuerySpec:
     """`spec` with the default's condition at each of its places (_places), each once (one
-    holding it already is left as it is)."""
+    holding it already is left as it is). The places are those of the spec as `asked`: another
+    default's condition, placed before, makes none and takes none."""
     shown = json.loads(_condition(ref).model_dump_json())
     written = json.loads(spec.model_dump_json())
-    for where in _places(snapshot, spec, written, ref):
+    for where, path in _places(snapshot, asked, written, term, ref):
         # Held by a condition every row it keeps holds (never one of an alternative).
         held = required(_WRITTEN.validate_python(c) for c in where.get("filters") or [])
-        if not any((c.table, c.column) == (ref.table, ref.column) and _own(c, ref) for c in held):
-            where["filters"] = [*(where.get("filters") or []), shown]
+        if not any(
+            (c.table, c.column) == (ref.table, ref.column)
+            and _own(c, ref)
+            and (not path or c.via == path)
+            for c in held
+        ):
+            where["filters"] = [*(where.get("filters") or []), {**shown, "via": path}]
     return QuerySpec.model_validate(written)
 
 
-def _has_place(snapshot: KnowledgeSnapshot, spec: QuerySpec, ref: TermRef) -> bool:
-    return bool(_places(snapshot, spec, json.loads(spec.model_dump_json()), ref))
+def _has_place(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, term: TermKnowledge, ref: TermRef
+) -> bool:
+    return bool(_places(snapshot, spec, json.loads(spec.model_dump_json()), term, ref))
 
 
 def placed_refs(
@@ -473,7 +541,7 @@ def _decided(
     read = set(_read(snapshot, spec, scope_refs=True))
     decided = []
     for term, ref in defaults:
-        if ref.table not in read or not _has_place(snapshot, spec, ref):
+        if ref.table not in read or not _has_place(snapshot, spec, term, ref):
             continue
         held = [
             c
@@ -529,9 +597,10 @@ def with_default_filters(
     the terms whose condition it holds in `defaulted`. A spec naming none is as it was;
     what it lifted, lifted_notes says."""
     applied: list[str] = []
-    for term, ref, holds in _decided(snapshot, spec, question or ""):
+    asked = spec
+    for term, ref, holds in _decided(snapshot, asked, question or ""):
         if holds:
-            spec = _placed(snapshot, spec, ref)
+            spec = _placed(snapshot, spec, term, ref, asked)
             applied.append(term.term)
     # Only a term whose condition the spec holds is said to be applied: decided at its
     # places, placed at them, so a term noted is a term placed.
