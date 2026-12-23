@@ -4325,8 +4325,9 @@ def over_condition_example(c: Chooser, kind: str | None = None) -> Example:
 
 # Definition table measure.when_missing (D46): a figure with no value where a row it counts
 # has none; its own conditions within it, a number of each row, figures of two made of it
-# (empty with it), and its refusals, by both.
-WHEN_MISSING_KINDS = ("plain", "own", "row", "pair", "twin", "refused")
+# (empty with it), a count of rows it is said of too (the count it is), and its refusals, by
+# both.
+WHEN_MISSING_KINDS = ("plain", "own", "row", "pair", "twin", "rows", "refused")
 
 
 def when_missing_example(c: Chooser, kind: str | None = None) -> Example:
@@ -4354,11 +4355,21 @@ def when_missing_example(c: Chooser, kind: str | None = None) -> Example:
         op = c.pick(["ratio", "difference", "sum", "change_rate"])
         of, other = c.pick([(0, 1), (1, 0)])
         measures.append(Measure(label="둘로", derive=Derived(op=op, of=of, other=other)))
+    if kind == "rows":
+        measures.append(
+            Measure(table=PAY, aggregation="count", label="건수", when_missing="unknown")
+        )
     if kind == "refused":
         which = c.pick(["count", "share", "along"])
         feats.add(f"when_missing.refused.{which}")
         if which == "count":
-            counted = Measure(table=PAY, aggregation="count", label="건수", when_missing="unknown")
+            counted = Measure(
+                table=PAY,
+                aggregation=c.pick(["count", "count_distinct"]),
+                column="amt",
+                label="건수",
+                when_missing="unknown",
+            )
             measures[0] = counted
         else:
             op = "share" if which == "share" else "running_total"

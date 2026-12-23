@@ -173,7 +173,6 @@ def test_what_is_unknown_adds_up_to_nothing(op):
 @pytest.mark.parametrize(
     "fields",
     [
-        {"aggregation": "count", "column": None},
         {"aggregation": "count", "column": "grams"},
         {"aggregation": "count_distinct", "column": "farm_id"},
         {"aggregation": "first", "by": "came_on"},
@@ -189,6 +188,37 @@ def test_a_figure_of_another_kind_goes_to_another_path(fields):
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(KNOWN, spec(weight(**fields)), today_is=T)
     assert refused.value.code == "plan.unplanned"
+    assert refused.value.params == {"field": "measures[0].when_missing"}
+
+
+def test_a_count_of_rows_has_no_value_to_be_missing():
+    """A farm's loads are as many, weighed or not. Said of the count beside the weight too, the
+    question was left to another path for a rule that asks nothing of it."""
+    loads = weight("count", column=None, label="loads")
+    planned, rows = answered(spec(weight("avg"), loads, dimensions=[FARM]))
+    assert [(k, plain(v), n) for k, v, n in rows] == [("north", 2000.0, 2), ("south", None, 2)]
+    said = [n.params for n in planned.notes if n.code == "measure.when_missing"]
+    assert said == [{"measure": "avg"}]
+    # It is known in every group, so what adds the groups up is too.
+    share = {"label": "share", "derive": {"op": "share", "of": 0}}
+    _, rows = answered(spec(loads, share, dimensions=[FARM]))
+    assert [(k, n, plain(v)) for k, n, v in rows] == [("north", 2, 0.5), ("south", 2, 0.5)]
+    # A registered count is no other: of its own conditions, or over another figure as before.
+    came = MetricKnowledge(
+        id="yard.loads.loads",
+        name="loads",
+        label="loads",
+        table="yard.loads",
+        aggregation="count",
+        target_column=None,
+        time_column="came_on",
+    )
+    known = snapshot(KNOWN.tables, KNOWN.joins, [came])
+    asked = {"metric": came.id, "label": "loads", "when_missing": "unknown"}
+    planned = compile_plan(known, spec(asked), today_is=T)
+    assert answer_rows(planned, _ran(loaded(known, ROWS), planned.sql))[0] == [(4,)]
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, spec({**asked, "divide_by": came.id}), today_is=T)
     assert refused.value.params == {"field": "measures[0].when_missing"}
 
 
@@ -232,7 +262,7 @@ def test_what_the_writer_could_only_leave_out_is_answered_by_a_later_path():
         assert made.ready is None and made.refusal is not None
         return made.ended
 
-    assert handed_on(weight("count", column=None))
+    assert handed_on(weight("count"))
     # A refusal that says what to write is read again (a sum of a text).
     assert not handed_on(weight(column="state", when_missing=None))
 

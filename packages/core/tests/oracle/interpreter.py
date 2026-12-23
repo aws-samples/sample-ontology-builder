@@ -377,8 +377,9 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # not a missing value: a sum of none is as D6 says. A share and a running total of it are
 # refused (one group unknown leaves the whole unknown); a ratio, a difference or a sum of
 # two figures of a group is empty where it is. Of a sum, an average, a least or a most of
-# one column or one computed number; a count, a figure with a denominator and an average
-# over every row are not covered.
+# one column or one computed number. A count of rows reads no value of theirs, so none of
+# them is missing: it is the count it is. A count of a column's values or of its different
+# ones, a figure with a denominator and an average over every row are not covered.
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
@@ -1669,11 +1670,14 @@ def additive(data: Data, f: Figure, *, along_time: bool, periodised: bool) -> bo
 
 
 def _unknown_if_missing(m: Measure, agg: str, column: str | None, divide: str | None) -> bool:
-    """D46 (measure.when_missing): of a figure that reads one value of every row it counts;
-    a count, a ratio, an average over every row and a weighed one are not covered."""
+    """D46 (measure.when_missing): of a figure that reads one value of every row it counts. A
+    count of rows reads none of them; one of values, a ratio, an average over every row and a
+    weighed one are not covered."""
     if m.when_missing is None:
         return False
     read = column is not None or m.expression is not None
+    if agg == "count" and not (read or divide or m.denominator_scope or m.repeats):
+        return False
     if agg not in ("sum", "avg", "min", "max") or not read or divide or m.denominator_scope:
         raise uncovered("plan.unplanned", "a figure left unknown of this kind")
     return True

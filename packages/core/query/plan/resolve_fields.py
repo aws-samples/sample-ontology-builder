@@ -611,18 +611,17 @@ def _whole(
     m: Measure, source: SpecPath, agg: str, valued: bool, divided: BoundMeasure | None
 ) -> bool:
     """Whether the measure has no value where a row it counts has none (definition table
-    measure.when_missing): of one column or one number of each row. A ratio's two sides, an
-    average over every row and a weight given to repeated rows say what a row of no value
-    is in another way: not planned with it."""
+    measure.when_missing): of one column or one number of each row. A count of rows reads no
+    value of them, so none is missing: it is the count it is. One of a column's values, or of
+    the different ones, may be, and which rows it is asked of is not said; a ratio's two
+    sides, an average over every row and a weight given to repeated rows say what a row of no
+    value is in another way: not planned with it."""
     if m.when_missing is None:
         return False
-    if (
-        agg not in _READS_EVERY_VALUE
-        or not valued
-        or divided is not None
-        or m.denominator_scope is not None
-        or m.repeats is not None
-    ):
+    another = divided is not None or m.denominator_scope is not None or m.repeats is not None
+    if agg == "count" and not valued and not another:
+        return False
+    if agg not in _READS_EVERY_VALUE or not valued or another:
         raise Unsupported("plan.unplanned", field=f"{source}.when_missing")
     return True
 

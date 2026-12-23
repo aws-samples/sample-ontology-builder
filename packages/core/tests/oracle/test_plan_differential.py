@@ -622,8 +622,8 @@ def test_conditions_on_an_inner_result_s_columns_answer_as_the_interpreter_count
 @pytest.mark.parametrize("kind", WHEN_MISSING_KINDS)
 def test_a_figure_unknown_where_a_value_is_missing_answers_as_the_interpreter_counts(kind):
     """Definition table measure.when_missing (D46): empty where a row it counts has no value,
-    as is what is made of it; its own conditions decide which rows those are; a count and
-    what adds the groups up again refused by both."""
+    as is what is made of it; its own conditions decide which rows those are; a count of rows
+    is the count it is; one of values, and what adds the groups up again, refused by both."""
     kinds: Counter = Counter()
     wrong = []
     n = max(200, N // 10)
