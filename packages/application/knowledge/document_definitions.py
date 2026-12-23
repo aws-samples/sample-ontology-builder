@@ -980,7 +980,9 @@ def register(
             ]
             if t
         ]
-        read += [_of_rule(current, d, comparer, own) for d in found if not d.word]
+        with ThreadPoolExecutor(COMPARED_AT_ONCE) as pool:
+            rules = [d for d in found if not d.word]
+            read += pool.map(lambda d: _of_rule(current, d, comparer, own), rules)
         found = one_per_structure(current, read)
         # A definition read by no structure, read by the instances it lists.
         found = [by_instances(current, analysis, d) for d in found]

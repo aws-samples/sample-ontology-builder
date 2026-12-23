@@ -1,7 +1,9 @@
 """Optional document-time calculations. Only a complete reading enters the definition."""
 
 import logging
+import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import cache
 from typing import Any
@@ -19,6 +21,13 @@ from core.query import document_calculation as dc
 from core.query.document_held import minted
 
 log = logging.getLogger(__name__)
+
+# The calculations of one document read at once, each its own two model calls: one after
+# another, a document of 85 took longer than the fifteen minutes its publish has.
+READ_AT_ONCE = 4
+# How long a document's are read for. One not begun by then keeps its words and is read at the
+# document's next registration, those read kept: a throttled model never costs the publish.
+READ_FOR_S = 420.0
 
 
 @dataclass
@@ -78,6 +87,7 @@ class CalculationReader:
         shown = None
         basis = ""
         readings: dict[int, ReadCalculation] = {}
+        to_read: list[tuple[DocumentDefinition, list[DocumentDefinition], str]] = []
         hits = by_code = failed = 0
         for d in targets:
             try:
@@ -120,24 +130,50 @@ class CalculationReader:
                     if dc.as_read(snapshot, kept, related) is None:
                         result = None
                 if result is None:
-                    result = dc.read(self.client(), self.model, snapshot, d, related, shown)
-                    if result.why != "unwritten":
-                        self.files.put_json(key, result.model_dump_json())
+                    to_read.append((d, related, key))
                 else:
                     hits += 1
-                readings[id(d)] = result
+                    readings[id(d)] = result
             except Exception as error:
-                # The document is already published. Preserve its words and retry
-                # transient failures on registration instead of caching an outage.
                 failed += 1
                 log.warning("document.calculation_failed error=%s", type(error).__name__)
+        until = time.monotonic() + READ_FOR_S
+
+        def read(
+            one: tuple[DocumentDefinition, list[DocumentDefinition], str],
+        ) -> ReadCalculation | None:
+            d, related, key = one
+            if shown is None or time.monotonic() >= until:
+                return None
+            result = dc.read(self.client(), self.model, snapshot, d, related, shown)
+            if result.why != "unwritten":
+                self.files.put_json(key, result.model_dump_json())
+            return result
+
+        left = 0
+        with ThreadPoolExecutor(READ_AT_ONCE) as pool:
+            asked = [(d, pool.submit(read, (d, related, key))) for d, related, key in to_read]
+            for d, reading in asked:
+                try:
+                    result = reading.result()
+                except Exception as error:
+                    # The document is already published. Preserve its words and retry
+                    # transient failures on registration instead of caching an outage.
+                    failed += 1
+                    log.warning("document.calculation_failed error=%s", type(error).__name__)
+                    continue
+                if result is None:
+                    left += 1
+                else:
+                    readings[id(d)] = result
         log.info(
-            "document.calculations targets=%d code=%d held=%d reused=%d failed=%d",
+            "document.calculations targets=%d code=%d held=%d reused=%d failed=%d left=%d",
             len(targets),
             by_code,
             sum(r.held is not None for r in readings.values()),
             hits,
             failed,
+            left,
         )
         return [
             d.model_copy(update={"calculation": readings[id(d)]}) if id(d) in readings else d
