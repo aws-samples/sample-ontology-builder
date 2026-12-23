@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from test_query_semantics import column, compiled, join, run, snapshot, table
 
 from core.query.held import HeldDefinition, over_many_rows, reference, with_references
-from core.query.plan import ResolveError
+from core.query.plan import PlanRefusal, ResolveError
 from core.query.plan.held import HeldRefused, collapsed, placed, referenced, tagged, unplaced
 from core.query.spec import QuerySpec
 
@@ -166,6 +166,52 @@ def test_one_of_an_inner_query_is_placed_there():
     assert found.over.measures[0].held == TOH.tag()
     assert sorted(run(SHOT, found, ROWS)) == [("L1", 30.0), ("L2", 50.0)]
     assert collapsed(found) == spec
+
+
+UNKNOWN = {"when_missing": "unknown"}
+
+
+def test_a_rule_for_missing_values_said_beside_a_reference_is_asked_of_its_number():
+    spec = by_machine(told(TOH, "hours", **UNKNOWN), RUN_COUNT)
+    found = placed(spec, HELD).spec
+    assert [(m.held, m.when_missing) for m in found.measures] == [
+        (TOH.tag(), "unknown"),
+        (None, None),
+    ]
+    rows = {**ROWS, "plant.runs": [*ROWS["plant.runs"], ("r5", "m3", None)]}
+    counted = [("m1", 40.0, 2), ("m2", 20.0, 1), ("m3", None, 2)]
+    assert sorted(run(SHOT, found, rows)) == counted
+    usual = placed(by_machine(told(TOH, "hours"), RUN_COUNT), HELD).spec
+    assert sorted(run(SHOT, usual, rows))[-1] == ("m3", 50.0, 2)
+    # Taken out and placed again, it is still said.
+    assert collapsed(found) == spec and placed(found, HELD).spec == found
+    # The hours another definition divides by are not asked it: a figure of their own.
+    both = placed(by_machine(told(TOH, "hours", **UNKNOWN), told(EER, "eer")), HELD).spec
+    assert [(m.column, m.when_missing) for m in both.measures if m.column] == [
+        ("hours", "unknown"),
+        ("kwh", None),
+        ("hours", None),
+    ]
+
+
+def test_a_rule_for_missing_values_beside_a_number_made_of_others_is_never_left_out():
+    asked = by_machine(RUN_COUNT, told(EER, "eer", **UNKNOWN))
+    found = placed(asked, HELD).spec
+    assert collapsed(found) == asked
+    with pytest.raises(PlanRefusal) as refused:
+        compiled(SHOT, found)
+    # Not told of the ratio's fields, to be written again without it (derive.fields).
+    assert refused.value.code == "plan.unplanned"
+    assert refused.value.params == {"field": "measures[1].when_missing"}
+    # A ratio the question itself makes is.
+    by_hand = by_machine(
+        ENERGY,
+        MOST_HOURS,
+        {"derive": {"op": "ratio", "of": 0, "other": 1}, "label": "x", **UNKNOWN},
+    )
+    with pytest.raises(ResolveError) as told_of:
+        compiled(SHOT, by_hand)
+    assert told_of.value.code == "derive.fields"
 
 
 def test_a_placed_spec_is_taken_out_again_to_what_was_written():

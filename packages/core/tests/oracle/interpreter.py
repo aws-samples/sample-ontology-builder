@@ -354,7 +354,9 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # of the things it is by: the rows of the table that registers them, which is the
 # breakdown's own table where its column is that table's one key; else the one table
 # whose row an N:1 join on that column alone names (two such tables: refused); else the
-# breakdown's own table, whatever its column holds in any row a thing. Of that table are
+# breakdown's own table, whatever its column holds in any row a thing, but for a column
+# that names rows of another table (an identifier, part of a relation's key) and tells no
+# row of its own: those there are is in no list it holds (refused). Of that table are
 # kept the rows its rules keep and each question condition about them holds on: one on its
 # columns, reached as the breakdown reaches it, or on the column of the referring rows that
 # names it; of the counted rows' own table without a key of it, only one on the breakdown's
@@ -364,7 +366,9 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # table of no value in any breakdown is no thing, and a group of no registered thing stays.
 # Over an inner query (D20) the outer breakdown is the inner one it takes, the inner
 # conditions the question's. Not defined: beside a time bucket or a breakdown of anything
-# else, a condition partly about the things, a rows_in tying them, no figure.
+# else, a condition partly about the things, or on any other column of the counted rows
+# where the things are their own values (the servers of one game, or the logins of it?), a
+# rows_in tying them, no figure; by a date with no time bucket (refused: D13's calendar).
 
 # D46 (definition table measure.when_missing) A figure asked to be unknown where a value is
 # missing: of the rows it counts (its own conditions, period and rows_in on them), one
@@ -3158,14 +3162,18 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
             else:
                 out.append(DimRead(d, "bucket", d.time_grain))
         else:
+            col = data.column(d.table, d.column)
+            if d.fill and (col.role == "time" or col.type in ("date", "timestamp")):
+                raise Undefined("fill.no_time", "the days there are, of a calendar's bucket")
             out.append(DimRead(d, "plain"))
     return out
 
 
-def _registers(data: Data, table_id: str, column: str) -> list[JoinKnowledge]:
+def _registers(data: Data, table_id: str, column: str, referred: bool) -> list[JoinKnowledge]:
     """D45: the join from a breakdown's table to the one registering what its column names;
-    none where the table itself does."""
-    if data.table(table_id).key_columns == [column]:
+    none where the table itself does. `referred`: its rows are those the counted ones name."""
+    table = data.table(table_id)
+    if table.key_columns == [column]:
         return []
     named = [
         j
@@ -3176,6 +3184,12 @@ def _registers(data: Data, table_id: str, column: str) -> list[JoinKnowledge]:
     ]
     if len({j.parent_table for j in named}) > 1:
         raise Undefined("fill.which_table", f"{table_id}.{column}")
+    naming = {c for j in data.parents(table_id) for c, _ in j.pairs}
+    if data.column(table_id, column).role == "identifier":
+        naming.add(column)
+    told = [column] in table.unique_sets or (referred and column in table.key_columns)
+    if not named and column in naming and not told:
+        raise Undefined("fill.unlisted", f"{table_id}.{column}")
     return named[:1]
 
 
@@ -3193,7 +3207,7 @@ def registered(
         raise uncovered("fill.beside")
     found = set()
     for d in (dr.dim for dr in dims if dr.dim.fill):
-        joins = _registers(data, d.table, d.column)
+        joins = _registers(data, d.table, d.column, d.table not in counted)
         found.add((d.table, tuple(d.via), joins[0].id if joins else None))
     if len(found) > 1:
         raise uncovered("fill.beside")
@@ -3230,9 +3244,9 @@ def registered(
         if any(not isinstance(x, Condition) for x in leaves):
             raise uncovered("fill.condition")
         read = [about(x) for x in leaves]
+        if None in read and (any(read) or not apart):
+            raise uncovered("fill.condition")
         if any(read):
-            if None in read:
-                raise uncovered("fill.condition")
             of_them.append(_on_things(c, things, about))
     keys = set()
     for row in data.rows[things]:

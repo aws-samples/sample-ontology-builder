@@ -782,12 +782,13 @@ def _beside(
     """Definition table measure.overall: each figure over every row of the question (or of
     each group of the dimensions it keeps) set beside every answer row, before any figure
     is made of it or a group kept by it. Over a calendar, a bucket of no row holds none
-    of its own: a figure kept within each bucket is not planned over one yet."""
+    of its own, and so does a group of registered things none of which a row is counted for
+    (roster.every): a figure kept within each such group is not planned over them yet."""
     for other in beside_parts(spec, keys):
         grouped = other.input
         assert isinstance(grouped, Aggregate)
         on = tuple(k.name for k in grouped.grain)
-        if calendar is not None and calendar.name in on:
+        if (calendar is not None and calendar.name in on) or (spec.roster is not None and on):
             raise Unsupported("plan.unplanned", field=sorted(grouped.source)[0])
         figures = tuple(o.name for o in other.outputs if o.name not in on)
         rel = Beside(input=rel, other=other, on=on, figures=figures, source=grouped.source)

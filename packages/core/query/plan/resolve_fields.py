@@ -852,7 +852,9 @@ def _dimension(
             # for every one (fill): 2026-12-08 user ruling, news_7.
             observed=not d.fill,
         )
-    if d.fill and d.bins is not None:
+    if d.fill and (d.bins is not None or _is_time(known)):
+        # The days there are: the calendar's, of a time unit; the rows' own days hold no
+        # empty one, and those of no period asked.
         raise ResolveError("fill.no_time", dimension=d.label)
     if d.bins is not None:
         # A number's range among the edges (definition table dim.bins).

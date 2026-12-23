@@ -240,6 +240,10 @@ def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | Non
                 if getattr(m, name)
                 and (base is None or _as_counted(snapshot, base, name) != getattr(m, name))
             ]
+            if extra == ["when_missing"] and m.held is not None:
+                # Said beside a definition whose number is made of others (held.placed): which
+                # of their rows it is asked of is not said, and never left out.
+                raise Unsupported("plan.unplanned", field=f"measures[{i}].when_missing")
             if extra:
                 raise ResolveError("derive.fields", measure=m.label, fields=", ".join(extra))
             continue
@@ -784,6 +788,10 @@ def _placed(
             # Different populations/dates do not share the numerator's measured
             # values. Do not silently claim to narrow this denominator.
             raise Unsupported("plan.unplanned", field=f"measures[{i}].denominator_scope")
+        if m.when_missing is not None:
+            # As of a ratio within one part (measure.when_missing): only its numerator's
+            # rows would be asked for their values.
+            raise Unsupported("plan.unplanned", field=f"measures[{i}].when_missing")
         parts.setdefault(key, []).append(Placed(i, m, name=f"m{i}_above", divide=False))
         denominator = Measure(metric=below.id, label=f"{m.label}/")
         parts.setdefault(other, []).append(Placed(i, denominator, name=f"m{i}_below"))

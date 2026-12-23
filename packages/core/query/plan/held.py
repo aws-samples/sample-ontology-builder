@@ -280,7 +280,12 @@ def _without_calculations(measures: list[Measure]) -> list[Measure]:
     return [
         m
         if m.held is None
-        else Measure(definition=split_tag(m.held)[0], label=m.label, decimals=m.decimals)
+        else Measure(
+            definition=split_tag(m.held)[0],
+            label=m.label,
+            decimals=m.decimals,
+            when_missing=m.when_missing,
+        )
         for m in own
     ]
 
@@ -297,8 +302,10 @@ def _with_calculations(
 ) -> list[Measure]:
     """`measures` with each reference to a calculation over many rows expanded: the
     definition's own number in its place, shown as the reference says (its label, its
-    decimals), and the figures it is computed of after every measure, so a measure named by
-    its place stays the same one. A figure the spec computes already is that one."""
+    decimals) and unknown where it says so (when_missing: one made of other figures is then
+    not planned, resolve._unplanned), and the figures it is computed of after every measure, so
+    a measure named by its place stays the same one. A figure the spec computes already is
+    that one."""
     if not any(m.definition for m in measures):
         return measures
     out = list(measures)
@@ -326,6 +333,8 @@ def _with_calculations(
                 figure = figure.model_copy(update={"derive": derive})
             if k == len(d.measures) - 1:
                 shown = {"label": m.label, "decimals": m.decimals, "held": d.tag()}
+                if m.when_missing is not None:
+                    shown["when_missing"] = m.when_missing
                 out[i] = figure.model_copy(update=shown)
                 continue
             computed = _computes(figure)

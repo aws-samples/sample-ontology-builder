@@ -203,7 +203,15 @@ PLAN = {
     "family.not_partitioned": (
         "{table}의 묶음은 같은 모집단을 나눈 것으로 확인되지 않아 합쳐 읽지 않습니다."
     ),
-    "fill.no_time": "{dimension}: 숫자 구간(bins)으로 나눈 기준에는 fill을 쓰지 않습니다.",
+    "fill.no_time": (
+        "{dimension}: 이 기준에는 fill을 쓰지 않습니다. 날짜를 빠짐없이 보려면 시간 "
+        "단위(time_grain)로 나누고, 숫자 구간(bins)에서는 fill을 빼세요."
+    ),
+    "fill.unlisted": (
+        "{dimension}: 이 컬럼이 가리키는 항목을 모두 등록한 테이블이 하나로 정해지지 않아, 행이 "
+        "없는 항목이 빠질 수 있습니다. fill은 그대로 두고, 그 항목을 등록한 테이블의 컬럼으로 "
+        "나누세요."
+    ),
     "fill.which_table": (
         "{dimension}: 이 값을 등록한 테이블이 {tables}로 여럿이라 어느 테이블의 항목을 모두 보일지 "
         "정하지 않습니다. 그 테이블의 컬럼으로 나누세요."

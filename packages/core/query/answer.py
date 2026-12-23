@@ -605,10 +605,8 @@ def _compiled(
             told=told,
             said=public_message() if record_shape else error.text,
             refusal=_refusal(UNVERIFIED, {}) if record_shape else _refusal(error.code, params),
-            # A repeated subject's weight is the code's to say, never the writer's (spec
-            # Repeats): written again, its shape is as unplanned.
             ended=record_shape
-            or (error.code == "plan.unplanned" and str(params.get("field")).endswith(".repeats")),
+            or (error.code == "plan.unplanned" and _kept_whole(spec, str(params.get("field")))),
             figures=error.figures if isinstance(error, plan_compiler.PartUnmet) else (),
         )
     except Exception as error:  # the plan's mistake: coded, kept, a later path tries
@@ -626,6 +624,21 @@ def _compiled(
         text = KO[code].format(**params)
         return _Compile(told=f"[{code}] {text}", said=text, refusal=_refusal(code, params))
     return _Compile(ready=_planned(planned))
+
+
+# What a question asks of a figure that no other shape of the spec says.
+_ASKED_OF_A_FIGURE = (".repeats", ".when_missing")
+
+
+def _kept_whole(spec: QuerySpec, field: str) -> bool:
+    """Whether the writer, told that `field` is not planned, could only leave out what was
+    asked: how a repeated subject counts (the code's to say, never the writer's: spec
+    Repeats), a figure unknown where one of its values is, a figure of every registered
+    thing. A later path answers it as asked. Every bucket of a period is read again (it may
+    be written another way), and so is a list, whose rows are all it shows."""
+    counted = [level for level in (spec, spec.over) if level is not None and level.measures]
+    every = (d for level in counted for d in level.dimensions if d.fill and d.time_grain is None)
+    return field.endswith(_ASKED_OF_A_FIGURE) or any(every)
 
 
 def _keys_compiled(

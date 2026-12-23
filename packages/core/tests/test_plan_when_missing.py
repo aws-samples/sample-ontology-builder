@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from core.knowledge.model import MetricKnowledge
 from core.query.plan import PlanRefusal, answer_rows, compile_plan
 from core.query.spec import QuerySpec
 
@@ -191,11 +192,82 @@ def test_a_figure_of_another_kind_goes_to_another_path(fields):
     assert refused.value.params == {"field": "measures[0].when_missing"}
 
 
+def test_a_ratio_to_another_table_s_figure_goes_to_another_path():
+    """What is weighed over how many farms there are: only the loads' rows would be asked
+    for their weights, as of a ratio within one table."""
+    grams = MetricKnowledge(
+        id="yard.loads.grams",
+        name="grams",
+        label="grams",
+        table="yard.loads",
+        aggregation="sum",
+        target_column="grams",
+        time_column="came_on",
+    )
+    farms = MetricKnowledge(
+        id="yard.farms.farms",
+        name="farms",
+        label="farms",
+        table="yard.farms",
+        aggregation="count_distinct",
+        target_column="farm_id",
+        time_column=None,
+    )
+    known = snapshot(KNOWN.tables, KNOWN.joins, [grams, farms])
+    region = {"table": "yard.farms", "column": "region", "label": "region"}
+    each = {"metric": grams.id, "divide_by": farms.id, "label": "grams a farm"}
+    asked = {"dimensions": [region], "filters": [], "period": None}
+    compile_plan(known, spec(each, **asked), today_is=T)
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, spec({**each, "when_missing": "unknown"}, **asked), today_is=T)
+    assert refused.value.code == "plan.unplanned"
+    assert refused.value.params == {"field": "measures[0].when_missing"}
+
+
+def test_what_the_writer_could_only_leave_out_is_answered_by_a_later_path():
+    from core.query.answer import _compiled
+
+    def handed_on(measure: dict) -> bool:
+        made = _compiled(KNOWN, spec(measure), "", T)
+        assert made.ready is None and made.refusal is not None
+        return made.ended
+
+    assert handed_on(weight("count", column=None))
+    # A refusal that says what to write is read again (a sum of a text).
+    assert not handed_on(weight(column="state", when_missing=None))
+
+
 def test_two_figures_of_a_group_added_are_empty_with_it():
     price = {"table": "yard.loads", "column": "price", "aggregation": "sum", "label": "price"}
     both = {"label": "both", "derive": {"op": "sum", "of": 0, "other": 1}}
     _, rows = answered(spec(weight(), price, both, dimensions=[FARM]))
     assert [(k, plain(v)) for k, _, _, v in rows] == [("north", 4016.0), ("south", None)]
+
+
+def test_what_adds_the_groups_up_is_refused_whichever_of_its_figures_does_not_add():
+    """A sum of two figures reads both; a ratio and a difference read them of one group."""
+    loads = {"table": "yard.loads", "aggregation": "count", "label": "loads"}
+    mean = weight("avg", when_missing=None)
+
+    def made(op: str, **fields: object) -> dict:
+        return {"label": op, "derive": {"op": op, **fields}}
+
+    def told(*made_of: dict) -> tuple[str, object]:
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(KNOWN, spec(loads, mean, *made_of, dimensions=[FARM]), today_is=T)
+        return refused.value.code, refused.value.params["of"]
+
+    assert told(made("sum", of=0, other=1)) == ("derive.not_additive", "avg")
+    assert told(made("sum", of=1, other=0)) == ("derive.not_additive", "avg")
+    # Whatever stands before it.
+    ratio, share = made("ratio", of=0, other=1), made("share", of=1)
+    assert told(ratio, share) == ("derive.not_additive", "avg")
+    assert told(made("share", of=0), share) == ("derive.not_additive", "avg")
+    _, rows = answered(spec(loads, mean, ratio, dimensions=[FARM]))
+    assert [(k, plain(n), round(plain(v), 6)) for k, n, _, v in rows] == [
+        ("north", 2.0, 0.001),
+        ("south", 2.0, round(2 / 3000, 6)),
+    ]
 
 
 def test_a_figure_made_of_others_takes_no_such_rule_of_its_own():

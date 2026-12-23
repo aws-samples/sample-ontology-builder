@@ -5,19 +5,21 @@ to another path."""
 
 import sys
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
 
+from core.knowledge.model import MetricKnowledge, TermKnowledge, TermRef
 from core.query.plan import PlanCompiled, PlanRefusal, answer_rows, compile_plan
 from core.query.plan.bound import BoundTree
 from core.query.plan.check import check_i10, check_plan
 from core.query.plan.errors import PlanBug, Unsupported
 from core.query.plan.nodes import Filter, Meet, Roster, own_scans, walk
 from core.query.plan.resolve import resolve
-from core.query.plan.roster import one_roster
+from core.query.plan.roster import bound_roster, one_roster
 from core.query.spec import (
+    ColumnRef,
     Condition,
     ConditionTree,
     Derived,
@@ -27,6 +29,7 @@ from core.query.spec import (
     Labels,
     Measure,
     MeasureCompare,
+    Overall,
     Period,
     QuerySpec,
     RowsIn,
@@ -86,6 +89,37 @@ KNOWN = snapshot(
     ],
 )
 MARCH = Period(start=date(2026, 3, 1), end=date(2026, 3, 31))
+# A server is told from another within its game: a login's server code alone names none.
+GAMES = snapshot(
+    [
+        table(
+            "g.servers",
+            [
+                column("game", "string", "identifier"),
+                column("server", "string", "identifier"),
+                column("title", "string", "attribute"),
+                column("host", "string", "identifier"),
+            ],
+            role="dimension",
+            key_columns=["game", "server"],
+            key_verified=True,
+        ),
+        table(
+            "g.logins",
+            [
+                column("login_id", "string", "identifier"),
+                column("game", "string", "identifier"),
+                column("server", "string", "identifier"),
+                column("device", "string", "identifier"),
+            ],
+            key_columns=["login_id"],
+            key_verified=True,
+        ),
+    ],
+    [join("g.logins", "g.servers", ("game", "game"), ("server", "server"))],
+)
+LOGINS = Measure(table="g.logins", aggregation="count", label="logins")
+SERVER = Dimension(table="g.logins", column="server", label="server", fill=True)
 ROWS = {
     "x.shops": [
         ("s1", "Alder", "north", date(2020, 1, 1), "N"),
@@ -251,6 +285,58 @@ def test_figures_of_two_tables_are_met_before_the_registered_ones():
     plan = compiled(asked).plan
     [roster] = [n for n in walk(plan) if isinstance(n, Roster)]
     assert isinstance(roster.input, Meet)
+
+
+def test_a_ratio_of_two_tables_figures_is_of_every_one_and_empty_where_nothing_divides_it():
+    visits = MetricKnowledge(
+        id="x.visits.visits",
+        name="visits",
+        label="visits",
+        table="x.visits",
+        aggregation="count",
+        target_column=None,
+        time_column="seen_on",
+    )
+    known = KNOWN.model_copy(update={"metrics": [visits]})
+    each = COUNT.model_copy(update={"label": "a visit", "divide_by": visits.id})
+    assert answer(spec([each, FEES], [NAMED]), knowledge=known) == [
+        ("Alder", 2.0, 40.0),
+        ("Birch", None, 5.0),
+        ("Cedar", 0.0, 0.0),
+        ("Dogwood", None, 0.0),
+        (None, None, 9.0),
+    ]
+
+
+@pytest.mark.parametrize(
+    "counted, registered, met",
+    [("int", "bigint", True), ("bigint", "int", True), ("string", "bigint", False)],
+)
+def test_the_ones_are_met_by_a_key_of_one_kind(counted, registered, met):
+    """A number and the text of one: whether two are one is not known."""
+
+    def keyed(of, kind: str):
+        first = {"x.shops": 0, "x.repairs": 1}[of.id]
+        columns = [
+            c.model_copy(update={"type": kind}) if i == first else c
+            for i, c in enumerate(of.columns)
+        ]
+        return of.model_copy(update={"columns": columns, "names": {}})
+
+    known = snapshot(
+        [keyed(SHOPS, registered), keyed(REPAIRS, counted)],
+        [join("x.repairs", "x.shops", ("shop_id", "shop_id"))],
+    )
+    asked = spec([COUNT], [shop()])
+    if not met:
+        error = refused(asked, known)
+        assert (error.code, error.params) == ("plan.unplanned", {"field": "dimensions[0].fill"})
+        return
+    rows = {
+        "x.shops": [(int(r[0][1:]), *r[1:]) for r in ROWS["x.shops"]],
+        "x.repairs": [(r[0], r[1] and int(r[1][1:]), *r[2:]) for r in ROWS["x.repairs"]],
+    }
+    assert answer(asked, rows, known) == [(1, 2), (2, 1), (3, 0), (4, 0), (7, 1), (None, 1)]
 
 
 def test_what_is_made_of_the_groups_is_made_of_every_one():
@@ -495,19 +581,10 @@ def test_a_question_over_an_inner_query_shows_every_one_of_the_inner_breakdown()
     [
         # The inner query itself shows every one: each a subject of the figure over them.
         over({"dimensions": [NAMED]}),
-        # An inner figure, or an inner bucket, is no thing a table registers.
+        # An inner figure is no thing a table registers.
         over(
             {"dimensions": EACH_KIND},
             [Dimension(table="over", column="m0", label="fee", fill=True)],
-        ),
-        over(
-            {
-                "dimensions": [
-                    Dimension(table="x.shops", column="opened", label="month", time_grain="month"),
-                    Dimension(table="x.repairs", column="kind", label="kind"),
-                ]
-            },
-            [Dimension(table="over", column="d0", label="month", fill=True)],
         ),
         # Of the inner query's first ones.
         over(
@@ -545,10 +622,21 @@ def roster_refused() -> list[tuple[QuerySpec, object]]:
             join("x.repairs", "x.owners", ("shop_id", "shop_id")),
         ],
     )
-    return [(spec([COUNT], [ranged]), KNOWN), (spec([COUNT], [shop()]), two)]
+    return [
+        (spec([COUNT], [ranged]), KNOWN),
+        (spec([COUNT], [DONE_ON]), KNOWN),
+        (spec([COUNT], [OPENED]), KNOWN),
+        (spec([COUNT], [shop()]), two),
+        (spec([LOGINS], [SERVER], period=None), GAMES),
+    ]
 
 
-def test_a_number_s_range_and_a_key_two_tables_register_are_refused_saying_why():
+# A date of the counted rows, and one of the registered ones, by no time unit.
+DONE_ON = Dimension(table="x.repairs", column="done_on", label="day", fill=True)
+OPENED = Dimension(table="x.shops", column="opened", label="opened", fill=True)
+
+
+def test_what_is_refused_of_every_registered_one_says_why():
     found = []
     for asked, known in roster_refused():
         error = refused(asked, known)
@@ -558,8 +646,23 @@ def test_a_number_s_range_and_a_key_two_tables_register_are_refused_saying_why()
         found.append((error.code, error.params))
     assert found == [
         ("fill.no_time", {"dimension": "fee"}),
+        ("fill.no_time", {"dimension": "day"}),
+        ("fill.no_time", {"dimension": "opened"}),
         ("fill.which_table", {"dimension": "shop", "tables": "owners, shops"}),
+        ("fill.unlisted", {"dimension": "server"}),
     ]
+
+
+def test_the_days_there_are_are_the_calendar_s():
+    # Never the days some row holds at any time, those of no month asked among them.
+    asked = [DONE_ON.model_copy(update={"time_grain": "day"})]
+    days = dict(answer(spec([COUNT], asked)))
+    assert len(days) == 31 and [days[date(2026, 3, d)] for d in (1, 2, 9)] == [0, 1, 3]
+    # The month an inner query counts by is a day to the outer question.
+    month = Dimension(table="x.shops", column="opened", label="month", time_grain="month")
+    every = Dimension(table="over", column="d0", label="month", fill=True)
+    error = refused(over({"dimensions": [month, EACH_KIND[1]]}, [every]))
+    assert (error.code, error.params) == ("fill.no_time", {"dimension": "month"})
 
 
 def test_a_column_a_code_list_names_is_left_to_a_path_that_reads_the_list():
@@ -572,13 +675,279 @@ def test_a_column_a_code_list_names_is_left_to_a_path_that_reads_the_list():
     # else is asked of the counted rows.
     today = Period(start=T, end=T)
     assert answer(spec([COUNT], [by_kind], period=today)) == [("chain", 0), ("tyre", 0)]
-    dear = where("x.repairs", "fee", "20", op=">")
-    assert answer(spec([COUNT], [by_kind], filters=[dear])) == [("chain", 1), ("tyre", 0)]
-    # No chain ever cost so little: that is of the repairs counted, not of which kinds there are.
-    cheap = where("x.repairs", "fee", "8", op="<")
-    assert answer(spec([COUNT], [by_kind], filters=[cheap])) == [("chain", 0), ("tyre", 3)]
     tyres = where("x.repairs", "kind", "tyre")
     assert answer(spec([COUNT], [by_kind], period=today, filters=[tyres])) == [("tyre", 0)]
+    # Of the figure alone, a condition on another column is of the repairs it counts.
+    dear = where("x.repairs", "fee", "20", op=">")
+    counted = COUNT.model_copy(update={"filters": [dear]})
+    assert answer(spec([counted], [by_kind])) == [("chain", 1), ("tyre", 0)]
+
+
+def test_a_condition_beside_the_values_the_counted_rows_hold_does_not_say_which_there_are():
+    """The kinds of the dear repairs, or of every repair, the dear ones counted? A shop's
+    other repairs, of kinds it never does, were each shown at 0."""
+    by_kind = Dimension(table="x.repairs", column="kind", label="kind", fill=True)
+    dear = where("x.repairs", "fee", "20", op=">")
+    north = where("x.shops", "region", "north")
+    for kept in (dear, north, ConditionTree(any_of=[dear, north])):
+        error = refused(spec([COUNT], [by_kind], filters=[kept]))
+        assert (error.code, error.params) == ("plan.unplanned", {"field": "dimensions[0].fill"})
+        with pytest.raises(Undefined):
+            interpret(KNOWN, spec([COUNT], [by_kind], filters=[kept]), ROWS)
+    # So are the ones with rows of another table, of each kind or of each counted row.
+    visited = RowsIn(table="x.visits", present=True, subject="x.shops")
+    assert refused(spec([COUNT], [by_kind], rows_in=[visited])).code == "plan.unplanned"
+
+
+def test_what_no_one_key_registers_is_broken_down_by_the_table_that_does():
+    """The servers a login names are not all there are: one nobody has logged in to is in the
+    servers' table alone, and a login names it by its game too."""
+    rows = {
+        "g.servers": [
+            ("a", "1", "A one", "h1"),
+            ("a", "2", "A two", "h2"),
+            ("b", "1", "B one", "h1"),
+            ("b", "2", "B new", "h3"),
+        ],
+        "g.logins": [("l1", "a", "1", "d1"), ("l2", "a", "1", "d2"), ("l3", "b", "1", "d1")],
+    }
+    game = Dimension(table="g.logins", column="game", label="game")
+    for asked in ([SERVER], [game, SERVER], [SERVER.model_copy(update={"column": "device"})]):
+        assert refused(spec([LOGINS], asked, period=None), GAMES).code == "fill.unlisted"
+    # No relation says it either: an identifier the counted rows alone hold.
+    alone = snapshot([t for t in GAMES.tables if t.id == "g.logins"])
+    assert refused(spec([LOGINS], [SERVER], period=None), alone).code == "fill.unlisted"
+
+    def of(column_: str, fill: bool = False) -> Dimension:
+        return Dimension(table="g.servers", column=column_, label=column_, fill=fill)
+
+    both = spec([LOGINS], [of("game"), of("server", fill=True)], period=None)
+    every = [("a", "1", 2), ("a", "2", 0), ("b", "1", 1), ("b", "2", 0)]
+    assert answer(both, rows, GAMES) == every
+    titled = answer(spec([LOGINS], [of("title", fill=True)], period=None), rows, GAMES)
+    assert titled == [("A one", 2), ("A two", 0), ("B new", 0), ("B one", 1)]
+    # A host the servers name is of a table not known here, unless it tells each server.
+    host = spec([LOGINS], [of("host", fill=True)], period=None)
+    assert refused(host, GAMES).code == "fill.unlisted"
+    told = GAMES.model_copy(deep=True)
+    told.table("g.servers").unique_sets = [["host"]]
+    each = {**rows, "g.servers": [(*r[:3], f"h{i}") for i, r in enumerate(rows["g.servers"])]}
+    assert answer(host, each, told) == [("h0", 2), ("h1", 0), ("h2", 1), ("h3", 0)]
+
+
+def _shared(shop_column, repair_column, *joins, **tables):
+    """KNOWN with one more column of the shops and one of the repairs."""
+    shops = SHOPS.model_copy(update={"columns": [*SHOPS.columns, shop_column]})
+    repairs = REPAIRS.model_copy(update={"columns": [*REPAIRS.columns, repair_column]})
+    others = [t for t in KNOWN.tables if t.id not in (SHOPS.id, REPAIRS.id)]
+    return snapshot([shops, repairs, *others, *tables.values()], [*KNOWN.joins, *joins])
+
+
+OWNERS = table(
+    "x.owners",
+    [column("owner_id", "string", "identifier"), column("tier", "string", "code")],
+    role="dimension",
+    key_columns=["owner_id"],
+    key_verified=True,
+)
+PAID_BY = join("x.repairs", "x.owners", ("payer_id", "owner_id"))
+OWNED_BY = join("x.shops", "x.owners", ("owner_id", "owner_id"))
+PAYER = column("payer_id", "string", "identifier")
+OWNER = column("owner_id", "string", "identifier")
+
+
+@pytest.mark.parametrize(
+    "known, kept, both",
+    [
+        # One name in each: the repairs of an open status, or those of an open shop?
+        (
+            _shared(column("status", "string", "code"), column("status", "string", "code")),
+            where("x.repairs", "status", "a"),
+            True,
+        ),
+        (
+            _shared(
+                column("status", "string", "code", values=["a", "b"]),
+                column("status", "string", "code", values=["b", "c"]),
+            ),
+            where("x.repairs", "status", "a"),
+            True,
+        ),
+        (
+            _shared(
+                column("status", "string", "code", values=["open", "shut"]),
+                column("status", "string", "code", values=["a", "c"]),
+            ),
+            where("x.repairs", "status", "a"),
+            False,
+        ),
+        (
+            _shared(column("status", "string", "code"), column("state", "string", "code")),
+            where("x.repairs", "state", "a"),
+            False,
+        ),
+        # A date is each row's own.
+        (
+            _shared(column("noted", "date", "attribute"), column("noted", "date", "attribute")),
+            where("x.repairs", "noted", "2026-01-01"),
+            False,
+        ),
+        # Another name of the same thing: who paid for a repair may be who owns the shop.
+        (
+            _shared(OWNER, PAYER, PAID_BY, OWNED_BY, owners=OWNERS),
+            where("x.repairs", "payer_id", "a"),
+            True,
+        ),
+        (
+            _shared(OWNER, PAYER, PAID_BY, owners=OWNERS),
+            where("x.repairs", "payer_id", "a"),
+            False,
+        ),
+        # What is said of it is said of either.
+        (
+            _shared(OWNER, PAYER, PAID_BY, OWNED_BY, owners=OWNERS),
+            where("x.owners", "tier", "gold").model_copy(update={"via": [PAID_BY.id]}),
+            True,
+        ),
+        (
+            _shared(OWNER, PAYER, PAID_BY, owners=OWNERS),
+            where("x.owners", "tier", "gold").model_copy(update={"via": [PAID_BY.id]}),
+            False,
+        ),
+    ],
+)
+def test_a_condition_on_what_the_registered_ones_say_too_does_not_say_which_there_are(
+    known, kept, both
+):
+    done = MARCH.model_copy(update={"column": ColumnRef(table="x.repairs", column="done_on")})
+    asked = spec([COUNT], [NAMED], period=done, filters=[kept])
+    dated = known.table("x.repairs").columns[-1].type == "date"
+    a, b, c = (date(2026, 1, d) if dated else "abc"[d - 1] for d in (1, 2, 3))
+    rows = {
+        "x.shops": [(*r, a if r[0] == "s1" else b) for r in ROWS["x.shops"]],
+        "x.repairs": [(*r, a if r[0] == "r1" else c) for r in ROWS["x.repairs"]],
+        "x.visits": [],
+        "x.owners": [("a", "gold"), ("b", "gold"), ("c", "tin")],
+    }
+    if both:
+        assert refused(asked, known).params == {"field": "dimensions[0].fill"}
+        return
+    held = {t.id: rows[t.id] for t in known.tables}
+    assert answer(asked, held, known) == [("Alder", 1), ("Birch", 0), ("Cedar", 0), ("Dogwood", 0)]
+
+
+def test_an_outer_condition_is_of_what_the_inner_breakdown_is_by():
+    # The outer question keeps kinds by the name of an inner breakdown: of the repairs, or,
+    # where the shops hold a kind too, of either.
+    every = Dimension(table="over", column="d0", label="shop", fill=True)
+    chains = [where("over", "d1", "chain")]
+    asked = over({"dimensions": EACH_KIND}, [every], filters=chains)
+    assert [r[0] for r in answer(asked)] == ["s1", "s2", "s3", "s4"]
+    kinds = column("kind", "string", "code")
+    shops = SHOPS.model_copy(update={"columns": [*SHOPS.columns, kinds]})
+    known = snapshot([shops, REPAIRS, VISITS], KNOWN.joins)
+    assert refused(asked, known).code == "plan.unplanned"
+
+
+def test_every_one_not_planned_is_answered_by_a_later_path_never_asked_without():
+    """Told that the shape is not planned, the writer could only leave the rest out, saying
+    nothing: a later path answers what was asked. What can be written another way is."""
+    from core.query.answer import _compiled
+
+    def handed_on(asked: QuerySpec, knowledge=KNOWN) -> bool:
+        made = _compiled(knowledge, asked, "", T)
+        assert made.ready is None and made.refusal is not None
+        return made.ended
+
+    of_first = COUNT.model_copy(update={"label": "of it", "overall": Overall(within=[0])})
+    kind = Dimension(table="x.repairs", column="kind", label="kind")
+    assert handed_on(spec([COUNT], [NAMED, kind]))
+    assert handed_on(spec([COUNT, of_first], [NAMED, REGION]))
+    assert handed_on(over({"dimensions": [NAMED]}))
+    # The words of these say what to write in its place.
+    for asked, knowledge in roster_refused():
+        assert not handed_on(asked, knowledge)
+    # A calendar's own figure within each bucket, and a list, whose rows are all it shows.
+    by_day = DONE_ON.model_copy(update={"time_grain": "day"})
+    each_day = spec([COUNT, of_first], [by_day, kind])
+    for asked in (each_day, spec([], [NAMED])):
+        assert refused(asked).code == "plan.unplanned"
+        assert not handed_on(asked)
+
+
+def test_a_project_asked_by_one_customer_s_people_is_left_to_a_path_scoping_them():
+    """The shops' own customer is no condition of a question counted by the repairs' (each
+    table's own share: scope.default_filter): another customer's shop was shown at 0."""
+    ours = TermKnowledge(
+        term="our shops",
+        meaning="the shops of the north",
+        refers=[TermRef(table="x.repairs", column="kind", values=["tyre"])],
+        default_filter=True,
+        source="t",
+        added_by="u",
+        added_at=datetime.now(UTC),
+    )
+    known = KNOWN.model_copy(update={"terms": [ours]})
+    error = refused(spec([COUNT], [NAMED]), known)
+    assert (error.code, error.params) == ("plan.unplanned", {"field": "dimensions[0].fill"})
+    unasked = spec([COUNT], [NAMED.model_copy(update={"fill": False})])
+    assert answer(unasked, knowledge=known) == [("Alder", 2), ("Birch", 1), (None, 2)]
+    # Any other term is a word of the project's.
+    known.terms = [ours.model_copy(update={"default_filter": False})]
+    assert len(answer(spec([COUNT], [NAMED]), knowledge=known)) == 5
+
+
+def test_tables_read_as_one_are_left_to_another_path():
+    # Each member of the family names its own things: the first one's are not all there are.
+    asked = spec([COUNT], [NAMED])
+    bound = resolve(KNOWN, asked, today=T)
+    assert bound_roster(KNOWN, asked, bound.dimensions, []) == bound.roster
+    combined = asked.model_copy(update={"combined": ["x.repairs"]})
+    with pytest.raises(Unsupported) as error:
+        bound_roster(KNOWN, combined, bound.dimensions, [])
+    assert error.value.params == {"field": "dimensions[0].fill"}
+
+
+def test_a_figure_of_every_row_stands_beside_every_registered_one_and_one_of_a_group_does_not():
+    overall = COUNT.model_copy(update={"label": "all", "overall": Overall()})
+    assert answer(spec([COUNT, overall], [NAMED])) == [
+        ("Alder", 2, 5),
+        ("Birch", 1, 5),
+        ("Cedar", 0, 5),
+        ("Dogwood", 0, 5),
+        (None, 2, 5),
+    ]
+    # Within a region of no repair there is no such figure to stand beside its shops.
+    within = COUNT.model_copy(update={"label": "of region", "overall": Overall(within=[1])})
+    error = refused(spec([COUNT, within], [NAMED, REGION]))
+    assert (error.code, error.params) == ("plan.unplanned", {"field": "measures[1].overall"})
+    plain = [NAMED.model_copy(update={"fill": False}), REGION]
+    assert answer(spec([COUNT, within], plain)) == [
+        ("Alder", "north", 2, 3),
+        ("Birch", "north", 1, 3),
+        (None, None, 2, 2),
+    ]
+
+
+def test_a_figure_of_each_bucket_is_not_set_beside_a_calendar_s_empty_ones():
+    """As within a region of no repair: a day of none holds no figure of the whole day."""
+    kind = Dimension(table="x.repairs", column="kind", label="kind")
+    by_day = DONE_ON.model_copy(update={"time_grain": "day"})
+    of_day = COUNT.model_copy(update={"label": "of day", "overall": Overall(within=[0])})
+    of_kind = COUNT.model_copy(update={"label": "of kind", "overall": Overall(within=[1])})
+    error = refused(spec([COUNT, of_day], [by_day, kind]))
+    assert (error.code, error.params) == ("plan.unplanned", {"field": "measures[1].overall"})
+    # Kept within the kinds, every day of each kind has it.
+    assert len(answer(spec([COUNT, of_kind], [by_day, kind]))) >= 31
+    # A month beside its own dates has no calendar: each row there is one of repairs.
+    month = DONE_ON.model_copy(update={"time_grain": "month", "label": "month", "fill": False})
+    dates = DONE_ON.model_copy(update={"fill": False})
+    of_month = of_day.model_copy(update={"label": "of month"})
+    assert answer(spec([COUNT, of_month], [month, dates])) == [
+        (date(2026, 3, 1), date(2026, 3, 2), 1, 5),
+        (date(2026, 3, 1), date(2026, 3, 5), 1, 5),
+        (date(2026, 3, 1), date(2026, 3, 9), 3, 5),
+    ]
 
 
 def test_a_condition_on_other_rows_of_the_counted_one_leaves_every_thing():
@@ -623,6 +992,13 @@ def test_the_registered_ones_are_read_by_their_rules_and_nothing_else():
     [scan] = own_scans(roster.every)
     assert scan.table.id == "x.shops"
     check_plan(plan, bound)
+    # A key and the name shown beside it, each said to be the breakdown's.
+    [named] = [n for n in walk(compiled(spec([COUNT], [shop()])).plan) if isinstance(n, Roster)]
+    asked_for = frozenset({"dimensions[0].fill"})
+    assert [(o.name, o.role, o.of, o.source) for o in named.every.outputs] == [
+        ("d0", "dimension", None, asked_for),
+        ("d0_name", "dimension_label", "d0", asked_for),
+    ]
 
     def changed(**fields):
         def swap(node):

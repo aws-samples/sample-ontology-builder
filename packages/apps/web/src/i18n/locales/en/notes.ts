@@ -274,7 +274,7 @@ export default {
   },
   roster: {
     every:
-      'Every {{breakdown}} in {{table}} is shown. One with no matching rows has a count and sum of 0, and a value that cannot be computed for it, such as an average or a ratio, is left empty.',
+      'Every {{breakdown}} in {{table}} was computed, including those with no matching rows. For those, counts and sums are 0, and values that cannot be computed, such as an average or a ratio, are left empty.',
   },
   empty: {
     snapshot:

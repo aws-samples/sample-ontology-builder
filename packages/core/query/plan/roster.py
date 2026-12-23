@@ -10,13 +10,21 @@ rows (a branch with no loan in March is a branch), and met with the figures' gro
 A question over an inner query is read through it: the inner breakdown its own takes as it
 is, and the inner conditions as its own.
 
-A column no table registers (a repair's kind) is every value the counted table holds at any
-time: only a condition on the column itself keeps some of them.
+A code no table registers (a repair's kind) is every value the counted table holds at any
+time. That list is the counted rows' own, so it is read only where nothing but the breakdown's
+own columns is asked of them: whether a condition on another column keeps some of the values
+(the servers of one game) or only says which rows are counted (the dear repairs) is not known.
+An identifier the counted rows hold is no such list (a server nobody has logged in to is in
+none of them): no table registering it by a single key, the writer is told to break down by
+the table that does (fill.unlisted).
 
 Read of the bound spec, so the table is the one the breakdown reads and no other: two tables
 registering one key, a breakdown by something else beside it (a kind of loan by branch: which
-kinds a branch of no loan has is not known), a time bucket, a snapshot of the things or a
-condition read partly on them is refused, for another path to write.
+kinds a branch of no loan has is not known), a time bucket, a snapshot of the things, a
+condition read partly on them, or one on the counted rows' own copy of what the things' rows
+say too (the customer of a repair, and of its shop) is refused, for another path to write. So
+is a project of a default filter, whose scope keeps some of the things, and a family read
+combined, each member of which registers its own.
 """
 
 import re
@@ -24,7 +32,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import replace
 
 from core.knowledge.labels import table_label
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.query.plan.bound import (
     BoundColumn,
     BoundCondition,
@@ -42,6 +50,7 @@ from core.query.plan.expression import condition_columns
 from core.query.plan.resolve_tables import (
     _bound_join,
     _followed,
+    _is_time,
     _table,
     bound_column,
     table_rules,
@@ -71,6 +80,10 @@ def bound_roster(
     unplanned = Unsupported("plan.unplanned", field=f"{asked[0].source}.fill")
     shapes = (spec.windows, spec.near, spec.during, spec.top_share)
     if not spec.measures or any(shapes):
+        raise unplanned
+    if spec.combined or any(t.default_filter for t in snapshot.terms):
+        # Which of the things are the asker's, or another member's, their one table says
+        # only where the condition or the members are read on it too: not planned yet.
         raise unplanned
     kept = list(filters)
     tied = list(presences)
@@ -114,12 +127,15 @@ def bound_roster(
         own = read(column)
         return own if apart or own in held else None
 
-    if any(of_things(c) for p in tied for c in p.mine):
+    if any(of_things(c) for p in tied for c in p.mine) or (tied and not apart):
         raise unplanned  # the things another table's rows keep: not said by their own rows
     own = []
     for path, condition in kept:
         columns = {c: of_things(c) for c in condition_columns(condition)}
         if not any(columns.values()):
+            said = (_source(c, inner) or c for c in columns)
+            if not apart or any(_said_too(snapshot, c, table.knowledge) for c in said):
+                raise unplanned  # which of the things it keeps is not known
             continue  # a condition of the counted rows: which are counted, not which there are
         found = _moved(condition, columns)
         if found is None:
@@ -176,8 +192,10 @@ def _registered(
 ) -> tuple[BoundJoin, ...]:
     """The joins from the counted rows to the table that registers what `d` is by, its
     `column`: the one the column names a row of by a key of its own, else the one the column
-    is of. Refused for a column a code list names: the list holds every one, and it is not
-    read here."""
+    is of. Refused for a column a code list names (the list holds every one, and it is not
+    read here), and for one naming rows of a table that is not found by it alone (part of a
+    key, a relation of several rows, an identifier related to none): the rows that name some
+    of them are no register of them all."""
     table = _table(snapshot, column.table.id)
     if table.key_columns == [column.name]:
         return column.via
@@ -194,9 +212,49 @@ def _registered(
         raise ResolveError("fill.which_table", dimension=d.label, tables=tables)
     if named:
         return (*column.via, _bound_join(snapshot, named[0]))
-    if next(c for c in table.columns if c.name == column.name).code_domain:
+    known = next(c for c in table.columns if c.name == column.name)
+    if known.code_domain:
         raise Unsupported("plan.unplanned", field=f"{d.source}.fill")
+    names = known.role == "identifier" or any(
+        j.child_table == table.id and column.name in (child for child, _ in j.pairs)
+        for j in snapshot.joins
+    )
+    # What tells the rows of the table the counted ones refer to, alone or as a part of its
+    # key, is registered there.
+    own = [column.name] in table.unique_sets or (column.via and column.name in table.key_columns)
+    if names and not own:
+        raise ResolveError("fill.unlisted", dimension=d.label)
     return column.via
+
+
+def _said_too(snapshot: KnowledgeSnapshot, column: BoundColumn, things: TableKnowledge) -> bool:
+    """Whether the things' own rows say what `column`, read of the counted rows, does (the
+    customer of a repair, and of the shop it was done at), so that a condition on it may be
+    meant of them too: a table both refer to, or a column of one name whose values are not
+    another kind's. A date is each row's own."""
+
+    def names(table: str, own: str) -> set[tuple[str, str]]:
+        return {
+            (j.parent_table, parent)
+            for j in snapshot.joins
+            if j.child_table == table
+            for child, parent in j.pairs
+            if child == own
+        }
+
+    if column.via:
+        reached = {j.parent.id for j in column.via}
+        return any(j.child_table == things.id and j.parent_table in reached for j in snapshot.joins)
+    mine = next((c for c in column.table.knowledge.columns if c.name == column.name), None)
+    if mine is None or _is_time(mine):
+        return False
+    named = names(column.table.id, column.name)
+    return any(
+        not (mine.values and c.values and set(mine.values).isdisjoint(c.values))
+        if c.name == column.name
+        else bool(named & names(things.id, c.name))
+        for c in things.columns
+    )
 
 
 def _read_on(

@@ -423,3 +423,12 @@ their repairs and visits), read against the definition row, and one re-recorded:
 - e3b5cb19e87db704 (re-recorded): `fill` on a status of a table with a dated partition was
   `fill.no_time`; a breakdown not by time may now ask it, and this table, read on a dated
   partition, is left to another path (`plan.unplanned`).
+
+## Re-recorded for the words of roster.every and fill.no_time
+
+- 67aeb80f5530b6f5, 2758cd0eca81eb49, 8693fc65681d51e0: `roster.every` says that every one
+  was computed, those with no matching row too, no longer that every one is shown: the
+  answer may be cut to its first ones, or keep some by a figure. Its code, its values, the
+  explain and the figures are unchanged.
+- e83f2ba2a19f7659: `fill.no_time` is said of a date by no time unit as well as of a
+  number's ranges, and says what to write for each. Its code and values are unchanged.
