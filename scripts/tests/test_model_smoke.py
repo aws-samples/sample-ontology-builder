@@ -1,5 +1,6 @@
 """The model smoke's checks of what the model answers, beyond whether it is accepted."""
 
+import contextlib
 import json
 import sys
 from pathlib import Path
@@ -47,6 +48,40 @@ def test_registration_smoke_reads_an_actual_scanned_pdf_in_private_memory():
     assert source.vision and source.pages == 1
     assert source.rows[0].location == "page 1"
     assert any("knoria_evaluator/agent.py:" in site for site in call_sites())
+
+
+def test_every_place_the_source_asks_the_model_is_reached_by_a_path():
+    """The release's build asks each of them for real, and stops at one no path reaches: a
+    new call is told here, before a build is."""
+    reached = set()
+    for path in paths("global.anthropic.claude-sonnet-5-5"):
+        if path.live:  # answered by the model itself, over calls the other paths reach
+            continue
+        recorder = Recorder()
+        with contextlib.suppress(Exception):  # an empty answer is not one each can finish on
+            path.run(recorder, "global.anthropic.claude-sonnet-5-5")
+        assert recorder.calls, f"{path.name} sends nothing"
+        reached |= {where for where, _ in recorder.calls}
+    # Built as they are served and asked a turn of their own (model_smoke.main).
+    served = ("knoria_steward/agent.py:", "knoria_evaluator/agent.py:", "document_embeddings.py:")
+    left = [site for site in call_sites() if site not in reached]
+    assert [site for site in left if not any(of in site for of in served)] == []
+
+
+def test_the_smoke_of_a_documents_rules_takes_only_an_answer_that_places_its_rule():
+    path = next(p for p in paths("test-model") if p.name == "bearings.read")
+    recorder = Recorder()
+    path.run(recorder, "test-model")
+    asked = json.loads(recorder.calls[0][1]["messages"][0]["content"][0]["text"])
+    assert [d["n"] for d in asked["defines"]] == [1, 2] and [r["n"] for r in asked["rules"]] == [3]
+
+    def reply(value):
+        use = {"toolUse": {"name": "record_bearings", "input": value}}
+        return {"output": {"message": {"content": [use]}}}
+
+    assert path.check(reply({"rules": [{"n": 3, "on": [1], "role": "counts"}]})) == ""
+    assert "not answered" in path.check(reply({"rules": []}))
+    assert path.check(reply({"rules": [{"n": 3, "role": "no such role"}]}))
 
 
 def test_smoke_exercises_the_real_grader_tool_choice_and_validates_its_reply():

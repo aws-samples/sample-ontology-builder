@@ -72,6 +72,7 @@ from core.analysis import interpret
 from core.analysis.profile import ColumnProfile, TableProfile, ValueCount
 from core.documents import (
     about,
+    bearings,
     extract,
     header_roles,
     links,
@@ -81,9 +82,10 @@ from core.documents import (
     reading,
 )
 from core.documents.bundle_reading import read_bundle_document
-from core.documents.model import Segment
+from core.documents.model import DocumentStatement, Evidence, Segment
 from core.documents.prepare import prepare
 from core.knowledge import definition_structure, hierarchy, translate
+from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import (
     ColumnKnowledge,
     Concept,
@@ -92,7 +94,17 @@ from core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from core.query import direct, intent, linking, measurement_source, review, shapes, sparql, terms
+from core.query import (
+    direct,
+    document_calculation,
+    intent,
+    linking,
+    measurement_source,
+    review,
+    shapes,
+    sparql,
+    terms,
+)
 from core.query.answer import Answer
 from core.query.spec import Clarification, Dimension, Measure, QuerySpec
 from core.query.tooluse import decoded
@@ -1353,6 +1365,36 @@ def vendor_catalog() -> KnowledgeSnapshot:
     )
 
 
+def stated() -> list[DocumentStatement]:
+    """What a synthetic handbook states: two figures it defines, and a rule of one of them."""
+
+    def said(kind: Any, term: str, words: str) -> DocumentStatement:
+        at = Evidence(segment=0, start=0, end=len(words), quote=words)
+        return DocumentStatement(id=term or kind, kind=kind, term=term, text=words, evidence=at)
+
+    return [
+        said("metric", "Orders placed", "Orders placed is the number of purchase orders."),
+        said("metric", "Active vendors", "Active vendors is the number of vendors in use."),
+        said("rule", "", "A rejected purchase order (status 3) is never counted as placed."),
+    ]
+
+
+def bearings_said(value: Any) -> None:
+    """An answer of the tool's form that places the handbook's rule."""
+    if 3 not in {rule.n for rule in bearings.Answer.model_validate(value).rules}:
+        raise ValueError("the rule it was asked of is not answered")
+
+
+def read_calculation(client: Recorder, model: str) -> Any:
+    catalog = vendor_catalog()
+    words = "Orders placed is the number of purchase orders whose status is not 3."
+    defined = DocumentDefinition(
+        word="Orders placed", meaning=words, kind="metric", document_id="handbook", quotes=[words]
+    )
+    shown = document_calculation.catalog_text(catalog)
+    return document_calculation.read(client, model, catalog, defined, [], shown)
+
+
 def check_measurement_source(client: Recorder, model: str) -> Any:
     refunds = SALES.model_copy(
         update={"id": "dw.refunds", "name": "refunds", "label": "Refunds", "grain": "One refund"}
@@ -1811,6 +1853,21 @@ def paths(model: str) -> list[Path]:
                 definition_structure.StructuredDefinition.model_validate,
                 name="record_definition",
             ),
+        ),
+        # A document's definition read as a calculation on the catalog.
+        Path(
+            "document_calculation.read",
+            read_calculation,
+            tool_input(
+                lambda i: document_calculation.Reading.model_validate(decoded(i, overclosed=True)),
+                name=document_calculation.TOOL,
+            ),
+        ),
+        # Which of the things a document defines each of its rules bears on.
+        Path(
+            "bearings.read",
+            lambda c, m: bearings.read(stated(), {0: "Orders"}, c.converse, m),
+            tool_input(bearings_said, name=bearings.TOOL),
         ),
         Path(
             "page_tools.read_region",
