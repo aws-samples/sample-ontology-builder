@@ -354,8 +354,37 @@ def test_a_day_is_said_however_the_words_write_it(from_):
         ]
     }
     assert run(HOTEL, dc.alone(kept), rows) == [(20.0,)]
-    another = {"any_of": [where("!=", "X"), where(">=", "2026-05-02", "due_at")]}
-    assert faults(TAKINGS, wrote(another), OFF, since) == ["value_unsaid"]
+    # A day not written is a guess: another, or the one after it but as its end.
+    for sign, day in ((">=", "2026-05-03"), (">", "2026-05-02")):
+        another = {"any_of": [where("!=", "X"), where(sign, day, "due_at")]}
+        assert "value_unsaid" in faults(TAKINGS, wrote(another), OFF, since)
+
+
+@pytest.mark.parametrize(
+    ("rule", "day"),
+    [
+        ("From 2026-05-01 a stay called off pays its price.", "2026-05-01"),
+        ("Until 30 April 2026 a stay called off pays nothing.", "2026-05-01"),
+    ],
+)
+def test_a_rule_that_holds_from_a_day_is_not_answered_without_the_day(rule, day):
+    """Carried out for every row, or said to change nothing, it would count the rows of one
+    side of the day by the other's rule."""
+    since = Rule(rule, of="Memo.pdf")
+    for use in ("computed", "asked", "unchanged"):
+        answered = measures(PAID, rules=uses("computed", use), codes=OFF_SAID)
+        assert faults(TAKINGS, answered, OFF, since) == ["rule_undated"]
+    each_side = {"any_of": [where("!=", "X"), where(">=", day, "due_at")]}
+    made = over("sum", "Takings", each_side, column="price")
+    dated = measures(made, rules=uses("computed", "computed"), codes=OFF_SAID)
+    assert held(TAKINGS, dated, OFF, since).whole
+    # Told, it may say that the day is of no effect: copied as the rule writes it.
+    noted = {"left_out": [{"quote": rule.split(" a stay")[0], "why": "note"}]}
+    answered = measures(PAID, rules=uses("computed", "unchanged"), codes=OFF_SAID, **noted)
+    assert held(TAKINGS, answered, OFF, since).whole
+    unwritten = measures(PAID, rules=uses("computed", "unwritten"), codes=OFF_SAID)
+    found = read_as(TAKINGS, unwritten, OFF, since)
+    assert isinstance(found, ReadCalculation) and found.why == "open"
 
 
 # ---- the time between two dates ------------------------------------------------------

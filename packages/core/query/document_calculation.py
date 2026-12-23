@@ -571,6 +571,7 @@ def held_to_words(
     same = _formula(d, named, reading)
     faults = [
         *_unanswered(use),
+        *_undated(rules, reading),
         *([] if same is not False else [_FORMULA_APART]),
         *_numbers(d, named, reading, same is True, rules, done, named_codes, meant),
         *_names(view, d, named, reading, held),
@@ -747,6 +748,35 @@ def _unanswered(use: dict[int, str]) -> list[Fault]:
     numbers = ", ".join(map(str, left))
     return [
         Fault("rule_unanswered", f"each rule is answered once in `rules`: say the use of {numbers}")
+    ]
+
+
+def _undated(rules: Sequence[Rule], reading: Reading) -> list[Fault]:
+    """The rules that say a day, where no condition is on it (or on the one beside it: until
+    the 31st, from the 1st) and it is not said to be of no effect: what holds from a day on,
+    carried out for every row or for none, counts one side of it by the other's rule."""
+    conditions = [m for p in reading.parts() for _, m in _walk(p) if isinstance(m, Condition)]
+    on = {day for m in conditions for v in _each(m.value) if (day := day_of(v))}
+    aside = _days("\n".join(x.quote for x in reading.left_out))
+    left = [
+        n
+        for n, r in enumerate(rules, 1)
+        if (days := _days(r.words()))
+        and not days & aside
+        and not any(abs((a - b).days) <= 1 for a in days for b in on)
+    ]
+    if not left:
+        return []
+    numbers = ", ".join(map(str, left))
+    return [
+        Fault(
+            "rule_undated",
+            f"no condition is on the day said by {numbers} of `rules`: the rows before it and "
+            "those from it are each counted by their own rule, through a condition on the date "
+            "that puts a row in its period. Where the day changes nothing of the number, quote "
+            "it in `left_out` as the rule writes it; where it does and cannot be written, the "
+            "use is unwritten",
+        )
     ]
 
 
@@ -1139,7 +1169,7 @@ def _values(
                 if v
                 and not _written_in(v, words)
                 and (m.table, m.column, v) not in meant
-                and day_of(v) not in days
+                and not _a_day_said(m, v, days)
             ]
     if not unsaid:
         return []
@@ -1191,6 +1221,15 @@ def _days(words: str) -> set[date]:
         except ValueError:
             continue
     return days
+
+
+def _a_day_said(m: BaseModel, value: str, days: Set[date]) -> bool:
+    """Whether a value is a day the words write, or the end of one ("until the 31st" is
+    before the 1st: of a column of times, no other way writes it right)."""
+    if (day := day_of(value)) is None:
+        return False
+    ends = isinstance(m, Condition) and m.op in (">=", "<")
+    return day in days or (ends and any((day - d).days == 1 for d in days))
 
 
 def _written_in(value: str, words: str) -> bool:
