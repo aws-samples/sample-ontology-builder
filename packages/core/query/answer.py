@@ -5179,17 +5179,20 @@ def _spec_unsaid(
         snapshot, question, [json.dumps(beside, ensure_ascii=False, default=str)]
     )
     conditions = untold_values.spec_conditions(snapshot, spec)
+    measures = [*spec.measures, *(spec.over.measures if spec.over else ())]
     used = [
         *spec.used_terms,
         *spec.excluded_terms,
-        *(
-            m.metric
-            for m in (*spec.measures, *(spec.over.measures if spec.over else ()))
-            if m.metric
-        ),
+        *(t for m in measures for t in (*m.used_terms, *m.excluded_terms)),
+        *(m.metric for m in measures if m.metric),
     ]
     return untold_values.untold_in(given, conditions), restricting_words.unkept(
-        snapshot, given, spec.restricting, conditions, used
+        snapshot,
+        given,
+        spec.restricting,
+        conditions,
+        used,
+        partial(restricting_words.term_applied, snapshot, spec, conditions),
     )
 
 

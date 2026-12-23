@@ -15,7 +15,10 @@ defines it). The record is the model's reading; what the code decides is read fr
 from the query's conditions as untold_values reads them, never from the question's words:
 
 - a word recorded that no condition of the query reads, by none of the columns it was
-  recorded by, nor carried by a term or a metric the query uses, is unread: dropped;
+  recorded by, nor carried by a term or a metric the query uses, is unread: dropped. A
+  term a spec says it used and holds nothing of (term_applied) carries none: "active
+  customers", of the term "logged in within the last 7 days", were answered with every
+  customer's sales (2026-12-23: 4 of 32), the spec naming the term and no condition;
 - a word whose condition compares its column with a number nothing given writes is a
   cut-off guessed (a text value nothing says is untold_values' own finding). A day as far
   from the day asked as the word's own definition says ("active: logged in within the last
@@ -29,16 +32,22 @@ its column the question says, by its letters or its label) is read as written an
 sent back.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field
 
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    TableKnowledge,
+    TermKnowledge,
+)
 from core.query.notes import Note, note
 
 if TYPE_CHECKING:
+    from core.query.spec import QuerySpec
     from core.query.untold_values import Given, Kept
 
 # How a writer asks a word back, by its path: the SQL's and the SPARQL's `undefined`, the
@@ -114,18 +123,21 @@ def unkept(
     records: Sequence[Restricting],
     kept: Iterable[Kept],
     defined: Iterable[str] | None = None,
+    applied: Callable[[str], bool] | None = None,
 ) -> list[Unkept]:
     """Each recorded word (of the question's or a reply's own words) the query does not
     keep by what was given: read by no condition, carried by no definition the query
-    uses (`defined`: their names; None, every term and metric of the knowledge), or kept by
-    a number nothing given writes."""
+    uses (`defined`: their names; None, every term and metric of the knowledge) and
+    applies (`applied`, of a name; None, each it uses), or kept by a number nothing given
+    writes."""
     conditions = list(kept)
     carriers = definitions(snapshot) if defined is None else {d.strip().casefold() for d in defined}
     found: list[Unkept] = []
     for record in records:
         if not given.quotes(record.words):
             continue  # not the question's words: no reading of it to hold
-        if any(b.strip().casefold() in carriers for b in record.by):
+        carried = [b for b in record.by if b.strip().casefold() in carriers]
+        if any(applied is None or applied(b) for b in carried):
             continue
         reading = [
             (k, table, column)
@@ -147,6 +159,51 @@ def unkept(
         if guessed:
             found.append(Unkept(record, "guessed", guessed))
     return found
+
+
+def term_applied(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, kept: Sequence[Kept], name: str
+) -> bool:
+    """Whether a spec saying it used the term of `name` to narrow its rows holds anything of
+    it: a condition (`kept`) on a column it refers to or by a value of its own, or a number
+    its meaning states. One of neither holds where the spec keeps rows by anything. A term
+    whose rows are the code's to keep (a structure read, a definition held, a filter by
+    default, a table it names alone), one its rows are kept without, and a metric (its own
+    conditions) always hold."""
+    from core.query.default_filter import _conditions
+    from core.query.told_parts import spec_holds
+
+    wanted = name.strip().casefold()
+
+    def goes_by(term: TermKnowledge) -> bool:
+        return wanted in {w.strip().casefold() for w in (term.term, *term.synonyms)}
+
+    terms = [t for t in snapshot.terms if goes_by(t)]
+    measures = [*spec.measures, *(spec.over.measures if spec.over else ())]
+    without = [*spec.excluded_terms, *(t for m in measures for t in m.excluded_terms)]
+    if not terms or wanted in {t.strip().casefold() for t in without}:
+        return True
+    conditions = _conditions(spec)
+    of = snapshot.table_aliases
+    read = {(of.get(c.table, c.table), c.column) for c in conditions}
+    read |= {(table.id, column.name) for k in kept for table, column in k.columns}
+    values = {str(v).casefold() for c in conditions for v in _listed(c.value)}
+    for term in terms:
+        if term.structure is not None or term.held is not None or term.default_filter:
+            return True
+        if any(r.table and not r.column for r in term.refers):
+            return True
+        columns = {(of.get(r.table, r.table), r.column) for r in term.refers if r.table}
+        if columns & read or values & {v.casefold() for r in term.refers for v in r.values}:
+            return True
+        holds = spec_holds(spec, term.meaning)
+        if holds or (holds is None and not columns and (conditions or kept)):
+            return True
+    return False
+
+
+def _listed(value: object) -> list[object]:
+    return value if isinstance(value, list) else [value]
 
 
 def _counted(snapshot: KnowledgeSnapshot, words: str, op: str, value: str) -> bool:

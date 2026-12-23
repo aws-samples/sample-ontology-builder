@@ -16,15 +16,34 @@ from test_query_semantics import column, snapshot, table
 from test_sparql_loop import Model
 
 from core.analysis.athena import QueryResult
-from core.knowledge.model import TermKnowledge, ValueLabel
+from core.knowledge.model import (
+    DefinitionStructure,
+    MetricKnowledge,
+    TermKnowledge,
+    TermRef,
+    ValueLabel,
+)
 from core.knowledge.rdf import column_property, table_class
 from core.query.answer import answer
+from core.query.counted_days import asked_on
 from core.query.direct import WrittenSql, answer_directly
 from core.query.path import Undefined
-from core.query.restricting_words import RESTRICTING_SAID, Restricting, sent_back, unkept
+from core.query.restricting_words import (
+    RESTRICTING_SAID,
+    Restricting,
+    sent_back,
+    term_applied,
+    unkept,
+)
 from core.query.sparql import to_sparql
-from core.query.spec import Condition
-from core.query.untold_values import UNTOLD_SAID, given, sparql_conditions, sql_conditions
+from core.query.spec import Condition, Measure, QuerySpec, RowsHaving, RowsIn
+from core.query.untold_values import (
+    UNTOLD_SAID,
+    given,
+    sparql_conditions,
+    spec_conditions,
+    sql_conditions,
+)
 
 FLOWS = table(
     "dw.flows",
@@ -292,3 +311,181 @@ def test_sparql_sent_back_for_a_word_carries_its_note():
         ("sent_back.restricting_dropped", {"word": "risky"})
     ]
     assert "_sent_back" not in written.model_dump()
+
+
+# ---- a word a spec says a term carries: held by what the spec keeps of the term
+
+MEMBERS = table(
+    "club.members",
+    [
+        column("member_id", "string", "identifier"),
+        column("grade", "string", "code", values=["G1", "G2"]),
+        column("seen_on", "date", "time"),
+        column("spent", "double", "measure"),
+    ],
+    role="dimension",
+)
+VISITS = table(
+    "club.visits",
+    [
+        column("member_id", "string", "identifier"),
+        column("visited_on", "date", "time"),
+        column("paid", "double", "measure"),
+    ],
+)
+CLUB = snapshot([MEMBERS, VISITS])
+TODAY = date(2026, 12, 23)
+
+
+def _kept(column: str, op: str, value: str) -> dict:
+    return {"filters": [Condition(table="club.members", column=column, op=op, value=value)]}
+
+
+def _held(meaning: str, *refers: TermRef, spec: dict | None = None, **term) -> bool:
+    """Whether a spec saying it used "regulars", defined so, holds anything of it."""
+    known = CLUB.model_copy(
+        update={
+            "terms": [
+                _term("regulars", meaning).model_copy(update={"refers": list(refers), **term})
+            ]
+        }
+    )
+    written = QuerySpec(answerable=True, used_terms=["regulars"], **(spec or {}))
+    with asked_on(TODAY):
+        return term_applied(known, written, spec_conditions(known, written), "Regulars ")
+
+
+def test_a_term_named_and_nothing_of_it_kept_carries_no_word():
+    week = "someone who came within the last 7 days"
+    assert not _held(week)
+    assert _held(week, spec=_kept("seen_on", ">=", "2026-12-16"))
+    # A condition of something else is none of it, nor is a name the spec shows.
+    assert not _held(week, spec=_kept("grade", "=", "G1"))
+    shown = Measure(table="club.members", aggregation="count", label="came within 7 days")
+    assert not _held(week, spec={"measures": [shown]})
+    # Kept by the column it refers to, by a value of its own, or by what rows come to.
+    seen = TermRef(table="club.members", column="seen_on")
+    assert not _held("those we saw lately", seen)
+    assert _held("those we saw lately", seen, spec=_kept("seen_on", ">=", "2026-12-01"))
+    gold = TermRef(table="club.members", column="grade", values=["G2"])
+    assert not _held("our best members", gold)
+    assert _held("our best members", gold, spec=_kept("grade", "=", "G2"))
+    spent = RowsHaving(aggregation="sum", column="paid", op=">=", value=500)
+    paid = {"rows_in": [RowsIn(table="club.visits", having=spent)]}
+    assert _held("members who paid 500 or more in all", spec=paid)
+    assert not _held("members who paid 700 or more in all", spec=paid)
+
+
+def test_a_term_saying_neither_a_column_nor_a_number_is_held_by_any_condition():
+    assert not _held("members the club counts on")
+    assert _held("members the club counts on", spec=_kept("grade", "=", "G1"))
+
+
+def test_a_term_whose_rows_are_the_code_s_to_keep_carries_its_word():
+    week = "someone who came within the last 7 days"
+    # A table named alone, a filter kept by default, one the spec is written without.
+    assert _held(week, TermRef(table="club.visits"))
+    assert _held(week, default_filter=True)
+    assert _held(week, spec={"excluded_terms": ["regulars"]})
+    without = Measure(
+        table="club.members", aggregation="count", label="Members", excluded_terms=["regulars"]
+    )
+    assert _held(week, spec={"measures": [without]})
+    assert _held(week, structure=DefinitionStructure.model_construct())
+    assert _held(week, held={"id": "h1"})
+    # A metric keeps its own conditions: no term goes by its name.
+    assert term_applied(CLUB, QuerySpec(answerable=True), [], "club.members.regulars")
+
+
+def _asked_of(known, question: str, *specs: QuerySpec):
+    model = _Readings(*(s.model_dump(mode="json") for s in specs))
+    found = answer(
+        question,
+        known,
+        client=model,
+        model_id="m",
+        run_sql=lambda *_: result_rows(),
+        today=TODAY,
+    )
+    return found, model
+
+
+def _members(*filters: Condition, **extra) -> QuerySpec:
+    counted = Measure(table="club.members", aggregation="count", label="Members")
+    return QuerySpec(answerable=True, measures=[counted], filters=list(filters), **extra)
+
+
+def test_a_spec_naming_a_term_and_keeping_every_row_is_sent_back_once():
+    week = _term("regulars", "someone who came within the last 7 days")
+    known = CLUB.model_copy(update={"terms": [week]})
+    says = {"restricting": [_words("regulars", "regulars")], "used_terms": ["regulars"]}
+    since = Condition(table="club.members", column="seen_on", op=">=", value="2026-12-16")
+    found, model = _asked_of(known, "How many regulars?", _members(**says), _members(since, **says))
+    assert found.status == "answered" and len(model.calls) == 2
+    assert "2026-12-16" in found.sql and RESTRICTING_SAID in told(model.calls[1])
+    # Its rows kept, it is answered as first written.
+    found, model = _asked_of(known, "How many regulars?", _members(since, **says))
+    assert found.status == "answered" and len(model.calls) == 1
+    # Written so again, it is taken: sent back once, and said.
+    found, model = _asked_of(known, "How many regulars?", _members(**says))
+    assert found.status == "answered" and len(model.calls) == 2
+    assert [n.code for n in found.notes if n.code.startswith("sent_back.")] == [
+        "sent_back.restricting_dropped"
+    ]
+
+
+def test_a_word_kept_by_what_a_subject_s_rows_come_to_is_not_sent_back():
+    known = CLUB.model_copy(
+        update={"terms": [_term("big spenders", "members who paid 500 or more in all")]}
+    )
+    spent = RowsHaving(aggregation="sum", column="paid", op=">=", value=500)
+    kept = {
+        "rows_in": [RowsIn(table="club.visits", having=spent, within="ever")],
+        "restricting": [_words("big spenders", "club.visits.paid")],
+    }
+    spec = _members(**kept)
+    said = given(known, "How many big spenders?")
+    assert unkept(known, said, spec.restricting, spec_conditions(known, spec), []) == []
+    # A sum no one said is the writer's guess, as a column's own cut-off is.
+    said = given(CLUB, "How many big spenders?")
+    [guess] = unkept(CLUB, said, spec.restricting, spec_conditions(CLUB, spec), [])
+    assert guess.why == "guessed" and guess.guessed == ("visits.paid >= 500",)
+
+
+def test_a_term_or_a_metric_a_measure_uses_carries_its_word():
+    # The term one measure is narrowed by, named on the measure alone.
+    known = CLUB.model_copy(
+        update={"terms": [_term("regulars", "someone who came within the last 7 days")]}
+    )
+    since = Condition(table="club.members", column="seen_on", op=">=", value="2026-12-16")
+    counted = Measure(
+        table="club.members",
+        aggregation="count",
+        label="Regulars",
+        filters=[since],
+        used_terms=["regulars"],
+    )
+    spec = QuerySpec(
+        answerable=True, measures=[counted], restricting=[_words("regulars", "regulars")]
+    )
+    found, model = _asked_of(known, "How many regulars?", spec)
+    assert found.status == "answered" and len(model.calls) == 1
+    metric = MetricKnowledge(
+        id="club.members.regulars",
+        name="regulars",
+        label="Regulars",
+        description="Members who came lately",
+        table="club.members",
+        aggregation="count",
+        target_column=None,
+        time_column=None,
+    )
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(metric=metric.id, label="Regulars")],
+        restricting=[_words("regulars", metric.id)],
+    )
+    found, model = _asked_of(
+        CLUB.model_copy(update={"metrics": [metric]}), "How many regulars?", spec
+    )
+    assert found.status == "answered" and len(model.calls) == 1

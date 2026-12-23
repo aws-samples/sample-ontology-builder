@@ -1381,6 +1381,8 @@ _FREE_TEXT = {"reason", "said", "chat", "unsupported", "assumed_terms", "stated"
 # repeats is no text the spec writes; nor is a period's quote of the question.
 _WORDS = _FREE_TEXT | {"restricting", "scopes", "asked_as", "clarify", "parts", "lacks"}
 _QUOTES = {"quote", "year_said"}
+# What a spec calls a figure or a group it shows, and the terms it says it used.
+_NAMES = _QUOTES | {"label", "used_terms", "excluded_terms"}
 
 
 def _held_to(
@@ -1437,6 +1439,26 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
                 if not holds_percentage(snapshot, spec, clause, n):
                     missing.append(Unheld("number", told.term, clause, f"{n:g}"))
     return missing
+
+
+def spec_holds(spec: QuerySpec, words: str) -> bool | None:
+    """Whether a spec holds a number a definition's `words` state: in a field of it that is no
+    one's words nor a name it shows (label), or as the length of time a day of its conditions
+    is counted by (_counted_in). None: they state none."""
+    if not (said := stated(words)):
+        return None
+
+    def unnamed(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: unnamed(v) for k, v in value.items() if k not in _NAMES}
+        return [unnamed(v) for v in value] if isinstance(value, list) else value
+
+    written = unnamed(spec.model_dump(mode="json", exclude=_WORDS, exclude_none=True))
+    held = {
+        *numbers(json.dumps(written, ensure_ascii=False)),
+        *_counted_in(words, days_kept_by(spec)),
+    }
+    return any(n in held for n in said)
 
 
 def spec_quotes_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
