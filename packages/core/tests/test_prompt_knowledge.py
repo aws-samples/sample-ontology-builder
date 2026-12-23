@@ -1,7 +1,11 @@
 from datetime import UTC, datetime
 
+from core.analysis.json_text import JsonField
+from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, TermRef, ValueLabel
-from core.query.prompt_knowledge import description_shown, detail, needed_tables
+from core.query.firewall import DataScope, visible
+from core.query.prompt_knowledge import FEW_VALUES, description_shown, detail, needed_tables
+from core.query.row_scope import RowScope
 from packages.core.tests.test_query_semantics import column, join, snapshot, table
 
 
@@ -306,6 +310,70 @@ def test_a_whole_table_keeps_every_column_and_a_joined_one_its_keys():
     shown = detail(known, ["d.a", "d.b"], "anything", compact=True, whole=["d.a"])
     assert len(shown.table("d.a").columns) == 31
     assert len(shown.table("d.b").columns) < 31
+
+
+def _claims():
+    """Claims with their state, their town (more values than are always shown) and a JSON
+    text of which one field's two values were all measured, another's only some."""
+    trigger = column("trg", "string", "attribute")
+    trigger.json_fields = [
+        JsonField(
+            path=["habitable"],
+            kind="boolean",
+            seen=9,
+            values=["true", "false"],
+            values_complete=True,
+        ),
+        JsonField(path=["note"], kind="text", seen=9, values=["wet"], values_complete=False),
+    ]
+    towns = [f"T{i}" for i in range(FEW_VALUES + 1)]
+    claim = table(
+        "d.claim",
+        [
+            column("id", "string", "identifier", values=["1", "2"]),
+            column("state", "string", "code", values=["ST", "DC", "WD"]),
+            column("town", "string", "dimension", values=towns),
+            trigger,
+        ],
+    )
+    branch = table(
+        "d.branch",
+        [
+            column("id", "string", "identifier"),
+            column("kind", "string", "code", values=["A", "B"]),
+            column("tier", "string", "code", values=["X", "Y"]),
+        ],
+    )
+    return snapshot([claim, branch], [])
+
+
+def _values(known, question, **how):
+    shown = detail(with_field_columns(known), ["d.claim", "d.branch"], question, **how)
+    return {f"{t.id}.{c.name}": c.values for t in shown.tables for c in t.columns}
+
+
+def test_a_category_of_few_values_is_shown_with_them_where_its_table_is_whole():
+    # The question names no value: a column's few values and a JSON field's are shown alike.
+    whole = _values(_claims(), "How many claims at each level?")
+    assert whole["d.claim.state"] == ["ST", "DC", "WD"]
+    assert whole["d.claim.trg.habitable"] == ["true", "false"]
+    # A longer list is cut to what is asked, a field only some of whose values were seen
+    # lists none, and an identifier's values name no category.
+    assert whole["d.claim.town"] == whole["d.claim.trg.note"] == whole["d.claim.id"] == []
+    assert _values(_claims(), "Claims of T3")["d.claim.town"] == ["T3"]
+    # Of a table shown by its keys, only the column asked for.
+    lean = _values(_claims(), "Claims by branch kind", compact=True, whole=["d.claim"])
+    assert lean["d.claim.trg.habitable"] == ["true", "false"]
+    assert lean["d.branch.kind"] == ["A", "B"]
+    assert not lean.get("d.branch.tier")
+
+
+def test_the_few_values_shown_are_only_those_the_person_may_read():
+    asked = "How many claims at each level?"
+    kept_from = DataScope(denied_columns=frozenset({"d.claim.trg"}))
+    assert not [name for name in _values(visible(_claims(), kept_from), asked) if "trg" in name]
+    one = DataScope(rows=(RowScope(table="d.claim", column="state", values=frozenset({"ST"})),))
+    assert _values(visible(_claims(), one), asked)["d.claim.state"] == ["ST"]
 
 
 def test_a_shown_code_column_says_its_codes_and_one_a_document_explains_is_shown():

@@ -80,6 +80,13 @@ LEAN_METRICS = 2
 CODES_ALWAYS = 12
 
 
+# A category of so few values keeps them all where its table is shown whole or its name was
+# asked for: shown without them it reads as one whose values nobody knows, and the person is
+# asked for them (2026-12-24: a claim's JSON field holding 'true' or 'false'). Of a longer
+# list, the values the question names.
+FEW_VALUES = 12
+
+
 def needed_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str], question: str) -> set[str]:
     """Connect selected resources by shortest known paths; do not add every neighbour."""
     known = {table.id for table in snapshot.tables}
@@ -328,6 +335,13 @@ def detail(
                 continue
             if said_labels or relevant_values:
                 described = True
+            if (
+                (not lean or column.name in matched)
+                and column.role in {"dimension", "code"}
+                and not column.code_domain
+                and len(column.values) <= FEW_VALUES
+            ):
+                relevant_values = column.values
             if column.code_domain:
                 coded[column.code_domain].update(values[f"{table.id}.{column.name}"])
             columns.append(
