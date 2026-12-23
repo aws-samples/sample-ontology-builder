@@ -419,3 +419,90 @@ def test_repeating_the_first_choice_does_not_verify_weight(effect):
     second = wrong if effect is None else wrong | {"repeat_weight": effect}
     _, d = extracted(wrong, second, quote=quote)
     assert d.calculation.held is None and d.calculation.why == "pair_weight_unconfirmed"
+
+
+def local_average():
+    from core.knowledge.model import Concept, ConceptBinding
+
+    view, d, _ = example()
+    parent, child = view.tables
+    child.columns.append(column("units", "double", "measure"))
+    child.columns[0].source_description = "References items (SKU)."
+    view.concepts = [
+        Concept(
+            name="product",
+            label="Product",
+            synonyms=["Article"],
+            bindings=[
+                ConceptBinding(
+                    table=parent.id, columns=["sku"], identity=True, identity_scope="issuer"
+                ),
+                ConceptBinding(
+                    table=child.id, columns=["item"], join=view.joins[0].id, identity_scope="issuer"
+                ),
+            ],
+        )
+    ]
+    d.quotes = ["Average quantity per article."]
+    d.formula = ""
+    h = HeldDefinition.model_validate(d.calculation.held)
+    h.table = child.id
+    h.measures = [Measure(table=child.id, aggregation="avg", column="units", label=h.term)]
+    d.calculation.held = h.model_dump(mode="json")
+    view._document_definitions = [d]
+    return view, d, h
+
+
+def test_local_hint_needs_no_physical_names_in_the_document():
+    from core.query.group_evidence import group_hint
+
+    view, d, h = local_average()
+    before = h.model_dump_json()
+    assert group_hint(view, h) == {
+        "group_key_if_requested": {"entity": "product", "table": "shop.stock", "column": "item"}
+    }
+    assert h.model_dump_json() == before
+    d.formula = "AVG(units) by location"
+    assert group_hint(view, h) == {}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda v, d: setattr(
+            v.tables[1].columns[0], "source_description", "References other_items (sku)."
+        ),
+        lambda v, d: setattr(
+            v.tables[1].columns[0], "source_description", "References items (sku2)."
+        ),
+        lambda v, d: setattr(v.joins[0].verification, "child_sampled", True),
+        lambda v, d: setattr(v.concepts[0].bindings[1], "identity_scope", "elsewhere"),
+        lambda v, d: setattr(v.concepts[0].bindings[0], "aligned", False),
+        lambda v, d: setattr(d, "quotes", ["Average quantity per subarticle."]),
+        lambda v, d: v.tables.pop(0),
+        lambda v, d: v.tables[1].columns.pop(0),
+        lambda v, d: setattr(d.calculation, "why", "open"),
+    ],
+)
+def test_local_hint_fails_closed(change):
+    from core.query.group_evidence import group_hint
+
+    view, d, h = local_average()
+    change(view, d)
+    assert group_hint(view, h) == {}
+
+
+def test_two_sound_references_to_one_entity_are_not_interchangeable():
+    from core.query.group_evidence import group_hint
+
+    view, _, h = local_average()
+    edge = view.joins[0].model_copy(deep=True)
+    edge.id = "alternative"
+    edge.pairs = [("location", "sku")]
+    edge.verification.signature = signature(edge.pairs, [])
+    edge.verification.child_types = {"location": "string"}
+    view.joins.append(edge)
+    view.tables[1].columns[1].source_description = "References items (sku)."
+    bindings = view.concepts[0].bindings
+    bindings.append(bindings[1].model_copy(update={"columns": ["location"], "join": edge.id}))
+    assert group_hint(view, h) == {}

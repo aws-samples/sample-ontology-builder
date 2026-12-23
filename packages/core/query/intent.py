@@ -24,6 +24,7 @@ from core.query.context import converse_within
 from core.query.data_availability import shown_availability
 from core.query.execution_trace import mark
 from core.query.grounding import catalog_context
+from core.query.group_evidence import group_hint
 from core.query.held import (
     held_answered,
     is_document,
@@ -126,7 +127,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
                 **description_shown(snapshot, table, c),
                 **({"synonyms": c.synonyms} if c.synonyms else {}),
                 **({"code_list": c.code_domain} if c.code_domain else {}),
-                **({"value_labels": labels_shown(c.value_labels)} if c.value_labels else {}),
+                **({"value_labels": labels_shown(dict(c.value_labels))} if c.value_labels else {}),
                 **({"code_sets": s} if (s := sets_of.get(f"{table.id}.{c.name}")) else {}),
                 **(
                     {"values": c.values}
@@ -240,6 +241,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
             "meaning": t.meaning,
             **({"synonyms": t.synonyms} if t.synonyms else {}),
             **held_reference(held[key]),
+            **group_hint(snapshot, held[key]),
         }
         if key in held and is_document(t)
         else {
@@ -271,11 +273,11 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
             ),
             **({"definition": m.definition} if m.definition else {}),
             **({"scope": m.scope_note} if m.scope_note else {}),
-            "items": shown,
+            "items": linked_items,
         }
         for m in snapshot.meanings
         if (
-            shown := [
+            linked_items := [
                 f"{n.kind}:{n.id}"
                 for n in members(snapshot, m.id)
                 if (m.id, f"{n.kind}:{n.id}") not in changed
