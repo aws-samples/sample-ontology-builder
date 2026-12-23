@@ -91,17 +91,25 @@ def system_all() -> str:
 
 
 def system() -> str:
-    """The prompt of a project whose knowledge shows no `dynamics` and marks no default."""
-    return without("query/sparql/system-all", "query/sparql/lifecycle", "query/sparql/defaulted")
+    """The prompt of a project whose knowledge shows no `dynamics` and marks no default, for
+    a question no document states a rule of."""
+    return without(
+        "query/sparql/system-all",
+        "query/sparql/lifecycle",
+        "query/sparql/defaulted",
+        "query/semantics/document-rules",
+    )
 
 
 def system_for(snapshot: KnowledgeSnapshot) -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
-    column shows `dynamics`, the default filter's only where a term is marked one."""
+    column shows `dynamics`, the default filter's only where a term is marked one, the
+    documents' only where they state some of its tables."""
     return without(
         "query/sparql/system-all",
         *([] if shows_dynamics(snapshot) else ["query/sparql/lifecycle"]),
         *([] if any(t.default_filter for t in snapshot.terms) else ["query/sparql/defaulted"]),
+        *([] if snapshot._document_rules else ["query/semantics/document-rules"]),
     )
 
 
@@ -318,6 +326,7 @@ def vocabulary(snapshot: KnowledgeSnapshot) -> dict[str, Any]:
         "tables": tables,
         "metrics": metrics,
         **({"unmapped": unmapped} if unmapped else {}),
+        **({"document_rules": rules} if (rules := snapshot._document_rules) else {}),
     }
 
 

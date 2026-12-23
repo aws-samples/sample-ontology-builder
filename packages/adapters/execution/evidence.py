@@ -24,12 +24,22 @@ from application.questions.evidence import Evidence
 from core.documents.evidence import (
     CANDIDATES,
     Asked,
+    DocumentEvidence,
     EvidenceRead,
     EvidenceRequest,
     asked_about,
     evidence_requests,
     holding,
     read_evidence,
+)
+from core.documents.given_rules import (
+    RULE_KINDS,
+    About,
+    documents_defining,
+    found_sheets,
+    given_rules,
+    placed_elsewhere,
+    words_said,
 )
 from core.documents.kept_evidence import Sheet, Wanted, kept_rows, sheet_of
 from core.documents.model import Document
@@ -281,10 +291,13 @@ def asked_reader(
 
 
 # What a question is read with of the documents: their rules, definitions and computations
-# about its tables, at most RULES; read within RULES_DEADLINE (the question waits for it).
+# about its tables, at most RULES by their links; read within RULES_DEADLINE (the question
+# waits for it).
 RULES = 8
 RULES_DEADLINE = 3
-RULE_KINDS = frozenset({"rule", "definition", "metric"})
+# A project of no more documents than this has each opened for a question: past it, those
+# alone that say something of its tables or its words.
+EVERY_DOCUMENT = 16
 
 
 def graph_rules(
@@ -298,8 +311,9 @@ def graph_rules(
 ) -> Callable[[str, KnowledgeSnapshot, list[str]], list[dict[str, str]]]:
     """What the documents state about `tables` (the question's, best first): the statements
     about a document entity linked to one of them or a column of one (core.documents.links),
-    rules and definitions alone. Nothing when the read fails or is late: the question is
-    written without them, as before."""
+    rules and definitions alone, and what their documents say beside those or whole
+    (core.documents.given_rules), read of their files. Nothing when the read fails or is
+    late: the question is written without them, as before."""
     from core.knowledge.rdf import concept_class, item_iri, table_class
     from core.query.intent import ancestors
 
@@ -339,18 +353,75 @@ def graph_rules(
         )
         if not items:
             return []
+        until = time.monotonic() + deadline
         with span("graph.rules", tables=len(items)) as observed:
             try:
-                found = read_asked(project_id, snapshot, Asked([], [], [], items)).found
+                read = read_asked(project_id, snapshot, Asked([], [], [], items)).found
             except Exception as error:
                 log.warning("graph rules for %s could not be read: %s", project_id, error)
-                return []
-            said = [
-                {"document": e.document, "kind": e.kind, "about": e.about, "says": e.text}
-                for e in found
-                if e.kind in RULE_KINDS
-            ][:RULES]
+                read = []
+            found = [e for e in read if e.kind in RULE_KINDS][:RULES]
+            try:
+                said = around(project_id, snapshot, tables, found, until)
+            except Exception as error:
+                log.warning("documents of %s unread: %s", project_id, type(error).__name__)
+                said = given_rules(snapshot, tables, [About(s) for s in found_sheets(found)])
             observed["rules"] = len(said)
+            observed["characters"] = sum(len(s["says"]) for s in said)
+            observed["documents"] = len({s["document"] for s in said})
         return said
+
+    def around(
+        project_id: str,
+        snapshot: KnowledgeSnapshot,
+        tables: list[str],
+        found: list[DocumentEvidence],
+        until: float,
+    ) -> list[dict[str, str]]:
+        """What the documents of the statements `found`, and those of the question's own
+        words and tables, say (given_rules): of one that was not opened, what was found."""
+        available = [d for d in documents.list(project_id) if d.analysis_version is not None]
+        if claims:
+            available = claims(project_id, available)
+        # One the question names is given it whole already, as what its name means.
+        named = {d.document_id for d in snapshot._document_definitions if d.rules}
+        available = [d for d in available if d.id not in named]
+        by_id = {d.id: d for d in available}
+        apart = {s.document_id: s for s in found_sheets(found) if s.document_id not in named}
+        order = list(dict.fromkeys([*apart, *documents_defining(snapshot, tables)]))
+        about = [by_id[i] for i in order if i in by_id][:KEPT_DOCUMENTS]
+        every = available if len(available) <= EVERY_DOCUMENT else about
+        opened = open_sheets(every, until)
+        placed = []
+        for i in order:
+            if (sheet := opened.get(i)) is None:
+                placed += [About(apart[i])] if i in apart else []
+                continue
+            at = {(s.segment, s.text): place for place, s in enumerate(sheet.said)}
+            held = apart[i].said if i in apart else ()
+            first = [at[one] for s in held if (one := (s.segment, s.text)) in at]
+            placed.append(
+                About(sheet, tuple(dict.fromkeys([*first, *words_said(snapshot, sheet)])))
+            )
+        others = [opened[d.id] for d in every if d.id in opened and d.id not in order]
+        return given_rules(
+            snapshot, tables, placed, [s for s in others if not placed_elsewhere(snapshot, s)]
+        )
+
+    def open_sheets(wanted: Sequence[Document], until: float) -> dict[str, Sheet]:
+        """Each document's sheet, of those read in time."""
+        if sheets is None or not wanted:
+            return {}
+        pool = ThreadPoolExecutor(max_workers=min(WORKERS, len(wanted)))
+        try:
+            reads = {d.id: pool.submit(in_context(sheets.sheet), d) for d in wanted}
+            wait(reads.values(), timeout=max(0.0, until - time.monotonic()))
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        return {
+            i: read.result()
+            for i, read in reads.items()
+            if read.done() and not read.cancelled() and read.exception() is None
+        }
 
     return rules

@@ -135,9 +135,10 @@ def test_the_rules_are_read_from_the_files_and_the_graph_is_not_asked():
     rule = {"document": "규정 0.pdf", "kind": "rule"}
     vendor = rule | {"about": "신용등급", "says": "4등급은 재무 검토"}
     order = rule | {"about": "주문", "says": "취소한 주문은 뺀다"}
-    # The question's best table first, every time.
+    # As its document says them, whichever table the question reads first.
     assert rules("p", SNAPSHOT, ["dw.vendor", "dw.orders"]) == [vendor, order]
-    assert rules("p", SNAPSHOT, ["dw.orders", "dw.vendor"]) == [order, vendor]
+    assert rules("p", SNAPSHOT, ["dw.orders", "dw.vendor"]) == [vendor, order]
+    # One known to be of another table alone is none of this question's.
     assert rules("p", SNAPSHOT, ["dw.orders"]) == [order]
 
 
@@ -151,7 +152,17 @@ def test_a_word_a_document_defines_is_read_from_the_files_too():
     assert not found.partial
 
 
-def test_only_documents_that_may_say_something_are_opened():
+def test_the_documents_of_the_first_statement_found_come_first():
+    files = InMemoryDocumentFiles()
+    documents = listing(published(files, 0, VENDOR), published(files, 1, ORDER))
+    rules = graph_rules("reader", documents, sheets=KeptSheets(files), call=refused)
+    for tables in (["dw.vendor", "dw.orders"], ["dw.orders", "dw.vendor"]):
+        said = [r["says"] for r in rules("p", SNAPSHOT, tables)]
+        assert said == [{"dw.vendor": VENDOR, "dw.orders": ORDER}[t][2] for t in tables]
+
+
+def test_of_many_documents_only_those_that_may_say_something_are_opened(monkeypatch):
+    monkeypatch.setattr(evidence, "EVERY_DOCUMENT", 1)
     files = InMemoryDocumentFiles()
     documents = [published(files, 0, VENDOR), published(files, 1, ORDER)]
     opened = []
@@ -189,12 +200,23 @@ def test_a_document_never_linked_says_what_its_words_define():
     assert [e.about for e in read("p", SNAPSHOT, spec).found] == ["신용등급"]
 
 
-def test_too_many_documents_are_left_to_the_graph(monkeypatch):
+def test_too_many_documents_are_left_to_the_graph_and_those_it_finds_opened(monkeypatch):
     monkeypatch.setattr(evidence, "KEPT_DOCUMENTS", 1)
+    monkeypatch.setattr(evidence, "EVERY_DOCUMENT", 1)
     files = InMemoryDocumentFiles()
     documents = listing(published(files, 0, VENDOR), published(files, 1, VENDOR))
-    rules = graph_rules("reader", documents, sheets=KeptSheets(files), call=from_graph)
-    assert [r["says"] for r in rules("p", SNAPSHOT, ["dw.vendor"])] == ["그래프에서"]
+    asked = []
+
+    def found(function, event, **kwargs):
+        asked.append(event)
+        row = from_graph(function, event)["bindings"][0]
+        other = {"doc": "urn:knoria:p:document/d1", "name": "규정 1.pdf"}
+        other |= {"text": "그 밖의", "quote": "그 밖"}
+        return {"bindings": [row, row | {k: {"value": v} for k, v in other.items()}]}
+
+    rules = graph_rules("reader", documents, sheets=KeptSheets(files), call=found)
+    said = [(r["document"], r["says"]) for r in rules("p", SNAPSHOT, ["dw.vendor"])]
+    assert asked and said == [("규정 0.pdf", VENDOR[2]), ("규정 1.pdf", "그 밖의")]
 
 
 def test_files_and_graph_together_take_no_longer_than_a_question_waits():

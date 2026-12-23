@@ -30,6 +30,8 @@ class Said(NamedTuple):
     segment: int
     # Its words in other languages, as one binding of the graph's gives them.
     texts: str
+    # Where its quote begins in its segment's text.
+    start: int = 0
 
 
 class Sheet(NamedTuple):
@@ -74,6 +76,7 @@ def sheet_of(name: str, analysis: DocumentAnalysis, links: Any | None) -> Sheet:
                 quote=s.evidence.quote,
                 segment=s.evidence.segment,
                 texts=TEXTS.join(f"{lang}:{text}" for lang, text in shown_texts(s.i18n).items()),
+                start=s.evidence.start,
             )
             for s in analysis.statements
         ),

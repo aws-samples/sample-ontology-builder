@@ -5,6 +5,8 @@ whole data; nothing otherwise, and nothing when the read fails."""
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import pytest
+
 from adapters.execution.evidence import graph_rules
 from application.questions.question_runner import QuestionRunner
 from core.documents.model import Document
@@ -15,7 +17,7 @@ from core.knowledge.model import (
     TermKnowledge,
     TermRef,
 )
-from core.query import intent
+from core.query import direct, intent, sparql
 from core.query.firewall import EVERYTHING
 
 SNAPSHOT = KnowledgeSnapshot(
@@ -40,14 +42,23 @@ SNAPSHOT = KnowledgeSnapshot(
 RULE = {"document": "규정.pdf", "kind": "rule", "about": "신용등급", "says": "4등급은 재무 검토"}
 
 
-def test_the_writer_is_shown_the_rules_and_told_how_to_read_them_only_when_there_are_some():
+@pytest.mark.parametrize("written_from", [intent.catalog, direct.catalog, sparql.vocabulary])
+def test_every_writer_is_shown_the_rules_and_told_how_to_read_them_only_when_there_are_some(
+    written_from,
+):
+    """Every path alike: a question the first path passed on was written in SQL by a writer
+    told nothing of what the first had read (2026-12-23: connections a policy leaves out
+    were counted, "the source does not say what an empty left_at means")."""
+    path = {intent.catalog: intent, direct.catalog: direct, sparql.vocabulary: sparql}[written_from]
     plain = SNAPSHOT.model_copy()
-    assert "document_rules" not in intent.catalog(plain)
-    assert "document_rules" not in intent.system_for(plain)
+    assert "document_rules" not in written_from(plain)
+    assert "document_rules" not in path.system_for(plain)
+    assert path.system_for(plain) == path.system()
     ruled = SNAPSHOT.model_copy()
     ruled._document_rules = [RULE]
-    assert intent.catalog(ruled)["document_rules"] == [RULE]
-    assert "document_rules" in intent.system_for(ruled)
+    assert written_from(ruled)["document_rules"] == [RULE]
+    assert "document_rules" in path.system_for(ruled)
+    assert "document_rules" in path.system_all()
 
 
 def test_the_rules_are_read_for_the_tables_and_kept_to_rules_and_definitions():

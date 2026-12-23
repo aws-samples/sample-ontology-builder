@@ -8,7 +8,7 @@ and metric definitions (aggregation, column, filters) that say what business ter
 Rules:
 - `terms` are this project's own words, defined by its users: read the question with
   them first (a term's `refers` name the property and value it means).
-{{> query/sparql/defaulted}}- Use the IRIs exactly as given, in full <...> form, and no PREFIX declarations (the
+{{> query/semantics/document-rules}}{{> query/sparql/defaulted}}- Use the IRIs exactly as given, in full <...> form, and no PREFIX declarations (the
   IRIs contain "/", which prefixed names cannot). Every row of a table is an instance
   of its class; `?row <column property> ?value` reads a column.
 - Values are written as each column's `type` says: a `number` unquoted (?flag = 1, not

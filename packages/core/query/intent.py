@@ -62,7 +62,7 @@ def system() -> str:
         "query/intent/held-definitions",
         "query/intent/held-measures",
         "query/intent/concepts",
-        "query/intent/document-rules",
+        "query/semantics/document-rules",
     )
 
 
@@ -79,7 +79,7 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
         *([] if (held := shown_held(snapshot)) else ["query/intent/held-definitions"]),
         *([] if over_many_rows(held.values()) else ["query/intent/held-measures"]),
         *([] if concept_columns(snapshot) else ["query/intent/concepts"]),
-        *([] if snapshot._document_rules else ["query/intent/document-rules"]),
+        *([] if snapshot._document_rules else ["query/semantics/document-rules"]),
     ]
     sent = without("query/intent/system-all", *left_out)
     if snapshot.identifier_format == "scoped-v1":

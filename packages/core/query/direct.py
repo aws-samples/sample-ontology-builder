@@ -190,20 +190,22 @@ def system_all() -> str:
     """Every rule the writer may be sent; its lifecycle rule (query/direct/lifecycle: the
     sticky reading and how this path writes entries) and its code sets' are left out of
     knowledge that shows neither, its JSON fields' (query/direct/json-fields) out of
-    knowledge whose columns hold none, and its definitions' in hand (query/direct/told) out
-    of a question answered with none."""
+    knowledge whose columns hold none, its definitions' in hand (query/direct/told) out of
+    a question answered with none, and the documents' (query/semantics/document-rules) out
+    of one whose tables no document says anything of."""
     return text("query/direct/system-all")
 
 
 def system() -> str:
     """The prompt of knowledge that shows no `dynamics`, code sets or JSON fields, for a
-    question with no definition in hand (as before them)."""
+    question with no definition in hand and no document's rule (as before them)."""
     return without(
         "query/direct/system-all",
         "query/direct/lifecycle",
         "query/direct/code-sets",
         "query/direct/json-fields",
         "query/direct/told",
+        "query/semantics/document-rules",
     )
 
 
@@ -215,8 +217,8 @@ def system_for(snapshot: KnowledgeSnapshot, question: str = "") -> str:
     """The rules the writer is sent for this knowledge: the lifecycle rule only where a
     column shows `dynamics`, the code sets' only where its catalog lists some, the JSON
     fields' only where a column holds some, the told definitions' only where the question
-    is answered with some (told_parts.in_hand). A rule about what no column shows is one
-    more thing to read wrongly."""
+    is answered with some (told_parts.in_hand), the documents' only where they state some
+    of its tables. A rule about what no column shows is one more thing to read wrongly."""
     median = re.search(r"\bmedians?\b|중앙값|中央値", question, re.I)
     rules = without(
         "query/direct/system-all",
@@ -224,6 +226,7 @@ def system_for(snapshot: KnowledgeSnapshot, question: str = "") -> str:
         *([] if _code_sets(snapshot) else ["query/direct/code-sets"]),
         *([] if _shows_json_fields(snapshot) else ["query/direct/json-fields"]),
         *([] if in_hand(snapshot) else ["query/direct/told"]),
+        *([] if snapshot._document_rules else ["query/semantics/document-rules"]),
         *(["query/direct/approx-percentiles"] if median else []),
     )
     return rules.rstrip() + "\n" + text("query/semantics/median") if median else rules
@@ -453,6 +456,7 @@ def catalog(
         "metrics": metrics,
         "code_lists": {d.id: d.values for d in snapshot.code_domains if d.values},
         **({"code_sets": sets} if (sets := _code_sets(snapshot)) else {}),
+        **({"document_rules": rules} if (rules := snapshot._document_rules) else {}),
         # A project with no source context is asked as before: its words and meanings.
         "terms": [
             {

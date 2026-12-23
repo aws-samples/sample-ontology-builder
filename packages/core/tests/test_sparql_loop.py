@@ -208,7 +208,11 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-23: a term whose definition reads measures is one of `measures`
         # by its id, its group the question's (query/intent/held-measures); the rule is sent
         # only where one is held, so no request without one changed.
-        == "d411e447257ad739518d090aa5374fdfa20744327d6c34d6bc43545ae01210c3"
+        # Repinned 2026-12-24: what the documents state of the tables read (`document_rules`)
+        # is every writer's, a document's statements in its order and read together
+        # (query/semantics/document-rules.md); no live prompt-ab, measured on the synthetic
+        # businesses, 15 of 30 before and 23 with every statement given.
+        == "00b7fdc0590fbc0d2057b5a7c875b381e5a962fc4fec334ee24ebf9750cf48e4"
     )
 
 
