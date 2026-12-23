@@ -1538,9 +1538,9 @@ def _dated(words: str) -> Iterator[tuple[str, date]]:
             except ValueError:
                 continue
             found.append((m[0], int(year), of, int(before or after)))
-    for written, y, month_, d in found:
+    for whole, y, month_, d in found:
         try:
-            yield written, date(y, month_, d)
+            yield whole, date(y, month_, d)
         except ValueError:
             continue
 
