@@ -234,3 +234,73 @@ test('shows calculation questions without metric comparisons or other connection
   expect(review).toHaveTextContent('같은 시설 ID에 동일한 평가 ID');
   expect(review).toHaveTextContent('분모에 어느 기록을 포함하나요?');
 });
+
+function reviewChoice(current: 'once' | 'each' | '', token: string): Read {
+  return {
+    ...read,
+    metrics: [],
+    data: [],
+    documents: [],
+    calculation_review: [
+      {
+        word: '창고별 단가',
+        quote: '창고별 상품 단가 평균',
+        questions: [
+          {
+            kind: 'repeat_weight',
+            group: '창고',
+            subject: '상품',
+            candidate: 'stored',
+            token,
+            current,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+test('the owner explicitly applies, changes and withdraws a rule with the latest review token', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(projectGraphApi, 'documentConnections')
+    .mockResolvedValueOnce(reviewChoice('', 'a'))
+    .mockResolvedValueOnce(reviewChoice('once', 'b'))
+    .mockResolvedValueOnce(reviewChoice('each', 'c'))
+    .mockResolvedValue(reviewChoice('', 'd'));
+  const save = vi
+    .spyOn(projectGraphApi, 'decideWeight')
+    .mockImplementation(async (_p, _d, { choice }) => ({ choice }));
+  show();
+  const apply = () => screen.getByRole('button', { name: '프로젝트에 적용' });
+  await screen.findByRole('combobox');
+  expect(apply()).toBeDisabled();
+  for (const [token, choice] of [
+    ['a', 'once'],
+    ['b', 'each'],
+    ['c', 'clear'],
+  ]) {
+    await user.selectOptions(screen.getByRole('combobox'), choice);
+    expect(apply()).toBeEnabled();
+    await user.click(apply());
+    expect(save).toHaveBeenLastCalledWith('p', 'a', { candidate: 'stored', token, choice });
+    expect(apply()).toBeDisabled();
+  }
+  expect(save).toHaveBeenCalledTimes(3);
+  expect(screen.queryByRole('option', { name: '기준 철회' })).not.toBeInTheDocument();
+});
+
+test('a stale review needs a fresh decision and never silently retries a write', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(projectGraphApi, 'documentConnections')
+    .mockResolvedValueOnce(reviewChoice('', 'old'))
+    .mockResolvedValue(reviewChoice('each', 'new'));
+  const save = vi.spyOn(projectGraphApi, 'decideWeight').mockRejectedValue(new Error('changed'));
+  show();
+  await user.selectOptions(await screen.findByRole('combobox'), 'once');
+  await user.click(screen.getByRole('button', { name: '프로젝트에 적용' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('적용하지 못했습니다');
+  await user.click(screen.getByRole('button', { name: '다시 불러오기' }));
+  expect(await screen.findByText(/현재 프로젝트 기준은 연결마다 한 번/)).toBeInTheDocument();
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('combobox')).toHaveValue('');
+});

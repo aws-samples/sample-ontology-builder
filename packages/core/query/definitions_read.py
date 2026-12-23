@@ -92,6 +92,8 @@ def definition_digest(d: DocumentDefinition) -> str:
     # summary and the scalar formula are identical. Older unpaired digests stay stable.
     if d.calculation and d.calculation.pair:
         said["pair"] = d.calculation.pair.model_dump(mode="json")
+    if d._weight:
+        said["reviewed_weight"] = d._weight.model_dump(mode="json")
     return _digest(json.dumps(said, sort_keys=True, ensure_ascii=False))
 
 
@@ -101,7 +103,12 @@ def held_digest(held: Iterable[DocumentDefinition]) -> str:
     return _digest(
         "\n".join(
             sorted(
-                json.dumps(d.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
+                json.dumps(
+                    d.model_dump(mode="json")
+                    | ({"reviewed_weight": d._weight.model_dump(mode="json")} if d._weight else {}),
+                    sort_keys=True,
+                    ensure_ascii=False,
+                )
                 for d in held
             )
         )

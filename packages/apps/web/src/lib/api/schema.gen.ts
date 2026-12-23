@@ -1956,6 +1956,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/projects/{project_id}/knowledge/project-graph/documents/{document_id}/weight": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Weight
+         * @description Set or withdraw the weight of repeated links for one reviewed document average.
+         */
+        post: operations["decide_weight_projects__project_id__knowledge_project_graph_documents__document_id__weight_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/projects/{project_id}/knowledge/project-graph/refresh": {
         parameters: {
             query?: never;
@@ -16761,6 +16781,18 @@ export interface components {
             /** Glue Database */
             glue_database: string;
         };
+        /** WeightDecision */
+        WeightDecision: {
+            /** Candidate */
+            candidate: string;
+            /** Token */
+            token: string;
+            /**
+             * Choice
+             * @enum {string}
+             */
+            choice: "once" | "each" | "clear";
+        };
         /**
          * Window
          * @description A period relative to each row: its own date within days of another date (a
@@ -21118,6 +21150,44 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_weight_projects__project_id__knowledge_project_graph_documents__document_id__weight_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WeightDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
                     };
                 };
             };

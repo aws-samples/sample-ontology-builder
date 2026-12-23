@@ -63,6 +63,8 @@ def preview_average(
     definition: DocumentDefinition,
     others: Sequence[DocumentDefinition],
     scope: PairScope,
+    *,
+    per_link: bool = False,
 ) -> PairPreview | None:
     """Accept only an unfiltered average of one column on a proven parent key."""
     if (scope.project, scope.version) != (snapshot.project_id, snapshot.version):
@@ -101,6 +103,16 @@ def preview_average(
     if not any(c.name == scope.group_key and c.role == "identifier" for c in child.columns):
         return None
 
+    grain = scope.subject_reference
+    if per_link:
+        if not child.key_verified or len(child.key_columns) != 1:
+            return None
+        grain = child.key_columns[0]
+        if grain in (scope.group_key, scope.subject_reference) or not any(
+            c.name == grain for c in child.columns
+        ):
+            return None
+
     # Every row in a pair reads the same subject value. Keep the document's AVG
     # and NULL semantics. Two different subjects with equal values still count twice.
     link = child.id
@@ -114,8 +126,7 @@ def preview_average(
         over=InnerQuery(
             measures=[Measure(definition=held.id, label=held.term)],
             dimensions=[
-                Dimension(table=link, column=key, label=key)
-                for key in (scope.subject_reference, scope.group_key)
+                Dimension(table=link, column=key, label=key) for key in (grain, scope.group_key)
             ],
         ),
         measures=[Measure(table="over", column="m0", aggregation="avg", label=held.term)],
@@ -189,6 +200,27 @@ def _scope(view: KnowledgeSnapshot, binding: PairBinding) -> PairScope:
     )
 
 
+def reviewed_preview(
+    view: KnowledgeSnapshot, d: DocumentDefinition, documents: Sequence[DocumentDefinition]
+) -> PairPreview | None:
+    from core.query.calculation_review import current_weight
+
+    if not d._weight or not current_weight(view, d):
+        return None
+    r = d._weight.route
+    scope = PairScope(
+        r.project,
+        r.version,
+        r.basis,
+        r.relation,
+        r.table,
+        r.subject_reference,
+        r.subject_key,
+        r.group_key,
+    )
+    return preview_average(view, d, documents, scope, per_link=d._weight.policy == "each")
+
+
 def paired_request(
     view: KnowledgeSnapshot, spec: QuerySpec, held: dict[str, HeldDefinition]
 ) -> tuple[QuerySpec, dict[str, HeldDefinition]]:
@@ -220,7 +252,9 @@ def paired_request(
                     and source.measures[0].aggregation == "avg"
                 ):
                     previous = measure.held
-    if previous is None and not any(d.calculation and d.calculation.pair for d in documents):
+    if previous is None and not any(
+        d._weight or (d.calculation and d.calculation.pair) for d in documents
+    ):
         return spec, held
     from core.query.document_held import document_id
 
@@ -230,7 +264,7 @@ def paired_request(
         return spec, held
     for d in documents:
         pair = d.calculation.pair if d.calculation else None
-        if pair is None:
+        if pair is None and d._weight is None:
             continue
         key = document_id(d.document_id, d.word)
         if key not in held or not any(m.definition == key for m in inner.measures):
@@ -238,17 +272,22 @@ def paired_request(
         if any(
             other is not d
             and document_id(other.document_id, other.word) == key
-            and other.calculation != d.calculation
+            and (other.calculation != d.calculation or other._weight != d._weight)
             for other in documents
         ):
             raise HeldRefused("held.unapplied", term=d.word)
-        w = pair.words
+        w = pair.words if pair else d._weight.route if d._weight else None
+        if w is None:
+            continue
         if not any(dim.table == w.table and dim.column == w.group_key for dim in inner.dimensions):
             continue
-        result = _verified_pair(view, d, documents, w)
-        if result is None or result[0] != pair or result[1].source != held[key]:
+        if pair:
+            result = _verified_pair(view, d, documents, pair.words)
+            preview = result[1] if result and result[0] == pair else None
+        else:
+            preview = reviewed_preview(view, d, documents)
+        if preview is None or preview.source != held[key]:
             raise HeldRefused("held.unapplied", term=d.word)
-        _, preview = result
         if previous is not None and previous != preview.scoped.tag():
             raise HeldRefused("held.unapplied", term=d.word)
         label = raw.measures[0].label
@@ -259,7 +298,17 @@ def paired_request(
             measures=[Measure(definition=key, label=label, decimals=decimals)],
             dimensions=[Dimension(table=w.table, column=w.group_key, label=dim_label)],
         )
-        request = preview.request
+        # Preserve declarations used by the final checks and display. They are
+        # not part of the aggregation shape. All execution fields still compare
+        # exactly, including restrictions, ordering, paths and time windows.
+        declarations = {
+            "outputs": raw.outputs,
+            "reason": raw.reason,
+            "used_terms": raw.used_terms,
+            "scopes": raw.scopes,
+        }
+        expected = expected.model_copy(update=declarations)
+        request = preview.request.model_copy(update=declarations)
         request.measures[0].label = label
         request.measures[0].decimals = decimals
         request.dimensions[0].label = dim_label

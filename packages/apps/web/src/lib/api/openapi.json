@@ -6508,6 +6508,72 @@
     }
    }
   },
+  "/projects/{project_id}/knowledge/project-graph/documents/{document_id}/weight": {
+   "post": {
+    "tags": [
+     "knowledge"
+    ],
+    "summary": "Decide Weight",
+    "description": "Set or withdraw the weight of repeated links for one reviewed document average.",
+    "operationId": "decide_weight_projects__project_id__knowledge_project_graph_documents__document_id__weight_post",
+    "parameters": [
+     {
+      "name": "project_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Project Id"
+      }
+     },
+     {
+      "name": "document_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "title": "Document Id"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/WeightDecision"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "additionalProperties": {
+          "type": "string"
+         },
+         "title": "Response Decide Weight Projects  Project Id  Knowledge Project Graph Documents  Document Id  Weight Post"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Validation Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/projects/{project_id}/knowledge/project-graph/refresh": {
    "post": {
     "tags": [
@@ -41997,6 +42063,38 @@
     ],
     "title": "WarehouseCopyConfig",
     "description": "A customer's warehouse copied once into our account (sources/warehouse_copy.py):\nits Glue database of our own (kcopy_*), read with our role, no customer role."
+   },
+   "WeightDecision": {
+    "properties": {
+     "candidate": {
+      "type": "string",
+      "maxLength": 180,
+      "minLength": 1,
+      "title": "Candidate"
+     },
+     "token": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "title": "Token"
+     },
+     "choice": {
+      "type": "string",
+      "enum": [
+       "once",
+       "each",
+       "clear"
+      ],
+      "title": "Choice"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "candidate",
+     "token",
+     "choice"
+    ],
+    "title": "WeightDecision"
    },
    "Window": {
     "properties": {

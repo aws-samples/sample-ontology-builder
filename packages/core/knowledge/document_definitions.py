@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TextForm
 from core.knowledge.name_collisions import names_of
@@ -99,9 +99,34 @@ class ReadCalculation(BaseModel):
     written_with: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
 
 
+class WeightRoute(BaseModel, frozen=True, extra="forbid"):
+    """The precise grouping an owner can review. Only the server builds this route."""
+
+    project: str
+    version: int
+    candidate: str
+    basis: str
+    table: str
+    subject_reference: str
+    subject_key: str
+    group_key: str
+    link_key: str
+    relation: str
+    group_relation: str
+    group_scope: str
+
+
+class ReviewedWeight(BaseModel, frozen=True, extra="forbid"):
+    route: WeightRoute
+    policy: Literal["once", "each"]
+
+
 class DocumentDefinition(BaseModel):
     """One document's definition of a word, held against the data's while undecided."""
 
+    # Set only by the registry reader. Never take project decisions from an
+    # extraction, a term payload, or a model's rendering of the document.
+    _weight: ReviewedWeight | None = PrivateAttr(default=None)
     word: str = Field(description="The word as the document writes it")
     meaning: str = Field(description="What the document says it means, its own words")
     kind: Literal["definition", "metric"] = "definition"
@@ -609,7 +634,13 @@ def for_questions(
     """The documents' definitions a question is read with: those still undecided, as the
     knowledge now holds their metrics (still_held), each word of a document as its newest
     analysis read it (newest_readings), and those adopted as terms (adopted)."""
-    return [*still_held(snapshot, newest_readings(held)), *adopted(snapshot)]
+    found = [*still_held(snapshot, newest_readings(held)), *adopted(snapshot)]
+    if snapshot is None or not any(d._weight for d in found):
+        return found
+    from core.query.calculation_review import current_weight
+
+    # Never expose an inaccessible or stale grouping as an ordinary unweighted definition.
+    return [d for d in found if not d._weight or current_weight(snapshot, d)]
 
 
 def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> bool:

@@ -621,9 +621,8 @@ def test_subject_name_does_not_choose_between_two_foreign_keys():
     assert not identifies(view, "shop.items", pair)
 
 
-def test_review_asks_about_weight_only_for_a_possible_repeated_pair():
+def review_example():
     from core.knowledge.model import Concept, ConceptBinding
-    from core.query.calculation_review import questions
 
     view = entity_link()
     _, d, _ = example()
@@ -662,6 +661,21 @@ def test_review_asks_about_weight_only_for_a_possible_repeated_pair():
     d.word = "Average item value per warehouse"
     d.quotes = ["The average of product values at a warehouse."]
     d.calculation.held.update(id=document_id(d.document_id, d.word), term=d.word)
+    child.columns.append(column("link_id", "string", "identifier"))
+    child.key_columns = ["link_id"]
+    child.key_verified = True
+    d.read_as_words = True
+    d.kind = "metric"
+    d.meaning = d.quotes[0]
+    d.calculation.held["words"] = d.meaning
+    return view, d
+
+
+def test_review_asks_about_weight_only_for_a_possible_repeated_pair():
+    from core.query.calculation_review import questions
+
+    view, d = review_example()
+    child, edge = view.tables[1], view.joins[-1]
     before = d.model_dump_json()
     assert questions(view, d) == [
         {"kind": "repeat_weight", "subject": "item", "group": "Warehouse"}
@@ -676,3 +690,84 @@ def test_review_asks_about_weight_only_for_a_possible_repeated_pair():
     edge.verification.child_sampled = False
     d.quotes = ["The average of product values."]
     assert not questions(view, d)
+
+
+def test_reviewed_grouping_replays_only_the_approved_grain():
+    from core.knowledge.document_definitions import ReviewedWeight, for_questions
+    from core.query.calculation_review import grouping
+    from core.query.definitions_read import definition_digest, held_digest
+    from core.query.document_pairs import paired_request
+    from core.query.plan.held import HeldRefused
+    from core.query.spec import Dimension, QuerySpec
+
+    view, d = review_example()
+    route, _, _ = grouping(view, d)
+    h = HeldDefinition.model_validate(d.calculation.held)
+    held = {h.id: h}
+    plain = QuerySpec(answerable=True, measures=[Measure(definition=h.id, label="Cost")])
+    request = plain.model_copy(
+        update={
+            "dimensions": [Dimension(table=route.table, column=route.group_key, label="Warehouse")]
+        }
+    )
+    rows = {
+        "shop.items": [("a", 2), ("b", 8), ("c", None)],
+        "shop.stock": [
+            ("a", "x", 0, "1"),
+            ("b", "x", 1, "2"),
+            ("b", "x", 2, "3"),
+            ("c", "z", 1, "4"),
+        ],
+        "shop.registry": [("a",), ("b",), ("c",)],
+        "shop.warehouses": [("x",), ("z",)],
+    }
+    prior = None
+    digests = set()
+    for policy, expected in (("once", 5), ("each", 6)):
+        d._weight = ReviewedWeight(route=route, policy=policy)
+        view._document_definitions = for_questions(view, [d])
+        assert view._document_definitions
+        assert paired_request(view, plain, held) == (plain, held)
+        spec, values = paired_request(view, request, held)
+        expanded = placed(spec, values).spec
+        assert dict(run(view, expanded, rows)) == {"x": expected, "z": None}
+        assert paired_request(view, expanded, held)[0] == spec
+        assert definition_digest(d) not in digests and held_digest([d]) not in digests
+        digests.update((definition_digest(d), held_digest([d])))
+        if prior:
+            with pytest.raises(HeldRefused):
+                paired_request(view, prior, held)
+        prior = expanded
+        assert not for_questions(view.model_copy(update={"version": 2}), [d])
+        assert not for_questions(view.model_copy(update={"tables": view.tables[:-1]}), [d])
+        assert DocumentDefinition.model_validate_json(d.model_dump_json())._weight is None
+    d._weight = None
+    view._document_definitions = [d]
+    with pytest.raises(HeldRefused):
+        paired_request(view, prior, held)
+
+
+def test_grouped_reading_keeps_writer_declarations_without_swallowing_filters():
+    from core.query.spec import QuerySpec
+    from core.query.spec_attempt import read_held
+
+    view, request = linked()
+    fields = {
+        "reason": "Average item value for each location",
+        "outputs": [{"asked": "mean value", "column": "Value"}],
+        "used_terms": ["Average item value"],
+        "scopes": [
+            {"reading": "every", "of": "location", "quote": "each location", "kind": "value"}
+        ],
+    }
+    request = QuerySpec.model_validate(request.model_dump() | fields)
+    first = read_held(view, request, "Average item value for each location", may_send_back=False)
+    assert first.spec.over and not first.refused
+    for name in fields:
+        assert getattr(first.spec, name) == getattr(request, name)
+    assert read_held(view, first.spec, "", may_send_back=False, replayed=True).spec == first.spec
+    filtered = QuerySpec.model_validate(
+        request.model_dump()
+        | {"filters": [{"table": "shop.stock", "column": "location", "op": "=", "value": "x"}]}
+    )
+    assert read_held(view, filtered, "", may_send_back=False).refused

@@ -126,6 +126,16 @@ export type DefinitionCompared = {
   case_state: string;
 };
 
+export type WeightChoice = 'once' | 'each' | 'clear';
+export type WeightQuestion = {
+  kind: 'repeat_weight';
+  subject: string;
+  group: string;
+  candidate?: string;
+  token?: string;
+  current?: 'once' | 'each' | '';
+};
+
 export type DocumentConnections = {
   basis: { manifest: string; knowledge_version: number | null };
   document: { id: string; node: string };
@@ -155,9 +165,7 @@ export type DocumentConnections = {
   calculation_review?: {
     word: string;
     quote: string;
-    questions: (
-      { kind: 'missing'; ask: string } | { kind: 'repeat_weight'; subject: string; group: string }
-    )[];
+    questions: ({ kind: 'missing'; ask: string } | WeightQuestion)[];
   }[];
 };
 
@@ -212,6 +220,18 @@ export const projectGraphApi = {
     ),
   /** What one document is connected to: the data it names, and the documents naming
    * the same data, things or terms. */
+  decideWeight: (
+    project: string,
+    document: string,
+    body: { candidate: string; token: string; choice: WeightChoice },
+  ) =>
+    request<{ choice: WeightChoice }>(
+      `${root(project)}/documents/${encodeURIComponent(document)}/weight`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
   documentConnections: (
     project: string,
     document: string,

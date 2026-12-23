@@ -77,6 +77,20 @@ def group_hint(snapshot: KnowledgeSnapshot, held: HeldDefinition) -> dict[str, d
     if len(docs) != 1:
         return {}
     doc = docs[0]
+    if doc._weight:
+        from core.query.calculation_review import current_weight
+
+        if not current_weight(snapshot, doc):
+            return {}
+        route = doc._weight.route
+        return {
+            "group_key_if_requested": {
+                "table": route.table,
+                "column": route.group_key,
+                "count_each": "subject_per_group" if doc._weight.policy == "once" else "link",
+                "subject": route.subject_reference,
+            }
+        }
     calc = doc.calculation
     if (
         not calc

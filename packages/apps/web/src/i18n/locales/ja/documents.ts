@@ -287,7 +287,14 @@ export default {
     open: '{{name}} を開く',
     reviewTitle: '計算基準の確認',
     reviewLead:
-      '原文を確認し、必要な基準を文書に明記して再分析してください。この質問によって計算は変更されません。',
+      '原文を確認してプロジェクトに適用する基準を選択してください。選択肢がない場合は文書を補足して再分析してください。',
+    weightScope: 'この指標をこのグループ別に平均するときに適用します。',
+    currentWeight: '現在のプロジェクト基準は「{{choice}}」です。',
+    chooseWeight: '基準を選択',
+    applyWeight: 'プロジェクトに適用',
+    weightError: '適用できませんでした。文書と現在のナレッジを確認してください。',
+    reloadWeight: '再読み込み',
+    weight: { once: '対象ごとに一度', each: '関連付けごとに一度', clear: '基準を撤回' },
     repeatWeight:
       '同じ{{group}}に同じ{{subject}}が複数回関連付けられた場合、平均には一度だけ含めますか、それとも関連付けの回数分含めますか？',
     metricsTitle: '指標との比較',

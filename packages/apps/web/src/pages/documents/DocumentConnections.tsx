@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LoadError } from '../../components/LoadError';
@@ -9,6 +10,8 @@ import {
   formsText,
   projectGraphApi,
   type ConnectionReason,
+  type WeightChoice,
+  type WeightQuestion,
   type DefinitionCompared,
   type DocumentConnections as Connections,
 } from '../../lib/project-graph';
@@ -59,13 +62,18 @@ export function DocumentConnections({
                 <div className="connection-data">
                   <strong>{word}</strong>
                   {quote && <small>{quote}</small>}
-                  {questions.map((q, i) => (
-                    <p key={i}>
-                      {q.kind === 'missing'
-                        ? q.ask
-                        : t('connections.repeatWeight', { subject: q.subject, group: q.group })}
-                    </p>
-                  ))}
+                  {questions.map((q, i) =>
+                    q.kind === 'missing' ? (
+                      <p key={i}>{q.ask}</p>
+                    ) : (
+                      <WeightEditor
+                        key={q.token ?? i}
+                        question={q}
+                        project={projectId}
+                        document={documentId}
+                      />
+                    ),
+                  )}
                 </div>
               </li>
             ))}
@@ -171,6 +179,75 @@ export function DocumentConnections({
         </section>
       )}
     </div>
+  );
+}
+
+function WeightEditor({
+  question: q,
+  project,
+  document,
+}: {
+  question: WeightQuestion;
+  project: string;
+  document: string;
+}) {
+  const { t } = useTranslation('documents');
+  const client = useQueryClient();
+  const [choice, setChoice] = useState<WeightChoice | ''>('');
+  const queryKey = [...keys.projectGraph(project), 'document', document];
+  const save = useMutation({
+    mutationFn: (body: { candidate: string; token: string; choice: WeightChoice }) =>
+      projectGraphApi.decideWeight(project, document, body),
+    onSuccess: () => client.invalidateQueries({ queryKey }),
+  });
+  const { candidate, token } = q;
+  const ask = t('connections.repeatWeight', { subject: q.subject, group: q.group });
+  if (!candidate || !token) return <p>{ask}</p>;
+  return (
+    <fieldset className="connection-weight" disabled={save.isPending || save.isSuccess}>
+      <legend>{ask}</legend>
+      <small>
+        {q.current
+          ? t('connections.currentWeight', { choice: t(`connections.weight.${q.current}`) })
+          : t('connections.weightScope')}
+      </small>
+      <div>
+        <select
+          aria-label={ask}
+          value={choice}
+          onChange={(event) => setChoice(event.target.value as WeightChoice | '')}
+        >
+          <option value="">{t('connections.chooseWeight')}</option>
+          {q.current !== 'once' && <option value="once">{t('connections.weight.once')}</option>}
+          {q.current !== 'each' && <option value="each">{t('connections.weight.each')}</option>}
+          {q.current && <option value="clear">{t('connections.weight.clear')}</option>}
+        </select>
+        <button
+          type="button"
+          className="connection-ask"
+          disabled={!choice || save.isError}
+          onClick={() => choice && save.mutate({ candidate, token, choice })}
+        >
+          {t('connections.applyWeight')}
+        </button>
+      </div>
+      {save.isError && (
+        <div role="alert">
+          {t('connections.weightError')}
+          <button
+            type="button"
+            className="connection-ask"
+            onClick={async () => {
+              await client.invalidateQueries({ queryKey });
+              save.reset();
+              setChoice('');
+            }}
+          >
+            {t('connections.reloadWeight')}
+          </button>
+        </div>
+      )}
+    </fieldset>
   );
 }
 

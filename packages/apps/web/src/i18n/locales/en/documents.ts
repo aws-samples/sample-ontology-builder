@@ -295,7 +295,14 @@ export default {
     open: 'Open {{name}}',
     reviewTitle: 'Calculation questions',
     reviewLead:
-      'Check the source, clarify the rule in the document and analyze it again. These questions do not change calculations.',
+      'Check the source before applying a rule to the project. If no choices appear, clarify the document and analyze it again.',
+    weightScope: 'Applies when averaging this metric by this group.',
+    currentWeight: 'The project currently uses {{choice}}.',
+    chooseWeight: 'Choose a rule',
+    applyWeight: 'Apply to project',
+    weightError: 'Unable to apply this rule. Review the document and current knowledge.',
+    reloadWeight: 'Reload',
+    weight: { once: 'once per subject', each: 'once per link', clear: 'Withdraw rule' },
     repeatWeight:
       'If the same {{subject}} appears more than once for a given {{group}}, should the average count it once or once per link?',
     metricsTitle: 'Compared with metrics',

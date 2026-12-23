@@ -360,6 +360,62 @@ def definitions_compared(
     return shown, review
 
 
+class WeightDecision(BaseModel, extra="forbid"):
+    candidate: str = Field(min_length=1, max_length=180)
+    token: str = Field(pattern="^[a-f0-9]{64}$")
+    choice: Literal["once", "each", "clear"]
+
+
+@router.post("/documents/{document_id}/weight")
+def decide_weight(
+    project_id: str,
+    document_id: str,
+    body: WeightDecision,
+    request: Request,
+    principal: CurrentPrincipal,
+    projects: ProjectRepo,
+) -> dict[str, str]:
+    """Set or withdraw the weight of repeated links for one reviewed document average."""
+    from application.knowledge.document_definitions import compared_in, usable_documents
+    from application.knowledge.expansion_store import ExpansionConflict
+    from application.knowledge.knowledge_store import load_snapshot
+    from application.knowledge.weight_reviews import decide
+
+    require_whole_data(projects, project_id, principal.sub, Role.OWNER)
+    state = request.app.state
+    document = permitted_document(
+        projects, project_id, principal.sub, state.documents, document_id, state.document_access
+    )
+    registry = state.expansion_registry
+    active = state.knowledge.active(project_id)
+    if not active:
+        raise HTTPException(409, "현재 적용된 지식이 없습니다.")
+    view = load_snapshot(state.artifacts, active)
+    offers = compared_in(registry, document, review=view)
+    if not any(
+        q.get("candidate") == body.candidate and q.get("token") == body.token
+        for item in offers
+        for q in item.get("questions", [])
+    ):
+        raise HTTPException(409, "검토할 계산 기준이 변경되었습니다. 다시 확인해 주세요.")
+    try:
+        decide(
+            registry.records,
+            view,
+            document,
+            body.candidate,
+            body.token,
+            body.choice,
+            principal.sub,
+            usable=usable_documents(state.documents, registry.records),
+        )
+    except ExpansionConflict as error:
+        raise HTTPException(
+            409, "현재 문서와 지식에서 이 계산 기준을 적용할 수 없습니다."
+        ) from error
+    return {"choice": body.choice}
+
+
 class Rebuild(BaseModel):
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=8, ge=1, le=16)

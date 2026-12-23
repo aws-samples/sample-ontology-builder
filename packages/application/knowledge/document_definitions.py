@@ -1087,7 +1087,11 @@ def _keep_pending(records: ExpansionRepository, project: str, held: DocumentDefi
         body["calculation_diagnostic"] = held.calculation.model_dump(mode="json")
     for _ in range(4):
         row = records.get(project, key)
-        if row is not None and row.data == body:
+        if (
+            row is not None
+            and {k: v for k, v in row.data.items() if k not in ("owner_weight", "weight_change")}
+            == body
+        ):
             return
         try:
             records.transact(project, {key: row.revision if row else None}, {key: body})
@@ -1176,6 +1180,13 @@ def pending(
             candidate = records.get(project, "CANDIDATE#" + d.candidate_id)
             open_ = candidate is not None and candidate.data.get("status") == "open"
             if open_ and usable(project, d.document_id):
+                if "owner_weight" in row.data:
+                    from application.knowledge.weight_reviews import restore
+
+                    try:
+                        restore(d, row.data)
+                    except ValueError:
+                        continue
                 found.append(d)
         if following is None or len(found) >= _MOST_CASES:
             break
@@ -1330,7 +1341,16 @@ def _review_questions(
         and d.quotes == original.quotes
         and d.citations == original.citations
     ]
-    return questions(snapshot, matched[0]) if len(matched) == 1 else []
+    if len(matched) != 1:
+        return []
+    result = questions(snapshot, matched[0])
+    if result and result[0]["kind"] == "repeat_weight":
+        from application.knowledge.weight_reviews import offer
+
+        record = pending_rows.get(_pending_key(original.document_id, candidate_id))
+        if record:
+            result[0].update(offer(snapshot, matched[0], record))
+    return result
 
 
 def compared_in(
@@ -1635,6 +1655,8 @@ def _with_texts(
             )
             if body and before.formula != now[0].formula:
                 body.pop("calculation_diagnostic", None)
+                body.pop("owner_weight", None)
+                body.pop("weight_change", None)
         written = 0
         if body is not None:
             try:

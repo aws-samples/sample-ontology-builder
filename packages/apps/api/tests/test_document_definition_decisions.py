@@ -340,3 +340,146 @@ def test_a_compared_definition_and_metric_carry_their_words_in_the_other_languag
     assert _forms({"en": form("Active vendor", "A vendor with a paid order"), "ja": form("")}) == {
         "i18n": {"en": {"label": "Active vendor", "description": "A vendor with a paid order"}}
     }
+
+
+def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, as_user):
+    from datetime import UTC, datetime
+
+    sys.path.insert(0, str(Path(__file__).parents[3] / "core" / "tests"))
+    from test_document_pairs import review_example
+
+    from application.knowledge.document_definitions import Comparer, register
+    from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+    from core.query.definitions_read import definition_digest
+
+    project = client.post("/projects", json={"name": "Storage"}, headers=as_user("alice")).json()[
+        "id"
+    ]
+    for user, role in (("bob", Role.VIEWER), ("jun", Role.EDITOR), ("kim", Role.OWNER)):
+        app.state.projects.add_member(project, user, role)
+    app.state.projects.set_scope(project, "kim", DataScope(tables=frozenset({"shop.items"})))
+    view, d = review_example()
+    from core.knowledge.identifiers import FIRST_VERSION_SCOPED
+
+    view.project_id = project
+    view.identifier_format = "scoped-v1"
+    view.identifier_manifest = FIRST_VERSION_SCOPED
+    view.schema_version = 4
+    view.tables.pop(2)
+    view.joins = [view.joins[0], view.joins[-1]]
+    ids = {t.id: f"table_{i:032x}" for i, t in enumerate(view.tables, 1)}
+    for table in view.tables:
+        table.id = ids[table.id]
+    facts, link, owner = view.tables
+    link.columns[0].source_description = "References items(sku)"
+    view.concepts[0].identifiers = [facts.id + ".sku"]
+    view.concepts[1].identifiers = [owner.id + ".id"]
+    for c in view.concepts:
+        c.bindings = []
+    d.calculation.held["table"] = facts.id
+    d.calculation.held["measures"][0]["table"] = facts.id
+    for edge in view.joins:
+        edge.verification.project_id = project
+        edge.parent_table = ids[edge.parent_table]
+        edge.child_table = ids[edge.child_table]
+        edge.coverage = 1.0
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        view,
+        origin="test",
+        applied="automatic",
+        replaces=None,
+    )
+    now = datetime.now(UTC)
+    doc = Document(
+        id=d.document_id,
+        project_id=project,
+        name="Guide",
+        media_type="text/plain",
+        uploaded_by="alice",
+        uploaded_at=now,
+        status="analyzed",
+        analysis_version=1,
+    )
+    app.state.documents.put(doc)
+    q = d.quotes[0]
+    analysis = DocumentAnalysis(
+        project_id=project,
+        document_id=doc.id,
+        version=1,
+        created_at=now,
+        model="fixed",
+        prompt_version="1",
+        knowledge_version=1,
+        statements=[
+            DocumentStatement(
+                id="s",
+                kind="metric",
+                term=d.word,
+                text=d.meaning,
+                evidence=Evidence(segment=0, quote=q, start=0, end=len(q)),
+            )
+        ],
+    )
+    registry = app.state.expansion_registry
+    comparer = Comparer(
+        structure=lambda *args: None,
+        calculations=lambda v, items, r: [
+            i.model_copy(update={"calculation": d.calculation}) for i in items
+        ],
+    )
+    register(registry, doc, analysis, view, comparer)
+    root = f"/projects/{project}/knowledge/project-graph/documents/{doc.id}"
+
+    def read(user="alice"):
+        response = client.get(root, headers=as_user(user))
+        assert response.status_code == 200, response.text
+        return response.json().get("calculation_review", [])
+
+    def submit(question, choice, user="alice", **extra):
+        return client.post(
+            root + "/weight",
+            headers=as_user(user),
+            json={
+                "candidate": question["candidate"],
+                "token": question["token"],
+                "choice": choice,
+                **extra,
+            },
+        )
+
+    def current():
+        snapshot = app.state.question_runner.snapshot(project, "bob")
+        return next(item for item in snapshot._document_definitions if item.word == d.word)
+
+    first = read()[0]["questions"][0]
+    assert first["current"] == ""
+    for user in ("bob", "jun", "kim"):
+        if user == "kim":
+            assert client.get(root, headers=as_user(user)).status_code == 404
+        else:
+            assert not read(user)
+        assert submit(first, "once", user).status_code == 403
+    assert submit(first, "each", table="shop.items").status_code == 422
+    assert submit(first, "once", token="0" * 64).status_code == 409
+    initial = definition_digest(current())
+    assert submit(first, "once").status_code == 200
+    assert submit(first, "each").status_code == 409
+    assert current()._weight.policy == "once" and definition_digest(current()) != initial
+    assert all(
+        o.word != d.word
+        for o in app.state.question_runner.snapshot(project, "kim")._document_definitions
+    )
+    register(registry, doc, analysis, view, comparer)
+    second = read()[0]["questions"][0]
+    assert second["current"] == "once"
+    assert submit(second, "each").status_code == 200
+    assert current()._weight.policy == "each"
+    third = read()[0]["questions"][0]
+    assert third["current"] == "each"
+    assert submit(third, "clear").status_code == 200
+    assert current()._weight is None and definition_digest(current()) == initial
+    assert submit(first, "once").status_code == 409
+    history, _ = registry.records.page(project, "DOCUMENT_WEIGHT_CHANGE#")
+    assert len(history) == 3 and {row.data["by"] for row in history} == {"alice"}

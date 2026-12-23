@@ -286,7 +286,14 @@ export default {
     open: '{{name}} 열기',
     reviewTitle: '계산 기준 확인',
     reviewLead:
-      '원문과 대조해 필요한 기준을 문서에 명시한 뒤 다시 분석하세요. 이 질문은 계산을 변경하지 않습니다.',
+      '계산 기준을 프로젝트에 적용하려면 원문을 확인하고 선택하세요. 선택지가 없으면 문서를 보완한 뒤 다시 분석하세요.',
+    weightScope: '이 지표를 해당 그룹별로 평균 낼 때 적용합니다.',
+    currentWeight: '현재 프로젝트 기준은 {{choice}}입니다.',
+    chooseWeight: '기준 선택',
+    applyWeight: '프로젝트에 적용',
+    weightError: '기준을 적용하지 못했습니다. 문서와 지식을 다시 확인하세요.',
+    reloadWeight: '다시 불러오기',
+    weight: { once: '대상별 한 번', each: '연결마다 한 번', clear: '기준 철회' },
     repeatWeight:
       '같은 {{group}}에 동일한 {{subject}} 값이 여러 번 연결되면 평균에 한 번만 반영하나요, 연결된 횟수만큼 반영하나요?',
     metricsTitle: '지표와 비교',
