@@ -1,6 +1,6 @@
-"""What a question is given of its documents' statements: each document about its tables
-whole where that is short enough, the statements found with all they are computed with and the
-rules of everything of a longer one, and those nothing places only where they all fit."""
+"""What a question is given of its documents' statements: the statements found with all they
+are computed with, whichever document says it, and the rules of everything of each; then the
+rest of each document about its tables that fits whole, and of those nothing places."""
 
 from datetime import UTC, datetime
 
@@ -226,10 +226,15 @@ def handbook(pad: int = 0) -> Sheet:
 
 def test_what_a_figure_is_computed_with_is_what_bears_on_it_and_what_its_words_name():
     # The rate's rule, the word it is built on; a rule of both is had once.
-    assert computed_with(snapshot(), handbook(), [2]) == [2, 4, 1]
-    assert computed_with(snapshot(), handbook(), [3]) == [3, 5]
-    assert computed_with(snapshot(), handbook(), [3, 2]) == [3, 2, 5, 4, 1]
-    assert computed_with(snapshot(), handbook(), []) == []
+    def with_(*places: int) -> list[int]:
+        found = computed_with(snapshot(), [handbook()], [(0, i) for i in places])
+        assert {n for n, _ in found} <= {0}
+        return [i for _, i in found]
+
+    assert with_(2) == [2, 4, 1]
+    assert with_(3) == [3, 5]
+    assert with_(3, 2) == [3, 2, 5, 4, 1]
+    assert with_() == []
 
 
 def test_what_one_is_computed_with_is_followed_in_turn_and_bounded(monkeypatch):
@@ -240,9 +245,83 @@ def test_what_one_is_computed_with_is_followed_in_turn_and_bounded(monkeypatch):
             for i in range(6)
         ),
     )
-    assert computed_with(snapshot(), chain, [0]) == [0, 1, 2, 3, 4, 5]
+    assert computed_with(snapshot(), [chain], [(0, 0)]) == [(0, i) for i in range(6)]
     monkeypatch.setattr(module, "MOST_WITH_ONE", 3)
-    assert computed_with(snapshot(), chain, [0]) == [0, 1, 2]
+    assert computed_with(snapshot(), [chain], [(0, 0)]) == [(0, 0), (0, 1), (0, 2)]
+
+
+def note() -> Sheet:
+    """A finance note the handbook leaves a part of its cost to: the word again, what an
+    expense is, and the rules that bear on them."""
+    return Sheet(
+        "note",
+        "note.md",
+        (
+            said("Amounts are in pounds."),
+            said("This says which money is in net cost.", "definition", word="net cost"),
+            said("Expenses are surveyors' fees.", "definition", word="Expenses"),
+            said("Salvage counts at 85 per cent."),
+            said("The accountant has biscuits.", "fact"),
+        ),
+        {},
+        (),
+        bears=((1, 3),),
+        every=(0,),
+        read=frozenset({0, 3}),
+    )
+
+
+def manual(pad: int = 0) -> Sheet:
+    """A handbook saying what net cost is, its expenses left to the note, and much else."""
+    return Sheet(
+        "manual",
+        "manual.md",
+        (
+            said("Training files are never counted."),
+            said("Net cost is what was paid plus expenses.", "metric", word="Net cost"),
+            said("Speed is days to settle.", "metric", word="Speed"),
+            *(said(f"Page {i}. {'x' * pad}", segment=i) for i in range(3, 9)),
+        ),
+        {},
+        (),
+        every=(0,),
+        read=frozenset({0, *range(3, 9)}),
+    )
+
+
+def test_a_part_another_document_states_is_given_with_the_figure_it_is_of(monkeypatch):
+    # The word again and the expenses, in the note alone; its rules follow.
+    found = computed_with(snapshot(), [manual(), note()], [(0, 1)])
+    assert found == [(0, 1), (1, 1), (1, 2), (1, 3)]
+    # The handbook alone would fill the room: the note's part comes before its pages.
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 300)
+    about = [About(manual(pad=60), (1, 2)), About(note())]
+    given = given_rules(snapshot(), ["dw.loans"], about)
+    assert [(g["document"], g["says"]) for g in given] == [
+        ("manual.md", "Training files are never counted."),
+        ("manual.md", "Net cost is what was paid plus expenses."),
+        ("manual.md", "Speed is days to settle."),
+        ("note.md", "Amounts are in pounds."),
+        ("note.md", "This says which money is in net cost."),
+        ("note.md", "Expenses are surveyors' fees."),
+        ("note.md", "Salvage counts at 85 per cent."),
+        ("note.md", "The accountant has biscuits."),
+    ]
+    # So is one nothing ties to a table, found by the word alone.
+    loose = given_rules(snapshot(), ["dw.loans"], [About(manual(pad=60), (1, 2))], [note()])
+    assert loose == given
+
+
+def test_the_first_thing_found_of_each_document_comes_before_the_second_of_any(monkeypatch):
+    def pages(name: str) -> Sheet:
+        said_of = (said(f"{name} {i} {'x' * 40}", "metric", word=f"{name}{i}") for i in range(3))
+        return sheet(name, *said_of)
+
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 140)
+    given = given_rules(
+        snapshot(), ["dw.loans"], [About(pages("a"), (0, 1, 2)), About(pages("b"), (2, 1, 0))]
+    )
+    assert [g["says"][:3] for g in given] == ["a 0", "a 1", "b 2"]
 
 
 def test_of_a_long_document_a_figure_is_given_with_its_rules_wherever_they_stand(monkeypatch):
@@ -325,15 +404,21 @@ def test_what_the_question_is_of_is_given_before_the_rest_of_any_document(monkey
     ]
 
 
-def test_what_nothing_places_is_given_last_and_only_whole(monkeypatch):
-    notes = [sheet("a", said("One.")), sheet("b", said("Two.", "fact"))]
-    given = given_rules(snapshot(), ["dw.loans"], [About(RETURNS)], notes)
-    assert words(given)[-2:] == ["One.", "Two."]
-    room = sum(len(s.text) for s in RETURNS.said) + 8
-    monkeypatch.setattr(module, "MOST_CHARACTERS", room)
-    assert words(given_rules(snapshot(), ["dw.loans"], [About(RETURNS)], notes)) == words(given)
-    monkeypatch.setattr(module, "MOST_CHARACTERS", room - 1)
-    assert len(given_rules(snapshot(), ["dw.loans"], [About(RETURNS)], notes)) == 4
+def test_what_nothing_places_is_given_last_each_only_whole(monkeypatch):
+    notes = [sheet("a", said("One."), said("And more of it.")), sheet("b", said("Two.", "fact"))]
+
+    def given() -> list[str]:
+        return words(given_rules(snapshot(), ["dw.loans"], [About(RETURNS)], notes))[4:]
+
+    assert given() == ["One.", "And more of it.", "Two."]
+    room = sum(len(s.text) for s in RETURNS.said)
+    monkeypatch.setattr(module, "MOST_CHARACTERS", room + 23)
+    assert given() == ["One.", "And more of it.", "Two."]
+    # The shortest alone where both do not fit; none where it does not.
+    monkeypatch.setattr(module, "MOST_CHARACTERS", room + 22)
+    assert given() == ["Two."]
+    monkeypatch.setattr(module, "MOST_CHARACTERS", room + 3)
+    assert given() == []
 
 
 def definition(word: str, document: str, **held) -> DocumentDefinition:

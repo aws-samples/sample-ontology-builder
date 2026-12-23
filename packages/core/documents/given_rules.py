@@ -9,19 +9,21 @@ person what the document says (2026-12-23: of 30 questions over five businesses,
 its own documents, 15 were right, and 23 once every statement was given; what an expert's
 glossary had over ours was these rules, gathered under the figure they govern).
 
-What such a rule is of was read with the document (core.documents.bearings). A document
-about the question's tables is given whole where that is short enough: every statement as
-its analysis read it, in the document's order, but one known to be about other tables
-alone. Of a longer one, what the question is about is given (`About.found`: what is linked to
-these tables, what defines a word the question says, what its words come nearest to), each
-with all it is computed with (`computed_with`), and the rules of everything the document
-defines. A rule whose bearing was not read is given where it stands beside one of those. A
-document nothing ties to any table is given too, after those, where all such fit: what it is
-about is not known, never known to be something else.
+What such a rule is of was read with the document (core.documents.bearings). What the
+question is about is given first (`About.found`: what defines a word the question says, what
+its words come nearest to, what is linked to these tables), each with all it is computed with
+(`computed_with`), whichever document says it: a handbook says what a cost is and leaves to a
+finance note which money is in it (2026-12-24: of 36 questions over six businesses, 6 were
+asked back for the part another document states, the handbook having taken all the room). The
+rules of everything a document defines come with the first thing taken from it. A rule whose
+bearing was not read is given where it stands beside one of those. Then the rest of each
+document about the question's tables that fits whole, in the document's order, but what is
+known to be about other tables alone; then each document nothing ties to any table that fits:
+what it is about is not known, never known to be something else.
 """
 
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from typing import Any, NamedTuple
 
 from core.documents.evidence import DocumentEvidence
@@ -119,117 +121,160 @@ def words_said(snapshot: KnowledgeSnapshot, sheet: Sheet) -> tuple[int, ...]:
     return tuple(i for i, s in enumerate(sheet.said) if s.term and _plain(s.term) in said)
 
 
+# A statement among those of the documents read together: its document's place, its own in it.
+Place = tuple[int, int]
+
+
 def given_rules(
     snapshot: KnowledgeSnapshot,
     tables: Sequence[str],
     about: Sequence[About],
     unplaced: Sequence[Sheet] = (),
 ) -> list[dict[str, str]]:
-    """What a question reading `tables` is given: of each document about them, the first the
-    most to the point, then of those nothing places, where they all fit (module docstring)."""
+    """What a question reading `tables` is given: of the documents about them, the first the
+    most to the point, and of those nothing places (module docstring)."""
     asked, left = set(tables), MOST_CHARACTERS
-    here = []
-    for sheet, _ in about:
-        places = _places(snapshot, sheet)
-        here.append([i for i, s in enumerate(sheet.said) if _here(s, places, asked)])
-    # What the question is about of each, before the rest of any; then the rest of each that
-    # fits, the shortest first: a page of exceptions is not crowded out by its handbook.
-    names = concept_names(snapshot) if any(found for _, found in about) else {}
-    chosen: list[list[int]] = []
-    for (sheet, found), kept in zip(about, here, strict=True):
-        chosen.append(_part(snapshot, sheet, found, kept, left, names))
-        left -= _length(sheet, chosen[-1])
-    more = [
-        _length(sheet, kept) - _length(sheet, part)
-        for (sheet, _), kept, part in zip(about, here, chosen, strict=True)
-    ]
-    for n in sorted(range(len(about)), key=lambda n: more[n]):
+    sheets = [*(sheet for sheet, _ in about), *unplaced]
+    here: list[set[int]] = []
+    for n, sheet in enumerate(sheets):
+        # Of a document nothing places, nothing is known to be about other tables.
+        places = _places(snapshot, sheet) if n < len(about) else {}
+        here.append({i for i, s in enumerate(sheet.said) if _here(s, places, asked)})
+    chosen: list[set[int]] = [set() for _ in sheets]
+    for n, i in _to_the_point(snapshot, sheets, here, [found for _, found in about]):
+        size = len(sheets[n].said[i].text)
+        if i in here[n] and i not in chosen[n] and size <= left:
+            chosen[n].add(i)
+            left -= size
+    # The rest of each that fits, the shortest first: a page of exceptions is not crowded out
+    # by its handbook.
+    more = [_length(sheets[n], here[n] - chosen[n]) for n in range(len(sheets))]
+    for n in sorted(range(len(sheets)), key=lambda n: (n >= len(about), more[n])):
         if more[n] <= left:
             chosen[n] = here[n]
             left -= more[n]
-    given = [(sheet, part) for (sheet, _), part in zip(about, chosen, strict=True)]
-    rest = [(sheet, list(range(len(sheet.said)))) for sheet in unplaced]
-    if sum(_length(*one) for one in rest) <= left:
-        given += rest
-    return [entry for sheet, kept in given for entry in _as_given(sheet, sorted(kept))]
+    return [
+        entry
+        for sheet, kept in zip(sheets, chosen, strict=True)
+        for entry in _as_given(sheet, sorted(kept))
+    ]
 
 
 def computed_with(
     snapshot: KnowledgeSnapshot,
-    sheet: Sheet,
-    places: Iterable[int],
+    sheets: Sequence[Sheet],
+    places: Iterable[Place],
     names: dict[str, set[str]] | None = None,
-) -> list[int]:
+) -> list[Place]:
     """`places` and each statement one of them is computed with, the nearest first: what bears
-    on it, what defines a word its own words say, then what those are computed with in turn.
-    What bears on everything the document defines (Sheet.every) is not among them."""
-    names = concept_names(snapshot) if names is None else names
-    bears: dict[int, list[int]] = defaultdict(list)
-    for of, rule in sheet.bears:
-        bears[of].append(rule)
-    forms = {
-        i: {_compact(form) for form in _variants(snapshot, s.term, names)}
-        for i, s in enumerate(sheet.said)
-        if s.term.strip() and s.kind in RULE_KINDS
-    }
-    found = list(dict.fromkeys(places))
-    held = set(found)
-    for at in found:  # what it finds is read in its turn
-        if len(found) >= MOST_WITH_ONE:
-            break
-        words = f"{sheet.said[at].text}\n{sheet.said[at].quote}"
-        squeezed = _compact(words)
-        named = [
-            i
-            for i, written in forms.items()
-            if i not in held
-            and any(form in squeezed for form in written)
-            and said_at(snapshot, sheet.said[i].term, words, names=names) is not None
-        ]
-        for i in dict.fromkeys([*bears[at], *named]):
-            if i not in held:
-                held.add(i)
-                found.append(i)
-    return found
+    on it, what defines a word its own words say (its own document's, then the others'), then
+    what those are computed with in turn. What bears on everything a document defines
+    (Sheet.every) is not among them."""
+    return _Library(snapshot, sheets, names).computed_with(places)
 
 
-def _part(
+class _Library:
+    """The documents a question is read with, as one: what each statement is computed with."""
+
+    def __init__(
+        self,
+        snapshot: KnowledgeSnapshot,
+        sheets: Sequence[Sheet],
+        names: dict[str, set[str]] | None = None,
+    ) -> None:
+        self.snapshot, self.sheets = snapshot, sheets
+        self.names = concept_names(snapshot) if names is None else names
+        self.bears: dict[Place, list[Place]] = defaultdict(list)
+        self.forms: dict[Place, set[str]] = {}
+        for n, sheet in enumerate(sheets):
+            for of, rule in sheet.bears:
+                self.bears[n, of].append((n, rule))
+            for i, s in enumerate(sheet.said):
+                if s.term.strip() and s.kind in RULE_KINDS:
+                    written = _variants(snapshot, s.term, self.names)
+                    self.forms[n, i] = {_compact(form) for form in written}
+        self._named: dict[Place, list[Place]] = {}
+
+    def named_by(self, at: Place) -> list[Place]:
+        """The statements defining a word the one at `at` says, its own document's first."""
+        if at not in self._named:
+            n, i = at
+            words = f"{self.sheets[n].said[i].text}\n{self.sheets[n].said[i].quote}"
+            squeezed = _compact(words)
+            found = [
+                other
+                for other, written in self.forms.items()
+                if other != at
+                and any(form in squeezed for form in written)
+                and said_at(self.snapshot, self._term(other), words, names=self.names) is not None
+            ]
+            self._named[at] = sorted(found, key=lambda other: other[0] != n)
+        return self._named[at]
+
+    def _term(self, at: Place) -> str:
+        return self.sheets[at[0]].said[at[1]].term
+
+    def computed_with(self, places: Iterable[Place]) -> list[Place]:
+        found = list(dict.fromkeys(places))
+        held = set(found)
+        for at in found:  # what it finds is read in its turn
+            if len(found) >= MOST_WITH_ONE:
+                break
+            for one in dict.fromkeys([*self.bears[at], *self.named_by(at)]):
+                if one not in held:
+                    held.add(one)
+                    found.append(one)
+        return found
+
+
+def _to_the_point(
     snapshot: KnowledgeSnapshot,
-    sheet: Sheet,
-    found: Sequence[int],
-    here: Sequence[int],
-    left: int,
-    names: dict[str, set[str]],
-) -> list[int]:
-    """Of a document too long to give whole, as many as `left` characters hold: the first
-    thing found with what it is computed with, the rules of everything, each other thing
-    found with its own; then the rules of no word beside one of those found whose bearing
-    was not read, the nearest first."""
-    kept = set(here)
-    first = [i for i in found if i in kept and sheet.said[i].kind in RULE_KINDS]
-    order: list[int] = []
-    for n, i in enumerate(first):
-        order += computed_with(snapshot, sheet, [i], names)
-        if n == 0:
-            order += sheet.every
+    sheets: Sequence[Sheet],
+    here: Sequence[set[int]],
+    found: Sequence[Sequence[int]],
+) -> Iterator[Place]:
+    """What is given before the rest of any document, the most to the point first: each thing
+    found (every document's first, then their second) with what it is computed with, and the
+    rules of everything of each document as it is first read from; then the rules of no word
+    beside one of those found whose bearing was not read, the nearest first."""
+    if not any(found):
+        return
+    of = [
+        [i for i in at if i in here[n] and sheets[n].said[i].kind in RULE_KINDS]
+        for n, at in enumerate(found)
+    ]
+    first = [
+        (n, at[turn])
+        for turn in range(max(map(len, of)))
+        for n, at in enumerate(of)
+        if turn < len(at)
+    ]
+    library = _Library(snapshot, sheets)
+    begun: set[int] = set()
+    for seed in first:
+        with_it = library.computed_with([seed])
+        yield from with_it
+        for n in dict.fromkeys(n for n, _ in with_it):
+            if n not in begun:
+                begun.add(n)
+                yield from ((n, i) for i in sheets[n].every)
     near = {
-        i: min(gaps)
-        for i in here
-        if sheet.said[i].kind == "rule"
-        and not sheet.said[i].term
-        and i not in sheet.read
-        and i not in first
-        and (gaps := [g for f in first if (g := _gap(sheet.said[i], sheet.said[f])) is not None])
+        (n, i): min(gaps)
+        for n in {n for n, _ in first}
+        for i in here[n]
+        if sheets[n].said[i].kind == "rule"
+        and not sheets[n].said[i].term
+        and i not in sheets[n].read
+        and i not in of[n]
+        and (
+            gaps := [
+                gap
+                for f in of[n]
+                if (gap := _gap(sheets[n].said[i], sheets[n].said[f])) is not None
+            ]
+        )
     }
-    order += sorted(near, key=lambda i: (near[i], i))
-    chosen: dict[int, None] = {}
-    spent = 0
-    for i in order:
-        size = len(sheet.said[i].text)
-        if i in kept and i not in chosen and spent + size <= left:
-            chosen[i] = None
-            spent += size
-    return list(chosen)
+    yield from sorted(near, key=lambda at: (near[at], at))
 
 
 def _gap(one: Said, other: Said) -> int | None:
