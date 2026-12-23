@@ -38,20 +38,44 @@ def stem(written: str) -> str:
     return written
 
 
+LackKind = Literal[
+    "no_column", "no_numbers_given", "which_rows", "which_join", "operation", "other"
+]
+
+
+class CalculationLack(BaseModel):
+    """One thing a definition's calculation needs that its words, or the data, leave open:
+    for the definition's owner to say, never filled in by a reading."""
+
+    name: str = Field(description="what is not settled, in the document's words")
+    why: LackKind = Field(
+        description="no_column: no column holds it. no_numbers_given: values the words give no "
+        "number. which_rows: which of several rows is read. which_join: which of several "
+        "relations. operation: an operation these fields do not write. other"
+    )
+    asks: str = Field(default="", description="the question its owner would have to answer")
+
+
 class ReadCalculation(BaseModel):
-    """How a document's words compute a definition, read onto the catalog at the document's
-    analysis and held to those words by code (core.query.document_calculation): what a
-    question saying its word refers to by id instead of writing it out. The document's, not
-    approved, as the definition itself is; no part of what was observed of it."""
+    """How a document's words compute a definition, read onto the catalog once and held to
+    those words by code (core.query.document_calculation): what a question saying its word
+    refers to by id instead of writing it out. The document's, not approved, as the
+    definition itself is; no part of what was observed of it. Read and not held, it says
+    why: the definition stays its words, and its owner is told what they leave open."""
 
     # The structure (core.query.held.HeldDefinition, as stored): bound again on the
-    # knowledge a question reads before it is given to one.
-    held: dict[str, Any]
+    # knowledge a question reads before it is given to one. None: not held (`why`).
+    held: dict[str, Any] | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Why it is not held: `open` where the words or the data leave something open (`lacks`),
+    # else what of the reading did not hold to the words, with what was said of it.
+    why: str = Field(default="", exclude_if=lambda v: not v)
+    detail: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    lacks: list[CalculationLack] = Field(default=[], exclude_if=lambda v: not v)
     # The clauses of the words that state a number the calculation does not use, as written
     # (how a result is read, an example): said beside it, never dropped in silence.
     left_out: list[str] = Field(default=[], exclude_if=lambda v: not v)
-    # The other definitions whose own calculations stand in this one, each by what it said
-    # when this was read: one that says something else now makes this one not read.
+    # The other definitions its words name, each by what it said when this was read: one
+    # that says something else now makes this one not read.
     written_with: dict[str, str] = Field(default={}, exclude_if=lambda v: not v)
 
 
