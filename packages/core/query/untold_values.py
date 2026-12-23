@@ -75,6 +75,11 @@ def _said(value: str, texts: Iterable[str]) -> bool:
     return any(pattern.search(_folded(t)) for t in texts)
 
 
+# Who added a term, when and where: no word of its definition. Read for its digits, the minute
+# a term was added let a cut-off day the writer made up pass as given (2026-12-23).
+_KEPT_BY = {"source", "added_by", "added_at", "meaning_id"}
+
+
 def _told(snapshot: KnowledgeSnapshot, question: str, told: Iterable[str]) -> list[str]:
     """Everything a value of a condition may be said by: the question, the terms (the
     conversation's answers among them), the metrics' definitions, the source context and
@@ -84,7 +89,10 @@ def _told(snapshot: KnowledgeSnapshot, question: str, told: Iterable[str]) -> li
     return [
         question,
         *told,
-        *(json.dumps(t.model_dump(mode="json"), ensure_ascii=False) for t in snapshot.terms),
+        *(
+            json.dumps(t.model_dump(mode="json", exclude=_KEPT_BY), ensure_ascii=False)
+            for t in snapshot.terms
+        ),
         *(
             json.dumps([f.model_dump(mode="json") for f in m.filters], ensure_ascii=False)
             for m in snapshot.metrics

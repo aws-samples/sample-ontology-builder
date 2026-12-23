@@ -236,6 +236,23 @@ def test_a_day_no_definition_of_the_word_says_is_the_writer_s_own():
         assert _codes(found) == ["answer.retried_sent_back", "sent_back.restricting_guessed"]
 
 
+def test_when_a_term_was_added_says_no_day_of_a_query():
+    # The minute, or the day itself, a term nothing asks for was added is no number given.
+    spec = _count(
+        _seen(">=", "2026-12-17"),
+        restricting=[{"words": "regulars", "by": ["club.members.seen_on"]}],
+    )
+    for at in (datetime(2026, 12, 23, 5, 17, tzinfo=UTC), datetime(2026, 12, 17, tzinfo=UTC)):
+        term = _term("newcomer", WITHIN_7).model_copy(
+            update={"added_at": at, "source": "conversation:2026-12-17", "added_by": "u17"}
+        )
+        found, model = _asked(
+            "How many regulars by city?", spec, CLUB.model_copy(update={"terms": [term]})
+        )
+        assert len(model.calls) == 2 and RESTRICTING_SAID in told(model.calls[1])
+        assert _codes(found) == ["answer.retried_sent_back", "sent_back.restricting_guessed"]
+
+
 def _since(value: float | None = 90, quote: str = "absent for 90 days or more") -> Stated:
     return Stated(kind="number", quote=quote, value=value)
 
