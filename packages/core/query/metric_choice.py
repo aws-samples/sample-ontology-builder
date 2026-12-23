@@ -18,7 +18,7 @@ the figure down or keeps rows by; one alone left is answered.
 
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -30,7 +30,7 @@ from core.knowledge.model import (
     TableKnowledge,
     TermRef,
 )
-from core.knowledge.name_collisions import names_of
+from core.knowledge.name_collisions import figure_names, names_of, unit_in_label
 from core.knowledge.semantics import _norm
 from core.query.asked_words import asked, listed
 from core.query.choices import decision_key
@@ -60,15 +60,16 @@ def metric_choice(
     defined = {_norm(w) for t in snapshot.terms for w in [t.term, *t.synonyms] if w.strip()}
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     measured = {m.metric for m in spec.measures if m.metric}
+    tables = {t.id: t for t in snapshot.tables}
     for collision in snapshot.name_collisions:
         if not _occurrences(collision.word, said) or collision.word in defined:
             continue
-        members = [valid[i] for i in collision.metrics if i in valid]
+        members = _named_so(collision, valid, tables)
         read = [m for m in members if m.id in measured]
         if len(members) < 2 or len(read) != 1:
             continue
         [spec_s] = read
-        if _told_apart(spec_s, members, collision, said) or _condition_said(
+        if _told_apart(spec_s, members, collision, said, tables) or _condition_said(
             snapshot, spec_s, members, said
         ):
             continue  # the question says the name, or the condition, only it has
@@ -79,6 +80,21 @@ def metric_choice(
             continue  # no other can give the figure as the spec breaks it down
         return spec, _ask(snapshot, collision, members)
     return spec, None
+
+
+def _named_so(
+    collision: NameCollision,
+    valid: Mapping[str, MetricKnowledge],
+    tables: Mapping[str, TableKnowledge],
+) -> list[MetricKnowledge]:
+    """The metrics a word was found to name, but those it is only the unit of: knowledge
+    published before a unit was told from a name (name_collisions.figure_names) has some."""
+    members = [valid[i] for i in collision.metrics if i in valid]
+    return [
+        m
+        for m in members
+        if collision.word in figure_names(m, tables) or collision.word not in names_of(m)
+    ]
 
 
 def _one_per_computation(
@@ -217,12 +233,17 @@ def _services(snapshot: KnowledgeSnapshot, members: list[MetricKnowledge]) -> li
 
 
 def _told_apart(
-    m: MetricKnowledge, members: list[MetricKnowledge], collision: NameCollision, said: str
+    m: MetricKnowledge,
+    members: list[MetricKnowledge],
+    collision: NameCollision,
+    said: str,
+    tables: Mapping[str, TableKnowledge],
 ) -> bool:
     """Whether the question (`said`, normalised) says a name only `m` of `members` has,
     longer than the word they share."""
-    others = set().union(*(names_of(o) for o in members if o.id != m.id))
-    return any(n in said for n in names_of(m) - others if len(n) > len(collision.word))
+    others = set().union(*(figure_names(o, tables) for o in members if o.id != m.id))
+    own = figure_names(m, tables) - others
+    return any(n in said for n in own if len(n) > len(collision.word))
 
 
 def _condition_said(
@@ -305,16 +326,18 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
     scopes = selected.names if selected is not None else ()
     held = selected.tables if selected is not None else frozenset()
     vocabulary = _vocabulary(snapshot)
+    tables = {t.id: t for t in snapshot.tables}
     for collision in snapshot.name_collisions:
         at = _occurrences(collision.word, said)
         if not at or collision.word in defined:
             continue
-        members = [valid[i] for i in collision.metrics if i in valid]
-        named = {m.id for m in valid.values() if collision.word in names_of(m)}
+        members = _named_so(collision, valid, tables)
+        named = {m.id for m in valid.values() if collision.word in figure_names(m, tables)}
         if len(members) < 2 or named - {m.id for m in members}:
             continue
         if any(
-            _told_apart(m, members, collision, said) or _condition_said(snapshot, m, members, said)
+            _told_apart(m, members, collision, said, tables)
+            or _condition_said(snapshot, m, members, said)
             for m in members
         ):
             continue
@@ -580,8 +603,11 @@ def namesake_choice(
         if chosen is None:
             continue
         related = {
-            i for c in snapshot.name_collisions if chosen.id in c.metrics for i in c.metrics
-        } | {i for p in snapshot.definition_pairs if chosen.id in p.metrics for i in p.metrics}
+            i for p in snapshot.definition_pairs if chosen.id in p.metrics for i in p.metrics
+        }
+        for collision in snapshot.name_collisions:
+            if chosen in (named := _named_so(collision, valid, tables)):
+                related |= {m.id for m in named}
         # A count of the rows by another key is the spec's own figure (namesakes.py).
         mine = _computes(chosen, valid, tables)
         # A namesake the spec reads as another of its measures is read beside this one on
@@ -594,18 +620,19 @@ def namesake_choice(
             m = valid.get(i)
             if m is None or m.table != chosen.table or _computes(m, valid, tables) == mine:
                 continue
-            spread = spread if spread is not None else _word_spread(valid.values())
+            spread = spread if spread is not None else _word_spread(valid.values(), tables)
             common = max(len(related), SPECIFIC_SHARE * len(valid))
             specific = {w for w, n in spread.items() if n <= common}
-            if _named_by(said, chosen, m, specific):
+            if _named_by(said, chosen, m, specific, tables):
                 alternatives.setdefault(_computes(m, valid, tables), m)
         if not alternatives:
             across = _across(snapshot, spec, index, chosen, valid, said)
             if across is not None:
                 return across
             continue
-        others = set().union(*(names_of(m) for m in alternatives.values()))
-        if any(n in said for n in names_of(chosen) - others if n):
+        others = set().union(*(figure_names(m, tables) for m in alternatives.values()))
+        own = figure_names(chosen, tables)
+        if any(n in said for n in own - others if n):
             continue  # the question says a name only the spec's has
         members = [chosen, *alternatives.values()]
         picked = _decided(snapshot, members) or _by_term(snapshot, members, said)
@@ -617,7 +644,7 @@ def namesake_choice(
             return spec.model_copy(update={"measures": measures}), None, picked.label
         if _stated(snapshot, spec, index, chosen, list(alternatives.values()), valid, said):
             continue  # the spec's own conditions say the spec's metric's definition
-        word = next((n for n in names_of(chosen) & others if n in said), chosen.label)
+        word = next((n for n in own & others if n in said), chosen.label)
         options = [metric_option(snapshot, word, m) for m in members]
         asking = Clarification(
             kind="choice",
@@ -677,9 +704,11 @@ def _across(
         measures[index] = measure.model_copy(update={"metric": picked.id})
         return spec.model_copy(update={"measures": measures}), None, picked.label
 
+    tables = {t.id: t for t in snapshot.tables}
+
     def says(m: MetricKnowledge) -> bool:
         table = _norm(table_label(snapshot, m.table))
-        return any(n and _occurrences(n, said) for n in [*names_of(m), table])
+        return any(n and _occurrences(n, said) for n in [*figure_names(m, tables), table])
 
     if says(chosen):
         return None  # the person named the spec's figure, or its table
@@ -688,16 +717,13 @@ def _across(
         return switched(saying[0])
     if not measure.label:
         return None
-    spread = _word_spread(valid.values())
+    spread = _word_spread(valid.values(), tables)
     common = max(len(others) + 1, SPECIFIC_SHARE * len(valid))
     specific = {w for w, n in spread.items() if n <= common}
     label_words = _words(_norm(measure.label)) & specific
 
-    def words(m: MetricKnowledge) -> set[str]:
-        return set().union(*(_words(n) for n in names_of(m)))
-
-    mine = words(chosen)
-    named = saying or [o for o in others if label_words & (words(o) - mine)]
+    mine = _figure_words(chosen, tables)
+    named = saying or [o for o in others if label_words & (_figure_words(o, tables) - mine)]
     if not named:
         return None
     # What would be asked a person has ruled on: their ruling.
@@ -1346,18 +1372,33 @@ def _words(text: str) -> set[str]:
 SPECIFIC_SHARE = 0.05
 
 
-def _word_spread(metrics: Iterable[MetricKnowledge]) -> Counter[str]:
-    """Each word (_words) by the number of metrics whose names (names_of) have it."""
-    return Counter(w for m in metrics for w in set().union(*(_words(n) for n in names_of(m))))
+def _figure_words(m: MetricKnowledge, tables: Mapping[str, TableKnowledge]) -> set[str]:
+    """The words (_words) of a metric's names, the unit its label ends with apart."""
+    unit = f"({unit_in_label(m, tables)})"
+    return set().union(*(_words(n.removesuffix(unit)) for n in figure_names(m, tables)))
 
 
-def _named_by(said: str, mine: MetricKnowledge, other: MetricKnowledge, specific: set[str]) -> bool:
+def _word_spread(
+    metrics: Iterable[MetricKnowledge], tables: Mapping[str, TableKnowledge]
+) -> Counter[str]:
+    """Each word by the number of metrics whose names have it (_figure_words)."""
+    return Counter(w for m in metrics for w in _figure_words(m, tables))
+
+
+def _named_by(
+    said: str,
+    mine: MetricKnowledge,
+    other: MetricKnowledge,
+    specific: set[str],
+    tables: Mapping[str, TableKnowledge],
+) -> bool:
     """Whether the question (`said`, normalised) names `other` beside the spec's `mine`:
     it says a name both have as whole words, or a word of `other`'s names that is
     `specific` (rare among the catalog's metrics: _word_spread)."""
-    if any(_occurrences(n, said) for n in names_of(mine) & names_of(other) if n):
+    both = figure_names(mine, tables) & figure_names(other, tables)
+    if any(_occurrences(n, said) for n in both if n):
         return True
-    return bool(_words(said) & specific & set().union(*(_words(n) for n in names_of(other))))
+    return bool(_words(said) & specific & _figure_words(other, tables))
 
 
 def _conditions_of(

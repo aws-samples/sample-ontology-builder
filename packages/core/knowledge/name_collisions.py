@@ -12,11 +12,13 @@ of two valid metrics that count one subject and are defined apart: other conditi
 another aggregation or counted column on the same table. Two plain counts of one entity
 on two tables (no condition either) are not this: they are two definitions of one
 figure, measured and decided as such (definitions.py), and a period one does not cover
-reads the other (query/settle.py).
+reads the other (query/settle.py). Nor is the unit a label writes after its name
+("Posted amount (cents)", "Total amount (cents)"): every amount kept in cents has it
+(figure_names).
 """
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from core.analysis.interpret import condition_key
 from core.knowledge.counted import counts_rows
@@ -28,6 +30,22 @@ from core.knowledge.semantics import _heads, _norm
 def names_of(m: MetricKnowledge) -> set[str]:
     """Every word a metric is named by, normalised (semantics._norm)."""
     return _heads(m) | {_norm(s) for s in m.synonyms if s.strip()}
+
+
+def unit_in_label(m: MetricKnowledge, tables: Mapping[str, TableKnowledge]) -> str:
+    """The unit of what a metric computes where its label ends with it in parentheses
+    ("Posted amount (cents)", of a column kept in cents), normalised; "" otherwise."""
+    table = tables.get(m.table)
+    column = next((c for c in table.columns if c.name == m.target_column), None) if table else None
+    unit = _norm(column.unit or "") if column is not None else ""
+    return unit if unit and _norm(m.label).endswith(f"({unit})") else ""
+
+
+def figure_names(m: MetricKnowledge, tables: Mapping[str, TableKnowledge]) -> set[str]:
+    """Every word a metric is named by (names_of), but its unit: a question of "net settled
+    cents" was asked which of two amounts "cents" means (2026-12-23). A synonym is a name
+    whatever it says."""
+    return names_of(m) - ({unit_in_label(m, tables)} - {_norm(s) for s in m.synonyms})
 
 
 def _conditions(m: MetricKnowledge) -> frozenset[tuple[str, str, tuple[str, ...]]]:
@@ -93,12 +111,12 @@ def name_collisions(snapshot: KnowledgeSnapshot) -> list[NameCollision]:
     subject key, _subjects) defined apart (_apart), found by group, not by pair."""
     valid = sorted((m for m in snapshot.metrics if m.status == "valid"), key=lambda m: m.id)
     by_id = {m.id: m for m in snapshot.metrics}
+    tables = {t.id: t for t in snapshot.tables}
     by_word: dict[str, list[MetricKnowledge]] = defaultdict(list)
     for m in valid:
-        for word in names_of(m):
+        for word in figure_names(m, tables):
             by_word[word].append(m)
     keys = _subjects(snapshot)
-    tables = {t.id: t for t in snapshot.tables}
     found = []
     for word, named in sorted(by_word.items()):
         if len(named) < 2:

@@ -13,7 +13,7 @@ from core.analysis.interpret import Filter
 from core.knowledge.model import MetricKnowledge, TermKnowledge
 from core.knowledge.name_collisions import name_collisions, with_name_collisions
 from core.knowledge.publication import requires_review
-from core.query.metric_choice import metric_choice
+from core.query.metric_choice import metric_asked, metric_choice, namesake_choice
 from core.query.spec import Measure, QuerySpec
 
 REGISTRY = table(
@@ -327,3 +327,67 @@ def test_an_abbreviation_in_parentheses_is_a_name_a_qualifier_is_not():
     # A question saying "건당" or "15분 초과" names no figure apart by it.
     assert names_of(per_case) == {"평균 출발 지연(건당)"}
     assert names_of(over) == {"출발 지연 편수(15분 초과)"}
+
+
+def _amounts(unit: str = "cents") -> tuple:
+    """A ledger kept in one unit and two amounts of it, each labelled with that unit."""
+    ledger = table(
+        "d.ledger",
+        [
+            column("line_id", "string", "identifier"),
+            column("state", "string", "code", values=["posted", "draft"]),
+            column("amount", "bigint", "measure", unit=unit),
+        ],
+    )
+
+    def amount(name: str, label: str, synonyms=(), filters=()) -> MetricKnowledge:
+        return metric(
+            "d.ledger", name, label, synonyms=synonyms, filters=filters, aggregation="sum"
+        ).model_copy(update={"target_column": "amount"})
+
+    posted = [Filter(column="state", op="=", value="posted")]
+    both = [
+        amount("posted", "Posted amount (cents)", ["net posted"], posted),
+        amount("total", "Total amount (cents)", ["net of all lines"]),
+    ]
+    return ledger, both
+
+
+def test_the_unit_a_label_ends_with_is_no_name_of_its_figure():
+    ledger, [posted, total] = _amounts()
+    data = snapshot([ledger], metrics=[posted, total])
+    assert name_collisions(data) == []
+    # Knowledge published before the unit was told from a name holds the two under it.
+    from core.knowledge.model import NameCollision
+
+    stored = data.model_copy(
+        update={"name_collisions": [NameCollision(word="cents", metrics=[posted.id, total.id])]}
+    )
+    question = "Net settled cents in April"
+    spec = QuerySpec(answerable=True, measures=[Measure(metric=posted.id, label="Net settled")])
+    assert metric_asked(stored, question) is None
+    assert metric_choice(stored, spec, question) == (spec, None)
+    assert namesake_choice(stored, spec, question) == (spec, None, None)
+
+
+def test_an_abbreviation_or_a_synonym_that_is_a_unit_s_word_is_still_a_name():
+    # "(CLV)" abbreviates its figure: no unit of the column. The unit itself, where someone
+    # wrote it as a synonym, is what they call the figure.
+    ledger, [posted, total] = _amounts("points")
+    named = [
+        m.model_copy(update={"label": label})
+        for m, label in ((posted, "Posted value (CLV)"), (total, "Whole value (CLV)"))
+    ]
+    assert [c.word for c in name_collisions(snapshot([ledger], metrics=named))] == ["clv"]
+    ledger, [posted, total] = _amounts()
+    called = [m.model_copy(update={"synonyms": ["cents"]}) for m in (posted, total)]
+    assert [c.word for c in name_collisions(snapshot([ledger], metrics=called))] == ["cents"]
+
+
+def test_a_word_beside_the_unit_still_asks_which_figure_it_names():
+    ledger, [posted, total] = _amounts()
+    named = [m.model_copy(update={"synonyms": ["ledger amount"]}) for m in (posted, total)]
+    data = with_name_collisions(snapshot([ledger], metrics=named))
+    assert [c.word for c in data.name_collisions] == ["ledger amount"]
+    asking = metric_asked(data, "What is the ledger amount in cents?")
+    assert asking is not None and asking.term == "ledger amount"
