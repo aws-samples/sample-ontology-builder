@@ -38,7 +38,6 @@ Both SQL-writing paths reject a missing default before execution.
 import json
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator
 from typing import Any
 
 import sqlglot
@@ -50,15 +49,12 @@ from core.knowledge.labels import name_words, note_names
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TermRef
 from core.query.alike_tables import _mentioned, _read, named_values
 from core.query.notes import Note, note
-from core.query.over_columns import INNER_NAME
 from core.query.spec import (
-    ColumnsCompared,
     Condition,
     ConditionTree,
     InnerQuery,
     Measure,
     MeasureCompare,
-    NumbersCompared,
     QuerySpec,
     condition_columns,
     condition_leaves,
@@ -472,45 +468,6 @@ def _against(level: QuerySpec | InnerQuery) -> list[set[int]]:
     return made + [_figures(level, c.measure, c.other) for c in compared]
 
 
-def _compared(conditions: Iterable[Condition | ConditionTree]) -> Iterator[list[str]]:
-    """The columns each comparison of two of a row's numbers or columns reads."""
-    for x in (x for c in conditions for x in condition_leaves(c)):
-        if isinstance(x, ColumnsCompared):
-            yield [x.column.column, x.other.column]
-        elif isinstance(x, NumbersCompared):
-            sides = [x.expression, *([x.other] if x.other is not None else [])]
-            yield [column for e in sides for _, column in e.columns()]
-
-
-def _read_together(spec: QuerySpec) -> list[set[int]]:
-    """The figures read one against another (_against), as measures of the level that counts
-    them: of an inner query, by what is asked over it too (its amounts over its orders, summed
-    or of each of its rows)."""
-    inner = spec.over
-    if inner is None:
-        return _against(spec)
-
-    def of(columns: Iterable[str | None]) -> set[int]:
-        named = [INNER_NAME.match(c or "") for c in columns]
-        return _figures(inner, *(int(n[2]) for n in named if n is not None and n[1] == "m"))
-
-    outer = [
-        of([m.column, *(c for _, c in (m.expression.columns() if m.expression else []))])
-        for m in spec.measures
-    ]
-    conditions = [
-        *spec.filters,
-        *(c for m in spec.measures for c in m.filters),
-        *(b.when for d in spec.dimensions if d.labels for b in d.labels.branches),
-    ]
-    return [
-        *_against(inner),
-        *outer,
-        *(set[int]().union(*(outer[i] for i in places)) for places in _against(spec)),
-        *(of(columns) for columns in _compared(conditions)),
-    ]
-
-
 def _numbered(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -527,7 +484,8 @@ def _numbered(
     rows the term says nothing else of, the ones naming a thing of the asker's are counted, alike
     by every figure of those rows (an amount and the count beside it), and by no figure of other
     rows: so not where one is read against theirs (an amount over the number of orders), whose two
-    sides would be of two scopes."""
+    sides would be of two scopes. An inner query's figures are held all alike or none is: what is
+    asked over it averages and counts its rows, those of the other figures among them."""
     level: QuerySpec | InnerQuery = spec if spec.over is None else spec.over
     held = {r.table for t, r in default_filters(snapshot) if t.term == term.term}
     kept = {r.table for r in level.rows_in if r.present}
@@ -559,10 +517,12 @@ def _numbered(
         alike = all(paths == first for paths in others)
         of = [i for i, (t, _) in sides.items() if t == table and i not in told]
         on |= dict.fromkeys(of, first) if alike else own
-    together = _read_together(spec)
+    together = _against(level)
     while on:
         first = next(iter(on.values()))
         whole = on.keys() == sides.keys() and all(paths == first for paths in on.values())
+        if spec.over is not None and not whole:
+            return []
         # A denominator is held with the whole level, never by its figure's own conditions.
         tables = {sides[i][0] for i in on} if whole else set[str]()
         lone = {i for i in on if sides[i][1] is not None and sides[i][1] not in tables}

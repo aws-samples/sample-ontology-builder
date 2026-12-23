@@ -1596,6 +1596,25 @@ def test_figures_read_one_against_another_are_of_one_scope(measures, fields, row
     assert found == rows and held.defaulted == []
 
 
+def test_an_inner_query_s_figures_are_held_all_alike_or_not_at_all():
+    """Averaged over the sales, the worth of the lines of c-001's things is divided by every
+    sale counted beside it: 10 over the five sales is no one's average."""
+    known = _priced(GOODS)
+    held, rows = _asked(known, _over("m0", "avg"), _over("m1", "avg"), over=EACH)
+    assert held.defaulted == [] and rows == [(42, 1)]
+    held, rows = _asked(
+        known, _over("m0"), Measure(table="over", aggregation="count", label="n"), over=EACH
+    )
+    assert held.defaulted == [] and rows == [(210, 5)]
+    # Alone, or beside the lines it is of, it is the asker's: so are the sales averaged over.
+    alone = EACH.model_copy(update={"measures": EACH.measures[:1]})
+    held, rows = _asked(known, _over("m0", "avg"), over=alone)
+    assert _told(known, held) == ["goods"] and rows == [(10,)]
+    lines = EACH.model_copy(update={"measures": [EACH.measures[0], _count(LINES)]})
+    held, rows = _asked(known, _over("m0", "avg"), _over("m1", "avg"), over=lines)
+    assert _told(known, held) == ["goods"] and rows == [(10, 1)]
+
+
 def test_figures_of_the_asker_s_things_are_read_one_against_another_so():
     known = _priced(GOODS)
     worth = _worth(LINES, SOLD)
