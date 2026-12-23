@@ -348,8 +348,14 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
     sys.path.insert(0, str(Path(__file__).parents[3] / "core" / "tests"))
     from test_document_pairs import review_example
 
-    from application.knowledge.document_definitions import Comparer, register
+    from application.knowledge.document_definitions import (
+        Comparer,
+        _keep_pending,
+        pending,
+        register,
+    )
     from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+    from core.knowledge.model import TextForm
     from core.query.definitions_read import definition_digest
 
     project = client.post("/projects", json={"name": "Storage"}, headers=as_user("alice")).json()[
@@ -475,6 +481,15 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
         o.word != d.word
         for o in app.state.question_runner.snapshot(project, "kim")._document_definitions
     )
+    # Rebuilding just the translated title cannot silently undo a decision
+    # or let the first browser view choose again.
+    [saved] = pending(registry.records, project)
+    translated = saved.model_copy(
+        update={"i18n": {"ko": TextForm(label="평균 수량", origin="edited", basis="translated")}}
+    )
+    _keep_pending(registry.records, project, translated)
+    assert current()._weight.policy == "once"
+    assert submit(first, "each").status_code == 409
     register(registry, doc, analysis, view, comparer)
     second = read()[0]["questions"][0]
     assert second["current"] == "once"
@@ -520,7 +535,6 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
 
     assert current()._weight.policy == "once"
     assert current()._weight.route.version == 2
-    from application.knowledge.document_definitions import pending
     from application.questions.conversation_state import with_documents
     from core.knowledge.document_definitions import held_in_view
     from core.query.held import held_in

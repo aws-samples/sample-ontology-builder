@@ -1080,6 +1080,36 @@ def _pending_key(document_id: str, candidate_id: str) -> str:
     return f"{PENDING}{document_id}#{candidate_id}"
 
 
+def _reviewed_update(previous: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    """Translations can change independently of the calculation and its source.
+
+    Compute from the latest revision on every write attempt. A replacement
+    invalidates outstanding review tokens even if the old formula later returns.
+    """
+    if "weight_change" not in previous and "owner_weight" not in previous:
+        return incoming
+
+    def evidence(body: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "definition": {k: v for k, v in body["definition"].items() if k != "i18n"},
+            "calculation_diagnostic": body.get("calculation_diagnostic"),
+        }
+
+    updated = dict(incoming)
+    if evidence(previous) == evidence(incoming):
+        for key in ("owner_weight", "weight_change"):
+            if key in previous:
+                updated[key] = previous[key]
+    else:
+        updated.pop("owner_weight", None)
+        # This is a freshness marker. Owner decisions have their own immutable
+        # audit entries, which a document refresh must not overwrite.
+        updated["weight_change"] = fingerprint(
+            ["revised", previous.get("weight_change"), evidence(incoming)]
+        )
+    return updated
+
+
 def _keep_pending(records: ExpansionRepository, project: str, held: DocumentDefinition) -> None:
     """A definition pending of its comparison, kept apart from the cards."""
     key = _pending_key(held.document_id, held.candidate_id)
@@ -1088,14 +1118,11 @@ def _keep_pending(records: ExpansionRepository, project: str, held: DocumentDefi
         body["calculation_diagnostic"] = held.calculation.model_dump(mode="json")
     for _ in range(4):
         row = records.get(project, key)
-        if (
-            row is not None
-            and {k: v for k, v in row.data.items() if k not in ("owner_weight", "weight_change")}
-            == body
-        ):
+        updated = _reviewed_update(row.data, body) if row else body
+        if row and updated == row.data:
             return
         try:
-            records.transact(project, {key: row.revision if row else None}, {key: body})
+            records.transact(project, {key: row.revision if row else None}, {key: updated})
             return
         except ExpansionConflict:
             continue
@@ -1677,8 +1704,8 @@ def _with_texts(
             )
             if body and before.formula != now[0].formula:
                 body.pop("calculation_diagnostic", None)
-                body.pop("owner_weight", None)
-                body.pop("weight_change", None)
+            if body:
+                body = _reviewed_update(row.data, body)
         written = 0
         if body is not None:
             try:

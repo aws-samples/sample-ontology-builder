@@ -573,3 +573,54 @@ def test_optional_reviewed_average_requires_its_score_and_preserves_other_aggreg
     assert not held_in(with_documents(view, question))
     view._document_definitions = [d]
     assert not held_in(with_documents(view, question))
+
+
+def test_a_translation_retry_retains_the_latest_review_and_a_replacement_invalidates_it(
+    monkeypatch,
+):
+    from application.knowledge.document_definitions import _keep_pending, _pending_key
+    from application.knowledge.expansion_store import ExpansionConflict, InMemoryExpansionRepository
+    from core.knowledge.document_definitions import DocumentDefinition
+    from core.knowledge.model import TextForm
+
+    d = DocumentDefinition(word="Volume", meaning="Units", document_id="doc", candidate_id="id")
+    records = InMemoryExpansionRepository()
+    key = _pending_key("doc", "id")
+    _keep_pending(records, "p", d)
+    write = records.transact
+
+    def set_choice(value, stamp):
+        row = records.get("p", key)
+        write(
+            "p",
+            {key: row.revision},
+            {key: {**row.data, "owner_weight": {"policy": value}, "weight_change": stamp}},
+        )
+
+    set_choice("once", "first")
+    translated = d.model_copy(
+        update={"i18n": {"ja": TextForm(label="数量", origin="edited", basis="words")}}
+    )
+
+    def concurrent(*args):
+        set_choice("each", "second")
+        monkeypatch.setattr(records, "transact", write)
+        raise ExpansionConflict("another editor submitted a decision")
+
+    monkeypatch.setattr(records, "transact", concurrent)
+    _keep_pending(records, "p", translated)
+    latest = records.get("p", key)
+    assert latest.data["owner_weight"] == {"policy": "each"}
+    assert latest.data["weight_change"] == "second"
+    assert latest.data["definition"]["i18n"]["ja"]["label"] == "数量"
+    _keep_pending(records, "p", translated)
+    assert records.get("p", key).revision == latest.revision
+
+    _keep_pending(records, "p", translated.model_copy(update={"formula": "Volume = units * 2"}))
+    changed = records.get("p", key).data
+    assert "owner_weight" not in changed
+    assert changed["weight_change"] not in ("first", "second")
+    _keep_pending(records, "p", d)
+    reverted = records.get("p", key).data
+    assert "owner_weight" not in reverted
+    assert reverted["weight_change"] not in ("first", "second", changed["weight_change"])
