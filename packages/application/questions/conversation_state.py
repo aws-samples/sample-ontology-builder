@@ -419,7 +419,7 @@ def with_document_terms(
     also = referred(snapshot, prior)
     found = document_terms(snapshot, question, also)
     if not found:
-        return snapshot
+        return with_document_held(snapshot, question, prior=prior)
     held = snapshot._document_definitions
     try:
         kept = apply_changes(snapshot, [TermAdd(term=t) for t in found])
@@ -429,4 +429,4 @@ def with_document_terms(
     kept._document_definitions = held
     # A formula among them held as the definition it is minted into (document_held): after
     # the edit, which takes no held definition of any term that is not a session's.
-    return with_document_held(kept, question, also)
+    return with_document_held(kept, question, also, prior=prior)

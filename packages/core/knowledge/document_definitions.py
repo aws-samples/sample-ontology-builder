@@ -146,7 +146,11 @@ class DocumentDefinition(BaseModel):
     formula: str = Field(default="", exclude_if=lambda value: not value)
     # How its words compute it, read onto the catalog (ReadCalculation). No part of what was
     # observed, as the formula is not. Additive: absent, its words alone.
-    calculation: ReadCalculation | None = Field(default=None, exclude_if=lambda v: v is None)
+    # Readers before diagnostics require a held calculation in every stored definition.
+    # Keep incomplete readings in the analysis record, outside the reusable definition.
+    calculation: ReadCalculation | None = Field(
+        default=None, exclude_if=lambda v: v is None or v.held is None
+    )
     # How many rules its meaning is: the word is a document's own name, and what it means
     # every rule the document states, as written (core.documents.rule_sets). Read for the
     # question that names it, never registered. Additive: absent, a word's definition.

@@ -403,8 +403,15 @@ def test_how_a_definition_is_computed_is_no_part_of_what_it_says(why):
     assert isinstance(kept, ReadCalculation)
     d = STRAIN.model_copy(update={"calculation": kept})
     assert definition_digest(d) == definition_digest(STRAIN)
-    # Kept as JSON and read again, it is the same one.
-    assert DocumentDefinition.model_validate(json.loads(d.model_dump_json())) == d
+    # A failed reading is kept separately. An older reader requires a held
+    # calculation if the key is present, even for a definition it never uses.
+    row = json.loads(d.model_dump_json())
+    if why:
+        assert "calculation" not in row
+        assert DocumentDefinition.model_validate(row) == STRAIN
+        assert ReadCalculation.model_validate_json(kept.model_dump_json()) == kept
+    else:
+        assert DocumentDefinition.model_validate(row) == d
 
 
 def test_a_quote_that_is_a_piece_of_the_formula_is_said_by_it_once():

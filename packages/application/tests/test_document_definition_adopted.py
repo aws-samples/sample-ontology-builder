@@ -239,3 +239,106 @@ def test_a_route_rule_reads_the_attribute_the_same_after_it_is_adopted(read):
     assert (then.dimensions[0].table, then.dimensions[0].via) == (STAFF, [TO_STAFF.id])
     assert now == then and [n.code for n in told] == [n.code for n in said]
     assert compile_plan(after, now).sql == compile_plan(before, then).sql
+
+
+def test_adopted_formula_is_available_by_id_only_while_its_terms_still_match():
+    from application.knowledge.document_definitions import adopted_term
+    from core.knowledge.document_definitions import DocumentDefinition, formulas
+    from core.knowledge.model import TermKnowledge
+    from core.query.document_held import document_id
+    from core.query.held import held_in
+
+    source = snapshot(
+        [
+            table(
+                "dw.moves",
+                [column("distance", "double", "measure"), column("elapsed", "double", "measure")],
+            )
+        ]
+    )
+    d = formulas(
+        source,
+        DocumentDefinition(
+            document_id="guide",
+            word="Travel speed",
+            kind="metric",
+            meaning="Speed of a trip",
+            formula="Travel speed = distance / elapsed",
+        ),
+    )
+    original = TermKnowledge(
+        term=d.word, meaning=d.meaning, source="document:guide", added_by="owner", added_at=NOW
+    )
+    term = adopted_term(source, d, original)
+    assert term.document_definition
+    key = document_id(d.document_id, d.word)
+
+    def read(t, question="Average travel speed", prior=None):
+        view = source.model_copy(update={"terms": [t]})
+        view._document_definitions = for_questions(view, [])
+        return held_in(with_documents(view, question, prior=prior))
+
+    assert read(term)[key].table == "dw.moves"
+    assert not read(term, "Count trips")
+    prior = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": [
+                {
+                    "label": "speed",
+                    "table": "dw.moves",
+                    "expression": {"definition": key},
+                    "aggregation": "avg",
+                }
+            ],
+        }
+    )
+    assert key in read(term, "Split by month", prior)
+    for edit in [{"meaning": "A new meaning"}, {"term": "Different"}, {"source": "document:other"}]:
+        changed = term.model_copy(update=edit)
+        assert not read(changed)
+        assert not read(changed, "Split by month", prior)
+    assert term.held is None
+
+
+def test_pending_unread_calculation_keeps_diagnostics_out_of_the_definition():
+    from application.knowledge.document_definitions import _keep_pending, _pending_key
+    from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
+
+    records = InMemoryExpansionRepository()
+    reading = ReadCalculation(why="open", detail=["missing input"])
+    d = DocumentDefinition(
+        document_id="guide",
+        word="Travel speed",
+        meaning="Speed of a trip",
+        calculation=reading,
+    )
+    _keep_pending(records, "p", d)
+    stored = records.get("p", _pending_key(d.document_id, d.candidate_id)).data
+    assert "calculation" not in stored["definition"]
+    assert stored["calculation_diagnostic"] == reading.model_dump(mode="json")
+    assert DocumentDefinition.model_validate(stored["definition"]).meaning == d.meaning
+
+
+def test_review_keeps_each_failed_reading_separate_and_never_executes_diagnostics():
+    from application.knowledge.document_definitions import _context, _held
+    from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
+
+    view = snapshot([table("dw.moves", [column("distance", "double", "measure")])])
+    items = [
+        DocumentDefinition(
+            document_id=name,
+            metrics=["speed"],
+            word="Travel speed",
+            meaning="Speed of a trip",
+            calculation=ReadCalculation(why="open", detail=[name]),
+        )
+        for name in ("guide", "manual")
+    ]
+    context = _context(view, "choice", items)
+    assert all("calculation" not in d for d in context["definition"]["alternatives"])
+    context["definition"]["alternatives"].reverse()
+    assert _held(context) == items[::-1]
+    for diagnostic in context["calculation_diagnostics"].values():
+        diagnostic["held"] = {"id": "untrusted"}
+    assert all(d.calculation is None for d in _held(context))

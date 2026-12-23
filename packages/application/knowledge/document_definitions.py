@@ -53,6 +53,7 @@ from core.knowledge.definition_structure import (
 from core.knowledge.definitions import WHOLE_ROWS
 from core.knowledge.document_definitions import (
     DocumentDefinition,
+    ReadCalculation,
     canonical,
     formulas,
     metrics_named,
@@ -760,7 +761,13 @@ def _context(
     metrics = list(dict.fromkeys(i for d in held for i in d.metrics))
     need = _need(snapshot, held, metrics)
     registration = classify(grounded=True, need=need)
+    diagnostics = {
+        fingerprint([d.document_id, d.candidate_id, d.word]): d.calculation.model_dump(mode="json")
+        for d in held
+        if d.calculation is not None and d.calculation.held is None
+    }
     return {
+        **({"calculation_diagnostics": diagnostics} if diagnostics else {}),
         **registration.model_dump(mode="json"),
         "decision_key": fingerprint(
             [
@@ -781,7 +788,20 @@ def _context(
 
 def _held(row_data: dict[str, Any] | None) -> list[DocumentDefinition]:
     found = ((row_data or {}).get("definition") or {}).get("alternatives", [])
-    return [DocumentDefinition.model_validate(d, context=STORED) for d in found]
+    definitions = [DocumentDefinition.model_validate(d, context=STORED) for d in found]
+    diagnostics = (row_data or {}).get("calculation_diagnostics")
+    if isinstance(diagnostics, dict):
+        for d in definitions:
+            key = fingerprint([d.document_id, d.candidate_id, d.word])
+            if d.calculation is not None or key not in diagnostics:
+                continue
+            try:
+                reading = ReadCalculation.model_validate(diagnostics[key])
+            except ValueError:
+                continue
+            if reading.held is None:
+                d.calculation = reading
+    return definitions
 
 
 def _classify(records: ExpansionRepository, project: str, case_id: str, disposition: str) -> None:
@@ -1047,6 +1067,8 @@ def _keep_pending(records: ExpansionRepository, project: str, held: DocumentDefi
     """A definition pending of its comparison, kept apart from the cards."""
     key = _pending_key(held.document_id, held.candidate_id)
     body = {"definition": held.model_dump(mode="json")}
+    if held.calculation is not None and held.calculation.held is None:
+        body["calculation_diagnostic"] = held.calculation.model_dump(mode="json")
     for _ in range(4):
         row = records.get(project, key)
         if row is not None and row.data == body:
@@ -1224,6 +1246,14 @@ def adopted_term(
     from core.query.definition_choice import document_term
 
     if not held.structure or not held.structure.get("mapped"):
+        if (
+            (held.formula or (held.calculation and held.calculation.held))
+            and term.term == held.word
+            and term.meaning == held.meaning
+            and term.source == f"document:{held.document_id}"
+            and not term.refers
+        ):
+            return term.model_copy(update={"document_definition": held.model_dump(mode="json")})
         return term
     read = document_term(snapshot, held, added_by=term.added_by, at=term.added_at, said="채택")
     kept = held.model_dump(
@@ -1236,6 +1266,9 @@ def adopted_term(
             "document_name",
             "citations",
             "structure",
+            "formula",
+            "named",
+            "calculation",
         },
     )
     return term.model_copy(

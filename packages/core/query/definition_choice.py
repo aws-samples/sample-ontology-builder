@@ -623,8 +623,45 @@ def formula_words(d: DocumentDefinition, most: int | None = None) -> str:
     return _AS_WRITTEN.format(meaning=meaning, formula=formula_said(d.formula))
 
 
+def _adopted_calculation(
+    snapshot: KnowledgeSnapshot, term: TermKnowledge, question: str, prior_ids: set[str]
+) -> DocumentDefinition | None:
+    """Only the adopted copy may supply the calculation, never a namesake candidate."""
+    from core.query.document_held import document_id
+
+    try:
+        d = DocumentDefinition.model_validate(term.document_definition)
+    except ValueError:
+        return None
+    if (
+        not (d.formula or (d.calculation and d.calculation.held))
+        or term.term != d.word
+        or term.source != f"document:{d.document_id}"
+        or not any(
+            other.document_id == d.document_id and other.word == d.word
+            for other in snapshot._document_definitions
+        )
+        or (
+            document_id(d.document_id, d.word) not in prior_ids
+            and definition_said_at(snapshot, d.word, question) is None
+        )
+    ):
+        return None
+    if d.structure and d.structure.get("mapped"):
+        original = document_term(snapshot, d, added_by=term.added_by, at=term.added_at, said="채택")
+        if term.meaning != original.meaning or term.refers != original.refers:
+            return None
+    elif term.meaning != d.meaning or term.refers:
+        return None
+    return d
+
+
 def with_document_held(
-    snapshot: KnowledgeSnapshot, question: str, also: Sequence[DocumentDefinition] = ()
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    also: Sequence[DocumentDefinition] = (),
+    *,
+    prior: BaseModel | None = None,
 ) -> KnowledgeSnapshot:
     """The snapshot with each formula term of this question (document_terms, applied) given
     the executable definition its formula is minted into (core.query.document_held), where
@@ -636,12 +673,19 @@ def with_document_held(
     by_word |= {
         d.word: d for d in _usable(snapshot, question) if d.calculation and d.calculation.held
     }
-    if not by_word:
+    from core.query.document_held import document_ids
+
+    if not by_word and not any(t.document_definition for t in snapshot.terms):
         return snapshot
+    prior_ids = set(document_ids(prior))
     terms = []
     changed = False
     for t in snapshot.terms:
-        d = by_word.get(t.term)
+        d = (
+            _adopted_calculation(snapshot, t, question, prior_ids)
+            if t.document_definition is not None
+            else by_word.get(t.term)
+        )
         held = None
         if d is not None and t.source.startswith("document:"):
             held = _executable(snapshot, d)
