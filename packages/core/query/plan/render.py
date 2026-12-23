@@ -843,6 +843,8 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                 said.add(n, note("measure.between", measure=label, between=between))
             if n.measure.expression is not None:
                 _expression_notes(said, n, n.measure.expression)
+            if n.measure.whole:
+                said.add(n, note("measure.when_missing", measure=label))
         if isinstance(n, Filter):
             p = n.predicate
             if n.scope == "rule":
@@ -1395,6 +1397,8 @@ def _agg(m: TimedAgg | TimelessAgg) -> dict[str, Any]:
         out["target"] = f"{e.unit}s from {_point_text(e.start)} to {_point_text(e.end)}"
     if measure.expression is not None:
         out["target"] = formula_text(measure.expression)
+    if measure.whole:
+        out["when_missing"] = "unknown"
     if isinstance(m, TimedAgg):
         out["time"] = _column(m.time_dim)
         if m.period:

@@ -64,6 +64,7 @@ _NOT_LABELLED = (
     "period_shift",
     "divide_by",
     "denominator_scope",
+    "when_missing",
     "ranked_by",
     "derive",
     "overall",

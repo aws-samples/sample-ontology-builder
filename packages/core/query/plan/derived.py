@@ -436,7 +436,9 @@ def _refuse_readding(spec: BoundSpec, base: _Aggregated) -> None:
             m = measures[ref]
             kind = "non_additive" if m.divided_by is not None else m.additivity.kind
             said = {"measure": d.label, "of": m.label, "what": _WHAT[d.op]}
-            if kind == "non_additive":
+            # One group's value not known leaves what the groups come to unknown as well
+            # (measure.when_missing); the sum of two figures of one group is empty with it.
+            if kind == "non_additive" or (m.whole and d.op != "sum"):
                 raise Unsupported("derive.not_additive", **said)
             if kind != "semi_additive":
                 continue

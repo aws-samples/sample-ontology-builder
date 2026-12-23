@@ -287,6 +287,8 @@ def _figure(measures: Sequence[Measure], at: int, rows: _Rows) -> float | None:
     else:
         raise Uncomputed(m.aggregation)
     held = [v for v in values if v is not None]
+    if m.when_missing is not None and len(held) < len(kept):
+        return None
     whole = len(kept) if m.denominator_scope == "all_rows" else len(held)
     if m.aggregation == "count":
         return float(len(held))

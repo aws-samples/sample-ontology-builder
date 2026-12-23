@@ -547,6 +547,7 @@ def _measure(
             divided = replace(
                 divided, defined_on=tuple(bound_column(table, c.column) for c in defined)
             )
+    whole = _whole(m, source, agg, target is not None or expression is not None, divided)
     time, candidates = time_of(spec, table, metric_time)
     common: dict[str, Any] = dict(
         index=index,
@@ -576,7 +577,12 @@ def _measure(
         own_date=bound_column(table, metric_time) if metric_time and time == metric_time else None,
         caveats=caveats,
         divided_by=divided,
-        read_with=(f"{source}.denominator_scope",) if m.denominator_scope is not None else (),
+        whole=whole,
+        read_with=tuple(
+            f"{source}.{name}"
+            for name in ("denominator_scope", "when_missing")
+            if getattr(m, name) is not None
+        ),
         overall=BoundOverall(tuple(m.overall.within), f"{source}.overall")
         if m.overall is not None
         else None,
@@ -594,6 +600,31 @@ def _measure(
             )
         raise ResolveError("period.no_time", measure=m.label, table=table.label or table.id)
     return TimelessMeasure(**common)
+
+
+# The figures a row of no value can leave unknown (definition table measure.when_missing):
+# those that read a value of every row they count.
+_READS_EVERY_VALUE = frozenset({"sum", "avg", "min", "max", "median", "p90", "p95", "p99"})
+
+
+def _whole(
+    m: Measure, source: SpecPath, agg: str, valued: bool, divided: BoundMeasure | None
+) -> bool:
+    """Whether the measure has no value where a row it counts has none (definition table
+    measure.when_missing): of one column or one number of each row. A ratio's two sides, an
+    average over every row and a weight given to repeated rows say what a row of no value
+    is in another way: not planned with it."""
+    if m.when_missing is None:
+        return False
+    if (
+        agg not in _READS_EVERY_VALUE
+        or not valued
+        or divided is not None
+        or m.denominator_scope is not None
+        or m.repeats is not None
+    ):
+        raise Unsupported("plan.unplanned", field=f"{source}.when_missing")
+    return True
 
 
 def _expression(

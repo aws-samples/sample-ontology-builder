@@ -329,6 +329,8 @@ class TimedMeasure:
     # Aggregates a number computed on each row (definition table measure.expression).
     expression: BoundExpression | None = None
     count_all_inputs: bool = False
+    # Has no value where a row it counts has none (definition table measure.when_missing).
+    whole: bool = False
     # Counted over the question's rows, not each group's (definition table measure.overall).
     overall: BoundOverall | None = None
     # What a subject its rows repeat weighs is decided (spec Repeats): at each of them.
@@ -365,6 +367,7 @@ class TimelessMeasure:
     window: BoundWindow | None = None
     expression: BoundExpression | None = None
     count_all_inputs: bool = False
+    whole: bool = False
     overall: BoundOverall | None = None
     weighed: bool = False
 

@@ -431,6 +431,7 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
     if measure.expression is not None:
         target = expression_sql(q.ref, measure.expression, lambda c: condition(q, c))
     kept = all_of(own)
+    value = target
     if kept is not None:
         # A figure's own conditions stay inside its aggregate, beside the others.
         target = exp.Case(ifs=[exp.If(this=kept, true=(target or number(1)).copy())])
@@ -459,7 +460,17 @@ def _measure(q: _Query, m: AggMeasure) -> exp.Expr:
             descending=measure.descending,
             separator=measure.separator,
         )
-    return _empty_as_said(q, m, figure, kept)
+    shown = _empty_as_said(q, m, figure, kept)
+    if not measure.whole:
+        return shown
+    # Definition table measure.when_missing: no figure where a row it counts has no value.
+    assert value is not None
+    missing: exp.Expr = exp.Is(this=value.copy(), expression=exp.Null())
+    if kept is not None:
+        missing = exp.and_(kept.copy(), missing)
+    counted = exp.Count(this=exp.Case(ifs=[exp.If(this=missing, true=number(1))]))
+    none = exp.EQ(this=counted, expression=number(0))
+    return exp.Case(ifs=[exp.If(this=none, true=shown)])
 
 
 def _select(q: _Query, shown: Project) -> exp.Select:

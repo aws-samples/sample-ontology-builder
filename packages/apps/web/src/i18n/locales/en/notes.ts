@@ -84,6 +84,7 @@ export default {
     lacks: '{{measure}}: counted only subjects without rows in {{other}}{{later}}.',
   },
   measure: {
+    when_missing: '{{measure}}: left empty, as unknown, where any row it counts has no value.',
     labels:
       "{{measure}}: each group's label is that of the first condition its figures meet: {{branches}}.",
     filter_tree: '{{measure}}: counted only rows where {{condition}}.',

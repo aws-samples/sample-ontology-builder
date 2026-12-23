@@ -43,6 +43,12 @@ missing: a confident guess becomes a wrong number a person trusts.
   numerator's comparison or sum. Otherwise leave it null and use the registered
   definition. "전체 기간", "all time", and "[숫자]를 소수점 둘째 자리로 표시" specify
   time or presentation, never a denominator population.
+- A row whose value is missing is left out of a sum, an average, a minimum or a maximum.
+  Where the question, a document or a definition says instead that the figure is unknown
+  (cannot be stated, has no value) while any of its values is missing, set
+  `when_missing="unknown"` on the measure that reads that column: its group has no value
+  then, and neither has a ratio or a difference made of it. A rule that says to leave such
+  rows out, or to read them as a number, is not this one.
 - Conditions for one measure only (the rows a numerator counts) are that measure's
   `filters`; QuerySpec.filters hold for every measure.
 - A number the question compares a metric's own column with ("15분 이상", "[N]분 넘게",

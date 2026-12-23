@@ -83,6 +83,8 @@ export default {
     lacks: '{{measure}}: {{other}}に{{later}}行がない対象だけを数えました。',
   },
   measure: {
+    when_missing:
+      '{{measure}}: 数える行のうち値のない行が1つでもあれば、不明な値として空欄にします。',
     labels: '{{measure}}: グループごとに数値が最初に当てはまる条件のラベルです: {{branches}}。',
     filter_tree: '{{measure}}: {{condition}}の行だけを数えました。',
     history_period:

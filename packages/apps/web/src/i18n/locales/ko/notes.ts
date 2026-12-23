@@ -91,6 +91,8 @@ export default {
     lacks: '{{measure}}: {{other}}에{{later}} 행이 없는 대상만 셌습니다.',
   },
   measure: {
+    when_missing:
+      '{{measure}}: 세는 행 중 값이 없는 행이 하나라도 있으면 모르는 값으로 보아 비워 둡니다.',
     labels: '{{measure}}: 그룹마다 수치가 처음 맞는 조건의 이름표입니다: {{branches}}.',
     filter_tree: '{{measure}}: {{condition}}인 행만 셌습니다.',
     history_period:

@@ -123,6 +123,10 @@ KO = {
     # A number computed on each row (definition table measure.expression), what it read
     # each mapped column's values as, and its quotients by 0.
     "measure.expression": "{measure}: 행마다 {formula}을(를) 계산해 집계했습니다.",
+    # A figure unknown where a row it counts holds no value (measure.when_missing).
+    "measure.when_missing": (
+        "{measure}: 세는 행 중 값이 없는 행이 하나라도 있으면 모르는 값으로 보아 비워 둡니다."
+    ),
     # A figure over every row of the question, or of each group of some dimensions,
     # beside each group's own (definition table measure.overall).
     "measure.overall": "{measure}: 그룹마다가 아니라 질문의 모든 행으로 센 값입니다.",

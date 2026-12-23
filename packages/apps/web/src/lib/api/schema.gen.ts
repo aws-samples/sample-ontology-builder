@@ -11134,6 +11134,11 @@ export interface components {
              * @description 비율의 분모 범위를 질문이 명시할 때만: all_rows(값이 없는 행도 포함한 전체 모집단), defined_rows(분자가 비교하거나 합산하는 값이 있는 행만). 예: '전체 운행 중 지연 비율'은 all_rows. '전체 기간'이나 '모든 숫자를 소수점 둘째 자리로 표시'는 분모 범위가 아니므로 null. 행별 expression을 avg로 집계할 때 all_rows는 합을 이 측정값의 전체 입력 행 수로 나눈다. null이면 등록된 분모 정의와 측정값의 유효 범위를 따른다
              */
             denominator_scope?: ("all_rows" | "defined_rows") | null;
+            /**
+             * When Missing
+             * @description 값을 모르는 행이 하나라도 있으면 그 수치도 모르는 값이라고 문서나 질문이 말할 때만 unknown: 세는 행 중 column(이나 expression)의 값이 없는 행이 있는 그룹은 이 측정값이 비고, 이 값으로 만든 비율·차이도 빈다 (sum·avg·min·max·median·p90…). null이면 값이 없는 행을 빼고 집계한다
+             */
+            when_missing?: "unknown" | null;
             /** @description 그룹의 값 옆에 같은 값을 질문의 모든 행(또는 within 그룹의 행)으로 센 값 (예: 전체 평균, 그 지역 전체 합계). 비교(compare)나 파생(derive)에 쓴다. 집계나 지표일 때만, 순위의 기준은 아니다 */
             overall?: components["schemas"]["Overall"] | null;
             /** @description 그룹마다 그 그룹의 수치로 고르는 이름표(상태·등급): branches의 when은 figure(measures의 순서로 그 그룹의 수치를 견줌). 이때 metric·aggregation·table·column은 비운다. 순위·비교·파생의 기준은 아니다 */

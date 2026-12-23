@@ -51,6 +51,7 @@ def _plain(measure: Measure) -> bool:
         and measure.expression is None
         and measure.overall is None
         and measure.denominator_scope is None
+        and measure.when_missing is None
     )
 
 

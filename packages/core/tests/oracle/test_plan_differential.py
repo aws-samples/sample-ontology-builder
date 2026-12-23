@@ -39,6 +39,7 @@ from oracle.generator import (
     SENSE_KINDS,
     SHAPES,
     TOP_SHARE_KINDS,
+    WHEN_MISSING_KINDS,
     RandomChooser,
     _time_column,
     code_set_example,
@@ -67,6 +68,7 @@ from oracle.generator import (
     top_share_example,
     typed_world,
     unsupported_ratio_example,
+    when_missing_example,
 )
 from oracle.interpreter import Undefined, interpret
 from oracle.known import known
@@ -612,6 +614,29 @@ def test_conditions_on_an_inner_result_s_columns_answer_as_the_interpreter_count
     print(kind, dict(kinds))
     if kind == "unlike":
         assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", WHEN_MISSING_KINDS)
+def test_a_figure_unknown_where_a_value_is_missing_answers_as_the_interpreter_counts(kind):
+    """Definition table measure.when_missing (D46): empty where a row it counts has no value,
+    as is what is made of it; its own conditions decide which rows those are; a count and
+    what adds the groups up again refused by both."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = when_missing_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        refused = kind == "refused" and out.kind == "unplanned"
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned") and not refused:
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    if kind == "refused":
+        assert kinds["refused_both"] + kinds["unplanned"] == n, dict(kinds)
     else:
         assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
     assert not wrong, wrong[:5]

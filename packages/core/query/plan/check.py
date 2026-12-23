@@ -497,7 +497,8 @@ def _check_i5(plan: Part) -> None:
             return
         m, ratio, part = figures[name]
         additivity = m.measure.additivity
-        if ratio or additivity.kind == "non_additive":
+        groups = along is not None or within is not None
+        if ratio or additivity.kind == "non_additive" or (m.measure.whole and groups):
             raise PlanBug("bug.additive", measure=m.measure.label, what=what)
         if additivity.kind != "semi_additive":
             return

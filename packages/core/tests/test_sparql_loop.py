@@ -219,7 +219,9 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # them (roster.every), and a document's grouping of a figure is of an answer broken
         # down so, never of the one figure over all (measured on the synthetic businesses:
         # two totals of 30 turns were broken down by grower with every statement given).
-        == "a5cfed1d949cb30a3dbae3c6351023a06f7a9f77593eceb4628de08a8021fac1"
+        # Repinned 2026-12-24: a figure a document calls unknown while one of its values is
+        # missing is `when_missing` (measure.when_missing).
+        == "c05520c30f51b677565b545dea9cae03398a70706eee90178b5f5b9d6fa33eb6"
     )
 
 

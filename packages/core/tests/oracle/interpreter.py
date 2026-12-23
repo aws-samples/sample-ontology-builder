@@ -366,6 +366,16 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # conditions the question's. Not defined: beside a time bucket or a breakdown of anything
 # else, a condition partly about the things, a rows_in tying them, no figure.
 
+# D46 (definition table measure.when_missing) A figure asked to be unknown where a value is
+# missing: of the rows it counts (its own conditions, period and rows_in on them), one
+# whose column holds no value, or whose number computed on the row has none, leaves the
+# group without a figure, as none of its rows holding a value does (D6). No row at all is
+# not a missing value: a sum of none is as D6 says. A share and a running total of it are
+# refused (one group unknown leaves the whole unknown); a ratio, a difference or a sum of
+# two figures of a group is empty where it is. Of a sum, an average, a least or a most of
+# one column or one computed number; a count, a figure with a denominator and an average
+# over every row are not covered.
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -1517,6 +1527,7 @@ class Figure:
     decimal_average: bool = False
     expression: contract.Expression | None = None  # D33
     count_all_inputs: bool = False
+    unknown_if_missing: bool = False  # D46: no figure where a counted row has no value
     expression_kind: str = ""  # D33: integer, decimal or double
 
 
@@ -1651,6 +1662,17 @@ def additive(data: Data, f: Figure, *, along_time: bool, periodised: bool) -> bo
             return not along_time and not periodised
         return True
     return False
+
+
+def _unknown_if_missing(m: Measure, agg: str, column: str | None, divide: str | None) -> bool:
+    """D46 (measure.when_missing): of a figure that reads one value of every row it counts;
+    a count, a ratio, an average over every row and a weighed one are not covered."""
+    if m.when_missing is None:
+        return False
+    read = column is not None or m.expression is not None
+    if agg not in ("sum", "avg", "min", "max") or not read or divide or m.denominator_scope:
+        raise uncovered("plan.unplanned", "a figure left unknown of this kind")
+    return True
 
 
 def _key_target(t: TableKnowledge, column: str | None) -> bool:
@@ -1806,6 +1828,7 @@ def _figure(data: Data, spec: QuerySpec, i: int, m: Measure) -> Figure:
         count_all_inputs=agg == "avg"
         and m.expression is not None
         and m.denominator_scope == "all_rows",
+        unknown_if_missing=_unknown_if_missing(m, agg, column, divide),
         expression_kind=kind,
     )
     if figure.count_all_inputs:
@@ -2961,6 +2984,8 @@ def aggregate(f: Figure, counted: list[Counted]) -> Any:
     agg = f.agg
     if not counted:
         return EMPTY if agg in ("count", "count_distinct", "sum") else None
+    if f.unknown_if_missing and len(values) < len(counted):
+        return None  # D46: one value not known, and so is what they come to
     if agg == "count":
         return len(values)
     if agg == "count_distinct":
@@ -5325,13 +5350,15 @@ def _check_derived(
             raise Undefined("derive.within", str(within))
         summed = [i for i in range(len(dims)) if i != within]
         along = _along_days(data, dims, summed, f)
-        if not additive(data, f, along_time=along, periodised=several_days(f)):
+        known = not f.unknown_if_missing  # D46: a group unknown leaves the whole unknown
+        if not known or not additive(data, f, along_time=along, periodised=several_days(f)):
             raise Undefined("derive.not_additive", f"share of {f.label}")
     if op == "running_total":
         if t_i is None:
             raise uncovered("running_total.no_time")
         along = _along_days(data, dims, [t_i], f)
-        if not additive(data, f, along_time=along, periodised=several_days(f)):
+        known = not f.unknown_if_missing  # D46
+        if not known or not additive(data, f, along_time=along, periodised=several_days(f)):
             raise Undefined("derive.not_additive", f"running total of {f.label}")
     if op == "sum":
         for g in (f, resolved[other]):

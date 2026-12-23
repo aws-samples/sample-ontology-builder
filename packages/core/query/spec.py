@@ -971,6 +971,15 @@ class Measure(BaseModel):
         "행별 expression을 avg로 집계할 때 all_rows는 합을 이 측정값의 전체 입력 행 수로 나눈다. "
         "null이면 등록된 분모 정의와 측정값의 유효 범위를 따른다",
     )
+    # What the figure is where a row it counts holds no value (definition table
+    # measure.when_missing). None: such a row is left out, as SQL's aggregates leave it.
+    when_missing: Literal["unknown"] | None = Field(
+        default=None,
+        description="값을 모르는 행이 하나라도 있으면 그 수치도 모르는 값이라고 문서나 질문이 말할 "
+        "때만 unknown: 세는 행 중 column(이나 expression)의 값이 없는 행이 있는 그룹은 이 "
+        "측정값이 비고, 이 값으로 만든 비율·차이도 빈다 (sum·avg·min·max·median·p90…). "
+        "null이면 값이 없는 행을 빼고 집계한다",
+    )
     overall: Overall | None = Field(
         default=None,
         description="그룹의 값 옆에 같은 값을 질문의 모든 행(또는 within 그룹의 행)으로 센 값 "

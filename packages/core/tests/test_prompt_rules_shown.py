@@ -134,8 +134,10 @@ PLAIN = snapshot(
 # Ranking repairs distinguish the peer population from the groups selecting winners.
 # Repinned 2026-12-24 for intent: every registered one of a breakdown, those no row is
 # counted for too, is a dimension's `fill` (plan/roster.py).
+# Repinned 2026-12-24 for intent: a figure a document calls unknown while one of its values
+# is missing is `when_missing` (measure.when_missing).
 BEFORE = {
-    intent: "dbfa09d9e4f9e10c180163fce122e764783d2d04ad75ea1dcc4ba027e39a1547",
+    intent: "be37144c411b25e092bf04c095fbc2a84d06dbbc1c16869ec009ed479e85624e",
     sparql: "44ba3f504956e5dd7325532f418615bdf3f617d1e1600580be8dfa84643749bf",
     direct: "6b9996b14aaad7212937a8db142aaac5913269e869816474a29cd16898399499",
 }

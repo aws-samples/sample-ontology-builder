@@ -4323,6 +4323,63 @@ def over_condition_example(c: Chooser, kind: str | None = None) -> Example:
     return Example(w, QuerySpec(answerable=True, dimensions=dimensions, **spec), feats)
 
 
+# Definition table measure.when_missing (D46): a figure with no value where a row it counts
+# has none; its own conditions within it, a number of each row, figures of two made of it
+# (empty with it), and its refusals, by both.
+WHEN_MISSING_KINDS = ("plain", "own", "row", "pair", "twin", "refused")
+
+
+def when_missing_example(c: Chooser, kind: str | None = None) -> Example:
+    """Purchases by one breakdown or two, a figure of them unknown where one of its values is
+    missing, beside the same figure of the values there are."""
+    w = expression_world(c)
+    kind = kind or c.pick(WHEN_MISSING_KINDS)
+    feats = set(w.features) | {f"when_missing.{kind}"}
+    known = Measure(
+        table=PAY,
+        aggregation=c.pick(["sum", "avg", "min", "max"]),
+        column=c.pick(["amt", "qty"]),
+        label="아는 값",
+    )
+    if kind == "row":
+        parts = [Expression(column=ColumnRef(table=PAY, column=x)) for x in ("amt", "qty")]
+        number = Expression(op=c.pick(["+", "-", "*", "/"]), left=parts[0], right=parts[1])
+        known = known.model_copy(update={"column": None, "expression": number})
+    whole = known.model_copy(update={"label": "모두 알 때", "when_missing": "unknown"})
+    if kind == "own":
+        t, col, k = c.pick(_conditions_for(w, PAY))
+        whole = whole.model_copy(update={"filters": [_cond(c, t, col, k)]})
+    measures = [whole, known]
+    if kind == "pair":
+        op = c.pick(["ratio", "difference", "sum", "change_rate"])
+        of, other = c.pick([(0, 1), (1, 0)])
+        measures.append(Measure(label="둘로", derive=Derived(op=op, of=of, other=other)))
+    if kind == "refused":
+        which = c.pick(["count", "share", "along"])
+        feats.add(f"when_missing.refused.{which}")
+        if which == "count":
+            counted = Measure(table=PAY, aggregation="count", label="건수", when_missing="unknown")
+            measures[0] = counted
+        else:
+            op = "share" if which == "share" else "running_total"
+            measures.append(Measure(label="함께", derive=Derived(op=op, of=0)))
+    choices = [
+        Dimension(table=PAY, column="platform", label="플랫폼"),
+        Dimension(table=PAY, column="player_id", label="대상"),
+        Dimension(table=PLAYERS, column="country", label="국가"),
+    ]
+    spec: dict[str, Any] = {"dimensions": c.subset(choices, 0 if kind == "twin" else 1, 2)}
+    if kind == "refused" and "when_missing.refused.along" in feats:
+        time = _time_column(w, PAY)
+        spec["dimensions"] = [Dimension(table=PAY, column=time, label="월", time_grain="month")]
+    if c.chance(0.4):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if c.chance(0.4):
+        t, col, k = c.pick(_conditions_for(w, PAY))
+        spec["filters"] = [_cond(c, t, col, k)]
+    return Example(w, QuerySpec(answerable=True, measures=measures, **spec), feats)
+
+
 # Definition table measure.overall (D35): a figure beside the same figure over every row of
 # the question, or over each group of some of its dimensions; compared, made a figure of two
 # with the group's own, of conditions of its own; and its refusals, by both.
