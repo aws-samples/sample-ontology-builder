@@ -287,6 +287,23 @@ def test_a_code_is_said_by_the_words_that_mean_it_where_the_documents_name_it():
     assert faults(TAKINGS, wrote, OFF) == ["value_unsaid"]
 
 
+def test_the_scale_a_rule_writes_is_the_one_its_scores_are_held_to():
+    """The points of each state stand in a rule of the figure, not in its own words."""
+
+    def scored(booked: float, departed: float) -> dict:
+        numbers = [{"value": "B", "number": booked}, {"value": "D", "number": departed}]
+        wrote = {"kind": "figure", "table": "hotel.stays", "rules": uses("computed")}
+        return wrote | {"figure": {"mapped": CODES | {"numbers": numbers}}}
+
+    points = Rule("Points of a stay (state: B=1, D=3).")
+    d = definition("Stay points", "Stay points: the points its state gives a stay.")
+    assert held(d, scored(1, 3), points).figure is not None
+    assert faults(d, scored(3, 1), points) == ["value_swapped"]
+    # Written in its own words, whatever a rule says of another's (the reading is told by them).
+    its_own = definition("Stay points", "Stay points: state B adds 3 and state D adds 1.")
+    assert held(its_own, scored(3, 1), points).figure is not None
+
+
 def test_a_code_that_is_a_number_is_said_by_the_words_that_mean_it():
     d = definition("Walk-ins", "The guests of the walk-in stays.")
     codes = [CODES | {"column": "sort", "value": "2", "words": "walk-in stays"}]

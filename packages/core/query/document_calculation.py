@@ -555,7 +555,8 @@ def held_to_words(
     if unwritten := _unwritten(rules, use):
         return ReadCalculation(why="open", lacks=unwritten, written_with=written_with)
     # The words it is written by: a rule it does not carry out says nothing of it.
-    done = [r.words() for n, r in enumerate(rules, 1) if use[n] == "computed"]
+    carried = [r for n, r in enumerate(rules, 1) if use[n] == "computed"]
+    done = [r.words() for r in carried]
     whole = "\n".join([*(own_words(o) for o in (d, *named)), *done])
     named_codes = {
         (t.id, c.name, v) for t in view.tables for c in t.columns for v in c.value_labels
@@ -575,7 +576,7 @@ def held_to_words(
         *([] if same is not False else [_FORMULA_APART]),
         *_numbers(d, named, reading, same is True, rules, done, named_codes, meant),
         *_names(view, d, named, reading, held),
-        *_values(view, d, named, reading, whole, meant),
+        *_values(view, d, named, reading, whole, meant, [r.quote or r.says for r in carried]),
     ]
     if (refused := unbound(view, held)) is not None:
         faults.append(Fault(refused[0], f"the catalog does not compute it: {refused[1]}"))
@@ -1080,17 +1081,21 @@ def _keys(view: KnowledgeSnapshot) -> set[str]:
 
 
 def _scale_words(
-    d: DocumentDefinition, named: Sequence[DocumentDefinition], scores: Mapping[str, float]
+    d: DocumentDefinition,
+    named: Sequence[DocumentDefinition],
+    quotes: Sequence[str],
+    scores: Mapping[str, float],
 ) -> list[str]:
     """The words a scale is held to, quotes and original formulas only: an analyst's
     paraphrase alone is insufficient to assert which number goes with a category. The
     definition's own where a sentence of them writes each category with a number of it: one it
-    names may score the same codes the other way ("unlike Upkeep credit")."""
+    names may score the same codes the other way ("unlike Upkeep credit"). Else those of the
+    definitions it names and of the rules carried out (`quotes`) too."""
     own, others = (
         [text for o in of for text in (*o.quotes, o.formula) if text] for of in ([d], named)
     )
     sentences = [x for text in own for x in re.split(r"(?<=[.!?])\s+|[\n;\u3002]", text)]
-    return own if any(_scores(x, scores) for x in sentences) else own + others
+    return own if any(_scores(x, scores) for x in sentences) else [*own, *others, *quotes]
 
 
 def _scores(sentence: str, scores: Mapping[str, float]) -> bool:
@@ -1140,6 +1145,7 @@ def _values(
     reading: Reading,
     whole: str,
     meant: Set[Code],
+    quotes: Sequence[str],
 ) -> list[Fault]:
     """The values it reads as numbers or keeps rows by that no words (`whole`) write, nor
     mean (`meant`). A yes or no column's are said by its name ("WristFlag ? 1 : 0")."""
@@ -1151,7 +1157,7 @@ def _values(
             if isinstance(m, Mapped):
                 values = [n.value for n in m.numbers]
                 scores = {n.value: n.number for n in m.numbers}
-                if swapped(m.column, scores, _scale_words(d, named, scores)):
+                if swapped(m.column, scores, _scale_words(d, named, quotes, scores)):
                     return [
                         Fault(
                             "value_swapped",
