@@ -398,6 +398,24 @@ def expanded(d: HeldDefinition, held: Mapping[str, HeldDefinition]) -> Expressio
     return _expansion(d, held, ())
 
 
+def _row_source(m: Measure, held: Mapping[str, HeldDefinition]) -> Measure:
+    """A lone figure reference has a declared grain, unlike a compound expression."""
+    if m.table is not None or not m.expression or not m.expression.definition:
+        return m
+    d = held.get(m.expression.definition)
+    if not d or not d.whole or d.kind != "figure" or not m.aggregation:
+        return m
+    if m != Measure(
+        label=m.label,
+        decimals=m.decimals,
+        stated=m.stated,
+        expression=m.expression,
+        aggregation=m.aggregation,
+    ):
+        return m
+    return m.model_copy(update={"table": d.table})
+
+
 def placed(spec: QuerySpec, held: Mapping[str, HeldDefinition]) -> Placed:
     """`spec` with its held definitions placed (module doc). Raises HeldRefused for a tag
     whose definition is gone while the conversation holds others, a cycle, or a spec past
@@ -430,7 +448,17 @@ def placed(spec: QuerySpec, held: Mapping[str, HeldDefinition]) -> Placed:
     if gone:
         raise HeldRefused("held.gone", definition=gone[0])
     found = _Expanding([], [], [])
-    out = _measures_rewritten(spec, lambda measures: _with_calculations(measures, held, found))
+    # An outer aggregation can only read the inner result, never a source table.
+    rows = spec.over or spec
+
+    def bind(measures: list[Measure]) -> list[Measure]:
+        if measures is rows.measures:
+            anchored = [_row_source(m, held) for m in measures]
+            if anchored != measures:
+                measures = anchored
+        return _with_calculations(measures, held, found)
+
+    out = _measures_rewritten(spec, bind)
     out = cast(QuerySpec, _expanded(out, held, (), found))
     if found.unknown or found.misplaced:
         return Placed(

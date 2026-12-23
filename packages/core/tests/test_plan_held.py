@@ -1371,3 +1371,36 @@ def test_every_field_of_a_number_is_a_number_the_structure_writes():
         value = [0.25] if _listed(model, name) else 0.25
         built = model.model_construct(**dict.fromkeys(model.model_fields) | {name: value})
         assert literals(built) == [exact(0.25)], (model, name)
+
+
+def test_row_figure_alone_inherits_its_definition_table_without_changing_the_request():
+    from core.query.spec import InnerQuery, Measure
+
+    d = score()
+    ref = Measure(label="Risk", aggregation="avg", expression=Expression(definition=d.id))
+    spec = QuerySpec(answerable=True, measures=[ref])
+    full = placed(spec, {d.id: d}).spec
+    assert not ref.table
+    assert full.measures[0].table == d.table
+    assert run(SNAP, full, ROWS) == [(5.0,)]
+    assert placed(full, {d.id: d}).spec == full
+    nested = QuerySpec(
+        answerable=True, over=InnerQuery(measures=[ref], dimensions=[]), measures=[ref]
+    )
+    read = placed(nested, {d.id: d}).spec
+    assert read.over.measures[0].table == d.table
+    assert read.measures[0].table is None
+    partial = d.model_copy(update={"whole": False})
+    assert placed(spec, {d.id: partial}).spec.measures[0].table is None
+    for m in [
+        ref.model_copy(update={"table": "bank.portfolio"}),
+        ref.model_copy(
+            update={"expression": Expression.model_validate(times(num(2), {"definition": d.id}))}
+        ),
+        ref.model_copy(
+            update={"filters": [Condition(table=d.table, column="segment", op="=", value="A")]}
+        ),
+        ref.model_copy(update={"aggregation": None}),
+    ]:
+        changed = spec.model_copy(update={"measures": [m]})
+        assert placed(changed, {d.id: d}).spec.measures[0].table == m.table
