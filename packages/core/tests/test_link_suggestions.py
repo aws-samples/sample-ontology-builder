@@ -438,18 +438,24 @@ def test_two_lists_numbered_alike_are_told_apart_by_the_word_a_column_says():
     assert found["delivery.vnd > vehicle.vhc_id"][1] == "link.parent_named_elsewhere"
 
 
-def test_a_key_named_after_its_table_is_told_before_a_short_word():
-    """Parts and ports, numbered P0001 on: the port a voyage leaves from (dep_prt) is a part's
-    number too, and prt the word of a part's key. The port's key is named after its table."""
+@pytest.mark.parametrize(
+    ("column", "parts", "ports"), [("dep_prt", 1500, 40), ("req_prt", 40, 1500), ("prt", 400, 400)]
+)
+def test_a_short_word_of_two_lists_numbered_alike_is_asked_of(column, parts, ports):
+    """Parts and ports, numbered P0001 on: a voyage's dep_prt is a port's number and a stock's
+    req_prt a part's, and nothing of either name says so. The word is a part's key's (prt_no),
+    and the port's key is named after its own table: each tells another, and none is picked."""
     codes = [f"P{n:04}" for n in range(1, 1501)]
     found = pairs(
-        keyed("part", "prt_no", codes),
-        keyed("port", "port_no", codes[:40]),
-        rows("bom", 3000, 7_000_001, up_prt=drawn(codes, "a")),
-        rows("voyage", 3000, 8_000_001, dep_prt=drawn(codes[:40], "b")),
+        keyed("part", "prt_no", codes[:parts]),
+        keyed("port", "port_no", codes[:ports]),
+        rows("event", 3000, 8_000_001, **{column: drawn(codes[: min(parts, ports)], "a")}),
+        rows("berth", 3000, 9_000_001, own_port=drawn(codes[:ports], "b")),
     )
-    assert joined(found) == {"bom.up_prt > part.prt_no", "voyage.dep_prt > port.port_no"}
-    assert found["voyage.dep_prt > part.prt_no"][1] == "link.parent_named_elsewhere"
+    assert joined(found) == {"berth.own_port > port.port_no"}
+    assert {found[f"event.{column} > {key}"][1] for key in ("part.prt_no", "port.port_no")} == {
+        "link.parents_alike"
+    }
 
 
 def test_a_suggested_pair_that_could_not_be_measured_is_kept_as_failed():

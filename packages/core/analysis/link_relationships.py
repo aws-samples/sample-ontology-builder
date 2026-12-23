@@ -8,7 +8,7 @@ unconfirmed (part of link).
 import itertools
 import math
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Literal
 
 from pydantic import BaseModel
@@ -455,12 +455,13 @@ def one_parent_per_column(
     note pairing peers is no direction), else the one whose key has the child's own name
     (purchase_order_id of the order header: "order" of work_order is the end of the name,
     not what it names), else the one the child is named after (vendor_id of vendor), else
-    one whose key is its table's own row key (_record_id, id) where others' are not, else
-    the one whose key's word the child says (to_vnd, of vendor.vnd_cd): a short word may be
-    another's too (dep_prt, of port.port_no, where a part's key is prt_no), so a key named
-    after its own table tells first. Else the one its name agrees with: the others are
+    one whose key is its table's own row key (_record_id, id) where others' are not and
+    whose key's word the child says (to_vnd, of vendor.vnd_cd), either where the other
+    tells nothing, else the one its name agrees with: the others are
     unconfirmed (PARENT_NAMED_ELSEWHERE). Nothing telling them apart, none is picked
-    (PARENTS_ALIKE: an uploader id held by three user tables)."""
+    (PARENTS_ALIKE: an uploader id held by three user tables), nor where the row key and the
+    word tell two different ones: dep_prt is of port.port_no and req_prt of part.prt_no,
+    written alike."""
     by = {(c.table_id, c.name): c for c in columns}
     said = {
         (d.child_table, d.parent_table, tuple((p.child, p.parent) for p in d.pairs))
@@ -555,6 +556,12 @@ def one_parent_per_column(
         [pair] = rel.pairs
         return pair.child.lower() == pair.parent.lower() and pair.parent.lower() not in own
 
+    def told(
+        test: Callable[[Relationship], bool], among: list[list[Relationship]]
+    ) -> list[list[Relationship]]:
+        """The subjects a test tells from the rest: all of them where it tells none."""
+        return [s for s in among if any(test(r) for r in s)] or among
+
     for rels in plain.values():
         if len({r.parent_table for r in rels}) < 2:
             continue
@@ -575,18 +582,19 @@ def one_parent_per_column(
         if len(groups) < 2:
             continue
         alive = groups
-        for test in (declared, same_name, named_for, row_key, says_its_word, agrees):
-            kept = [s for s in alive if any(test(r) for r in s)]
-            if kept and len(kept) < len(alive):
-                alive = kept
-        if len(alive) == len(groups):
-            for rel in rels:
-                rel.status, rel.why = "shared_domain", PARENTS_ALIKE
-            continue
+        for test in (declared, same_name, named_for):
+            alive = told(test, alive)
+        by_word = told(says_its_word, alive)
+        both = [s for s in told(row_key, alive) if any(s is w for w in by_word)]
+        alive = told(agrees, both) if both else alive
+        alike = not both or len(alive) == len(groups)
         for subject in groups:
-            if not any(subject is s for s in alive):
-                for rel in subject:
-                    rel.status, rel.why = "shared_domain", PARENT_NAMED_ELSEWHERE
+            picked = any(subject is s for s in alive)
+            if picked and not alike:
+                continue
+            for rel in subject:
+                rel.status = "shared_domain"
+                rel.why = PARENTS_ALIKE if picked else PARENT_NAMED_ELSEWHERE
 
 
 def unconfirm_references_as_parents(
