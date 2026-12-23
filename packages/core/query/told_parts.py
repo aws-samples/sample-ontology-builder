@@ -64,7 +64,7 @@ from sqlglot.tokenizer_core import TokenType
 
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge
-from core.knowledge.written_formula import _TIMES, checked, formula_said
+from core.knowledge.written_formula import _TIMES, checked, formula_said, numbers_of
 from core.query import value_mappings
 from core.query.counted_days import counted_by, day_written, days_kept_by
 from core.query.notes import Note, note
@@ -101,15 +101,26 @@ _OPEN, _CLOSE = "«", "»"
 # application question_terms).
 _BESIDE = re.compile(rf"\n{_OPEN}(.+?){_CLOSE}(?= · |\Z)", re.S)
 _SHOWN = 160
-# What a percentage is a share times, as a number unheld is said, and written as a factor:
-# beside a multiplication sign (an asterisk of an emphasis, "**100**", is none).
+# What a percentage is a share times, as a number unheld is said.
 _HUNDRED = "100"
-_SIGN = "|".join(
+# A multiplication sign (an asterisk of an emphasis, "**100**", is none).
+_TIMES_SIGN = "|".join(
     [*(re.escape(t) for t in _TIMES if t != "*"), r"(?<!\*)\*(?!\*)", r"(?<=\s)[xX](?=\s)"]
 )
-_TIMES_100 = re.compile(
-    rf"(?:{_SIGN})\s*100(?![\w*]|[.,]\d)|(?<![\w.,*])100\s*(?:{_SIGN})",
+_TIMES_BEFORE = re.compile(rf"(?:{_TIMES_SIGN})\s*$")
+_TIMES_AFTER = re.compile(rf"\s*(?:{_TIMES_SIGN})")
+# What else a number written beside it is a part of: a comparison or another operation, by its
+# sign ("> 100", "100 - x", "\geq 100"; a range's dash is none, "0-100"), or a list of numbers.
+_PART_BEFORE = re.compile(
+    r"(?:[<>=\u2264\u2265\u2260+/\u00f7\u2212]|\\[A-Za-z]+|(?<![\d%\s])\s*[-\u2013]|\d[,\u3001])\s*$"
 )
+_PART_AFTER = re.compile(
+    r"\s*(?:[<>=\u2264\u2265\u2260+/\u00f7\u2212\u2013-]|\\[A-Za-z]|[,\u3001]?\s*\d)"
+)
+# A number a verb takes as it is ("100을 곱한 값", "100を掛けた値"), and one of something: a word
+# after it on its line ("100 sales", "100건 이상").
+_TAKEN_AS_IT_IS = re.compile("[을를を]")
+_OF_SOMETHING = re.compile(r"[^\S\n]*[^\W\d_]")
 # A run of digits in a column's name (tempvar24h, q3_sales): what the name writes of a
 # number, its letters around it no part of it.
 _NAME_DIGITS = re.compile(r"\d+")
@@ -442,16 +453,50 @@ def in_hand(
 
 
 def _in_percent(d: DocumentDefinition) -> bool:
-    """Whether each 100 a definition's words write is what it multiplies a share by: beside a
-    sign there, in its formula as the code reads it, or in the calculation its words were
-    read as. One it compares with ("at least 100 sales") is a value the SQL holds or lacks."""
-    written = [_value(m) for m in _NUMBER.finditer(d.meaning)].count(float(_HUNDRED))
-    if not written:
-        return False
+    """Whether each 100 a definition's words write is what it multiplies a share by. One beside
+    a multiplication sign is. One standing alone ("multiplied by 100.", "from 0 to 100.") is
+    where nothing else can be meant: the formula its words restate, or the calculation they were
+    read as, multiplies by as many, and compares with none. One of something ("at least 100
+    sales"), or not known to be, is a value the SQL holds or lacks: said, whatever its formula
+    multiplies by."""
+    words, signed, alone = d.meaning, 0, 0
+    for m in _NUMBER.finditer(words):
+        if _value(m) != float(_HUNDRED):
+            continue
+        before, after = words[: m.start()], words[m.end() :]
+        emphasized = before.endswith("*") and after.startswith("*")
+        if not emphasized and (_TIMES_BEFORE.search(before) or _TIMES_AFTER.match(after)):
+            signed += 1
+            continue
+        after = re.sub(r"^(?:\*+|\\?%)+", "", after)
+        taken = _TAKEN_AS_IT_IS.match(after)
+        if not taken and (_OF_SOMETHING.match(after) or _PART_AFTER.match(after)):
+            return False
+        if _PART_BEFORE.search(before):
+            return False
+        alone += 1
+    if not alone:
+        return signed > 0
+    if not numbers_of(d.formula) <= set(numbers(words)):
+        return False  # its words are not the formula said again
     formula, _ = checked(d.formula) if d.formula else (None, "")
-    held = d.calculation.held if d.calculation is not None else None
-    counted = (_multiplied(asdict(formula) if formula else None), _multiplied(held))
-    return written <= max(len(_TIMES_100.findall(d.meaning)), *counted)
+    read = d.calculation
+    held = read.held if read is not None else None
+    if read is not None and any(float(_HUNDRED) in numbers(c) for c in read.left_out):
+        return False
+    times = max(_multiplied(asdict(formula) if formula else None), _multiplied(held))
+    return alone + signed <= times and _hundreds(held) == _multiplied(held)
+
+
+def _hundreds(x: Any) -> int:
+    """How many 100s a calculation's tree holds, a condition's written as a text among them."""
+    if isinstance(x, dict):
+        return sum(map(_hundreds, x.values()))
+    if isinstance(x, list):
+        return sum(map(_hundreds, x))
+    if isinstance(x, str):
+        return int(re.fullmatch(rf"\s*{_HUNDRED}(?:\.0+)?\s*", x) is not None)
+    return int(not isinstance(x, bool) and x == float(_HUNDRED))
 
 
 def _multiplied(x: Any) -> int:

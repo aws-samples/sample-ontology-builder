@@ -259,6 +259,73 @@ def test_a_100_a_document_compares_with_is_said_unheld_whatever_is_shown(meaning
     assert "100" in _unheld_numbers(known, percentages=True)
 
 
+# A share of the document's, multiplied by 100 in its formula alone.
+RATE = r"Margin score = \frac{amt}{total} \times 100"
+
+
+@pytest.mark.parametrize(
+    "meaning, formula",
+    [
+        # Its formula multiplies by 100; the one its words write is a count of its own.
+        ("Margin score of a seller, given only to sellers with at least 100 sales.", SHARE),
+        ("Margin score of a seller, given only to sellers with at least **100** sales.", RATE),
+        ("판매가 100건 이상인 판매자의 마진 점수.", RATE),
+        ("판매가 100 이상인 판매자의 마진 점수.", RATE),
+        ("マージンスコア（100件以上の販売がある販売者）。", RATE),  # noqa: RUF001
+        ("マージンスコア（100以上の販売がある販売者）。", RATE),  # noqa: RUF001
+        ("Margin score of the sellers of sales > 100.", RATE),
+        ("Margin score of a seller, 100 - the share of its returns.", RATE),
+        ("Margin score of a seller at 50, 100, 200.", RATE),
+        # Words that leave the formula's other number out do not say the formula again.
+        ("Margin score of the sellers whose sales exceed 100.", SHARE),
+        # One multiplied by and one alone: which, the formula's one 100 does not say.
+        ("Margin score is amt / total \u00d7 100, of sellers whose sales exceed 100.", RATE),
+    ],
+)
+def test_a_100_beside_a_formula_that_multiplies_by_one_is_told_of_where_it_is_another(
+    meaning, formula
+):
+    known = _documented()
+    known._document_definitions[0].meaning = meaning
+    known._document_definitions[0].formula = formula
+    assert "100" in _unheld_numbers(known, percentages=True)
+    assert "100" in _unheld_numbers(known)
+
+
+@pytest.mark.parametrize(
+    "meaning",
+    [
+        "Margin score is the share of the amount, multiplied by 100.",
+        "Margin score is the share of the amount, from 0 to 100.",
+        "Margin score is the share of the amount (0-100%).",
+        "금액의 비율에 100을 곱한 값.",
+        "金額の割合。100を掛けた値。",
+        "金額の割合。範囲は0〜100。",
+    ],
+)
+def test_a_100_standing_alone_is_the_one_its_formula_multiplies_by(meaning):
+    """Its answer shows the share as a percentage: that the SQL holds no 100 is no news."""
+    known = _documented()
+    d = known._document_definitions[0]
+    d.meaning, d.formula = meaning, RATE
+    assert "100" not in _unheld_numbers(known, percentages=True)
+    assert "100" in _unheld_numbers(known)
+    # As its calculation reads them, where the document writes no formula; not where that
+    # compares with a 100 too, or leaves one of the words out.
+    amount = {"column": {"table": "dw.sales", "column": "amt"}}
+    figure = {"expression": {"op": "*", "left": {"number": 100.0}, "right": amount}}
+    d.formula, d.calculation = "", ReadCalculation(held={"measures": [figure]})
+    assert "100" not in _unheld_numbers(known, percentages=True)
+    kept = {"table": "dw.sales", "column": "n", "op": ">=", "value": "100"}
+    d.calculation = ReadCalculation(held={"measures": [figure | {"filters": [kept]}]})
+    assert "100" in _unheld_numbers(known, percentages=True)
+    d.calculation = ReadCalculation(held={"measures": [figure]}, left_out=[meaning])
+    assert "100" in _unheld_numbers(known, percentages=True)
+    # Nothing but its words: not known to be one, so said.
+    d.calculation = None
+    assert "100" in _unheld_numbers(known, percentages=True)
+
+
 def test_one_document_s_word_is_read_as_its_newest_analysis_read_it():
     def read(version: int, meaning: str, document: str = "doc-1") -> DocumentDefinition:
         return DocumentDefinition(
