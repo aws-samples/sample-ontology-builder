@@ -132,8 +132,10 @@ PLAIN = snapshot(
 # (asked_outputs.joins_as_asked; the decision after BIRD-Interact lf1/lf2). Direct's
 # tab and line break as CHR(9) and CHR(10).
 # Ranking repairs distinguish the peer population from the groups selecting winners.
+# Repinned 2026-12-24 for intent: every registered one of a breakdown, those no row is
+# counted for too, is a dimension's `fill` (plan/roster.py).
 BEFORE = {
-    intent: "828dbadd979bebd34d41f4eacb8fadea5980bcd896a8235ab48a3f1df8c0e184",
+    intent: "dbfa09d9e4f9e10c180163fce122e764783d2d04ad75ea1dcc4ba027e39a1547",
     sparql: "44ba3f504956e5dd7325532f418615bdf3f617d1e1600580be8dfa84643749bf",
     direct: "6b9996b14aaad7212937a8db142aaac5913269e869816474a29cd16898399499",
 }

@@ -270,6 +270,10 @@ export default {
     figures_unmet:
       '{{figures}} could not be computed: the rows of {{start}} were measured not to link to the rows of {{goal}} for this question. The other figures were each aggregated apart and answered.',
   },
+  roster: {
+    every:
+      'Every {{breakdown}} in {{table}} is shown. One with no matching rows has a count and sum of 0, and a value that cannot be computed for it, such as an average or a ratio, is left empty.',
+  },
   empty: {
     snapshot:
       '{{table}} is a daily snapshot: a period with no snapshot, if any, is left empty rather than 0, and so is what reads it (the previous value, a moving average).',
