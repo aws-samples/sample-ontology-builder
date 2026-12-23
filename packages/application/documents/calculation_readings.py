@@ -1,0 +1,145 @@
+"""Optional document-time calculations. Only a complete reading enters the definition."""
+
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import cache
+from typing import Any
+
+from application.artifacts import ArtifactNotFound
+from application.documents.document_store import DocumentRepository, JsonFiles, document_prefix
+from application.documents.source_knowledge import Blocked, blocked_keys
+from application.knowledge.document_definitions import pending
+from application.knowledge.expansion_store import ExpansionRepository
+from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
+from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.proposal_identity import fingerprint
+from core.prompts import text
+from core.query import document_calculation as dc
+from core.query.document_held import minted
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class CalculationReader:
+    files: JsonFiles
+    documents: DocumentRepository
+    model: str
+    client: Callable[[], Any]
+
+    def __call__(
+        self,
+        snapshot: KnowledgeSnapshot,
+        definitions: list[DocumentDefinition],
+        records: ExpansionRepository,
+    ) -> list[DocumentDefinition]:
+        """Keep original order and candidate identity. No question-time model calls."""
+        targets = [
+            d for d in definitions if d.word and (d.formula or d.kind == "metric") and not d.members
+        ]
+        if not targets or not snapshot.tables:
+            return definitions
+        project = snapshot.project_id
+        document = targets[0].document_id
+        blocked = Blocked(blocked_keys(records, project))
+
+        @cache
+        def usable(project_id: str, document_id: str) -> bool:
+            doc = self.documents.get(project_id, document_id)
+            return doc is not None and doc.status == "analyzed" and not blocked.blocked(doc)
+
+        if not usable(project, document):
+            return definitions
+
+        others = [
+            d
+            for d in pending(records, project, usable=usable)
+            if d.document_id != document and not d.metrics and not d.terms
+        ]
+        # An earlier version of this document cannot support its replacement.
+        for term in snapshot.terms:
+            if not term.document_definition:
+                continue
+            try:
+                d = DocumentDefinition.model_validate(term.document_definition)
+            except ValueError:
+                continue
+            if (
+                d.document_id != document
+                and term.source == f"document:{d.document_id}"
+                and d.word == term.term
+                and d.meaning == term.meaning
+                and usable(project, d.document_id)
+            ):
+                others.append(d)
+        others.extend(definitions)
+        prefix = document_prefix(project, document)
+        shown = None
+        basis = ""
+        readings: dict[int, ReadCalculation] = {}
+        hits = by_code = failed = 0
+        for d in targets:
+            try:
+                related = [o for o in others if o is not d]
+                if minted(snapshot, d, related).held is not None:
+                    by_code += 1
+                    continue
+                # A document's calculation id is based on the word, not its
+                # paragraph. Do not attach two different readings under one id.
+                if any(o.word == d.word and dc.says(o) != dc.says(d) for o in definitions):
+                    readings[id(d)] = ReadCalculation(why="ambiguous_definition")
+                    continue
+                if shown is None:
+                    shown = dc.catalog_text(snapshot)
+                    basis = fingerprint(
+                        [1, self.model, shown, text("knowledge/calculation/system"), dc.tool_spec()]
+                    )
+                named = dc.named_in(snapshot, d, related)
+                # A reading can only pin one meaning per word. A conflict will
+                # never bind at query time, so do not pay for either interpretation.
+                if len({(o.word, dc.says(o)) for o in named}) > len({o.word for o in named}):
+                    readings[id(d)] = ReadCalculation(why="ambiguous_dependency")
+                    continue
+                digest = fingerprint(
+                    [
+                        basis,
+                        [
+                            (o.document_id, o.word, o.meaning, o.formula, dc.own_words(o))
+                            for o in [d, *named]
+                        ],
+                    ]
+                )
+                key = f"{prefix}/calculations/{digest}.json"
+                try:
+                    result = ReadCalculation.model_validate_json(self.files.get_json(key))
+                except ArtifactNotFound, ValueError:
+                    result = None
+                if result is not None and result.held is not None:
+                    kept = d.model_copy(update={"calculation": result})
+                    if dc.as_read(snapshot, kept, related) is None:
+                        result = None
+                if result is None:
+                    result = dc.read(self.client(), self.model, snapshot, d, related, shown)
+                    if result.why != "unwritten":
+                        self.files.put_json(key, result.model_dump_json())
+                else:
+                    hits += 1
+                readings[id(d)] = result
+            except Exception as error:
+                # The document is already published. Preserve its words and retry
+                # transient failures on registration instead of caching an outage.
+                failed += 1
+                log.warning("document.calculation_failed error=%s", type(error).__name__)
+        log.info(
+            "document.calculations targets=%d code=%d held=%d reused=%d failed=%d",
+            len(targets),
+            by_code,
+            sum(r.held is not None for r in readings.values()),
+            hits,
+            failed,
+        )
+        return [
+            d.model_copy(update={"calculation": readings[id(d)]}) if id(d) in readings else d
+            for d in definitions
+        ]

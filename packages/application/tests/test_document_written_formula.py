@@ -108,6 +108,16 @@ def test_a_definition_registered_before_takes_its_formula_once_and_nothing_else(
     analysis = _analysis(1, "")
     intake.document(DOCUMENT, analysis, comparer=COMPARER)
     [before] = pending(registry.records, "p")
+    # A reading of the older prose cannot be reused once the source formula is found.
+    from application.knowledge.document_definitions import _keep_pending
+    from core.knowledge.document_definitions import ReadCalculation
+
+    _keep_pending(
+        registry.records,
+        "p",
+        before.model_copy(update={"calculation": ReadCalculation(held={"id": "obsolete"})}),
+    )
+    assert pending(registry.records, "p")[0].calculation is not None
     # The segments as analysed: the first writes the formula on a line of its own.
     texts = {0: f"{MEANING}\n{FORMULA}, where tax is the levy.\n", 1: MEANING}
     statements = with_written_formulas(

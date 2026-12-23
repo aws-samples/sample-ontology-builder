@@ -399,6 +399,13 @@ class Comparer:
     # What one measuring query may scan at most: one whose bound (scan_estimate.
     # upper_bound) is past it, or not known, is not run; the comparison stays pending.
     scan_limit_bytes: int = MEASURE_SCAN_BYTES
+    calculations: (
+        Callable[
+            [KnowledgeSnapshot, list[DocumentDefinition], ExpansionRepository],
+            list[DocumentDefinition],
+        ]
+        | None
+    ) = None
 
 
 def compared(
@@ -971,6 +978,11 @@ def register(
     # A rule read for no class or assignee (or with no knowledge to read it on) is no
     # definition of any word.
     found = [d for d in found if d.word]
+    if current is not None and comparer is not None and comparer.calculations is not None:
+        try:
+            found = comparer.calculations(current, found, registry.records)
+        except Exception as error:
+            log.warning("document.calculations_skipped error=%s", type(error).__name__)
     for definition in found:
         definition = rebased(definition)
         metrics, terms = definition.metrics, definition.terms
@@ -1000,7 +1012,11 @@ def register(
             # (candidate_texts), so preparing them makes no candidate and moves no case.
             # Nor its formula as written: kept with what it is held as (_keep_pending), so an
             # analysis before it observed the same definition.
-            original={"statement": definition.model_dump(mode="json", exclude={"i18n", "formula"})},
+            original={
+                "statement": definition.model_dump(
+                    mode="json", exclude={"i18n", "formula", "calculation"}
+                )
+            },
             original_family=source_family(document.sha256),
         )
         ids.append(candidate.id)
@@ -1480,7 +1496,8 @@ def with_formulas(
         found = by_words.get((word(d.word), prose(d.meaning)))
         if d.document_id != document.id or not found or d.formula == found:
             return d
-        now = d.model_copy(update={"formula": found})
+        # This reading was checked against the previous source text.
+        now = d.model_copy(update={"formula": found, "calculation": None})
         if current is not None and now.read_as_words:
             now = formulas(current, now.model_copy(update={"named": [], "read_as_words": False}))
         return now
@@ -1529,6 +1546,14 @@ def _with_texts(
             if definition:
                 definition["alternatives"] = [d.model_dump(mode="json") for d in now]
             body = {**row.data, "definition": definition} if definition else None
+            if body and "calculation_diagnostics" in body:
+                diagnostics = dict(body["calculation_diagnostics"])
+                for old, new in zip(held, now, strict=True):
+                    if old.formula != new.formula:
+                        diagnostics.pop(
+                            fingerprint([old.document_id, old.candidate_id, old.word]), None
+                        )
+                body["calculation_diagnostics"] = diagnostics
         else:
             before = DocumentDefinition.model_validate(row.data["definition"], context=STORED)
             now = [worded(before)]
@@ -1537,6 +1562,8 @@ def _with_texts(
                 if now[0] != before
                 else None
             )
+            if body and before.formula != now[0].formula:
+                body.pop("calculation_diagnostic", None)
         written = 0
         if body is not None:
             try:

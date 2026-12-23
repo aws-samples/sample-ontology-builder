@@ -316,6 +316,8 @@ class DocumentPipeline:
     # written, those languages `preparing` (core.documents.texts).
     texts: Any = None
 
+    document_calculations: bool = False
+
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]
 
@@ -1587,7 +1589,17 @@ class DocumentPipeline:
             # Stopped past `cap` by the engine too, beside the bound checked before it.
             return self.query_factory(source, lambda _: None, cap)(sql)
 
-        return Comparer(structure=structure, measure=measure)
+        calculations = None
+        if self.document_calculations and not self._by_code(document):
+            from application.documents.calculation_readings import CalculationReader
+
+            calculations = CalculationReader(
+                self.files,
+                self.documents,
+                self._model_for(document),
+                lambda: self._counted(document),
+            )
+        return Comparer(structure=structure, measure=measure, calculations=calculations)
 
     def _publish_compatibility_content(self, document: Document, segments: list[Segment]) -> None:
         """Old readers can read the latest result; new readers pin its immutable version."""

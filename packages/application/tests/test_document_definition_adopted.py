@@ -342,3 +342,156 @@ def test_review_keeps_each_failed_reading_separate_and_never_executes_diagnostic
     for diagnostic in context["calculation_diagnostics"].values():
         diagnostic["held"] = {"id": "untrusted"}
     assert all(d.calculation is None for d in _held(context))
+
+
+@pytest.mark.parametrize("tables_first", [False, True])
+def test_document_calculation_publish_and_retry(monkeypatch, tables_first):
+    from application.documents.document_pipeline import DocumentPipeline
+    from application.documents.document_store import (
+        InMemoryDocumentFiles,
+        InMemoryDocumentRepository,
+        save_analysis,
+    )
+    from core.query import document_calculation as dc
+    from core.query.held import held_in
+
+    requests = []
+
+    def converse(**request):
+        requests.append(request)
+
+        def ref(name):
+            return {"column": {"table": "dw.moves", "column": name}}
+
+        result = {
+            "kind": "figure",
+            "table": "dw.moves",
+            "figure": {"op": "/", "left": ref("distance"), "right": ref("elapsed")},
+        }
+        call = {"toolUseId": "t", "name": dc.TOOL, "input": result}
+        return {
+            "output": {"message": {"role": "assistant", "content": [{"toolUse": call}]}},
+            "usage": {"inputTokens": 1, "outputTokens": 1},
+            "stopReason": "tool_use",
+        }
+
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("core.knowledge.definition_structure.structured", lambda *a, **kw: None)
+    artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    source = snapshot(
+        [
+            table(
+                "dw.moves",
+                [column("distance", "double", "measure"), column("elapsed", "double", "measure")],
+            )
+        ]
+    )
+
+    def publish():
+        publish_version(artifacts, versions, source, origin="t", applied="automatic", replaces=None)
+
+    if tables_first:
+        publish()
+    doc = Document(
+        id="guide",
+        project_id="p",
+        name="Rules.pdf",
+        media_type="application/pdf",
+        uploaded_by="alice",
+        uploaded_at=NOW,
+        status="analyzed",
+        analysis_version=1,
+        sha256="a" * 64,
+    )
+    words = "Travel speed is the distance divided by elapsed time."
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id="guide",
+        version=1,
+        created_at=NOW,
+        model="synthetic",
+        prompt_version="1",
+        knowledge_version=1 if tables_first else None,
+        statements=[
+            DocumentStatement(
+                id="s",
+                kind="metric",
+                term="Travel speed",
+                text=words,
+                evidence=Evidence(segment=0, quote=words, start=0, end=len(words)),
+            )
+        ],
+    )
+    pipeline = DocumentPipeline(
+        documents=InMemoryDocumentRepository(),
+        files=InMemoryDocumentFiles(),
+        artifacts=artifacts,
+        knowledge=versions,
+        model_id="synthetic",
+        query_factory=lambda *args: pytest.fail("unexpected warehouse call"),
+        model_client=lambda: SimpleNamespace(converse=converse),
+        expansion=ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), versions),
+    )
+    pipeline.documents.put_new(doc)
+    save_analysis(pipeline.files, analysis)
+    assert pipeline._comparer(doc).calculations is None
+    pipeline._after_publish(doc, analysis)
+    assert not requests
+    pipeline.document_calculations = True
+    pipeline._after_publish(doc, analysis)
+    if not tables_first:
+        assert not requests
+        publish()
+        assert pipeline.register_again("p", "guide")
+    assert len(requests) == 2
+    assert pipeline.register_again("p", "guide")
+    assert len(requests) == 2
+    [d] = pending(registry.records, "p")
+    assert d.calculation and d.calculation.held
+    view = load_snapshot(artifacts, versions.active("p"))
+    view._document_definitions = for_questions(view, [d])
+    [held] = held_in(with_documents(view, "Show average travel speed")).values()
+    assert dc.unbound(view, held) is None
+    from test_query_semantics import run
+
+    from core.query.plan.held import placed
+
+    request = QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": [
+                {
+                    "label": "speed",
+                    "table": "dw.moves",
+                    "aggregation": "avg",
+                    "expression": {"definition": held.id},
+                }
+            ],
+        }
+    )
+    spec = placed(request, {held.id: held}).spec
+    assert run(view, spec, {"dw.moves": [(12, 2), (40, 4), (20, 0)]}) == [(8.0,)]
+    assert not held_in(with_documents(view, "Count trips"))
+    assert len(requests) == 2
+
+    reader = pipeline._comparer(doc).calculations
+    raw = d.model_copy(update={"calculation": None})
+    direct = raw.model_copy(update={"formula": "Travel speed = distance / elapsed"})
+    [known] = reader(view, [direct], registry.records)
+    assert known.calculation is None
+    assert len(requests) == 2
+    revised = raw.model_copy(update={"quotes": ["Speed equals distance divided by elapsed time."]})
+    [updated] = reader(view, [revised], registry.records)
+    assert updated.calculation and updated.calculation.held
+    assert len(requests) == 4
+    other = raw.model_copy(update={"meaning": "A different definition"})
+    conflict = reader(view, [raw, other], registry.records)
+    assert all(d.calculation.why == "ambiguous_definition" for d in conflict)
+    assert len(requests) == 4
+    records = registry.records
+    records.transact("p", {"SOURCE_BLOCK#guide": None}, {"SOURCE_BLOCK#guide": {}})
+    [blocked] = reader(view, [raw], records)
+    assert blocked.calculation is None
+    assert len(requests) == 4
