@@ -397,6 +397,11 @@ def _ruled(*says: str | dict[str, str], known: KnowledgeSnapshot = KNOWN) -> Kno
     return view
 
 
+def _decides(says: str) -> dict[str, str]:
+    """A statement its document was read to decide a figure by."""
+    return {"says": says, "bears_on": "Tonnes carried"}
+
+
 def _sent(view: KnowledgeSnapshot, column_: str, value: str) -> bool:
     """Whether a condition on the value is sent back as one nobody asked for."""
     sql = f"SELECT SUM(volume) FROM dw.flows WHERE {column_} = '{value}'"
@@ -419,10 +424,17 @@ def test_a_code_a_document_s_statement_lists_is_given():
     assert not _sent(listed, "st", "P") and not _sent(listed, "st", "F")
     # One no statement writes is still no one's condition.
     assert _sent(listed, "st", "Q")
-    # The words of a list are its codes too: what a booking comes to.
-    known = _held("outcome", "shipped", "no_show", "cancelled")
+    # The words of a list are its codes too, where the statement defines something or bears on
+    # a figure: what a booking comes to. Two words of any other sentence are none.
+    known = _held("outcome", "shipped", "no_show", "cancelled", "open", "closed")
     said = "What a booking comes to is shipped, cancelled or neither."
-    assert not _sent(_ruled(said, known=known), "outcome", "cancelled")
+    for given_as in ({"says": said, "kind": "definition"}, _decides(said)):
+        assert not _sent(_ruled(given_as, known=known), "outcome", "cancelled")
+    assert _sent(_ruled(said, known=known), "outcome", "cancelled")
+    hours = "Ports are open on weekdays and closed on holidays."
+    assert _sent(_ruled(hours, known=known), "outcome", "open")
+    named = "The outcome of a day is open or closed."
+    assert not _sent(_ruled(named, known=known), "outcome", "open")
 
 
 def test_a_common_word_or_letter_in_a_page_of_rules_says_no_value_of_a_column():
@@ -438,12 +450,16 @@ def test_a_common_word_or_letter_in_a_page_of_rules_says_no_value_of_a_column():
 
 
 def test_a_value_is_given_by_a_statement_that_names_its_column_or_its_table():
+    assert not _sent(
+        _ruled("The check status is never partial for a flow."), "check_status", "Partial"
+    )
     for said in (
         "Rows of status Partial are left out.",  # what the column's name ends in
-        "The check status is never partial for a flow.",
         "A partial flow is not counted.",  # its table
     ):
-        assert not _sent(_ruled(said), "check_status", "Partial"), said
+        assert not _sent(_ruled(_decides(said)), "check_status", "Partial"), said
+        # Of a sentence read to decide nothing, the words are any page's.
+        assert _sent(_ruled(said), "check_status", "Partial"), said
     # What the statement is given as being of says it too.
     of = {"about": "Check status", "says": "Left out where it is partial."}
     assert not _sent(_ruled(of), "check_status", "Partial")
@@ -488,35 +504,48 @@ def test_a_short_code_is_written_by_a_statement_only_as_a_code_is():
 def test_a_flag_is_given_by_the_statement_that_names_it():
     """No text writes the N of a flag: "test specimens are left out" is qc_yn = 'N'."""
     said = "Voided flows are not counted."
-    assert not _sent(
-        _ruled(said, known=_held("void_yn", "Y", "N", synonyms=["voided"])), "void_yn", "N"
-    )
-    assert _sent(
-        _ruled(said, known=_held("rush_yn", "Y", "N", synonyms=["rushed"])), "rush_yn", "N"
-    )
+    void = _held("void_yn", "Y", "N", synonyms=["voided"])
+    assert not _sent(_ruled(_decides(said), known=void), "void_yn", "N")
+    rush = _held("rush_yn", "Y", "N", synonyms=["rushed"])
+    assert _sent(_ruled(_decides(said), known=rush), "rush_yn", "N")
+    # Not by one that decides nothing: "the fire test is on Monday" is of no test_yn.
+    for value in ("Y", "N"):
+        assert _sent(_ruled("The voided slip is blue.", known=void), "void_yn", value)
     # Of a column with values of its own in words, naming it says none of them.
-    assert _sent(_ruled("The level is measured daily."), "level", "High")
+    assert _sent(_ruled(_decides("The level is measured daily.")), "level", "High")
 
 
 def test_what_a_value_is_called_gives_it_and_a_number_what_it_cuts_off():
     known = _held("st", "V", "K", value_labels={"V": ValueLabel(display="void")})
-    void = {"says": "A void line is not counted."}
+    void = _decides("A void line is not counted.")
     assert _sent(known, "st", "V") and not _sent(_ruled(void, known=known), "st", "V")
-    # One of a document known to be of no table of the question's says it by the column alone.
+    # One that decides nothing, and one of a document known to be of no table of the
+    # question's, say it by the column's name alone.
+    assert _sent(_ruled("The void between two docks is wide.", known=known), "st", "V")
+    assert not _sent(_ruled("An st is void once it is torn.", known=known), "st", "V")
     elsewhere = _ruled(void, known=known)
     elsewhere._document_rules = [GivenRule({"document": "d", "kind": "rule", **void})]
     elsewhere._document_rules[0].of_tables = False
     assert _sent(elsewhere, "st", "V")
 
     volume = next(c for c in FLOWS.columns if c.name == "volume")
-    late = given(_ruled("Late is more than 7 days past due."), "the late flows")
+    seven = {"says": "Late is more than 7 days past due.", "kind": "definition"}
+    late = given(_ruled(seven), "the late flows")
     assert late.says_number("7", "late") and not late.says_number("8", "late")
     # Of another thing, a number cuts nothing off.
-    due = given(_ruled("Invoices are due within 100 days."), "the large flows")
+    due = given(_ruled(_decides("Invoices are due within 100 days.")), "the large flows")
     assert not due.says_number("100", "large flows", [volume])
+    # Nor in a sentence that says the word, or names the column, and decides nothing.
+    for said in (
+        "Large flows are inspected every 100 days.",
+        "The volume of a cooler is measured every 100 days.",
+    ):
+        chance = given(_ruled(said), "the large flows")
+        assert not chance.says_number("100", "large flows", [volume]), said
     for rule in (
-        "A large flow is one over 100.",
-        "Flows count from a volume of 100.",
+        _decides("A large flow is one over 100."),
+        {"kind": "definition", "says": "A large flow is one over 100."},
+        _decides("Flows count from a volume of 100."),
         {"about": "large flow", "says": "More than 100 a day."},
     ):
         assert given(_ruled(rule), "q").says_number("100", "large flows", [volume]), rule

@@ -8,18 +8,25 @@ review, 2026-12-24). Read as given nowhere, the codes a document lists were sent
 36 answers written as it says. So a statement says a value of a column where it is about that
 column, by what it writes:
 
-- the value and the column's name ("those of status A are left out"), or, of a value that is a
-  word of its own, its table's ("Cancelled orders are not counted");
-- the value and another of the column's: the list of its codes ("G (wrong goods), Q (wrong
-  count)");
+- the value and the column's name ("those of status A are left out");
+- the value and another of the column's, each as a code is written: the list of its codes
+  ("G (wrong goods), Q (wrong count)");
 - the value alone, set apart as a code is ("a slip marked X (void)"), or as no word is written
   ("PAID", "LIC-0002");
-- what the value is called (its label, its code list's name of it);
-- the name of a flag, whose two values no text writes ("test specimens are left out" of
-  qc_yn = 'N').
+- what the value is called (its label, its code list's name of it) and the column's name.
 
-A number cuts a word of the question off where its statement says that word or names a column
-the condition reads.
+What any sentence may hold by chance is a value only in one its document was read to decide
+something by (Statement.decides): a definition, or a rule read to bear on a figure
+(documents/bearings). There these say one too: its table's name or the word its own ends in
+beside a value that is a word ("Cancelled orders are not counted", never "Stores are open on
+weekdays"), two such values ("open and closed"), what the value is called alone, and the name
+of a flag, whose two values no text writes ("test specimens are left out" of qc_yn = 'N', never
+"the fire alarm test is on Monday").
+
+A number cuts a word of the question off where its statement is of that word (what it defines
+or bears on), or, in one that decides something, says it or names a column the condition reads
+("a large store is one of 100 or more", never "large stores are inspected every 100 days").
+Which way a rule points (kept, or left out) is the writer's to read, and no check's.
 """
 
 import re
@@ -28,6 +35,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from core.documents.evidence import of_tables
+from core.documents.given_rules import DEFINES
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 
 
@@ -40,20 +48,25 @@ def folded(text: str) -> str:
 UNSPACED = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]")
 
 
-def said(value: str, texts: Iterable[str]) -> bool:
-    """Whether the value is written in one of the texts, as a whole (not inside a longer
-    word: 'Y' is not said by 'Yes'); an edge in a script written without spaces needs no
-    boundary ('통과' is said by '통과한')."""
+def written(value: str) -> re.Pattern[str] | None:
+    """Where a folded text writes the value, as a whole (not inside a longer word: 'Y' is not
+    said by 'Yes'); an edge in a script written without spaces needs no boundary ('통과' is said
+    by '통과한'). None for an empty one."""
     wanted = folded(value).strip()
     if not wanted:
-        return True
+        return None
     # A letter of those scripts beside it is what attaches to it ('LIC-0002의'): only a
     # letter of a spaced script continues a word ('Low' is not said by 'Lower').
     spaced = r"[^\W" + UNSPACED.pattern[1:-1] + "]"
     before = "" if UNSPACED.match(wanted[0]) else rf"(?<!{spaced})"
     after = "" if UNSPACED.match(wanted[-1]) else rf"(?!{spaced})"
-    pattern = re.compile(before + re.escape(wanted) + after)
-    return any(pattern.search(folded(t)) for t in texts)
+    return re.compile(before + re.escape(wanted) + after)
+
+
+def said(value: str, texts: Iterable[str]) -> bool:
+    """Whether the value is written in one of the texts (written)."""
+    pattern = written(value)
+    return pattern is None or any(pattern.search(folded(t)) for t in texts)
 
 
 def said_any(names: Iterable[str], text: str) -> bool:
@@ -69,6 +82,8 @@ class Statement:
     of: str = ""
     # Known to be of the question's tables (GivenRule.of_tables).
     here: bool = True
+    # Read to decide something: it defines a word, or bears on what one is computed by.
+    decides: bool = True
 
     @property
     def whole(self) -> str:
@@ -82,6 +97,7 @@ def statements(snapshot: KnowledgeSnapshot) -> tuple[Statement, ...]:
             rule["says"],
             "\n".join(of for key in ("about", "bears_on") if (of := rule.get(key))),
             of_tables(rule),
+            rule.get("kind") in DEFINES or bool(rule.get("bears_on")),
         )
         for rule in snapshot._document_rules
     )
@@ -194,33 +210,37 @@ def gives_value(
     """Whether the statement says this value of this column (module docstring); `called`, what
     the value goes by (its label, its code list's name of it)."""
     names, text, wanted = _names(column), _plain(given.says), _plain(value)
-    if said_any(called, given.says) and (given.here or _called(names, given)):
+    named = _called(names, given)
+    if said_any(called, given.says) and (named or (given.here and given.decides)):
         return True
-    if _flag(column) and _called(names, given):
+    if _flag(column) and named and given.decides:
         return True
     if not writes(value, given.says):
         return False
-    known = _known(column)
-    if any(writes(other, given.says) for other in known if _plain(other) != wanted):
+    known, own = _known(column), _own_look(wanted)
+    listed = any(writes(other, given.says) for other in known if _plain(other) != wanted)
+    if listed and (named or own or _short(wanted) or given.decides):
         return True
     if _short(wanted):
-        apart = _alone(wanted, text) if known else _set_apart(wanted, text)
-        return apart or _called(names, given)
-    if (_own_look(wanted) and any(_found(wanted, text))) or _set_apart(wanted, text):
+        return named or (_alone(wanted, text) if known else _set_apart(wanted, text))
+    if (own and any(_found(wanted, text))) or _set_apart(wanted, text):
         return True
-    return _called([*names, *_heads(names), *(_names(table) if table else ())], given)
+    of = [*_heads(names), *(_names(table) if table else ())]
+    return named or (given.decides and _called(of, given))
 
 
 def gives_number(
     given: Statement, number: float, words: str, columns: Iterable[ColumnKnowledge]
 ) -> bool:
     """Whether the statement writes `number` of what the question's `words` mean, or of one of
-    the `columns` its condition reads."""
+    the `columns` its condition reads (module docstring)."""
     from core.query.told_parts import _asks_for, _spoken, numbers
 
     if number not in numbers(given.says):
         return False
     of = [name for name in re.split(r"[\n;/]", given.of) if name.strip()]
-    if _spoken(words, [given.whole]) or any(_asks_for(name, words) for name in of):
+    if any(_asks_for(name, words) for name in of):
         return True
-    return any(_called(_names(column), given) for column in columns)
+    return given.decides and (
+        _spoken(words, [given.whole]) or any(_called(_names(column), given) for column in columns)
+    )
