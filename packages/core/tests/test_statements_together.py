@@ -307,6 +307,38 @@ def test_a_word_it_is_built_on_is_read_in_all_its_statements():
         assert dc.as_read(HOTEL, kept, [kept, *others]) is None
 
 
+@pytest.mark.parametrize(
+    "words",
+    ["85 per cent of the price", "요금의 85퍼센트", "料金の85パーセント", "85% of the price"],
+)
+def test_a_share_is_written_with_the_sign_or_in_words(words):
+    """And the 1 a written share is put on or taken from is the structure's."""
+    d = stated(3, f"{words}.", word="Kept")
+    for share in (
+        {"number": 0.85},
+        op("-", {"number": 1}, op("-", {"number": 1}, {"number": 0.85})),
+    ):
+        wrote = measures(
+            over("sum", "kept", expression=op("*", col("price", "hotel.stays"), share))
+        )
+        found = held_to(d, wrote)
+        assert isinstance(found, ReadCalculation) and found.held is not None, found
+    more = op("*", col("price", "hotel.stays"), op("+", {"number": 1}, {"number": 0.85}))
+    found = held_to(d, measures(over("sum", "kept", expression=more)))
+    assert isinstance(found, ReadCalculation) and found.held is not None, found
+    # Another number is none the words write, and theirs is not left out in silence.
+    for share in (0.15, 8.5):
+        wrote = measures(
+            over("sum", "kept", expression=op("*", col("price", "hotel.stays"), {"number": share}))
+        )
+        assert codes(held_to(d, wrote)) == ["number_invented", "number_unused"]
+    # Nor is 1 put on a column.
+    wrote = measures(
+        over("sum", "kept", expression=op("+", col("price", "hotel.stays"), {"number": 1}))
+    )
+    assert "number_invented" in codes(held_to(d, wrote))
+
+
 def test_two_documents_state_one_word_only_where_they_write_the_same_of_it():
     gap = stated(5, "The price gap is the stay price less the average rebate.", word="Price gap")
     mean = stated(3, MEAN)

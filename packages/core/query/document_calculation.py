@@ -1068,7 +1068,10 @@ _POWER = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*\^\s*\{?\s*(-?\d{1,2})\s*\}?")
 _BELOW = re.compile(r"(?:\s[-\u2212]|(?<![\w.)}\]])\s[-\u2212]\s)(\d+(?:\.\d+)?)(?!\w|\.\d)")
 # A limit, an index or a power of a name ("\sum_{i=1}^{5}", "x^{0.5}"): said by structure.
 _PLACED = re.compile(r"[_^]\s*\{?\s*(?:[a-z]\s*=\s*)?-?\d+(?:\.\d+)?\s*\}?")
-_PERCENT = re.compile(r"(\d+(?:\.\d+)?)\s*\\?%")
+# A share: a number with the sign, or with a word after it, as each language writes one
+# ("85 per cent", "3퍼센트", "3パーセント"). Which word is a percentage no list here says: a
+# hundredth of the number is taken for one the words write, and two readings agree on it.
+_SHARE = re.compile(r"(?<![A-Za-z0-9_.])(\d+(?:\.\d+)?)\s*(?:\\?%|[^\W\d_])")
 # A number of a name with the word before it ("Joint 1", "PHQ-9").
 _NUMBERED = re.compile(r"([^\W\d_]+)([\s-]*)(\d+(?:\.\d+)?)")
 
@@ -1098,6 +1101,7 @@ def _numbers(
     theirs = [own_words(o) for o in named]
     every = _powers("\n".join([own, *theirs, *done]))
     said = said_numbers(every) | {-Decimal(n) for n in _BELOW.findall(every)}
+    said |= {Decimal(n) / 100 for n in _SHARE.findall(every)}
     written = {n for p in reading.parts() for n in literals(p)}
     needed = {n for p in reading.parts() for _, m in _walk(p) for n in _uncoded(m, meant)}
     faults = []
@@ -1135,7 +1139,7 @@ def _numbers(
     for name in sorted(names, key=len, reverse=True):
         asked = asked.replace(name, " ")
     asked = _powers(asked)
-    percent = {Decimal(n): Decimal(n) / 100 for n in _PERCENT.findall(asked)}
+    percent = {Decimal(n): Decimal(n) / 100 for n in _SHARE.findall(asked)}
     unused = sorted(
         n
         for n in written_numbers(_PLACED.sub(" ", asked))
@@ -1171,12 +1175,17 @@ def _beside(number: Decimal, words: str) -> str:
 def _structural(reading: Reading) -> set[Decimal]:
     """The numbers a structure needs that no words write: 1 and 0 where a condition is
     counted (one branch), 0 and -1 where a sign is taken off, the 1 a share is taken from
-    ("less the rebate": x * (1 - rebate) is x - x * rebate)."""
+    ("less the rebate": x * (1 - rebate) is x - x * rebate) or a written one is put on
+    ("3% on top of it": x * (1 + 0.03))."""
     free: set[Decimal] = set()
     for p in reading.parts():
         for _, m in _walk(p):
             if isinstance(m, Expression) and m.op == "-" and m.left and m.left.number == 1:
                 free |= {_ONE}
+            if isinstance(m, Expression) and m.op == "+" and m.left and m.right:
+                sides = sorted(n for n in (m.left.number, m.right.number) if n is not None)
+                if len(sides) == 2 and 0 < sides[0] < 1 == sides[1]:
+                    free |= {_ONE}
             if not isinstance(m, Case):
                 continue
             [first, *more] = m.branches
