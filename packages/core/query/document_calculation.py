@@ -13,7 +13,9 @@ A figure's own sentence is seldom all that says how it is computed: which rows c
 missing value is taken for, that a second scan moves nothing stand elsewhere in the document,
 and what its codes mean in a table of them (of 27 definitions of six businesses, one was
 computed by its own sentence: 2026-12-24). The rules that bear on it are given with it
-(core.documents.definition_rules), and the catalog with the names the documents give its codes.
+(core.documents.definition_rules), those of another document that says its word among them (a
+memo's "from April a repair no longer lowers it"), and the catalog with the names the documents
+give its codes.
 
 The model writes, and code decides (`read`). It is given the document's words, the other
 definitions they name, the rules and the catalog, never a question. What it wrote is kept only
@@ -27,8 +29,8 @@ where:
   (`_numbers`); where code reads the written formula itself, both compute one value (`_formula`);
 - every column and table the written formula names is read by it, a key aside: a key is the
   group the words compute it for, which is the question's to say (`_names`);
-- every value it reads as a number, or keeps rows by, is one the words write, or a code the
-  documents name with the words quoted that mean it (`_values`);
+- every value it reads as a number, or keeps rows by, is one the words write (a day, however
+  they write it), or a code the documents name with the words quoted that mean it (`_values`);
 - the compiler computes it on the catalog (`unbound`), through relations the words leave no
   choice of: of several, which one is its owner's to say (`_relations`);
 - a second reading, made with no sight of the first, computes the same (core.query.
@@ -40,15 +42,16 @@ open is not: the model says what is missing and the question its owner would hav
 
 What was read is kept with the definition (DocumentDefinition.calculation) and given to a
 question only as it still stands (`as_read`): the knowledge a question reads binds it, every
-other definition whose calculation stands in it says what it said then, and another document
-whose rules it was read with is still in the analysis they are of.
+other definition whose calculation stands in it says what it said then, and no other document
+says its words but those it was read with the rules of, each still in that analysis.
 """
 
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal
 from itertools import pairwise
 from typing import Any, Literal
@@ -58,6 +61,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from core.analysis.interpret import Aggregation
 from core.bedrock import EXPLORING_ANSWER_TOKENS
 from core.documents.definition_rules import Rule
+from core.knowledge.days import day_of
 from core.knowledge.definition_structure import _counts_rows
 from core.knowledge.document_definitions import (
     CalculationLack,
@@ -65,10 +69,11 @@ from core.knowledge.document_definitions import (
     PairWords,
     ReadCalculation,
     analysis_of,
+    concept_names,
 )
 from core.knowledge.identifiers import canonical_tables, physical_ids
 from core.knowledge.json_columns import with_field_columns
-from core.knowledge.model import MODEL, KnowledgeSnapshot
+from core.knowledge.model import MODEL, ColumnKnowledge, KnowledgeSnapshot
 from core.knowledge.written_formula import Node, arithmetic_of, checked, numbers_of
 from core.knowledge.written_scales import swapped
 from core.prompts import text
@@ -122,15 +127,42 @@ def as_read(
         now.setdefault(o.word, set()).add(says(o))
     if any(now.get(word) != {said} for word, said in d.calculation.written_with.items()):
         return None
-    read_in = d.calculation.rules_of
-    if any(
-        o.word in d.calculation.written_with
-        and o.document_id in read_in
-        and analysis_of(o) != read_in[o.document_id]
-        for o in others
+    # Read with the rules of these documents, each in this analysis: one that says its words
+    # and is none of them, or is analysed again since, may count it otherwise.
+    if (read_in := d.calculation.rules_of) and any(
+        o.document_id not in read_in or analysis_of(o) not in (None, read_in[o.document_id])
+        for o in told_by(snapshot, d, d.calculation.written_with, others)
     ):
         return None
     return held if unbound(snapshot, held) is None else None
+
+
+def told_by(
+    snapshot: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    built_on: Collection[str],
+    others: Sequence[DocumentDefinition],
+) -> list[DocumentDefinition]:
+    """The definitions of other documents that say the word of `d`, or one it is built on:
+    what those documents rule of it may change how it is computed."""
+    says = saying(snapshot, [d.word, *built_on])
+    return [
+        o
+        for o in others
+        if o.document_id != d.document_id
+        and (o.word in built_on or says(f"{o.word}\n{own_words(o)}"))
+    ]
+
+
+def saying(snapshot: KnowledgeSnapshot, words: Collection[str]) -> Callable[[str], bool]:
+    """Whether a text says one of `words`, as documents say a definition's word."""
+    from core.query.definition_choice import definition_said_at
+
+    names = concept_names(snapshot)
+    asked = [w for w in dict.fromkeys(words) if w.strip()]
+    return lambda said: any(
+        definition_said_at(snapshot, w, said, names=names) is not None for w in asked
+    )
 
 
 def unbound(snapshot: KnowledgeSnapshot, held: HeldDefinition) -> tuple[str, str] | None:
@@ -432,7 +464,9 @@ def _once(
     }
     if rules:
         given["rules"] = [
-            {"n": n, "says": r.says} | ({"quote": r.quote} if r.quote else {})
+            {"n": n, "says": r.says}
+            | ({"quote": r.quote} if r.quote else {})
+            | ({"document": r.of} if r.of else {})
             for n, r in enumerate(rules, 1)
         ]
     messages: list[dict[str, Any]] = [
@@ -1045,14 +1079,15 @@ def _values(
     """The values it reads as numbers or keeps rows by that no words write, nor mean. A yes
     or no column's are said by its name ("WristFlag ? 1 : 0"); a code's by the words quoted
     for it, where the catalog names the code: what an undocumented one means is a guess."""
-    words = _flat("\n".join([*(own_words(o) for o in (d, *named)), *done]))
+    whole = "\n".join([*(own_words(o) for o in (d, *named)), *done])
+    words, days = _flat(whole), _days(whole)
     names = {(t.id, c.name, v) for t in view.tables for c in t.columns for v in c.value_labels}
     meant = {
         (c.table, c.column, c.value)
         for c in reading.codes
         if (c.table, c.column, c.value) in names and (said := _flat(c.words)) and said in words
     }
-    flags = {(t.id, c.name) for t in view.tables for c in t.columns if c.type == "boolean"}
+    flags = {(t.id, c.name) for t in view.tables for c in t.columns if _yes_or_no(c)}
     unsaid = []
     for p in reading.parts():
         for _, m in _walk(p):
@@ -1075,7 +1110,10 @@ def _values(
             unsaid += [
                 v
                 for v in values
-                if v and _flat(v) not in words and (m.table, m.column, v) not in meant
+                if v
+                and not _written_in(v, words)
+                and (m.table, m.column, v) not in meant
+                and day_of(v) not in days
             ]
     if not unsaid:
         return []
@@ -1087,6 +1125,57 @@ def _values(
             "definition or a rule the calculation carries out",
         )
     ]
+
+
+# What SQL reads as true or false where a column holds it as text.
+_YES_NO = frozenset({"y", "n", "yes", "no", "t", "f", "true", "false"})
+
+
+def _yes_or_no(column: ColumnKnowledge) -> bool:
+    """A column answering its own name: a boolean, or one of text holding nothing else that
+    no document names the values of (named, they are codes: Y for "went")."""
+    held = {v.casefold() for v in column.values}
+    return column.type == "boolean" or (
+        bool(held) and held <= _YES_NO and len(held) <= 2 and not column.value_labels
+    )
+
+
+# A day in figures ("2026-04-01", "2026. 4. 1", a year, a month and a day each with its own
+# mark after it), and one with its month in letters, before the day or after it.
+_FIGURES = re.compile(
+    r"(?<!\d)(\d{4})(?:[-/.]|\s*[^\W\d_])\s*(\d{1,2})(?:[-/.]|\s*[^\W\d_])\s*(\d{1,2})(?!\d)"
+)
+_LETTERS = re.compile(
+    r"(?<!\w)(?:(\d{1,2})(?:st|nd|rd|th)?\s+([^\W\d_]{3,9})\.?|([^\W\d_]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?),?\s+(\d{4})(?!\d)"
+)
+
+
+def _days(words: str) -> set[date]:
+    """The days the words write, whole: a day of no year is none."""
+    found = {(int(y), int(m), int(d)) for y, m, d in _FIGURES.findall(words)}
+    for before, month, first, after, year in _LETTERS.findall(words):
+        for shape in ("%B", "%b"):
+            try:
+                of = datetime.strptime(month or first, shape).month
+            except ValueError:
+                continue
+            found.add((int(year), of, int(before or after)))
+    days = set()
+    for y, m, d in found:
+        try:
+            days.add(date(y, m, d))
+        except ValueError:
+            continue
+    return days
+
+
+def _written_in(value: str, words: str) -> bool:
+    """Whether `words` (flat) write a value. A short one stands in other words by chance (an R
+    in "are"): it is written where it is a word of its own, a particle after it or not."""
+    said = _flat(value)
+    if len(said) > 3 or not said.isascii():
+        return said in words
+    return re.search(rf"(?<![a-z0-9_]){re.escape(said)}(?![a-z0-9_])", words) is not None
 
 
 def _flat(words: str) -> str:

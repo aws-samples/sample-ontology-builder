@@ -11,13 +11,14 @@ from test_calculation_reading import Writes, col, num, op
 from test_query_semantics import column, run, snapshot, table
 
 from core.documents.bearings import Bearing, DocumentBearings
-from core.documents.definition_rules import Rule, rules_on
+from core.documents.definition_rules import Rule, rules_on, rules_saying
 from core.documents.model import DocumentStatement, Evidence
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     ReadCalculation,
     with_document_labels,
 )
+from core.knowledge.model import ValueLabel
 from core.query import document_calculation as dc
 from core.query.held import HeldDefinition
 
@@ -176,6 +177,22 @@ def test_a_word_the_document_does_not_state_has_no_rules():
     assert rules_on(BOOK, KNOWN, ["Laundry"], []) == []
 
 
+def test_another_document_s_rules_that_say_the_word_are_given_whatever_it_defines():
+    """A memo changes a guide's figure in rules that bear on nothing of its own."""
+    memo = [
+        said(0, "metric", "Takings by the old way: 18.", "Old takings"),
+        said(1, "rule", "From 1 May 2026 a cot is counted.", quote="Takings count a cot now."),
+        said(2, "fact", "The takings of April stay as they are."),
+        said(3, "rule", "The kitchen closes at ten."),
+        said(4, "rule", "Takings are what the stays paid."),
+    ]
+    says = dc.saying(HOTEL, ["Takings"])
+    assert rules_saying(memo, says, ["Takings are what the stays paid."]) == [
+        Rule("From 1 May 2026 a cot is counted.", "Takings count a cot now."),
+        Rule("The takings of April stay as they are."),
+    ]
+
+
 # ---- every rule given is answered ----------------------------------------------------
 
 TAKINGS = definition("Takings", "Takings are what the stays paid.")
@@ -255,10 +272,65 @@ def test_a_code_is_said_by_the_words_that_mean_it_where_the_documents_name_it():
     assert faults(TAKINGS, measures(PAID, **answered), OFF) == ["value_unsaid"]
     made_up = [quoted("X", "cancelled")]
     assert faults(TAKINGS, measures(PAID, **answered, codes=made_up), OFF) == ["value_unsaid"]
+    # Nor is a code of a letter said by a word it stands in (the b of "beds").
+    bed = over("sum", "Takings", where("!=", "B"), column="price")
+    beds = Rule("Beds nobody slept in pay nothing.")
+    assert faults(TAKINGS, measures(bed, **answered), beds) == ["value_unsaid"]
+    assert held(TAKINGS, measures(bed, **answered), Rule("A stay in state B pays nothing.")).whole
     # A code nobody named is not said by any words quoted for it.
     unnamed = over("sum", "Takings", where("!=", "Q"), column="price")
     wrote = measures(unnamed, **answered, codes=[quoted("Q", "called off")])
     assert faults(TAKINGS, wrote, OFF) == ["value_unsaid"]
+
+
+@pytest.mark.parametrize(
+    ("values", "labels", "said"),
+    [
+        (["Y", "N"], {}, []),
+        (["true"], {}, []),
+        (["Y", "N", "Q"], {}, ["value_unsaid"]),
+        (["Y", "X"], {}, ["value_unsaid"]),
+        ([], {}, ["value_unsaid"]),
+        # Named by a document, they are codes as any other.
+        (["Y", "N"], {"Y": "went", "N": "stayed in"}, ["value_unsaid"]),
+    ],
+)
+def test_a_yes_or_no_of_text_is_said_by_its_column_s_name(values, labels, said):
+    named = {v: ValueLabel(meaning=name) for v, name in labels.items()}
+    staff = column("staff_yn", "string", "dimension", values=values, value_labels=named)
+    rooms = table("hotel.stays", [*STAYS.columns, staff], key_columns=["stay_id"])
+    keep = where("!=", values[0] if values else "Y", "staff_yn")
+    wrote = measures(over("sum", "Takings", keep, column="price"), rules=uses("computed"))
+    found = dc.held_to_words(snapshot([rooms]), TAKINGS, (), wrote, [Rule("Staff pay nothing.")])
+    assert ([f.code for f in found] if isinstance(found, list) else []) == said
+
+
+# ---- a day the words write -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "from_",
+    ["1 May 2026", "May 1st, 2026", "2026-05-01", "2026. 5. 1", "2026\ub144 5\uc6d4 1\uc77c"],
+)
+def test_a_day_is_said_however_the_words_write_it(from_):
+    """What another document changes from a day on is computed by each side of that day."""
+    since = Rule(f"From {from_} a stay called off pays its price.", of="Memo.pdf")
+    paid = {"any_of": [where("!=", "X"), where(">=", "2026-05-01", "due_at")]}
+
+    def wrote(tree: dict) -> dict:
+        made = over("sum", "Takings", tree, column="price")
+        return measures(made, rules=uses("computed", "computed"), codes=OFF_SAID)
+
+    kept = held(TAKINGS, wrote(paid), OFF, since)
+    rows = {
+        "hotel.stays": [
+            (key, state, f"2026-{month}-01 00:00:00", None, None, 10.0, None, None, None)
+            for key, state, month in (("a", "D", "04"), ("b", "X", "04"), ("c", "X", "05"))
+        ]
+    }
+    assert run(HOTEL, dc.alone(kept), rows) == [(20.0,)]
+    another = {"any_of": [where("!=", "X"), where(">=", "2026-05-02", "due_at")]}
+    assert faults(TAKINGS, wrote(another), OFF, since) == ["value_unsaid"]
 
 
 # ---- the time between two dates ------------------------------------------------------
@@ -318,13 +390,13 @@ def test_readings_that_treat_a_missing_value_apart_are_apart():
 def test_the_reader_is_given_the_rules_by_number_and_one_of_none_is_asked_as_before():
     wrote = measures(PAID, rules=uses("computed", "asked"), codes=OFF_SAID)
     model = Writes(wrote, wrote)
-    noon = Rule("Noon is the hotel's own.", "Noon is ours.")
+    noon = Rule("Noon is the hotel's own.", "Noon is ours.", "Memo.pdf")
     found = dc.read(model, "m", HOTEL, TAKINGS, [TAKINGS], "the catalog", [OFF, noon])
     assert found.held is not None and model.asked[0] == model.asked[1]
     given = json.loads(model.asked[0][0]["content"][0]["text"])
     assert given["rules"] == [
         {"n": 1, "says": OFF.says},
-        {"n": 2, "says": noon.says, "quote": noon.quote},
+        {"n": 2, "says": noon.says, "quote": noon.quote, "document": "Memo.pdf"},
     ]
     plain = over("sum", "Takings", column="price")
     model = Writes(measures(plain), measures(plain))
@@ -351,15 +423,31 @@ def test_a_rule_unanswered_is_told_once_then_not_held():
     assert (found.held, found.why) == (None, "rule_unanswered")
 
 
-def test_a_calculation_read_with_another_document_s_rules_stands_while_they_do():
+def test_a_calculation_read_with_the_rules_of_documents_stands_while_they_are_those():
     note = definition("Rebate", "A rebate is what a guest is given back.", of="note", version=3)
     kept = dc.held_to_words(
         HOTEL, TAKINGS, [note], measures(over("sum", "Takings", column="price"))
     )
     assert isinstance(kept, ReadCalculation)
-    read = TAKINGS.model_copy(
-        update={"calculation": kept.model_copy(update={"rules_of": {"note": 3}})}
-    )
-    assert dc.as_read(HOTEL, read, [read, note]) is not None
+
+    def read_with(rules_of: dict[str, int]) -> DocumentDefinition:
+        now = kept.model_copy(update={"rules_of": rules_of})
+        return TAKINGS.model_copy(update={"calculation": now})
+
+    def stands(d: DocumentDefinition, *others: DocumentDefinition) -> bool:
+        return dc.as_read(HOTEL, d, [d, *others]) is not None
+
+    read = read_with({"guide": 1, "note": 3})
+    assert stands(read, note)
     later = note.model_copy(update={"citations": ["document:note#analysis-4/segment-0"]})
-    assert dc.as_read(HOTEL, read, [read, later]) is None
+    assert not stands(read, later)
+    # A document published since that says its word may count it otherwise; one that does not
+    # say it is none of its own, nor is another definition of its own document.
+    memo = definition("Old takings", "The takings by the old way were 18.", of="memo")
+    assert not stands(read, note, memo) and stands(
+        read_with({"guide": 1, "note": 3, "memo": 1}), note, memo
+    )
+    laundry = definition("Laundry", "Laundry is by the kilo.", of="memo")
+    assert stands(read, note, laundry, memo.model_copy(update={"document_id": "guide"}))
+    # One read by its own words alone, before its rules were read with it: as it was.
+    assert stands(read_with({}), later, memo)

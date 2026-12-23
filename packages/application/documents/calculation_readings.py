@@ -2,8 +2,10 @@
 
 Each is read with the rules of its document that bear on it (application/documents/
 statement_bearings.py, read first: document_pipeline), with those of another document that bear
-on a definition its words name, and with the names the documents give the catalog's codes. A
-document whose rules were not read is read by its definitions' own words."""
+on a definition its words name or that say its word themselves, and with the names the documents
+give the catalog's codes. A document whose rules were not read is read by its definitions' own
+words. One that needs the rules of another document still to be read waits for them: it is read
+when its document is registered again."""
 
 import logging
 import math
@@ -26,8 +28,8 @@ from application.documents.source_knowledge import Blocked, blocked_keys
 from application.documents.statement_bearings import load_bearings
 from application.knowledge.document_definitions import pending
 from application.knowledge.expansion_store import ExpansionRepository
-from core.documents.bearings import DocumentBearings
-from core.documents.definition_rules import Rule, rules_on
+from core.documents.bearings import DocumentBearings, parts_of
+from core.documents.definition_rules import Rule, rules_on, rules_saying
 from core.documents.model import DocumentAnalysis
 from core.knowledge.document_definitions import (
     DocumentDefinition,
@@ -54,6 +56,10 @@ READ_FOR_S = 420.0
 REGISTER_RESERVE_S = 120.0
 # What a reading mostly takes: with less than this before it would be let go, none is begun.
 READING_S = 60.0
+# The documents whose rules one definition is read with, and the rules it answers for: more of
+# either is not read right, and the definition keeps its words.
+MOST_TOLD = 12
+MOST_RULES = 120
 
 
 @dataclass
@@ -120,33 +126,56 @@ class CalculationReader:
         known = with_document_labels(labelled)
 
         @cache
-        def stated(document_id: str) -> tuple[DocumentAnalysis, DocumentBearings] | None:
-            """What a document states and what its rules bear on; None while that is not read."""
+        def stated(document_id: str) -> tuple[DocumentAnalysis, DocumentBearings | None] | None:
+            """What a document states and what its rules bear on (nothing, of one with no rule
+            to ask of); None while that is still to be read."""
             doc = self.documents.get(project, document_id)
             if doc is None or doc.analysis_version is None:
                 return None
             at = (self.files, project, document_id, doc.analysis_version)
+            try:
+                analysis = load_analysis(*at)
+            except ArtifactNotFound:
+                return None
             bearings = load_bearings(*at)
-            return None if bearings is None else (load_analysis(*at), bearings)
+            return (
+                None if bearings is None and parts_of(analysis.statements) else (analysis, bearings)
+            )
 
         def ruled(
-            d: DocumentDefinition, named: list[DocumentDefinition]
-        ) -> tuple[list[Rule], dict[str, int]]:
+            d: DocumentDefinition,
+            named: list[DocumentDefinition],
+            related: list[DocumentDefinition],
+        ) -> tuple[list[Rule], dict[str, int]] | None:
             """The rules a definition is read with, its own document's first, and the analysis
-            of each other document they are of. None while its own document's are not read."""
+            of each document they were looked for in; none while its own document's are not
+            read. None: another document's, which may change it, are still to be read, or
+            more documents may than are read for one definition (MOST_TOLD)."""
+            if stated(document) is None:
+                return [], {}
+            built_on = [o.word for o in named]
+            of = [document, *(o.document_id for o in named)]
+            of += [o.document_id for o in dc.told_by(snapshot, d, built_on, related)]
+            if len(set(of)) > MOST_TOLD:
+                return None
+            said = [dc.own_words(o) for o in [d, *named]]
+            says = dc.saying(snapshot, [d.word, *built_on])
             rules: list[Rule] = []
             read_in: dict[str, int] = {}
-            if stated(document) is None:
-                return rules, read_in
-            said = [dc.own_words(o) for o in [d, *named]]
-            for of in dict.fromkeys(o.document_id for o in [d, *named]):
-                if (held := stated(of)) is None:
-                    continue
-                words = [o.word for o in [d, *named] if o.document_id == of]
-                found = rules_on(held[0].statements, held[1], words, said)
-                rules += [r for r in found if r not in rules]
-                if found and of != document:
-                    read_in[of] = held[0].version
+            for at in dict.fromkeys(of):
+                if (held := stated(at)) is None:
+                    return None
+                analysis, bearings = held
+                words = [o.word for o in [d, *named] if o.document_id == at]
+                found = (
+                    [] if bearings is None else rules_on(analysis.statements, bearings, words, said)
+                )
+                if at != document:
+                    name = self.documents.get(project, at)
+                    found += rules_saying(analysis.statements, says, said)
+                    found = [r._replace(of=name.name if name else at) for r in found]
+                rules += [r for r in dict.fromkeys(found) if r not in rules]
+                read_in[at] = analysis.version
             return rules, read_in
 
         prefix = document_prefix(project, document)
@@ -155,7 +184,7 @@ class CalculationReader:
         with_rules: dict[int, tuple[list[Rule], dict[str, int]]] = {}
         readings: dict[int, ReadCalculation] = {}
         to_read: list[tuple[DocumentDefinition, list[DocumentDefinition], str]] = []
-        hits = by_code = failed = 0
+        hits = by_code = failed = waiting = 0
         for d in targets:
             try:
                 related = [o for o in others if o is not d]
@@ -178,7 +207,13 @@ class CalculationReader:
                 if len({(o.word, dc.says(o)) for o in named}) > len({o.word for o in named}):
                     readings[id(d)] = ReadCalculation(why="ambiguous_dependency")
                     continue
-                rules, read_in = with_rules[id(d)] = ruled(d, named)
+                if (found := ruled(d, named, related)) is None:
+                    waiting += 1
+                    continue
+                rules, read_in = with_rules[id(d)] = found
+                if len(rules) > MOST_RULES:
+                    readings[id(d)] = ReadCalculation(why="rules_many", detail=[str(len(rules))])
+                    continue
                 digest = fingerprint(
                     [
                         basis,
@@ -249,13 +284,15 @@ class CalculationReader:
             pool.shutdown(wait=False, cancel_futures=True)
         self.left = left
         log.info(
-            "document.calculations targets=%d code=%d held=%d reused=%d failed=%d left=%d",
+            "document.calculations targets=%d code=%d held=%d reused=%d failed=%d left=%d "
+            "waiting=%d",
             len(targets),
             by_code,
             sum(r.held is not None for r in readings.values()),
             hits,
             failed,
             left,
+            waiting,
         )
         return [
             d.model_copy(update={"calculation": readings[id(d)]}) if id(d) in readings else d

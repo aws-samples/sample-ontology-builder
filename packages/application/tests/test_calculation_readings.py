@@ -209,7 +209,52 @@ def test_the_rules_of_another_document_s_word_are_given_and_pinned(reader, monke
     [found] = reader(KNOWN, [reach], records)
     rules = ["A move called off reaches nothing.", "A span is measured on the ground."]
     assert asked == [("Reach", ["Span"], rules)]
-    assert found.calculation is not None and found.calculation.rules_of == {"manual": 1}
+    assert found.calculation is not None
+    assert found.calculation.rules_of == {"guide": 1, "manual": 1}
+
+
+def test_a_document_that_says_the_word_is_read_with_it_once_its_own_rules_are(reader, monkeypatch):
+    """A memo that changes a guide's figure from a day on: its rules of that word are given,
+    and until they are read the guide's figure waits, read by neither."""
+    records = InMemoryExpansionRepository()
+    reader.documents.put_new(published("memo"))
+    old = definition("Old reach", "memo", "Reach the old way.").model_copy(
+        update={"candidate_id": "c1"}
+    )
+    _keep_pending(records, "p", old)
+    records.transact("p", {"CANDIDATE#c1": None}, {"CANDIDATE#c1": {"status": "open"}})
+    changes = {
+        "From 1 May the reach of a move called off is counted.": "Old reach",
+        "The memo is kept by the clerk.": "Old reach",
+    }
+    ruled(reader, "guide", {"A move called off reaches nothing.": "Reach"})
+    ruled(reader, "memo", changes, old.meaning)
+    key = bearings_key("p", "memo", 1)
+    unread = reader.files.items.pop(key)
+    given = rules_given(monkeypatch)
+    [found] = reader(KNOWN, [definition("Reach")], records)
+    assert given == {} and found.calculation is None and reader.left == 0
+    reader.files.items[key] = unread
+    [found] = reader(KNOWN, [definition("Reach")], records)
+    assert given == {"Reach": ["A move called off reaches nothing.", next(iter(changes))]}
+    # And of a guide that states no rule of its own.
+    given.clear()
+    ruled(reader, "guide", {})
+    reader.files.items.pop(bearings_key("p", "guide", 1))
+    reader(KNOWN, [definition("Reach")], records)
+    assert given == {"Reach": [next(iter(changes))]}
+
+
+@pytest.mark.parametrize("limit", ["MOST_RULES", "MOST_TOLD"])
+def test_a_definition_of_more_rules_than_are_answered_right_keeps_its_words(
+    reader, monkeypatch, limit
+):
+    ruled(reader, "guide", {"A move called off reaches nothing.": "Reach"})
+    given = rules_given(monkeypatch)
+    monkeypatch.setattr(module, limit, 0)
+    [found] = reader(KNOWN, [definition("Reach")], InMemoryExpansionRepository())
+    why = found.calculation.why if found.calculation else None
+    assert given == {} and why == ("rules_many" if limit == "MOST_RULES" else None)
 
 
 def test_the_catalog_is_shown_with_the_names_the_document_gives_its_codes(reader, monkeypatch):
