@@ -342,7 +342,7 @@ def test_a_compared_definition_and_metric_carry_their_words_in_the_other_languag
     }
 
 
-def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, as_user):
+def _weight_setup(app, client, as_user):
     from datetime import UTC, datetime
 
     sys.path.insert(0, str(Path(__file__).parents[3] / "core" / "tests"))
@@ -350,13 +350,9 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
 
     from application.knowledge.document_definitions import (
         Comparer,
-        _keep_pending,
-        pending,
         register,
     )
     from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
-    from core.knowledge.model import TextForm
-    from core.query.definitions_read import definition_digest
 
     project = client.post("/projects", json={"name": "Storage"}, headers=as_user("alice")).json()[
         "id"
@@ -463,6 +459,84 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
         snapshot = app.state.question_runner.snapshot(project, "bob")
         return next(item for item in snapshot._document_definitions if item.word == d.word)
 
+    def repeat_registration():
+        register(registry, doc, analysis, view, comparer)
+
+    return view, root, d, read, submit, current, repeat_registration
+
+
+def test_owner_can_reconfirm_the_same_route_after_an_unrelated_knowledge_change(
+    app, client, as_user
+):
+    view, _, d, read, submit, current, _ = _weight_setup(app, client, as_user)
+    project = view.project_id
+    assert submit(read()[0]["questions"][0], "once").status_code == 200
+    old = read()[0]["questions"][0]
+    assert old["current"] == "once"
+    changed = view.model_copy(deep=True)
+    changed.version = 2
+    changed.tables[0].label += " (inventory)"
+    version = publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        changed,
+        origin="test",
+        applied="approved",
+        replaces=1,
+    )
+    assert version.version == 2 and app.state.knowledge.active(project).version == 2
+    assert submit(old, "each").status_code == 409
+    assert all(
+        i.word != d.word
+        for i in app.state.question_runner.snapshot(project, "bob")._document_definitions
+    )
+    assert not read("jun")
+    renewed = read()[0]["questions"][0]
+    assert renewed["current"] == "" and renewed["previous"] == "once"
+    assert renewed["token"] != old["token"]
+    assert submit(renewed, "once").status_code == 200
+    assert submit(renewed, "each").status_code == 409
+    assert current()._weight.policy == "once" and current()._weight.route.version == 2
+    active = read()[0]["questions"][0]
+    assert active["current"] == "once" and "previous" not in active
+    assert submit(active, "clear").status_code == 200
+    assert current()._weight is None
+    assert not read()
+
+
+def test_a_different_link_key_cannot_offer_to_renew_the_previous_choice(app, client, as_user):
+    view, _, d, read, submit, current, _ = _weight_setup(app, client, as_user)
+    assert submit(read()[0]["questions"][0], "each").status_code == 200
+    old = read()[0]["questions"][0]
+    link_id = current()._weight.route.table
+    changed = view.model_copy(deep=True, update={"version": 2})
+    link = next(t for t in changed.tables if t.id == link_id)
+    key = next(c for c in link.columns if c.name == link.key_columns[0])
+    link.columns.append(key.model_copy(update={"name": "replacement_id"}))
+    link.key_columns = ["replacement_id"]
+    publish_version(
+        app.state.artifacts,
+        app.state.knowledge,
+        changed,
+        origin="test",
+        applied="approved",
+        replaces=1,
+    )
+    assert app.state.knowledge.active(view.project_id).version == 2
+    assert not read()
+    assert submit(old, "once").status_code == 409
+    snapshot = app.state.question_runner.snapshot(view.project_id, "bob")
+    assert not any(i.word == d.word for i in snapshot._document_definitions)
+
+
+def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, as_user):
+    from application.knowledge.document_definitions import _keep_pending, pending
+    from core.knowledge.model import TextForm
+    from core.query.definitions_read import definition_digest
+
+    view, root, d, read, submit, current, repeat_registration = _weight_setup(app, client, as_user)
+    project = view.project_id
+    registry = app.state.expansion_registry
     first = read()[0]["questions"][0]
     assert first["current"] == ""
     for user in ("bob", "jun", "kim"):
@@ -490,7 +564,7 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
     _keep_pending(registry.records, project, translated)
     assert current()._weight.policy == "once"
     assert submit(first, "each").status_code == 409
-    register(registry, doc, analysis, view, comparer)
+    repeat_registration()
     second = read()[0]["questions"][0]
     assert second["current"] == "once"
     assert submit(second, "each").status_code == 200

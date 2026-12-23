@@ -235,7 +235,11 @@ test('shows calculation questions without metric comparisons or other connection
   expect(review).toHaveTextContent('분모에 어느 기록을 포함하나요?');
 });
 
-function reviewChoice(current: 'once' | 'each' | '', token: string): Read {
+function reviewChoice(
+  current: 'once' | 'each' | '',
+  token: string,
+  previous?: 'once' | 'each',
+): Read {
   return {
     ...read,
     metrics: [],
@@ -253,6 +257,7 @@ function reviewChoice(current: 'once' | 'each' | '', token: string): Read {
             candidate: 'stored',
             token,
             current,
+            ...(previous ? { previous } : {}),
           },
         ],
       },
@@ -303,4 +308,30 @@ test('a stale review needs a fresh decision and never silently retries a write',
   expect(await screen.findByText(/현재 프로젝트 기준은 연결마다 한 번/)).toBeInTheDocument();
   expect(save).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('combobox')).toHaveValue('');
+});
+
+test('an inactive choice is never preselected and only a fresh confirmation applies it', async () => {
+  const user = userEvent.setup();
+  vi.spyOn(projectGraphApi, 'documentConnections')
+    .mockResolvedValueOnce(reviewChoice('', 'renew', 'once'))
+    .mockResolvedValue(reviewChoice('once', 'active'));
+  const save = vi
+    .spyOn(projectGraphApi, 'decideWeight')
+    .mockImplementation(async (_p, _d, { choice }) => ({ choice }));
+  show();
+  const select = await screen.findByRole('combobox');
+  expect(screen.getByText(/이전 기준인 대상별 한 번은 현재 적용되지 않습니다/)).toBeInTheDocument();
+  expect(select).toHaveValue('');
+  expect(screen.getByRole('option', { name: '기준 철회' })).toBeInTheDocument();
+  const apply = screen.getByRole('button', { name: '프로젝트에 적용' });
+  expect(apply).toBeDisabled();
+  expect(save).not.toHaveBeenCalled();
+  await user.selectOptions(select, 'once');
+  await user.click(apply);
+  expect(await screen.findByText(/현재 프로젝트 기준은 대상별 한 번/)).toBeInTheDocument();
+  expect(save).toHaveBeenCalledWith('p', 'a', {
+    candidate: 'stored',
+    token: 'renew',
+    choice: 'once',
+  });
 });

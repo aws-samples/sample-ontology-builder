@@ -1474,10 +1474,14 @@ def compared_in(
             after = following
         for candidate_id, item in found.items():
             published = item["status"] == "adopted" and item["case_state"] == "resolved"
-            if not published and (
-                item["status"] != "open"
-                or read_on[candidate_id][1] != review.version
-                or item["case_state"] not in _UNDECIDED
+            if not published and (item["status"] != "open" or item["case_state"] not in _UNDECIDED):
+                continue
+            stale = not published and read_on[candidate_id][1] != review.version
+            if stale and (
+                read_on[candidate_id][1] > review.version
+                or not pending_rows.get(_pending_key(document.id, candidate_id), {}).get(
+                    "owner_weight"
+                )
             ):
                 continue
             definition = item["definition"]
@@ -1490,6 +1494,10 @@ def compared_in(
                 pending_rows,
                 published=published,
             ):
+                # Old observations cannot supply new review questions. Only a
+                # saved choice verified against this exact route can resurface.
+                if stale and not (missing[0].get("previous") or missing[0].get("current")):
+                    continue
                 item["questions"] = missing
     # Observations deliberately omit translations. A later translation/backfill
     # stores them beside the candidate without changing the observation's identity.

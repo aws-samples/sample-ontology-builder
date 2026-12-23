@@ -298,6 +298,8 @@ export default {
       'Check the source before applying a rule to the project. If no choices appear, clarify the document and analyze it again.',
     weightScope: 'Applies when averaging this metric by this group.',
     currentWeight: 'The project currently uses {{choice}}.',
+    previousWeight:
+      'The previous choice ({{choice}}) is inactive. Project knowledge has changed. Choose a rule to apply it.',
     chooseWeight: 'Choose a rule',
     applyWeight: 'Apply to project',
     weightError: 'Unable to apply this rule. Review the document and current knowledge.',

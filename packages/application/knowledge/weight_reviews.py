@@ -36,25 +36,31 @@ def offer(
     _, subject, group = option
     route = option[0]
     previous = data.get("owner_weight")
-    current = (
-        previous.get("policy", "")
-        if previous and previous.get("route") == route.model_dump(mode="json")
-        else ""
-    )
+    try:
+        saved = ReviewedWeight.model_validate(previous) if previous is not None else None
+    except ValueError:
+        return {}
+    current = saved.policy if saved and saved.route == route else ""
+    inactive = ""
     if published:
         from core.query.calculation_review import adopted_weight, published_copy
 
         copy = published_copy(view, d)
         if not copy:
             return {}
-        if previous and not current:
+        if saved and not current:
             review = d.model_copy()
-            try:
-                restore(review, data)
-            except ValueError:
-                return {}
+            review._weight = saved
             if rebound := adopted_weight(view, copy, review):
                 current = rebound.policy
+    elif saved and not current:
+        # A pending choice expires on every publication. It is only safe
+        # to show the old choice if nothing but the version has changed.
+        if (
+            saved.route.version < view.version
+            and saved.route.model_copy(update={"version": view.version}) == route
+        ):
+            inactive = saved.policy
     token = fingerprint(
         [
             route.model_dump(mode="json"),
@@ -65,7 +71,10 @@ def offer(
             published,
         ]
     )
-    return {"candidate": d.candidate_id, "token": token, "current": current}
+    result = {"candidate": d.candidate_id, "token": token, "current": current}
+    if inactive:
+        result["previous"] = inactive
+    return result
 
 
 def decide(

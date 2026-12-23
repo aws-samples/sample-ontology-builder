@@ -209,7 +209,9 @@ function WeightEditor({
       <small>
         {q.current
           ? t('connections.currentWeight', { choice: t(`connections.weight.${q.current}`) })
-          : t('connections.weightScope')}
+          : q.previous
+            ? t('connections.previousWeight', { choice: t(`connections.weight.${q.previous}`) })
+            : t('connections.weightScope')}
       </small>
       <div>
         <select
@@ -220,7 +222,9 @@ function WeightEditor({
           <option value="">{t('connections.chooseWeight')}</option>
           {q.current !== 'once' && <option value="once">{t('connections.weight.once')}</option>}
           {q.current !== 'each' && <option value="each">{t('connections.weight.each')}</option>}
-          {q.current && <option value="clear">{t('connections.weight.clear')}</option>}
+          {(q.current || q.previous) && (
+            <option value="clear">{t('connections.weight.clear')}</option>
+          )}
         </select>
         <button
           type="button"

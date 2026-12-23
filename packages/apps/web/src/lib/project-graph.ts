@@ -134,6 +134,7 @@ export type WeightQuestion = {
   candidate?: string;
   token?: string;
   current?: 'once' | 'each' | '';
+  previous?: 'once' | 'each';
 };
 
 export type DocumentConnections = {
