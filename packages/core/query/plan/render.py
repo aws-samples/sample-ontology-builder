@@ -8,7 +8,7 @@ by hand: a note comes from the node that made it so.
 """
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Literal
@@ -39,7 +39,13 @@ from core.query.plan.bound import (
     ParentRule,
 )
 from core.query.plan.check import keeps_null
-from core.query.plan.expression import divides, mapped_of, predicates_in
+from core.query.plan.expression import (
+    compared_in,
+    divides,
+    mapped_of,
+    predicates_in,
+    time_by_day,
+)
 from core.query.plan.nodes import (
     Aggregate,
     AnyInPeriod,
@@ -481,9 +487,20 @@ def _tree_notes(said: Said, node: Part, c: BoundCondition, measure: str | None) 
         said.add(node, note("measure.filter_tree", measure=measure, condition=condition))
     if _negates(c):
         said.add(node, note("filter.tree_null"))
+    _by_day(said, node, [c])
     _cases_notes(said, node, measure, cases)
     for p in predicates_in(c):
         _null_kept(said, node, p)
+
+
+def _by_day(said: Said, node: Part, conditions: Iterable[BoundCondition]) -> None:
+    """A time compared with a day (cond.columns), read as its day: said once of a pair."""
+    pairs = [time_by_day(x) for c in conditions for x in compared_in(c)]
+    for time, day in dict.fromkeys(p for p in pairs if p is not None):
+        said.add(
+            node,
+            note("condition.by_day", time=_column_label(time), day=_column_label(day)),
+        )
 
 
 def _row_labels_notes(said: Said, k: GrainKey) -> None:
@@ -495,6 +512,7 @@ def _row_labels_notes(said: Said, k: GrainKey) -> None:
     said.add(k, note("groups.labels", dimension=k.label, branches=chosen))
     if any(_negates(c) for c, _ in k.labels.branches):
         said.add(k, note("filter.tree_null"))
+    _by_day(said, k, [c for c, _ in k.labels.branches])
     _cases_notes(said, k, k.label, cases)
     for c, _ in k.labels.branches:
         for p in predicates_in(c):
@@ -524,6 +542,7 @@ def _cases_notes(said: Said, node: Part, label: str | None, cases: list[BoundCas
             said.add(node, note("expression.case", measure=label, case=f"[{k}]", branches=chosen))
         if any(_negates(c) for c, _ in case.branches):
             said.add(node, note("filter.tree_null"))
+        _by_day(said, node, [c for c, _ in case.branches])
 
 
 def _expression_notes(said: Said, n: TimedAgg | TimelessAgg, e: BoundExpression) -> None:

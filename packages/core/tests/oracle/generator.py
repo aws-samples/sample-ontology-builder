@@ -4202,6 +4202,127 @@ def inner_example(c: Chooser, kind: str | None = None) -> Example:
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
+# Conditions of the outer question on the inner result's columns (over.inner under
+# cond.tree, cond.columns, expression.case, dim.labels): a tree of them, a figure's own,
+# two inner figures compared, a first time and a date compared (by its day), a number
+# chosen by them, the subjects labelled by them; and two columns of unlike kinds, refused
+# by both.
+OVER_CONDITION_KINDS = ("tree", "own", "columns", "days", "case", "row_labels", "unlike")
+# Each inner column drawn beside its kind: a subject, its platform, its player's sign-up
+# day; its amounts added up, its rows, its first day and its largest count.
+_INNER_NUMBERS = ("m0", "m1", "m3")
+_INNER_DAYS = ("d2", "m2")
+
+
+def _inner_leaf(c: Chooser) -> Condition:
+    if c.chance(0.55):
+        op = c.pick([">", ">=", "<", "<=", "=", "!=", "is null", "is not null"])
+        return Condition(
+            table="over", column=c.pick(_INNER_NUMBERS), op=op, value=c.pick(["1", "2", "5"])
+        )
+    if c.chance(0.5):
+        op = c.pick(["=", "!=", "in", "not in", "is null", "is not null"])
+        value = {"in": ["aos", "web"], "not in": ["ios"]}.get(op, c.pick(["aos", "ios"]))
+        return Condition(table="over", column="d1", op=op, value=value)
+    op = c.pick([">", ">=", "<", "<=", "=", "!=", "is null"])
+    day = c.pick(["2026-07-01", "2026-07-02", "2026-06-30"])
+    return Condition(table="over", column="d2", op=op, value=day)
+
+
+def _inner_pair(c: Chooser, kind: str) -> ConditionTree:
+    """Two columns of the inner result compared: of numbers, of days, or unlike."""
+    pairs = {
+        "columns": [("m0", "m1"), ("m0", "m3"), ("m3", "m1")],
+        "days": [_INNER_DAYS],
+        "unlike": [("d1", "m0"), ("m1", "d2"), ("m2", "m1")],
+    }[kind]
+    (a, b), op = c.pick(pairs), c.pick(["=", "!=", ">", ">=", "<", "<="])
+    if c.chance(0.5):
+        a, b = b, a
+    left, right = (ColumnRef(table="over", column=x) for x in (a, b))
+    return ConditionTree(columns=ColumnsCompared(column=left, op=op, other=right))
+
+
+def _inner_number(c: Chooser) -> Expression:
+    return Expression(column=ColumnRef(table="over", column=c.pick(_INNER_NUMBERS)))
+
+
+def _inner_tree(c: Chooser, *leaves: ConditionTree) -> ConditionTree:
+    """A group of the leaves given and of conditions on the inner columns, in any order."""
+    items: list[Condition | ConditionTree] = [*leaves, _inner_leaf(c)]
+    if c.chance(0.4):
+        op = c.pick([">", "<=", "!="])
+        rate = Expression(op="/", left=_inner_number(c), right=_inner_number(c))
+        items.append(ConditionTree(compared=NumbersCompared(expression=rate, op=op, value=2)))
+    if c.chance(0.4) or len(items) < 2:
+        items.append(_inner_leaf(c))
+    kind = c.pick(["any_of", "none_of", "all_of"])
+    tree = ConditionTree.model_validate({kind: items})
+    return ConditionTree(none_of=[tree]) if c.chance(0.2) else tree
+
+
+def over_condition_example(c: Chooser, kind: str | None = None) -> Example:
+    """Each player's purchases on each platform first, then counted by conditions on what
+    came of them."""
+    w = expression_world(c)
+    kind = kind or c.pick(OVER_CONDITION_KINDS)
+    feats = set(w.features) | {"over", f"over.condition.{kind}"}
+    inner = InnerQuery(
+        measures=[
+            Measure(table=PAY, aggregation="sum", column="amt", label="합"),
+            Measure(table=PAY, aggregation="count", label="건수"),
+            Measure(table=PAY, aggregation=c.pick(["min", "max"]), column="paid_on", label="첫날"),
+            Measure(table=PAY, aggregation="max", column="qty", label="최대"),
+        ],
+        dimensions=[
+            Dimension(table=PAY, column="player_id", label="대상"),
+            Dimension(table=PAY, column="platform", label="플랫폼"),
+            Dimension(table=PLAYERS, column="signup_on", label="가입일"),
+        ],
+        period=Period(start=date(2026, 7, 1), end=date(2026, 7, 31)) if c.chance(0.3) else None,
+    )
+    counted = Measure(table="over", aggregation="count", label="대상 수")
+    spec: dict[str, Any] = {"over": inner, "measures": [counted]}
+    dimensions: list[Dimension] = []
+
+    def one() -> ConditionTree:
+        """The condition the kind is of, alone or within a group."""
+        if kind not in ("columns", "days", "unlike"):
+            return _inner_tree(c)
+        pair = _inner_pair(c, kind)
+        return _inner_tree(c, pair) if c.chance(0.4) else pair
+
+    if kind == "case":
+        branches = [
+            CaseBranch(
+                when=c.pick([_inner_leaf(c), _inner_tree(c), _inner_pair(c, "days")]),
+                then=c.pick([_inner_number(c), Expression(number=c.pick([0, 1, 2]))]),
+            )
+            for _ in range(c.int(1, 2))
+        ]
+        chosen = Case(branches=branches, otherwise=c.pick([None, Expression(number=0)]))
+        spec["measures"].append(
+            Measure(
+                table="over",
+                aggregation=c.pick(["sum", "avg", "min", "max"]),
+                label="점수",
+                expression=Expression(case=chosen),
+            )
+        )
+    elif kind == "row_labels":
+        when = lambda: c.pick([_inner_leaf(c), _inner_tree(c), _inner_pair(c, "columns")])  # noqa: E731
+        dimensions.append(Dimension(table="over", label="구분", labels=_labels(c, when)))
+    elif kind == "own" or c.chance(0.4):
+        spec["measures"].append(counted.model_copy(update={"label": "곁", "filters": [one()]}))
+    else:
+        spec["filters"] = [one()]
+    if c.chance(0.4):
+        dimensions.append(Dimension(table="over", column="d1", label="플랫폼"))
+    if c.chance(0.25):
+        spec["filters"] = [*spec.get("filters", []), _inner_leaf(c)]
+    return Example(w, QuerySpec(answerable=True, dimensions=dimensions, **spec), feats)
+
+
 # Definition table measure.overall (D35): a figure beside the same figure over every row of
 # the question, or over each group of some of its dimensions; compared, made a figure of two
 # with the group's own, of conditions of its own; and its refusals, by both.

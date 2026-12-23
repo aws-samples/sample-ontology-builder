@@ -124,6 +124,7 @@ export default {
   },
   condition: {
     no_label: '그 밖에는 이름표 없음',
+    by_day: '{{time}}은(는) 시각이 있는 값이라 날짜만 {{day}}와(과) 비교했습니다.',
     no_value: '그 밖에는 값 없음',
     otherwise: '그 밖에는 {{value}}',
     next: '{{first}}, {{rest}}',

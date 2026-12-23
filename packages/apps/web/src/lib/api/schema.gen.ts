@@ -5855,8 +5855,9 @@ export interface components {
          * ColumnsCompared
          * @description Two columns of the same row compared with each other (definition table
          *     cond.columns): the row's value of one with its value of the other, both of one kind (a
-         *     number with a number, a text, a date or a time with one of its own type), as stored. A
-         *     row of no value on either side holds no comparison, `!=` none either.
+         *     number with a number, a text, a date or a time with one of its own type), as stored; a
+         *     time with a day, and two days written in two ways, by their days. A row of no value on
+         *     either side holds no comparison, `!=` none either.
          */
         ColumnsCompared: {
             /** @description 견주는 컬럼 (조건을 거는 행의 테이블, 또는 N:1 조인으로 닿는 테이블) */
@@ -6211,7 +6212,7 @@ export interface components {
             none_of: (components["schemas"]["Condition"] | components["schemas"]["ConditionTree"])[];
             /** @description 행마다 계산한 수를 숫자나 다른 식과 견주는 조건 */
             compared?: components["schemas"]["NumbersCompared"] | null;
-            /** @description 같은 행의 두 컬럼을 서로 견주는 조건 (수가 아닌 글자·날짜 컬럼도): 어느 쪽이든 값이 없는 행은 맞지 않는다 */
+            /** @description 같은 행의 두 컬럼을 서로 견주는 조건 (수가 아닌 글자·날짜 컬럼도, 시각과 날짜는 시각의 날짜로): 어느 쪽이든 값이 없는 행은 맞지 않는다 */
             columns?: components["schemas"]["ColumnsCompared"] | null;
             /** @description 그룹의 수치(measures의 순서)를 숫자나 다른 수치와 견주는 조건: 측정값의 labels에서만 */
             figure?: components["schemas"]["MeasureCompare"] | null;

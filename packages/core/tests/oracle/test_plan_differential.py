@@ -27,6 +27,7 @@ from oracle.generator import (
     INNER_KINDS,
     JOIN_DAY_KINDS,
     LIST_KINDS,
+    OVER_CONDITION_KINDS,
     OVERALL_KINDS,
     PAY,
     PAY_COPY,
@@ -50,6 +51,7 @@ from oracle.generator import (
     inner_example,
     joined_day_example,
     list_example,
+    over_condition_example,
     over_example,
     overall_example,
     partitioned_example,
@@ -587,6 +589,28 @@ def test_an_inner_query_of_its_own_answers_as_the_interpreter_counts(kind):
             wrong.append((i, out.kind, out.detail[:200]))
     print(kind, dict(kinds))
     if kind == "along":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", OVER_CONDITION_KINDS)
+def test_conditions_on_an_inner_result_s_columns_answer_as_the_interpreter_counts(kind):
+    """Definition table over.inner with cond.tree, cond.columns, expression.case and
+    dim.labels: the outer question's conditions on what the inner one made of each subject,
+    a time compared with a date by its day."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = over_condition_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned"):
+            wrong.append((i, out.kind, out.detail[:200]))
+    print(kind, dict(kinds))
+    if kind == "unlike":
         assert kinds["refused_both"] == n, dict(kinds)
     else:
         assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)

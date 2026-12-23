@@ -7,7 +7,7 @@ Synthetic data."""
 
 import sys
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
@@ -18,7 +18,7 @@ from core.query.plan.check import check_i1
 from core.query.plan.errors import PlanBug
 from core.query.plan.nodes import Filter, InnerRows, Keep, Limit, consumed, walk
 from core.query.plan.resolve import resolve
-from core.query.spec import QuerySpec
+from core.query.spec import ConditionTree, QuerySpec
 from core.query.untold_values import spec_conditions
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -518,8 +518,8 @@ def test_outer_conditional_gap_preserves_direction_ties_and_missing_values():
 def test_outer_case_validates_the_compared_inner_columns():
     reference = {"table": "over", "column": "m0"}
     for other, code in (
-        ({"table": "over", "column": "m8"}, "column.unknown"),
-        ({"table": "club.members", "column": "city"}, "path.none"),
+        ({"table": "over", "column": "m8"}, "spec.over_measure"),
+        ({"table": "club.members", "column": "city"}, "spec.over_measure"),
         ({"table": "over", "column": "d1"}, "compare.unlike"),
     ):
         case = {
@@ -540,3 +540,176 @@ def test_outer_case_validates_the_compared_inner_columns():
         with pytest.raises(PlanRefusal) as err:
             compile_plan(KNOWN, spec, today_is=T)
         assert err.value.code == code
+
+
+LOANS = table(
+    "lib.loans",
+    [
+        column("loan_id", "string", "identifier"),
+        column("branch", "string", "code", values=["A", "B"]),
+        column("due_day", "date", "attribute"),
+    ],
+    role="dimension",
+    key_columns=["loan_id"],
+    key_verified=True,
+)
+SCANS = table(
+    "lib.scans",
+    [
+        column("scan_id", "string", "identifier"),
+        column("loan_id", "string", "identifier"),
+        column("scan_at", "timestamp", "time"),
+    ],
+    key_columns=["scan_id"],
+    key_verified=True,
+)
+LIBRARY = snapshot([LOANS, SCANS], [join("lib.scans", "lib.loans", ("loan_id", "loan_id"))])
+AT = datetime.fromisoformat
+RETURNED = {
+    "lib.loans": [
+        ("l1", "A", date(2026, 7, 4)),
+        ("l2", "A", date(2026, 7, 4)),
+        ("l3", "B", date(2026, 7, 4)),
+        ("l4", "B", None),
+        ("l5", "B", date(2026, 7, 1)),
+    ],
+    "lib.scans": [
+        ("s1", "l1", AT("2026-07-04T21:30:00")),  # the due day, in its evening: in time
+        ("s2", "l1", AT("2026-07-06T09:00:00")),  # scanned again later: the first counts
+        ("s3", "l2", AT("2026-07-05T00:00:00")),  # the next day's first instant: late
+        ("s4", "l3", AT("2026-07-03T10:00:00")),
+        ("s5", "l4", AT("2026-07-09T10:00:00")),  # no due day: neither
+        ("s6", "l5", AT("2026-07-02T08:00:00")),  # late
+    ],
+}
+LATE = {
+    "columns": {
+        "column": {"table": "over", "column": "m0"},
+        "op": ">",
+        "other": {"table": "over", "column": "d1"},
+    }
+}
+
+
+def returns(*measures: dict, **outer_fields) -> QuerySpec:
+    """A question over each loan's first scan, with the day it was due and its branch."""
+    first = {"table": "lib.scans", "column": "scan_at", "aggregation": "min", "label": "first"}
+    names = {"loan": "loan_id", "due": "due_day", "branch": "branch"}
+    return QuerySpec.model_validate(
+        {
+            "answerable": True,
+            "measures": list(measures),
+            "over": {
+                "measures": [first],
+                "dimensions": [
+                    {"table": "lib.loans", "column": c, "label": label}
+                    for label, c in names.items()
+                ],
+            },
+            **outer_fields,
+        }
+    )
+
+
+def returned(s: QuerySpec):
+    planned = compile_plan(LIBRARY, s, today_is=T)
+    got, _ = answer_rows(planned, _ran(loaded(LIBRARY, RETURNED), planned.sql))
+    from oracle.engine import differ
+
+    counted = differ(LIBRARY, s, RETURNED)
+    assert counted.kind == "match", (counted.kind, counted.detail)
+    return planned, sorted((tuple(r) for r in got), key=repr)
+
+
+COUNTED = {"table": "over", "aggregation": "count", "label": "loans"}
+
+
+def test_the_subjects_whose_two_inner_figures_compare_so_are_kept():
+    # Loans first scanned after the day they were due: a condition between two columns of
+    # the inner result, a time and a day, the time by its day (l1 came back that evening).
+    planned, rows = returned(returns(COUNTED, filters=[LATE]))
+    assert rows == [(2,)]
+    said = [n for n in planned.notes if n.code == "condition.by_day"]
+    assert [n.params for n in said] == [{"time": "안쪽 결과.first", "day": "안쪽 결과.due"}]
+    # Of each branch, beside every loan of it: the figure's own condition, and what is not so.
+    late = {**COUNTED, "label": "late", "filters": [LATE]}
+    other = {**COUNTED, "label": "not late", "filters": [{"none_of": [LATE]}]}
+    by = [{"table": "over", "column": "d2", "label": "branch"}]
+    _, rows = returned(returns(COUNTED, late, other, dimensions=by))
+    assert rows == [("A", 2, 1, 1), ("B", 3, 1, 2)]
+
+
+def test_a_tree_of_an_outer_question_reads_its_inner_columns_whatever_table_is_beside_them():
+    # The inner position names the column: the inner's own table written beside it is not read.
+    beside = {
+        "any_of": [
+            {
+                "columns": {
+                    "column": {"table": "lib.scans", "column": "m0"},
+                    "op": ">",
+                    "other": {"table": "lib.loans", "column": "d1"},
+                }
+            },
+            {"table": "lib.loans", "column": "d1", "op": "is null"},
+        ]
+    }
+    planned, rows = returned(returns(COUNTED, filters=[beside]))
+    assert rows == [(3,)]
+    ignored = [n.params["table"] for n in planned.notes if n.code == "over.table_ignored"]
+    assert sorted(set(ignored)) == ["lib.loans", "lib.scans"]
+
+
+def test_the_subjects_are_labelled_by_their_inner_figures_and_counted_by_label():
+    # What a first question makes of each loan, sorted into the question's own words.
+    labels = {
+        "branches": [
+            {"when": LATE, "label": "late"},
+            {"when": {"table": "over", "column": "d1", "op": "is null"}, "label": "no due day"},
+        ],
+        "otherwise": "in time",
+    }
+    by = [{"table": "over", "label": "state", "labels": labels}]
+    planned, rows = returned(returns(COUNTED, dimensions=by))
+    assert rows == [("in time", 2), ("late", 2), ("no due day", 1)]
+    assert [n.code for n in planned.notes].count("condition.by_day") == 1
+    # The groups of one label only, by another of its breakdowns.
+    by.append({"table": "over", "column": "d2", "label": "branch"})
+    kept = [{"table": "over", "column": "d1", "op": "is not null"}]
+    _, rows = returned(returns(COUNTED, dimensions=by, filters=kept))
+    assert rows == [("in time", "A", 1), ("in time", "B", 1), ("late", "A", 1), ("late", "B", 1)]
+
+
+def test_a_number_of_the_inner_result_is_compared_and_chosen_by_its_other_columns():
+    # A figure computed on each inner row and compared: members who paid over 2 a minute.
+    paid, minutes = ({"column": {"table": "over", "column": c}} for c in ("m0", "m1"))
+    rate = {"op": "/", "left": paid, "right": minutes}
+    dear = {"compared": {"expression": rate, "op": ">", "value": 2}}
+    _, rows = answered(over(PAID, MINUTES, outer=[COUNTED], filters=[]).model_copy(
+        update={"filters": [ConditionTree.model_validate(dear)]}
+    ))  # fmt: skip
+    assert rows == [(1,)]  # b: 300 over 20; a: 100 over 80, c: 90 over 90, d has no minutes
+
+
+def test_a_tree_of_an_outer_question_naming_no_inner_column_is_refused_with_the_form():
+    strange = {"columns": {**LATE["columns"], "other": {"table": "lib.loans", "column": "due_day"}}}
+    labels = {"branches": [{"when": strange, "label": "late"}]}
+    for fields, code, what in (
+        ({"filters": [strange]}, "spec.over_measure", "조건 due_day"),
+        ({"dimensions": [{"table": "over", "label": "state", "labels": labels}]},
+         "spec.over_dimension", "state"),
+    ):  # fmt: skip
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(LIBRARY, returns(COUNTED, **fields), today_is=T)
+        assert refused.value.code == code and refused.value.params["what"] == what
+        assert "d1" in refused.value.params["hint"]
+
+
+def test_a_tree_inside_the_inner_query_goes_to_another_path_as_before():
+    tree = {"none_of": [{"table": "lib.loans", "column": "branch", "op": "=", "value": "A"}]}
+    spec = returns(COUNTED)
+    inner = spec.over.model_dump()
+    inner["measures"][0]["filters"] = [tree]
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(LIBRARY, returns(COUNTED, over=inner), today_is=T)
+    assert refused.value.code == "plan.unplanned"
+    assert refused.value.params == {"field": "over.measures[0]"}

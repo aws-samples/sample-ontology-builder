@@ -622,8 +622,9 @@ class NumbersCompared(BaseModel):
 class ColumnsCompared(BaseModel):
     """Two columns of the same row compared with each other (definition table
     cond.columns): the row's value of one with its value of the other, both of one kind (a
-    number with a number, a text, a date or a time with one of its own type), as stored. A
-    row of no value on either side holds no comparison, `!=` none either."""
+    number with a number, a text, a date or a time with one of its own type), as stored; a
+    time with a day, and two days written in two ways, by their days. A row of no value on
+    either side holds no comparison, `!=` none either."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -660,8 +661,8 @@ class ConditionTree(BaseModel):
     )
     columns: ColumnsCompared | None = Field(
         default=None,
-        description="같은 행의 두 컬럼을 서로 견주는 조건 (수가 아닌 글자·날짜 컬럼도): "
-        "어느 쪽이든 값이 없는 행은 맞지 않는다",
+        description="같은 행의 두 컬럼을 서로 견주는 조건 (수가 아닌 글자·날짜 컬럼도, 시각과 "
+        "날짜는 시각의 날짜로): 어느 쪽이든 값이 없는 행은 맞지 않는다",
     )
     figure: MeasureCompare | None = Field(
         default=None,

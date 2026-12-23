@@ -117,6 +117,7 @@ export default {
   },
   condition: {
     no_label: 'それ以外はラベルなし',
+    by_day: '{{time}}は時刻を含む値のため、日付だけを{{day}}と比較しました。',
     no_value: 'それ以外は値なし',
     otherwise: 'それ以外は{{value}}',
     next: '{{first}}、{{rest}}',

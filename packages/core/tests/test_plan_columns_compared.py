@@ -5,7 +5,7 @@ the interpreter (tests/oracle), a row of no value on either side in no compariso
 columns of different kinds refused by code."""
 
 import sys
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -197,6 +197,96 @@ def test_two_columns_of_different_kinds_are_refused_by_code():
     )
     # The interpreter refuses it by the same code.
     assert (unlike.kind, unlike.detail) == ("refused_both", "compare.unlike")
+
+
+# One arrival, written as many warehouses do: a day due, the moment it came, and the same
+# as texts of two forms, one of them measured by its samples and one not.
+ARRIVALS = table(
+    "net.arrivals",
+    [
+        column("arrival_id", "string", "identifier"),
+        column("due_on", "date", "time"),
+        column("came_at", "timestamp", "time"),
+        column("due_text", "string", "time", values=["20260704", "20260705"]),
+        column("came_text", "string", "time", values=["2026-07-04", "2026-07-06"]),
+        column("scan_text", "string", "time", values=["2026-07-04 21:30:00"]),
+        column("scan_code", "string", "time", values=["20260704213000"]),
+        column("note_day", "string", "time"),
+    ],
+    key_columns=["arrival_id"],
+    key_verified=True,
+)
+CAME = {
+    "net.arrivals": [
+        # In time: due the 4th, come that evening.
+        ("a1", D("2026-07-04"), datetime(2026, 7, 4, 21, 30), "20260704", "2026-07-04",
+         "2026-07-04 21:30:00", "20260704213000", "20260704"),
+        # Late: two days after.
+        ("a2", D("2026-07-04"), datetime(2026, 7, 6, 0, 0), "20260704", "2026-07-06",
+         "2026-07-06 00:00:00", "20260706000000", "2026-07-06"),
+        # A day before it was due.
+        ("a3", D("2026-07-05"), datetime(2026, 7, 4, 9, 0), "20260705", "2026-07-04",
+         "2026-07-04 09:00:00", "20260704090000", "20260704"),
+        # No arrival yet.
+        ("a4", D("2026-07-05"), None, "20260705", None, None, None, None),
+    ],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "said"),
+    [
+        ("came_at", "due_on", True),  # a time and a day
+        ("came_at", "due_text", True),  # a time and a text day
+        ("scan_text", "due_on", True),  # a text time and a day
+        ("scan_code", "due_text", True),  # a text time and a text day, two forms
+        ("came_text", "due_on", False),  # a text day and a day
+        ("came_text", "due_text", False),  # text days of two forms
+        ("note_day", "due_text", False),  # one of a form not measured
+    ],
+)
+def test_a_time_with_a_day_and_days_written_in_two_ways_are_compared_by_their_days(
+    left, right, said
+):
+    known = snapshot([ARRIVALS], [])
+
+    def days(op: str, a: str, b: str) -> tuple[int, list]:
+        asked = spec(
+            measures=[{"table": "net.arrivals", "aggregation": "count", "label": "n"}],
+            filters=[columns(a, op, b, "net.arrivals")],
+        )
+        asked.filters[0].columns.column.table = "net.arrivals"
+        planned = compile_plan(known, asked, today_is=T)
+        got, _ = answer_rows(planned, _ran(loaded(known, CAME), planned.sql))
+        counted = differ(known, asked, CAME)
+        assert counted.kind == "match", (counted.kind, counted.detail)
+        return got[0][0], [n.params for n in planned.notes if n.code == "condition.by_day"]
+
+    # a1 came on the day it was due, a2 after it, a3 before it; a4 has not come.
+    kept = [(op, days(op, left, right)[0]) for op in ("=", ">", "<", ">=", "<=", "!=")]
+    assert kept == [("=", 1), (">", 1), ("<", 1), (">=", 2), ("<=", 2), ("!=", 2)]
+    assert days("<", right, left)[0] == 1  # either side the time's
+    named = [{"time": f"arrivals.{left}", "day": f"arrivals.{right}"}]
+    assert days(">", left, right)[1] == (named if said else [])
+    assert days("<", right, left)[1] == (named if said else [])
+
+
+@pytest.mark.parametrize(
+    ("left", "right"), [("scan_text", "came_at"), ("scan_text", "scan_code"), ("came_at", "note")]
+)
+def test_two_times_written_in_two_ways_and_a_time_with_a_plain_text_are_refused(left, right):
+    note = column("note", "string", "other")
+    known = snapshot([ARRIVALS.model_copy(update={"columns": [*ARRIVALS.columns, note]})], [])
+    asked = spec(
+        measures=[{"table": "net.arrivals", "aggregation": "count", "label": "n"}],
+        filters=[columns(left, ">", right, "net.arrivals")],
+    )
+    asked.filters[0].columns.column.table = "net.arrivals"
+    with pytest.raises(PlanRefusal) as found:
+        compile_plan(known, asked, today_is=T)
+    assert found.value.code == "compare.unlike"
+    rows = {"net.arrivals": [(*r, "x") for r in CAME["net.arrivals"]]}
+    assert differ(known, asked, rows).kind == "refused_both"
 
 
 def test_a_column_not_in_the_catalog_or_no_join_reaches_is_refused_as_a_filter_s_is():

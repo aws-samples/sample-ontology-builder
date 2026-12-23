@@ -118,6 +118,7 @@ export default {
   },
   condition: {
     no_label: 'no label otherwise',
+    by_day: '{{time}} includes a time of day, so only its date was compared with {{day}}.',
     no_value: 'no value otherwise',
     otherwise: '{{value}} otherwise',
     next: '{{first}}, {{rest}}',

@@ -127,7 +127,7 @@ def _as_counted(snapshot: KnowledgeSnapshot, base: Measure, name: str) -> object
     return own.get(name, value)
 
 
-def _trees(spec: QuerySpec, *, outer_expressions: bool = False) -> list[SpecPath]:
+def _trees(spec: QuerySpec) -> list[SpecPath]:
     """Where a spec writes a condition tree or labels (definition table cond.tree,
     dim.labels, measure.labels), or a case in a number computed on the row
     (expression.case)."""
@@ -137,7 +137,7 @@ def _trees(spec: QuerySpec, *, outer_expressions: bool = False) -> list[SpecPath
             found.append(f"measures[{i}].filters")
         if m.labels is not None:
             found.append(f"measures[{i}].labels")
-        if m.expression is not None and _cased(m.expression) and not outer_expressions:
+        if m.expression is not None and _cased(m.expression):
             found.append(f"measures[{i}].expression")
     found += [f"dimensions[{i}].labels" for i, d in enumerate(spec.dimensions) if d.labels]
     return found
@@ -190,18 +190,15 @@ def _outer_entity_list(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> bool:
     )
 
 
-def _unplanned(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, outer_entity_list: bool, question: str | None
-) -> None:
+def _unplanned(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None) -> None:
     labels_checked(spec)
     inner = spec.over
-    # An outer measure reads the typed columns of the inner result. Its numeric
-    # CASE selects a value on each of those rows before the outer aggregation.
-    # Filters and labels have their own checks.
-    outer_expressions = inner is not None and not (spec.funnel or spec.during or spec.top_share)
-    trees = _trees(spec, outer_expressions=outer_expressions)
+    trees = _trees(spec)
     if inner is not None:
-        if outer_entity_list and not (spec.during or spec.top_share or spec.funnel):
+        if not (spec.funnel or spec.during or spec.top_share):
+            # An outer question reads the typed columns of the inner result, a table's rows
+            # to it: its trees, cases and labels are conditions on each of those rows
+            # (cond.tree), as a table's are.
             trees = []
         # The inner query binds each row's numeric CASE before its aggregate. Its
         # result can feed ordinary outer aggregates. Keep approximate percentiles
@@ -300,7 +297,7 @@ def _resolved(
         # readings of one spec, refused by both compilers alike.
         raise ResolveError("spec.parts_answerable")
     outer_entity_list = _outer_entity_list(snapshot, spec)
-    _unplanned(snapshot, spec, outer_entity_list, question)
+    _unplanned(snapshot, spec, question)
     _populations_stated(spec, question)
     for code, values in reading_problems(snapshot, spec):
         raise ResolveError(code, **values)
@@ -532,21 +529,24 @@ _WHOLE = frozenset({"TINYINT", "SMALLINT", "INTEGER", "BIGINT"})
 
 
 def _inner_column(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) -> ColumnKnowledge:
-    """An inner result's column as the outer question reads it: its type, and a date of
-    the counted rows (a breakdown on one, a first or last day of one) still a date, written
-    as its column writes days, so the outer question may bucket it (new subjects by their
-    first day, as phase 1 answered)."""
+    """An inner result's column as the outer question reads it: its type, the inner figure's
+    own label (what the notes call it, not its position), and a date of the counted rows
+    (a breakdown on one, a first or last day of one) still a date, written as its column
+    writes days, so the outer question may bucket it (new subjects by their first day, as
+    phase 1 answered)."""
     found = _OVER_COLUMN.match(column)
     assert found is not None
     index = int(found[2])
     source: tuple[str | None, str | None] = (None, None)
     if found[1] == "d":
         d = inner.dimensions[index]
+        label = d.label
         if d.time_grain:
-            return ColumnKnowledge(name=column, type="date", role="time")
+            return ColumnKnowledge(name=column, type="date", role="time", label=label)
         source = (d.table, d.column)
     else:
         m = inner.measures[index]
+        label = m.label
         metric = _metric(snapshot, m.metric) if m.metric else None
         agg = metric.aggregation if metric else m.aggregation
         if agg in ("min", "max", "first", "last"):
@@ -558,8 +558,10 @@ def _inner_column(snapshot: KnowledgeSnapshot, inner: QuerySpec, column: str) ->
         else None
     )
     if known is not None and _is_time(known):
-        return known.model_copy(update={"name": column, "partition_key": False})
-    return ColumnKnowledge(name=column, type=_inner_type(snapshot, inner, column), role="dimension")
+        update = {"name": column, "label": label, "partition_key": False}
+        return known.model_copy(update=update)
+    kind = _inner_type(snapshot, inner, column)
+    return ColumnKnowledge(name=column, type=kind, role="dimension", label=label)
 
 
 # Of the outer figures made after aggregating that are not of two (D20): a share of the

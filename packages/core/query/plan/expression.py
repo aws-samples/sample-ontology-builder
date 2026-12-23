@@ -171,14 +171,15 @@ def columns_compared(
     snapshot: KnowledgeSnapshot, counted: str, x: ColumnsCompared, field: str
 ) -> BoundCompared:
     """Two columns of a row of `counted` compared (definition table cond.columns), each
-    reached as a filter's column is (its own table, or one an N:1 join reaches), both of one
-    kind (value_kind): Trino compares no text with a number nor a date with a text
-    (TYPE_MISMATCH), so one of another kind is refused as a figure of another kind is."""
+    reached as a filter's column is (its own table, or one an N:1 join reaches), as stored
+    where both are of one kind (value_kind) and by their days where they hold days written
+    apart (compared_by_day): Trino compares no text with a number nor a date with a text
+    (TYPE_MISMATCH), so any other pair is refused as a figure of another kind is."""
     left = _reached(
         snapshot, counted, x.column.table, x.column.column, via=x.column.via, field=field
     )
     right = _reached(snapshot, counted, x.other.table, x.other.column, via=x.other.via, field=field)
-    if value_kind(left.type) != value_kind(right.type):
+    if not _written_alike(left, right) and not _by_day(left, right):
         raise ResolveError(
             "compare.unlike",
             measure=left.label or left.name,
@@ -186,6 +187,53 @@ def columns_compared(
             other=right.label or right.name,
         )
     return BoundCompared(left, x.op, right, written="columns")
+
+
+def _written_alike(a: BoundColumn, b: BoundColumn) -> bool:
+    """Whether two columns' stored values compare as they are: of one kind, and two text
+    dates of one form ('20260704' and '2026-07-04' are not)."""
+    forms = {a.form, b.form} - {None}
+    return value_kind(a.type) == value_kind(b.type) and len(forms) < 2
+
+
+def _moment(c: BoundColumn) -> str | None:
+    """What a column's values are of time: a "date" or a "timestamp", a text date by the
+    form it writes (one not measured is read as days, as a bucket of it is); None: neither."""
+    if (kind := value_kind(c.type)) in ("date", "timestamp"):
+        return kind
+    if c.form is None:
+        return None
+    return "timestamp" if c.form in ("iso_time", "compact_time") else "date"
+
+
+def _by_day(a: BoundColumn, b: BoundColumn) -> bool:
+    moments = {_moment(a), _moment(b)}
+    if moments == {"date", "timestamp"}:
+        return True
+    return moments == {"date"} and not _written_alike(a, b)
+
+
+def compared_by_day(c: BoundCompared) -> bool:
+    """Whether two columns compared are read by their days (definition table cond.columns):
+    a time and a day, or two days written in two ways. A parcel due on the 4th and handed
+    over that day at 21:00 is in time; compared as the stored values the day is its first
+    instant, and every hour of it would be late."""
+    if c.written != "columns":
+        return False
+    assert isinstance(c.left, BoundColumn) and isinstance(c.right, BoundColumn)
+    return _by_day(c.left, c.right)
+
+
+def time_by_day(c: BoundCompared) -> tuple[BoundColumn, BoundColumn] | None:
+    """The time and the day of two columns compared by their days, the time first; None
+    where neither holds a time of day the other has not."""
+    if not compared_by_day(c):
+        return None
+    a, b = c.left, c.right
+    assert isinstance(a, BoundColumn) and isinstance(b, BoundColumn)
+    if _moment(a) == _moment(b):
+        return None
+    return (a, b) if _moment(a) == "timestamp" else (b, a)
 
 
 def value_kind(type_: str) -> str:

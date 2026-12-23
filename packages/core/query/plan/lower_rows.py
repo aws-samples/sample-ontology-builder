@@ -26,6 +26,7 @@ from core.query.plan.bound import (
     ParentRule,
 )
 from core.query.plan.errors import PlanBug, ResolveError
+from core.query.plan.expression import compared_by_day
 from core.query.plan.lower_values import (
     _UNIT_SECONDS,
     _moment,
@@ -217,9 +218,10 @@ _COMPARED = {
 def condition(q: _Query, c: BoundCondition) -> exp.Expr:
     """A condition on the row as SQL (definition table cond.tree): a column's, compare's or
     a code set's (in_code_set); numbers computed on the row compared, a row of no number on
-    either side kept by none (`!=` neither); every one of a group's (all_of), any (any_of),
-    or none: NOT of any, COALESCEd to FALSE, so that a row any one of them is unknown on is
-    in it, as each condition holds or does not (a NULL row in a complement's, §2.3)."""
+    either side kept by none (`!=` neither), or two of its columns, by their days where they
+    write them apart (cond.columns); every one of a group's (all_of), any (any_of), or none:
+    NOT of any, COALESCEd to FALSE, so that a row any one of them is unknown on is in it, as
+    each condition holds or does not (a NULL row in a complement's, §2.3)."""
     if isinstance(c, BoundPredicate):
         return in_code_set(q, c) if c.code_set is not None else compare(c, q.ref(c.column))
     if isinstance(c, BoundCompared):
@@ -229,6 +231,9 @@ def condition(q: _Query, c: BoundCondition) -> exp.Expr:
 
         left = expression_sql(q.ref, c.left, inner)
         right = expression_sql(q.ref, c.right, inner)
+        if compared_by_day(c):
+            assert isinstance(c.left, BoundColumn) and isinstance(c.right, BoundColumn)
+            left, right = as_day(c.left, left), as_day(c.right, right)
         return _COMPARED[c.op](this=left, expression=right)
     if isinstance(c, BoundTree):
         items = [condition(q, x) for x in c.items]

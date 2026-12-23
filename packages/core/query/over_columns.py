@@ -6,9 +6,22 @@ inner column it most likely means, so the second reading fixes it in one step ra
 than guessing again."""
 
 import re
+from collections.abc import Iterator
+from typing import Any
+
+from pydantic import BaseModel
 
 from core.query.notes import Note, note
-from core.query.spec import Condition, ConditionTree, Dimension, InnerQuery, QuerySpec
+from core.query.spec import (
+    Condition,
+    ConditionTree,
+    Dimension,
+    InnerQuery,
+    Labels,
+    Measure,
+    QuerySpec,
+    condition_columns,
+)
 
 _OUTPUT = re.compile(r"^([dm])(\d+)$")
 # What an outer query names its inner result's columns by (d0, m0): the spec's words.
@@ -76,17 +89,42 @@ def _meant(over: InnerQuery, table: str | None, column: str | None, label: str) 
     return ""
 
 
+def _in_labels(labels: Labels | None) -> list[tuple[str, str]]:
+    """(table, column) of each column the conditions of a breakdown's labels read."""
+    return [c for b in (labels.branches if labels else []) for c in condition_columns(b.when)]
+
+
+def _computed(m: Measure) -> list[tuple[str, str]]:
+    """(table, column) of each column an outer measure reads but its own `column` and its
+    conditions on one: those of its trees and of the number it computes on each row."""
+    found = [c for f in m.filters if isinstance(f, ConditionTree) for c in condition_columns(f)]
+    return found + (m.expression.columns() if m.expression else [])
+
+
+def _nested_columns(spec: QuerySpec) -> Iterator[tuple[str, str, str, tuple[str, str]]]:
+    """Every column an outer question reads inside a tree, labels or a number of the row:
+    (code, what, kind, its table and column)."""
+    for d in spec.dimensions:
+        for column in _in_labels(d.labels):
+            yield "spec.over_dimension", d.label, "기준", column
+    for m in spec.measures:
+        for column in _computed(m):
+            yield "spec.over_measure", m.label, "측정값", column
+    for c in spec.filters:
+        for column in condition_columns(c) if isinstance(c, ConditionTree) else []:
+            yield "spec.over_measure", f"조건 {column[1]}", "조건", column
+
+
 def misnamed_over_columns(spec: QuerySpec) -> list[Note]:
     """OverColumnMisnamed for the first outer column of an over query (a dimension's, a
-    measure's value, order or condition, a condition's) that is not one of the inner
+    measure's value, order or condition, a condition's, or one a tree, labels or a number
+    of the row reads) that is not one of the inner
     rows': the columns the over query reads, and only those. A table stated beside one it
     reads is not read (a count with another table named counts the inner rows): said,
     each such field a note (over.table_ignored), never ignored in silence."""
     over = spec.over
     if over is None or not over.measures:
         return []  # an inner query of no measures is refused as such (over.measures)
-    # A tree or labels is not planned on an over query (plan.unplanned): left as written,
-    # for the plan to refuse by that, never read here as a column misnamed.
     for d in spec.dimensions:
         if d.labels is None and not _named(over, d.column):
             hint = _meant(over, d.table, d.column, d.label)
@@ -112,20 +150,43 @@ def misnamed_over_columns(spec: QuerySpec) -> list[Note]:
             raise OverColumnMisnamed(
                 "spec.over_measure", what, "조건", c.table or "", c.column or "", hint
             )
+    nested = list(_nested_columns(spec))
+    for code, what, kind, (table, column) in nested:
+        if not _named(over, column):
+            hint = _meant(over, table, column, "")
+            raise OverColumnMisnamed(code, what, kind, table, column, hint)
     stated = [
-        *((d.label, d.table) for d in spec.dimensions),
+        *((d.label, d.table) for d in spec.dimensions if d.labels is None),
         *(
             (m.label, m.table)
             for m in spec.measures
             if m.derive is None and m.metric is None and m.labels is None
         ),
         *((f"조건 {c.column} {c.op}", c.table) for c in conditions),
+        *dict.fromkeys((what, table) for _, what, _, (table, _) in nested),
     ]
     return [
         note("over.table_ignored", what=what, table=table)
         for what, table in stated
         if table and table != "over"
     ]
+
+
+def _nested_on_inner[M: BaseModel](over: InnerQuery, x: M) -> M:
+    """A tree, labels or a number of the row with every column it names by an inner position
+    read on "over", whatever table is written beside it."""
+
+    def read(value: Any) -> Any:
+        if isinstance(value, list):
+            return [read(v) for v in value]
+        if not isinstance(value, dict):
+            return value
+        found = {k: read(v) for k, v in value.items()}
+        column = found.get("column")
+        named = isinstance(column, str) and "table" in found and _named(over, column)
+        return {**found, "table": "over"} if named else found
+
+    return type(x).model_validate(read(x.model_dump()))
 
 
 def as_inner_columns(spec: QuerySpec) -> QuerySpec:
@@ -138,16 +199,20 @@ def as_inner_columns(spec: QuerySpec) -> QuerySpec:
         return spec
 
     def own(x):
-        # A tree, or a dimension of labels (no column), as written: plan.unplanned.
-        if isinstance(x, ConditionTree) or not _named(over, x.column):
-            return x
-        return x.model_copy(update={"table": "over"})
+        if isinstance(x, ConditionTree):
+            return _nested_on_inner(over, x)
+        if isinstance(x, Dimension) and x.labels is not None:
+            labels = _nested_on_inner(over, x.labels)
+            return x.model_copy(update={"table": "over", "labels": labels})
+        return x.model_copy(update={"table": "over"}) if _named(over, x.column) else x
 
     def counted(m):
         if m.metric is not None or m.derive is not None or m.labels is not None:
             return m
         kept = m.model_copy(update={"table": "over"}) if m.column is None else own(m)
-        return kept.model_copy(update={"filters": [own(c) for c in m.filters]})
+        number = _nested_on_inner(over, m.expression) if m.expression is not None else None
+        filters = [own(c) for c in m.filters]
+        return kept.model_copy(update={"filters": filters, "expression": number})
 
     return spec.model_copy(
         update={

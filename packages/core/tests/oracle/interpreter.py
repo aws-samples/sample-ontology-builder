@@ -34,6 +34,8 @@ from fractions import Fraction
 from functools import cmp_to_key
 from typing import Any, NamedTuple
 
+from pydantic import BaseModel
+
 import core.query.spec as contract
 from core.analysis.interpret import Filter
 from core.knowledge.model import (
@@ -1111,28 +1113,69 @@ def _kind(type_: str) -> str:
     return "boolean" if t.startswith("boolean") else t
 
 
+_DAY_FORMS = {
+    "iso day": _ISO_DAY,
+    "iso time": _ISO_TIME,
+    "compact day": _COMPACT_DAY,
+    "compact time": _COMPACT_TIME,
+}
+_TIME_FORMS = ("timestamp", "iso time", "compact time")
+
+
+def _day_form(data: Data, ref: contract.ColumnRef) -> str | None:
+    """D36b: how a column writes the days or times it holds: its type, or a text date's
+    form as its newest partition or its samples show it ("day": not measured, read as
+    days). None: it holds neither."""
+    t, c = data.table(ref.table), data.column(ref.table, ref.column)
+    if (kind := _kind(c.type)) in ("date", "timestamp"):
+        return kind
+    if kind != "text" or c.role != "time":
+        return None
+    newest = t.latest_partition.get(c.name)
+    seen = [newest] if newest else [v for v in c.values if v]
+    for name, form in _DAY_FORMS.items():
+        if seen and all(form.match(v) for v in seen):
+            return name
+    return None if newest else "day"
+
+
+def _by_day(data: Data, x: contract.ColumnsCompared) -> bool:
+    """D36b: whether two columns compared are read by the day each falls on: a time and a
+    day, or days written in two ways. Refused (compare.unlike): two times written in two
+    ways, or columns of two kinds."""
+    a, b = _day_form(data, x.column), _day_form(data, x.other)
+    if a and b and (a in _TIME_FORMS) != (b in _TIME_FORMS):
+        return True
+    if a and b and a != b and a not in _TIME_FORMS:
+        return True
+    left, right = (data.column(r.table, r.column).type for r in (x.column, x.other))
+    if _kind(left) != _kind(right) or (a and b and a != b):
+        raise Undefined("compare.unlike", f"{left} with {right}")
+    return False
+
+
 def _columns_kinds(data: Data, items: Iterable[Written]) -> None:
-    """D36b: two columns compared are of one kind wherever they are written, whether or not
-    any row is read (refused, compare.unlike)."""
+    """D36b: two columns compared can be, wherever they are written, whether or not any row
+    is read (refused, compare.unlike)."""
     for c in items:
         for x in _leaves(c):
             if isinstance(x, contract.ColumnsCompared):
-                a = data.column(x.column.table, x.column.column).type
-                b = data.column(x.other.table, x.other.column).type
-                if _kind(a) != _kind(b):
-                    raise Undefined("compare.unlike", f"{a} with {b}")
+                _by_day(data, x)
 
 
 def _columns_holds(data: Data, table: str, row: dict, x: contract.ColumnsCompared) -> bool:
     """D36b (cond.columns): the row's value of one column compared with its value of
-    another, as stored, both of one kind (else refused, compare.unlike); no value on either
-    side, no comparison (`!=` too). Numbers exact unless one is a double."""
+    another, as stored, both of one kind (else refused, compare.unlike), or by the day each
+    falls on (_by_day); no value on either side, no comparison (`!=` too). Numbers exact
+    unless one is a double."""
     a_col = data.column(x.column.table, x.column.column)
     b_col = data.column(x.other.table, x.other.column)
-    if _kind(a_col.type) != _kind(b_col.type):
-        raise Undefined("compare.unlike", f"{a_col.type} with {b_col.type}")
-    a = _comparable(a_col, data.value(table, row, x.column.table, x.column.column, x.column.via))
-    b = _comparable(b_col, data.value(table, row, x.other.table, x.other.column, x.other.via))
+    a = data.value(table, row, x.column.table, x.column.column, x.column.via)
+    b = data.value(table, row, x.other.table, x.other.column, x.other.via)
+    if _by_day(data, x):
+        a, b = day(a), day(b)
+    else:
+        a, b = _comparable(a_col, a), _comparable(b_col, b)
     if a is None or b is None:
         return False
     if isinstance(a, float) or isinstance(b, float):
@@ -1305,7 +1348,9 @@ def _with_trees(spec: QuerySpec) -> QuerySpec:
     define, the shapes the definitions do not cover with them yet (not covered), and each
     list's all_of read as its conditions (D36)."""
     dims = [*spec.dimensions, *(spec.over.dimensions if spec.over else [])]
-    inner = spec.over is not None and _treed(spec.over.measures, [])
+    inner = spec.over is not None and (
+        _treed(spec.over.measures, []) or any(d.labels for d in spec.over.dimensions)
+    )
     if not _treed(spec.measures, spec.filters) and not any(d.labels for d in dims) and not inner:
         return spec
     for d in spec.dimensions:
@@ -1339,15 +1384,10 @@ def _with_trees(spec: QuerySpec) -> QuerySpec:
     ]
     if any(x in labelled for x in used if x is not None):
         raise Undefined("labels.as_figure", "a label is no figure")
+    # An outer question reads the inner result as it reads a table: its trees, cases and
+    # labels are of those rows. Inside the inner query they are not covered yet.
     if (
-        (
-            spec.over is not None
-            and (
-                inner
-                or any(d.labels for d in dims)
-                or _treed(spec.measures, spec.filters, cases=False)
-            )
-        )
+        inner
         or spec.funnel is not None
         or spec.during is not None
         or spec.top_share is not None
@@ -3655,7 +3695,10 @@ def shown_as_percent(
         if not (0 <= of < len(measures) and 0 <= other < len(measures)):
             return False
         return _some_of(
-            snapshot, _subjects(snapshot, measures[of]), _subjects(snapshot, measures[other])
+            snapshot,
+            _subjects(snapshot, measures[of]),
+            _subjects(snapshot, measures[other]),
+            _held_to(spec),
         )
     metric = next((x for x in snapshot.metrics if x.id == m.metric), None)
     divided = m.divide_by or (metric.divide_by if metric is not None else None)
@@ -3663,7 +3706,10 @@ def shown_as_percent(
         return False
     below = next((x for x in snapshot.metrics if x.id == divided), None)
     return _some_of(
-        snapshot, _subjects(snapshot, m, dividing=True), _metric_subjects(snapshot, below)
+        snapshot,
+        _subjects(snapshot, m, dividing=True),
+        _metric_subjects(snapshot, below),
+        _held_to(spec),
     )
 
 
@@ -3675,27 +3721,32 @@ def _subject_named(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
 
 
 def _condition_text(table: str, f: Any) -> str:
-    return (
-        f"{table}.{getattr(f, 'column', '')} {getattr(f, 'op', '')} {getattr(f, 'value', None)!r}"
-    )
+    via = " ".join(getattr(f, "via", None) or [])
+    value = getattr(f, "value", None)
+    return f"{table}.{getattr(f, 'column', '')} {getattr(f, 'op', '')} {value!r} {via}"
 
 
 def _metric_subjects(
     snapshot: KnowledgeSnapshot, metric: MetricKnowledge | None, dividing: bool = False
 ) -> _Subjects | None:
-    if metric is None or metric.aggregation != "count_distinct" or not metric.target_column:
+    if metric is None or not metric.target_column or (metric.divide_by and not dividing):
         return None
-    if metric.divide_by and not dividing:
+    if metric.aggregation == "count_distinct":
+        counted = _subject_named(snapshot, metric.table, metric.target_column)
+    elif metric.aggregation == "sum":
+        counted = f"sum of {metric.table}.{metric.target_column}"
+    else:
         return None
     return (
-        _subject_named(snapshot, metric.table, metric.target_column),
+        counted,
         metric.table,
         frozenset(_condition_text(metric.table, f) for f in metric.filters),
     )
 
 
 def _subjects(snapshot: KnowledgeSnapshot, m: Measure, dividing: bool = False) -> _Subjects | None:
-    """The subjects a figure counts, each once, when it counts them so."""
+    """What a figure is of, when a part of it is a share: the subjects it counts, each once,
+    the rows it counts, or one column it adds up."""
     if m.derive is not None or m.labels is not None or (m.divide_by and not dividing):
         return None
     if m.metric:
@@ -3703,34 +3754,58 @@ def _subjects(snapshot: KnowledgeSnapshot, m: Measure, dividing: bool = False) -
         base = _metric_subjects(snapshot, metric, dividing)
     elif m.aggregation == "count_distinct" and m.table and m.column:
         base = (_subject_named(snapshot, m.table, m.column), m.table, frozenset())
+    elif m.aggregation in ("count", "sum") and m.table and (m.column or m.aggregation == "count"):
+        of_rows = (
+            m.window,
+            m.period_shift,
+            m.overall,
+            m.gap,
+            m.between,
+            m.expression,
+            m.ranked_by,
+            m.reading,
+        )
+        if any(of_rows):
+            return None
+        base = (f"{m.aggregation} of {m.table}.{m.column or '*'}", m.table, frozenset())
     else:
         base = None
     if base is None:
         return None
+    return base[0], base[1], base[2] | _held_to(m)
+
+
+def _held_to(asked: Measure | QuerySpec | contract.InnerQuery) -> frozenset[str]:
+    """The conditions a figure, or a question, holds its rows to, as written."""
     own = {
         _condition_text(f.table, f) if isinstance(f, Condition) else f"tree {f.model_dump_json()}"
-        for f in m.filters
+        for f in asked.filters
     }
-    own |= {f"rows_in {r.model_dump_json()}" for r in m.rows_in}
-    return base[0], base[1], base[2] | frozenset(own)
+    return frozenset(own | {f"rows_in {r.model_dump_json()}" for r in asked.rows_in})
 
 
 def _some_of(
-    snapshot: KnowledgeSnapshot, numerator: _Subjects | None, denominator: _Subjects | None
+    snapshot: KnowledgeSnapshot,
+    numerator: _Subjects | None,
+    denominator: _Subjects | None,
+    both: frozenset[str],
 ) -> bool:
     """The numerator's subjects are some of the denominator's: the same subjects under
-    every condition the denominator has and more; or, of another table, the subjects the
-    denominator counts all of (its table the concept's instances), under no condition."""
+    every condition the denominator has and more; or, of another table, some of the subjects
+    the denominator counts (its table the concept's instances), under each of its conditions.
+    `both`: the question's own, which hold of either."""
     if numerator is None or denominator is None or numerator[0] != denominator[0]:
         return False
+    if denominator[2] - numerator[2] - both:
+        return False
     if numerator[1] == denominator[1]:
-        return denominator[2] < numerator[2]
+        return bool(numerator[2] - denominator[2])
     whole = any(
         f"concept:{c.name}" == denominator[0]
         and any(b.table == denominator[1] and b.identity for b in c.bindings)
         for c in snapshot.concepts
     )
-    return whole and not denominator[2]
+    return whole
 
 
 def _read_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> None:
@@ -4177,9 +4252,15 @@ def over_answer(ctx: Context) -> Answer:
     spec = _as_inner_columns(spec, set(names))
     for used in [
         *(m.column for m in spec.measures if m.column),
-        *(d.column for d in spec.dimensions),
-        *(c.column for c in spec.filters),
-        *(c.column for m in spec.measures for c in m.filters),
+        *(d.column for d in spec.dimensions if d.labels is None),
+        *(c for d in spec.dimensions if d.labels for _, c in _columns_named(d.labels)),
+        *(c for x in spec.filters for _, c in _columns_named(x)),
+        *(
+            c
+            for m in spec.measures
+            for x in (*m.filters, m.expression)
+            for _, c in _columns_named(x)
+        ),
     ]:
         if used not in names:
             raise Undefined("over.column", used)
@@ -4188,10 +4269,11 @@ def over_answer(ctx: Context) -> Answer:
             continue  # D20: of two outer figures in one group, as of a table's (D9)
         if m.metric or not m.aggregation:
             raise Undefined("over.aggregation", m.label)
-        if m.table != "over" or any(c.table != "over" for c in m.filters):
+        read = [t for x in (*m.filters, m.expression) for t, _ in _columns_named(x)]
+        if m.table != "over" or any(t != "over" for t in read):
             raise Undefined("over.table", m.label)
     if any(d.table != "over" for d in spec.dimensions) or any(
-        c.table != "over" for c in spec.filters
+        t != "over" for x in spec.filters for t, _ in _columns_named(x)
     ):
         raise Undefined("over.table", "a column of another table than the inner result")
     rows_table = TableKnowledge(
@@ -4389,17 +4471,53 @@ def of_two(d) -> bool:
     return d.op in ("difference", "sum", "ratio") or (d.op == "change_rate" and d.other is not None)
 
 
+def _columns_named(x: Any) -> list[tuple[str | None, str]]:
+    """(table, column) of every column a condition, a tree of them, labels or a number of
+    the row names (none: of nothing)."""
+    if x is None:
+        return []
+    if isinstance(x, Condition | contract.ColumnRef | contract.Mapped):
+        return [(x.table, x.column)]
+    if isinstance(x, contract.Labels):
+        return [n for b in x.branches for n in _columns_named(b.when)]
+    if isinstance(x, contract.NumbersCompared):
+        return [*_columns_named(x.expression), *_columns_named(x.other)]
+    if isinstance(x, contract.ColumnsCompared):
+        return [*_columns_named(x.column), *_columns_named(x.other)]
+    if isinstance(x, contract.ConditionTree):
+        return [n for inner in (*x.items, x.compared, x.columns) for n in _columns_named(inner)]
+    if isinstance(x, contract.Case):
+        branches = [n for b in x.branches for y in (b.when, b.then) for n in _columns_named(y)]
+        return [*branches, *_columns_named(x.otherwise)]
+    assert isinstance(x, contract.Expression)
+    return [
+        n for y in (x.column, x.mapped, x.case, x.left, x.right, x.sqrt) for n in _columns_named(y)
+    ]
+
+
 def _as_inner_columns(spec: QuerySpec, names: set[str]) -> QuerySpec:
-    """The outer fields whose column is an inner position, on table "over"."""
+    """The outer fields whose column is an inner position, on table "over", those a tree,
+    labels or a number of the row names too."""
 
     def own(x):
-        return x.model_copy(update={"table": "over"}) if x.column in names else x
+        if isinstance(x, Condition | contract.ColumnRef | contract.Mapped | Measure):
+            return x.model_copy(update={"table": "over"}) if x.column in names else x
+        if isinstance(x, Dimension) and x.labels is None:
+            return x.model_copy(update={"table": "over"}) if x.column in names else x
+        if isinstance(x, Dimension):
+            return x.model_copy(update={"table": "over", "labels": own(x.labels)})
+        if isinstance(x, list):
+            return [own(y) for y in x]
+        if isinstance(x, BaseModel):
+            return x.model_copy(update={n: own(getattr(x, n)) for n in type(x).model_fields})
+        return x
 
     def counted(m):
         # A count of no column counts the inner rows, whatever table is written.
-        if m.metric or m.derive:
+        if m.metric or m.derive or m.labels:
             return m
-        return m.model_copy(update={"table": "over"}) if m.column is None else own(m)
+        kept = m.model_copy(update={"table": "over"}) if m.column is None else own(m)
+        return kept.model_copy(update={"expression": own(m.expression)})
 
     measures = [
         counted(m).model_copy(update={"filters": [own(c) for c in m.filters]})

@@ -527,6 +527,7 @@ COMPUTED_NOTES = frozenset(
         "expression.case",
         "filter.case",
         "filter.tree",
+        "condition.by_day",
         "filter.tree_null",
         "measure.filter_tree",
         "groups.labels",
