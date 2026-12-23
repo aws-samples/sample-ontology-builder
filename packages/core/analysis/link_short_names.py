@@ -153,12 +153,19 @@ class ShortNames:
     def unsaid(self, child: Column, parent: Column) -> bool:
         """Whether the parent's table is called by a word before its key's that neither the
         child's name nor its table says: the machine of machine_reason.reason_cd, to a
-        product_reason. False of a table whose key is named by none of its words."""
-        return (
-            self.keys_table(parent)
-            and bool(self.before(parent.table, parent.name))
-            and self.says(child, parent)[0] is Said.NOTHING
-        )
+        product_reason. False of a table whose key is named by none of its words, and where
+        the child's table is called by that word among others, no other table named before the
+        key's (order_header.status and order_history.new_status, of order_status; not
+        order_payment.payment_status)."""
+        before = self.before(parent.table, parent.name)
+        if not (before and self.keys_table(parent)):
+            return False
+        if self.says(child, parent)[0] is not Said.NOTHING:
+            return False
+        mine, role = child.table.lower().split("_"), _core(child.name).split("_")[:-1]
+        spans = range(len(mine) - len(before) + 1)
+        called = any(self._are(mine[at : at + len(before)], before) for at in spans)
+        return not called or any(_stands_for(part, word) for part in role for word in self._words)
 
     def of_one_word(self, a: Column, b: Column) -> bool:
         """Whether two tables' keys are named by one word of both tables (vessel_spec.vsl_no

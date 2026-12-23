@@ -442,7 +442,8 @@ def one_parent_per_column(
     directed declaration names (a column comment, a structural link: `directed`; a key
     note pairing peers is no direction), else the one whose key has the child's own name
     (purchase_order_id of the order header: "order" of work_order is the end of the name,
-    not what it names), else the one the child is named after (vendor_id of vendor), else
+    not what it names), else the one the child is named after (vendor_id of vendor) or by
+    the word its key is (to_vnd, of vendor.vnd_cd), else
     one whose key is its table's own row key (_record_id, id) where others' are not, else the
     one its name agrees with: the others are
     unconfirmed (PARENT_NAMED_ELSEWHERE). Nothing telling them apart, none is picked
@@ -491,19 +492,23 @@ def one_parent_per_column(
         [pair] = rel.pairs
         return (rel.child_table, rel.parent_table, ((pair.child, pair.parent),)) in said
 
+    def says_its_word(rel: Relationship) -> bool:
+        """The word the parent's key is named by: too little to join by alone (points_at),
+        and enough to tell this parent from another that holds the same numbers."""
+        child, parent = by.get((rel.child_table, rel.pairs[0].child)), by.get(key(rel))
+        if names is None or child is None or parent is None:
+            return False
+        said, follows = names.says(child, parent)
+        return (said is not Said.NOTHING and not follows) or points_at(child, parent, names)
+
     def named_for(rel: Relationship) -> bool:
         [pair] = rel.pairs
-        child, parent = by.get((rel.child_table, pair.child)), by.get(key(rel))
+        parent = by.get(key(rel))
         table = rel.parent_table.split(".", 1)[-1]
         return (
             _named_after(pair.child, table)
             or (parent is not None and names_table_key(pair.child, parent))
-            or (
-                names is not None
-                and child is not None
-                and parent is not None
-                and points_at(child, parent, names)
-            )
+            or says_its_word(rel)
             # Named in short by its table (reclink of recommendations), not only by a
             # column's name (a record's rectrace).
             or abbreviated_reference(

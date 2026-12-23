@@ -278,6 +278,29 @@ def test_a_code_table_is_its_own_things_where_its_name_says_whose():
     }
 
 
+@pytest.mark.parametrize(
+    ("table", "column", "said"),
+    [
+        ("order_header", "status", True),
+        ("sales_order", "status", True),
+        ("order_history", "new_status", True),
+        # Another table's status, or another thing's of the order's own.
+        ("refund", "status", False),
+        ("order_payment", "payment_status", False),
+        ("order_event", "refund_status", False),
+    ],
+)
+def test_a_table_called_by_the_thing_and_more_has_the_things_status(table, column, said):
+    codes = ["NEW", "PAID", "PACK", "SHIP", "DONE", "CNCL"]
+    found = pairs(
+        keyed("order_status", "status_code", codes),
+        rows("refund_note", 40, 10_001, memo="'note ' || i"),
+        rows(table, 3000, 700_001, **{column: drawn(codes, "a")}),
+    )
+    pair = f"{table}.{column} > order_status.status_code"
+    assert found[pair] == (JOIN if said else ("shared_domain", "link.low_cardinality_parent"))
+
+
 @pytest.mark.parametrize("own", [False, True])
 def test_a_code_tables_key_is_its_tables_own_where_the_table_is_called_so(own):
     """A payment's status by three letters every list of codes begins with: no order's, though
@@ -358,10 +381,18 @@ def test_a_special_number_makes_no_reference_of_a_count(special):
         rows(
             "depot", 600, 9_001, n_cln=drawn(few, "a", "BIGINT"), vst_brn=drawn(few, "b", "BIGINT")
         ),
-        rows("sales_day", 900, 100_001, new_cln=drawn(few, "c", "BIGINT")),
+        rows(
+            "sales_day",
+            900,
+            100_001,
+            new_cln=drawn(few, "c", "BIGINT"),
+            brn=drawn(list(range(1, 31)), "e", "BIGINT"),
+        ),
         rows("trip", 900, 200_001, hlr=drawn(list(range(201, 231)), "d", "BIGINT")),
     )
-    assert joined(found) == {"trip.hlr > haulier.hlr_no"}
+    # A day's branch, any of the thirty, is a client's number too: its word tells which.
+    assert joined(found) == {"trip.hlr > haulier.hlr_no", "sales_day.brn > branch.brn_no"}
+    assert found["sales_day.brn > clnt.cln_no"][1] == "link.parent_named_elsewhere"
     counts = ("depot.n_cln > clnt.cln_no", "sales_day.new_cln > clnt.cln_no")
     assert [found[pair] for pair in (*counts, "depot.vst_brn > branch.brn_no")] == [SHORT_NAME] * 3
 
