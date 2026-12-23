@@ -1442,11 +1442,16 @@ def spec_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:
 
 
 def spec_holds(spec: QuerySpec, words: str) -> bool | None:
-    """Whether a spec holds a number a definition's `words` state: in a field of it that is no
-    one's words nor a name it shows (label), or as the length of time a day of its conditions
-    is counted by (_counted_in). None: they state none."""
-    if not (said := stated(words)):
-        return None
+    """Whether a spec holds a number a definition's `words` state (spec_lacks). None: they
+    state none."""
+    said = stated(words)
+    return len(spec_lacks(spec, words)) < len(said) if said else None
+
+
+def spec_lacks(spec: QuerySpec, words: str) -> list[float]:
+    """The numbers a definition's `words` state that a spec holds nowhere: in no field of it
+    but those that are someone's words or a name it shows (label), nor as the length of time
+    a day of its conditions is counted by (_counted_in)."""
 
     def unnamed(value: Any) -> Any:
         if isinstance(value, dict):
@@ -1458,7 +1463,7 @@ def spec_holds(spec: QuerySpec, words: str) -> bool | None:
         *numbers(json.dumps(written, ensure_ascii=False)),
         *_counted_in(words, days_kept_by(spec)),
     }
-    return any(n in held for n in said)
+    return [n for n in stated(words) if n not in held]
 
 
 def spec_quotes_unheld(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[Unheld]:

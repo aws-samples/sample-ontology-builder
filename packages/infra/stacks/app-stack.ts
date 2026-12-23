@@ -2285,6 +2285,8 @@ export class AppStack extends Stack {
       KNORIA_EXPLORE_SQL: process.env.KNORIA_EXPLORE_SQL ?? '',
       // It is told what the analysis found of what its catalog names (core/query/findings.py).
       KNORIA_SQL_FINDINGS: process.env.KNORIA_SQL_FINDINGS ?? '',
+      // A document's name means the rules it states (core/documents/rule_sets.py).
+      KNORIA_NAMED_RULES: process.env.KNORIA_NAMED_RULES ?? '',
       // The later paths are asked for less of a question they cannot answer (core/query/lean.py).
       KNORIA_LEAN_PATHS: process.env.KNORIA_LEAN_PATHS ?? '',
       // How many of its parts are answered at once (application/analysis/deadlines.py).

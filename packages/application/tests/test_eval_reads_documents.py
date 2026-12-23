@@ -1,9 +1,10 @@
 """An evaluation's case is read with the documents as a person's question is
-(conversation_state.with_documents): a code label a document gives the store number is on
+(QuestionRunner.read_with): a code label a document gives the store number is on
 the snapshot the case and each of its parts are asked with. Before, the evaluation asked
 with the bare knowledge and measured none of the documents' definitions."""
 
 from application.questions.evaluation import CaseResult, EvalCase, _compound
+from application.questions.question_runner import QuestionRunner
 from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 
@@ -53,15 +54,21 @@ def labels(snapshot: KnowledgeSnapshot) -> dict[str, str]:
 
 class Runner:
     split_questions = True
+    # The product's own reading of a question's documents.
+    read_with = QuestionRunner.read_with
+    _with_named_rules = QuestionRunner._with_named_rules
+    named_rules = None
 
     def __init__(self):
         self.read: list[tuple[str, dict[str, str]]] = []
+        self.terms: list[list[str]] = []
 
     def pin(self, project_id, snapshot, day):
         return None
 
     def ask(self, project_id, text, snapshot, *, pins, split=True, part=False, chosen=()):
         self.read.append((text, labels(snapshot)))
+        self.terms.append([t.term for t in snapshot.terms])
         if not part:
             from core.query.answer import Answer
 
@@ -87,6 +94,23 @@ def test_a_case_and_its_parts_are_asked_with_the_documents_labels():
     assert runner.read[0] == ("강남점 매출과 판교점 매출", {"1": "강남점"})
     assert [text for text, _ in runner.read[1:]] == ["강남점 매출", "판교점 매출"]
     assert all(found == {"1": "강남점"} for _, found in runner.read[1:])
+
+
+def test_a_case_naming_a_document_is_read_with_its_rules_as_a_persons_question_is():
+    rules = DocumentDefinition(
+        word="매장 정산 규정",
+        meaning="정산은 매장마다 따로 한다.",
+        document_id="d",
+        rules=1,
+        read_as_words=True,
+    )
+    runner = Runner()
+    runner.named_rules = lambda _project, _snapshot, question: [rules] if "규정" in question else []
+    question = "매장 정산 규정에 따른 매출"
+    case = EvalCase(id="c", question=question, as_of=DAY, parts=[gold_part("SELECT 7", "7")] * 2)
+    start = CaseResult(id="c", question=question, tags=[], status="failed", match=False)
+    _compound(runner, "p", snapshot(), case, start, DAY)
+    assert runner.terms == [["매장 정산 규정"], [], []]
 
 
 def test_a_case_names_its_ask_back_tables_as_its_reader_does_and_is_read_in_ids():

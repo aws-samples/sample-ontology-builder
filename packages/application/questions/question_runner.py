@@ -110,6 +110,7 @@ from core.query.alike_tables import selected_scope
 from core.query.answer import MOST_PARTS, Answer, answer, early_choice, early_missing
 from core.query.asker import asked_as_person
 from core.query.choices import decision_key
+from core.query.definition_choice import words_to_find_by
 from core.query.definitions_read import field_sources
 from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, ReplayEngine, SpecEngine, spec_engine
@@ -260,6 +261,10 @@ class QuestionRunner(TermLearning, NewestData):
     # it is written (adapters.execution.evidence.graph_rules): (project, snapshot, tables
     # best first) -> rules. None: written without them.
     graph_rules: Callable[[str, KnowledgeSnapshot, list[str]], list[dict[str, str]]] | None = None
+    # The rules of a document the question names, as what its name means
+    # (adapters.execution.named_rules, settings.named_rules): (project, snapshot, question)
+    # -> definitions. None: a document's name means nothing of its own.
+    named_rules: Callable[[str, KnowledgeSnapshot, str], list[DocumentDefinition]] | None = None
     # Whether the question's project is not deleted: its answer is not written after it.
     project_open: Callable[[str], bool] = lambda _project: True
     # The knowledge version questions are read with; None: the active one. Another is
@@ -1059,8 +1064,9 @@ class QuestionRunner(TermLearning, NewestData):
         # otherwise than the data: the conversation's choice (not asked again in it).
         snapshot = defined_in_conversation(turns, question, snapshot)
         # A document's definition of a word the question says that no metric holds, and
-        # its code labels on the columns nothing else labels (with_documents).
-        snapshot = with_documents(snapshot, question.question)
+        # its code labels on the columns nothing else labels (with_documents); the rules of
+        # a document it names before them.
+        snapshot = self.read_with(question.project_id, scope, snapshot, question.question)
 
         chain = self._replies(question, snapshot) if question.term_answer else []
         unanswered = unanswered_before(turns, question, chain) if previous is None else None
@@ -1526,6 +1532,40 @@ class QuestionRunner(TermLearning, NewestData):
             log.exception("graph rules for %s could not be read", project_id)
         return view
 
+    def read_with(
+        self, project_id: str, scope: DataScope, snapshot: KnowledgeSnapshot, question: str
+    ) -> KnowledgeSnapshot:
+        """The snapshot a question is read with beside the documents (with_documents), the
+        rules of one it names among them: every path that asks reads it so, a person's
+        question, its parts, an evaluation's case."""
+        named = self._with_named_rules(project_id, scope, snapshot, question)
+        return with_documents(named, question)
+
+    def _with_named_rules(
+        self, project_id: str, scope: DataScope, snapshot: KnowledgeSnapshot, question: str
+    ) -> KnowledgeSnapshot:
+        """`snapshot` with the rules of a document the question names among the documents'
+        definitions, in place of that document's own words of its name: for a person who
+        reads the whole data alone, as the documents' other rules are (_with_rules). A read
+        that fails leaves it as it was."""
+        if self.named_rules is None or scope != EVERYTHING:
+            return snapshot
+        try:
+            found = self.named_rules(project_id, snapshot, question)
+        except Exception:
+            log.exception("named rules for %s could not be read", project_id)
+            return snapshot
+        if not found:
+            return snapshot
+        held: list[DocumentDefinition] = snapshot._document_definitions
+        own = {(d.document_id, d.word.casefold()) for d in found}
+        kept = snapshot.model_copy()
+        kept._document_definitions = [
+            *(d for d in held if (d.document_id, d.word.casefold()) not in own),
+            *found,
+        ]
+        return kept
+
     def _ask_index(self, project_id: str, version: int) -> None:
         """Ask the knowledge index to be brought up to `version`, once a version."""
         if self.request_index is None or self._index_requested.get(project_id) == version:
@@ -1866,7 +1906,8 @@ class QuestionRunner(TermLearning, NewestData):
         link_scope = fingerprint(
             {"project": project_id, "scope": AnsweredScope.of(scope).model_dump()}
         )
-        found_items = self._searched(project_id, snapshot, text)
+        find_by = words_to_find_by(snapshot, text)
+        found_items = self._searched(project_id, snapshot, find_by)
         # Its cases are picked beside its tables' linking (a model's pick of the tables):
         # their search and reading wait while it does, not after it.
         searched.append(found_items)
@@ -1875,7 +1916,7 @@ class QuestionRunner(TermLearning, NewestData):
         taught = [given["term"] for given in answered or ()]
         with span("search.tables", attempt=1):
             tables = linking.link(
-                text,
+                find_by,
                 snapshot,
                 client,
                 self.model_id,
@@ -1943,7 +1984,7 @@ class QuestionRunner(TermLearning, NewestData):
                     )
                 else:
                     wider = linking.link(
-                        text,
+                        find_by,
                         snapshot,
                         client,
                         self.model_id,

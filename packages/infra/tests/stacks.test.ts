@@ -45,6 +45,7 @@ let savedMembershipWrites: string | undefined;
 const ANSWERING = {
   KNORIA_EXPLORE_SQL: '1',
   KNORIA_SQL_FINDINGS: '1',
+  KNORIA_NAMED_RULES: '1',
   KNORIA_LEAN_PATHS: '1',
   KNORIA_PARTS_AT_ONCE: '4',
   KNORIA_PARTS_HERE: '1',

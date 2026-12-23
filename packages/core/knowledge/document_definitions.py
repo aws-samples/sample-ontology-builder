@@ -103,6 +103,10 @@ class DocumentDefinition(BaseModel):
     # group). No part of what was observed (its candidate's original): an analysis before
     # it observed the same definition. Additive: absent, none.
     formula: str = Field(default="", exclude_if=lambda value: not value)
+    # How many rules its meaning is: the word is a document's own name, and what it means
+    # every rule the document states, as written (core.documents.rule_sets). Read for the
+    # question that names it, never registered. Additive: absent, a word's definition.
+    rules: int = Field(default=0, exclude_if=lambda value: not value)
 
 
 def _compact(text: str) -> str:

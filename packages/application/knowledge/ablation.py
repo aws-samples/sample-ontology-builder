@@ -3,9 +3,10 @@ the same code and prompts, with one part of the ontology's use taken away (2026-
 review: "그래서 성능이 좋다" needs each part's own share, not a bundle of changes).
 
 - documents: the documents' rules about a question's tables read off the graph before it
-  is written (graph_rules), and the documents' definitions (terms of the question, code
-  labels, route rules, definition choices). What the answer cites after it is computed
-  (evidence) stays: it changes no figure.
+  is written (graph_rules), the rules of a document the question names (named_rules), and
+  the documents' definitions (terms of the question, code labels, route rules, definition
+  choices). What the answer cites after it is computed (evidence) stays: it changes no
+  figure.
 - hierarchy: every broader concept (rdfs:subClassOf) a concept or a defined concept is a
   kind of, so no question reads a concept's narrower ones or its ancestors' rules.
 - knowledge_search: the knowledge index a question searches for its items beside its
@@ -34,7 +35,7 @@ def ablated(
     if not ablate:
         return runner, snapshot
     if "documents" in ablate:
-        runner = replace(runner, graph_rules=None, definitions=None)
+        runner = replace(runner, graph_rules=None, named_rules=None, definitions=None)
         snapshot = snapshot.model_copy()
         snapshot._document_definitions = []
     if "hierarchy" in ablate:

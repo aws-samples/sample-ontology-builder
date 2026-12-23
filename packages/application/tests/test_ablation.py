@@ -17,6 +17,7 @@ from core.knowledge.model import Concept, ConceptBinding, KnowledgeSnapshot
 @dataclass
 class Runner:
     graph_rules: Any = "rules"
+    named_rules: Any = "named"
     definitions: Any = "definitions"
     knowledge_search: Any = "search"
     request_index: Any = "index"
@@ -54,7 +55,7 @@ def test_nothing_left_out_is_the_runner_and_knowledge_as_they_are():
 
 def test_each_part_takes_its_own_away_and_nothing_else():
     runner, known = ablated(Runner(), snapshot(), ["documents"])
-    assert (runner.graph_rules, runner.definitions) == (None, None)
+    assert (runner.graph_rules, runner.named_rules, runner.definitions) == (None, None, None)
     assert known._document_definitions == []
     # The answer's evidence stays: it changes no figure.
     assert runner.evidence == "evidence" and runner.knowledge_search == "search"

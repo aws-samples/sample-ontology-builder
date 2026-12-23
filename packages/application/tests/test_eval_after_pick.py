@@ -26,6 +26,9 @@ class Runner:
     def __init__(self, rows, status="answered"):
         self.rows, self.status, self.asked = rows, status, []
 
+    def read_with(self, project_id, scope, snapshot, question):
+        return snapshot
+
     def ask(self, project_id, question, snapshot, *, pins, chosen):
         self.asked.append(list(chosen))
         if self.status == "boom":
@@ -178,6 +181,9 @@ class PartsRunner:
 
     def pin(self, project_id, snapshot, day):
         return None
+
+    def read_with(self, project_id, scope, snapshot, question):
+        return snapshot
 
     def ask(self, project_id, text, snapshot, *, pins, split=True, part=False, chosen=()):
         self.asked.append((text, part, list(chosen)))

@@ -10,6 +10,7 @@ from collections.abc import Callable
 from functools import partial
 
 from adapters.execution.evidence import KeptSheets, graph_evidence, graph_rules
+from adapters.execution.named_rules import named_rules
 from adapters.execution.paths import lambda_translator
 from adapters.models.bedrock import exploring_client, question_client
 from adapters.models.document_embeddings import DocumentEmbeddings
@@ -80,9 +81,8 @@ def deployed_runner(
     current_documents = VisibleDocuments(documents, DynamoCollectionReader(settings.table_name))
     visible_documents = RecentDocuments(current_documents)
     # And read from the files their graphs are written from, once for both too.
-    sheets = (
-        KeptSheets(S3DocumentFiles(settings.document_bucket)) if settings.document_bucket else None
-    )
+    files = S3DocumentFiles(settings.document_bucket) if settings.document_bucket else None
+    sheets = KeptSheets(files) if files is not None else None
     return QuestionRunner(
         # Read as the API reads it: a question past its deadline is not answered.
         questions=Overdue(
@@ -143,6 +143,11 @@ def deployed_runner(
                 sheets=sheets,
             )
             if settings.graph_reader_function_name
+            else None
+        ),
+        named_rules=(
+            named_rules(visible_documents, files, claims=partial(usable_claim_documents, expansion))
+            if settings.named_rules and files is not None
             else None
         ),
         graph_rules=(

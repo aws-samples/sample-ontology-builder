@@ -154,6 +154,10 @@ class Settings(BaseSettings):
     # column and metric (what a row is, a column's unit, how it is written: core.query.
     # findings), which its catalog names only. One that may look at the data always is.
     sql_findings: bool = False
+    # Whether a question naming a document is read with every rule the document states, as
+    # what its name means (core.documents.rule_sets). Off until it is measured to answer what
+    # is asked back today and to lose nothing that is answered.
+    named_rules: bool = False
     # Whether the later paths are asked for less: not for a form they have no value of, all
     # of them once more only where one lacked a table, SQL that did not run written again
     # in its own place (core.query.lean), a query's writer told to call its tool and not

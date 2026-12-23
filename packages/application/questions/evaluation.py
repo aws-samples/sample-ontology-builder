@@ -22,7 +22,6 @@ from pydantic import (
     model_validator,
 )
 
-from application.questions.conversation_state import with_documents
 from application.questions.local_time import today_here
 from application.questions.pins import Pins
 from application.questions.question_runner import QuestionRunner
@@ -39,6 +38,7 @@ from core.query.evaluate import (
     result_digest,
     same_result,
 )
+from core.query.firewall import EVERYTHING
 from core.query.path import Fallthrough, PathAnswer, PathRun, StatedPeriod
 from core.query.scope_selection import selected_parts
 from core.query.sparql import construct_refusal
@@ -708,7 +708,10 @@ def _case(
         # Measured once, then read: what the report keeps is what the answer read.
         pins = runner.pin(project_id, snapshot, case.as_of or today)
         answer = runner.ask(
-            project_id, case.question, with_documents(snapshot, case.question), pins=pins
+            project_id,
+            case.question,
+            runner.read_with(project_id, EVERYTHING, snapshot, case.question),
+            pins=pins,
         )
     except Exception as error:  # a throttled model call fails this case, not the run
         # Where it failed, kept to read again (its type and frames, never its message).
@@ -872,7 +875,7 @@ def _pick(
             return runner.ask(
                 project_id,
                 text,
-                with_documents(snapshot, text),
+                runner.read_with(project_id, EVERYTHING, snapshot, text),
                 pins=pins,
                 split=False,
                 part=True,
@@ -881,7 +884,7 @@ def _pick(
         return runner.ask(
             project_id,
             text,
-            with_documents(snapshot, text),
+            runner.read_with(project_id, EVERYTHING, snapshot, text),
             pins=pins,
             chosen=[case.clarify_answer],
         )
@@ -1001,7 +1004,7 @@ def _compound(
         answer = runner.ask(
             project_id,
             case.question,
-            with_documents(snapshot, case.question),
+            runner.read_with(project_id, EVERYTHING, snapshot, case.question),
             pins=pins,
             split=runner.split_questions,
         )
@@ -1031,7 +1034,12 @@ def _compound(
             )
         asked = [
             runner.ask(
-                project_id, text, with_documents(snapshot, text), pins=pins, split=False, part=True
+                project_id,
+                text,
+                runner.read_with(project_id, EVERYTHING, snapshot, text),
+                pins=pins,
+                split=False,
+                part=True,
             )
             for text in answer.parts
         ]

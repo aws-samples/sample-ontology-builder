@@ -440,6 +440,14 @@ def _formula_reading(
     return found[:said], found[said:]
 
 
+def words_to_find_by(snapshot: KnowledgeSnapshot, question: str) -> str:
+    """What the tables of a question are found by: its own words, and the rules of a document
+    it names (DocumentDefinition.rules), which say what its words do not (the readings "Plan
+    B" is scored by). The question alone where it names none."""
+    rules = [d.meaning for d in formulas_of(snapshot, question) if d.rules]
+    return "\n\n".join([question, *rules])
+
+
 def prose_of(d: DocumentDefinition) -> str:
     return " ".join(d.meaning.casefold().split())
 
@@ -506,11 +514,12 @@ def document_terms(snapshot: KnowledgeSnapshot, question: str) -> list[TermKnowl
         )
     for d in formulas_of(snapshot, question):
         name = d.document_name or d.document_id
+        said = "문서가 정한 규칙 전체(원문)" if d.rules else "정의(식)"
         terms.append(
             TermKnowledge(
                 term=d.word,
                 synonyms=[f for f in word_forms(d.word) if f != d.word],
-                meaning=f"자료 기준(미승인), 문서 '{name}'의 정의(식): {formula_words(d)}",
+                meaning=f"자료 기준(미승인), 문서 '{name}'의 {said}: {formula_words(d)}",
                 refers=[TermRef(table=t, column=c) for t, c in d.named],
                 source=f"document:{d.document_id}",
                 added_by="document",
@@ -619,6 +628,9 @@ class Uncomputed:
     definition: DocumentDefinition
     unread: tuple[str, ...] = ()
     asked: bool = False
+    # Of a document's rules (DocumentDefinition.rules), the numbers they state that no part
+    # of the spec holds: a spec reading their columns may still leave a rule out.
+    lacking: tuple[str, ...] = ()
 
 
 def formula_question(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec | None) -> str:
@@ -663,7 +675,11 @@ def uncomputed_formulas(
     tempinteractpat = 'Automated'": _fields_named), never refused for one it does not (a
     key is a word prose says too). One whose word is the catalog's own name of a column,
     a JSON field or a group of fields (_describes) is the document's words on that column:
-    held to nothing."""
+    held to nothing. A document's rules, asked by its name (DocumentDefinition.rules), are
+    computed whole or not at all: by every column and every number they name, the spec
+    saying it read them."""
+    from core.query.told_parts import spec_lacks
+
     said, built_on = _formula_reading(snapshot, formula_question(snapshot, question, spec))
     if not said:
         return []
@@ -685,6 +701,13 @@ def uncomputed_formulas(
             continue
         on = _built_on(snapshot, d, every, names)
         built = list(dict.fromkeys(n for e in on for n in _names(e)))
+        if d.rules:
+            # Every rule of it, or none: each column and number they name, and said so.
+            unread = tuple(".".join(min(n)) for n in built if not n & read)
+            lacking = tuple(f"{n:g}" for n in spec_lacks(spec, d.meaning))
+            if unread or lacking or not any(named(u, d.word, canon) for u in used):
+                found.append(Uncomputed(d, unread, lacking=lacking))
+            continue
         if built:
             unread = tuple(".".join(min(n)) for n in built if not n & read)
             if unread:
@@ -710,6 +733,7 @@ _FORMULA_REPAIR = (
 )
 _FORMULA_SAID = "- '{word}' (문서 '{document}'): {meaning}\n  {why}"
 _FORMULA_UNREAD = "계산에 읽지 않은 컬럼: {columns}"
+_RULES_LACKING = "이 해석에 없는 규칙의 수: {numbers}"
 _FORMULA_UNSAID = (
     "카탈로그의 컬럼 이름을 쓰지 않은 정의이고, 이 해석은 그 정의로 셌다고 하지 않았습니다"
     "(used_terms)."
@@ -726,18 +750,22 @@ def formula_repair(found: Sequence[Uncomputed]) -> str:
         _FORMULA_SAID.format(
             word=u.definition.word,
             document=u.definition.document_name or u.definition.document_id,
-            meaning=formula_words(u.definition, 400),
-            why=(
-                _FORMULA_ASKED
-                if u.asked
-                else _FORMULA_UNREAD.format(columns=", ".join(u.unread))
-                if u.unread
-                else _FORMULA_UNSAID
-            ),
+            meaning=formula_words(u.definition, None if u.definition.rules else 400),
+            why=_why_uncomputed(u),
         )
         for u in found
     )
     return _FORMULA_REPAIR.format(said=said)
+
+
+def _why_uncomputed(u: Uncomputed) -> str:
+    if u.asked:
+        return _FORMULA_ASKED
+    said = [
+        *([_FORMULA_UNREAD.format(columns=", ".join(u.unread))] if u.unread else []),
+        *([_RULES_LACKING.format(numbers=", ".join(u.lacking))] if u.lacking else []),
+    ]
+    return ". ".join(said) or _FORMULA_UNSAID
 
 
 def _names(d: DocumentDefinition) -> list[frozenset[tuple[str, str]]]:
