@@ -261,7 +261,7 @@ def _numbers(text: str) -> set[float]:
 def _writes(word: str, piece: str) -> bool:
     """Whether `piece` writes `word` whole: a short one with its case, as written, a
     particle of a script written without spaces after it no part of it ("A는")."""
-    from core.query.untold_values import _said
+    from core.query.document_statements import said as _said
 
     word = word.strip()
     if not word:
@@ -300,7 +300,7 @@ def _column_words(
 
 def _spans(value: str, piece: str) -> list[int]:
     """Where `piece` writes `value` whole (_writes' reading): a short one with its case."""
-    from core.query.untold_values import _UNSPACED
+    from core.query.document_statements import UNSPACED as _UNSPACED
 
     word = value.strip()
     if not word:

@@ -153,7 +153,8 @@ def unkept(
                 f"{table.name}.{column.name} {k.op} {n}"
                 for k, table, column in reading
                 for n in k.numbers
-                if not given.says_number(n) and not _counted(snapshot, record.words, k.op, n)
+                if not given.says_number(n, record.words, [c for _, c in k.columns])
+                and not _counted(snapshot, record.words, k.op, n)
             )
         )
         if guessed:

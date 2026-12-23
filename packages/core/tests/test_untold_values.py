@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime
 from test_query_semantics import column, snapshot, table
 
 from core.analysis.json_text import JsonField
+from core.documents.evidence import GivenRule
 from core.knowledge.model import (
     CodeDomain,
     KnowledgeSnapshot,
@@ -387,66 +388,140 @@ def test_a_group_s_figure_a_metric_names_is_read_by_the_metric_s_column():
     assert [c.name for _, c in read.columns] == ["amount"] and not read.direct
 
 
-def _ruled(*says: str) -> KnowledgeSnapshot:
-    view = snapshot([FLOWS])
-    view._document_rules = [{"document": "d", "kind": "rule", "says": one} for one in says]
+def _ruled(*says: str | dict[str, str], known: KnowledgeSnapshot = KNOWN) -> KnowledgeSnapshot:
+    view = known.model_copy()
+    view._document_rules = [
+        {"document": "d", "kind": "rule", **(one if isinstance(one, dict) else {"says": one})}
+        for one in says
+    ]
     return view
 
 
-def _sent(view: KnowledgeSnapshot, column_: str, value: str) -> list[str]:
-    condition = (
-        f'FILTER(?c = "{value}")' if column_ == "check_status" else f'FILTER(?l = "{value}")'
-    )
-    return untold(view, "List the large flows", _listed(condition))
+def _sent(view: KnowledgeSnapshot, column_: str, value: str) -> bool:
+    """Whether a condition on the value is sent back as one nobody asked for."""
+    sql = f"SELECT SUM(volume) FROM dw.flows WHERE {column_} = '{value}'"
+    return bool(untold_in(given(view, "How much did we carry?"), sql_conditions(view, sql)))
+
+
+def _held(name: str, *values: str, label: str = "", **more) -> KnowledgeSnapshot:
+    """The flows with one more column of codes."""
+    code = column(name, "string", "code", values=list(values), label=label, **more)
+    columns = [*FLOWS.columns, code]
+    return snapshot([FLOWS.model_copy(update={"columns": columns, "label": "Flows"})])
 
 
 def test_a_code_a_document_s_statement_lists_is_given():
     """The codes a document says were sent back, written as it says them (2026-12-24: 10 of
     36 answers over six businesses)."""
-    listed = _ruled("점검 상태는 P(통과), F(불합격)이다.", "Rows of status Partial are left out.")
-    assert _sent(KNOWN, "check_status", "P") == ["flows.check_status = 'P'"]
-    assert _sent(listed, "check_status", "P") == _sent(listed, "check_status", "F") == []
-    assert _sent(listed, "check_status", "Partial") == []
+    known = _held("st", "P", "F", "Q")
+    listed = _ruled("점검 상태는 P(통과), F(불합격)이다.", known=known)
+    assert _sent(known, "st", "P")
+    assert not _sent(listed, "st", "P") and not _sent(listed, "st", "F")
     # One no statement writes is still no one's condition.
-    assert _sent(listed, "check_status", "Q") == ["flows.check_status = 'Q'"]
+    assert _sent(listed, "st", "Q")
+    # The words of a list are its codes too: what a booking comes to.
+    known = _held("outcome", "shipped", "no_show", "cancelled")
+    said = "What a booking comes to is shipped, cancelled or neither."
+    assert not _sent(_ruled(said, known=known), "outcome", "cancelled")
+
+
+def test_a_common_word_or_letter_in_a_page_of_rules_says_no_value_of_a_column():
+    """A condition no one asked for passed on a sentence of another thing (an independent
+    review, 2026-12-24)."""
+    for said, column_, value in (
+        ("An inspection is passed to the next shift within 3 days.", "check_status", "Passed"),
+        ("Costs are high in winter, so the budget is set in October.", "level", "High"),
+        ("Grade A customers are settled first.", "level", "A"),
+        ("검사는 P(통과), F(불합격)로 적는다.", "level", "P"),
+    ):
+        assert _sent(_ruled(said), column_, value), said
+
+
+def test_a_value_is_given_by_a_statement_that_names_its_column_or_its_table():
+    for said in (
+        "Rows of status Partial are left out.",  # what the column's name ends in
+        "The check status is never partial for a flow.",
+        "A partial flow is not counted.",  # its table
+    ):
+        assert not _sent(_ruled(said), "check_status", "Partial"), said
+    # What the statement is given as being of says it too.
+    of = {"about": "Check status", "says": "Left out where it is partial."}
+    assert not _sent(_ruled(of), "check_status", "Partial")
+    # A letter or two by the column's own name alone: its table is on every page.
+    known = _held("st", "A", "B", label="Handling state (code)", synonyms=["grade"])
+    assert _sent(_ruled("A flow with an A road is short.", known=known), "st", "A")
+    for said in ("Those of handling state A come first.", "Grade A flows are settled first."):
+        assert not _sent(_ruled(said, known=known), "st", "A"), said
+
+
+def test_a_value_written_as_no_word_is_or_set_apart_is_given_wherever_it_stands():
+    known = _held("st", "PAID", "TX_9", "Open", "Shut")
+    assert not _sent(_ruled("PAID ones alone.", "TX_9 is a test.", known=known), "st", "PAID")
+    assert not _sent(_ruled("PAID ones alone.", "TX_9 is a test.", known=known), "st", "TX_9")
+    assert _sent(_ruled("Everyone is paid in full.", known=known), "st", "PAID")
+    assert _sent(_ruled("They open at nine.", known=known), "st", "Open")
+    assert not _sent(_ruled('Only what is marked "Open" counts.', known=known), "st", "Open")
 
 
 def test_a_short_code_is_written_by_a_statement_only_as_a_code_is():
     """A page of rules has the letter "a" and the number 3 somewhere: they say no code."""
+    known = _held("st", "A", "No", "3", "IS", "Z")
     words = _ruled(
-        "A missing day counts as a day. No branch is left out.", "Within 3 working days."
+        "A missing day counts as a day. No branch is left out.",
+        "Within 3 working days.",
+        known=known,
     )
-    for value in ("A", "a", "No", "3", "IS"):
-        assert bool(_sent(words, "check_status", value)) == (value != "a"), value
-    for said in ("A (settled) and B (open)", "A = settled", "those of status A are left out"):
-        assert _sent(_ruled(said), "check_status", "A") == [], said
+    for value in ("A", "No", "3", "IS"):
+        assert _sent(words, "st", value), value
+    for said in ("A (settled) and Z (open)", "A = settled", "a slip marked A (settled)"):
+        assert not _sent(_ruled(said, known=known), "st", "A"), said
     for said in ("3 (cancelled)", "3: cancelled", "3 = cancelled", "the code '3'", "「3」は取消"):
-        assert _sent(_ruled(said), "check_status", "3") == [], said
+        assert not _sent(_ruled(said, known=known), "st", "3"), said
     for said in ("at 3:15", "3 (15 a day)", "in 3 days", "13 (cancelled)", "rule 3."):
-        assert _sent(_ruled(said), "check_status", "3"), said
+        assert _sent(_ruled(said, known=known), "st", "3"), said
+    # A list of other codes is another column's, unless this one's values are not known.
+    of_another = "The slip is A (in), M (moved) or T (out)."
+    assert _sent(_ruled(of_another, known=known), "st", "A")
+    assert not _sent(_ruled(of_another, known=_held("st")), "st", "A")
 
 
-def test_a_label_a_statement_says_gives_its_code_and_its_numbers_are_given():
-    labelled = FLOWS.model_copy(
-        update={
-            "columns": [
-                c.model_copy(update={"value_labels": {"V": ValueLabel(display="void")}})
-                if c.name == "check_status"
-                else c
-                for c in FLOWS.columns
-            ]
-        }
+def test_a_flag_is_given_by_the_statement_that_names_it():
+    """No text writes the N of a flag: "test specimens are left out" is qc_yn = 'N'."""
+    said = "Voided flows are not counted."
+    assert not _sent(
+        _ruled(said, known=_held("void_yn", "Y", "N", synonyms=["voided"])), "void_yn", "N"
     )
-    view = snapshot([labelled])
-    assert _sent(view, "check_status", "V") == ["flows.check_status = 'V'"]
-    view._document_rules = [
-        {"document": "d", "kind": "rule", "says": "A void line is not counted."}
-    ]
-    assert _sent(view, "check_status", "V") == []
-    was = given(_ruled("Late is more than 7 days past due."), "the late flows")
-    assert was.says_number("7") and not was.says_number("8")
+    assert _sent(
+        _ruled(said, known=_held("rush_yn", "Y", "N", synonyms=["rushed"])), "rush_yn", "N"
+    )
+    # Of a column with values of its own in words, naming it says none of them.
+    assert _sent(_ruled("The level is measured daily."), "level", "High")
+
+
+def test_what_a_value_is_called_gives_it_and_a_number_what_it_cuts_off():
+    known = _held("st", "V", "K", value_labels={"V": ValueLabel(display="void")})
+    void = {"says": "A void line is not counted."}
+    assert _sent(known, "st", "V") and not _sent(_ruled(void, known=known), "st", "V")
+    # One of a document known to be of no table of the question's says it by the column alone.
+    elsewhere = _ruled(void, known=known)
+    elsewhere._document_rules = [GivenRule({"document": "d", "kind": "rule", **void})]
+    elsewhere._document_rules[0].of_tables = False
+    assert _sent(elsewhere, "st", "V")
+
+    volume = next(c for c in FLOWS.columns if c.name == "volume")
+    late = given(_ruled("Late is more than 7 days past due."), "the late flows")
+    assert late.says_number("7", "late") and not late.says_number("8", "late")
+    # Of another thing, a number cuts nothing off.
+    due = given(_ruled("Invoices are due within 100 days."), "the large flows")
+    assert not due.says_number("100", "large flows", [volume])
+    for rule in (
+        "A large flow is one over 100.",
+        "Flows count from a volume of 100.",
+        {"about": "large flow", "says": "More than 100 a day."},
+    ):
+        assert given(_ruled(rule), "q").says_number("100", "large flows", [volume]), rule
     # A statement's words are not the question's: a word quoted from it narrows nothing asked.
-    assert was.quotes("late flows") and not was.quotes("past due")
+    assert late.quotes("late flows") and not late.quotes("past due")
 
 
 def test_what_is_sent_back_says_a_rule_s_state_may_be_the_code_only_where_rules_were_given():

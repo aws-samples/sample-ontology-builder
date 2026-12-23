@@ -4,12 +4,11 @@ A condition on a value ("intcheck = 'Passed'") is the question's when the questi
 person's answer to a question asked back (a term of the conversation), a term or a
 metric's definition, or the code's own scope (the question's periods, its family) says
 that value; or when the value's label, as the knowledge holds it, is what the question
-says. So is one a document's statement the writer was given says (KnowledgeSnapshot.
-_document_rules): its list of a column's codes, the state it leaves out. Read as nobody's,
-the codes a document lists were sent back of 10 of 36 answers written as it says
-(2026-12-24). A value read from the catalog's examples of a column alone (its `values`) is no
-one's condition: kept, it leaves out rows nobody left out (2026-12-04: a high-risk list
-missing three of its top five to a check no one asked about). Read as structure: the
+says. So is one a document's statement the writer was given says of that column: its list of
+the column's codes, the state it leaves out (document_statements). A value read from the
+catalog's examples of a column alone (its `values`) is no one's condition: kept, it leaves
+out rows nobody left out (2026-12-04: a high-risk list missing three of its top five to a
+check no one asked about). Read as structure: the
 values the query compares a column with (or a field of its JSON text, read as a column
 of its own), each traced to those texts by its own letters, never by the words around it.
 A field's samples, as a column's examples, say no value by themselves.
@@ -24,7 +23,6 @@ restricting_words holds a question's restricting words to.
 
 import json
 import re
-import unicodedata
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -40,6 +38,14 @@ from sqlglot import exp
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.knowledge.rdf import column_property
 from core.knowledge.sql import is_time
+from core.query.document_statements import (
+    Statement,
+    gives_number,
+    gives_value,
+    said,
+    said_any,
+    statements,
+)
 from core.query.notes import Note, note
 from core.query.restricting_words import ASK_UNDEFINED
 
@@ -51,31 +57,6 @@ if TYPE_CHECKING:
 _KEEPS = {"=", "!=", "IN", "NOT IN"}
 # How what is sent back begins (a writer's loop tells its own send-back by it).
 UNTOLD_SAID = "질문, 사용자가 알려 준 답, 용어나 지표의 정의 어디에도 없는 값으로 행을 거릅니다:"
-
-
-def _folded(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).casefold()
-
-
-# Scripts that write no space between a word and what attaches to it (Hangul particles,
-# kana, ideographs): a word ending in one is whole where the next letters begin.
-_UNSPACED = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]")
-
-
-def _said(value: str, texts: Iterable[str]) -> bool:
-    """Whether the value is written in one of the texts, as a whole (not inside a longer
-    word: 'Y' is not said by 'Yes'); an edge in a script written without spaces needs no
-    boundary ('통과' is said by '통과한')."""
-    wanted = _folded(value).strip()
-    if not wanted:
-        return True
-    # A letter of those scripts beside it is what attaches to it ('LIC-0002의'): only a
-    # letter of a spaced script continues a word ('Low' is not said by 'Lower').
-    spaced = r"[^\W" + _UNSPACED.pattern[1:-1] + "]"
-    before = "" if _UNSPACED.match(wanted[0]) else rf"(?<!{spaced})"
-    after = "" if _UNSPACED.match(wanted[-1]) else rf"(?!{spaced})"
-    pattern = re.compile(before + re.escape(wanted) + after)
-    return any(pattern.search(_folded(t)) for t in texts)
 
 
 # Who added a term, when and where: no word of its definition. Read for its digits, the minute
@@ -104,55 +85,14 @@ def _told(snapshot: KnowledgeSnapshot, question: str, told: Iterable[str]) -> li
     ]
 
 
-def _labelled(column: ColumnKnowledge, value: str, question: str) -> bool:
-    """Whether the question says the value by its label (a code's display name or
-    meaning, as the knowledge holds it)."""
-    label = column.value_labels.get(value)
-    return label is not None and _said_any((label.display, label.meaning), question)
-
-
-def _said_any(names: Iterable[str], text: str) -> bool:
-    return any(name.strip() and _said(name, [text]) for name in names)
-
-
-# What sets a code apart from the words around it: a quote, a bracket, "=" or ":".
-_OPENS, _CLOSES = "\"'(\\[=:\u201c\u2018\u300c\u300e", "\"')\\]=:\u201d\u2019\u300d\u300f"
-# Where a sentence begins.
-_BEGINS = re.compile(r"(?:^|[.!?\u3002\n])\s*$")
-
-
-def _writes(value: str, statement: str) -> bool:
-    """Whether a document's statement writes the value as the data holds it. A page of rules
-    has every short word and small number somewhere, so a code of one or two letters is
-    said in its own case and never as the word a sentence begins with ('A' by "A (settled)",
-    never by "A missing day counts"), and a short number only where it is set apart as a
-    code is ("3 (cancelled)", "'3'", never "3 working days"). Any other value is said as the
-    question says one (_said)."""
-    wanted = unicodedata.normalize("NFKC", value).strip()
-    number = wanted.isdecimal()
-    if len(wanted) > (3 if number else 2):
-        return _said(value, [statement])
-    text = unicodedata.normalize("NFKC", statement)
-    for found in re.finditer(rf"(?<![A-Za-z0-9_]){re.escape(wanted)}(?![A-Za-z0-9_])", text):
-        before, after = text[: found.start()], text[found.end() :]
-        if number:
-            if re.search(rf"[{_OPENS}]\s*$", before) and re.match(rf"\s*[{_CLOSES}]", after):
-                return True
-            if re.match(r"\s*(?:[=:]\s*|\(\s*)[^\W\d_]", after):
-                return True
-        elif not (_BEGINS.search(before) and re.match(r"\s+[^\W\d_]", after)):
-            return True
-    return False
-
-
 @dataclass(frozen=True)
 class Given:
     """What a written query was given (_told), read once: what its values may be said by."""
 
     question: str
     texts: tuple[str, ...]
-    # The documents' statements its writer was given (_writes).
-    rules: tuple[str, ...] = ()
+    # The documents' statements its writer was given (document_statements).
+    rules: tuple[Statement, ...] = ()
     _numbers: frozenset[float] = field(default=frozenset(), repr=False)
     # Each code dictionary's names of its codes (CodeDomain.values), by its id.
     _names: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
@@ -179,29 +119,40 @@ class Given:
             self._named[key] = known
         return self._named[key]
 
-    def says(self, column: ColumnKnowledge, value: str) -> bool:
-        """Whether a text value of `column` is said: by its letters, or by its label (its
-        own, or its code dictionary's name of it), in the question or in a document's
-        statement."""
-        if _said(value, self.texts):
+    def says(
+        self, column: ColumnKnowledge, value: str, table: TableKnowledge | None = None
+    ) -> bool:
+        """Whether a text value of `column` (of `table`) is said: by its letters, or by its
+        label (its own, or its code dictionary's name of it), in the question or in a
+        document's statement about it (document_statements)."""
+        if said(value, self.texts):
             return True
-        name = self._names.get(column.code_domain or "", {}).get(value, "")
-        return any(
-            _labelled(column, value, text) or _said_any([name], text)
-            for text in (self.question, *self.rules)
-        ) or any(_writes(value, statement) for statement in self.rules)
+        label = column.value_labels.get(value)
+        called = [label.display, label.meaning] if label is not None else []
+        called.append(self._names.get(column.code_domain or "", {}).get(value, ""))
+        return said_any(called, self.question) or any(
+            gives_value(statement, column, value, called, table) for statement in self.rules
+        )
 
-    def says_number(self, value: str) -> bool:
+    def says_number(
+        self, value: str, words: str = "", columns: Iterable[ColumnKnowledge] = ()
+    ) -> bool:
         """Whether every number `value` writes is one a given text writes (told_parts'
-        reading of a number: digits, a decimal part, thousands grouped)."""
+        reading of a number: digits, a decimal part, thousands grouped), a document's
+        statement one of what the question's `words` mean or of the `columns` it is compared
+        with."""
         from core.query.told_parts import numbers
 
-        return all(n in self._numbers for n in numbers(value))
+        read = tuple(columns)
+        return all(
+            n in self._numbers or any(gives_number(s, n, words, read) for s in self.rules)
+            for n in numbers(value)
+        )
 
     def quotes(self, words: str) -> bool:
         """Whether `words` are written in a given text as a whole (the question's, a
         person's reply's; never a document's statement, which is not the question's)."""
-        return bool(words.strip()) and _said(words, self.texts)
+        return bool(words.strip()) and said(words, self.texts)
 
 
 def given(snapshot: KnowledgeSnapshot, question: str, told: Iterable[str] = ()) -> Given:
@@ -211,10 +162,9 @@ def given(snapshot: KnowledgeSnapshot, question: str, told: Iterable[str] = ()) 
     from core.query.told_parts import numbers
 
     texts = tuple(_told(snapshot, question, told))
-    rules = tuple(rule["says"] for rule in snapshot._document_rules)
     names = {d.id: d.values for d in snapshot.code_domains if d.values}
-    said = frozenset(n for t in (*texts, *rules) for n in numbers(t))
-    return Given(question, texts, rules, said, names, snapshot)
+    written = frozenset(n for t in texts for n in numbers(t))
+    return Given(question, texts, statements(snapshot), written, names, snapshot)
 
 
 # Catalog columns a condition reads, each with its table.
@@ -252,7 +202,7 @@ def untold_in(given: Given, kept: Iterable[Kept]) -> list[str]:
         if not columns:
             continue
         for value in k.texts:
-            if any(given.says(c, value) for _, c in columns):
+            if any(given.says(c, value, t) for t, c in columns):
                 continue
             table, column = columns[0]
             written = f"{table.name}.{column.name} = '{value}'"

@@ -181,7 +181,7 @@ class _Asked:
 
     def named_by(self, text: str) -> bool:
         """Whether one of its words is written whole in `text`."""
-        from core.query.untold_values import _said
+        from core.query.document_statements import said as _said
 
         return any(_said(w, [text]) for w in self.words)
 
@@ -191,7 +191,7 @@ def _asked_for(snapshot: KnowledgeSnapshot, formulas: Iterable[str]) -> list[_As
     computed (`formulas`, whatever the reply said), and each term of the conversation (its
     word and synonyms) whose mapping was proposed and none taken, or whose word was asked
     so."""
-    from core.query.untold_values import _folded
+    from core.query.document_statements import folded as _folded
 
     asked = [_Asked((w,)) for w in formulas if w.strip()]
     folded = {_folded(w).strip() for a in asked for w in a.words}
