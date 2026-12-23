@@ -310,6 +310,13 @@ def _condition(c: Chooser, feats: set[str]) -> Condition:
     return Condition(table=table, column=column, op=op, value=_value(c, column, kind))
 
 
+def _two_values(filters: list[Condition]) -> bool:
+    """Whether `filters` ask one field to equal two values: refused by both sides
+    (spec.contradiction), with no answer of theirs to compare."""
+    equal = {(f.table, f.column, f.value) for f in filters if f.op == "="}
+    return len(equal) > len({place[:2] for place in equal})
+
+
 def _base_measure(c: Chooser) -> Measure:
     return c.pick(
         [
@@ -418,6 +425,8 @@ def json_example(c: Chooser, case: str) -> Example:
     else:
         measures = [_base_measure(c)]
         filters = [_condition(c, feats) for _ in range(c.int(1, 2))]
+        while _two_values(filters):
+            filters[-1] = _condition(c, feats)
         if c.chance(0.3):
             table, by, _ = c.pick([*TEXTS, *BOOLEANS])
             dimensions = [Dimension(table=table, column=by, label="by")]
