@@ -106,6 +106,7 @@ from test_plan_population import QUESTION as POPULATION_ASKED
 from test_plan_population import REFUSED as POPULATION_REFUSED
 from test_plan_ranks import ranks_refused
 from test_plan_resolve import SHOP, T, _two_ways
+from test_plan_roster import roster_refused
 from test_plan_top_share import KNOWN as TOP_SHARE
 from test_plan_top_share import QUESTION as TOP_SHARE_ASKED
 from test_plan_top_share import REFUSED as TOP_SHARE_REFUSED
@@ -1004,7 +1005,6 @@ def _derived_refusals() -> set[str]:
         _refusal(spec(top=Top(n=3, measure=4))),
         _refusal(spec(compare=[MeasureCompare(measure=4, op=">", value=1)])),
         _refusal(spec(compare=[MeasureCompare(measure=0, op=">")])),
-        _refusal(spec(dimensions=[status.model_copy(update={"fill": True})])),
         _refusal(
             QuerySpec(
                 answerable=True,
@@ -1078,6 +1078,7 @@ def _bugs() -> set[str]:
         "bug.contradiction",
         "bug.no_target",
         "bug.beside",  # test_plan_overall (a figure over every row beside the groups)
+        "bug.roster",  # test_plan_roster (every one of the things of a breakdown)
     }
 
 
@@ -1452,6 +1453,8 @@ def plan_refusals() -> set[str]:
         *(_refusal(s, k) for s, k in ranks_refused()),
         # A figure shown in so many decimal places (test_plan_decimals.py).
         *(_refusal(s, k) for s, k in decimals_refused()),
+        # Every one of the things of a breakdown (test_plan_roster.py).
+        *(_refusal(s, k) for s, k in roster_refused()),
     }
 
 

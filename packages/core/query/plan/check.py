@@ -88,6 +88,7 @@ from core.query.plan.nodes import (
     Project,
     Rank,
     Ratio,
+    Roster,
     Scan,
     SemiJoin,
     Sort,
@@ -537,6 +538,9 @@ def check_i10(plan: Part, spec: BoundSpec) -> None:
         missing = [r for r in spec.rules_of(s.table.id) if r not in kept]
         if missing:
             raise PlanBug("bug.semi_rules", table=s.table.id, rules=len(missing))
+    for n in walk(plan):
+        if isinstance(n, Roster):
+            _check_roster(n, spec)
     for member in (n for n in walk(plan) if isinstance(n, MembershipRows)):
         for scope in (member.input, *member.lookups):
             own = list(walk_own(scope))
@@ -545,6 +549,30 @@ def check_i10(plan: Part, spec: BoundSpec) -> None:
                 missing = [rule for rule in spec.rules_of(scan.table.id) if rule not in kept]
                 if missing:
                     raise PlanBug("bug.semi_rules", table=scan.table.id, rules=len(missing))
+
+
+def _check_roster(roster: Roster, spec: BoundSpec) -> None:
+    """Definition table roster.every: the things are the rows of the one table that registers
+    them, each kept by its rules (I10) and the question's conditions on it, by nothing else:
+    no period, no condition of the counted rows, no other table's."""
+    asked = spec.roster
+    if asked is None:
+        raise PlanBug("bug.roster", detail="unasked")
+    own = list(walk_own(roster.every))
+    if [s.table.id for s in own if isinstance(s, Scan)] != [asked.table.id]:
+        raise PlanBug("bug.roster", detail="table")
+    kept = [(n.scope, n.predicate) for n in own if isinstance(n, Filter)]
+    expected = [("rule", r) for r in asked.rules] + [("row", p) for _, p in asked.filters]
+    if kept[::-1] != expected:
+        raise PlanBug("bug.roster", detail="conditions")
+    figures = {o.name for o in _first_part(roster.input).outputs} - set(roster.on)
+    if isinstance(roster.input, Project) and {f.name for f in roster.figures} != figures:
+        raise PlanBug("bug.roster", detail="figures")
+
+
+def _first_part(rows: Project | Meet) -> Project:
+    found = rows.parts[0] if isinstance(rows, Meet) else rows
+    return found.question if isinstance(found, Combine) else found
 
 
 # Where each node is in the order of a question (D11): 1 the rows, 2 their aggregate,
@@ -573,6 +601,8 @@ PLACE: dict[type[Part], int | None] = {
     TimelessAgg: 2,
     Aggregate: 2,
     Meet: 2,
+    # The things no row is counted for are groups before any figure is made of the groups.
+    Roster: 2,
     Combine: 2,
     TimeSpine: 2,
     Funnel: 2,
@@ -1023,7 +1053,7 @@ def changes_meaning(n: Part) -> bool:
         # A place among the rows (definition table derive.rank): which rows it is among, in
         # which direction, and how ties are placed, said.
         return any(f.places for f in n.figures)
-    return isinstance(n, Rank | Keep | Labelled | Meet | Beside)
+    return isinstance(n, Rank | Keep | Labelled | Meet | Roster | Beside)
 
 
 def keeps_null(p: BoundPredicate) -> bool:

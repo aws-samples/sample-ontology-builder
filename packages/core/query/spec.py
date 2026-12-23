@@ -1032,7 +1032,9 @@ class Dimension(BaseModel):
     fill: bool = Field(
         default=False,
         description="time_grain 기준에서 행이 없는 구간도 0으로 채워 보일 때 "
-        "(시간 기준 하나일 때만)",
+        "(시간 기준 하나일 때만). 시간이 아닌 기준에서는 등록된 항목을 행이 없는 것까지 모두 "
+        "보일 때(등록된 지점 전부): 질문이나 그 묶음에 대한 document_rules가 모두 보이라고 할 "
+        "때만. 함께 쓰는 다른 기준은 같은 항목의 컬럼뿐",
     )
     labels: Labels | None = Field(
         default=None,

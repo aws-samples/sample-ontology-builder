@@ -757,6 +757,20 @@ class BoundStep:
 
 
 @dataclass(frozen=True)
+class BoundRoster:
+    """The things a breakdown asks every one of (definition table roster.every): the rows of
+    `table`, which registers them, read by its rules and the question's conditions on them
+    (`filters`). `keys`: each dimension's index, its column and the name shown beside it, as
+    a row of `table` holds them."""
+
+    table: BoundTable
+    keys: tuple[tuple[int, BoundColumn, BoundColumn | None], ...]
+    filters: tuple[tuple[SpecPath, BoundCondition], ...]
+    rules: tuple[BoundRule, ...]
+    source: frozenset[SpecPath]
+
+
+@dataclass(frozen=True)
 class BoundSpec:
     tables: tuple[BoundTable, ...]  # the counted tables, in order
     measures: tuple[BoundMeasure, ...]
@@ -811,6 +825,8 @@ class BoundSpec:
     # The groups a top or an offset cuts are rows of the counted table (definition table
     # top.rows): their ties broken by what makes each one row.
     rows: BoundRows | None = None
+    # Every one of the things the breakdown is by, one no row is counted for too.
+    roster: BoundRoster | None = None
 
     def output_of(self, m: BoundMeasure) -> str:
         return m.name or f"m{m.index}"

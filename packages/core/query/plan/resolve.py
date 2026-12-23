@@ -76,6 +76,7 @@ from core.query.plan.resolve_tables import (
     table_rules,
     with_scope_orphans,
 )
+from core.query.plan.roster import bound_roster, one_roster
 from core.query.plan.single import sql_type
 from core.query.plan.top_share import bound_share, check_asked, ranked_spec
 from core.query.spec import (
@@ -664,8 +665,15 @@ def _over(
         else d
         for d in outer.dimensions
     )
+    roster = bound_roster(snapshot, spec, dimensions, outer.filters, inner=inner)
     return replace(
-        outer, inner=inner, measures=measures, dimensions=dimensions, set_fields=set_fields(spec)
+        outer,
+        inner=inner,
+        measures=measures,
+        dimensions=dimensions,
+        set_fields=set_fields(spec),
+        roster=roster,
+        rules=(*outer.rules, (roster.table.id, roster.rules)) if roster else outer.rules,
     )
 
 
@@ -1113,9 +1121,10 @@ def _met(
         derived=_derived(spec, kinds),
         top_per_group=_top_per_group(spec),
         compare=_compare(spec, measures.values()),
-        parts=tuple(parts),
+        parts=tuple(replace(p, roster=None) for p in parts),
         axes=tuple(dict.fromkeys(axes)),
         shares=_shares(snapshot, spec),
+        roster=one_roster(parts),
     )
 
 

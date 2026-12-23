@@ -348,6 +348,22 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # shown), a figure of text, a day or a time (a first, last, least or most of one, or the
 # bucket before of one), a label (D39).
 
+# D45 (definition table roster.every) A breakdown not by time asked to fill shows every one
+# of the things it is by: the rows of the table that registers them, which is the
+# breakdown's own table where its column is that table's one key; else the one table
+# whose row an N:1 join on that column alone names (two such tables: refused); else the
+# breakdown's own table, whatever its column holds in any row a thing. Of that table are
+# kept the rows its rules keep and each question condition about them holds on: one on its
+# columns, reached as the breakdown reaches it, or on the column of the referring rows that
+# names it; of the counted rows' own table without a key of it, only one on the breakdown's
+# own columns. The period, a figure's own conditions and those of the counted rows say
+# nothing of which things there are. Every other breakdown is read on the same row. A thing
+# no counted row is of holds what a group of no row of a figure does (D6); a row of the
+# table of no value in any breakdown is no thing, and a group of no registered thing stays.
+# Over an inner query (D20) the outer breakdown is the inner one it takes, the inner
+# conditions the question's. Not defined: beside a time bucket or a breakdown of anything
+# else, a condition partly about the things, a rows_in tying them, no figure.
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -2101,6 +2117,8 @@ class Context:
     figure_tables: frozenset = frozenset()
     # D41: the dimensions rows tied on the ranked figure are ordered by (None: groups).
     ties: tuple[int, ...] | None = None
+    # D45: every one of the things an outer breakdown is by, read under its inner query.
+    things: set[tuple] | None = None
 
 
 def _any_parent_excluded(data: Data, table_id: str) -> bool:
@@ -3049,6 +3067,8 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
             col = data.column(d.table, d.column)
             if not _numeric(col.type):
                 raise Undefined("dimension.bins_type", f"{d.table}.{d.column}")
+            if d.fill:
+                raise Undefined("fill.no_time", "a range of numbers has no registered ones")
             out.append(DimRead(d, "bins"))
             continue
         if d.rows_in is not None:
@@ -3073,10 +3093,133 @@ def read_dims(data: Data, spec: QuerySpec, figures: list[Figure]) -> list[DimRea
             else:
                 out.append(DimRead(d, "bucket", d.time_grain))
         else:
-            if d.fill:
-                raise Undefined("dimension.fill", "fill without a time grain")
             out.append(DimRead(d, "plain"))
     return out
+
+
+def _registers(data: Data, table_id: str, column: str) -> list[JoinKnowledge]:
+    """D45: the join from a breakdown's table to the one registering what its column names;
+    none where the table itself does."""
+    if data.table(table_id).key_columns == [column]:
+        return []
+    named = [
+        j
+        for j in data.parents(table_id)
+        if [c for c, _ in j.pairs] == [column]
+        and not j.parent_conditions
+        and (j.parent_unique is not False or j.parent_repeats)
+    ]
+    if len({j.parent_table for j in named}) > 1:
+        raise Undefined("fill.which_table", f"{table_id}.{column}")
+    return named[:1]
+
+
+def registered(
+    data: Data,
+    dims: list[DimRead],
+    filters: Iterable[Written],
+    counted: set[str],
+    tied: Iterable[str] = (),
+) -> set[tuple]:
+    """D45: the keys of every one of the things the breakdown is by, whether or not a figure
+    counts a row of it. `counted`: the tables whose rows the figures count; `tied`: the
+    subjects the question asks to have rows elsewhere, or none (D8)."""
+    if any(dr.kind != "plain" for dr in dims):
+        raise uncovered("fill.beside")
+    found = set()
+    for d in (dr.dim for dr in dims if dr.dim.fill):
+        joins = _registers(data, d.table, d.column)
+        found.add((d.table, tuple(d.via), joins[0].id if joins else None))
+    if len(found) > 1:
+        raise uncovered("fill.beside")
+    [(at, via, join_id)] = found
+    join = next((j for j in data.joins if j.id == join_id), None)
+    things = join.parent_table if join else at
+    # The rows naming a thing: each counted one's own, or a parent's on the way to it.
+    ways = [data.path(t, at, via) or [] for t in sorted(counted)]
+    naming = [[*way, join] if join else way for way in ways]
+    refers = {(w[-1].child_table, c): p for w in naming if w for c, p in w[-1].pairs}
+
+    def of_thing(table: str, column: str, path: tuple[str, ...]) -> str | None:
+        """The things' own column a written one is, None: of something else."""
+        if table == things and path in (via, (*via, join_id), ()):
+            return column
+        return refers.get((table, column)) if path in (via, via[:-1]) else None
+
+    shown = [of_thing(dr.dim.table, dr.dim.column, tuple(dr.dim.via)) for dr in dims]
+    if None in shown:
+        raise uncovered("fill.beside")
+    if data.table(things).temporal_partition_keys:
+        raise uncovered("fill.snapshot")
+    if things in tied:
+        raise uncovered("fill.tied")
+    apart = things not in counted or data.table(things).key_columns in [[c] for c in shown]
+
+    def about(c: Condition) -> str | None:
+        own = of_thing(c.table, c.column, tuple(c.via))
+        return own if apart or own in shown else None
+
+    of_them = []
+    for c in filters:
+        leaves = list(_leaves(c))
+        if any(not isinstance(x, Condition) for x in leaves):
+            raise uncovered("fill.condition")
+        read = [about(x) for x in leaves]
+        if any(read):
+            if None in read:
+                raise uncovered("fill.condition")
+            of_them.append(_on_things(c, things, about))
+    keys = set()
+    for row in data.rows[things]:
+        key = tuple(row.get(c) for c in shown)
+        if all(v is None for v in key) or not kept_by_rules(data, things, row):
+            continue
+        if all(condition_holds(data, things, row, c) for c in of_them):
+            keys.add(key)
+    return keys
+
+
+def _inner_things(data: Data, over: contract.InnerQuery, spec: QuerySpec) -> set[tuple] | None:
+    """D45 over an inner query (D20): the outer breakdown is the inner one it takes, and the
+    conditions on it, with the inner query's own, the question's. None: none asked."""
+    if not any(d.fill and not d.time_grain for d in spec.dimensions):
+        return None
+    if over.top is not None or over.windows or over.rows_in or over.compare:
+        raise uncovered("fill.inner")
+
+    def inner(column: str) -> Dimension | None:
+        found = re.fullmatch(r"d(\d+)", column)
+        return over.dimensions[int(found[1])] if found else None
+
+    dims = []
+    for d in spec.dimensions:
+        own = inner(d.column)
+        if own is None or own.time_grain or own.bins or own.labels or own.rows_in or d.time_grain:
+            raise uncovered("fill.beside")
+        dims.append(DimRead(own.model_copy(update={"fill": d.fill}), "plain"))
+    filters: list[Written] = list(over.filters)
+    for c in spec.filters:
+        if not isinstance(c, Condition):
+            raise uncovered("fill.condition")
+        own = inner(c.column)
+        if own is not None:
+            of_own = {"table": own.table, "column": own.column, "via": own.via}
+            filters.append(c.model_copy(update=of_own))
+    counted = {
+        (_metric(data.snapshot, m.metric).table if m.metric else m.table) or ""
+        for m in over.measures
+        if m.derive is None
+    }
+    return registered(data, dims, filters, counted)
+
+
+def _on_things(c: Written, things: str, about: Callable[[Condition], str | None]) -> Written:
+    """A condition about the things as one on their own rows."""
+    if isinstance(c, Condition):
+        return c.model_copy(update={"table": things, "column": about(c), "via": []})
+    field_ = next(n for n in ("all_of", "any_of", "none_of") if getattr(c, n))
+    items = [_on_things(x, things, about) for x in getattr(c, field_)]
+    return c.model_copy(update={field_: items})
 
 
 def dim_value(ctx: Context, f: Figure, dr: DimRead, c: Counted, presence: dict) -> Any:
@@ -4067,7 +4210,8 @@ def over_answer(ctx: Context) -> Answer:
         known, rows, outer = _top_shares(
             Data(known, rows, data.readings), outer, spec.top_share, list(over.dimensions)
         )
-    return aggregated_answer(Context(Data(known, rows, data.readings), outer, None))
+    things = _inner_things(data, over, outer)
+    return aggregated_answer(Context(Data(known, rows, data.readings), outer, None, things=things))
 
 
 def _top_shares(
@@ -4493,7 +4637,8 @@ def aggregated_answer(ctx: Context) -> Answer:
         _treed(spec.measures, spec.filters) or any(d.labels for d in spec.dimensions)
     ):
         raise uncovered("plan.unplanned", "a tree, a case or labels across tables")
-    fill = any(d.dim.fill for d in dims)
+    fill = any(d.dim.fill and d.dim.time_grain for d in dims)
+    every = any(d.dim.fill and not d.dim.time_grain for d in dims)
     # empty.zero (2026-12-08 user ruling, news_7): a time bucket the question does not ask
     # to fill shows the buckets its groups have rows in alone, as GROUP BY keeps them, cut
     # after every figure read along time has read the calendar.
@@ -4745,6 +4890,15 @@ def aggregated_answer(ctx: Context) -> Answer:
             # breakdown they are in no group (decided, §2.3: no NULL group, a note).
             for key in [k for k in keys if k[i] is None]:
                 del keys[key]
+    if every:
+        things = ctx.things
+        if things is None:
+            if spec.windows or spec.near or spec.during:
+                raise uncovered("fill.beside")
+            counted_tables = {f.table for f in everything}
+            tied = {Presence(ctx, t, r).subject for t in counted_tables for r in spec.rows_in}
+            things = registered(data, dims, spec.filters, counted_tables, tied)
+        keys.update(dict.fromkeys(things, True))
     first = (  # with no period, the calendar's first bucket: of the figures' rows, else of
         # the question's (the buckets between the two are BEFORE, read either way)
         min((k[t_i] for k, r in keys.items() if r and k[t_i] is not None), default=None)

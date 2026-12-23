@@ -107,6 +107,7 @@ from core.query.plan.resolve_tables import (
     join_path,
     table_rules,
 )
+from core.query.plan.roster import bound_roster
 from core.query.plan.row_pick import picked_rows
 from core.query.requested_entity import document_name_permitted, requested_in_words
 from core.query.spec import (
@@ -820,7 +821,7 @@ def _dimension(
             # for every one (fill): 2026-12-08 user ruling, news_7.
             observed=not d.fill,
         )
-    if d.fill:
+    if d.fill and d.bins is not None:
         raise ResolveError("fill.no_time", dimension=d.label)
     if d.bins is not None:
         # A number's range among the edges (definition table dim.bins).
@@ -1131,6 +1132,14 @@ def _one(
                 period = replace(period, column=bound_column(counted[0], time))
     ranked, shown_in = ranking(spec)
     dimensions, picked = picked_rows(spec, counted[0], dimensions, measures)
+    # Of a question over an inner query, read through it (resolve._over).
+    roster = None
+    if counted_ids != ["over"]:
+        roster = bound_roster(snapshot, spec, dimensions, filters, presences)
+    if roster is not None:
+        if picked is not None:
+            raise Unsupported("plan.unplanned", field="top")  # the first rows, of every thing?
+        rules.setdefault(roster.table.id, roster.rules)
     return BoundSpec(
         tables=tuple(bound_table(t) for t in counted),
         measures=measures,
@@ -1153,6 +1162,7 @@ def _one(
         during=during,
         near=near,
         rows=picked,
+        roster=roster,
     )
 
 

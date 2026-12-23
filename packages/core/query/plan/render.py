@@ -77,6 +77,7 @@ from core.query.plan.nodes import (
     PointAt,
     Project,
     Rank,
+    Roster,
     Scan,
     SemiJoin,
     Sort,
@@ -979,6 +980,11 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             )
         elif isinstance(n, Beside):
             _beside_notes(said, n, spec)
+        elif isinstance(n, Roster):
+            [registered] = own_scans(n.every)
+            named = registered.table.label or registered.table.name
+            by = ", ".join(dict.fromkeys(dimensions[k.dimension].label for k in _keys_of(n)))
+            said.add(n, note("roster.every", table=named, breakdown=by))
         elif isinstance(n, Derive) and any(f.places for f in n.figures):
             # An inner query's (over) places its own rows, by its own figures.
             _place_notes(said, n, spec.inner if id(n) in under and spec.inner else spec)
@@ -1018,6 +1024,12 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
     _one_cover(said, plan)
     _one_newest_day(said)
     return said
+
+
+def _keys_of(roster: Roster) -> tuple[GrainKey, ...]:
+    grouped = roster.every.input
+    assert isinstance(grouped, Aggregate)
+    return grouped.grain
 
 
 def _row_pick_notes(said: Said, plan: Plan, spec: BoundSpec) -> None:
@@ -1546,12 +1558,19 @@ def describe(node: Part) -> dict[str, Any]:
             ],
             ratios=[f"{r.name}={r.above} / {r.below}" for r in node.ratios],
         )
+    elif isinstance(node, Roster):
+        out.update(
+            on=list(node.on),
+            empty={f.name: "0" if f.adds and f.covered else "NULL" for f in node.figures},
+        )
     elif isinstance(node, Beside):
         out.update(on=list(node.on) or "every row", figures=list(node.figures))
     if isinstance(node, Combine | Meet):
         out["parts"] = [describe(p) for p in node.parts]
     elif isinstance(node, Beside):
         out["parts"] = [describe(node.other)]
+    elif isinstance(node, Roster):
+        out["parts"] = [describe(node.every)]
     child = getattr(node, "input", None)
     if isinstance(child, Part):
         out["input"] = describe(child)

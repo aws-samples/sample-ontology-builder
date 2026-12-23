@@ -121,6 +121,7 @@ from core.query.plan.nodes import (
     Project,
     Rank,
     Relation,
+    Roster,
     Scan,
     SemiJoin,
     Sort,
@@ -621,6 +622,8 @@ def _relation(ctx: _Lowering, node: Relation) -> _Rel:
         return _Rel(query, parts[0].columns)
     if isinstance(node, Meet):
         return _met(ctx, node)
+    if isinstance(node, Roster):
+        return _rostered(ctx, node)
     if isinstance(node, Funnel):
         return _funnel(ctx, node)
     if isinstance(node, TimeSpine):
@@ -863,6 +866,34 @@ def _met(ctx: _Lowering, meet: Meet) -> _Rel:
     shown = tuple(c for c in divided.columns if c not in sides)
     _, below = _over(ctx, divided)
     return _Rel(exp.Select(expressions=_named(shown)).from_(below), shown)
+
+
+def _rostered(ctx: _Lowering, node: Roster) -> _Rel:
+    """The figures' groups FULL OUTER JOINed with every one of the things they are by, on
+    every key not distinct (same_keys), as two parts meet (_met): a thing of no group gives
+    each figure what §2.3 reads there, a group of no thing registered keeps its own. A row
+    of the things of no value in any key names none."""
+    groups = _extended(ctx, _relation(ctx, node.input), [(PRESENT, number(1))])
+    every = _part(ctx, node.every)
+    mine, theirs = ctx.names("p"), ctx.names("p")
+    types = {o.name: o.sql_type for o in node.every.outputs}
+    on = same_keys([(col(mine, k), col(theirs, k), types[k]) for k in node.on])
+    source = (
+        exp.Select()
+        .from_(subquery(groups.query, mine))
+        .join(exp.Join(this=subquery(every.query, theirs), on=on, side="FULL", kind="OUTER"))
+    )
+    items: list[exp.Expr] = [
+        aliased(exp.Coalesce(this=col(mine, k), expressions=[col(theirs, k)]), k) for k in node.on
+    ]
+    absent = exp.Is(this=col(mine, PRESENT), expression=exp.Null())
+    for f in node.figures:
+        empty = number(0) if f.adds and f.covered else exp.Null()
+        value = exp.Case(ifs=[exp.If(this=absent.copy(), true=empty)], default=col(mine, f.name))
+        items.append(aliased(value, f.name))
+    valued = [exp.not_(exp.Is(this=col(theirs, k), expression=exp.Null())) for k in node.on]
+    shown = exp.or_(exp.not_(absent.copy()), *valued)
+    return _Rel(source.select(*items).where(shown), (*node.on, *(f.name for f in node.figures)))
 
 
 def _funnel_rows(ctx: _Lowering, rows: FunnelRows) -> exp.Select:

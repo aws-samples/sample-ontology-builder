@@ -215,7 +215,11 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-24: a document's rule says which of its figures it decides
         # (`bears_on`, core.documents.bearings), and what is asked may be said in other words
         # than the document's.
-        == "55f2726df1adbd56d95f0a504063ecab5c582b50276a9ab005fc306e074d688e"
+        # Repinned 2026-12-24: `fill` on a breakdown by a registered thing shows every one of
+        # them (roster.every), and a document's grouping of a figure is of an answer broken
+        # down so, never of the one figure over all (measured on the synthetic businesses:
+        # two totals of 30 turns were broken down by grower with every statement given).
+        == "a5cfed1d949cb30a3dbae3c6351023a06f7a9f77593eceb4628de08a8021fac1"
     )
 
 

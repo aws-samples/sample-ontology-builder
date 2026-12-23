@@ -402,3 +402,24 @@ rule, their gains and uses as rows of one change table), read against the defini
   (`period.no_data_before`, earliest 2026-02-10). A total keeps its blank-value note
   (`empty.before_earliest`) as a total after the newest day keeps both. Explain and SQL
   unchanged.
+
+## Added for every one of the things of a breakdown (roster.every)
+
+Five cases over the synthetic world of test_plan_roster.py (shops with a test-shop rule,
+their repairs and visits), read against the definition row, and one re-recorded:
+
+- 67aeb80f5530b6f5: a count, a sum and an average by shop with a condition on the shop and
+  one on the repair. The explain reads the shops apart by their rule and the shop's
+  condition alone, without the period or the repair's kind; the count and the sum are 0
+  and the average NULL where no repair is counted. Said: one `roster.every`, naming the
+  table and the breakdown.
+- 2758cd0eca81eb49: figures of two tables met first, then the shops (`across.met` beside
+  `roster.every`).
+- 8693fc65681d51e0: over an inner query, by the shop the inner breakdown is by, its name
+  beside it.
+- e83f2ba2a19f7659: `fill` on a number's ranges is refused (`fill.no_time`).
+- bb2d0804476be1c7: two tables registering one key are refused by name
+  (`fill.which_table`).
+- e3b5cb19e87db704 (re-recorded): `fill` on a status of a table with a dated partition was
+  `fill.no_time`; a breakdown not by time may now ask it, and this table, read on a dated
+  partition, is left to another path (`plan.unplanned`).

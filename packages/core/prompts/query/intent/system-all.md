@@ -137,6 +137,12 @@ missing: a confident guess becomes a wrong number a person trusts.
   period.
 - A trend whose empty periods should show as zero (every day of a range, days with no
   rows included) sets `fill` on its time dimension.
+- A breakdown asked to show every registered one, those with no rows included (every
+  branch: the question says so, or a document's rule about that breakdown), sets `fill`
+  on the dimension by that thing: its key or a column of its own, or the inner breakdown
+  by it when the question is over an inner query. A count or a sum of one with no rows is
+  0; an average or a ratio has no value. Beside it stand only other columns of the same
+  thing, no time bucket.
 - A period relative to each row (within N days of a subject's own start date) is a
   `window`: the counted rows' time column within start_days and end_days of an anchor
   time column. A cohort is a dimension on that anchor with a time_grain. Say in

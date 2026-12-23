@@ -892,6 +892,33 @@ class Meet(Part):
         return any(isinstance(p, Combine) for p in self.parts)
 
 
+@dataclass(frozen=True, kw_only=True)
+class Roster(Part):
+    """The figures' groups met with every one of the things they are by (definition table
+    roster.every): `every`, the table that registers them grouped by the same keys, of no
+    figure; a thing no row is counted for is a row, each of the `figures` 0 or of no value
+    by §2.3's rule. A group of no thing registered (no key, one the table does not hold)
+    stays as it is; a row of the things of no value in any key is none of them."""
+
+    input: Project | Meet
+    every: Project
+    on: tuple[str, ...]
+    figures: tuple[MetFigure, ...]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.input, Meet) and not is_part(self.input):
+            _refuse(self, "the groups are an aggregation's, or parts met")
+        if not is_part(self.every):
+            _refuse(self, "the things are grouped by the breakdown's keys")
+        grouped = self.every.input
+        assert isinstance(grouped, Aggregate)
+        names = tuple(o.name for o in self.every.outputs)
+        if grouped.measures or names != self.on or not self.on:
+            _refuse(self, "the things hold the breakdown's keys and no figure")
+        if any(f.coverage is not None or f.dated for f in self.figures):
+            _refuse(self, "every one of the things is asked of no time bucket")
+
+
 def _first(p: Project | Combine) -> Project:
     return p.question if isinstance(p, Combine) else p
 
@@ -1294,6 +1321,7 @@ Relation = (
     Project
     | Combine
     | Meet
+    | Roster
     | TimeSpine
     | Window
     | Trim
@@ -1310,6 +1338,7 @@ _RELATIONS = (
     Project,
     Combine,
     Meet,
+    Roster,
     TimeSpine,
     Window,
     Trim,
@@ -1336,6 +1365,7 @@ Plan = (
     | Limit
     | Combine
     | Meet
+    | Roster
     | TimeSpine
     | Window
     | Trim

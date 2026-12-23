@@ -58,6 +58,7 @@ from oracle.generator import (
     rank_example,
     ratio_draws,
     role_example,
+    rostered_example,
     row_pick_example,
     sense_example,
     shaped_example,
@@ -176,6 +177,27 @@ def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():
     print("rows_in ranges:", dict(kinds))
     assert kinds["match"] >= max(200, N // 5) // 2, dict(kinds)
     assert not wrong, wrong[:5]
+
+
+def test_every_one_of_the_things_of_a_breakdown_answers_as_the_interpreter_counts():
+    """Definition table roster.every."""
+    kinds: Counter = Counter()
+    features: Counter = Counter()
+    wrong = []
+    n = max(300, N // 4)
+    for i in range(n):
+        ex = rostered_example(RandomChooser(SEED * 1_000_003 + i))
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind == "match":
+            features.update(f for f in ex.features if f.startswith("roster."))
+        if out.kind in ("mismatch", "compiled_undefined", "crash"):
+            wrong.append((i, out.kind, out.detail[:300]))
+    print("every one of the things:", dict(kinds), dict(sorted(features.items())))
+    assert not wrong, wrong[:5]
+    assert kinds["match"] >= n // 2, dict(kinds)
+    # Each way of naming the things is compared, over an inner query and by a tree too.
+    assert all(features[f"roster.{f}"] for f in ("player_id", "country", "platform", "over"))
 
 
 def test_a_population_picked_first_answers_as_the_interpreter_counts():

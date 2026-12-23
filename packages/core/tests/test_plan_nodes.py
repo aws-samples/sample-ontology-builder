@@ -346,6 +346,20 @@ def test_a_population_s_figure_is_of_its_rows_not_of_each_row_s_days():
     _named(lambda: replace(having, span=spanned.span), "SemiJoin", "not of each row's days")
 
 
+def test_the_things_a_breakdown_is_by_are_its_keys_grouped_without_a_figure():
+    """Definition table roster.every: the groups an aggregation makes (or parts met) and
+    the rows registering what they are by, by the same keys."""
+    roster = _drawn_by("Roster", "rostered_example", lambda n: isinstance(n.input, Project))
+    _named(lambda: replace(roster, every=roster.input), "Roster", "no figure")
+    _named(lambda: replace(roster, on=()), "Roster", "the breakdown's keys")
+    _named(lambda: replace(roster, on=(*roster.on, "d9")), "Roster", "the breakdown's keys")
+    _named(lambda: replace(roster, input=roster), "Roster", "an aggregation's")
+    shown = replace(roster.every, input=roster)
+    _named(lambda: replace(roster, every=shown), "Roster", "grouped by the breakdown's keys")
+    dated = replace(roster.figures[0], dated=("d0",))
+    _named(lambda: replace(roster, figures=(dated,)), "Roster", "no time bucket")
+
+
 def test_a_row_inside_periods_is_tied_by_as_many_columns_on_each_side():
     periods = _drawn_by("JoinPeriods", "during_example")
     _named(lambda: replace(periods, mine=(), theirs=()), "JoinPeriods", "as many columns")

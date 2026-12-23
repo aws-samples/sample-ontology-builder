@@ -34263,6 +34263,1306 @@
    "definition_pairs": [],
    "terms": [],
    "edits": []
+  },
+  "70235c4a5b9de240": {
+   "schema_version": 1,
+   "project_id": "p",
+   "base_language": "ko",
+   "version": 1,
+   "created_at": "2026-09-27T00:00:00Z",
+   "analysis_runs": [],
+   "tables": [
+    {
+     "id": "x.shops",
+     "source_id": "s",
+     "database": "x",
+     "name": "shops",
+     "label": "",
+     "description": "",
+     "role": "dimension",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "shop_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "shop_name",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "attribute",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "region",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "opened",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "is_test",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": "Y",
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      }
+     ],
+     "key_columns": [
+      "shop_id"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {
+      "shop_id": "shop_name"
+     },
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {},
+     "i18n": {}
+    },
+    {
+     "id": "x.repairs",
+     "source_id": "s",
+     "database": "x",
+     "name": "repairs",
+     "label": "",
+     "description": "",
+     "role": "event",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "repair_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "shop_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "done_on",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "kind",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "fee",
+       "type": "double",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "hours",
+       "type": "double",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      }
+     ],
+     "key_columns": [
+      "repair_id"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {},
+     "i18n": {}
+    },
+    {
+     "id": "x.visits",
+     "source_id": "s",
+     "database": "x",
+     "name": "visits",
+     "label": "",
+     "description": "",
+     "role": "event",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "visit_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "shop_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "seen_on",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "bought",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      }
+     ],
+     "key_columns": [
+      "visit_id"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {},
+     "i18n": {}
+    }
+   ],
+   "joins": [
+    {
+     "id": "x.repairs->x.shops",
+     "child_table": "x.repairs",
+     "parent_table": "x.shops",
+     "pairs": [
+      [
+       "shop_id",
+       "shop_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    },
+    {
+     "id": "x.visits->x.shops",
+     "child_table": "x.visits",
+     "parent_table": "x.shops",
+     "pairs": [
+      [
+       "shop_id",
+       "shop_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    }
+   ],
+   "shared_axes": [],
+   "shared_domains": [],
+   "unconfirmed_pairs": [],
+   "code_domains": [],
+   "code_sets": [],
+   "concepts": [],
+   "concept_relations": [],
+   "relation_types": [],
+   "metrics": [],
+   "definition_pairs": [],
+   "terms": [],
+   "source_context": {},
+   "edits": []
+  },
+  "b857d1a8d2267ecd": {
+   "schema_version": 1,
+   "project_id": "p",
+   "base_language": "ko",
+   "version": 1,
+   "created_at": "2026-09-27T00:00:00Z",
+   "analysis_runs": [],
+   "tables": [
+    {
+     "id": "x.shops",
+     "source_id": "s",
+     "database": "x",
+     "name": "shops",
+     "label": "",
+     "description": "",
+     "role": "dimension",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "shop_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "shop_name",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "attribute",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "region",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "opened",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "is_test",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": "Y",
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      }
+     ],
+     "key_columns": [
+      "shop_id"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {
+      "shop_id": "shop_name"
+     },
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {},
+     "i18n": {}
+    },
+    {
+     "id": "x.repairs",
+     "source_id": "s",
+     "database": "x",
+     "name": "repairs",
+     "label": "",
+     "description": "",
+     "role": "event",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "repair_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "shop_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "done_on",
+       "type": "date",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "time",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "kind",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "code",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "fee",
+       "type": "double",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "hours",
+       "type": "double",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "measure",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      }
+     ],
+     "key_columns": [
+      "repair_id"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {},
+     "i18n": {}
+    },
+    {
+     "id": "x.owners",
+     "source_id": "s",
+     "database": "x",
+     "name": "owners",
+     "label": "",
+     "description": "",
+     "role": "dimension",
+     "grain": "",
+     "grain_columns": [],
+     "temporal_partition_keys": [],
+     "latest_partition": {},
+     "earliest_partition": {},
+     "rows": null,
+     "partition_bytes": null,
+     "storage_format": null,
+     "column_bytes": {},
+     "scan_floor": null,
+     "scan_floor_proposal": null,
+     "scan_floor_samples": [],
+     "file_layout": null,
+     "newest_date": null,
+     "earliest_date": null,
+     "columns": [
+      {
+       "name": "shop_id",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "identifier",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      },
+      {
+       "name": "owner",
+       "type": "string",
+       "label": "",
+       "description": "",
+       "source_description": "",
+       "role": "attribute",
+       "synonyms": [],
+       "unit": null,
+       "time_sense": null,
+       "empty_means": null,
+       "no_value_marker": null,
+       "proposed_no_value_marker": null,
+       "proposed_no_value_share": null,
+       "proposed_no_value_marker_by": null,
+       "declined_no_value_markers": [],
+       "value_review_required": false,
+       "no_value_groups": {},
+       "partition_key": false,
+       "code_domain": null,
+       "excludes_rows_when": null,
+       "excluded_rows": null,
+       "proposed_exclusion": null,
+       "proposed_exclusion_by": null,
+       "declined_exclusions": [],
+       "exclusion_scope": null,
+       "proposed_exclusion_scope": null,
+       "proposed_exclusion_scope_reason": null,
+       "proposed_exclusion_scope_by": null,
+       "values": [],
+       "value_dynamics": {},
+       "lifecycle": null,
+       "i18n": {}
+      }
+     ],
+     "key_columns": [
+      "shop_id"
+     ],
+     "key_verified": true,
+     "unique_sets": [],
+     "names": {},
+     "partition_lag": {},
+     "scope_values": [],
+     "row_identities": [],
+     "unverified": {},
+     "i18n": {}
+    }
+   ],
+   "joins": [
+    {
+     "id": "x.repairs->x.shops",
+     "child_table": "x.repairs",
+     "parent_table": "x.shops",
+     "pairs": [
+      [
+       "shop_id",
+       "shop_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    },
+    {
+     "id": "x.repairs->x.owners",
+     "child_table": "x.repairs",
+     "parent_table": "x.owners",
+     "pairs": [
+      [
+       "shop_id",
+       "shop_id"
+      ]
+     ],
+     "parent_conditions": [],
+     "cardinality": "N:1",
+     "inner_safe": true,
+     "coverage": null,
+     "parent_unique": null,
+     "aligned_on": null,
+     "aligned_coverage": null
+    }
+   ],
+   "shared_axes": [],
+   "shared_domains": [],
+   "unconfirmed_pairs": [],
+   "code_domains": [],
+   "code_sets": [],
+   "concepts": [],
+   "concept_relations": [],
+   "relation_types": [],
+   "metrics": [],
+   "definition_pairs": [],
+   "terms": [],
+   "source_context": {},
+   "edits": []
   }
  },
  "cases": [
@@ -50361,11 +51661,11 @@
    },
    "expect": {
     "refusal": {
-     "code": "fill.no_time",
+     "code": "plan.unplanned",
      "params": {
-      "dimension": "상태"
+      "field": "dimensions[0].fill"
      },
-     "text": "상태: 빈 기간 채우기(fill)는 시간 단위로 나눈 기준에만 씁니다."
+     "text": "dimensions[0].fill: 이 모양은 새 컴파일러가 아직 계산하지 않습니다."
     }
    },
    "features": [
@@ -69258,6 +70558,1567 @@
     "top_share",
     "refusal"
    ]
+  },
+  {
+   "id": "67aeb80f5530b6f5",
+   "snapshot": "70235c4a5b9de240",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "said": [],
+    "chat": "",
+    "unsupported": "",
+    "stated": [],
+    "restricting": [],
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "descending": false,
+      "separator": ", ",
+      "rows_in": [],
+      "filters": [],
+      "used_terms": [],
+      "excluded_terms": [],
+      "stated": [],
+      "table": "x.repairs",
+      "column": null,
+      "expression": null,
+      "label": "repairs",
+      "decimals": null,
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "denominator_scope": null,
+      "overall": null,
+      "labels": null,
+      "ranked_by": null
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "descending": false,
+      "separator": ", ",
+      "rows_in": [],
+      "filters": [],
+      "used_terms": [],
+      "excluded_terms": [],
+      "stated": [],
+      "table": "x.repairs",
+      "column": "fee",
+      "expression": null,
+      "label": "fees",
+      "decimals": null,
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "denominator_scope": null,
+      "overall": null,
+      "labels": null,
+      "ranked_by": null
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "avg",
+      "by": null,
+      "descending": false,
+      "separator": ", ",
+      "rows_in": [],
+      "filters": [],
+      "used_terms": [],
+      "excluded_terms": [],
+      "stated": [],
+      "table": "x.repairs",
+      "column": "hours",
+      "expression": null,
+      "label": "hours",
+      "decimals": null,
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "denominator_scope": null,
+      "overall": null,
+      "labels": null,
+      "ranked_by": null
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "x.shops",
+      "column": "shop_name",
+      "via": [],
+      "label": "shop",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": true,
+      "labels": null
+     }
+    ],
+    "records_from": null,
+    "filters": [
+     {
+      "table": "x.shops",
+      "column": "region",
+      "via": [],
+      "op": "=",
+      "value": "north",
+      "code_set": null,
+      "reading": null,
+      "defined": null
+     },
+     {
+      "table": "x.repairs",
+      "column": "kind",
+      "via": [],
+      "op": "=",
+      "value": "tyre",
+      "code_set": null,
+      "reading": null,
+      "defined": null
+     }
+    ],
+    "time_sense": "unstated",
+    "period": {
+     "start": "2026-03-01",
+     "end": "2026-03-31",
+     "column": null,
+     "quote": null,
+     "year_said": null,
+     "calendar": "civil"
+    },
+    "period_relative": null,
+    "used_terms": [],
+    "excluded_terms": [],
+    "assumed_terms": [],
+    "scopes": [],
+    "asked_as": "",
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "near": [],
+    "top_per_group": null,
+    "top_share": null,
+    "compare": [],
+    "top": null,
+    "sort": null,
+    "offset": 0,
+    "combined": [],
+    "defaulted": []
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "features": [
+    "note:roster.every",
+    "node:Roster"
+   ],
+   "expect": {
+    "head": [],
+    "notes": [
+     {
+      "code": "rows.excluded",
+      "params": {
+       "column": "is_test",
+       "value": "Y",
+       "table_id": "x.shops",
+       "column_id": "is_test"
+      },
+      "text": "is_test = Y인 행은 집계에서 뺐습니다."
+     },
+     {
+      "code": "rows.inherited",
+      "params": {
+       "table": "shops",
+       "rule": "is_test = Y",
+       "table_id": "x.shops"
+      },
+      "text": "shops에서 is_test = Y인 대상의 행은 집계에서 뺐습니다."
+     },
+     {
+      "code": "roster.every",
+      "params": {
+       "table": "shops",
+       "breakdown": "shop"
+      },
+      "text": "shops에 있는 shop 항목을 모두 표시했습니다. 조건에 맞는 행이 없는 항목은 건수와 합계가 0이고, 평균이나 비율처럼 계산할 수 없는 값은 비어 있습니다."
+     }
+    ],
+    "basis": [
+     {
+      "code": "period.range",
+      "params": {
+       "start": "2026-03-01",
+       "end": "2026-03-31"
+      },
+      "text": "2026-03-01~2026-03-31 기준입니다."
+     }
+    ],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last, d0 asc nulls last\n    Project outputs: d0 VARCHAR, m0 BIGINT, m1 DOUBLE, m2 DOUBLE\n      Roster on: d0; empty: {'m0': '0', 'm1': '0', 'm2': 'NULL'}  <- dimensions[0].fill\n        Project outputs: d0 VARCHAR\n          Aggregate grain: d0=x.shops.shop_name <- dimensions[0].fill  <- dimensions[0].fill\n            Filter scope: row; predicate: x.shops.region = north  <- filters[0]\n              Filter scope: rule; predicate: not x.shops.is_test = Y\n                Scan table: x.shops; days: notsnapshot; reads: x.shops\n        Project outputs: d0 VARCHAR, m0 BIGINT, m1 DOUBLE, m2 DOUBLE\n          Aggregate grain: d0=x.shops.shop_name <- dimensions[0]; measures: m0=count(*) by x.repairs.done_on <- measures[0]; m1=sum(x.repairs.fee) by x.repairs.done_on <- measures[1]; m2=avg(x.repairs.hours) by x.repairs.done_on <- measures[2]\n            Filter scope: row; predicate: x.repairs.done_on in 2026-03-01~2026-03-31  <- period\n              Filter scope: row; predicate: x.repairs.kind = tyre  <- filters[1]\n                Filter scope: row; predicate: x.shops.region = north  <- filters[0]\n                  Filter scope: rule; predicate: not a parent x.shops row with x.shops.is_test = Y\n                    JoinN1 table: x.shops; on: shop_id = shop_id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: x.shops\n                      Scan table: x.repairs; days: notsnapshot; reads: x.repairs",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last",
+       "d0 asc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "d0",
+         "label": "shop",
+         "type": "VARCHAR",
+         "value": "d0"
+        },
+        {
+         "name": "m0",
+         "label": "repairs",
+         "type": "BIGINT",
+         "value": "m0"
+        },
+        {
+         "name": "m1",
+         "label": "fees",
+         "type": "DOUBLE",
+         "value": "m1"
+        },
+        {
+         "name": "m2",
+         "label": "hours",
+         "type": "DOUBLE",
+         "value": "m2"
+        }
+       ],
+       "input": {
+        "node": "Roster",
+        "source": [
+         "dimensions[0].fill"
+        ],
+        "on": [
+         "d0"
+        ],
+        "empty": {
+         "m0": "0",
+         "m1": "0",
+         "m2": "NULL"
+        },
+        "parts": [
+         {
+          "node": "Project",
+          "source": [],
+          "outputs": [
+           {
+            "name": "d0",
+            "label": "shop",
+            "type": "VARCHAR",
+            "value": "d0"
+           }
+          ],
+          "input": {
+           "node": "Aggregate",
+           "source": [
+            "dimensions[0].fill"
+           ],
+           "grain": [
+            {
+             "name": "d0",
+             "column": "x.shops.shop_name",
+             "source": [
+              "dimensions[0].fill"
+             ]
+            }
+           ],
+           "measures": [],
+           "input": {
+            "node": "Filter",
+            "source": [
+             "filters[0]"
+            ],
+            "scope": "row",
+            "predicate": "x.shops.region = north",
+            "input": {
+             "node": "Filter",
+             "source": [],
+             "scope": "rule",
+             "predicate": "not x.shops.is_test = Y",
+             "input": {
+              "node": "Scan",
+              "source": [],
+              "table": "x.shops",
+              "days": "notsnapshot",
+              "reads": [
+               "x.shops"
+              ]
+             }
+            }
+           }
+          }
+         }
+        ],
+        "input": {
+         "node": "Project",
+         "source": [],
+         "outputs": [
+          {
+           "name": "d0",
+           "label": "shop",
+           "type": "VARCHAR",
+           "value": "d0"
+          },
+          {
+           "name": "m0",
+           "label": "repairs",
+           "type": "BIGINT",
+           "value": "m0"
+          },
+          {
+           "name": "m1",
+           "label": "fees",
+           "type": "DOUBLE",
+           "value": "m1"
+          },
+          {
+           "name": "m2",
+           "label": "hours",
+           "type": "DOUBLE",
+           "value": "m2"
+          }
+         ],
+         "input": {
+          "node": "Aggregate",
+          "source": [],
+          "grain": [
+           {
+            "name": "d0",
+            "column": "x.shops.shop_name",
+            "source": [
+             "dimensions[0]"
+            ]
+           }
+          ],
+          "measures": [
+           {
+            "name": "m0",
+            "label": "repairs",
+            "aggregation": "count",
+            "target": "*",
+            "additivity": "additive",
+            "source": [
+             "measures[0]"
+            ],
+            "time": "x.repairs.done_on"
+           },
+           {
+            "name": "m1",
+            "label": "fees",
+            "aggregation": "sum",
+            "target": "x.repairs.fee",
+            "additivity": "additive",
+            "source": [
+             "measures[1]"
+            ],
+            "time": "x.repairs.done_on"
+           },
+           {
+            "name": "m2",
+            "label": "hours",
+            "aggregation": "avg",
+            "target": "x.repairs.hours",
+            "additivity": "non_additive",
+            "source": [
+             "measures[2]"
+            ],
+            "time": "x.repairs.done_on"
+           }
+          ],
+          "input": {
+           "node": "Filter",
+           "source": [
+            "period"
+           ],
+           "scope": "row",
+           "predicate": "x.repairs.done_on in 2026-03-01~2026-03-31",
+           "input": {
+            "node": "Filter",
+            "source": [
+             "filters[1]"
+            ],
+            "scope": "row",
+            "predicate": "x.repairs.kind = tyre",
+            "input": {
+             "node": "Filter",
+             "source": [
+              "filters[0]"
+             ],
+             "scope": "row",
+             "predicate": "x.shops.region = north",
+             "input": {
+              "node": "Filter",
+              "source": [],
+              "scope": "rule",
+              "predicate": "not a parent x.shops row with x.shops.is_test = Y",
+              "input": {
+               "node": "JoinN1",
+               "source": [],
+               "table": "x.shops",
+               "on": [
+                "shop_id = shop_id"
+               ],
+               "evidence": {
+                "coverage": null,
+                "parent_unique": null,
+                "beaten": []
+               },
+               "reads": [
+                "x.shops"
+               ],
+               "input": {
+                "node": "Scan",
+                "source": [],
+                "table": "x.repairs",
+                "days": "notsnapshot",
+                "reads": [
+                 "x.repairs"
+                ]
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "2758cd0eca81eb49",
+   "snapshot": "70235c4a5b9de240",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "said": [],
+    "chat": "",
+    "unsupported": "",
+    "stated": [],
+    "restricting": [],
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "descending": false,
+      "separator": ", ",
+      "rows_in": [],
+      "filters": [],
+      "used_terms": [],
+      "excluded_terms": [],
+      "stated": [],
+      "table": "x.repairs",
+      "column": null,
+      "expression": null,
+      "label": "repairs",
+      "decimals": null,
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "denominator_scope": null,
+      "overall": null,
+      "labels": null,
+      "ranked_by": null
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "descending": false,
+      "separator": ", ",
+      "rows_in": [],
+      "filters": [],
+      "used_terms": [],
+      "excluded_terms": [],
+      "stated": [],
+      "table": "x.visits",
+      "column": null,
+      "expression": null,
+      "label": "visits",
+      "decimals": null,
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "denominator_scope": null,
+      "overall": null,
+      "labels": null,
+      "ranked_by": null
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "x.shops",
+      "column": "shop_name",
+      "via": [],
+      "label": "shop",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": true,
+      "labels": null
+     }
+    ],
+    "records_from": null,
+    "filters": [],
+    "time_sense": "unstated",
+    "period": {
+     "start": "2026-03-01",
+     "end": "2026-03-31",
+     "column": null,
+     "quote": null,
+     "year_said": null,
+     "calendar": "civil"
+    },
+    "period_relative": null,
+    "used_terms": [],
+    "excluded_terms": [],
+    "assumed_terms": [],
+    "scopes": [],
+    "asked_as": "",
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "near": [],
+    "top_per_group": null,
+    "top_share": null,
+    "compare": [],
+    "top": null,
+    "sort": null,
+    "offset": 0,
+    "combined": [],
+    "defaulted": []
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "features": [
+    "node:Roster:Meet"
+   ],
+   "expect": {
+    "head": [],
+    "notes": [
+     {
+      "code": "rows.excluded",
+      "params": {
+       "column": "is_test",
+       "value": "Y",
+       "table_id": "x.shops",
+       "column_id": "is_test"
+      },
+      "text": "is_test = Y인 행은 집계에서 뺐습니다."
+     },
+     {
+      "code": "rows.inherited",
+      "params": {
+       "table": "shops",
+       "rule": "is_test = Y",
+       "table_id": "x.shops"
+      },
+      "text": "shops에서 is_test = Y인 대상의 행은 집계에서 뺐습니다."
+     },
+     {
+      "code": "across.met",
+      "params": {
+       "tables": "repairs, visits",
+       "breakdown": "shop"
+      },
+      "text": "repairs, visits의 수치를 각각 집계해 shop 기준으로 맞췄습니다. 한쪽에만 있는 값은 빈칸입니다."
+     },
+     {
+      "code": "roster.every",
+      "params": {
+       "table": "shops",
+       "breakdown": "shop"
+      },
+      "text": "shops에 있는 shop 항목을 모두 표시했습니다. 조건에 맞는 행이 없는 항목은 건수와 합계가 0이고, 평균이나 비율처럼 계산할 수 없는 값은 비어 있습니다."
+     }
+    ],
+    "basis": [
+     {
+      "code": "period.range",
+      "params": {
+       "start": "2026-03-01",
+       "end": "2026-03-31"
+      },
+      "text": "2026-03-01~2026-03-31 기준입니다."
+     }
+    ],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last, d0 asc nulls last\n    Project outputs: d0 VARCHAR, m0 BIGINT, m1 BIGINT\n      Roster on: d0; empty: {'m0': '0', 'm1': '0'}  <- dimensions[0].fill\n        Project outputs: d0 VARCHAR\n          Aggregate grain: d0=x.shops.shop_name <- dimensions[0].fill  <- dimensions[0].fill\n            Filter scope: rule; predicate: not x.shops.is_test = Y\n              Scan table: x.shops; days: notsnapshot; reads: x.shops\n        Meet on: d0; empty: m0: 0 where a part has no row, m1: 0 where a part has no row\n          Project outputs: d0 VARCHAR, m0 BIGINT\n            Aggregate grain: d0=x.shops.shop_name <- dimensions[0]; measures: m0=count(*) by x.repairs.done_on <- measures[0]\n              Filter scope: row; predicate: x.repairs.done_on in 2026-03-01~2026-03-31  <- period\n                Filter scope: rule; predicate: not a parent x.shops row with x.shops.is_test = Y\n                  JoinN1 table: x.shops; on: shop_id = shop_id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: x.shops\n                    Scan table: x.repairs; days: notsnapshot; reads: x.repairs\n          Project outputs: d0 VARCHAR, m1 BIGINT\n            Aggregate grain: d0=x.shops.shop_name <- dimensions[0]; measures: m1=count(*) by x.visits.seen_on <- measures[1]\n              Filter scope: row; predicate: x.visits.seen_on in 2026-03-01~2026-03-31  <- period\n                Filter scope: rule; predicate: not a parent x.shops row with x.shops.is_test = Y\n                  JoinN1 table: x.shops; on: shop_id = shop_id; evidence: {'coverage': None, 'parent_unique': None, 'beaten': []}; reads: x.shops\n                    Scan table: x.visits; days: notsnapshot; reads: x.visits",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last",
+       "d0 asc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "d0",
+         "label": "shop",
+         "type": "VARCHAR",
+         "value": "d0"
+        },
+        {
+         "name": "m0",
+         "label": "repairs",
+         "type": "BIGINT",
+         "value": "m0"
+        },
+        {
+         "name": "m1",
+         "label": "visits",
+         "type": "BIGINT",
+         "value": "m1"
+        }
+       ],
+       "input": {
+        "node": "Roster",
+        "source": [
+         "dimensions[0].fill"
+        ],
+        "on": [
+         "d0"
+        ],
+        "empty": {
+         "m0": "0",
+         "m1": "0"
+        },
+        "parts": [
+         {
+          "node": "Project",
+          "source": [],
+          "outputs": [
+           {
+            "name": "d0",
+            "label": "shop",
+            "type": "VARCHAR",
+            "value": "d0"
+           }
+          ],
+          "input": {
+           "node": "Aggregate",
+           "source": [
+            "dimensions[0].fill"
+           ],
+           "grain": [
+            {
+             "name": "d0",
+             "column": "x.shops.shop_name",
+             "source": [
+              "dimensions[0].fill"
+             ]
+            }
+           ],
+           "measures": [],
+           "input": {
+            "node": "Filter",
+            "source": [],
+            "scope": "rule",
+            "predicate": "not x.shops.is_test = Y",
+            "input": {
+             "node": "Scan",
+             "source": [],
+             "table": "x.shops",
+             "days": "notsnapshot",
+             "reads": [
+              "x.shops"
+             ]
+            }
+           }
+          }
+         }
+        ],
+        "input": {
+         "node": "Meet",
+         "source": [],
+         "on": [
+          "d0"
+         ],
+         "empty": [
+          "m0: 0 where a part has no row",
+          "m1: 0 where a part has no row"
+         ],
+         "ratios": [],
+         "parts": [
+          {
+           "node": "Project",
+           "source": [],
+           "outputs": [
+            {
+             "name": "d0",
+             "label": "shop",
+             "type": "VARCHAR",
+             "value": "d0"
+            },
+            {
+             "name": "m0",
+             "label": "repairs",
+             "type": "BIGINT",
+             "value": "m0"
+            }
+           ],
+           "input": {
+            "node": "Aggregate",
+            "source": [],
+            "grain": [
+             {
+              "name": "d0",
+              "column": "x.shops.shop_name",
+              "source": [
+               "dimensions[0]"
+              ]
+             }
+            ],
+            "measures": [
+             {
+              "name": "m0",
+              "label": "repairs",
+              "aggregation": "count",
+              "target": "*",
+              "additivity": "additive",
+              "source": [
+               "measures[0]"
+              ],
+              "time": "x.repairs.done_on"
+             }
+            ],
+            "input": {
+             "node": "Filter",
+             "source": [
+              "period"
+             ],
+             "scope": "row",
+             "predicate": "x.repairs.done_on in 2026-03-01~2026-03-31",
+             "input": {
+              "node": "Filter",
+              "source": [],
+              "scope": "rule",
+              "predicate": "not a parent x.shops row with x.shops.is_test = Y",
+              "input": {
+               "node": "JoinN1",
+               "source": [],
+               "table": "x.shops",
+               "on": [
+                "shop_id = shop_id"
+               ],
+               "evidence": {
+                "coverage": null,
+                "parent_unique": null,
+                "beaten": []
+               },
+               "reads": [
+                "x.shops"
+               ],
+               "input": {
+                "node": "Scan",
+                "source": [],
+                "table": "x.repairs",
+                "days": "notsnapshot",
+                "reads": [
+                 "x.repairs"
+                ]
+               }
+              }
+             }
+            }
+           }
+          },
+          {
+           "node": "Project",
+           "source": [],
+           "outputs": [
+            {
+             "name": "d0",
+             "label": "shop",
+             "type": "VARCHAR",
+             "value": "d0"
+            },
+            {
+             "name": "m1",
+             "label": "visits",
+             "type": "BIGINT",
+             "value": "m1"
+            }
+           ],
+           "input": {
+            "node": "Aggregate",
+            "source": [],
+            "grain": [
+             {
+              "name": "d0",
+              "column": "x.shops.shop_name",
+              "source": [
+               "dimensions[0]"
+              ]
+             }
+            ],
+            "measures": [
+             {
+              "name": "m1",
+              "label": "visits",
+              "aggregation": "count",
+              "target": "*",
+              "additivity": "additive",
+              "source": [
+               "measures[1]"
+              ],
+              "time": "x.visits.seen_on"
+             }
+            ],
+            "input": {
+             "node": "Filter",
+             "source": [
+              "period"
+             ],
+             "scope": "row",
+             "predicate": "x.visits.seen_on in 2026-03-01~2026-03-31",
+             "input": {
+              "node": "Filter",
+              "source": [],
+              "scope": "rule",
+              "predicate": "not a parent x.shops row with x.shops.is_test = Y",
+              "input": {
+               "node": "JoinN1",
+               "source": [],
+               "table": "x.shops",
+               "on": [
+                "shop_id = shop_id"
+               ],
+               "evidence": {
+                "coverage": null,
+                "parent_unique": null,
+                "beaten": []
+               },
+               "reads": [
+                "x.shops"
+               ],
+               "input": {
+                "node": "Scan",
+                "source": [],
+                "table": "x.visits",
+                "days": "notsnapshot",
+                "reads": [
+                 "x.visits"
+                ]
+               }
+              }
+             }
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "8693fc65681d51e0",
+   "snapshot": "70235c4a5b9de240",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "said": [],
+    "chat": "",
+    "unsupported": "",
+    "stated": [],
+    "restricting": [],
+    "over": {
+     "measures": [
+      {
+       "metric": null,
+       "reading": null,
+       "aggregation": "sum",
+       "by": null,
+       "descending": false,
+       "separator": ", ",
+       "rows_in": [],
+       "filters": [],
+       "used_terms": [],
+       "excluded_terms": [],
+       "stated": [],
+       "table": "x.repairs",
+       "column": "fee",
+       "expression": null,
+       "label": "fees",
+       "decimals": null,
+       "derive": null,
+       "gap": null,
+       "between": null,
+       "window": null,
+       "period_shift": null,
+       "divide_by": null,
+       "denominator_scope": null,
+       "overall": null,
+       "labels": null,
+       "ranked_by": null
+      }
+     ],
+     "dimensions": [
+      {
+       "table": "x.repairs",
+       "column": "shop_id",
+       "via": [],
+       "label": "shop",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false,
+       "labels": null
+      },
+      {
+       "table": "x.repairs",
+       "column": "kind",
+       "via": [],
+       "label": "kind",
+       "rows_in": null,
+       "bins": null,
+       "time_grain": null,
+       "fill": false,
+       "labels": null
+      }
+     ],
+     "filters": [],
+     "period": {
+      "start": "2026-03-01",
+      "end": "2026-03-31",
+      "column": null,
+      "quote": null,
+      "year_said": null,
+      "calendar": "civil"
+     },
+     "windows": [],
+     "rows_in": [],
+     "compare": [],
+     "top": null
+    },
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "descending": false,
+      "separator": ", ",
+      "rows_in": [],
+      "filters": [],
+      "used_terms": [],
+      "excluded_terms": [],
+      "stated": [],
+      "table": "over",
+      "column": null,
+      "expression": null,
+      "label": "kinds",
+      "decimals": null,
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "denominator_scope": null,
+      "overall": null,
+      "labels": null,
+      "ranked_by": null
+     },
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "sum",
+      "by": null,
+      "descending": false,
+      "separator": ", ",
+      "rows_in": [],
+      "filters": [],
+      "used_terms": [],
+      "excluded_terms": [],
+      "stated": [],
+      "table": "over",
+      "column": "m0",
+      "expression": null,
+      "label": "fees",
+      "decimals": null,
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "denominator_scope": null,
+      "overall": null,
+      "labels": null,
+      "ranked_by": null
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "over",
+      "column": "d0",
+      "via": [],
+      "label": "shop",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": true,
+      "labels": null
+     }
+    ],
+    "records_from": null,
+    "filters": [],
+    "time_sense": "unstated",
+    "period": null,
+    "period_relative": null,
+    "used_terms": [],
+    "excluded_terms": [],
+    "assumed_terms": [],
+    "scopes": [],
+    "asked_as": "",
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "near": [],
+    "top_per_group": null,
+    "top_share": null,
+    "compare": [],
+    "top": null,
+    "sort": null,
+    "offset": 0,
+    "combined": [],
+    "defaulted": []
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "features": [
+    "node:Roster:over"
+   ],
+   "expect": {
+    "head": [],
+    "notes": [
+     {
+      "code": "rows.excluded",
+      "params": {
+       "column": "is_test",
+       "value": "Y",
+       "table_id": "x.shops",
+       "column_id": "is_test"
+      },
+      "text": "is_test = Y인 행은 집계에서 뺐습니다."
+     },
+     {
+      "code": "rows.inherited",
+      "params": {
+       "table": "shops",
+       "rule": "is_test = Y",
+       "table_id": "x.shops"
+      },
+      "text": "shops에서 is_test = Y인 대상의 행은 집계에서 뺐습니다."
+     },
+     {
+      "code": "over.twice",
+      "params": {
+       "by": "shop, kind",
+       "measures": "fees"
+      },
+      "text": "먼저 shop, kind마다 fees을(를) 구한 뒤, 그 값을 다시 집계했습니다."
+     },
+     {
+      "code": "over.population",
+      "params": {
+       "by": "shop, kind",
+       "measures": "fees"
+      },
+      "text": "대상은 fees이(가) 있는 shop, kind만입니다."
+     },
+     {
+      "code": "roster.every",
+      "params": {
+       "table": "shops",
+       "breakdown": "shop"
+      },
+      "text": "shops에 있는 shop 항목을 모두 표시했습니다. 조건에 맞는 행이 없는 항목은 건수와 합계가 0이고, 평균이나 비율처럼 계산할 수 없는 값은 비어 있습니다."
+     }
+    ],
+    "basis": [
+     {
+      "code": "period.range",
+      "params": {
+       "start": "2026-03-01",
+       "end": "2026-03-31"
+      },
+      "text": "2026-03-01~2026-03-31 기준입니다."
+     }
+    ],
+    "explain": "Limit n: 1001; offset: 0\n  Sort keys: m0 desc nulls last, d0 asc nulls last, d0_name asc nulls last\n    Project outputs: d0 VARCHAR, d0_name VARCHAR, m0 BIGINT, m1 DOUBLE\n      Roster on: d0, d0_name; empty: {'m0': '0', 'm1': '0'}  <- dimensions[0].fill\n        Project outputs: d0 VARCHAR, d0_name VARCHAR\n          Aggregate grain: d0=x.shops.shop_id <- dimensions[0].fill; d0_name=x.shops.shop_name <- dimensions[0].fill  <- dimensions[0].fill\n            Filter scope: rule; predicate: not x.shops.is_test = Y\n              Scan table: x.shops; days: notsnapshot; reads: x.shops\n        Project outputs: d0 VARCHAR, d0_name VARCHAR, m0 BIGINT, m1 DOUBLE\n          Aggregate grain: d0=over.d0 <- dimensions[0]; d0_name=over.d0_name <- dimensions[0]; measures: m0=count(*) <- measures[0]; m1=sum(over.m0) <- measures[1]\n            InnerRows  <- over, period",
+    "explain_json": {
+     "node": "Limit",
+     "source": [],
+     "n": 1001,
+     "offset": 0,
+     "input": {
+      "node": "Sort",
+      "source": [],
+      "keys": [
+       "m0 desc nulls last",
+       "d0 asc nulls last",
+       "d0_name asc nulls last"
+      ],
+      "input": {
+       "node": "Project",
+       "source": [],
+       "outputs": [
+        {
+         "name": "d0",
+         "label": "shop",
+         "type": "VARCHAR",
+         "value": "d0"
+        },
+        {
+         "name": "d0_name",
+         "label": "shop",
+         "type": "VARCHAR",
+         "value": "d0_name"
+        },
+        {
+         "name": "m0",
+         "label": "kinds",
+         "type": "BIGINT",
+         "value": "m0"
+        },
+        {
+         "name": "m1",
+         "label": "fees",
+         "type": "DOUBLE",
+         "value": "m1"
+        }
+       ],
+       "input": {
+        "node": "Roster",
+        "source": [
+         "dimensions[0].fill"
+        ],
+        "on": [
+         "d0",
+         "d0_name"
+        ],
+        "empty": {
+         "m0": "0",
+         "m1": "0"
+        },
+        "parts": [
+         {
+          "node": "Project",
+          "source": [],
+          "outputs": [
+           {
+            "name": "d0",
+            "label": "shop",
+            "type": "VARCHAR",
+            "value": "d0"
+           },
+           {
+            "name": "d0_name",
+            "label": "shop",
+            "type": "VARCHAR",
+            "value": "d0_name"
+           }
+          ],
+          "input": {
+           "node": "Aggregate",
+           "source": [
+            "dimensions[0].fill"
+           ],
+           "grain": [
+            {
+             "name": "d0",
+             "column": "x.shops.shop_id",
+             "source": [
+              "dimensions[0].fill"
+             ]
+            },
+            {
+             "name": "d0_name",
+             "column": "x.shops.shop_name",
+             "source": [
+              "dimensions[0].fill"
+             ]
+            }
+           ],
+           "measures": [],
+           "input": {
+            "node": "Filter",
+            "source": [],
+            "scope": "rule",
+            "predicate": "not x.shops.is_test = Y",
+            "input": {
+             "node": "Scan",
+             "source": [],
+             "table": "x.shops",
+             "days": "notsnapshot",
+             "reads": [
+              "x.shops"
+             ]
+            }
+           }
+          }
+         }
+        ],
+        "input": {
+         "node": "Project",
+         "source": [],
+         "outputs": [
+          {
+           "name": "d0",
+           "label": "shop",
+           "type": "VARCHAR",
+           "value": "d0"
+          },
+          {
+           "name": "d0_name",
+           "label": "shop",
+           "type": "VARCHAR",
+           "value": "d0_name"
+          },
+          {
+           "name": "m0",
+           "label": "kinds",
+           "type": "BIGINT",
+           "value": "m0"
+          },
+          {
+           "name": "m1",
+           "label": "fees",
+           "type": "DOUBLE",
+           "value": "m1"
+          }
+         ],
+         "input": {
+          "node": "Aggregate",
+          "source": [],
+          "grain": [
+           {
+            "name": "d0",
+            "column": "over.d0",
+            "source": [
+             "dimensions[0]"
+            ]
+           },
+           {
+            "name": "d0_name",
+            "column": "over.d0_name",
+            "source": [
+             "dimensions[0]"
+            ]
+           }
+          ],
+          "measures": [
+           {
+            "name": "m0",
+            "label": "kinds",
+            "aggregation": "count",
+            "target": "*",
+            "additivity": "additive",
+            "source": [
+             "measures[0]"
+            ]
+           },
+           {
+            "name": "m1",
+            "label": "fees",
+            "aggregation": "sum",
+            "target": "over.m0",
+            "additivity": "additive",
+            "source": [
+             "measures[1]"
+            ]
+           }
+          ],
+          "input": {
+           "node": "InnerRows",
+           "source": [
+            "over",
+            "period"
+           ]
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "e83f2ba2a19f7659",
+   "snapshot": "70235c4a5b9de240",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "said": [],
+    "chat": "",
+    "unsupported": "",
+    "stated": [],
+    "restricting": [],
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "descending": false,
+      "separator": ", ",
+      "rows_in": [],
+      "filters": [],
+      "used_terms": [],
+      "excluded_terms": [],
+      "stated": [],
+      "table": "x.repairs",
+      "column": null,
+      "expression": null,
+      "label": "repairs",
+      "decimals": null,
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "denominator_scope": null,
+      "overall": null,
+      "labels": null,
+      "ranked_by": null
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "x.repairs",
+      "column": "fee",
+      "via": [],
+      "label": "fee",
+      "rows_in": null,
+      "bins": [
+       10.0,
+       20.0
+      ],
+      "time_grain": null,
+      "fill": true,
+      "labels": null
+     }
+    ],
+    "records_from": null,
+    "filters": [],
+    "time_sense": "unstated",
+    "period": {
+     "start": "2026-03-01",
+     "end": "2026-03-31",
+     "column": null,
+     "quote": null,
+     "year_said": null,
+     "calendar": "civil"
+    },
+    "period_relative": null,
+    "used_terms": [],
+    "excluded_terms": [],
+    "assumed_terms": [],
+    "scopes": [],
+    "asked_as": "",
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "near": [],
+    "top_per_group": null,
+    "top_share": null,
+    "compare": [],
+    "top": null,
+    "sort": null,
+    "offset": 0,
+    "combined": [],
+    "defaulted": []
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "features": [
+    "refusal:resolve_fields._dimension:fill.no_time"
+   ],
+   "expect": {
+    "refusal": {
+     "code": "fill.no_time",
+     "params": {
+      "dimension": "fee"
+     },
+     "text": "fee: 숫자 구간(bins)으로 나눈 기준에는 fill을 쓰지 않습니다."
+    }
+   }
+  },
+  {
+   "id": "bb2d0804476be1c7",
+   "snapshot": "b857d1a8d2267ecd",
+   "spec": {
+    "answerable": true,
+    "reason": "",
+    "said": [],
+    "chat": "",
+    "unsupported": "",
+    "stated": [],
+    "restricting": [],
+    "over": null,
+    "measures": [
+     {
+      "metric": null,
+      "reading": null,
+      "aggregation": "count",
+      "by": null,
+      "descending": false,
+      "separator": ", ",
+      "rows_in": [],
+      "filters": [],
+      "used_terms": [],
+      "excluded_terms": [],
+      "stated": [],
+      "table": "x.repairs",
+      "column": null,
+      "expression": null,
+      "label": "repairs",
+      "decimals": null,
+      "derive": null,
+      "gap": null,
+      "between": null,
+      "window": null,
+      "period_shift": null,
+      "divide_by": null,
+      "denominator_scope": null,
+      "overall": null,
+      "labels": null,
+      "ranked_by": null
+     }
+    ],
+    "dimensions": [
+     {
+      "table": "x.repairs",
+      "column": "shop_id",
+      "via": [],
+      "label": "shop",
+      "rows_in": null,
+      "bins": null,
+      "time_grain": null,
+      "fill": true,
+      "labels": null
+     }
+    ],
+    "records_from": null,
+    "filters": [],
+    "time_sense": "unstated",
+    "period": {
+     "start": "2026-03-01",
+     "end": "2026-03-31",
+     "column": null,
+     "quote": null,
+     "year_said": null,
+     "calendar": "civil"
+    },
+    "period_relative": null,
+    "used_terms": [],
+    "excluded_terms": [],
+    "assumed_terms": [],
+    "scopes": [],
+    "asked_as": "",
+    "clarify": null,
+    "parts": [],
+    "funnel": null,
+    "during": null,
+    "windows": [],
+    "rows_in": [],
+    "near": [],
+    "top_per_group": null,
+    "top_share": null,
+    "compare": [],
+    "top": null,
+    "sort": null,
+    "offset": 0,
+    "combined": [],
+    "defaulted": []
+   },
+   "options": {
+    "today_is": "2026-09-27"
+   },
+   "features": [
+    "refusal:roster._registered:fill.which_table"
+   ],
+   "expect": {
+    "refusal": {
+     "code": "fill.which_table",
+     "params": {
+      "dimension": "shop",
+      "tables": "owners, shops"
+     },
+     "text": "shop: 이 값을 등록한 테이블이 owners, shops로 여럿이라 어느 테이블의 항목을 모두 보일지 정하지 않습니다. 그 테이블의 컬럼으로 나누세요."
+    }
+   }
   }
  ]
 }

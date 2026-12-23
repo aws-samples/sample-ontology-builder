@@ -611,6 +611,7 @@ COMPUTED_NOTES = frozenset(
         "across.dates",
         "across.met",
         "across.met_along",
+        "roster.every",  # the table whose rows its SQL lists every one of
         "empty.snapshot",
         "empty.snapshot_days",
         "empty.snapshot_average",

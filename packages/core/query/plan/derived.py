@@ -76,6 +76,7 @@ from core.query.plan.nodes import (
     Project,
     Rank,
     Relation,
+    Roster,
     SpineFigure,
     TimedAgg,
     TimeSpine,
@@ -98,12 +99,15 @@ from core.query.plan.periods import (
     meet_days,
     shifted_bucket,
 )
+from core.query.plan.roster import roster_columns
 from core.query.plan.single import (
     axis_of,
     beside_parts,
     ordered,
     own_figures,
     part,
+    rows_of,
+    sql_type,
     within_keys,
 )
 from core.query.readding import readds_snapshot_days
@@ -141,6 +145,8 @@ def made_after(spec: BoundSpec) -> bool:
         or spec.derived
         or spec.top_per_group
         or spec.compare
+        # Every one of the things of the breakdown is a row (roster.every).
+        or spec.roster
         # Each group labelled by its figures (measure.labels).
         or spec.labels
         # A figure over every row of the question is set beside the groups' (measure.overall).
@@ -302,6 +308,67 @@ def _across(spec: BoundSpec) -> _Aggregated:
         axis=axis,
         types=types,
         parts=tuple((p, keys) for p, _, keys in built),
+    )
+
+
+def _rostered(spec: BoundSpec, base: _Aggregated) -> Roster:
+    """Definition table roster.every: the figures' groups met with every row of the table
+    that registers the things they are by, a figure of a thing no row is counted for as
+    §2.3 reads it where a part holds no row of a group (_met_figures)."""
+    roster = spec.roster
+    assert roster is not None
+    unplanned = Unsupported("plan.unplanned", field=min(roster.source))
+    if any(k.grain or k.who for k in base.keys):
+        # Which buckets a thing of no row has, or by which of two ids it is, is not said.
+        raise unplanned
+    columns = dict(roster_columns(roster))
+    keys = tuple(replace(k, column=columns[k.name], source=roster.source) for k in base.keys)
+    for k in keys:
+        own, shown = sql_type(k.column.type), base.types[k.name]
+        if own != shown and not {own, shown} <= _INTEGERS:
+            raise unplanned  # a key of another kind: whether two are one is not known
+    rows, *_ = rows_of(
+        BoundSpec(
+            tables=(roster.table,),
+            measures=(),
+            dimensions=(),
+            filters=roster.filters,
+            period=None,
+            rules=((roster.table.id, roster.rules),),
+            top=None,
+            lowest=False,
+            offset=0,
+            set_fields=frozenset(),
+        ),
+        list(keys),
+    )
+    every = Project(
+        input=Aggregate(input=rows, grain=keys, measures=(), source=roster.source),
+        outputs=tuple(
+            Output(
+                name=k.name,
+                label=k.label,
+                sql_type=base.types[k.name],
+                value=k.name,
+                source=roster.source,
+                role=k.output_role,
+                of=f"d{k.dimension}" if k.output_role != "dimension" else None,
+            )
+            for k in keys
+        ),
+    )
+    if isinstance(base.rows, Meet):
+        sides = {x for r in base.rows.ratios for x in (r.above, r.below)}
+        figures = [f for f in base.rows.figures if f.name not in sides]
+        figures += [MetFigure(name=r.name, adds=False) for r in base.rows.ratios]
+    else:
+        figures = _met_figures(own_figures(spec), base.rows, None, _tables_of([spec]))
+    return Roster(
+        input=base.rows,
+        every=every,
+        on=tuple(k.name for k in keys),
+        figures=tuple(figures),
+        source=roster.source,
     )
 
 
@@ -772,7 +839,7 @@ def derived_rows(spec: BoundSpec, *, inner: bool = False) -> tuple[Project, list
     )
     _unplanned(spec, base, calendar)
     _refuse_readding(spec, base)
-    rel: Relation = base.rows
+    rel: Relation = _rostered(spec, base) if spec.roster is not None else base.rows
     carried: tuple[str, ...] = ()
     if calendar:
         rel, carried = _calendar(spec, base)

@@ -1379,6 +1379,96 @@ def ranged_example(c: Chooser, w: World | None = None) -> Example:
     return Example(w, QuerySpec(answerable=True, **spec), feats)
 
 
+def rostered_example(c: Chooser, w: World | None = None) -> Example:
+    """A breakdown asked to show every one of the things it is by (definition table
+    roster.every): a key of the counted rows, the table it names, a column of either, one or
+    two of them, of one table's figures or two's, or over an inner query. Drawn apart from
+    `example` so that the examples it numbers stay as they were."""
+    w = w or world(c)
+    feats = set(w.features) | {"roster.every"}
+    tables = c.pick([[PAY], [PAY], [LOGINS], [DAILY], [PAY, LOGINS]])
+    first = tables[0]
+    key = Dimension(table=first, column="player_id", label="player")
+    named = Dimension(table=PLAYERS, column="player_id", label="player")
+    country = Dimension(table=PLAYERS, column="country", label="country")
+    options = [[named], [country], [named, country]]
+    if len(tables) == 1:
+        options += [[key], [key], [key, country]]
+    if first == PAY and len(tables) == 1:
+        options.append([Dimension(table=PAY, column="platform", label="platform")])
+        if w.composite:
+            options.append([Dimension(table=SERVERS, column="server_nm", label="server")])
+    dims = c.pick(options)
+    filled = c.pick(["first", "last", "every"])
+    at = {"first": {0}, "last": {len(dims) - 1}, "every": set(range(len(dims)))}[filled]
+    dims = [d.model_copy(update={"fill": i in at}) for i, d in enumerate(dims)]
+    feats.add(f"roster.{'.'.join(d.column for d in dims)}")
+    filters: list[Any] = []
+    for t, col, kind in c.subset(_conditions_for(w, first), 0, 2):
+        filters.append(_cond(c, t, col, kind))
+    if c.chance(0.15):
+        keyed = c.pick([first, PLAYERS])
+        filters.append(
+            Condition(table=keyed, column="player_id", op=c.pick(["is not null", "is null"]))
+        )
+    period = _period(c, w, first, feats) if c.chance(0.6) else None
+    if len(tables) == 1 and c.chance(0.3) and {d.table for d in dims} <= {first, PLAYERS}:
+        # Each thing's days (or what it paid on each platform) counted once, then again.
+        feats.add("roster.over")
+        inner_of = [d.model_copy(update={"fill": False}) for d in dims]
+        beside = _time_column(w, first)
+        inner = InnerQuery(
+            measures=[_measure(c, w, first, feats, allow_rows_in=False)],
+            dimensions=[*inner_of, Dimension(table=first, column=beside, label="when")],
+            filters=filters,
+            period=period,
+        )
+        outer = [
+            Dimension(table="over", column=f"d{i}", label=d.label, fill=d.fill)
+            for i, d in enumerate(dims)
+        ]
+        measures = [Measure(table="over", aggregation="count", label="n")]
+        if c.chance(0.5):
+            agg = c.pick(["max", "min", "count_distinct"])
+            measures.append(Measure(table="over", column="m0", aggregation=agg, label="of"))
+        kept = [Condition(table="over", column="m0", op=">", value="1")] if c.chance(0.3) else []
+        q = QuerySpec(
+            answerable=True, over=inner, measures=measures, dimensions=outer, filters=kept
+        )
+        return Example(w, q, feats)
+    if len(filters) == 2 and c.chance(0.4):
+        filters = [ConditionTree(**{c.pick(["any_of", "all_of", "none_of"]): filters})]
+        feats.add("roster.tree")
+    measures = [_measure(c, w, t, feats) for t in tables]
+    if len(tables) == 1 and c.chance(0.4):
+        measures.append(_measure(c, w, first, feats))
+    n_base = len(measures)
+    if c.chance(0.3):
+        op = c.pick(["share", "rank", "ratio" if n_base > 1 else "share"])
+        how = {"other": 1} if op == "ratio" else {"lowest": c.chance(0.5)} if op == "rank" else {}
+        measures.append(Measure(label=f"d_{op}", derive=Derived(op=op, of=0, **how)))
+        feats.add(f"derive.{op}")
+    spec: dict[str, Any] = {}
+    if c.chance(0.15):
+        spec["compare"] = [MeasureCompare(measure=0, op=c.pick([">", "<="]), value=1.0)]
+        feats.add("compare")
+    if c.chance(0.2):
+        spec["top"] = Top(n=c.int(1, 3), lowest=c.chance(0.5))
+        feats.add("top")
+    if c.chance(0.1):
+        spec["rows_in"] = [_rows_in(c, w, first, feats)]
+        feats.add("roster.rows_in")
+    q = QuerySpec(
+        answerable=True,
+        measures=measures,
+        dimensions=dims,
+        filters=filters,
+        period=period,
+        **spec,
+    )
+    return Example(w, q, feats)
+
+
 # What a subject's rows of each table can come to (definition table rows_in.having): an
 # aggregation and its column (None: the rows counted).
 HAVING_FIGURES = {

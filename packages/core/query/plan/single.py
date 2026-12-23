@@ -702,7 +702,7 @@ def _inner_part(inner: BoundSpec) -> Project | Limit:
     tables met on the subjects, figures made of two of a subject's or a share among the
     subjects, the subjects compare keeps; of those the first n by a figure, ties by the
     subjects themselves in order, so that the n are always the same."""
-    if inner.top_per_group or any(d.fill for d in inner.dimensions):
+    if inner.top_per_group or inner.roster or any(d.fill for d in inner.dimensions):
         raise Unsupported("plan.unplanned", field="over")
     # Its rows are the subjects of the statistic over them: those its figure counts, its
     # conditions a row filter (post.prefilter_keeps_groups, inner); of several figures each
