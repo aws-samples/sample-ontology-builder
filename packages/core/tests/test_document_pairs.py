@@ -771,3 +771,54 @@ def test_grouped_reading_keeps_writer_declarations_without_swallowing_filters():
         | {"filters": [{"table": "shop.stock", "column": "location", "op": "=", "value": "x"}]}
     )
     assert read_held(view, filtered, "", may_send_back=False).refused
+
+
+@pytest.mark.parametrize("policy,expected", [("once", 5), ("each", 6)])
+def test_reviewed_group_owner_key_keeps_its_join_and_grain(policy, expected):
+    from core.knowledge.document_definitions import ReviewedWeight
+    from core.query.calculation_review import grouping
+    from core.query.document_pairs import paired_request
+    from core.query.plan.held import HeldRefused
+    from core.query.spec import Dimension, QuerySpec
+
+    view, d = review_example()
+    route, _, _ = grouping(view, d)
+    d._weight = ReviewedWeight(route=route, policy=policy)
+    view._document_definitions = [d]
+    h = HeldDefinition.model_validate(d.calculation.held)
+    held = {h.id: h}
+    dim = Dimension(table="shop.warehouses", column="id", label="Warehouse")
+    request = QuerySpec(
+        answerable=True, measures=[Measure(definition=h.id, label="Value")], dimensions=[dim]
+    )
+    rows = {
+        "shop.items": [("a", 2), ("b", 8), ("c", None)],
+        "shop.stock": [
+            ("a", "x", 0, "1"),
+            ("b", "x", 1, "2"),
+            ("b", "x", 2, "3"),
+            ("c", "z", 1, "4"),
+        ],
+        "shop.registry": [("a",), ("b",), ("c",)],
+        "shop.warehouses": [("x",), ("z",)],
+    }
+    for path in ([], [route.group_relation]):
+        dim.via = path
+        spec, values = paired_request(view, request, held)
+        assert spec.over
+        group = spec.over.dimensions[1]
+        assert (group.table, group.column, group.via) == (
+            dim.table,
+            dim.column,
+            [route.group_relation],
+        )
+        expanded = placed(spec, values).spec
+        assert dict(run(view, expanded, rows)) == {"x": expected, "z": None}
+        assert paired_request(view, expanded, held)[0] == spec
+    dim.via = [route.relation]
+    with pytest.raises(HeldRefused):
+        paired_request(view, request, held)
+    dim.via = []
+    view.joins[-1].verification.child_sampled = True
+    with pytest.raises(HeldRefused):
+        paired_request(view, request, held)

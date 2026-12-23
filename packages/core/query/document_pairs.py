@@ -65,6 +65,7 @@ def preview_average(
     scope: PairScope,
     *,
     per_link: bool = False,
+    group_owner: bool = False,
 ) -> PairPreview | None:
     """Accept only an unfiltered average of one column on a proven parent key."""
     if (scope.project, scope.version) != (snapshot.project_id, snapshot.version):
@@ -116,6 +117,12 @@ def preview_average(
     # Every row in a pair reads the same subject value. Keep the document's AVG
     # and NULL semantics. Two different subjects with equal values still count twice.
     link = child.id
+    group = Dimension(table=link, column=scope.group_key, label=scope.group_key)
+    if group_owner:
+        group_key = _owner_key(snapshot, definition)
+        if group_key is None:
+            return None
+        group = group_key
     operand = ColumnRef(table=parent.id, column=source.column, via=[edge.id])
     inner = Measure(
         table=link, aggregation="avg", expression=Expression(column=operand), label=source.label
@@ -125,9 +132,7 @@ def preview_average(
         answerable=True,
         over=InnerQuery(
             measures=[Measure(definition=held.id, label=held.term)],
-            dimensions=[
-                Dimension(table=link, column=key, label=key) for key in (grain, scope.group_key)
-            ],
+            dimensions=[Dimension(table=link, column=grain, label=grain), group],
         ),
         measures=[Measure(table="over", column="m0", aggregation="avg", label=held.term)],
         dimensions=[Dimension(table="over", column="d1", label=scope.group_key)],
@@ -200,8 +205,24 @@ def _scope(view: KnowledgeSnapshot, binding: PairBinding) -> PairScope:
     )
 
 
+def _owner_key(view: KnowledgeSnapshot, d: DocumentDefinition) -> Dimension | None:
+    """Recognize a requested parent key. reviewed_preview validates its full proof."""
+    if not d._weight:
+        return None
+    r = d._weight.route
+    edge = next((e for e in view.joins if e.id == r.group_relation), None)
+    if not edge or len(edge.pairs) != 1 or edge.pairs[0][0] != r.group_key:
+        return None
+    key = edge.pairs[0][1]
+    return Dimension(table=edge.parent_table, column=key, via=[edge.id], label=key)
+
+
 def reviewed_preview(
-    view: KnowledgeSnapshot, d: DocumentDefinition, documents: Sequence[DocumentDefinition]
+    view: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    documents: Sequence[DocumentDefinition],
+    *,
+    group_owner: bool = False,
 ) -> PairPreview | None:
     from core.query.calculation_review import current_weight
 
@@ -218,7 +239,9 @@ def reviewed_preview(
         r.subject_key,
         r.group_key,
     )
-    return preview_average(view, d, documents, scope, per_link=d._weight.policy == "each")
+    return preview_average(
+        view, d, documents, scope, per_link=d._weight.policy == "each", group_owner=group_owner
+    )
 
 
 def paired_request(
@@ -279,13 +302,19 @@ def paired_request(
         w = pair.words if pair else d._weight.route if d._weight else None
         if w is None:
             continue
-        if not any(dim.table == w.table and dim.column == w.group_key for dim in inner.dimensions):
+        owner = _owner_key(view, d)
+        owner_requested = owner is not None and any(
+            dim.table == owner.table and dim.column == owner.column for dim in inner.dimensions
+        )
+        if not owner_requested and not any(
+            dim.table == w.table and dim.column == w.group_key for dim in inner.dimensions
+        ):
             continue
         if pair:
             result = _verified_pair(view, d, documents, pair.words)
             preview = result[1] if result and result[0] == pair else None
         else:
-            preview = reviewed_preview(view, d, documents)
+            preview = reviewed_preview(view, d, documents, group_owner=owner_requested)
         if preview is None or preview.source != held[key]:
             raise HeldRefused("held.unapplied", term=d.word)
         if previous is not None and previous != preview.scoped.tag():
@@ -293,10 +322,17 @@ def paired_request(
         label = raw.measures[0].label
         dim_label = raw.dimensions[0].label if raw.dimensions else w.group_key
         decimals = raw.measures[0].decimals
+        group = Dimension(table=w.table, column=w.group_key, label=dim_label)
+        if owner_requested and owner is not None:
+            # Keep the parent join, even when the link table holds an equivalent
+            # key. Never replace an explicit route chosen for a different purpose.
+            group = owner.model_copy(update={"label": dim_label})
+            if raw.dimensions and not raw.dimensions[0].via:
+                group.via = []
         expected = QuerySpec(
             answerable=True,
             measures=[Measure(definition=key, label=label, decimals=decimals)],
-            dimensions=[Dimension(table=w.table, column=w.group_key, label=dim_label)],
+            dimensions=[group],
         )
         # Preserve declarations used by the final checks and display. They are
         # not part of the aggregation shape. All execution fields still compare
