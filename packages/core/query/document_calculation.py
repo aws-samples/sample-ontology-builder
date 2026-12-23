@@ -35,7 +35,7 @@ every other definition whose calculation stands in it says what it said then.
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Literal
@@ -59,7 +59,9 @@ from core.knowledge.written_scales import swapped
 from core.prompts import text
 from core.query.context import converse_within
 from core.query.document_held import document_id
+from core.query.document_statements import said
 from core.query.held import HeldDefinition
+from core.query.plan.expression import exact
 from core.query.plan.held import _walk, literals, said_numbers, written_numbers
 from core.query.same_figures import conditions_alike, figures_alike, measures_alike
 from core.query.spec import (
@@ -894,6 +896,21 @@ def _keys(view: KnowledgeSnapshot) -> set[str]:
     return found | {c.casefold() for j in view.joins for pair in j.pairs for c in pair}
 
 
+def _scale_words(
+    d: DocumentDefinition, named: Sequence[DocumentDefinition], scores: Mapping[str, float]
+) -> list[str]:
+    """The words a scale is held to, quotes and original formulas only: an analyst's
+    paraphrase alone is insufficient to assert which number goes with a category. The
+    definition's own where they write every category and every number of it, in whatever
+    sentence: one it names may score the same codes the other way ("unlike Upkeep credit")."""
+    own, others = (
+        [text for o in of for text in (*o.quotes, o.formula) if text] for of in ([d], named)
+    )
+    numbers = {exact(abs(n)) for n in scores.values()}
+    its_own = all(said(v, own) for v in scores) and numbers <= said_numbers("\n".join(own))
+    return own if its_own else own + others
+
+
 def _values(
     view: KnowledgeSnapshot,
     d: DocumentDefinition,
@@ -906,14 +923,12 @@ def _values(
     words = words.casefold()
     flags = {(t.id, c.name) for t in view.tables for c in t.columns if c.type == "boolean"}
     unsaid = []
-    # Quotes and original formulas only. An analyst's paraphrase alone is
-    # insufficient to assert which number goes with a category.
-    evidence = [text for o in (d, *named) for text in (*o.quotes, o.formula) if text]
     for p in reading.parts():
         for _, m in _walk(p):
             if isinstance(m, Mapped):
                 values = [n.value for n in m.numbers]
-                if swapped(m.column, {n.value: n.number for n in m.numbers}, evidence):
+                scores = {n.value: n.number for n in m.numbers}
+                if swapped(m.column, scores, _scale_words(d, named, scores)):
                     return [
                         Fault(
                             "value_swapped",

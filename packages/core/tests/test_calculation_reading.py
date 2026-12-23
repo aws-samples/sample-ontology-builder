@@ -452,3 +452,25 @@ def test_swapped_scores_retry_once_and_require_independent_agreement():
     refused = read(twice, graded)
     assert refused.why == "value_swapped" and not refused.held
     assert len(twice.asked) == 2
+
+
+def test_a_scale_is_held_to_the_definition_s_own_words_before_those_it_names():
+    """Its own scale said in a sentence no list is read of, a right reading was sent back for
+    the opposite one of a definition it names (2026-12-23)."""
+
+    def points(low: float, high: float) -> dict:
+        numbers = [{"value": "Low", "number": low}, {"value": "High", "number": high}]
+        of = {"table": "plant.machines", "column": "grade", "numbers": numbers}
+        return figure({"mapped": of}, "plant.machines")
+
+    credit = definition("Upkeep credit", "Upkeep credit (grade: Low=3, High=1).")
+    sentence = "Wear risk: a Low grade adds 1 and a High grade adds 3, unlike Upkeep credit."
+    assert held(definition("Wear risk", sentence), points(1, 3), credit).figure is not None
+    # Written as a list, it is what the reading is held to, whatever the other's is.
+    listed = definition("Wear risk", "Wear risk (grade: Low=1, High=3), unlike Upkeep credit.")
+    assert held(listed, points(1, 3), credit).figure is not None
+    assert faults(listed, points(3, 1), credit) == ["value_swapped"]
+    # One that takes the other's scale is held to that, a code of it said or not.
+    taken = definition("Grade credit", "Grade credit: the Upkeep credit, a Low grade included.")
+    assert held(taken, points(3, 1), credit).figure is not None
+    assert faults(taken, points(1, 3), credit) == ["value_swapped"]
