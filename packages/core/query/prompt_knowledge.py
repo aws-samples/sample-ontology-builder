@@ -69,6 +69,10 @@ def rule_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str]) -> set[str]:
 # metrics its words match, the closest first: a whole table keeps 12 and 4.
 LEAN_COLUMNS = 4
 LEAN_METRICS = 2
+# A code column shown at all is shown with what its codes mean, where they are this few: one
+# shown without them reads as one whose codes nobody knows, and the person is asked for them
+# (2026-12-24: a claim's states, listed in the handbook, were asked back).
+CODES_ALWAYS = 12
 
 
 def needed_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str], question: str) -> set[str]:
@@ -266,6 +270,11 @@ def detail(
         important.update(
             c.name for c in table.columns if named([c.name, c.label, *c.synonyms], question)
         )
+        # A column whose codes a document explains: what the document says of the figure asked
+        # is a condition on it, in the words of its codes.
+        important.update(
+            c.name for c in table.columns if f"{table.id}.{c.name}" in snapshot._document_labels
+        )
         ranked_columns = Bm25(
             {
                 c.name: tokens(" ".join([c.name, c.label, *c.synonyms, c.description[:300]]))
@@ -323,7 +332,7 @@ def detail(
                         "source_description": column.source_description if described else "",
                         "synonyms": column.synonyms if described else [],
                         "values": relevant_values,
-                        "value_labels": labels if described else {},
+                        "value_labels": labels if described or len(labels) <= CODES_ALWAYS else {},
                     }
                 )
             )

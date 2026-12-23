@@ -49,6 +49,7 @@ from core.knowledge.definition_structure import (
     rivals,
     structure_key,
     tables_for,
+    tables_holding,
 )
 from core.knowledge.definitions import WHOLE_ROWS
 from core.knowledge.document_definitions import (
@@ -475,7 +476,14 @@ def _of_no_metric(
     saying the word may use it (usable), as the document's, not approved."""
     if comparer is None or terms or definition.kind not in {"definition", "metric"}:
         return definition.model_copy(update={"terms": terms})
-    tables = tables_for(snapshot, f"{definition.word} {definition.meaning}")
+    tables = list(
+        dict.fromkeys(
+            [
+                *tables_for(snapshot, f"{definition.word} {definition.meaning}"),
+                *tables_holding(snapshot, definition.items),
+            ]
+        )
+    )[:MOST_TABLES]
     if not tables:
         return definition.model_copy(update={"terms": terms})
     try:
@@ -869,8 +877,11 @@ def registered_first(
     with why (2026-12-08 audit: a glossary of 197 had its formulas after the hundredth).
     A word another definition says by its short form ("MCR" beside "Mesh Complexity Ratio
     (MCR)") with the same formula or words is that one's alias: the longer is read by
-    both forms (word_forms). Formulas first, then metrics, then the rest, each in the
-    analysis's order."""
+    both forms (word_forms). Formulas first, then metrics, then the lists of what a word may
+    be (a code table's: each names every code of one column), then the other words, then the
+    rules of no word, each in the analysis's order: a handbook's 163 rules took the room of
+    the code table on its last page, and every question of a state was asked back
+    (2026-12-24)."""
     from core.query.definition_choice import word_forms
 
     shorts: dict[str, list[DocumentDefinition]] = {}
@@ -890,9 +901,19 @@ def registered_first(
             left.append((d, f"alias_of:{longer[0].word}"))
         else:
             distinct.append(d)
-    ranked = sorted(distinct, key=lambda d: 0 if d.formula else 1 if d.kind == "metric" else 2)
+    ranked = sorted(distinct, key=_registered_before)
     left += [(d, "capped") for d in ranked[MOST_DEFINITIONS:]]
     return ranked[:MOST_DEFINITIONS], left
+
+
+def _registered_before(d: DocumentDefinition) -> int:
+    if d.formula:
+        return 0
+    if d.kind == "metric":
+        return 1
+    if not d.word:
+        return 4
+    return 2 if len(d.items) > 1 else 3
 
 
 def registration_run(

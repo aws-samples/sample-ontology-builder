@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, TermRef
+from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, TermRef, ValueLabel
 from core.query.prompt_knowledge import detail, needed_tables
 from packages.core.tests.test_query_semantics import column, join, snapshot, table
 
@@ -306,3 +306,45 @@ def test_a_whole_table_keeps_every_column_and_a_joined_one_its_keys():
     shown = detail(known, ["d.a", "d.b"], "anything", compact=True, whole=["d.a"])
     assert len(shown.table("d.a").columns) == 31
     assert len(shown.table("d.b").columns) < 31
+
+
+def test_a_shown_code_column_says_its_codes_and_one_a_document_explains_is_shown():
+    """A claim's states, listed in the handbook, were asked back: the short form showed the
+    column without what its codes mean, or left it out (2026-12-24). A column whose codes a
+    document explains is in the short form of its table; what the codes mean is written at
+    every column shown, where they are few."""
+
+    def coded(name, count):
+        return column(
+            name,
+            "string",
+            "code",
+            values=[f"{name}{i}" for i in range(count)],
+            value_labels={f"{name}{i}": ValueLabel(meaning=f"m{i}") for i in range(count)},
+        )
+
+    b = table(
+        "d.b",
+        [
+            column("id", "string", "identifier"),
+            coded("st", 6),
+            coded("kd", 6),
+            coded("rg", 40),
+            *[column(f"y{i}", "string", "attribute") for i in range(30)],
+        ],
+        grain_columns=["id"],
+    )
+    a = table("d.a", [column("id", "string", "identifier")], grain_columns=["id"])
+    known = snapshot([a, b], [join("d.a", "d.b", ("id", "id"))])
+    known._document_labels = {"d.b.st": "Handbook.pdf", "d.b.rg": "Handbook.pdf"}
+    shown = detail(known, ["d.a", "d.b"], "anything", compact=True, whole=["d.a"]).table("d.b")
+    columns = {c.name: c for c in shown.columns}
+    assert "st" in columns and "kd" not in columns
+    assert {k: v.meaning for k, v in columns["st"].value_labels.items()} == {
+        f"st{i}": f"m{i}" for i in range(6)
+    }
+    # Too many to write at every table: said where the table is shown whole.
+    assert columns["rg"].value_labels == {}
+    whole = detail(known, ["d.a", "d.b"], "anything", compact=True, whole=["d.b"]).table("d.b")
+    assert len(whole.columns) == len(b.columns)
+    assert len({c.name: c for c in whole.columns}["kd"].value_labels) == 6

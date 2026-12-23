@@ -22,6 +22,7 @@ from core.knowledge.definition_structure import (
     measured,
     measurement,
     rivals,
+    tables_holding,
     within,
 )
 from core.knowledge.document_definitions import (
@@ -672,3 +673,16 @@ def test_one_definition_counted_either_way_is_one_meaning():
     # A distinct count of another column counts something else: two meanings, neither read.
     names = held_as("names", aggregation="count_distinct", column="name")
     assert document_terms(with_held(snapshot([genres]), rows, names), question) == []
+
+
+def test_a_code_list_finds_the_table_by_its_values_whatever_the_words() -> None:
+    """A handbook's "evening state" is a daily column the catalog calls by a code: the column
+    holding nothing outside the list finds its table. One holding a value outside it, one of a
+    single value and a list of one find nothing."""
+    day = table("fleet.day", [column("st", "string", "code", values=["R", "w", "T"])])
+    few = table("fleet.few", [column("st", "string", "code", values=["R", "W"])])
+    other = table("fleet.other", [column("st", "string", "code", values=["R", "X"])])
+    single = table("fleet.single", [column("st", "string", "code", values=["R"])])
+    known = snapshot([few, day, other, single])
+    assert tables_holding(known, ["R", "W", "T", "S"]) == ["fleet.day", "fleet.few"]
+    assert tables_holding(known, ["R", " "]) == [] and tables_holding(known, []) == []

@@ -177,3 +177,18 @@ def test_formulas_registered_first_and_an_alias_left() -> None:
         ("column 98", "column 98 is a value."): "capped",
         ("column 99", "column 99 is a value."): "capped",
     }
+
+
+def test_a_code_table_after_many_rules_is_registered() -> None:
+    """A handbook's rules of no word were counted in its order, and the code table on its last
+    page was left (2026-12-24: 163 rules before it): its lists come before the other words,
+    those before the rules."""
+    rules = [_defined("", f"Rule {i} holds.") for i in range(MOST_DEFINITIONS + 20)]
+    word = _defined("Standby", "Standby is a machine waiting for a customer.")
+    states = _defined("Evening state", "The evening state is R (rented) or W (waiting).")
+    states.items = ["R", "W"]
+    metric = _defined("Use", "Use is rented days over the days it could be.", "metric")
+    kept, left = registered_first([*rules, word, states, metric])
+    assert kept[:3] == [metric, states, word]
+    assert [d.meaning for d in kept[3:]] == [d.meaning for d in rules[: MOST_DEFINITIONS - 3]]
+    assert {why for _, why in left} == {"capped"} and all(not d.word for d, _ in left)

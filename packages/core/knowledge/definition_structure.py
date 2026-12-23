@@ -191,6 +191,23 @@ def tables_for(snapshot: KnowledgeSnapshot, words: str, most: int = 4) -> list[s
     return ids[:MOST_TABLES]
 
 
+def tables_holding(snapshot: KnowledgeSnapshot, items: Sequence[str]) -> list[str]:
+    """The tables with a column that holds nothing but what a definition lists (마감 상태 is R,
+    W, T, S, M or K: a daily state's code), whatever its words: a code table calls a column
+    as its readers do, not as the catalog names it. Of two values at least; the column
+    holding the most of the list first."""
+    listed = {i.strip().casefold() for i in items if i.strip()}
+    if len(listed) < 2:
+        return []
+    held: dict[str, int] = {}
+    for table in snapshot.tables:
+        for column in table.columns:
+            values = {v.casefold() for v in column.values}
+            if len(values) > 1 and values <= listed:
+                held[table.id] = max(held.get(table.id, 0), len(values))
+    return sorted(held, key=lambda t: -held[t])
+
+
 def described(snapshot: KnowledgeSnapshot, definition: StructuredDefinition) -> str:
     """The structure in the catalog's words, for the model writing a question's answer:
     the rows it counts and the conditions on them."""
