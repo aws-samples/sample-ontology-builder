@@ -158,7 +158,7 @@ class Settings(BaseSettings):
     # what its name means (core.documents.rule_sets). Off until it is measured to answer what
     # is asked back today and to lose nothing that is answered.
     named_rules: bool = False
-    document_calculations: bool = False
+    document_calculations: bool = True
     # Whether the later paths are asked for less: not for a form they have no value of, all
     # of them once more only where one lacked a table, SQL that did not run written again
     # in its own place (core.query.lean), a query's writer told to call its tool and not

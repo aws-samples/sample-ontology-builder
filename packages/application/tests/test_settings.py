@@ -46,3 +46,11 @@ def test_the_plan_switch_left_in_an_environment_is_read_as_nothing(monkeypatch):
     monkeypatch.setenv("KNORIA_PLAN_SHAPES", "over,everything")
     settings = Settings()
     assert not hasattr(settings, "plan") and not hasattr(settings, "plan_shapes")
+
+
+def test_document_calculations_default_on_with_explicit_opt_out(monkeypatch):
+    key = "KNORIA_DOCUMENT_CALCULATIONS"
+    monkeypatch.delenv(key, raising=False)
+    assert Settings(auth_mode="dev").document_calculations
+    monkeypatch.setenv(key, "0")
+    assert not Settings(auth_mode="dev").document_calculations

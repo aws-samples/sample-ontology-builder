@@ -316,7 +316,7 @@ class DocumentPipeline:
     # written, those languages `preparing` (core.documents.texts).
     texts: Any = None
 
-    document_calculations: bool = False
+    document_calculations: bool = True
 
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]

@@ -436,6 +436,8 @@ def test_document_calculation_publish_and_retry(monkeypatch, tables_first):
     )
     pipeline.documents.put_new(doc)
     save_analysis(pipeline.files, analysis)
+    assert pipeline._comparer(doc).calculations is not None
+    pipeline.document_calculations = False
     assert pipeline._comparer(doc).calculations is None
     pipeline._after_publish(doc, analysis)
     assert not requests
