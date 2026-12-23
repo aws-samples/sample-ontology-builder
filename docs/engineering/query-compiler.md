@@ -45,7 +45,7 @@ It leaves the form to another path (`plan.unplanned`) where the rows of the item
 
 - Beside a time bucket or a breakdown of anything else, and for a table that is itself a dated snapshot.
 - In a project with a default filter, whose scope keeps some of the items, and for tables read combined, each of which registers its own items.
-- When one condition mixes the items with the counted rows, or is on a column of the counted rows that the items hold too (the customer of a repair, and of the shop it was done at).
+- When one condition mixes the items with the counted rows, or is on a column of the counted rows that the items hold too (the customer of a repair, and of the shop it was done at). Two identifiers of one name, or two columns that name rows of one table, are taken as the same whatever values were sampled of them. Two codes of one name are taken as different only where they have no recorded value in common.
 - When the items are values of the counted rows themselves (the kinds of repair) and another column has a condition. A condition on the type of vehicle may leave only the kinds done to that type, one on the fee only decides which repairs are counted, and the spec does not say which is meant.
 - For a figure kept within a group (`overall.within`), which a group without rows does not have. A figure over every row (`overall`) stands beside each item.
 

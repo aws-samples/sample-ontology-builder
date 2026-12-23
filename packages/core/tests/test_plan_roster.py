@@ -792,6 +792,43 @@ OWNER = column("owner_id", "string", "identifier")
             where("x.repairs", "noted", "2026-01-01"),
             False,
         ),
+        # Which of many keys a sample held tells nothing: a client's repairs, or its shops'?
+        (
+            _shared(
+                column("client_id", "string", "identifier", values=["c2", "c9"]),
+                column("client_id", "string", "identifier", values=["c1", "c5"]),
+            ),
+            where("x.repairs", "client_id", "c1"),
+            True,
+        ),
+        (
+            _shared(
+                column("client_id", "string", "code", values=["c2", "c9"]),
+                column("client_id", "string", "identifier", values=["c1", "c5"]),
+            ),
+            where("x.repairs", "client_id", "c1"),
+            True,
+        ),
+        (
+            _shared(
+                column("client_id", "string", "identifier", values=["c2", "c9"]),
+                column("client_id", "string", "code", values=["c1", "c5"]),
+            ),
+            where("x.repairs", "client_id", "c1"),
+            True,
+        ),
+        # Nor of two columns naming the rows of one table.
+        (
+            _shared(
+                column("owner_id", "string", "code", values=["c2", "c9"]),
+                column("owner_id", "string", "code", values=["c1", "c5"]),
+                join("x.repairs", "x.owners", ("owner_id", "owner_id")),
+                OWNED_BY,
+                owners=OWNERS,
+            ),
+            where("x.repairs", "owner_id", "c1"),
+            True,
+        ),
         # Another name of the same thing: who paid for a repair may be who owns the shop.
         (
             _shared(OWNER, PAYER, PAID_BY, OWNED_BY, owners=OWNERS),

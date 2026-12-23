@@ -230,8 +230,10 @@ def _registered(
 def _said_too(snapshot: KnowledgeSnapshot, column: BoundColumn, things: TableKnowledge) -> bool:
     """Whether the things' own rows say what `column`, read of the counted rows, does (the
     customer of a repair, and of the shop it was done at), so that a condition on it may be
-    meant of them too: a table both refer to, or a column of one name whose values are not
-    another kind's. A date is each row's own."""
+    meant of them too: a table both refer to, or a column of one name. Two codes of one name
+    are told apart by values they have none of in common (a repair's status and a shop's);
+    identifiers never are, whose values listed are some of the many there are. A date is each
+    row's own."""
 
     def names(table: str, own: str) -> set[tuple[str, str]]:
         return {
@@ -250,9 +252,14 @@ def _said_too(snapshot: KnowledgeSnapshot, column: BoundColumn, things: TableKno
         return False
     named = names(column.table.id, column.name)
     return any(
-        not (mine.values and c.values and set(mine.values).isdisjoint(c.values))
-        if c.name == column.name
-        else bool(named & names(things.id, c.name))
+        named & names(things.id, c.name)
+        or (
+            c.name == column.name
+            and (
+                "identifier" in (mine.role, c.role)
+                or not (mine.values and c.values and set(mine.values).isdisjoint(c.values))
+            )
+        )
         for c in things.columns
     )
 
