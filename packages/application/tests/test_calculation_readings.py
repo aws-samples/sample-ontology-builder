@@ -272,7 +272,7 @@ def test_a_document_defining_more_than_its_rules_are_asked_of_gives_those_of_the
     """A dictionary of thousands of words is asked nothing of what its rules bear on
     (core.documents.bearings.parts_of): a figure of it is not read as one of no rule."""
     monkeypatch.setattr("core.documents.bearings.MOST_CALLS", 0)
-    rules = {"A move called off adds nothing to Reach.": "Reach", "Cranes are blue.": "Crane"}
+    rules = {"A move called off adds nothing to Reach.": "Reach", "Doors are blue.": "Door"}
     ruled(reader, "guide", rules)
     reader.files.items.pop(bearings_key("p", "guide", 1))
     given = rules_given(monkeypatch)
@@ -292,7 +292,7 @@ def test_what_is_ruled_of_a_word_is_ruled_of_the_definition_whose_own_word_holds
     records.transact("p", {"CANDIDATE#c1": None}, {"CANDIDATE#c1": {"status": "open"}})
     fleet = definition("Fleet Reach", meaning="The fleet's is worked out the same way.")
     off = "A move called off adds nothing."
-    ruled(reader, "guide", {off: "Reach", "Cranes are blue.": "Crane"})
+    ruled(reader, "guide", {off: "Reach", "Doors are blue.": "Door"})
     memo = "From 1 May the reach of a move called off is counted."
     ruled(reader, "memo", {memo: "Old way"}, "The old way of Reach.")
     asked = []
