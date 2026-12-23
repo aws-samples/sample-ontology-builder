@@ -26,8 +26,12 @@ def description_shown(
     """A column's description as the answer prompts (intent.catalog, direct.catalog)
     show it: every column's on a source an approved context describes, a JSON field's
     explicit dictionary entry, and a code column's (its role a code, or its values
-    labelled or of a code list). The reader sees only their columns (firewall.visible)."""
+    labelled or of a code list). Beside it, the document its codes' meanings are of: the
+    description was written before the document was read, and may say no one knows them.
+    The reader sees only their columns (firewall.visible)."""
     coded = column.role == "code" or bool(column.value_labels) or bool(column.code_domain)
+    told = snapshot._document_labels.get(f"{table.id}.{column.name}")
+    by = {"value_labels_from": told} if told and column.value_labels else {}
     if column.description and (
         table.source_id in snapshot.source_context or coded or isinstance(column, FieldColumn)
     ):
@@ -35,9 +39,10 @@ def description_shown(
             return {
                 "description": column.description[:SHOWN_DESCRIPTION],
                 "source_document": column._document_citation,
+                **by,
             }
-        return {"description": column.description[:SHOWN_DESCRIPTION]}
-    return {}
+        return {"description": column.description[:SHOWN_DESCRIPTION], **by}
+    return by
 
 
 def read_for_question(term: TermKnowledge) -> bool:

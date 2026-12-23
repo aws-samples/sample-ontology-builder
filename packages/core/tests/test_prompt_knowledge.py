@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
 from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, TermRef, ValueLabel
-from core.query.prompt_knowledge import detail, needed_tables
+from core.query.prompt_knowledge import description_shown, detail, needed_tables
 from packages.core.tests.test_query_semantics import column, join, snapshot, table
 
 
@@ -343,6 +343,18 @@ def test_a_shown_code_column_says_its_codes_and_one_a_document_explains_is_shown
     assert {k: v.meaning for k, v in columns["st"].value_labels.items()} == {
         f"st{i}": f"m{i}" for i in range(6)
     }
+    # Whose words they are is said beside a description written before the document was read.
+    st = next(c for c in b.columns if c.name == "st").model_copy(
+        update={"description": "A state code; its meanings are not documented."}
+    )
+    assert description_shown(known, b, st) == {
+        "description": "A state code; its meanings are not documented.",
+        "value_labels_from": "Handbook.pdf",
+    }
+    assert description_shown(known, b, st.model_copy(update={"description": ""})) == {
+        "value_labels_from": "Handbook.pdf"
+    }
+    assert description_shown(known, b, next(c for c in b.columns if c.name == "kd")) == {}
     # Too many to write at every table: said where the table is shown whole.
     assert columns["rg"].value_labels == {}
     whole = detail(known, ["d.a", "d.b"], "anything", compact=True, whole=["d.b"]).table("d.b")
