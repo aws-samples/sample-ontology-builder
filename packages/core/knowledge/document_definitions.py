@@ -114,6 +114,7 @@ class WeightRoute(BaseModel, frozen=True, extra="forbid"):
     relation: str
     group_relation: str
     group_scope: str
+    evidence: str
 
 
 class ReviewedWeight(BaseModel, frozen=True, extra="forbid"):
@@ -127,6 +128,8 @@ class DocumentDefinition(BaseModel):
     # Set only by the registry reader. Never take project decisions from an
     # extraction, a term payload, or a model's rendering of the document.
     _weight: ReviewedWeight | None = PrivateAttr(default=None)
+    # Registry lookup only. Never treat this copy as an undecided definition.
+    _adoption_review: bool = PrivateAttr(default=False)
     word: str = Field(description="The word as the document writes it")
     meaning: str = Field(description="What the document says it means, its own words")
     kind: Literal["definition", "metric"] = "definition"
@@ -634,7 +637,17 @@ def for_questions(
     """The documents' definitions a question is read with: those still undecided, as the
     knowledge now holds their metrics (still_held), each word of a document as its newest
     analysis read it (newest_readings), and those adopted as terms (adopted)."""
-    found = [*still_held(snapshot, newest_readings(held)), *adopted(snapshot)]
+    reviews = {d.candidate_id: d for d in held if d._adoption_review and d.candidate_id}
+    undecided = [d for d in held if not d._adoption_review]
+    found = list(still_held(snapshot, newest_readings(undecided)))
+    for term in adopted(snapshot):
+        if (review := reviews.get(term.candidate_id)) is not None:
+            from core.query.calculation_review import adopted_weight
+
+            if snapshot is None or not (choice := adopted_weight(snapshot, term, review)):
+                continue
+            term._weight = choice
+        found.append(term)
     if snapshot is None or not any(d._weight for d in found):
         return found
     from core.query.calculation_review import current_weight
@@ -745,7 +758,20 @@ def held_in_view(
     as terms, whose code labels and route rules still read (for_questions); for a person
     of a scope, those of what their view holds alone (scoped): one reading a table or
     column kept from them is no definition of theirs."""
-    return (view, for_questions(view, held)) if whole else scoped(view, held)
+    view, found = (view, for_questions(view, held)) if whole else scoped(view, held)
+    # The adopted term also carries a textual description. Don't let a later
+    # path fall back to those words when its reviewed calculation is withheld.
+    missing = {d.candidate_id for d in held if d._adoption_review} - {
+        d.candidate_id for d in found if d._weight
+    }
+    if missing:
+        terms = [
+            t
+            for t in view.terms
+            if (t.document_definition or {}).get("candidate_id") not in missing
+        ]
+        view = view.model_copy(update={"terms": terms})
+    return view, found
 
 
 def _language_of(labels: Iterable[str]) -> str | None:

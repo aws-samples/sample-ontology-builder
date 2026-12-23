@@ -115,7 +115,10 @@ def deployed_runner(
         ontop_skip_after_error=settings.ontop_skip_after_error,
         verified=DynamoVerifiedRepository(settings.table_name),
         definitions=partial(
-            pending_definitions, expansion, usable=usable_documents(documents, expansion)
+            pending_definitions,
+            expansion,
+            include_adopted_weights=True,
+            usable=usable_documents(documents, expansion),
         ),
         definitions_revision=pending_revision(expansion, versions),
         spec_engine=settings.spec_engine,

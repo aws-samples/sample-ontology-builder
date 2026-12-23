@@ -66,7 +66,7 @@ def _read(spec: QuerySpec) -> tuple[set[str], set[tuple[str, str]]]:
     question held to one customer (customerid = …) read as computing a count of
     customers, and a document's definition of 캠페인 was asked of a question computing
     an update rate (2026-11-30)."""
-    queries = [spec, *([spec.over] if spec.over else [])]
+    queries: list[QuerySpec | InnerQuery] = [spec, *([spec.over] if spec.over else [])]
     measures = [m for q in queries for m in q.measures]
     metrics = {m.metric for m in measures if m.metric}
     columns = {(m.table, m.column) for m in measures if m.table and m.column}
@@ -678,6 +678,10 @@ def with_document_held(
     if not by_word and not any(t.document_definition for t in snapshot.terms):
         return snapshot
     prior_ids = set(document_ids(prior))
+    if also:
+        from core.query.document_held import document_id
+
+        prior_ids.update(document_id(d.document_id, d.word) for d in also if d._weight)
     terms = []
     changed = False
     for t in snapshot.terms:

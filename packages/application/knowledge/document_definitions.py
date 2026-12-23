@@ -25,6 +25,7 @@ import json
 import logging
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -1165,6 +1166,7 @@ def pending(
     records: ExpansionRepository,
     project: str,
     *,
+    include_adopted_weights: bool = False,
     usable: Callable[[str, str], bool] = lambda _project, _document: True,
 ) -> list[DocumentDefinition]:
     """The documents' definitions whose card is not decided yet: its case open, prepared
@@ -1179,7 +1181,21 @@ def pending(
             d = DocumentDefinition.model_validate(row.data["definition"], context=STORED)
             candidate = records.get(project, "CANDIDATE#" + d.candidate_id)
             open_ = candidate is not None and candidate.data.get("status") == "open"
-            if open_ and usable(project, d.document_id):
+            if (
+                include_adopted_weights
+                and candidate
+                and candidate.data.get("status") == "adopted"
+                and "owner_weight" in row.data
+            ):
+                from application.knowledge.weight_reviews import restore
+
+                d._adoption_review = True
+                if usable(project, d.document_id):
+                    # Missing or corrupt proof suppresses the adopted calculation.
+                    with suppress(ValueError):
+                        restore(d, row.data)
+                found.append(d)
+            elif open_ and usable(project, d.document_id):
                 if "owner_weight" in row.data:
                     from application.knowledge.weight_reviews import restore
 
@@ -1310,6 +1326,8 @@ def _review_questions(
     candidate_id: str,
     case_id: str,
     pending_rows: dict[str, dict[str, Any]],
+    *,
+    published: bool = False,
 ) -> list[dict[str, str]]:
     """Read only this candidate's current document evidence, never other alternatives."""
     from core.query.calculation_review import questions
@@ -1349,7 +1367,9 @@ def _review_questions(
 
         record = pending_rows.get(_pending_key(original.document_id, candidate_id))
         if record:
-            result[0].update(offer(snapshot, matched[0], record))
+            result[0].update(offer(snapshot, matched[0], record, published=published))
+    if published and not (result and result[0].get("token")):
+        return []
     return result
 
 
@@ -1426,7 +1446,8 @@ def compared_in(
                 break
             after = following
         for candidate_id, item in found.items():
-            if (
+            published = item["status"] == "adopted" and item["case_state"] == "resolved"
+            if not published and (
                 item["status"] != "open"
                 or read_on[candidate_id][1] != review.version
                 or item["case_state"] not in _UNDECIDED
@@ -1440,6 +1461,7 @@ def compared_in(
                 candidate_id,
                 case_ids[candidate_id],
                 pending_rows,
+                published=published,
             ):
                 item["questions"] = missing
     # Observations deliberately omit translations. A later translation/backfill

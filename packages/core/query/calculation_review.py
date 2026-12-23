@@ -6,7 +6,7 @@ change the weighting. An owner choice is separate from what the document actuall
 
 from pydantic import ValidationError
 
-from core.knowledge.document_definitions import DocumentDefinition, WeightRoute
+from core.knowledge.document_definitions import DocumentDefinition, ReviewedWeight, WeightRoute
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.document_held import document_id
 from core.query.group_evidence import _mentions, verified_reference
@@ -59,9 +59,17 @@ def grouping(
     ):
         return None
     tables = {t.id: t for t in view.tables}
-    if held.table not in tables or not any(
-        c.name == m.column.split(".")[0] for c in tables[held.table].columns
-    ):
+    if held.table not in tables:
+        return None
+    from core.knowledge.json_columns import field_column, field_columns
+
+    source = tables[held.table]
+    value = next((c for c in source.columns if c.name == m.column), None)
+    if value is None:
+        field = field_columns(source).get(m.column)
+        if field:
+            value = field_column(*field)
+    if value is None:
         return None
     edges = {e.id: e for e in view.joins}
     choices = set()
@@ -142,8 +150,31 @@ def grouping(
         or not any(c.name == child.key_columns[0] and c.role == "identifier" for c in child.columns)
     ):
         return None, subject, group_label
+    from core.knowledge.proposal_identity import fingerprint
     from core.query.document_pairs import definition_basis
 
+    # A publication changes the snapshot number. Bind to the physical
+    # endpoints and types as well as to the IDs, which can be reused.
+    owner_edge = edges[group_relation]
+    owner_table = tables[owner_edge.parent_table]
+    evidence = fingerprint(
+        [
+            [
+                t.id,
+                t.source_id,
+                t.database,
+                t.name,
+                t.key_columns,
+                value.type if t is source else None,
+                sorted((c.name, c.type) for c in t.columns if c.name in names),
+            ]
+            for t, names in (
+                (tables[held.table], {links[0].pairs[0][1], m.column.split(".")[0]}),
+                (child, {ref, group, child.key_columns[0]}),
+                (owner_table, {owner_edge.pairs[0][1]}),
+            )
+        ]
+    )
     route = WeightRoute(
         project=view.project_id,
         version=view.version,
@@ -157,8 +188,53 @@ def grouping(
         relation=links[0].id,
         group_relation=group_relation,
         group_scope=scope,
+        evidence=evidence,
     )
     return route, subject, group_label
+
+
+def published_copy(view: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDefinition | None:
+    from core.query.document_pairs import definition_basis
+
+    matches = [t for t in view.terms if t.term == d.word]
+    if len(matches) != 1:
+        return None
+    term = matches[0]
+    if term.meaning != d.meaning or term.refers or term.source != f"document:{d.document_id}":
+        return None
+    try:
+        copy = DocumentDefinition.model_validate(term.document_definition)
+    except ValueError:
+        return None
+    if copy.candidate_id != d.candidate_id or definition_basis(copy) != definition_basis(d):
+        return None
+    return copy
+
+
+def adopted_weight(
+    view: KnowledgeSnapshot, term: DocumentDefinition, review: DocumentDefinition
+) -> ReviewedWeight | None:
+    """Rebind a decision only to the exact published copy and its verified endpoints."""
+    from core.query.document_pairs import definition_basis
+
+    choice = review._weight
+    if (
+        not choice
+        or choice.route.version > view.version
+        or not term.candidate_id
+        or not published_copy(view, term)
+    ):
+        return None
+    if term.candidate_id != review.candidate_id or definition_basis(term) != definition_basis(
+        review
+    ):
+        return None
+    current = grouping(view, term)
+    if not current or not current[0]:
+        return None
+    if current[0] != choice.route.model_copy(update={"version": view.version}):
+        return None
+    return ReviewedWeight(route=current[0], policy=choice.policy)
 
 
 def current_weight(view: KnowledgeSnapshot, d: DocumentDefinition) -> bool:
@@ -212,7 +288,13 @@ def suggested_average(view: KnowledgeSnapshot, question: str) -> list[DocumentDe
         or not current_weight(view, d)
     ):
         return []
-    if any(codes & _codes(name) for t in view.terms for name in [t.term, *t.synonyms]):
+    published = published_copy(view, d) is not None
+    if any(
+        codes & _codes(name)
+        for t in view.terms
+        if not (published and t.term == d.word)
+        for name in [t.term, *t.synonyms]
+    ):
         return []
     if any(
         codes & _codes(name)
@@ -225,7 +307,7 @@ def suggested_average(view: KnowledgeSnapshot, question: str) -> list[DocumentDe
     from core.query.definition_choice import defined_words
     from core.query.document_calculation import as_read
 
-    if canonical(view)(d.word) in defined_words(view):
+    if not published and canonical(view)(d.word) in defined_words(view):
         return []
     # The source score and its aggregate may share a code. Only a
     # recorded dependency, still matching its evidence, is not a rival.

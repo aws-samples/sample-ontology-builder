@@ -412,7 +412,7 @@ def with_document_terms(
     metric's (definition_choice.document_terms), as terms of this question: read as the
     document defines them, source-based and not approved, said in the answer. Beside
     them, those `prior` refers to by id (definition_choice.referred)."""
-    from core.query.calculation_review import suggested_average
+    from core.query.calculation_review import published_copy, suggested_average
     from core.query.definition_choice import document_terms, referred, with_document_held
 
     if not getattr(snapshot, "_document_definitions", None):
@@ -420,9 +420,12 @@ def with_document_terms(
     also = referred(snapshot, prior)
     if not also:
         also = suggested_average(snapshot, question)
-    found = document_terms(snapshot, question, also)
+    # An adopted term is already in the snapshot. Never add a second,
+    # unapproved term to make its calculation available by a short code.
+    extras = [d for d in also if not d._weight or not published_copy(snapshot, d)]
+    found = document_terms(snapshot, question, extras)
     if not found:
-        return with_document_held(snapshot, question, prior=prior)
+        return with_document_held(snapshot, question, also, prior=prior)
     held = snapshot._document_definitions
     try:
         kept = apply_changes(snapshot, [TermAdd(term=t) for t in found])

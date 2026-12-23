@@ -603,6 +603,7 @@ def create_app(
     runner.definitions = lambda project_id: pending_definitions(
         app.state.expansion_records,
         project_id,
+        include_adopted_weights=True,
         usable=usable_documents(app.state.documents, app.state.expansion_records),
     )
     runner.definitions_revision = pending_revision(app.state.expansion_records, app.state.knowledge)

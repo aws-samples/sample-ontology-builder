@@ -27,7 +27,9 @@ def restore(d: DocumentDefinition, data: dict[str, Any]) -> None:
         d._weight = ReviewedWeight.model_validate(value)
 
 
-def offer(view: KnowledgeSnapshot, d: DocumentDefinition, data: dict[str, Any]) -> dict[str, str]:
+def offer(
+    view: KnowledgeSnapshot, d: DocumentDefinition, data: dict[str, Any], *, published: bool = False
+) -> dict[str, str]:
     option = grouping(view, d)
     if not option or not option[0] or not d.candidate_id or not d.citations:
         return {}
@@ -39,8 +41,29 @@ def offer(view: KnowledgeSnapshot, d: DocumentDefinition, data: dict[str, Any]) 
         if previous and previous.get("route") == route.model_dump(mode="json")
         else ""
     )
+    if published:
+        from core.query.calculation_review import adopted_weight, published_copy
+
+        copy = published_copy(view, d)
+        if not copy:
+            return {}
+        if previous and not current:
+            review = d.model_copy()
+            try:
+                restore(review, data)
+            except ValueError:
+                return {}
+            if rebound := adopted_weight(view, copy, review):
+                current = rebound.policy
     token = fingerprint(
-        [route.model_dump(mode="json"), subject, group, previous, data.get("weight_change")]
+        [
+            route.model_dump(mode="json"),
+            subject,
+            group,
+            previous,
+            data.get("weight_change"),
+            published,
+        ]
     )
     return {"candidate": d.candidate_id, "token": token, "current": current}
 
@@ -72,10 +95,11 @@ def decide(
     key = _pending_key(document.id, candidate_id)
     row = records.get(project, key)
     candidate = records.get(project, "CANDIDATE#" + candidate_id)
-    if not row or not candidate or candidate.data.get("status") != "open":
+    if not row or not candidate or candidate.data.get("status") not in {"open", "adopted"}:
         raise ExpansionConflict("Definition changed")
     case = records.get(project, "CASE#" + candidate.data["case_id"])
-    if not case or case.data.get("state") not in _UNDECIDED:
+    published = candidate.data.get("status") == "adopted"
+    if not case or case.data.get("state") not in ({"resolved"} if published else _UNDECIDED):
         raise ExpansionConflict("Case changed")
     d = DocumentDefinition.model_validate(row.data["definition"])
     prefix = f"document:{document.id}#analysis-{document.analysis_version}/"
@@ -88,7 +112,12 @@ def decide(
     ):
         raise ExpansionConflict("Evidence changed")
     option = grouping(view, d)
-    if not option or not option[0] or not token or offer(view, d, row.data).get("token") != token:
+    if (
+        not option
+        or not option[0]
+        or not token
+        or offer(view, d, row.data, published=published).get("token") != token
+    ):
         raise ExpansionConflict("Review changed")
     route: WeightRoute = option[0]
     body = dict(row.data)

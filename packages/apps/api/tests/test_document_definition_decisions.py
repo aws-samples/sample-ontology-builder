@@ -422,6 +422,10 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
             )
         ],
     )
+    from application.documents.document_store import analysis_key, original_key
+
+    app.state.document_files.write(original_key(doc), q.encode(), doc.media_type)
+    app.state.document_files.put_json(analysis_key(project, doc.id, 1), analysis.model_dump_json())
     registry = app.state.expansion_registry
     comparer = Comparer(
         structure=lambda *args: None,
@@ -483,3 +487,72 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
     assert submit(first, "once").status_code == 409
     history, _ = registry.records.page(project, "DOCUMENT_WEIGHT_CHANGE#")
     assert len(history) == 3 and {row.data["by"] for row in history} == {"alice"}
+
+    # Publishing the source as a term should not silently drop the owner's choice.
+    assert submit(read()[0]["questions"][0], "once").status_code == 200
+    entry = current()
+    stored = registry.records.get(project, "CANDIDATE#" + entry.candidate_id)
+    case = registry.review(project, entry.case_id)
+    review = f"/projects/{project}/knowledge/review"
+    prepared = client.post(
+        f"{review}/cases/{entry.case_id}/decisions",
+        headers=as_user("alice"),
+        json={
+            "revision": case.revision,
+            "selected": [
+                {k: stored.data[k] for k in ("id", "semantic_revision", "support_revision")}
+            ],
+            "action": "adopt",
+            "reason": "Publish the calculation",
+            "operation_id": "apply-warehouse-mean",
+        },
+    )
+    assert prepared.status_code == 200, prepared.text
+    decision = review + "/decisions/" + prepared.json()["id"]
+    impact = client.get(decision + "/impact", headers=as_user("alice"))
+    assert impact.status_code == 200, impact.text
+    applied = client.post(
+        decision + "/apply",
+        headers=as_user("alice"),
+        json={k: impact.json()[k] for k in ("base_version", "impact_token")},
+    )
+    assert applied.status_code == 200, applied.text
+
+    assert current()._weight.policy == "once"
+    assert current()._weight.route.version == 2
+    from application.knowledge.document_definitions import pending
+    from application.questions.conversation_state import with_documents
+    from core.knowledge.document_definitions import held_in_view
+    from core.query.held import held_in
+
+    assert not pending(registry.records, project)
+    stored_weights = pending(registry.records, project, include_adopted_weights=True)
+    published = app.state.question_runner.snapshot(project, "bob")
+    assert held_in(with_documents(published, d.word))
+    assert not any(
+        t.term == d.word for t in app.state.question_runner.snapshot(project, "kim").terms
+    )
+    for change in ("source", "key", "type", "quote", "inactive"):
+        modified = published.model_copy(deep=True)
+        proofs = stored_weights
+        if change == "source":
+            modified.tables[0].name = "substitute"
+        elif change == "key":
+            modified.tables[1].key_verified = False
+        elif change == "type":
+            modified.tables[0].columns[1].type = "bigint"
+        elif change == "quote":
+            modified.terms[0].document_definition["quotes"] = ["Different formula"]
+        else:
+            proofs = pending(
+                registry.records, project, include_adopted_weights=True, usable=lambda *_: False
+            )
+        visible, defs = held_in_view(modified, proofs, whole=True)
+        assert not any(t.term == d.word for t in visible.terms), change
+        assert not any(item.word == d.word for item in defs), change
+    after = read()[0]["questions"][0]
+    assert after["current"] == "once"
+    assert submit(after, "each").status_code == 200
+    assert current()._weight.policy == "each"
+    assert submit(read()[0]["questions"][0], "clear").status_code == 200
+    assert current()._weight is None

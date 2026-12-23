@@ -551,6 +551,24 @@ def test_optional_reviewed_average_requires_its_score_and_preserves_other_aggreg
     view.metrics = [RENTALS.model_copy(update={"synonyms": ["VT04"], "status": "valid"})]
     assert not held_in(with_documents(view, question))
     view.metrics.clear()
+    from application.knowledge.document_definitions import adopted_term
+    from core.knowledge.model import TermKnowledge
+
+    source = TermKnowledge(
+        term=d.word,
+        meaning=d.meaning,
+        source=f"document:{d.document_id}",
+        added_by="owner",
+        added_at=NOW,
+    )
+    adopted = adopted_term(view, d, source)
+    assert adopted.document_definition
+    after = view.model_copy(update={"terms": [adopted]})
+    read = with_documents(after, question)
+    assert [t.term for t in read.terms] == [d.word]
+    assert key in held_in(read)
+    renamed = adopted.model_copy(update={"meaning": "A separate project rule"})
+    assert not held_in(with_documents(after.model_copy(update={"terms": [renamed]}), question))
     part.meaning = "Different population"
     assert not held_in(with_documents(view, question))
     view._document_definitions = [d]
