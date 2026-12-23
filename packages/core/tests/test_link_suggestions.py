@@ -458,6 +458,24 @@ def test_a_short_word_of_two_lists_numbered_alike_is_asked_of(column, parts, por
     }
 
 
+@pytest.mark.parametrize("column", ["main_dept_cd", "to_dept"])
+def test_a_word_that_is_not_short_for_the_other_list_tells_whose_a_code_is(column):
+    """Channels keyed by channel_id and departments by dept_cd, both C0001 on: the channels'
+    key is named after its table and the departments' is not, and dept is no channel."""
+    codes = [f"C{n:04}" for n in range(1, 401)]
+    found = pairs(
+        keyed("channel", "channel_id", codes),
+        keyed("department", "dept_cd", codes[:120]),
+        rows("expense", 2500, 8_000_001, **{column: drawn(codes[:120], "a")}),
+        rows("visit", 2500, 9_000_001, channel_id=drawn(codes, "b")),
+    )
+    assert joined(found) == {
+        f"expense.{column} > department.dept_cd",
+        "visit.channel_id > channel.channel_id",
+    }
+    assert found[f"expense.{column} > channel.channel_id"][1] == "link.parent_named_elsewhere"
+
+
 def test_a_suggested_pair_that_could_not_be_measured_is_kept_as_failed():
     """Measured and not borne out, it is nothing; unread, it is an error to be seen."""
     suggestions = pytest.importorskip("core.analysis.link_suggestions")

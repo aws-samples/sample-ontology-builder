@@ -462,9 +462,10 @@ def one_parent_per_column(
     whose key's word the child says (to_vnd, of vendor.vnd_cd), either where the other
     tells nothing, else the one its name agrees with: the others are
     unconfirmed (PARENT_NAMED_ELSEWHERE). Nothing telling them apart, none is picked
-    (PARENTS_ALIKE: an uploader id held by three user tables), nor where the row key and the
-    word tell two different ones: dep_prt is of port.port_no and req_prt of part.prt_no,
-    written alike."""
+    (PARENTS_ALIKE: an uploader id held by three user tables). Where the row key and the word
+    tell two different ones, the word does (main_dept_cd, of department.dept_cd beside
+    channel.channel_id), but none is picked where it may be short for the other too: dep_prt
+    is of port.port_no and req_prt of part.prt_no, written alike."""
     by = {(c.table_id, c.name): c for c in columns}
     said = {
         (d.child_table, d.parent_table, tuple((p.child, p.parent) for p in d.pairs))
@@ -565,6 +566,16 @@ def one_parent_per_column(
         """The subjects a test tells from the rest: all of them where it tells none."""
         return [s for s in among if any(test(r) for r in s)] or among
 
+    def may_mean(subject: list[Relationship], other: list[Relationship]) -> bool:
+        """Whether the word the child says of one subject may be said of another as well."""
+        return names is not None and any(
+            names.may_mean(by[key(a)], by[key(b)])
+            for a in subject
+            if says_its_word(a)
+            for b in other
+            if key(b) in by
+        )
+
     for rels in plain.values():
         if len({r.parent_table for r in rels}) < 2:
             continue
@@ -587,8 +598,10 @@ def one_parent_per_column(
         alive = groups
         for test in (declared, same_name, named_for):
             alive = told(test, alive)
-        by_word = told(says_its_word, alive)
-        both = [s for s in told(row_key, alive) if any(s is w for w in by_word)]
+        by_word, by_key = told(says_its_word, alive), told(row_key, alive)
+        both = [s for s in by_key if any(s is w for w in by_word)]
+        if not both and not any(may_mean(s, k) for s in by_word for k in by_key):
+            both = by_word
         alive = told(agrees, both) if both else alive
         alike = not both or len(alive) == len(groups)
         for subject in groups:

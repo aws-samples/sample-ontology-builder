@@ -130,6 +130,14 @@ class ShortNames:
         key = self._key(parent)
         return bool(key.word) and key.at is not None and not same_word(key.word, key.words[key.at])
 
+    def may_mean(self, parent: Column, other: Column) -> bool:
+        """Whether the word the parent's key is named by may be short for the other's table or
+        key as well (prt, of part.prt_no, for a port; not dept, of department.dept_cd, for a
+        channel)."""
+        mine, key = self._key(parent), self._key(other)
+        word = mine.word or mine.words[-1]
+        return any(_stands_for(word, said) for said in (*key.words, key.word) if said)
+
     def begins(self, parent: Column) -> set[str]:
         """The letters a word naming the parent's key begins with."""
         key = self._key(parent)
