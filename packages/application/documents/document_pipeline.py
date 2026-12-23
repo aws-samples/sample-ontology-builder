@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import math
 import os
 import time
 from collections import Counter
@@ -317,8 +318,11 @@ class DocumentPipeline:
     texts: Any = None
 
     document_calculations: bool = True
-    # Reads what each rule of the document bears on (statement_bearings).
+    # Reads what each rule of the document bears on (statement_bearings), in an invocation
+    # of its own where `start_bearings` starts one (the worker's `document_bearings`): a long
+    # document's publish has no time left for it. None: at the end of the publish.
     document_bearings: bool = True
+    start_bearings: Callable[[str, str], None] | None = None
 
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]
@@ -1010,7 +1014,11 @@ class DocumentPipeline:
 
         return invoke
 
-    def publish(self, event: dict[str, Any]) -> dict[str, Any]:
+    def publish(
+        self, event: dict[str, Any], remaining_s: Callable[[], float] = lambda: math.inf
+    ) -> dict[str, Any]:
+        """`remaining_s`: the seconds left of the invocation, which what follows the publish
+        ends within (_after_publish)."""
         document = self._document(event)
         version = event["version"]
         if document.status == "analyzed" and document.analysis_version == version:
@@ -1019,7 +1027,7 @@ class DocumentPipeline:
                 if self.source_knowledge is not None:
                     self.source_knowledge.reindex(document)
             finally:
-                self._after_publish(document, analysis)
+                self._after_publish(document, analysis, remaining_s)
             return {"version": version, "already_published": True}
         self._save(document.model_copy(update={"stage": "resolve"}))
         parts = [
@@ -1262,7 +1270,7 @@ class DocumentPipeline:
             if self.source_knowledge is not None:
                 self.source_knowledge.publish(self._document(event), analysis, segments)
         finally:
-            self._after_publish(self._document(event), analysis)
+            self._after_publish(self._document(event), analysis, remaining_s)
         return {
             "version": version,
             "entities": len(analysis.entities),
@@ -1513,30 +1521,77 @@ class DocumentPipeline:
         kept = self.knowledge.get(project_id, version)
         return load_snapshot(self.artifacts, kept) if kept else None
 
-    def _read_bearings(self, document: Document, analysis: DocumentAnalysis) -> None:
-        """What the document's rules bear on, kept beside its analysis (statement_bearings):
-        before its definitions are registered, whose calculations are read with it. A page
-        read by code has none; a read that fails leaves the document as it was published."""
+    def _bearings_left(
+        self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
+    ) -> None:
+        """What is left to read of what the document's rules bear on (statement_bearings),
+        after all its publish or registration owes: a question alone reads it. A page read by
+        code has none; a read that fails leaves the document as it was published."""
         if not self.document_bearings or self._by_code(document):
             return
-        from application.documents.statement_bearings import read_bearings
+        from application.documents.statement_bearings import left_of
 
         try:
-            read_bearings(
-                self.files,
-                analysis,
-                lambda: self._counted(document),
-                self._model_for(document),
-            )
+            if self.start_bearings is None:
+                self._read_bearings(document, analysis, remaining_s)
+            elif left_of(self.files, analysis).parts:
+                self.start_bearings(document.project_id, document.id)
         except Exception:
             log.exception("what the rules of %s bear on was not read", document.id)
 
-    def _after_publish(self, document: Document, analysis: DocumentAnalysis) -> None:
-        self._read_bearings(document, analysis)
+    def _read_bearings(
+        self, document: Document, analysis: DocumentAnalysis, remaining_s: Callable[[], float]
+    ) -> None:
+        from application.documents.statement_bearings import read_bearings
+
+        def current() -> bool:
+            now = self.documents.get(document.project_id, document.id)
+            return now is not None and now.analysis_version == analysis.version
+
+        read_bearings(
+            self.files,
+            analysis,
+            lambda: self._counted(document),
+            self._model_for(document),
+            remaining_s,
+            current,
+        )
+
+    def bearings_round(
+        self,
+        project_id: str,
+        document_id: str,
+        remaining_s: Callable[[], float] = lambda: math.inf,
+    ) -> dict[str, Any]:
+        """What is left to read of what a published document's rules bear on, read in an
+        invocation of its own (start_bearings). `more`: the time ran out with some left."""
+        from application.documents.statement_bearings import CALL_RESERVE_S, left_of
+
+        document = self.documents.get(project_id, document_id)
+        if (
+            document is None
+            or document.status != "analyzed"
+            or document.analysis_version is None
+            or not self.document_bearings
+            or self._by_code(document)
+        ):
+            return {"document": document_id, "skipped": "not analyzed"}
+        analysis = load_analysis(self.files, project_id, document_id, document.analysis_version)
+        self._read_bearings(document, analysis, remaining_s)
+        more = remaining_s() < CALL_RESERVE_S and bool(left_of(self.files, analysis).parts)
+        return {"document": document_id, "more": more}
+
+    def _after_publish(
+        self,
+        document: Document,
+        analysis: DocumentAnalysis,
+        remaining_s: Callable[[], float] = lambda: math.inf,
+    ) -> None:
         if self.expansion is not None:
             from application.knowledge.expansion_intake import observe_document
 
-            observe_document(self.expansion, document, analysis, self._comparer(document))
+            comparer = self._comparer(document, remaining_s)
+            observe_document(self.expansion, document, analysis, comparer)
         if self.retire_index:
             try:
                 self.retire_index(document, analysis.version)
@@ -1556,15 +1611,21 @@ class DocumentPipeline:
             except Exception:
                 # The links are the document's to the knowledge, made again by a backfill.
                 log.exception("document linking could not be started")
+        self._bearings_left(document, analysis, remaining_s)
 
-    def register_again(self, project_id: str, document_id: str) -> bool:
+    def register_again(
+        self,
+        project_id: str,
+        document_id: str,
+        remaining_s: Callable[[], float] = lambda: math.inf,
+    ) -> bool:
         """The published analysis's definitions registered again on the active knowledge:
         compared with its metrics and read onto its catalog by the document's model, as at
         its publish (_after_publish). For a document analysed before any table's knowledge
         was published, its definitions kept unread (application/documents/
         documents_before_tables). False when none were: no registry, the document not
         analyzed (or analysed again now), or the registration failed (said; its
-        definitions stay as they were kept)."""
+        definitions stay as they were kept). `remaining_s`: as at the publish."""
         document = self.documents.get(project_id, document_id)
         if (
             self.expansion is None
@@ -1574,10 +1635,9 @@ class DocumentPipeline:
         ):
             return False
         analysis = load_analysis(self.files, project_id, document_id, document.analysis_version)
-        self._read_bearings(document, analysis)
         try:
             self.expansion.document(
-                document, analysis, comparer=self._comparer(document), again=True
+                document, analysis, comparer=self._comparer(document, remaining_s), again=True
             )
         except Exception as error:
             log.warning(
@@ -1591,16 +1651,31 @@ class DocumentPipeline:
                 ),
             )
             return False
+        finally:
+            self._bearings_left(document, analysis, remaining_s)
         return True
 
-    def _comparer(self, document: Document) -> Any:
+    def _comparer(
+        self, document: Document, remaining_s: Callable[[], float] = lambda: math.inf
+    ) -> Any:
         """How the document's definitions are compared with the metrics: read onto the
         catalog by the document's model (its cost the document's), measured on the
         tables' source."""
+        from application.documents.calculation_readings import (
+            READING_S,
+            REGISTER_RESERVE_S,
+            CalculationReader,
+        )
         from application.knowledge.document_definitions import Comparer
         from core.knowledge.definition_structure import structured
 
         def structure(snapshot: KnowledgeSnapshot, tables: list[str], word: str, meaning: str):
+            # Not begun without the time to be read in and the definitions then written: kept
+            # by its words, as one read onto no table. Cut off by the invocation's end, the
+            # document would have none of its definitions registered.
+            if remaining_s() < REGISTER_RESERVE_S + READING_S:
+                log.warning("document.definition_out_of_time document=%s", document.id)
+                return None
             client = self._counted(document)
             return structured(client, self.model_id, snapshot, tables, word, meaning, cached=False)
 
@@ -1613,13 +1688,12 @@ class DocumentPipeline:
 
         calculations = None
         if self.document_calculations and not self._by_code(document):
-            from application.documents.calculation_readings import CalculationReader
-
             calculations = CalculationReader(
                 self.files,
                 self.documents,
                 self._model_for(document),
                 lambda: self._counted(document),
+                remaining_s,
             )
         return Comparer(structure=structure, measure=measure, calculations=calculations)
 

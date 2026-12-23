@@ -15,7 +15,12 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from application.artifacts import InMemoryArtifactStore
-from application.knowledge.document_definitions import CONTEXT, Comparer, pending
+from application.knowledge.document_definitions import (
+    CONTEXT,
+    MOST_DEFINITIONS,
+    Comparer,
+    pending,
+)
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
@@ -514,6 +519,38 @@ def test_a_condition_to_assignee_rule_is_the_documents_definition_of_what_it_ass
         if t.term == "구매본부장 승인"
     ]
     assert "total_due >= 50000" in term.meaning and "자료 기준" in term.meaning
+
+
+def test_a_rule_registered_stays_as_its_document_is_read_again_with_a_hundred_words():
+    """A policy whose next analysis defines a hundred words: the rule it registered before
+    was past the limit, and its definition was taken off as one the document no longer says."""
+
+    def structure(_snapshot, _tables, word, meaning):
+        if word or meaning != BAND_RULE:
+            return StructuredDefinition(mapped=False, unmapped=[meaning])
+        return StructuredDefinition(
+            mapped=True, table=HEADER, aggregation="count", assigns="구매본부장 승인",
+            conditions=[DefinedCondition(table=HEADER, column="total_due", op=">=", value="50000")],
+        )  # fmt: skip
+
+    artifacts, versions = InMemoryArtifactStore(), InMemoryKnowledgeRepository()
+    publish_version(
+        artifacts, versions, knowledge(), origin="t", applied="automatic", replaces=None
+    )
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), artifacts)
+    intake = ExpansionIntake(registry, "observe", InMemoryIdentifierRepository(), versions)
+    policy = document("policy", "01-purchasing-approval-policy.pdf")
+    comparer = replace(COMPARER, structure=structure)
+    words = [(f"항목 {i}", f"항목 {i}은 서류의 {i}번째 칸이다.") for i in range(MOST_DEFINITIONS)]
+    for version, said in ((1, words[:2]), (2, words)):
+        analysis = read("policy", *said, ("", BAND_RULE)).model_copy(update={"version": version})
+        analysis.statements[-1].kind = "rule"
+        intake.document(
+            policy.model_copy(update={"analysis_version": version}), analysis, comparer=comparer
+        )
+        held = {d.word: d for d in pending(registry.records, "p")}
+        assert held["구매본부장 승인"].usable
+        assert held["구매본부장 승인"].citations[0].split("/")[0].endswith(f"analysis-{version}")
 
 
 def test_two_band_rules_read_as_one_structure_are_one_alternative_cited_twice():

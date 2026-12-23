@@ -86,7 +86,8 @@ MEASURE_SCAN_BYTES = 2 * 1024**3
 # The distinct definitions one document's analysis registers at most: each is one
 # registry transaction. The rest stay in the document's source knowledge (logged).
 MOST_DEFINITIONS = 100
-# The rules of no word a document's are read for what they assign, at most.
+# The rules of no word a document's are read for what they assign, at most: beside the
+# definitions of a word, never in their room, nor those in theirs.
 MOST_RULES = 40
 # The definitions of one document compared at once (each its own model call).
 COMPARED_AT_ONCE = 4
@@ -873,14 +874,16 @@ def _hold(
 def registered_first(
     found: list[DocumentDefinition],
 ) -> tuple[list[DocumentDefinition], list[tuple[DocumentDefinition, str]]]:
-    """The definitions of a document registered, at most MOST_DEFINITIONS, and those left
-    with why (2026-12-08 audit: a glossary of 197 had its formulas after the hundredth).
+    """The definitions of a document registered, at most MOST_DEFINITIONS of a word and
+    MOST_RULES rules of none, and those left with why (2026-12-08 audit: a glossary of 197
+    had its formulas after the hundredth).
     A word another definition says by its short form ("MCR" beside "Mesh Complexity Ratio
     (MCR)") with the same formula or words is that one's alias: the longer is read by
     both forms (word_forms). Formulas first, then metrics, then the lists of what a word may
     be (a code table's: each names every code of one column), then the other words, then the
-    rules of no word, each in the analysis's order: a handbook's 163 rules took the room of
-    the code table on its last page, and every question of a state was asked back
+    rules of no word, each in the analysis's order. The rules are counted apart: a handbook's
+    163 took the room of the code table on its last page, and every question of a state was
+    asked back; counted after the words, none was read of a glossary of a hundred
     (2026-12-24)."""
     from core.query.definition_choice import word_forms
 
@@ -901,9 +904,10 @@ def registered_first(
             left.append((d, f"alias_of:{longer[0].word}"))
         else:
             distinct.append(d)
-    ranked = sorted(distinct, key=_registered_before)
-    left += [(d, "capped") for d in ranked[MOST_DEFINITIONS:]]
-    return ranked[:MOST_DEFINITIONS], left
+    worded = sorted((d for d in distinct if d.word), key=_registered_before)
+    rules = [d for d in distinct if not d.word]
+    left += [(d, "capped") for d in [*worded[MOST_DEFINITIONS:], *rules[MOST_RULES:]]]
+    return [*worded[:MOST_DEFINITIONS], *rules[:MOST_RULES]], left
 
 
 def _registered_before(d: DocumentDefinition) -> int:
@@ -911,8 +915,6 @@ def _registered_before(d: DocumentDefinition) -> int:
         return 0
     if d.kind == "metric":
         return 1
-    if not d.word:
-        return 4
     return 2 if len(d.items) > 1 else 3
 
 
@@ -957,9 +959,6 @@ def register(
     ids = []
     carded: set[str] = set()
     kept: set[str] = set()
-    # Rules are read (one model call each) up to MOST_RULES of a document.
-    rules = [d for d in found if not d.word][MOST_RULES:]
-    found = [d for d in found if d not in rules]
     if current is not None:
         # Each its own model call (and a measure, when it reads as a metric's figure): read
         # COMPARED_AT_ONCE at a time, in their order. One after another, a glossary page's
@@ -1122,14 +1121,19 @@ def _keep_pending(records: ExpansionRepository, project: str, held: DocumentDefi
 def _prune_pending(records: ExpansionRepository, document: Document, kept: set[str]) -> None:
     """This document's pending definitions its analysis now does not hold."""
     prefix = f"{PENDING}{document.id}#"
-    rows, _ = records.page(document.project_id, prefix, 100)
-    for row in rows:
-        if row.key.removeprefix(prefix) in kept:
-            continue
-        try:
-            records.transact(document.project_id, {row.key: row.revision}, {}, {row.key})
-        except ExpansionConflict:
-            log.warning("document.pending_definition_unpruned", extra={"key": row.key})
+    after = ""
+    while True:
+        rows, following = records.page(document.project_id, prefix, 100, after)
+        for row in rows:
+            if row.key.removeprefix(prefix) in kept:
+                continue
+            try:
+                records.transact(document.project_id, {row.key: row.revision}, {}, {row.key})
+            except ExpansionConflict:
+                log.warning("document.pending_definition_unpruned", extra={"key": row.key})
+        if following is None:
+            return
+        after = following
 
 
 def _prune(
@@ -1433,7 +1437,7 @@ def compared_in(
                 "status": candidate.data.get("status", "open") if candidate else "open",
                 "case_state": case.data.get("state", "") if case else "",
             }
-        if following is None or len(found) >= MOST_DEFINITIONS:
+        if following is None or len(found) >= MOST_DEFINITIONS + MOST_RULES:
             break
         after = following
     if review is not None and review.project_id == project:

@@ -6,9 +6,12 @@ observed: the same definition read by an analysis before it is the same candidat
 from datetime import UTC, datetime
 from typing import Any
 
+import pytest
+
 from application.artifacts import InMemoryArtifactStore
 from application.knowledge.document_definitions import (
     MOST_DEFINITIONS,
+    MOST_RULES,
     Comparer,
     definitions_of,
     pending,
@@ -182,7 +185,7 @@ def test_formulas_registered_first_and_an_alias_left() -> None:
 def test_a_code_table_after_many_rules_is_registered() -> None:
     """A handbook's rules of no word were counted in its order, and the code table on its last
     page was left (2026-12-24: 163 rules before it): its lists come before the other words,
-    those before the rules."""
+    those before the rules, counted apart."""
     rules = [_defined("", f"Rule {i} holds.") for i in range(MOST_DEFINITIONS + 20)]
     word = _defined("Standby", "Standby is a machine waiting for a customer.")
     states = _defined("Evening state", "The evening state is R (rented) or W (waiting).")
@@ -190,5 +193,35 @@ def test_a_code_table_after_many_rules_is_registered() -> None:
     metric = _defined("Use", "Use is rented days over the days it could be.", "metric")
     kept, left = registered_first([*rules, word, states, metric])
     assert kept[:3] == [metric, states, word]
-    assert [d.meaning for d in kept[3:]] == [d.meaning for d in rules[: MOST_DEFINITIONS - 3]]
-    assert {why for _, why in left} == {"capped"} and all(not d.word for d, _ in left)
+    assert kept[3:] == rules[:MOST_RULES]
+    assert left == [(d, "capped") for d in rules[MOST_RULES:]]
+
+
+@pytest.mark.parametrize("words", [MOST_DEFINITIONS - 1, MOST_DEFINITIONS, MOST_DEFINITIONS + 40])
+def test_the_rules_of_a_long_glossary_are_registered_beside_its_words(words: int) -> None:
+    """Of a glossary of a hundred words no rule was read, nor kept where an analysis before
+    had registered it: each has room of its own, those first said kept."""
+    rules = [_defined("", f"Rule {i} holds.") for i in range(5)]
+    terms = [_defined(f"term {i}", f"term {i} is a value.") for i in range(words)]
+    kept, left = registered_first([*rules, *terms])
+    assert [d for d in kept if not d.word] == rules
+    assert [d for d in kept if d.word] == terms[:MOST_DEFINITIONS]
+    assert left == [(d, "capped") for d in terms[MOST_DEFINITIONS:]]
+
+
+def test_what_an_analysis_no_longer_holds_is_taken_off_past_the_first_hundred() -> None:
+    from application.knowledge.document_definitions import PENDING, _prune_pending
+
+    records = InMemoryExpansionRepository()
+    keys = [f"{PENDING}guide#candidate-{i:03d}" for i in range(130)]
+    for key in keys:
+        records.transact("p", {key: None}, {key: {"definition": {}}})
+    other = f"{PENDING}manual#candidate-001"
+    records.transact("p", {other: None}, {other: {"definition": {}}})
+    document = Document(
+        id="guide", project_id="p", name="guide.md", media_type="text/markdown",
+        uploaded_by="editor", uploaded_at=NOW,
+    )  # fmt: skip
+    _prune_pending(records, document, {"candidate-004", "candidate-125"})
+    left, _ = records.page("p", PENDING, 200)
+    assert [row.key for row in left] == [keys[4], keys[125], other]

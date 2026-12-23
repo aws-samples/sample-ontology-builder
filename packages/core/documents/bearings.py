@@ -17,7 +17,7 @@ it says is read by code (given_rules.computed_with), no model asked.
 """
 
 import json
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Literal
 
@@ -34,7 +34,8 @@ ANSWER_TOKENS = 12_000
 # The rules one call answers, and the things defined it answers them of.
 RULES_AT_ONCE = 80
 DEFINED_AT_ONCE = 120
-# The calls one document makes: a book past them has the rules of its first ones read.
+# The calls one document makes: a book past them has the rules of its first ones read, and
+# the rest never asked; one defining more than the calls hold is asked nothing.
 MOST_CALLS = 12
 # The most of a statement's words the reader is shown.
 SAID_CHARS = 600
@@ -69,8 +70,12 @@ class DocumentBearings(BaseModel):
     # Every rule and fact read, one of no bearing among them (`on` empty): known to be of
     # nothing the document defines, never merely not said to be.
     bearings: list[Bearing] = []
-    # The rules no reading placed: read again by the next run.
+    # The rules no reading placed, and what a call that did not answer asked of: read again
+    # by the next run, but those past MOST_CALLS.
     unread: list[str] = Field(default=[], exclude_if=lambda v: not v)
+    # What the statements were as they were read (application.documents.statement_bearings);
+    # kept before it was: not said.
+    basis: str = Field(default="", exclude_if=lambda v: not v)
 
 
 class SaidOf(BaseModel):
@@ -101,16 +106,24 @@ def defined(statements: Sequence[DocumentStatement]) -> list[int]:
     return [i for i, s in enumerate(statements) if s.kind in DEFINING and s.term.strip()]
 
 
-def parts_of(statements: Sequence[DocumentStatement]) -> list[Part]:
-    """What each call is asked, none for a document defining nothing or stating no rule."""
+def parts_of(
+    statements: Sequence[DocumentStatement], known: Container[str] = frozenset()
+) -> list[Part]:
+    """What each call is asked, none for a document defining nothing or stating no rule: the
+    rules in their order, each batch of everything defined, as many batches as MOST_CALLS
+    holds whole (of some of the things defined alone a rule is not read). `known`: the ids of
+    the statements read before, asked of no more."""
     of = defined(statements)
     rules = [i for i, s in enumerate(statements) if s.kind in BEARING]
     if not of or not rules:
         return []
+    things = [of[a : a + DEFINED_AT_ONCE] for a in range(0, len(of), DEFINED_AT_ONCE)]
+    within = rules[: MOST_CALLS // len(things) * RULES_AT_ONCE]
+    asked = [i for i in within if statements[i].id not in known]
     return [
-        (of[a : a + DEFINED_AT_ONCE], rules[b : b + RULES_AT_ONCE])
-        for b in range(0, len(rules), RULES_AT_ONCE)
-        for a in range(0, len(of), DEFINED_AT_ONCE)
+        (some, asked[b : b + RULES_AT_ONCE])
+        for b in range(0, len(asked), RULES_AT_ONCE)
+        for some in things
     ]
 
 
@@ -178,15 +191,17 @@ def _asked(
     part: Part,
     converse: Converse,
     model: str,
+    begin: Callable[[], bool],
 ) -> dict[int, SaidOf]:
     """The answers of one part, by the rule's place: the rules left out asked once more, by
-    themselves. A number that is no rule's of the part, or no defined thing's, is dropped."""
+    themselves, while there is time (`begin`). A number that is no rule's of the part, or no
+    defined thing's, is dropped."""
     of, rules = part
     found: dict[int, SaidOf] = {}
     error = ""
-    for _ in range(2):
+    for again in (False, True):
         left = [i for i in rules if i not in found]
-        if not left:
+        if not left or (again and not begin()):
             break
         response = converse(**request(statements, sections, (of, left), model))
         for block in response["output"]["message"]["content"]:
@@ -219,34 +234,43 @@ def read(
     converse: Converse,
     model: str,
     *,
+    known: Container[str] = frozenset(),
     at_once: Callable[[Callable[[Part], Any], Iterable[Part]], Iterable[Any]] = map,
+    begin: Callable[[], bool] = lambda: True,
     failed: Callable[[Exception], None] = lambda _: None,
 ) -> tuple[list[Bearing], list[str]]:
-    """What each rule and fact of `statements` bears on, and the ids of the rules no reading
-    placed. `at_once`: runs the calls (a pool's map); `failed`: told of a call that did not
-    answer, whose rules are unread."""
-    asked = parts_of(statements)
+    """What each rule and fact of `statements` bears on, and the ids of those unread: the
+    rules no reading placed, and the facts of a call that did not answer. `known`: the ids of
+    those read before, neither asked of nor told of again. `at_once`: runs the calls (a
+    pool's map), None for one it did not wait for; `begin`: whether a call may begin now;
+    `failed`: told of one that did not answer."""
+    asked = parts_of(statements, known)
+    if not asked:
+        return [], []
 
     def one(part: Part) -> dict[int, SaidOf] | None:
+        if not begin():
+            return None
         try:
-            return _asked(statements, sections, part, converse, model)
+            return _asked(statements, sections, part, converse, model, begin)
         except Exception as error:
             failed(error)
             return None
 
     answers: dict[int, list[SaidOf]] = {}
-    missed: set[int] = set()
-    kept, late = asked[:MOST_CALLS], asked[MOST_CALLS:]
-    for part, found in zip(kept, at_once(one, kept), strict=True):
+    silent: set[int] = set()
+    unasked: set[int] = set()
+    for part, found in zip(asked, at_once(one, asked), strict=True):
         for place in part[1]:
-            if found is None or place not in found:
-                missed.add(place)
+            if found is None:
+                unasked.add(place)
+            elif place not in found:
+                silent.add(place)
             else:
                 answers.setdefault(place, []).append(found[place])
-    missed |= {place for part in late for place in part[1]}
     bearings = []
     for place in sorted(answers):
-        if place in missed:
+        if place in silent or place in unasked:
             # Read of some of the things defined alone: what it is of among the others is
             # not known, and what is known of it would read as all it is of.
             continue
@@ -260,5 +284,10 @@ def read(
                 role=next((a.role for a in answers[place] if a.role), None),
             )
         )
-    unread = [statements[i].id for i in sorted(missed) if statements[i].kind == "rule"]
+    placed = {b.statement for b in bearings}
+    unread = [
+        s.id
+        for i, s in enumerate(statements)
+        if (s.kind == "rule" or i in unasked) and s.id not in placed and s.id not in known
+    ]
     return bearings, unread

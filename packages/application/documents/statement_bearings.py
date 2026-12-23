@@ -1,28 +1,44 @@
-"""What a published document's rules bear on (core.documents.bearings), read once by the
-document's model as it is published, and kept beside its analysis.
+"""What a published document's rules bear on (core.documents.bearings), read by the
+document's model once it is published, and kept beside its analysis.
 
-A question reads it with the document's statements (adapters.execution.evidence.KeptSheets), and
-a definition's calculation is read with the rules that bear on it. Nothing waits for it: a
-document whose rules were not read is given to a question as one analysed before this was, and
-the next registration of its definitions reads those left (`read_bearings`).
+A question alone reads it, with the document's statements (adapters.execution.evidence.
+KeptSheets), and nothing waits for it: a document whose rules were not read is given to a
+question as one analysed before this was. It is read after the document's definitions are
+registered and its links started, a call begun only with the time one may take left of the
+invocation (CALL_RESERVE_S). What was read stays: the next registration asks only of what is
+left, a call that did not answer or was not begun, and adds to it (`read_bearings`); of
+statements that are others now, everything.
 """
 
 import json
 import logging
-from collections.abc import Callable, Mapping
+import math
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from application.documents.document_store import JsonFiles, document_prefix, outline_key
+from application.documents.in_time import in_time
 from application.projects.source_context_objects import missing
-from core.documents.bearings import PROMPT_VERSION, DocumentBearings, parts_of, read
-from core.documents.model import DocumentAnalysis, Outline
+from core.bedrock import LONG_CALL_READ_S
+from core.documents.bearings import PROMPT_VERSION, DocumentBearings, Part, parts_of, read
+from core.documents.model import DocumentAnalysis, DocumentStatement, Outline
+from core.knowledge.proposal_identity import fingerprint
 
 log = logging.getLogger(__name__)
 
 # The parts of one document read at once, each its own model call.
 READ_AT_ONCE = 4
+# What an invocation keeps for a call it begins: a call's read timeout (core.bedrock,
+# adapters/models/document_pipeline.py) and half a minute.
+CALL_RESERVE_S = LONG_CALL_READ_S + 30
+# What it keeps to write what was read: a call throttled past it is let go.
+WRITE_RESERVE_S = 20
+# The invocations one document's reading takes at most: MOST_CALLS parts, READ_AT_ONCE at a
+# time and each asked twice at most, are six calls one after another, two to an invocation
+# where each takes all the time it has. What is left then waits for its next registration.
+ROUNDS = 3
 
 
 def bearings_key(project_id: str, document_id: str, version: int) -> str:
@@ -59,30 +75,84 @@ def sections_of(files: JsonFiles, analysis: DocumentAnalysis) -> Mapping[int, st
     return {item.index: item.title for item in outline.items}
 
 
+def basis_of(statements: Sequence[DocumentStatement]) -> str:
+    """What of the statements the reader was shown, and the ids it is kept by."""
+    return fingerprint([[s.id, s.kind, s.term, s.text, s.formula] for s in statements])
+
+
+class Left(NamedTuple):
+    """What is left to read of a document's rules, and what was read of them before."""
+
+    before: DocumentBearings | None
+    # The ids of the statements asked of no more.
+    known: frozenset[str]
+    parts: list[Part]
+
+
+def left_of(files: JsonFiles, analysis: DocumentAnalysis) -> Left:
+    """Of the statements as they are now: what was kept of others is none of theirs, and what
+    another release asked otherwise is asked again, kept until it is answered."""
+    statements = analysis.statements
+    if not parts_of(statements):
+        return Left(None, frozenset(), [])
+    before = load_bearings(files, analysis.project_id, analysis.document_id, analysis.version)
+    if before is not None and before.basis not in ("", basis_of(statements)):
+        before = None
+    known: frozenset[str] = frozenset()
+    if before is not None and before.prompt_version == PROMPT_VERSION:
+        # Kept before its basis was, only the rules are told of as unread, not the facts of
+        # a call that did not answer: where any was, what it placed alone is known.
+        told = before.basis or not before.unread
+        known = (
+            frozenset(s.id for s in statements) - frozenset(before.unread)
+            if told
+            else frozenset(b.statement for b in before.bearings)
+        )
+    return Left(before, known, parts_of(statements, known))
+
+
 def read_bearings(
-    files: JsonFiles, analysis: DocumentAnalysis, client: Callable[[], Any], model: str
+    files: JsonFiles,
+    analysis: DocumentAnalysis,
+    client: Callable[[], Any],
+    model: str,
+    remaining_s: Callable[[], float] = lambda: math.inf,
+    current: Callable[[], bool] = lambda: True,
 ) -> DocumentBearings | None:
-    """What the rules of `analysis` bear on, read and kept: as it is kept already where every
-    rule was read, None for a document defining nothing or stating no rule. A read where no
-    call answered is not kept. `client`: the model client, opened where there is something
-    to ask."""
-    at = (analysis.project_id, analysis.document_id, analysis.version)
-    asked = parts_of(analysis.statements)
-    if not asked:
-        return None
-    before = load_bearings(files, *at)
-    if before is not None and not before.unread and before.prompt_version == PROMPT_VERSION:
+    """What the rules of `analysis` bear on, what is left of it read and kept with what was:
+    as it is kept already where nothing is left or no call answered, None for a document
+    asked nothing. `client`: the model client, opened where there is something to ask and the
+    time to; `remaining_s`: the seconds left of the invocation; `current`: whether the
+    document still is this analysis, asked before anything is kept (deleted meanwhile, it is
+    left no file)."""
+    before, known, parts = left_of(files, analysis)
+
+    def begin() -> bool:
+        return remaining_s() >= CALL_RESERVE_S
+
+    if not parts or not begin():
         return before
     failed: list[Exception] = []
-    with ThreadPoolExecutor(min(READ_AT_ONCE, len(asked))) as pool:
+    pool = ThreadPoolExecutor(min(READ_AT_ONCE, len(parts)))
+
+    def at_once(one: Callable[[Part], Any], asked: Iterable[Part]) -> Iterator[Any]:
+        calls = [pool.submit(one, part) for part in asked]
+        for call in in_time(calls, lambda: remaining_s() - WRITE_RESERVE_S):
+            yield call.result() if call else None
+
+    try:
         bearings, unread = read(
             analysis.statements,
             sections_of(files, analysis),
             client().converse,
             model,
-            at_once=pool.map,
+            known=known,
+            at_once=at_once,
+            begin=begin,
             failed=failed.append,
         )
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
     log.info(
         "document.bearings %s",
         json.dumps(
@@ -91,21 +161,25 @@ def read_bearings(
                 "read": len(bearings),
                 "of_none": sum(not b.on and not b.every for b in bearings),
                 "of_every": sum(b.every for b in bearings),
+                "kept": len(before.bearings) if before else 0,
                 "unread": len(unread),
                 "failed": sorted({type(e).__name__ for e in failed}),
             }
         ),
     )
-    if not bearings:
+    if not bearings or not current():
         return before
+    placed = {b.statement: b for b in [*(before.bearings if before else []), *bearings]}
     found = DocumentBearings(
         project_id=analysis.project_id,
         document_id=analysis.document_id,
         analysis_version=analysis.version,
         model=model,
         created_at=datetime.now(UTC),
-        bearings=bearings,
+        bearings=[placed[s.id] for s in analysis.statements if s.id in placed],
         unread=unread,
+        basis=basis_of(analysis.statements),
     )
-    files.put_json(bearings_key(*at), found.model_dump_json())
+    key = bearings_key(analysis.project_id, analysis.document_id, analysis.version)
+    files.put_json(key, found.model_dump_json())
     return found

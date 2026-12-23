@@ -31,6 +31,7 @@ from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
+from core.bedrock import LONG_CALL_READ_S
 
 DOCUMENTS = {d.id: (d, read) for d, read in ((POLICY_DOC, POLICY_READ), (BANDS_DOC, BANDS_READ))}
 
@@ -62,7 +63,7 @@ def project(*, tables_first: bool):
     if not tables_first:
         publish()
 
-    def register_again(project_id, document_id):
+    def register_again(project_id, document_id, _remaining_s):
         # As DocumentPipeline.register_again does: a registration run of its own.
         document, read = DOCUMENTS[document_id]
         intake.document(document, read, comparer=COMPARER, again=True)
@@ -140,11 +141,28 @@ def test_a_round_out_of_time_goes_on_after_the_last_document_it_looked_at():
     assert unread_documents(registry.records, PROJECT) == []
 
 
+def test_a_document_is_begun_with_the_time_one_call_may_take_and_told_what_is_left():
+    registry, _ = project(tables_first=False)
+    told = []
+
+    def register_again(_project, document_id, remaining_s):
+        told.append((document_id, remaining_s()))
+        return True
+
+    job = DocumentsBeforeTables(registry.records, register_again)
+    # A call waits LONG_CALL_READ_S for its answer: with less left the invocation's end would
+    # cut the document off, and no round go on after it.
+    assert job.run(PROJECT, lambda: float(LONG_CALL_READ_S)).last == ""
+    assert told == []
+    assert job.run(PROJECT, lambda: 500.0).registered == 2
+    assert told == [("doc-bands", 500.0), ("doc-policy", 500.0)]
+
+
 def test_a_document_whose_registration_failed_stays_unread():
     registry, register_again = project(tables_first=False)
 
-    def failing_for_bands(project_id, document_id):
-        return document_id != "doc-bands" and register_again(project_id, document_id)
+    def failing_for_bands(project_id, document_id, remaining_s):
+        return document_id != "doc-bands" and register_again(project_id, document_id, remaining_s)
 
     done = DocumentsBeforeTables(registry.records, failing_for_bands).run(PROJECT)
     assert (done.registered, done.failed, done.more) == (1, 1, False)

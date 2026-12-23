@@ -174,10 +174,11 @@ def test_an_answer_of_another_shape_is_asked_again():
 @pytest.mark.parametrize(
     "answer", [answered({"on": [2]}), {"output": {"message": {"content": []}}}]
 )
-def test_a_document_no_call_answered_has_all_its_rules_unread(answer):
+def test_a_document_no_call_answered_has_all_it_was_asked_of_unread(answer):
     told: list[Exception] = []
     bearings, unread = read(STATED, SECTIONS, Reader(answer, answer), "m", failed=told.append)
-    assert bearings == [] and unread == ["s0", "s4"]
+    # The fact with the rules: no call said it is of nothing.
+    assert bearings == [] and unread == ["s0", "s3", "s4"]
     assert [type(e) for e in told] == [BearingsFailed]
 
 
@@ -228,6 +229,51 @@ def test_a_book_past_the_most_calls_has_the_rules_of_its_first_read(monkeypatch)
     assert [b.statement for b in bearings] == ["s1", "s2"] and unread == ["s3", "s4"]
 
 
+def test_one_defining_more_than_the_calls_hold_is_asked_nothing(monkeypatch):
+    """Of some of the things defined alone no rule is read: the calls would be for nothing."""
+    monkeypatch.setattr(module, "DEFINED_AT_ONCE", 1)
+    monkeypatch.setattr(module, "MOST_CALLS", 3)
+    assert len(parts_of(many(3, 2))) == 3
+    assert parts_of(many(4, 2)) == [] and read(many(4, 2), {}, Reader(), "m") == ([], [])
+
+
+def test_the_calls_are_as_many_as_hold_everything_defined_and_no_part_of_it(monkeypatch):
+    monkeypatch.setattr(module, "DEFINED_AT_ONCE", 1)
+    monkeypatch.setattr(module, "RULES_AT_ONCE", 1)
+    monkeypatch.setattr(module, "MOST_CALLS", 3)
+    # Two calls a rule: the third call would read a second rule of the first thing alone.
+    assert parts_of(many(2, 3)) == [([0], [2]), ([1], [2])]
+
+
+def test_what_was_read_before_is_neither_asked_of_nor_told_of_again(monkeypatch):
+    monkeypatch.setattr(module, "RULES_AT_ONCE", 2)
+    stated = many(1, 5)
+    # The places of the rules left, in their order, whatever batch they were of.
+    assert parts_of(stated, {"s1", "s2", "s4"}) == [([0], [3, 5])]
+    reader = Reader(answered({"n": 4, "on": [1]}), answered({"n": 6}))
+    bearings, unread = read(stated, {}, reader, "m", known={"s1", "s2", "s4"})
+    assert [[r["n"] for r in a["rules"]] for a in reader.asked] == [[4, 6], [6]]
+    assert [(b.statement, b.on) for b in bearings] == [("s3", ["s0"]), ("s5", [])]
+    assert unread == []
+    # The rules past the calls stay past them, what was read of the first ones aside.
+    monkeypatch.setattr(module, "MOST_CALLS", 2)
+    assert parts_of(stated, {"s1", "s2", "s3", "s4"}) == []
+
+
+def test_no_call_is_begun_without_the_time_for_it(monkeypatch):
+    monkeypatch.setattr(module, "RULES_AT_ONCE", 2)
+    time = iter([True, False, False])
+    told: list[Exception] = []
+    # Of the first two rules one is left out, with no time to ask of it again; the call of the
+    # third is not begun. Neither is a call that failed.
+    reader = Reader(answered({"n": 2, "on": [1]}))
+    bearings, unread = read(
+        many(1, 3), {}, reader, "m", begin=lambda: next(time), failed=told.append
+    )
+    assert [b.statement for b in bearings] == ["s1"] and unread == ["s2", "s3"]
+    assert len(reader.asked) == 1 and told == []
+
+
 def test_the_calls_are_run_as_the_caller_runs_them(monkeypatch):
     monkeypatch.setattr(module, "RULES_AT_ONCE", 1)
     ran = []
@@ -254,3 +300,4 @@ def test_what_is_kept_is_read_back_and_what_is_not_so_is_not_written():
     written = kept.model_dump_json()
     assert DocumentBearings.model_validate_json(written) == kept
     assert "unread" not in written and "every" not in written and "role" not in written
+    assert "basis" not in written

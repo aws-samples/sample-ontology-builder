@@ -85,6 +85,7 @@ from application.documents.document_translation import DocumentTranslation
 from application.documents.documents_before_tables import ROUNDS as DOCUMENTS_BEFORE_TABLES_ROUNDS
 from application.documents.documents_before_tables import DocumentsBeforeTables
 from application.documents.field_dictionaries import backfill_after_promotion
+from application.documents.statement_bearings import ROUNDS as BEARINGS_ROUNDS
 from application.documents.web_sources import WebSources, tier_readings
 from application.install_names import install_names
 from application.knowledge.candidate_texts import CandidateTexts
@@ -307,6 +308,34 @@ def _start_linking(project_id: str, document_id: str) -> None:
 
 def _link_document(event: dict[str, Any]) -> dict[str, Any]:
     return _documents().link_entities(event["project_id"], event["document_id"])
+
+
+def _start_bearings(project_id: str, document_id: str, round_: int = 0) -> None:
+    """Round `round_` (0: as the document's publish starts it) of the reading of what a
+    published document's rules bear on, in the worker apart from its publish."""
+    function = get_settings().question_function_name or os.environ.get(
+        "AWS_LAMBDA_FUNCTION_NAME", ""
+    )
+    if function:
+        start(
+            function,
+            {
+                "action": "document_bearings",
+                "project_id": project_id,
+                "document_id": document_id,
+                "round": round_,
+            },
+        )
+
+
+def _document_bearings(event: dict[str, Any], remaining: Callable[[], float]) -> dict[str, Any]:
+    """One round of it, the next started when time ran out with some left."""
+    project_id, document_id = event["project_id"], event["document_id"]
+    round_ = int(event.get("round", 0))
+    done = _documents().bearings_round(project_id, document_id, remaining)
+    if done.get("more") and round_ + 1 < BEARINGS_ROUNDS:
+        _start_bearings(project_id, document_id, round_ + 1)
+    return done
 
 
 def _start_documents_before_tables(project_id: str, round_: int = 0, after: str = "") -> None:
@@ -627,6 +656,7 @@ def _documents() -> DocumentPipeline:
             snapshot, text, kinds, size=8
         ),
         start_linking=_start_linking,
+        start_bearings=_start_bearings,
         spend=DynamoImportSpend(settings.table_name),
         summary_invoke=overview_with_bedrock(settings.llm_model_id),
         render_office=lambda_renderer(
@@ -1779,6 +1809,7 @@ ACTIONS = {
     "translate": lambda: _translate,
     "translate_documents": lambda: _translate_documents,
     "link_document": lambda: _link_document,
+    "document_bearings": lambda: _document_bearings,
     "documents_before_tables": lambda: _documents_before_tables,
     "document_field_dictionaries": lambda: _field_dictionaries,
     "knowledge_index": lambda: _knowledge_index,
@@ -1797,6 +1828,8 @@ _TIMED = {
     "evaluate_registered",
     "translate",
     "translate_documents",
+    "document_publish",
+    "document_bearings",
     "documents_before_tables",
     "document_field_dictionaries",
 }

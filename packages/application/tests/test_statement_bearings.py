@@ -1,8 +1,10 @@
-"""What a document's rules bear on is read once, as the document is published, and kept beside
-its analysis: read again only where a rule was left, and never in the publication's way."""
+"""What a document's rules bear on is read once, after the document is published, and kept
+beside its analysis: only what was left is read again, nothing read is lost, and it is never in
+the publication's way."""
 
 import json
 import logging
+import threading
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -19,12 +21,16 @@ from application.documents.document_store import (
     save_analysis,
 )
 from application.documents.statement_bearings import (
+    CALL_RESERVE_S,
     bearings_key,
+    left_of,
     load_bearings,
     read_bearings,
     sections_of,
 )
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository
+from core.bedrock import LONG_CALL_READ_S
+from core.documents import bearings as core_bearings
 from core.documents.bearings import TOOL
 from core.documents.model import (
     Document,
@@ -64,17 +70,41 @@ BOOK = analysis(
 )
 
 
-class Client:
-    """A model answering every rule asked, but those of `silent`."""
+def book(rules: int, defines: int = 1) -> DocumentAnalysis:
+    """One of `rules` rules after what it defines: s1 to s<rules> where it defines one."""
+    words = [said(i, "metric", f"figure {i}", f"F{i}") for i in range(defines)]
+    return analysis(*words, *(said(defines + i, "rule", f"rule {i}") for i in range(rules)))
 
-    def __init__(self, silent: set[int] | None = None, fails: bool = False) -> None:
+
+def ids(rules: range) -> list[str]:
+    return [f"s{i}" for i in rules]
+
+
+class Client:
+    """A model answering every rule asked, but those of `silent`; one asked of a rule of
+    `failing` does not answer at all."""
+
+    def __init__(
+        self,
+        silent: set[int] | None = None,
+        fails: bool = False,
+        failing: set[int] | None = None,
+    ) -> None:
         self.silent, self.fails, self.asked = silent or set(), fails, []
+        self.failing = failing or set()
+
+    @property
+    def rules(self) -> list[list[int]]:
+        """The numbers of the rules each call was asked of."""
+        return sorted([r["n"] for r in shown["rules"]] for _, shown in self.asked)
 
     def converse(self, **request: Any) -> dict[str, Any]:
         if self.fails:
             raise TimeoutError("model unavailable")
         shown = json.loads(request["messages"][0]["content"][0]["text"])
         self.asked.append((request["modelId"], shown))
+        if any(r["n"] in self.failing for r in shown["rules"]):
+            raise TimeoutError("throttled")
         rules = [
             {"n": r["n"], "on": [1], "role": "once"}
             for r in shown["rules"]
@@ -123,21 +153,168 @@ def test_the_reader_is_shown_the_heading_each_statement_stands_under():
     assert [r["in"] for r in shown["rules"]] == ["1. General", "1. General"]
 
 
-def test_a_rule_left_is_read_with_the_next_registration():
-    files = InMemoryDocumentFiles()
+def test_a_rule_left_is_read_with_the_next_registration_and_it_alone():
+    files, client = InMemoryDocumentFiles(), Client()
     found = read_bearings(files, BOOK, lambda: Client({3}), "m")
     assert found is not None and found.unread == ["s2"] and len(found.bearings) == 1
-    again = read_bearings(files, BOOK, Client, "m")
-    assert again is not None and not again.unread and len(again.bearings) == 2
+    again = read_bearings(files, BOOK, lambda: client, "m")
+    assert again is not None and not again.unread and client.rules == [[3]]
+    assert [b.statement for b in again.bearings] == ["s1", "s2"]
+    assert load_bearings(files, "p", "d", 3) == again
+
+
+def test_what_one_reading_kept_the_failure_of_the_next_does_not_take():
+    """Two parts of eighty rules: each registration asks only the part that is left, and one
+    that fails again leaves what was read before it."""
+    files, handbook = InMemoryDocumentFiles(), book(160)
+    first = read_bearings(files, handbook, lambda: Client(failing={100}), "m")
+    assert first is not None and [b.statement for b in first.bearings] == ids(range(1, 81))
+    assert first.unread == ids(range(81, 161))
+    failing = Client(failing={100})
+    assert read_bearings(files, handbook, lambda: failing, "m") == first
+    assert failing.rules == [list(range(82, 162))]
+    assert load_bearings(files, "p", "d", 3) == first
+    last = read_bearings(files, handbook, Client, "m")
+    assert last is not None and [b.statement for b in last.bearings] == ids(range(1, 161))
+    assert last.unread == [] and left_of(files, handbook).parts == []
+
+
+def test_the_facts_of_a_call_that_did_not_answer_are_read_with_the_next_registration():
+    facts = analysis(*BOOK.statements[:2], said(2, "fact", "It replaces version 2."))
+    files, client = InMemoryDocumentFiles(), Client()
+    # One left out by a call that answered is of nothing: asked of no more.
+    found = read_bearings(files, facts, lambda: Client({3}), "m")
+    assert found is not None and found.unread == [] and left_of(files, facts).parts == []
+    files = InMemoryDocumentFiles()
+    longer = analysis(*facts.statements, *(said(3 + i, "rule", f"rule {i}") for i in range(79)))
+    found = read_bearings(files, longer, lambda: Client(failing={3}), "m")
+    assert found is not None and "s2" in found.unread
+    again = read_bearings(files, longer, lambda: client, "m")
+    assert again is not None and "s2" in [b.statement for b in again.bearings]
+
+
+def test_a_book_past_the_calls_is_read_once_and_one_defining_too_much_never(monkeypatch):
+    files, client = InMemoryDocumentFiles(), Client()
+    monkeypatch.setattr(core_bearings, "RULES_AT_ONCE", 2)
+    monkeypatch.setattr(core_bearings, "MOST_CALLS", 3)
+    long = book(8)
+    found = read_bearings(files, long, lambda: client, "m")
+    assert found is not None and found.unread == ["s7", "s8"] and len(client.asked) == 3
+    # Its rules past the calls are no reason to ask of any again.
+    assert read_bearings(files, long, lambda: pytest.fail("asked again"), "m") == found
+    monkeypatch.setattr(core_bearings, "DEFINED_AT_ONCE", 2)
+    glossary = book(2, defines=7)
+    assert read_bearings(files, glossary, lambda: pytest.fail("a model was opened"), "m") is None
+
+
+def test_statements_that_are_others_now_are_read_from_the_first():
+    files, client = InMemoryDocumentFiles(), Client()
+    found = read_bearings(files, BOOK, Client, "m")
+    others = analysis(*BOOK.statements[:2], said(2, "rule", "Days are counted in KST."))
+    again = read_bearings(files, others, lambda: client, "m")
+    assert client.rules == [[2, 3]] and found is not None and again is not None
+    assert again.basis != found.basis
+    # The words in another language are none of what was read.
+    forms = {"ko": {"label": "", "description": "UTC 기준입니다."}}
+    said_so = others.statements[2].model_copy(update={"i18n": forms})
+    translated = analysis(*others.statements[:2], said_so)
+    assert read_bearings(files, translated, lambda: pytest.fail("asked again"), "m") == again
+
+
+def test_what_was_kept_before_the_basis_was_is_read_on_from():
+    """A file of the release before: its rules left are named, the facts of a call that did
+    not answer are not, and nothing says which statements they are of."""
+    files = InMemoryDocumentFiles()
+    facts = analysis(*BOOK.statements, said(3, "fact", "It replaces version 2."))
+    kept = {
+        "project_id": "p",
+        "document_id": "d",
+        "analysis_version": 3,
+        "model": "m",
+        "prompt_version": "documents-bearings-1",
+        "created_at": NOW.isoformat(),
+        "bearings": [{"statement": "s1", "on": ["s0"], "role": "date"}],
+        "unread": ["s2"],
+    }
+    files.put_json(bearings_key("p", "d", 3), json.dumps(kept))
+    client = Client()
+    found = read_bearings(files, facts, lambda: client, "m")
+    assert client.rules == [[3, 4]] and found is not None and found.unread == []
+    assert [(b.statement, b.role) for b in found.bearings] == [
+        ("s1", "date"),
+        ("s2", "once"),
+        ("s3", "once"),
+    ]
+    # One read whole is asked of nothing more.
+    whole = {k: v for k, v in kept.items() if k != "unread"}
+    files.put_json(bearings_key("p", "d", 3), json.dumps(whole))
+    assert left_of(files, facts).parts == []
+
+
+def test_a_call_is_begun_only_with_the_time_one_may_take(monkeypatch):
+    files = InMemoryDocumentFiles()
+    assert CALL_RESERVE_S > LONG_CALL_READ_S
+
+    def short() -> float:
+        return float(LONG_CALL_READ_S)
+
+    def opened() -> Any:
+        pytest.fail("a model was opened")
+
+    assert read_bearings(files, BOOK, opened, "m", short) is None
+    # Of three parts, one after another, two are begun before the time is short.
+    monkeypatch.setattr(module, "READ_AT_ONCE", 1)
+    client, handbook = Client(), book(240)
+
+    def remaining() -> float:
+        return 900.0 if len(client.asked) < 2 else 100.0
+
+    found = read_bearings(files, handbook, lambda: client, "m", remaining)
+    assert len(client.asked) == 2 and found is not None and len(found.unread) == 80
+    assert read_bearings(files, handbook, opened, "m", short) == found
+    again = read_bearings(files, handbook, lambda: client, "m")
+    assert len(client.asked) == 3 and again is not None and len(again.bearings) == 240
+
+
+def test_a_call_not_back_as_the_time_runs_out_is_let_go_and_the_rest_kept():
+    files, handbook = InMemoryDocumentFiles(), book(160)
+    begun, answered, released = threading.Event(), threading.Event(), threading.Event()
+
+    class Stuck(Client):
+        """Its second part is asked before the first is answered, and never answered."""
+
+        def converse(self, **request: Any) -> dict[str, Any]:
+            shown = json.loads(request["messages"][0]["content"][0]["text"])
+            if shown["rules"][0]["n"] == 2:
+                assert begun.wait(30)
+                answered.set()
+            else:
+                begun.set()
+                released.wait(30)
+            return super().converse(**request)
+
+    def remaining() -> float:
+        return module.WRITE_RESERVE_S + 0.01 if answered.is_set() else 900.0
+
+    try:
+        found = read_bearings(files, handbook, Stuck, "m", remaining)
+        assert not released.is_set()
+    finally:
+        released.set()
+    assert found is not None and [b.statement for b in found.bearings] == ids(range(1, 81))
+    assert found.unread == ids(range(81, 161)) and load_bearings(files, "p", "d", 3) == found
 
 
 def test_what_another_release_asked_otherwise_is_read_again(monkeypatch):
     files = InMemoryDocumentFiles()
     read_bearings(files, BOOK, Client, "m")
     monkeypatch.setattr(module, "PROMPT_VERSION", "documents-bearings-next")
+    # Asked anew, and what it was read as before kept until it is answered.
+    before = load_bearings(files, "p", "d", 3)
+    assert read_bearings(files, BOOK, lambda: Client(fails=True), "m") == before
     client = Client()
     read_bearings(files, BOOK, lambda: client, "m")
-    assert len(client.asked) == 1
+    assert client.rules == [[2, 3]]
 
 
 def test_a_read_no_call_answered_keeps_what_was_there(caplog):
@@ -201,19 +378,97 @@ def pipeline_of(client: Any, reading: str = "", **held: Any) -> tuple[DocumentPi
     return pipeline, document
 
 
-def test_a_published_document_has_its_rules_read_before_its_definitions_are_registered():
-    client, seen = Client(), []
-    pipeline, document = pipeline_of(client)
+class Registry:
+    """The definitions' registry, noting each registration in `done`."""
 
-    class Registry:
-        def document(self, document, analysis, **_: Any) -> None:
-            seen.append(load_bearings(pipeline.files, "p", "d", 3))
+    def __init__(self, done: list[str], fails: bool = False) -> None:
+        self.done, self.fails = done, fails
 
-    pipeline.expansion = Registry()  # type: ignore[assignment]
+    def document(self, document: Document, analysis: DocumentAnalysis, **_: Any) -> None:
+        self.done.append("registered")
+        if self.fails:
+            raise RuntimeError("the registry did not answer")
+
+
+def test_a_published_document_is_registered_and_linked_before_its_rules_are_read():
+    done: list[str] = []
+
+    class Reading(Client):
+        def converse(self, **request: Any) -> dict[str, Any]:
+            done.append("read")
+            return super().converse(**request)
+
+    pipeline, document = pipeline_of(
+        Reading(),
+        retire_index=lambda *_: done.append("retired"),
+        on_ready=lambda *_: done.append("ready"),
+        start_linking=lambda *_: done.append("linked"),
+    )
+    pipeline.expansion = Registry(done)  # type: ignore[assignment]
     pipeline._after_publish(document, BOOK)
-    assert seen and seen[0] is not None and len(seen[0].bearings) == 2
+    assert done == ["registered", "retired", "ready", "linked", "read"]
     # Registered again: read already, nothing asked.
-    assert pipeline.register_again("p", "d") and len(client.asked) == 1
+    assert pipeline.register_again("p", "d") and done[5:] == ["registered"]
+
+
+def test_a_publish_short_of_time_leaves_its_rules_to_the_next_registration():
+    client = Client()
+    pipeline, document = pipeline_of(client)
+    pipeline.expansion = Registry([])  # type: ignore[assignment]
+    pipeline._after_publish(document, BOOK, lambda: CALL_RESERVE_S - 1.0)
+    assert client.asked == [] and load_bearings(pipeline.files, "p", "d", 3) is None
+    assert pipeline.register_again("p", "d", lambda: CALL_RESERVE_S + 1.0)
+    assert client.rules == [[2, 3]]
+
+
+def test_the_rules_are_read_in_an_invocation_of_their_own_where_one_is_started():
+    """A long handbook's publish leaves no time for a call, and its rules are the ones a
+    question is not given whole: read apart from it, round after round."""
+    client, started = Client(), []
+    pipeline, document = pipeline_of(client, start_bearings=lambda *at: started.append(at))
+    pipeline.expansion = Registry([], fails=True)  # type: ignore[assignment]
+    pipeline._after_publish(document, BOOK, lambda: 5.0)
+    assert client.asked == [] and started == [("p", "d")]
+    # Whether its definitions are registered or not.
+    assert not pipeline.register_again("p", "d") and started == [("p", "d")] * 2
+    assert pipeline.bearings_round("p", "d", lambda: 5.0) == {"document": "d", "more": True}
+    assert pipeline.bearings_round("p", "d") == {"document": "d", "more": False}
+    assert client.rules == [[2, 3]] and load_bearings(pipeline.files, "p", "d", 3) is not None
+    # Nothing is left: no invocation for nothing, and none that goes on for the time alone.
+    pipeline._after_publish(document, BOOK)
+    assert len(started) == 2
+    assert pipeline.bearings_round("p", "d", lambda: 5.0) == {"document": "d", "more": False}
+    skipped = {"document": "d", "skipped": "not analyzed"}
+    pipeline.documents.put(document.model_copy(update={"status": "running"}))
+    assert pipeline.bearings_round("p", "d") == skipped
+    assert pipeline.bearings_round("p", "gone") == {**skipped, "document": "gone"}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda documents, document: documents.delete("p", "d"),
+        lambda documents, document: documents.put(
+            document.model_copy(update={"analysis_version": 4})
+        ),
+    ],
+    ids=["deleted", "analysed again"],
+)
+def test_a_document_that_is_another_once_it_is_read_is_left_no_file(change):
+    class Meanwhile(Client):
+        def converse(self, **request: Any) -> dict[str, Any]:
+            change(pipeline.documents, document)
+            return super().converse(**request)
+
+    pipeline, document = pipeline_of(Meanwhile())
+    assert pipeline.bearings_round("p", "d") == {"document": "d", "more": False}
+    assert load_bearings(pipeline.files, "p", "d", 3) is None
+
+
+def test_a_reading_that_cannot_be_started_leaves_the_document_published(caplog):
+    pipeline, document = pipeline_of(Client(), start_bearings=lambda *_: 1 / 0)
+    pipeline._after_publish(document, BOOK)
+    assert "what the rules of d bear on was not read" in caplog.text
 
 
 def test_a_document_published_before_this_is_read_as_its_definitions_are_registered_again():
@@ -240,5 +495,5 @@ def test_a_read_that_fails_leaves_the_document_published(caplog):
     assert load_bearings(pipeline.files, "p", "d", 3) is None
     pipeline.files.put_json = lambda *_: 1 / 0  # type: ignore[method-assign,assignment,return-value]
     pipeline.model_client = Client
-    pipeline._read_bearings(document, BOOK)
+    pipeline._after_publish(document, BOOK)
     assert "what the rules of d bear on was not read" in caplog.text

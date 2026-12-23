@@ -25,13 +25,15 @@ from pydantic import BaseModel, Field
 
 from application.knowledge.document_definitions import unread_documents
 from application.knowledge.expansion_store import ExpansionRepository
+from core.bedrock import LONG_CALL_READ_S
 
 log = logging.getLogger(__name__)
 
 # What an invocation keeps for a document it starts: each of its definitions is a model
 # call (document_definitions.COMPARED_AT_ONCE at a time), a measure where one reads as a
-# metric's figure.
-CALL_RESERVE_S = 180
+# metric's figure. As long as one call may take (core.bedrock) and half a minute: cut off by
+# the invocation's end, the document stays unread and no round goes on after it.
+CALL_RESERVE_S = LONG_CALL_READ_S + 30
 # Rounds a job runs in at most; past this the rest waits for the next publish.
 ROUNDS = 20
 
@@ -51,9 +53,9 @@ class DocumentsRound(BaseModel):
 class DocumentsBeforeTables:
     # The registry's records: the documents' definitions as kept (document_definitions).
     records: ExpansionRepository
-    # Registers a document's definitions again on the active knowledge, saying whether it
-    # did (DocumentPipeline.register_again).
-    register_again: Callable[[str, str], bool]
+    # Registers a document's definitions again on the active knowledge, within the seconds
+    # left of the invocation, saying whether it did (DocumentPipeline.register_again).
+    register_again: Callable[[str, str, Callable[[], float]], bool]
 
     def run(
         self,
@@ -71,7 +73,7 @@ class DocumentsBeforeTables:
                 continue
             if remaining_s() < CALL_RESERVE_S:
                 return DocumentsRound(registered=registered, failed=failed, more=True, last=last)
-            if self.register_again(project_id, document_id):
+            if self.register_again(project_id, document_id, remaining_s):
                 registered += 1
             else:
                 failed += 1

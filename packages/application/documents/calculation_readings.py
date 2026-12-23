@@ -1,6 +1,7 @@
 """Optional document-time calculations. Only a complete reading enters the definition."""
 
 import logging
+import math
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -10,6 +11,7 @@ from typing import Any
 
 from application.artifacts import ArtifactNotFound
 from application.documents.document_store import DocumentRepository, JsonFiles, document_prefix
+from application.documents.in_time import in_time
 from application.documents.source_knowledge import Blocked, blocked_keys
 from application.knowledge.document_definitions import pending
 from application.knowledge.expansion_store import ExpansionRepository
@@ -25,9 +27,15 @@ log = logging.getLogger(__name__)
 # The calculations of one document read at once, each its own two model calls: one after
 # another, a document of 85 took longer than the fifteen minutes its publish has.
 READ_AT_ONCE = 4
-# How long a document's are read for. One not begun by then keeps its words and is read at the
-# document's next registration, those read kept: a throttled model never costs the publish.
+# How long a document's are read for, less where the invocation has less left. One not begun
+# by then keeps its words and is read at the document's next registration, those read kept: a
+# throttled model never costs the publish.
 READ_FOR_S = 420.0
+# What is kept of the invocation for the registration, which writes the definitions once they
+# are read, and what follows it: a reading not back by then is let go.
+REGISTER_RESERVE_S = 120.0
+# What a reading mostly takes: with less than this before it would be let go, none is begun.
+READING_S = 60.0
 
 
 @dataclass
@@ -36,6 +44,8 @@ class CalculationReader:
     documents: DocumentRepository
     model: str
     client: Callable[[], Any]
+    # The seconds left of the invocation.
+    remaining_s: Callable[[], float] = lambda: math.inf
 
     def __call__(
         self,
@@ -137,7 +147,11 @@ class CalculationReader:
             except Exception as error:
                 failed += 1
                 log.warning("document.calculation_failed error=%s", type(error).__name__)
-        until = time.monotonic() + READ_FOR_S
+
+        def spare() -> float:
+            return self.remaining_s() - REGISTER_RESERVE_S
+
+        until = time.monotonic() + min(READ_FOR_S, spare() - READING_S)
 
         def read(
             one: tuple[DocumentDefinition, list[DocumentDefinition], str],
@@ -151,11 +165,12 @@ class CalculationReader:
             return result
 
         left = 0
-        with ThreadPoolExecutor(READ_AT_ONCE) as pool:
-            asked = [(d, pool.submit(read, (d, related, key))) for d, related, key in to_read]
-            for d, reading in asked:
+        pool = ThreadPoolExecutor(READ_AT_ONCE)
+        try:
+            calls = [pool.submit(read, one) for one in to_read]
+            for (d, _, _), call in zip(to_read, in_time(calls, spare), strict=True):
                 try:
-                    result = reading.result()
+                    result = call.result() if call else None
                 except Exception as error:
                     # The document is already published. Preserve its words and retry
                     # transient failures on registration instead of caching an outage.
@@ -166,6 +181,8 @@ class CalculationReader:
                     left += 1
                 else:
                     readings[id(d)] = result
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
         log.info(
             "document.calculations targets=%d code=%d held=%d reused=%d failed=%d left=%d",
             len(targets),
