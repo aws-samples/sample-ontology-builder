@@ -232,6 +232,83 @@ def _input_extreme(
     )
 
 
+def _computed_over(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, d: DocumentDefinition, like: list[ColumnKnowledge]
+) -> bool:
+    """A document's exact row formula, written over the inputs of a grouped result.
+
+    Resolve only plain group keys and values selected by first/last. Requiring the
+    same keys outside preserves the inner grain. A count, sum or label of a column
+    is not that column, even when the positional alias has the right name.
+    """
+    inner = spec.over
+    if inner is None or not inner.dimensions or spec.combined:
+        return False
+    from core.query.document_held import document_id
+    from core.query.held import shown
+    from core.query.spec import ColumnRef, Dimension, Expression, Measure
+
+    h = shown(snapshot).get(d.word.strip().casefold())
+    if h is None or h.id != document_id(d.document_id, d.word) or h.figure is None:
+        return False
+    inputs = set(h.figure.columns())
+    if inputs != set(d.named):
+        return False
+    available = {id(c) for t in snapshot.tables for c in t.columns if (t.id, c.name) in inputs}
+    if any(id(c) not in available for c in like):
+        return False
+    sources: dict[str, ColumnRef] = {}
+    for i, dim in enumerate(inner.dimensions):
+        if (
+            not dim.table
+            or not dim.column
+            or dim != Dimension(table=dim.table, column=dim.column, label=dim.label)
+        ):
+            return False
+        sources[f"d{i}"] = ColumnRef(table=dim.table, column=dim.column)
+    if {dim.column for dim in spec.dimensions} != set(sources) or any(
+        dim != Dimension(table="over", column=dim.column, label=dim.label)
+        for dim in spec.dimensions
+    ):
+        return False
+    for i, measure in enumerate(inner.measures):
+        if (
+            measure.table
+            and measure.column
+            and measure.by
+            and measure.aggregation in ("first", "last")
+            and measure
+            == Measure(
+                table=measure.table,
+                column=measure.column,
+                label=measure.label,
+                aggregation=measure.aggregation,
+                by=measure.by,
+            )
+        ):
+            sources[f"m{i}"] = ColumnRef(table=measure.table, column=measure.column)
+
+    def original(e: Expression) -> Expression:
+        if (col := e.column) and col.table == "over" and not col.via and col.column in sources:
+            return e.model_copy(update={"column": sources[col.column]})
+        return e.model_copy(
+            update={
+                field: original(child)
+                for field in ("left", "right", "sqrt")
+                if (child := getattr(e, field)) is not None
+            }
+        )
+
+    return any(
+        m.table == "over"
+        and m.aggregation in ("min", "max")
+        and m.expression is not None
+        and all(t == "over" and c in sources for t, c in m.expression.columns())
+        and original(m.expression) == h.figure
+        for m in spec.measures
+    )
+
+
 def _misread(
     snapshot: KnowledgeSnapshot,
     question: str,
@@ -285,7 +362,14 @@ def _misread(
             and not _named_in(c, replied)
             and apart(c.name.casefold(), own)
         ]
-        if like and spec is not None and _input_extreme(snapshot, question, spec, d, said):
+        if (
+            like
+            and spec is not None
+            and (
+                _input_extreme(snapshot, question, spec, d, said)
+                or _computed_over(snapshot, spec, d, like)
+            )
+        ):
             continue
         if like:
             columns = ", ".join(dict.fromkeys(column for _, column in d.named))

@@ -432,3 +432,80 @@ def test_standalone_extreme_of_a_named_input_is_not_an_average_by_group():
     assert spec_misread(view, text, request)
     view._document_definitions = [d]
     assert spec_misread(view, text, request)
+
+
+def _over_grade():
+    from core.knowledge.model import TermKnowledge
+    from core.query.document_held import minted
+    from core.query.spec import InnerQuery
+
+    known = _built_on()
+    d = BUILT_ON.model_copy(update={"formula": "SGS = (1 - wobble_a / 10) * steadidx"})
+    known._document_definitions = [d]
+    result = minted(known, d).held
+    assert result is not None
+    term = TermKnowledge(
+        term=d.word,
+        meaning=d.meaning,
+        added_by="author",
+        added_at=known.created_at,
+        source=f"document:{d.document_id}",
+        held=result.model_dump(mode="json"),
+    )
+    known = known.model_copy(update={"terms": [term]})
+    inside = InnerQuery(
+        dimensions=[Dimension(table=READINGS.id, column="steadidx", label="Index")],
+        measures=[
+            Measure(
+                table=READINGS.id,
+                column="wobble_a",
+                by="unit_id",
+                aggregation="last",
+                label="Latest reading",
+            )
+        ],
+    )
+    reading = Expression(column=ColumnRef(table="over", column="m0"))
+    index = Expression(column=ColumnRef(table="over", column="d0"))
+    tenth = Expression(op="/", left=reading, right=Expression(number=10))
+    grade = Expression(
+        op="*", left=Expression(op="-", left=Expression(number=1), right=tenth), right=index
+    )
+    spec = QuerySpec(
+        answerable=True,
+        over=inside,
+        dimensions=[Dimension(table="over", column="d0", label="Index")],
+        measures=[Measure(table="over", aggregation="max", expression=grade, label="Grade")],
+    )
+    return known, spec
+
+
+def test_computing_the_exact_document_formula_from_inner_columns_is_not_a_stored_score():
+    known, spec = _over_grade()
+    assert not spec_misread(known, QUESTION, spec)
+    assert spec_misread(known.model_copy(update={"terms": []}), QUESTION, spec)
+    assert spec_misread(known, QUESTION, spec.model_copy(update={"dimensions": []}))
+
+
+def test_the_same_column_names_used_in_a_different_calculation_are_not_the_formula():
+    known, spec = _over_grade()
+    assert spec.over
+    for change in (
+        {"table": "other"},
+        {"aggregation": "sum", "by": None},
+        {"column": "wobble_b"},
+    ):
+        measure = spec.over.measures[0].model_copy(update=change)
+        inner = spec.over.model_copy(update={"measures": [measure]})
+        assert spec_misread(known, QUESTION, spec.model_copy(update={"over": inner}))
+    outer = spec.measures[0]
+    assert outer.expression
+    for change in (
+        {"op": "/"},
+        {"right": Expression(column=ColumnRef(table="over", column="m0"))},
+        {"right": Expression(column=ColumnRef(table="over", column="d0", via=["other_path"]))},
+        {"right": Expression(column=ColumnRef(table=READINGS.id, column="steadidx"))},
+    ):
+        wrong = outer.expression.model_copy(update=change)
+        measure = outer.model_copy(update={"expression": wrong})
+        assert spec_misread(known, QUESTION, spec.model_copy(update={"measures": [measure]}))
