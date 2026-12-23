@@ -16,11 +16,12 @@ the documents' definitions they are read with (document_definitions.scoped):
   document's definition naming one in its words, and a named thing of a concept a rule is of
   are left out whole: cut to a part, a definition would say another thing.
 
-What a text says of such rows by no name the knowledge or a document gives them cannot be told,
-and how many rows the whole has is said as before."""
+A name people call a value by is said in any letters; the value itself, a code, only as it is
+stored ("IN", never the "in" of a sentence). What a text says of such rows by no name the
+knowledge or a document gives them cannot be told, and how many rows the whole has is said as
+before."""
 
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
 from typing import Any
 
 from core.knowledge.model import (
@@ -35,14 +36,18 @@ from core.knowledge.model import (
     TermRef,
     TextForm,
 )
-from core.query.row_scope import RowNames, RowView, a_name
+from core.query.row_scope import RowNames, RowView
 
 
 def says_another(names: RowNames, *texts: str) -> bool:
-    """Whether a text names a value kept from the person."""
-    from core.query.linking import said
+    """Whether a text names a value kept from the person: by a name people call it by, in any
+    letters, or by the value itself as it is stored."""
+    from core.query.linking import any_said
 
-    return any(said(name, text.lower()) for text in texts if text for name in names.others)
+    if not (names.others or names.codes):
+        return False
+    text = "\0".join(texts)
+    return any_said(names.others)(text) or any_said(names.codes, as_written=True)(text)
 
 
 def values_kept(names: RowNames, table: str, column: str, values: Iterable[str]) -> bool:
@@ -75,16 +80,15 @@ def _said_values(part: Any, table: str = "") -> Iterable[tuple[str, str, list[st
 def with_documents_names(names: RowNames, held: Iterable[Any]) -> RowNames:
     """`names` with what the documents' definitions (`held`) call the values of the columns
     the rules are of."""
-    mine, others = set(names.mine), set(names.others)
+    called = []
     for d in held:
         for label in (d.structure or {}).get("code_labels") or []:
             kept = names.kept.get((label.get("table"), label.get("column")))
-            if kept is None:
-                continue
-            into = mine if str(label.get("value")) in kept else others
-            called = [label.get("label") or "", *(label.get("aliases") or [])]
-            into |= {x.strip().lower() for x in called if a_name(x)}
-    return replace(names, mine=frozenset(mine), others=frozenset(others - mine))
+            if kept is not None:
+                value = str(label.get("value"))
+                said = [label.get("label") or "", *(label.get("aliases") or [])]
+                called.append((value in kept, value, said))
+    return names.calling(called) if called else names
 
 
 def definition_kept(names: RowNames, definition: Any) -> bool:
@@ -124,10 +128,10 @@ def term_kept(names: RowNames, term: TermKnowledge) -> TermKnowledge | None:
 def individual_kept(names: RowNames, thing: Individual) -> bool:
     """Whether a named thing is not one of the rows kept from the person: of a concept a rule
     is of, only one of a name the values kept go by."""
-    known = {thing.name.strip().lower(), *(s.strip().lower() for s in thing.synonyms)}
+    known = {s.strip().lower() for s in (thing.name, *thing.synonyms)}
     if thing.kind_of in names.concepts:
-        return bool(known & names.mine)
-    return not known & names.others
+        return bool(known & names.all_mine)
+    return not known & names.all_others
 
 
 def _domain(view: RowView, domain: CodeDomain) -> CodeDomain:

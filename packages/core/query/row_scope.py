@@ -23,8 +23,9 @@ is held by the query side alone, and said so where it is set.
 """
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import cached_property
 
 from sqlglot import exp
 
@@ -126,10 +127,46 @@ class RowNames:
     naming: frozenset[tuple[str, str]]
     # The concepts a rule is of, by their names now.
     concepts: frozenset[str]
-    # What the values kept are called, and those kept from them: codes, and the names a code
-    # list, a dictionary or a document gives them, in small letters.
-    mine: frozenset[str]
-    others: frozenset[str]
+    # What people call the values kept, and those kept from them: the names a code list, a
+    # dictionary or a document gives them, in small letters (said in any).
+    mine: frozenset[str] = frozenset()
+    others: frozenset[str] = frozenset()
+    # The values themselves, as stored: a text names one only as it is written ("IN" is a
+    # country, "in" is not).
+    my_codes: frozenset[str] = frozenset()
+    codes: frozenset[str] = frozenset()
+
+    @cached_property
+    def all_mine(self) -> frozenset[str]:
+        """All that the values kept go by, in small letters: a thing's whole name is one of
+        them however it is written."""
+        return self.mine | {c.lower() for c in self.my_codes}
+
+    @cached_property
+    def all_others(self) -> frozenset[str]:
+        return self.others | {c.lower() for c in self.codes}
+
+    def calling(self, values: Iterable[tuple[bool, str, Iterable[str]]]) -> RowNames:
+        """These with more values of the columns the rules are of: (whether the person may
+        see it, the value, what it is called)."""
+        names = {True: set(self.mine), False: set(self.others)}
+        codes = {True: set(self.my_codes), False: set(self.codes)}
+        for theirs, value, called in values:
+            value = value.strip()
+            if a_name(value):
+                codes[theirs].add(value)
+            # A code called by itself has no name.
+            said = {x.strip() for x in called if a_name(x)} - {value}
+            names[theirs] |= {x.lower() for x in said}
+        # What one they may see goes by is no name of another's.
+        mine = names[True] | {c.lower() for c in codes[True]}
+        return replace(
+            self,
+            mine=frozenset(names[True]),
+            others=frozenset(names[False] - mine),
+            my_codes=frozenset(codes[True]),
+            codes=frozenset(c for c in codes[False] - codes[True] if c.lower() not in names[True]),
+        )
 
 
 @dataclass(frozen=True)
@@ -186,8 +223,7 @@ def _names(
     lists = {d.id: d.values for d in whole.code_domains}
     of_rows = {d.id for d in whole.code_domains if d.table in found}
     naming |= {(t.id, c.name) for t in whole.tables for c in t.columns if c.code_domain in of_rows}
-    mine: set[str] = set()
-    others: set[str] = set()
+    called: list[tuple[bool, str, Iterable[str]]] = []
     for t in whole.tables:
         if t.id not in found:
             continue
@@ -201,17 +237,13 @@ def _names(
             listed = lists.get(c.code_domain or "", {})
             for value in {*values, *c.values, *c.value_labels, *listed}:
                 label = c.value_labels.get(value)
-                called = {value, listed.get(value, "")}
-                called |= {label.meaning, label.display} if label else set()
-                into = mine if value in values else others
-                into |= {x.strip().lower() for x in called if a_name(x)}
+                names = [label.meaning, label.display] if label else []
+                called.append((value in values, value, [listed.get(value, ""), *names]))
     return RowNames(
         kept,
         frozenset(naming - set(kept)),
         frozenset(_now_named(whole, r.concept) for r in rows if r.concept),
-        frozenset(mine),
-        frozenset(others - mine),
-    )
+    ).calling(called)
 
 
 def rule_reads(

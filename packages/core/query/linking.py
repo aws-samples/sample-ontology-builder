@@ -19,9 +19,10 @@ import logging
 import math
 import re
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
+from os.path import commonprefix
 from typing import Any, Literal
 
 from core.bedrock import SHORT_ANSWER_TOKENS, tokens_of
@@ -213,6 +214,50 @@ def said(word: str, asked: str) -> bool:
         return True
     plain = re.sub(r"\s+", "", word)
     return not word.isascii() and len(plain) >= SPACED and plain in re.sub(r"\s+", "", asked)
+
+
+def _any_of(words: Iterable[str], deep: int = 16) -> str:
+    """A pattern of any of the words, what they begin with alike written once (as deep as
+    `deep` beginnings within one another)."""
+    alike: dict[str, list[str]] = defaultdict(list)
+    for word in sorted(words, reverse=True):  # the longest of one beginning first
+        alike[word[:1]].append(word)
+    found = []
+    for these in alike.values():
+        if len(these) == 1 or not deep:
+            found += [re.escape(word) for word in these]
+            continue
+        begun = commonprefix(these)
+        found.append(re.escape(begun) + _any_of([w[len(begun) :] for w in these], deep - 1))
+    return f"(?:{'|'.join(found)})"
+
+
+@lru_cache(maxsize=64)
+def any_said(words: frozenset[str], *, as_written: bool = False) -> Callable[[str], bool]:
+    """Whether a text says any of `words`, at one pass of it however many they are: each as
+    `said` reads it; or `as_written`, as codes are: in the letters they are written in, small
+    or capital, a Latin one only as a word of its own ("IN", in no "in" nor "INTL")."""
+    alone, within, spaced = set[str](), set[str](), set[str]()
+    for word in words:
+        word = word.strip() if as_written else word.strip().lower()
+        if not word:
+            continue
+        (alone if word.isascii() and (as_written or len(word) <= 3) else within).add(word)
+        if not word.isascii() and len(plain := "".join(word.split())) >= SPACED:
+            spaced.add(plain)
+    of_its_own = re.compile(rf"(?<![A-Za-z0-9]){_any_of(alone)}(?![A-Za-z0-9])") if alone else None
+    written = re.compile(_any_of(within)) if within else None
+    plainly = re.compile(_any_of(spaced)) if spaced else None
+
+    def says(text: str) -> bool:
+        text = text if as_written else text.lower()
+        return bool(
+            (of_its_own and of_its_own.search(text))
+            or (written and written.search(text))
+            or (plainly and plainly.search("".join(text.split())))
+        )
+
+    return says
 
 
 def expanded(

@@ -2,6 +2,7 @@
 column a rule is of, what it keeps; of any other column of those tables no sampled value, nor
 the names of their rows; no definition, term or named thing saying one of the others."""
 
+import time
 from datetime import UTC, datetime
 from typing import Any
 
@@ -335,3 +336,51 @@ def test_no_name_a_document_gives_another_store_is_shown_beside_a_code():
             [CLOSING] if scope == EVERYTHING else scoped(view, [CLOSING])[1]
         )
         assert set(told(with_document_labels(view), "d.shop", "shop_id").value_labels) == expected
+
+
+def test_a_code_is_named_as_it_is_written_and_a_name_in_any_letters():
+    """In small letters a country's code is a word of any sentence ("in", "is", "no")."""
+    codes = ["KR", "JP", "IN", "IS", "NO"]
+    called = {"JP": ValueLabel(meaning="Japan"), "IN": ValueLabel(meaning="IN", display="IN")}
+    of_order = "Where the order is placed in, as an ISO code"
+    order = table(
+        "d.order",
+        [
+            column("order_id", "string", "identifier"),
+            column("country", "string", "code", values=codes, value_labels=called,
+                   description=of_order, source_description="IN orders only since March"),
+        ],
+        description="One row an order that is placed in the shop",
+    )  # fmt: skip
+    scope = DataScope(rows=(RowScope(table="d.order", column="country", values=frozenset({"KR"})),))
+    seen = visible(snapshot([order], []), scope)
+    country = told(seen, "d.order", "country")
+    assert country.description == of_order and country.source_description == ""
+    assert seen.table("d.order").description == "One row an order that is placed in the shop"
+    kept = [
+        _definition("net sales", "The amount of orders that is paid in full, no return counted"),
+        _definition("kr sales", "Sales in KR"),
+    ]
+    left = [
+        _definition("one market", "Sales of IN, the market of the south"),
+        _definition("japan's", "Sales in JAPAN"),
+        _definition("japanese", "Sales the Japan office books"),
+    ]
+    assert {d.word for d in scoped(seen, [*kept, *left])[1]} == {d.word for d in kept}
+
+
+def test_a_thousand_names_are_looked_for_at_one_pass_of_each_definition():
+    """998 names over 4,000 definitions took 8.8 s of every question, read one by one."""
+    labels = {f"S{i:03d}": ValueLabel(meaning=f"제{i}호 매장") for i in range(1, 501)}
+    shops = table(
+        "d.shop", [column("shop_id", "string", "identifier", value_labels=labels)]
+    )  # fmt: skip
+    rule = RowScope(table="d.shop", column="shop_id", values=frozenset({"S001"}))
+    seen = visible(snapshot([shops], []), DataScope(rows=(rule,)))
+    said = "번 구역에 두는 재고의 수로, 제품은 매장 안에서 옮긴 것을 다시 세지 않는다."
+    held = [_definition(f"용어 {i} 재고", f"{i}{said}") for i in range(4000)]
+    held.append(_definition("폐점 재고", "제 77호 매장에 남은 재고"))
+    begun = time.process_time()
+    found = {d.word for d in scoped(seen, held)[1]}
+    assert time.process_time() - begun < 3
+    assert {d.word for d in held} - found == {"폐점 재고"}
