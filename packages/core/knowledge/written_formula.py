@@ -13,8 +13,8 @@ What it reads (LaTeX or plain text): numbers (a power of a number written out: 1
 10^{-2}), names (\\text{X}, an escaped \\_, words and spaces between operators), + - and a
 leading minus, * \\times \\cdot and the multiplication signs, / and the division sign,
 \\frac{a}{b}, grouping by ( ) [ ] { } and \\left( \\right), a name or a group raised to -1
-(1/x), 2 or 3 (x·x, x·x·x), a square root written \\sqrt{...}, and "\\times 100\\%" as the number
-of percent it says. Other syntax is unread, including indexed roots, exponentials,
+(1/x), 2 or 3 (x·x, x·x·x), a root written \\sqrt{...} or x^{0.5}, and "\\times 100\\%" as
+the number of percent it says. Other syntax is unread, including indexed roots, exponentials,
 absolute values, cases and comparisons. A phrase between operators ("a or b") reads
 as one name. The reader also refuses any other percent ("\\times 10\\%" is a
 tenth to one reader and ten to another), a name before a group ("COUNT(x)" is a function,
@@ -120,10 +120,37 @@ _ABBREVIATION = re.compile(r"\s+\(([A-Z][A-Z0-9_]{1,15})\)$")
 _EQUATION_START = r"(?:^|[:\uff1a]|\${1,2}|\\\[|\\\()[ \t]*"
 
 
+_MATH = {r"\[": r"\]", r"\(": r"\)"}
+
+
+def _equation(text: str, start: int, line: str) -> str:
+    """Retain a math opener that belongs to the equation, not to the title."""
+    prefix = text[:start].rstrip(" \t")[-2:]
+    return prefix + line if prefix in _MATH else line
+
+
+def _math_content(text: str) -> str:
+    """Remove one terminal stop and a matching pair of outer math delimiters."""
+    value = text.strip()
+    stop = value.endswith((".", "。"))
+    if stop:
+        value = value[:-1].rstrip()
+    end = _MATH.get(value[:2])
+    if end:
+        if not value.endswith(end):
+            return ""
+        value = value[2:-2].strip()
+        if not stop and value.endswith((".", "。")):
+            value = value[:-1].rstrip()
+    return "" if value.endswith((".", "。")) else value
+
+
 def another_says(formula: str, word: str, text: str) -> bool:
     """Whether the name a formula is written by is another word's in the text too: beside
     "Stock ratio (SR)", "Service reach (SR)"."""
-    name = re.sub(r"^\\\w+\{(.*)\}$", r"\1", formula.partition("=")[0].strip()).strip()
+    name = re.sub(
+        r"^\\\w+\{(.*)\}$", r"\1", _math_content(formula).partition("=")[0].strip()
+    ).strip()
     own = " ".join(word.partition("(")[0].split()).casefold()
     for at in re.finditer(rf"\([ \t]*{re.escape(name)}[ \t]*\)", text, re.IGNORECASE):
         line = text[: at.start()].rpartition("\n")[2]
@@ -141,7 +168,7 @@ def titled_formula(title: str, text: str) -> str | None:
     )
     found: dict[str, str] = {}
     for match in re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE):
-        found.setdefault(match[2].strip(), match[1].strip())
+        found.setdefault(match[2].strip(), _equation(text, match.start(1), match[1].strip()))
     return next(iter(found.values())) if len(found) == 1 else None
 
 
@@ -158,7 +185,7 @@ def written_formula(forms: list[str], text: str) -> str | None:
         for match in re.finditer(pattern, text, re.IGNORECASE):
             rhs = match[1].strip()
             if rhs:
-                equations.setdefault(rhs, f"{form} = {rhs}")
+                equations.setdefault(rhs, _equation(text, match.start(), f"{form} = {rhs}"))
     abbreviations: set[str] = set()
     for form in names:
         # A short name printed in the definition's title, e.g. "Mass-flow ratio (MFR)".
@@ -180,7 +207,7 @@ def written_formula(forms: list[str], text: str) -> str | None:
         pattern = rf"{_EQUATION_START}({lhs}[ \t]*=(?!=)[ \t]*(\S[^\r\n]*))"
         for match in re.finditer(pattern, text, re.IGNORECASE | re.MULTILINE):
             rhs = match[2].strip()
-            equations.setdefault(rhs, match[1].strip())
+            equations.setdefault(rhs, _equation(text, match.start(1), match[1].strip()))
     return next(iter(equations.values())) if len(equations) == 1 else None
 
 
@@ -188,10 +215,15 @@ def arithmetic_of(formula: str) -> list[str]:
     """The arithmetic a formula as written says (`written_formula`'s): the words after
     "word =", the clause of words after it left out, each side of a further "=" on its
     own ("\\frac{A}{B} = debincratio": the ratio, and the column it is held in)."""
-    _, _, rest = formula.partition("=")
+    text = formula.strip()
+    if text[:2] in _MATH:
+        text = _math_content(_before_comma(text))
+    _, _, rest = text.partition("=")
     where = _WHERE.search(rest)
     said = rest[: where.start()] if where else rest
-    return [s.strip() for s in _before_comma(said).split("=") if s.strip()]
+    value = _math_content(_before_comma(said))
+    sides = [s.strip() for s in value.split("=")]
+    return sides if all(sides) else []
 
 
 def _before_comma(text: str) -> str:
@@ -364,6 +396,8 @@ class _Reader:
             if not isinstance(value, float | int) or not math.isfinite(value):
                 raise Unread("power")
             return Node(number=float(value))
+        if exponent == 0.5:
+            return Node(sqrt=base)
         if exponent == -1:
             return Node(op="/", left=Node(number=1.0), right=base)
         if exponent in (2, 3):
@@ -389,6 +423,8 @@ class _Reader:
             found = self.take()
         if not _NUMBER.fullmatch(found):
             raise Unread("exponent")
+        if float(found) == 0.5 and not re.fullmatch(r"0*\.50*", found):
+            raise Unread("inexact half power")
         return sign * float(found)
 
     def atom(self) -> Node:

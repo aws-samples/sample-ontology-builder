@@ -158,7 +158,7 @@ def test_the_forms_the_documents_write_their_arithmetic_in(arithmetic, values, e
         "MCR \\times \\left(1 + \\exp\\left(-GeomDeltaMm\\right)\\right)",  # an exponential
         "\\text{RES} \\times \\begin{cases} 2 & \\text{if a} \\\\ 1 \\end{cases}",  # a case
         "\\frac{|entryquote - stopquote|}{2}",  # an absolute value
-        "(\\frac{PointDense}{CloudDense})^{0.5}",  # a power of a name past 3
+        "(\\frac{PointDense}{CloudDense})^{0.3}",  # a fractional power other than a square root
         "a + ",  # cut off
         "(a + b",  # unclosed
     ],
@@ -318,3 +318,75 @@ def test_nested_native_square_root_and_fraction_are_independently_checked():
     assert evaluate(result, {"mass": float("nan"), "area": 1, "count": 9}) is None
     assert checked(r"X = \sqrt[3]{mass}")[0] is None
     assert checked(r"X = \sqrt{mass")[0] is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "x / y.",
+        "x / y。",
+        r"\[x / y\]",
+        r"\(x / y\).",
+        r"\[ x / y. \]",
+    ],
+)
+def test_formula_delimiters_do_not_change_the_quoted_arithmetic(value):
+    line = "Efficiency = " + value
+    assert written_formula(["Efficiency"], line) == line
+    assert checked(line) == checked("Efficiency = x / y")
+    assert formula_said(line).startswith(line)
+
+
+@pytest.mark.parametrize("line", [r"\[Efficiency = x / y\]", r"\(\text{Efficiency} = x / y\)."])
+def test_outer_math_markers_are_read_as_a_pair(line):
+    from core.knowledge.written_formula import titled_formula
+
+    assert written_formula(["Efficiency"], line) == line
+    assert titled_formula("Efficiency", line) == line
+    assert checked(line) == checked("Efficiency = x / y")
+
+
+@pytest.mark.parametrize(
+    "rhs",
+    [r"\[x / y\)", r"\(x / y", r"x / y\]", "x / y...", "x / y. +", r"x^{0.50000000000000001}"],
+)
+def test_incomplete_maths_and_inexact_half_powers_are_not_equations(rhs):
+    assert checked("Ratio = " + rhs)[0] is None
+
+
+@pytest.mark.parametrize("exponent", ["0.5", "0.50", ".5"])
+def test_positive_half_power_keeps_the_same_domain_as_a_square_root(exponent):
+    found, why = checked(r"Scale = (\frac{density}{capacity})^{" + exponent + "}")
+    assert found and not why
+    assert found == parse(r"\sqrt{\frac{density}{capacity}}")
+    assert evaluate(found, {"density": 36, "capacity": 4}) == 3.0
+    assert evaluate(found, {"density": -1, "capacity": 4}) is None
+    assert evaluate(found, {"density": 0, "capacity": 0}) is None
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        r"\[Rate = x/y\], where y is the elapsed time.",
+        r"\(Rate = x/y\), measured per hour.",
+        r"Rate = \(x/y\), where y is the elapsed time.",
+    ],
+)
+def test_outer_delimiters_do_not_hide_the_end_of_the_formula(line):
+    assert written_formula(["Rate"], line) == line
+    assert checked(line) == checked("Rate = x/y")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        r"\[Rate = x/y..\]",
+        "Rate = x/y..",
+        "Rate = x/y == z.",
+        "Rate = x/y =",
+        r"\(Rate = x/y\) + tax.",
+        r"Rate = \(x / y\]",
+    ],
+)
+def test_a_stop_does_not_hide_an_incomplete_equation_or_a_later_operand(line):
+    assert checked(line)[0] is None
