@@ -251,6 +251,10 @@ def test_a_value_read_as_a_number_is_one_the_words_write():
         return figure({"mapped": of}, "plant.machines")
 
     assert held(graded, points(("Low", 1), ("High", 3))).figure.mapped is not None
+    assert faults(graded, points(("Low", 3), ("High", 1))) == ["value_swapped"]
+    # Model summaries are not the original document evidence.
+    summary = graded.model_copy(update={"quotes": []})
+    assert held(summary, points(("Low", 3), ("High", 1))).figure.mapped is not None
     lowly = definition("Grade points", "Grade points: low grade counts 1, the top one 3.")
     assert faults(lowly, points(("Low", 1), ("High", 3))) == ["value_unsaid"]
     # What a yes or no column holds is said by its name.
@@ -418,3 +422,33 @@ def test_a_quote_that_is_a_piece_of_the_formula_is_said_by_it_once():
     whole = "Wear = heat / (noise + 1)"
     cut = definition("Wear", "Wear = heat / (noise +", "It is read per check.", formula=whole)
     assert dc.own_words(cut) == f"It is read per check.\n{whole}"
+
+
+def test_swapped_scores_retry_once_and_require_independent_agreement():
+    graded = definition("Grade points", "Grade points: Low = 1, High = 3.")
+
+    def points(low, high):
+        return figure(
+            {
+                "mapped": {
+                    "table": "plant.machines",
+                    "column": "grade",
+                    "numbers": [{"value": "Low", "number": low}, {"value": "High", "number": high}],
+                }
+            },
+            "plant.machines",
+        )
+
+    right, wrong = points(1, 3), points(3, 1)
+    unchanged = Writes(right, right)
+    reference = read(unchanged, graded)
+    assert reference.held and len(unchanged.asked) == 2
+    retried = Writes(wrong, right, right)
+    assert read(retried, graded).held == reference.held
+    assert len(retried.asked) == 3
+    assert "different categories" in json.dumps(retried.asked[1])
+    assert retried.asked[0] == retried.asked[2]
+    twice = Writes(wrong, wrong)
+    refused = read(twice, graded)
+    assert refused.why == "value_swapped" and not refused.held
+    assert len(twice.asked) == 2

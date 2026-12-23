@@ -55,6 +55,7 @@ from core.knowledge.identifiers import canonical_tables, physical_ids
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import MODEL, KnowledgeSnapshot
 from core.knowledge.written_formula import Node, arithmetic_of, checked, numbers_of
+from core.knowledge.written_scales import swapped
 from core.prompts import text
 from core.query.context import converse_within
 from core.query.document_held import document_id
@@ -905,10 +906,21 @@ def _values(
     words = words.casefold()
     flags = {(t.id, c.name) for t in view.tables for c in t.columns if c.type == "boolean"}
     unsaid = []
+    # Quotes and original formulas only. An analyst's paraphrase alone is
+    # insufficient to assert which number goes with a category.
+    evidence = [text for o in (d, *named) for text in (*o.quotes, o.formula) if text]
     for p in reading.parts():
         for _, m in _walk(p):
             if isinstance(m, Mapped):
                 values = [n.value for n in m.numbers]
+                if swapped(m.column, {n.value: n.number for n in m.numbers}, evidence):
+                    return [
+                        Fault(
+                            "value_swapped",
+                            "The scores are assigned to different categories than in the written "
+                            "scale. Match each category to its own number, including every branch.",
+                        )
+                    ]
             elif isinstance(m, Condition) and (m.table, m.column) not in flags:
                 values = m.value if isinstance(m.value, list) else [m.value]
                 values = [v for v in values if not _is_number(v)]
