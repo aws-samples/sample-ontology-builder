@@ -396,3 +396,39 @@ def test_a_json_column_read_by_its_fields_is_no_like_named_figure():
     # Read whole somewhere too, it is a value the SQL reads.
     whole = by_field.replace("SELECT r.unit_id", "SELECT r.unit_id, r.steadidx")
     assert [u.missing for u in sql_misread(_snapshot(held), QUESTION, whole, [])] == ["steadidx"]
+
+
+def test_standalone_extreme_of_a_named_input_is_not_an_average_by_group():
+    from test_document_pairs import review_example
+
+    from core.knowledge.document_definitions import DocumentDefinition
+    from core.query.document_calculation import says
+    from core.query.document_held import document_id
+    from core.query.spec import Dimension, Measure, QuerySpec
+
+    view, d = review_example()
+    d.word = "Mean item value by warehouse"
+    d.calculation.held.update(id=document_id(d.document_id, d.word), term=d.word)
+    d.named = [("shop.stock", "location")]
+    view.tables[0].columns[1].label = "Item value"
+    part = DocumentDefinition(
+        word="Item Value (Recorded)", meaning="Reading per item", document_id="guide"
+    )
+    d.calculation.written_with = {part.word: says(part)}
+    view._document_definitions = [part, d]
+    text = "What is the maximum item value?"
+    m = Measure(table="shop.items", column="value", aggregation="max", label="Peak")
+    request = QuerySpec(answerable=True, measures=[m])
+    assert not spec_misread(view, text, request)
+    assert spec_misread(view, "Highest mean item value by warehouse", request)
+    assert spec_misread(view, "What is the maximum item value per warehouse?", request)
+    grouped = request.model_copy(
+        update={"dimensions": [Dimension(table="shop.items", column="sku", label="Item")]}
+    )
+    assert spec_misread(view, text, grouped)
+    changed = request.model_copy(update={"measures": [m.model_copy(update={"aggregation": "sum"})]})
+    assert spec_misread(view, text, changed)
+    part.meaning = "Different inputs"
+    assert spec_misread(view, text, request)
+    view._document_definitions = [d]
+    assert spec_misread(view, text, request)

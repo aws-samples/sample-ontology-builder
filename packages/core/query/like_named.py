@@ -178,6 +178,60 @@ def _direct_attributes(
     return found
 
 
+def _input_extreme(
+    snapshot: KnowledgeSnapshot,
+    question: str,
+    spec: QuerySpec,
+    d: DocumentDefinition,
+    shared: set[str],
+) -> bool:
+    """An extreme of the named input itself need not compute its grouped mean.
+
+    Require the exact measure binding and an independently recorded input definition.
+    A partial title match alone never authorizes reading a similar stored field.
+    """
+    if (
+        len(spec.measures) != 1
+        or spec.dimensions
+        or spec.over
+        or spec.combined
+        or not d.calculation
+        or not d.calculation.written_with
+    ):
+        return False
+    measure = spec.measures[0]
+    if measure.aggregation not in ("min", "max") or not measure.column:
+        return False
+    from core.query.calculation_review import grouping
+    from core.query.definition_choice import definition_said_at
+    from core.query.document_calculation import as_read
+    from core.query.spec import Measure
+
+    if definition_said_at(snapshot, d.word, question) is not None:
+        return False
+    option = grouping(snapshot, d)
+    if not option or not option[0]:
+        return False
+    route = option[0]
+    if set(d.named) != {(route.table, route.group_key)}:
+        return False
+    docs = snapshot._document_definitions
+    h = as_read(snapshot, d, docs)
+    if not h or measure != Measure(
+        table=h.table,
+        column=h.measures[0].column,
+        aggregation=measure.aggregation,
+        label=measure.label,
+        decimals=measure.decimals,
+    ):
+        return False
+    parts = [o for o in docs if o.word in d.calculation.written_with]
+    return len(parts) == 1 and any(
+        shared <= _tokens(form) and definition_said_at(snapshot, form, question) is not None
+        for form in _forms(parts[0])
+    )
+
+
 def _misread(
     snapshot: KnowledgeSnapshot,
     question: str,
@@ -185,6 +239,7 @@ def _misread(
     held: list[Told],
     apart: Callable[[str, set[str]], bool],
     attributes: set[tuple[str, str]],
+    spec: QuerySpec | None = None,
 ) -> list[Unheld]:
     """`apart(column, own)`: whether the answer reads the like-named `column` apart from
     the formula's `own` columns (casefolded names), not as a term of it."""
@@ -230,6 +285,8 @@ def _misread(
             and not _named_in(c, replied)
             and apart(c.name.casefold(), own)
         ]
+        if like and spec is not None and _input_extreme(snapshot, question, spec, d, said):
+            continue
         if like:
             columns = ", ".join(dict.fromkeys(column for _, column in d.named))
             words = " ".join(d.meaning.split())
@@ -388,4 +445,4 @@ def spec_misread(snapshot: KnowledgeSnapshot, question: str, spec: QuerySpec) ->
         and dim.column
         and not dim.model_dump(exclude_defaults=True, exclude={"table", "column", "label"})
     }
-    return _misread(snapshot, question, figures, [], apart, attributes)
+    return _misread(snapshot, question, figures, [], apart, attributes, spec)
