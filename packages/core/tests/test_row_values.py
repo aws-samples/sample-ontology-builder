@@ -338,7 +338,7 @@ def test_no_name_a_document_gives_another_store_is_shown_beside_a_code():
         assert set(told(with_document_labels(view), "d.shop", "shop_id").value_labels) == expected
 
 
-def test_a_code_is_named_as_it_is_written_and_a_name_in_any_letters():
+def test_a_short_code_is_named_as_it_is_written_and_a_name_in_any_letters():
     """In small letters a country's code is a word of any sentence ("in", "is", "no")."""
     codes = ["KR", "JP", "IN", "IS", "NO"]
     called = {"JP": ValueLabel(meaning="Japan"), "IN": ValueLabel(meaning="IN", display="IN")}
@@ -365,6 +365,25 @@ def test_a_code_is_named_as_it_is_written_and_a_name_in_any_letters():
         _definition("one market", "Sales of IN, the market of the south"),
         _definition("japan's", "Sales in JAPAN"),
         _definition("japanese", "Sales the Japan office books"),
+    ]
+    assert {d.word for d in scoped(seen, [*kept, *left])[1]} == {d.word for d in kept}
+
+
+def test_a_longer_value_of_no_label_is_named_in_any_letters_as_a_word():
+    """Stored in small letters and called nothing else, it is written as a name is."""
+    shops = table(
+        "d.shop", [column("city", "string", "code", values=["seoul", "busan", "North", "IN"])]
+    )
+    rule = RowScope(table="d.shop", column="city", values=frozenset({"seoul"}))
+    seen = visible(snapshot([shops], []), DataScope(rows=(rule,)))
+    kept = [
+        _definition("coast", "Shops of the northern coast"),
+        _definition("own", "Seoul opens in March"),
+    ]
+    left = [
+        _definition("closing", "Busan closes in March"),
+        _definition("north's", "Sales of the north"),
+        _definition("in's", "Sales of IN"),
     ]
     assert {d.word for d in scoped(seen, [*kept, *left])[1]} == {d.word for d in kept}
 

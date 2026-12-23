@@ -233,28 +233,41 @@ def _any_of(words: Iterable[str], deep: int = 16) -> str:
 
 
 @lru_cache(maxsize=64)
-def any_said(words: frozenset[str], *, as_written: bool = False) -> Callable[[str], bool]:
+def any_said(words: frozenset[str], *, codes: bool = False) -> Callable[[str], bool]:
     """Whether a text says any of `words`, at one pass of it however many they are: each as
-    `said` reads it; or `as_written`, as codes are: in the letters they are written in, small
-    or capital, a Latin one only as a word of its own ("IN", in no "in" nor "INTL")."""
-    alone, within, spaced = set[str](), set[str](), set[str]()
-    for word in words:
-        word = word.strip() if as_written else word.strip().lower()
+    `said` reads it. Of `codes`, the values a column stores, a Latin one only as a word of
+    its own ("North", in no "northern"), and one of three letters or fewer only as it is
+    written, small or capital ("IN", in no sentence's "in")."""
+    exact, alone, within, spaced = set[str](), set[str](), set[str](), set[str]()
+    for given in words:
+        word = given.strip().lower()
         if not word:
             continue
-        (alone if word.isascii() and (as_written or len(word) <= 3) else within).add(word)
-        if not word.isascii() and len(plain := "".join(word.split())) >= SPACED:
-            spaced.add(plain)
-    of_its_own = re.compile(rf"(?<![A-Za-z0-9]){_any_of(alone)}(?![A-Za-z0-9])") if alone else None
-    written = re.compile(_any_of(within)) if within else None
-    plainly = re.compile(_any_of(spaced)) if spaced else None
+        short = word.isascii() and len(word) <= 3
+        if codes and short:
+            exact.add(given.strip())
+        elif short or (codes and word.isascii()):
+            alone.add(word)
+        else:
+            within.add(word)
+            if not word.isascii() and len(plain := "".join(word.split())) >= SPACED:
+                spaced.add(plain)
+
+    def looked(for_: set[str], *, apart: bool = False) -> Callable[[str], Any]:
+        if not for_:
+            return lambda _: None
+        found = _any_of(for_)
+        if apart:
+            found = rf"(?<![A-Za-z0-9]){found}(?![A-Za-z0-9])"
+        return re.compile(found).search
+
+    exactly, apart = looked(exact, apart=True), looked(alone, apart=True)
+    inside, plainly = looked(within), looked(spaced)
 
     def says(text: str) -> bool:
-        text = text if as_written else text.lower()
+        low = text.lower()
         return bool(
-            (of_its_own and of_its_own.search(text))
-            or (written and written.search(text))
-            or (plainly and plainly.search("".join(text.split())))
+            exactly(text) or apart(low) or inside(low) or (spaced and plainly("".join(low.split())))
         )
 
     return says

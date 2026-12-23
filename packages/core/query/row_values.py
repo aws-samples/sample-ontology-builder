@@ -16,10 +16,11 @@ the documents' definitions they are read with (document_definitions.scoped):
   document's definition naming one in its words, and a named thing of a concept a rule is of
   are left out whole: cut to a part, a definition would say another thing.
 
-A name people call a value by is said in any letters; the value itself, a code, only as it is
-stored ("IN", never the "in" of a sentence). What a text says of such rows by no name the
-knowledge or a document gives them cannot be told, and how many rows the whole has is said as
-before."""
+A name people call a value by is said in any letters; so is the value itself, as a word of its
+own ("busan" by "Busan closes in March", "North" by no "northern"), but one of three letters
+or fewer only as it is stored ("IN" by no "in" of a sentence). What a text says of such rows by
+no name the knowledge or a document gives them cannot be told, and how many rows the whole has
+is said as before."""
 
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -40,14 +41,14 @@ from core.query.row_scope import RowNames, RowView
 
 
 def says_another(names: RowNames, *texts: str) -> bool:
-    """Whether a text names a value kept from the person: by a name people call it by, in any
-    letters, or by the value itself as it is stored."""
+    """Whether a text names a value kept from the person: by a name people call it by, or by
+    the value itself as a code is said (linking.any_said)."""
     from core.query.linking import any_said
 
     if not (names.others or names.codes):
         return False
     text = "\0".join(texts)
-    return any_said(names.others)(text) or any_said(names.codes, as_written=True)(text)
+    return any_said(names.others)(text) or any_said(names.codes, codes=True)(text)
 
 
 def values_kept(names: RowNames, table: str, column: str, values: Iterable[str]) -> bool:

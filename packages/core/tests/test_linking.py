@@ -213,12 +213,21 @@ def test_any_of_many_words_is_said_where_one_of_them_is():
     assert any_said(nested)("본" + "점" * 5) and not any_said(nested)("점" * 4 + "본")
 
 
-def test_codes_are_said_as_they_are_written_alone():
-    codes = any_said(frozenset({"IN", "NO", "SEOUL-1", "제주 본점"}), as_written=True)
-    plain = "The amount of orders in the seoul-1 line; no return is counted, INTL ones are"
-    assert not codes(plain) and any_said(frozenset({"in"}))(plain)
-    for text in ("Orders of IN alone", "IN의 주문", "(NO)", "at SEOUL-1.", "제주본점은 3월에 폐점"):
+def test_a_code_is_said_as_a_word_of_its_own_a_short_one_as_it_is_written():
+    codes = any_said(frozenset({"IN", "NO", "busan", "North", "SEOUL-1", "제주 본점"}), codes=True)
+    for text in (
+        "The amount of orders in the shop; no return is counted, INTL ones are",
+        "Sales of the northern coast, of Northampton and of xbusan",
+        "seoul-12",
+    ):
+        assert not codes(text), text
+    for text in (
+        "Orders of IN alone", "IN의 주문", "(NO)", "Busan closes in March", "BUSAN's", "the north",
+        "at Seoul-1.", "제주본점은 3월에 폐점",
+    ):  # fmt: skip
         assert codes(text), text
+    # A name of two letters is one in any: people say it so.
+    assert any_said(frozenset({"in"}))("Sold IN full")
     assert not any_said(frozenset())("anything") and not any_said(frozenset({" "}))(" ")
 
 

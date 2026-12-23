@@ -131,8 +131,8 @@ class RowNames:
     # dictionary or a document gives them, in small letters (said in any).
     mine: frozenset[str] = frozenset()
     others: frozenset[str] = frozenset()
-    # The values themselves, as stored: a text names one only as it is written ("IN" is a
-    # country, "in" is not).
+    # The values themselves, as stored: a text names one by a word of its own, a short one
+    # only as it is written ("IN" is a country, "in" is not: linking.any_said).
     my_codes: frozenset[str] = frozenset()
     codes: frozenset[str] = frozenset()
 
@@ -165,7 +165,7 @@ class RowNames:
             mine=frozenset(names[True]),
             others=frozenset(names[False] - mine),
             my_codes=frozenset(codes[True]),
-            codes=frozenset(c for c in codes[False] - codes[True] if c.lower() not in names[True]),
+            codes=frozenset(c for c in codes[False] if c.lower() not in mine),
         )
 
 
