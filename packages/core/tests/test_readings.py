@@ -2,6 +2,7 @@
 percentage, by what its figure is, never by its values; a ratio of other things (3
 devices per upload) a number. Synthetic."""
 
+import json
 import sys
 from datetime import date
 from pathlib import Path
@@ -13,7 +14,7 @@ from test_query import FakeModel
 from core.analysis.athena import QueryResult
 from core.analysis.interpret import Filter
 from core.query.answer import answer
-from core.query.readings import percent_text, spec_readings, sql_readings
+from core.query.readings import as_shown, percent_text, spec_readings, sql_readings
 from core.query.spec import Derived, Dimension, InnerQuery, Measure, QuerySpec
 
 ALL = metric("d.gadget", "all", "기기 수")
@@ -250,3 +251,205 @@ def test_filtered_row_count_share_requires_the_same_counted_rows_and_filters():
         == "number"
     )
     assert reading(active, total.model_copy(update={"period_shift": "previous"})) == "number"
+
+
+def _gated(paid_for: bool = True) -> tuple:
+    """Tickets, and the scans a gate made of them: what is scanned is some of what is
+    sold; both held to the paid ones, or only the sold."""
+    from test_query_semantics import column, join, snapshot, table
+
+    from core.knowledge.model import Concept, ConceptBinding
+    from core.query.spec import Condition
+
+    data = snapshot(
+        [
+            table(
+                "d.ticket",
+                [column("ticket_id", "string", "identifier"), column("paid", "string", "code")],
+                role="dimension",
+                grain_columns=["ticket_id"],
+            ),
+            table("d.scan", [column("ticket_id", "string", "identifier")]),
+        ],
+        joins=[join("d.scan", "d.ticket", ("ticket_id", "ticket_id"))],
+    )
+    data.concepts.append(
+        Concept(
+            name="Ticket",
+            label="Ticket",
+            bindings=[
+                ConceptBinding(table="d.ticket", columns=["ticket_id"], identity=True),
+                ConceptBinding(table="d.scan", columns=["ticket_id"]),
+            ],
+        )
+    )
+    paid = Condition(table="d.ticket", column="paid", op="=", value="yes")
+
+    def counted(table_id: str, filters: list) -> Measure:
+        return Measure(
+            label=table_id,
+            table=table_id,
+            column="ticket_id",
+            aggregation="count_distinct",
+            filters=filters,
+        )
+
+    return data, counted("d.scan", [paid] if paid_for else []), counted("d.ticket", [paid])
+
+
+def _ratio_of(data, part: Measure, whole: Measure) -> str:
+    ratio = Measure(label="Ratio", derive=Derived(op="ratio", of=0, other=1))
+    spec = QuerySpec(answerable=True, measures=[part, whole, ratio])
+    return spec_readings(data, spec, [part.label, whole.label, "Ratio"])[-1]
+
+
+def test_what_another_table_holds_of_the_subjects_counted_is_a_share_under_every_condition():
+    # The scans of paid tickets over the paid tickets: a share, though of two tables. The
+    # scans of every ticket over the paid ones may pass one: a number. So may the tickets
+    # over the scans: no table of a mention holds them all.
+    data, scanned, sold = _gated()
+    assert _ratio_of(data, scanned, sold) == "percent"
+    assert _ratio_of(data, sold, scanned) == "number"
+    data, unheld, sold = _gated(paid_for=False)
+    assert _ratio_of(data, unheld, sold) == "number"
+
+
+def test_a_column_added_up_under_more_conditions_is_a_share_of_its_whole():
+    from core.query.spec import Condition
+
+    data = known(ALL)
+    on = Condition(table="d.gadget", column="state", op="=", value="on")
+    linked = on.model_copy(update={"table": "d.signup", "via": ["d.signup->d.gadget"]})
+
+    def added(column: str = "cost", *filters, **extra) -> Measure:
+        return Measure(
+            label=f"{column}{len(filters)}{len(extra)}",
+            table="d.gadget",
+            column=column,
+            aggregation="sum",
+            filters=list(filters),
+            **extra,
+        )
+
+    assert _ratio_of(data, added("cost", on), added("cost")) == "percent"
+    # Another column, the same rows, fewer rows below, another path to the condition, an
+    # average, or a figure of another period: no part of this whole.
+    assert _ratio_of(data, added("price", on), added("cost")) == "number"
+    assert _ratio_of(data, added("cost", on), added("cost", on, linked)) == "number"
+    other = linked.model_copy(update={"via": ["another"]})
+    assert _ratio_of(data, added("cost", on, linked), added("cost", other)) == "number"
+    assert _ratio_of(data, added("cost", on, linked), added("cost", linked)) == "percent"
+    averaged = added("cost", on).model_copy(update={"aggregation": "avg"})
+    assert _ratio_of(data, averaged, added("cost")) == "number"
+    earlier = added("cost", on, period_shift="previous")
+    assert _ratio_of(data, earlier, added("cost")) == "number"
+
+
+def test_a_metric_adding_a_column_up_is_a_share_s_part_as_the_column_is():
+    whole = metric("d.gadget", "spent", "비용", aggregation="sum").model_copy(
+        update={"target_column": "cost"}
+    )
+    part = whole.model_copy(
+        update={
+            "id": "d.gadget.on_share",
+            "name": "on_share",
+            "filters": [Filter(column="state", op="=", value="on")],
+            "divide_by": whole.id,
+        }
+    )
+    data = known(whole, part)
+    spec = QuerySpec(answerable=True, measures=[Measure(metric=part.id, label="비중")])
+    assert spec_readings(data, spec, ["비중"]) == ["percent"]
+    data = known(whole.model_copy(update={"aggregation": "avg"}), part)
+    assert spec_readings(data, spec, ["비중"]) == ["number"]
+
+
+def test_rows_are_shown_with_a_share_as_its_percentage_and_the_rest_as_they_are():
+    rows = [["A", "2", "0.6667"], ["B", None, None]]
+    assert as_shown(rows, ["", "number", "percent"]) == [["A", "2", "66.67%"], ["B", None, None]]
+    assert rows[0][2] == "0.6667"
+
+
+def test_the_review_reads_a_share_as_its_reader_sees_it():
+    # Kept as 0.3949 and shown as 39.49%: a review told the fraction alone doubts it for no
+    # percentage. A request with no share in it is written as it always was.
+    from core.query.review import review
+
+    class Client:
+        def converse(self, **request):
+            self.sent = json.loads(request["messages"][0]["content"][0]["text"])
+            block = {"toolUse": {"name": "record_review", "input": {"answers": True}}}
+            return {"stopReason": "tool_use", "output": {"message": {"content": [block]}}}
+
+    def sent(**extra):
+        client = Client()
+        review(
+            "What percentage of gadgets are on?",
+            {},
+            "SELECT 1",
+            [],
+            ["State", "Share"],
+            [["on", "0.3949"]],
+            client=client,
+            model_id="m",
+            **extra,
+        )
+        return client.sent
+
+    plain = sent()
+    assert plain["first_rows"] == [["on", "0.3949"]] and "shown_as_percentages" not in plain
+    assert sent(readings=["", "number"]) == plain == sent(readings=[])
+    shown = sent(readings=["", "percent"])
+    assert shown["first_rows"] == [["on", "39.49%"]]
+    assert shown["shown_as_percentages"]["columns"] == ["Share"]
+    assert {k: v for k, v in shown.items() if k != "shown_as_percentages"} == {
+        **plain,
+        "first_rows": [["on", "39.49%"]],
+    }
+
+
+class _Reviewing(FakeModel):
+    """A writer of one spec whose answers a review reads: each request of it kept."""
+
+    def __init__(self, spec: dict):
+        super().__init__(spec)
+        self.reviewed: list[dict] = []
+
+    def converse(self, **request):
+        if request["toolConfig"]["tools"][0]["toolSpec"]["name"] != "record_review":
+            return super().converse(**request)
+        self.reviewed.append(json.loads(request["messages"][0]["content"][0]["text"]))
+        block = {"toolUse": {"name": "record_review", "input": {"answers": True}}}
+        return {"output": {"message": {"content": [block]}}}
+
+
+def test_a_checked_answer_s_share_reaches_its_review_as_a_percentage_whatever_path_wrote_it():
+    from core.query.path import Path as Way
+    from core.query.path import PathAnswer
+
+    data = known(ALL, ON)
+    spec = QuerySpec(answerable=True, measures=[Measure(metric=ON.id, label="비율")])
+
+    def asked(writes: dict, later=()) -> list[dict]:
+        model = _Reviewing(writes)
+        got = answer(
+            "켜진 기기 비율", data, client=model, model_id="m", check=True, later=list(later),
+            run_sql=lambda *a: QueryResult(["m0"], [["0.3949"]], 0), today=date(2026, 7, 30),
+        )  # fmt: skip
+        assert got.status == "answered" and got.rows == [["0.3949"]]
+        assert got.column_readings == ["percent"]
+        return model.reviewed
+
+    [own] = asked(spec.model_dump(mode="json"))
+    assert own["first_rows"] == [["39.49%"]]
+    assert own["shown_as_percentages"]["columns"] == ["비율"]
+    # Of SQL another path wrote: the share it divides, read off that SQL.
+    shared = (
+        'SELECT CAST(COUNT(DISTINCT CASE WHEN t0."state" = \'on\' THEN t0."gadget_id" END) '
+        'AS DOUBLE) / COUNT(DISTINCT t0."gadget_id") AS rate FROM "d"."gadget" AS t0'
+    )
+    direct = PathAnswer(status="answered", sql=shared, columns=["rate"], rows=[["0.3949"]])
+    cannot = {"answerable": False, "unsupported": "x", "reason": "x"}
+    [other] = asked(cannot, [Way("direct", lambda *_: direct)])
+    assert other["first_rows"] == [["39.49%"]]
+    assert other["shown_as_percentages"]["columns"] == ["rate"]

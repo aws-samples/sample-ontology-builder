@@ -100,6 +100,8 @@ _OPEN, _CLOSE = "«", "»"
 # application question_terms).
 _BESIDE = re.compile(rf"\n{_OPEN}(.+?){_CLOSE}(?= · |\Z)", re.S)
 _SHOWN = 160
+# What a percentage is a share times, as a number unheld is said.
+_HUNDRED = "100"
 # A run of digits in a column's name (tempvar24h, q3_sales): what the name writes of a
 # number, its letters around it no part of it.
 _NAME_DIGITS = re.compile(r"\d+")
@@ -1320,6 +1322,7 @@ def said(
     shown: Sequence[str] = (),
     spec: QuerySpec | None = None,
     lengths: Sequence[str] = (),
+    percentages: bool = False,
 ) -> list[Note]:
     """What an answer says of the definitions in hand its SQL does not hold (unheld), and
     each assumption of this analysis it computed with (assumed). `mappings` false: a SQL
@@ -1332,7 +1335,8 @@ def said(
     (_named_numbers): a number told that no field of the spec could write, left as it was,
     is said not applied, never silently. `lengths`: the person's words its period's length
     was read from (relative_days.told_lengths): their number is held by the period, whose
-    days are what the SQL writes."""
+    days are what the SQL writes. `percentages`: it shows a share as its percentage
+    (readings.py): the 100 a document's definition multiplies it by is held by that."""
     definitions = in_hand(snapshot)
     days = days_kept_by(spec) if spec is not None else frozenset()
     found = [
@@ -1357,6 +1361,9 @@ def said(
         # the period's alone.
         if n not in stated(_without(words, d.words))
     }
+    if percentages:
+        documents = {d.term for d in definitions if d.document}
+        of_period |= {(term, _HUNDRED) for term in documents}
     found = [u for u in found if u.kind != "number" or (u.term, u.missing) not in of_period]
     return [*(u.note() for u in found), *assumed(definitions, sql, parts, days)]
 

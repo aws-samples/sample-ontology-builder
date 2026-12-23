@@ -3373,6 +3373,8 @@ def _reviewed(
     """What the SQL computes read against the question as the dialogue settled it (review,
     `told`: the person's answers to what was asked back): the answer with the review's
     time and tokens added, and its verdict."""
+    from core.query.readings import spec_readings
+
     started = time.monotonic()
     verdict, used = review(
         question,
@@ -3384,6 +3386,7 @@ def _reviewed(
         client=client,
         model_id=model_id,
         told=told,
+        readings=spec_readings(snapshot, spec, found.columns) if spec.measures else (),
     )
     result.elapsed_ms["review"] = result.elapsed_ms.get("review", 0) + int(
         (time.monotonic() - started) * 1000
@@ -4745,6 +4748,7 @@ def _cascade(
             shown=first.columns,
             spec=first.spec,
             lengths=told_lengths(first.notes),
+            percentages="percent" in _read_as(snapshot, first).column_readings,
         )
         first = first.model_copy(update={"notes": [*first.notes, *told_said]})
     if fell is None or not goes_on(fell) or not later:
@@ -5721,6 +5725,8 @@ def _later_doubt(
     `told`: the person's answers to what was asked back), told the default filters its
     SQL holds (default_filter.sql_scope): its doubt, None when it answers, and the
     review's tokens."""
+    from core.query.readings import sql_readings
+
     verdict, used = review(
         question,
         {
@@ -5743,6 +5749,7 @@ def _later_doubt(
         client=client,
         model_id=model_id,
         told=told,
+        readings=sql_readings(got.sql, len(got.columns)),
     )
     return (None if verdict.answers else _doubted(path.engine, verdict, got.sql)), used
 

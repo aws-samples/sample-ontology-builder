@@ -7,7 +7,8 @@ change), a place read as a fraction of the rows (a percent rank, a cumulative sh
 0.998 is 99.8%, as a percentile is read), a ratio of two counts of one subject, the
 numerator's some of the denominator's (its conditions the denominator's and more), as
 the screen reads a spec's
-measures (web lib/answer-values.measureReadings, now told by this); for an answer whose
+measures (web lib/answer-values.measureReadings, now told by this), or of one column added
+up twice so (the amount of one kind of order over every order's); for an answer whose
 SQL another path wrote, a division of two counts of one column, the numerator's rows some
 of the denominator's (ratios.shares). Any other ratio (events per subject, an amount per
 subject) is a number: 3 devices per upload is never 300%.
@@ -17,10 +18,12 @@ among them (their average, least, most, median or percentile, a subject's first 
 reads as that figure does: the average of monthly shares is a share (34.81%, never 0.3481
 under "average monthly share"); their sum or count is a number.
 
-The rows keep the value as it is (0.3949); a reading only says how it is shown (39.49%).
+The rows keep the value as it is (0.3949); a reading only says how it is shown (39.49%),
+to a person and to whoever reads the answer for them (as_shown: the review of it).
 """
 
 import re
+from collections.abc import Sequence
 from typing import Literal
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
@@ -45,20 +48,46 @@ def _subject(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:
 
 def _condition(table: str, f: object) -> str:
     value = getattr(f, "value", None)
-    return f"{table}.{getattr(f, 'column', '')} {getattr(f, 'op', '')} {value!r}"
+    via = "".join(f" via {join}" for join in getattr(f, "via", None) or [])
+    return f"{table}.{getattr(f, 'column', '')} {getattr(f, 'op', '')} {value!r}{via}"
 
 
 def _metric(
     snapshot: KnowledgeSnapshot, metric: MetricKnowledge | None, dividing: bool = False
 ) -> _Counted | None:
-    if metric is None or metric.aggregation != "count_distinct" or not metric.target_column:
+    if metric is None or not metric.target_column or (metric.divide_by and not dividing):
         return None
-    if metric.divide_by and not dividing:
+    if metric.aggregation == "count_distinct":
+        subject = _subject(snapshot, metric.table, metric.target_column)
+    elif metric.aggregation == "sum":
+        subject = _added(metric.table, metric.target_column)
+    else:
         return None
     return (
-        _subject(snapshot, metric.table, metric.target_column),
+        subject,
         metric.table,
         frozenset(_condition(metric.table, f) for f in metric.filters),
+    )
+
+
+def _added(table: str, column: str) -> str:
+    """One column's values added up: what of a part and of its whole must be one."""
+    return f"added:{table}.{column}"
+
+
+def _plain(measure: Measure) -> bool:
+    """A figure of a table's rows under its conditions alone."""
+    return not any(
+        (
+            measure.window,
+            measure.period_shift,
+            measure.overall,
+            measure.gap,
+            measure.between,
+            measure.expression,
+            measure.ranked_by,
+            measure.reading,
+        )
     )
 
 
@@ -76,24 +105,17 @@ def _measure(
         metric = next((m for m in snapshot.metrics if m.id == measure.metric), None)
         base = _metric(snapshot, metric, dividing)
     elif measure.aggregation == "count" and measure.table:
-        if any(
-            (
-                measure.window,
-                measure.period_shift,
-                measure.overall,
-                measure.gap,
-                measure.between,
-                measure.expression,
-                measure.ranked_by,
-                measure.reading,
-            )
-        ):
+        if not _plain(measure):
             return None
         # Only identical row predicates can establish a shared population. Keep paths,
         # code sets and entry/holder readings in a count's predicate identity.
         conditions = {f.model_dump_json(exclude_defaults=True) for f in measure.filters}
         conditions.update(f"rows_in {r.model_dump_json()}" for r in measure.rows_in)
         return f"row-count:{measure.column or '*'}", measure.table, frozenset(conditions)
+    elif measure.aggregation == "sum" and measure.table and measure.column:
+        if not _plain(measure):
+            return None
+        base = (_added(measure.table, measure.column), measure.table, frozenset())
     elif measure.aggregation == "count_distinct" and measure.table and measure.column:
         base = (_subject(snapshot, measure.table, measure.column), measure.table, frozenset())
     else:
@@ -111,8 +133,11 @@ def _measure(
 
 def _within(snapshot: KnowledgeSnapshot, numerator: _Counted, denominator: _Counted) -> bool:
     """Whether the numerator's subjects are some of the denominator's: the same subjects
-    under every condition the denominator has and more; or, of another table, the
-    subjects the denominator counts all of (its table the concept's instances)."""
+    under every condition the denominator has and more; or, of another table's rows, those
+    of the subjects the denominator counts (its table the concept's instances) that every
+    condition of it holds of too: the tickets a gate let in, over the tickets sold, both
+    of those paid for (2026-12-23: read as a number, 0.5 under "attendance percentage",
+    and passed on by its review for no percentage)."""
     if numerator[0] != denominator[0]:
         return False
     if numerator[1] == denominator[1]:
@@ -122,7 +147,7 @@ def _within(snapshot: KnowledgeSnapshot, numerator: _Counted, denominator: _Coun
         and any(b.table == denominator[1] and b.identity for b in c.bindings)
         for c in snapshot.concepts
     )
-    return whole and not denominator[2]
+    return whole and denominator[2] <= numerator[2]
 
 
 def _parts(
@@ -211,6 +236,19 @@ def percent_text(value: str | None) -> str | None:
         return "0%"
     text = f"{shown:.2f}".rstrip("0").rstrip(".") if abs(shown) >= 1 else f"{shown:.3g}"
     return f"{text}%"
+
+
+def as_shown(
+    rows: Sequence[Sequence[str | None]], readings: Sequence[str]
+) -> list[list[str | None]]:
+    """The rows as their reader sees them: a share's value as its percentage."""
+    return [
+        [
+            percent_text(value) if reading == "percent" else value
+            for value, reading in zip(row, readings, strict=True)
+        ]
+        for row in rows
+    ]
 
 
 def display_text(value: str, reading: str) -> str:

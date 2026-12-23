@@ -8,6 +8,7 @@ be: when unsure, it answers. It never blocks an answer by failing itself.
 
 import json
 import logging
+from collections.abc import Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -18,6 +19,7 @@ from core.prompts import text
 from core.query.asked_words import reader_payload
 from core.query.ranks import groups_said, rank_window, ranks_said
 from core.query.read import Read
+from core.query.readings import as_shown
 from core.query.spec import Measure, QuerySpec
 from core.query.tooluse import decoded
 from core.untrusted import BLOCK
@@ -214,12 +216,16 @@ def review(
     model_id: str,
     told: list[dict[str, str]] | None = None,
     require_confirmation: bool = False,
+    readings: Sequence[str] = (),
 ) -> tuple[Review, dict[str, int]]:
     """`told`: what the person answered to the questions asked back about this question
     ({"term", "meaning"}): the question is judged as the dialogue settled it, not as first
     worded (BIRD-Interact s2b disaster_9: a request the person corrected in a reply was
-    answered right, then refused against the words it replaced). The doubt is written in
-    the reader's language (reader_payload), as every refusal shown is."""
+    answered right, then refused against the words it replaced). `readings`: how each
+    column is shown (readings.py): a share kept as a fraction is read as the percentage its
+    reader sees, told so (2026-12-23: 0.6667 shown as 66.67% was doubted for no percentage,
+    and the question passed on). The doubt is written in the reader's language
+    (reader_payload), as every refusal shown is."""
     payload: dict[str, Any] = {
         "question": question,
         **({"told": told} if told else {}),
@@ -230,6 +236,13 @@ def review(
         "columns": columns,
         "first_rows": rows[:5],
     }
+    if len(readings) == len(columns) and "percent" in readings:
+        payload["first_rows"] = as_shown(rows[:5], readings)
+        payload["shown_as_percentages"] = {
+            "columns": [c for c, r in zip(columns, readings, strict=True) if r == "percent"],
+            "how": "The SQL keeps each of these as a fraction of 1. The reader is shown it as "
+            "its percentage, as first_rows are: that is the percentage asked.",
+        }
     from core.query.previous_answer import payload as previous_payload
 
     # A follow-up keeps what it does not change of the answer before it: asked, not added.

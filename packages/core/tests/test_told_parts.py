@@ -187,6 +187,25 @@ def test_a_document_s_definition_read_in_as_the_question_s_term_is_in_hand_in_it
     assert in_hand(_documented(), documents=False) == []
 
 
+def test_the_100_a_document_s_percentage_multiplies_by_is_held_by_a_share_shown_as_one():
+    # "times 100" of a document's percentage: an answer showing its share as a percentage
+    # holds it, though its SQL keeps the fraction. Another number of the document is said
+    # unheld all the same, and so is the 100 where nothing is shown as a percentage.
+    known = _documented()
+    known._document_definitions[0].meaning = "Margin score is amt over 500 times 100."
+    sql = "SELECT SUM(amt) / 2 FROM dw.sales"
+
+    def unheld_of(**extra) -> list[object]:
+        notes = said(known, sql, **extra)
+        return [n.params["number"] for n in notes if n.code == "told.number_unheld"]
+
+    assert unheld_of() == ["500", "100"]
+    assert unheld_of(percentages=True) == ["500"]
+    # A person's own 100 is said as before: theirs to be told of.
+    with told_with([{"term": "big spenders", "meaning": "Those paying 100 or more."}]):
+        assert unheld_of(percentages=True) == ["100", "500"]
+
+
 def test_one_document_s_word_is_read_as_its_newest_analysis_read_it():
     def read(version: int, meaning: str, document: str = "doc-1") -> DocumentDefinition:
         return DocumentDefinition(
