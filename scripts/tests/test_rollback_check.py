@@ -4,6 +4,7 @@ release read back to read as stored."""
 
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -155,14 +156,17 @@ def test_an_older_tree_s_modules_are_read_under_this_tree_s_names(tmp_path, monk
     monkeypatch.syspath_prepend(str(src.parent))
     finder = older_layouts._Alias({"application"})
     monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
-    for name in [m for m in sys.modules if m.split(".")[0] in ("application", "knoria_api")]:
-        monkeypatch.delitem(sys.modules, name)
-    import knoria_api.question_store as old
-    from application.questions.question_store import Question
+    # Restore modules first imported from the old tree too, including its
+    # package roots when no current API modules had been imported yet.
+    with patch.dict(sys.modules):
+        for name in [m for m in sys.modules if m.split(".")[0] in ("application", "knoria_api")]:
+            del sys.modules[name]
+        import knoria_api.question_store as old
+        from application.questions.question_store import Question
 
-    assert Question is old.Question
-    with pytest.raises(ModuleNotFoundError):
-        import application.questions.not_moved  # noqa: F401
+        assert Question is old.Question
+        with pytest.raises(ModuleNotFoundError):
+            import application.questions.not_moved  # noqa: F401
 
 
 def test_a_module_a_present_library_does_not_have_yet_is_read_where_the_tree_has_it(tmp_path):
