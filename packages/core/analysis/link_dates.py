@@ -88,8 +88,8 @@ def align(
     """A join between two daily tables is checked day by day: if the parent holds one
     row per key each day and the child still finds it on earlier days, the join pairs
     the days too. Otherwise a question over a period would attach every day of the child
-    to the parent's newest day."""
-    if rel.status != "join" or rel.measurement is None:
+    to the parent's newest day. Answered, it is so said (days_read), paired or not."""
+    if rel.measurement is None:
         return
     child_profile, parent_profile = profiles.get(rel.child_table), profiles.get(rel.parent_table)
     child = date_key(child_profile) if child_profile else None
@@ -125,6 +125,7 @@ def align(
         rel.error = f"날짜 맞춤을 재지 못함: {str(error)[:300]}"
         return
     rows, matched, most, seen = values
+    rel.days_read = True
     coverage = matched / rows if rows else 0.0
     if seen >= 2 and most <= 1 and coverage >= rel.measurement.child_containment - ALIGN_TOLERANCE:
         rel.aligned_on = Pair(child=child[0], parent=parent[0])

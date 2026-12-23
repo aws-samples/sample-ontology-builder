@@ -335,10 +335,10 @@ def test_first_analysis_has_source_code_exceptions_without_existing_knowledge(ap
             )
         ],
     )
-    markers, defined = app.state.analysis_starter._pipeline._link_values(
+    markers, defined, by_day = app.state.analysis_starter._pipeline._link_values(
         project_id, "new-source", catalog
     )
-    assert markers == {}
+    assert (markers, by_day) == ({}, ())
     assert "_" in defined["d.t"]["status"]
     assert "unrelated" not in defined["d.t"]
 

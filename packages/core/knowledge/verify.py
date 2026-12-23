@@ -929,13 +929,15 @@ def _measured_again(
     """A held join saying of itself what this analysis measured, as one it confirms does
     (assemble.measured_join): rows that found their parent when it was published may find
     none now, and a query or a foreign key told to Ontop goes by its coverage. The days two
-    daily tables are paired on are measured of a confirmed join alone (link_dates.align):
-    these stay as published."""
+    daily tables are paired on are asked again of a join published by them (joins_by_day):
+    those there are now, a question of a later one being refused else. Not answered, they
+    stay as published."""
     now = measured_join(rel, snapshot.project_id, snapshot.table(join.child_table).source_id)
-    proof, before = now.verification, join.verification
-    if join.aligned_on and proof is not None:
-        days = before.aligned_days if before else []
-        proof = proof.model_copy(update={"aligned_days": days}) if days else before
+    proof, before, by_day = now.verification, join.verification, now
+    if join.aligned_on and not rel.days_read:
+        by_day, days = join, before.aligned_days if before else []
+        if proof is not None:
+            proof = proof.model_copy(update={"aligned_days": days}) if days else before
     return join.model_copy(
         update={
             "cardinality": now.cardinality,
@@ -944,7 +946,35 @@ def _measured_again(
             "parent_unique": now.parent_unique,
             "parent_repeats": now.parent_repeats,
             "verification": proof,
+            "aligned_on": by_day.aligned_on,
+            "aligned_coverage": by_day.aligned_coverage,
         }
+    )
+
+
+def _named(snapshot: KnowledgeSnapshot, source_id: str | None) -> dict[str, str]:
+    """Each table of a source by the name the source gives it (database.table), as the link
+    stage names tables: the knowledge names them by the ids registered for them."""
+    return {
+        f"{t.database}.{t.name}": t.id
+        for t in snapshot.tables
+        if source_id is None or t.source_id == source_id
+    }
+
+
+def joins_by_day(
+    snapshot: KnowledgeSnapshot, source_id: str
+) -> frozenset[tuple[str, str, tuple[tuple[str, str], ...]]]:
+    """The joins of a source's tables the version pairs by the day, by the source's names:
+    what the link stage asks the days of again (link.discover)."""
+    names = {id_: name for name, id_ in _named(snapshot, source_id).items()}
+    return frozenset(
+        (names[j.child_table], names[j.parent_table], tuple(j.pairs))
+        for j in snapshot.joins
+        if j.aligned_on
+        and not j.parent_conditions
+        and j.child_table in names
+        and j.parent_table in names
     )
 
 
@@ -952,6 +982,7 @@ def hold_published_joins(
     snapshot: KnowledgeSnapshot,
     previous: KnowledgeSnapshot | None,
     relationships: Sequence[Relationship],
+    source_id: str | None = None,
 ) -> tuple[KnowledgeSnapshot, dict[str, list[str]]]:
     """A join `previous` published, single-column, that this analysis leaves unconfirmed (one
     of its pairs, said why) stays published: a rule of the link stage changing is no reason to
@@ -959,7 +990,8 @@ def hold_published_joins(
     name (UNNAMED) and found again as `relationships` measured it (HELD_JOIN_FOUND). What it
     says of itself is what they measured (_measured_again), and as published where they did
     not. Its unconfirmed pair stays beside it, its reason saying what the stage now thinks,
-    for a person to approve dropping it. Returned with the joins held, by reason (join ids)."""
+    for a person to approve dropping it. Returned with the joins held, by reason (join ids).
+    `relationships` are of the source `source_id`, its tables by the source's names."""
     if previous is None:
         return snapshot, {}
     have = {(j.child_table, j.parent_table, tuple(j.pairs)) for j in snapshot.joins}
@@ -968,8 +1000,13 @@ def hold_published_joins(
         (p.table, p.other_table, ((p.column, p.other_column),)): p.reason
         for p in snapshot.unconfirmed_pairs
     }
+    ids = _named(snapshot, source_id)
     measured = {
-        (r.child_table, r.parent_table, tuple((p.child, p.parent) for p in r.pairs)): r
+        (
+            ids.get(r.child_table, r.child_table),
+            ids.get(r.parent_table, r.parent_table),
+            tuple((p.child, p.parent) for p in r.pairs),
+        ): r
         for r in relationships
         if r.measurement is not None and not r.parent_conditions
     }

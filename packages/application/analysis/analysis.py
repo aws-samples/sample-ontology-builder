@@ -11,7 +11,7 @@ import logging
 import math
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -75,7 +75,7 @@ from core.analysis.interpret import (
     holds_time,
 )
 from core.analysis.lag import measure_lags
-from core.analysis.link import discover
+from core.analysis.link import Named, discover
 from core.analysis.link_axes import Axis
 from core.analysis.link_columns import DefinedValues, Markers
 from core.analysis.link_declared import (
@@ -114,6 +114,7 @@ from core.knowledge.verify import (
     carry_unverified,
     held_as_verified,
     hold_published_joins,
+    joins_by_day,
     plans_once,
     unverified_counts,
     verify_changed,
@@ -500,7 +501,9 @@ class Pipeline:
         ]
         try:
             with report.phase("link"):
-                markers, defined_values = self._link_values(run.project_id, run.source_id, catalog)
+                markers, defined_values, by_day = self._link_values(
+                    run.project_id, run.source_id, catalog
+                )
                 result = discover(
                     profiles,
                     filters,
@@ -510,6 +513,7 @@ class Pipeline:
                     defined_values=defined_values,
                     provided=[*directed, *peers],
                     directed=directed,
+                    by_day=by_day,
                 )
         except RoundPaused:
             reads.save()
@@ -549,8 +553,9 @@ class Pipeline:
 
     def _link_values(
         self, project_id: str, source_id: str, catalog: Catalog
-    ) -> tuple[Markers, DefinedValues]:
-        """Missing markers and positive code exceptions, always in the source's scope."""
+    ) -> tuple[Markers, DefinedValues, Collection[Named]]:
+        """Missing markers, positive code exceptions and the published joins paired by the
+        day, always in the source's scope."""
         defined: DefinedValues = {}
         for table in catalog.tables:
             for column in [*table.columns, *table.partition_keys]:
@@ -558,7 +563,7 @@ class Pipeline:
                     defined.setdefault(f"{table.database}.{table.name}", {})[column.name] = values
         active = self.knowledge.active(project_id)
         if active is None:
-            return {}, defined
+            return {}, defined, ()
         snapshot = load_snapshot(self.artifacts, active)
         captured = {
             (table.database, table.name, column.name): column
@@ -601,7 +606,7 @@ class Pipeline:
                     kept[column.name] = kept.get(column.name, frozenset()) | frozenset(
                         column.declined_no_value_markers
                     )
-        return markers, defined
+        return markers, defined, joins_by_day(snapshot, source_id)
 
     def interpret(self, event: dict[str, Any]) -> dict[str, Any]:
         """Explain one table with the model, grounded in its profile and measured joins."""
@@ -1050,7 +1055,9 @@ class Pipeline:
             snapshot = carry_unverified(snapshot, previous)
             # A join published before that this analysis would leave unconfirmed stays
             # published until a person approves dropping it: said by reason.
-            snapshot, held_joins = hold_published_joins(snapshot, previous, relationships)
+            snapshot, held_joins = hold_published_joins(
+                snapshot, previous, relationships, run.source_id
+            )
             if held_joins:
                 log.info(
                     "knowledge.joins_held %s",

@@ -35,7 +35,7 @@ import logging
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -65,6 +65,7 @@ from core.analysis.link_relationships import (
     batch_measurements,
     best_per_child,
     composites,
+    confirmed,
     fanout_sql,
     find_candidates,
     judge,
@@ -119,7 +120,11 @@ class LinkResult:
     scanned: dict[str, int] = field(default_factory=dict)
 
 
-def _said(rel: Relationship) -> tuple[str, str, tuple[tuple[str, str], ...]]:
+# A relationship by its tables' names and its pairs of columns.
+Named = tuple[str, str, tuple[tuple[str, str], ...]]
+
+
+def _said(rel: Relationship) -> Named:
     return (rel.child_table, rel.parent_table, tuple((p.child, p.parent) for p in rel.pairs))
 
 
@@ -133,6 +138,7 @@ def discover(
     defined_values: DefinedValues | None = None,
     provided: Sequence[Relationship] = (),
     directed: Sequence[Relationship] = (),
+    by_day: Collection[Named] = (),
 ) -> LinkResult:
     """`markers`: known missing markers. `defined_values`: scoped source/reviewer code
     exceptions, used by candidates, dictionary groups and every fan-out measurement.
@@ -141,7 +147,10 @@ def discover(
     peers a key note pairs: they decide a column's parent (one_parent_per_column).
     Arrays flattened into tables of their own (flattened_candidates) are both. A key
     struct flattened into columns of its own proposes the tables holding its leaves
-    (struct_candidates): candidates beside the values', not directed."""
+    (struct_candidates): candidates beside the values', not directed.
+    `by_day`: the joins the published version pairs by the day (verify.joins_by_day). One left
+    unconfirmed here may stay published (verify.hold_published_joins), and is asked of the
+    days there are now as a join is: else a question of a newer day is refused of it."""
     flattened = flattened_candidates(profiles)
     # What the source's material says (comments, declared keys, its structure), marked so
     # on what is measured of it: never taken for a coincidence later (assemble.beside_keys).
@@ -534,9 +543,16 @@ def discover(
         def check(rel: Relationship) -> None:
             align(rel, by_id, filters, reading("align"))
 
+        # A join, or one published by the day that a rule leaves unconfirmed now.
+        dated = [
+            rel
+            for rel in relationships
+            if rel.status == "join"
+            or (not confirmed(rel) and not rel.parent_conditions and _said(rel) in by_day)
+        ]
         with ThreadPoolExecutor(max_workers=6) as pool:
-            list(pool.map(check, relationships))
-        lap("align", relationships=len(relationships))
+            list(pool.map(check, dated))
+        lap("align", relationships=len(dated))
     line = {
         "tables": len(profiles),
         "columns": len(columns),

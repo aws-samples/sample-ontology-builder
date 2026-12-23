@@ -32,7 +32,9 @@ from core.analysis.link_relationships import (
     Relationship,
     judge,
 )
+from core.analysis.profile import PartitionPin
 from core.knowledge.assemble import measured_join
+from core.knowledge.identifier_references import remap_references
 from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
@@ -40,7 +42,7 @@ from core.knowledge.model import (
     TableKnowledge,
     UnconfirmedPair,
 )
-from core.knowledge.verify import HELD_JOIN_COVERAGE, hold_published_joins
+from core.knowledge.verify import HELD_JOIN_COVERAGE, hold_published_joins, joins_by_day
 from core.query.join_contract import JoinVerification
 
 DEVICES = 600
@@ -330,6 +332,116 @@ def test_a_held_join_says_of_itself_what_is_found_now(found, repeated, whole, sa
         update={**days, "verification": held.verification}
     )
     assert held.verification.model_copy(update={"aligned_days": []}) == fresh_join.verification
+
+
+@pytest.mark.parametrize("paired", [True, False, None])
+def test_a_held_join_is_paired_by_the_days_read_now(paired):
+    """Published by the day, and left unconfirmed since: asked of its days again, by the
+    source's names for its tables (the knowledge has ids registered for them), it is paired by
+    those there are now, or no longer; not answered, by those it was published with."""
+    ids = {"db.logs": "table_1", "db.devices": "table_2"}
+    published, analysed = published_and_again([("devices", 0.96)], {"devices": SHORT_NAME})
+    previous, fresh = remap_references(published, ids), remap_references(analysed, ids)
+    proof = JoinVerification(
+        signature="deviceid", measured_at=datetime.now(UTC), project_id="p", source_id="s"
+    )
+    [join] = previous.joins
+    before = join.model_copy(
+        update={
+            "aligned_on": ("dt", "dt"),
+            "aligned_coverage": 1.0,
+            "verification": proof.model_copy(update={"aligned_days": ["20261204"]}),
+        }
+    )
+    previous = previous.model_copy(update={"joins": [before]})
+    assert joins_by_day(previous, "s") == {("db.logs", "db.devices", (("deviceid", "id"),))}
+    assert joins_by_day(previous, "another") == joins_by_day(fresh, "s") == frozenset()
+    days = {True: ["20261208", "20261204"], False: [], None: []}[paired]
+    rel = Relationship(
+        child_table="db.logs",
+        parent_table="db.devices",
+        pairs=[Pair(child="deviceid", parent="id")],
+        evidence=[],
+        status="shared_domain",
+        why=SHORT_NAME,
+        inner_safe=False,
+        aligned_on=Pair(child="dt", parent="dt") if paired else None,
+        aligned_coverage=0.93 if paired else None,
+        days_read=paired is not None,
+        verification=proof.model_copy(update={"aligned_days": days}),
+        measurement=Measurement(
+            child_rows=100,
+            parent_rows=10,
+            child_matched_rows=94,
+            parent_matched_rows=10,
+            joined_rows=94,
+            max_parent_rows_per_child_key=1,
+            max_child_rows_per_parent_key=10,
+            child_null_key_rows=0,
+        ),
+    )
+    snapshot, report = hold_published_joins(fresh, previous, [rel], "s")
+    [held] = snapshot.joins
+    assert report == {SHORT_NAME: ["devices"]}
+    assert (held.id, held.child_table, held.coverage) == (before.id, "table_1", 0.94)
+    assert held.verification is not None
+    assert (held.aligned_on, held.aligned_coverage, held.verification.aligned_days) == {
+        True: (("dt", "dt"), 0.93, days),
+        False: (None, None, []),
+        None: (("dt", "dt"), 1.0, ["20261204"]),
+    }[paired]
+    # Another source's tables of the same names are not these.
+    assert hold_published_joins(fresh, previous, [rel], "another")[1] == {}
+
+
+def test_a_join_published_by_the_day_is_asked_of_its_days_whatever_is_left_of_it():
+    """Fifteen stations, a list of each day: a trip's start_station names one of too few to be
+    joined by the word alone. Published by the day before, its days are asked again, by one
+    query; of a pair no version published, none is."""
+    days = [f"2026120{n}" for n in range(1, 9)]
+
+    def stored(held: list[str]) -> duckdb.DuckDBPyConnection:
+        db = duckdb.connect()
+        db.execute("CREATE SCHEMA tpch")
+        each = f"(SELECT unnest([{', '.join(repr(d) for d in held)}]) AS dt)"
+        db.execute(
+            "CREATE TABLE tpch.bike_station AS SELECT 'ST' || i AS station_id, 'at ' || i AS "
+            f"station_nm, dt FROM range(1, 16) t(i), {each}"
+        )
+        db.execute(
+            "CREATE TABLE tpch.trip AS SELECT CAST(700000 + i AS BIGINT) AS trip_id, 'ST' || "
+            f"(1 + hash(i, 1) % 15) AS start_station, dt FROM range(900) t(i), {each}"
+        )
+        return db
+
+    profiles = linkbench.profiles(stored(days[-1:]))
+    for profile in profiles:
+        profile.partition = PartitionPin(
+            values={"dt": days[-1]},
+            partition_count=len(days),
+            first={"dt": days[0]},
+            last={"dt": days[-1]},
+            temporal_keys=["dt"],
+        )
+    filters = {f"tpch.{p.table}": f" WHERE \"dt\" = '{days[-1]}'" for p in profiles}
+    answer, asked = linkbench.querier(stored(days)), []
+
+    def query(sql: str):
+        asked.append("c.d = p.d" in sql)
+        return answer(sql)
+
+    pair = ("tpch.trip", "tpch.bike_station", (("start_station", "station_id"),))
+    for by_day in ((), {pair}):
+        asked.clear()
+        found = link.discover(profiles, filters, query, by_day=by_day).relationships
+        [rel] = [r for r in found if r.pairs[0].child == "start_station"]
+        assert (rel.status, rel.why) == ("shared_domain", LOW_CARDINALITY_PARENT)
+        assert rel.verification is not None
+        assert sum(asked) == len(by_day)
+        assert rel.days_read is bool(by_day)
+        assert rel.verification.aligned_days == (
+            ["20261208", "20261207", "20261206", "20261201", "20261204"] if by_day else []
+        )
 
 
 def test_a_log_joins_both_device_tables_one_row_to_one_on_another_key():
