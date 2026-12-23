@@ -2,11 +2,13 @@
 are computed with, whichever document says it, and the rules of everything of each; then the
 rest of each document about its tables that fits whole, and of those nothing places."""
 
+import json
 from datetime import UTC, datetime
 
 import pytest
 
 from core.documents import given_rules as module
+from core.documents.evidence import GivenRule, of_tables
 from core.documents.given_rules import (
     EVERYTHING_DEFINED,
     About,
@@ -347,7 +349,9 @@ def test_of_a_long_document_a_figure_is_given_with_its_rules_wherever_they_stand
     ]
 
 
-def test_a_rule_says_what_it_bears_on_of_the_things_given_alone(monkeypatch):
+def test_a_rule_says_all_it_bears_on_given_or_not(monkeypatch):
+    """A rule whose figure is left out for want of room is still that figure's: with nothing
+    said of it, its writer reads one that "may be of any"."""
     whole = given_rules(snapshot(), ["dw.loans"], [About(handbook(), (2,))])
     assert [g.get("bears_on") for g in whole] == [
         EVERYTHING_DEFINED,
@@ -365,7 +369,7 @@ def test_a_rule_says_what_it_bears_on_of_the_things_given_alone(monkeypatch):
         for g in given_rules(snapshot(), ["dw.loans"], [About(handbook(pad=600), (1,))])
         if g["says"] == "A second scan moves nothing."
     ]
-    assert scan["bears_on"] == "Completed loan"
+    assert scan["bears_on"] == "On-time rate; Completed loan"
 
 
 def test_what_is_most_to_the_point_is_given_first_where_not_all_fit(monkeypatch):
@@ -559,3 +563,115 @@ def test_a_document_that_is_not_opened_says_what_was_found_of_it():
         {"document": "b.md", "kind": "rule", "says": "3"},
         {"document": "a.md", "kind": "rule", "says": "2"},
     ]
+
+
+def test_what_an_owner_declined_is_given_no_more_nor_a_rule_of_it_alone():
+    """A definition rejected, or kept apart from the figure it names, was still a statement
+    every writer read (2026-12-24)."""
+    book = sheet(
+        "book",
+        said("A key account is a vendor whose flag is Y.", "definition", word="Key account"),
+        said("A key account in dispute is left out."),
+        said("A closed vendor is left out."),
+        said("A vendor is a registered seller.", "definition", word="Vendor"),
+        said("Sums are rounded once."),
+    )._replace(bears=((0, 1), (0, 2), (3, 2)), every=(4,), read=frozenset({1, 2, 4}))
+
+    def given(*declined: tuple[str, str]) -> list[tuple[int, str | None]]:
+        found = given_rules(snapshot(), ["dw.loans"], [About(book, (0,))], declined=declined)
+        at = {s.text: i for i, s in enumerate(book.said)}
+        return [(at[g["says"]], g.get("bears_on")) for g in found]
+
+    everything = [
+        (0, None),
+        (1, "Key account"),
+        (2, "Key account; Vendor"),
+        (3, None),
+        (4, EVERYTHING_DEFINED),
+    ]
+    assert given() == given(("other", "key account")) == everything
+    # By its word, or by its own words (a rule of no word is registered by them alone).
+    left = [(2, "Vendor"), (3, None), (4, EVERYTHING_DEFINED)]
+    assert given(("book", "key account")) == left
+    assert given(("book", "a key account is a vendor whose flag is y.")) == left
+    assert given(("book", "a key account in dispute is left out.")) == [
+        (0, None),
+        (2, "Key account; Vendor"),
+        (3, None),
+        (4, EVERYTHING_DEFINED),
+    ]
+
+
+def test_documents_defining_one_word_each_say_so_of_the_other():
+    """A question of the word is asked which is meant: given both with nothing said, the
+    writer took one (2026-12-24)."""
+    first = sheet(
+        "handbook",
+        said("Active: a login in 30 days.", "definition", word="Active customer"),
+        said("Active customers are shown by branch.", word="Active customer"),
+        said("A branch is a registered office.", "definition", word="Branch"),
+    )
+    second = sheet(
+        "notice",
+        said("Active: an order in 90 days.", "definition", word="active  customer"),
+        said("A branch is a registered office.", "definition", word="Branch"),
+    )
+    found = given_rules(snapshot(), ["dw.loans"], [About(first), About(second)])
+    assert [g.get("also_defined_in") for g in found] == [
+        "notice.md",
+        None,
+        None,
+        "handbook.md",
+        None,
+    ]
+    assert list(found[0]) == ["document", "kind", "about", "also_defined_in", "says"]
+    # Left out by its owner, or not given, a document defines nothing again.
+    kept = given_rules(
+        snapshot(), ["dw.loans"], [About(first), About(second)], (), [("notice", "active customer")]
+    )
+    assert not any("also_defined_in" in g for g in kept)
+
+
+def test_a_statement_known_to_be_of_the_tables_asked_alone_is_for_the_code_to_carry_out():
+    """The sales were shown in dollars by the rule of a travel expense policy (2026-12-24)."""
+    book = sheet(
+        "book",
+        said("Fines are the sums charged.", "metric", word="Fines", about=["e"]),
+        said("Fines are shown in US dollars."),
+        said("Staff are paid in yen.", about=["s"]),
+        said("Months are counted from today."),
+        said("On-time is a rate.", "metric", word="On-time"),
+        links=[("e", "table", "dw.loans"), ("s", "table", "dw.staff")],
+    )._replace(bears=((0, 1),), every=(3,))
+    travel = sheet("travel", said("Amounts are in US dollars."), said("A hotel is one night."))
+
+    def tied(known: KnowledgeSnapshot, tables: list[str]) -> list[str]:
+        found = given_rules(known, tables, [About(book)], [travel])
+        return [g["says"].split(".")[0] for g in found if of_tables(g)]
+
+    assert tied(snapshot(), ["dw.loans"]) == [
+        "Fines are the sums charged",
+        "Fines are shown in US dollars",
+        "Months are counted from today",
+    ]
+    # A word whose definition reads one of them is of them, whatever its entity is linked to.
+    known = snapshot()
+    known._document_definitions = [
+        DocumentDefinition(
+            word="on-time", meaning="m", kind="metric", document_id="book", document_name="b",
+            named=[("dw.scans", "state")],
+        )
+    ]  # fmt: skip
+    assert tied(known, ["dw.scans"]) == ["Months are counted from today", "On-time is a rate"]
+    assert tied(snapshot(), ["dw.scans"]) == []
+    # What is said of no document's place (a rule given by hand) is as it was.
+    assert of_tables({"says": "x"}) and of_tables(GivenRule(says="x"))
+
+
+def test_all_that_is_written_to_give_the_statements_is_bounded_too(monkeypatch):
+    """Six hundred short definitions were written in 68,000 characters (2026-12-24)."""
+    words_ = sheet("glossary", *(said(f"W{i}.", "definition", word=f"word {i}") for i in range(90)))
+    monkeypatch.setattr(module, "MOST_WRITTEN", 3_000)
+    found = given_rules(snapshot(), ["dw.loans"], [About(words_, (5, 7))])
+    assert len(json.dumps(found, ensure_ascii=False)) <= 3_000 + 2 * len(found)
+    assert {"W5.", "W7."} <= set(words(found)) and len(found) > 20

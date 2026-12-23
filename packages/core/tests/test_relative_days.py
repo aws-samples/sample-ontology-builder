@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from core.analysis.athena import QueryResult
+from core.documents.evidence import GivenRule
 from core.query.path import Path as LaterPath
 from core.query.path import PathAnswer, StatedPeriod
 from core.query.plan.periods import relative_days
@@ -1503,8 +1504,12 @@ def test_previous_month_uses_the_report_data_and_preserves_an_explicit_anchor():
         assert stated_today.period == Period(start=D(2026, 11, 1), end=D(2026, 11, 30))
     view._document_rules = [{"says": "Last month means the previous calendar month."}]
     assert resolved(view, spec, asked, "Revenue last month")[0].period == found.period
-    view._document_rules = [{"says": "Calculate last month from today."}]
+    # Carried out where it is known to be of the question's tables alone.
+    [rule] = view._document_rules = [GivenRule(says="Calculate last month from today.")]
     assert resolved(view, spec, asked, "Revenue last month")[0].period.start == D(2026, 11, 1)
+    rule.of_tables = False
+    assert resolved(view, spec, asked, "Revenue last month")[0].period == found.period
+    rule.of_tables = True
     assert (
         resolved(view, spec, asked, "last month relative to the latest data")[0].period
         == found.period

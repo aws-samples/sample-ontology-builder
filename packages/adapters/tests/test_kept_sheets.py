@@ -18,6 +18,7 @@ from application.documents.document_store import (
 from application.documents.entity_links import links_key
 from application.documents.statement_bearings import bearings_key
 from core.documents.bearings import Bearing, DocumentBearings
+from core.documents.evidence import of_tables
 from core.documents.evidence_index import graph_membership
 from core.documents.links import DocumentLinks, Link
 from core.documents.model import (
@@ -337,6 +338,70 @@ def test_a_document_of_other_tables_is_not_given_for_the_words_it_shares():
     rules = graph_rules("reader", documents, sheets=KeptSheets(files), call=refused)
     said = [r["says"] for r in rules("p", SNAPSHOT, ["dw.orders"], ["신용등급 4등급"])]
     assert said == [ORDER[2]]
+
+
+def test_what_an_owner_declined_of_a_document_is_not_given():
+    files = InMemoryDocumentFiles()
+    documents = listing(published(files, 0, VENDOR, ORDER))
+
+    def given(declined) -> list[str]:
+        rules = graph_rules(
+            "reader", documents, sheets=KeptSheets(files), declined=declined, call=refused
+        )
+        return [r["says"] for r in rules("p", SNAPSHOT, ["dw.vendor", "dw.orders"])]
+
+    assert given(lambda _: {("d0", "신용등급")}) == [ORDER[2]]
+    assert given(lambda project: {("d0", ORDER[2])} if project == "p" else ()) == [VENDOR[2]]
+    assert given(lambda _: {("d1", "신용등급")}) == [VENDOR[2], ORDER[2]]
+    # Not known which were declined, none is given: the question is written as without them.
+    assert given(lambda _: 1 / 0) == []
+
+
+def test_what_was_found_of_a_document_that_is_not_opened_leaves_out_what_was_declined():
+    files = InMemoryDocumentFiles()
+    documents = listing(published(files, 0, VENDOR))
+    files.get_json = lambda key: 1 / 0  # type: ignore[method-assign,assignment,return-value]
+    rules = graph_rules(
+        "reader",
+        documents,
+        sheets=KeptSheets(files),
+        declined=lambda _: {("d0", "그래프에서")},
+        call=from_graph,
+    )
+    assert rules("p", SNAPSHOT, ["dw.vendor"]) == []
+
+
+def test_the_code_carries_out_what_is_said_of_the_tables_asked_alone():
+    """A travel expense policy tied to no table is given to the writer, who weighs what it is
+    of; the code showed the sales in its currency, and counted their month from its day
+    (2026-12-24: core money_display and relative_days carry out what is of the tables)."""
+    files = InMemoryDocumentFiles()
+    travel = [("rule", "", "Amounts are displayed in US dollars to two decimal places.")]
+    statements = [
+        DocumentStatement(
+            id=f"s{i}", kind=kind, term=term, text=text,
+            evidence=Evidence(segment=0, start=i * 100, end=i * 100 + len(text), quote=text),
+        )
+        for i, (kind, term, text) in enumerate(
+            [*travel, ("rule", "", "Calculate last month from today.")]
+        )
+    ]  # fmt: skip
+    document = Document(
+        id="t", project_id="p", name="travel.md", media_type="text/markdown", uploaded_by="u",
+        uploaded_at=NOW, analysis_version=1,
+    )  # fmt: skip
+    analysis = DocumentAnalysis(
+        project_id="p", document_id="t", version=1, created_at=NOW, model="synthetic",
+        prompt_version="test", statements=statements,
+    )  # fmt: skip
+    save_analysis(files, analysis)
+    graph = document_graph(document, analysis, set(), "ko", None, SNAPSHOT)
+    document = document.model_copy(update={"evidence_index": graph_membership(graph, "p", "t", 1)})
+    rules = graph_rules("reader", listing(document), sheets=KeptSheets(files), call=refused)
+    view = SNAPSHOT.model_copy()
+    view._document_rules = rules("p", view, ["dw.orders"], ["What was last month's revenue?"])
+    assert [r["says"] for r in view._document_rules] == [s.text for s in statements]
+    assert not any(of_tables(r) for r in view._document_rules)
 
 
 def test_the_sheets_held_are_bounded(monkeypatch):

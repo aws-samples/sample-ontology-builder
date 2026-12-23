@@ -9,7 +9,7 @@ from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, build_scope
 
-from core.documents.evidence import DocumentEvidence
+from core.documents.evidence import DocumentEvidence, of_tables
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge
 from core.knowledge.sql import is_number
 from core.query.exact_numbers import decimal_rounded
@@ -106,7 +106,7 @@ def usd_columns(
     """Inspect the actual projections so counts and ratios beside money keep their own units."""
     amounts: dict[str, set[str]] = {}
     subjects = set()
-    for rule in snapshot._document_rules:
+    for rule in filter(of_tables, snapshot._document_rules):
         if target := _rule_target(rule.get("says", ""), rule.get("about", "")):
             subjects.add(target)
     subjects.update(currency_evidence(evidence))

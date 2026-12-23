@@ -21,6 +21,7 @@ import re
 from collections.abc import Sequence
 from datetime import date, timedelta
 
+from core.documents.evidence import of_tables
 from core.knowledge.days import newest_day
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.sql import coverage
@@ -195,7 +196,7 @@ def current_month_anchor(question: str, snapshot: KnowledgeSnapshot) -> bool:
             rule.get("says", ""),
             re.I,
         )
-        for rule in snapshot._document_rules
+        for rule in filter(of_tables, snapshot._document_rules)
     )
 
 

@@ -23,14 +23,22 @@ facts: beside the questions of six businesses the documents they needed were 42%
 those of other matters (staff leave, safety on site) at most 15%. One nothing of which is known
 to be is given whole or not at all, those about the question's tables before those nothing ties
 to any table: what such a one is about is not known, never known to be something else.
+
+What an owner declined (a definition rejected, or kept apart from the figure it names) is no
+statement of the project's any more: neither it nor a rule that bears on nothing else is given.
+Two documents that define one word each say so of the other (`also_defined_in`): which holds is
+a person's to say. And what the code carries out by itself (a currency to show amounts in, the
+day a month is counted back from) is carried out of the statements known to be of the question's
+tables alone (GivenRule.of_tables): the travel expenses' "in US dollars" is none of the sales'.
 """
 
+import json
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from functools import partial
 from typing import Any, NamedTuple
 
-from core.documents.evidence import DocumentEvidence
+from core.documents.evidence import DocumentEvidence, GivenRule
 from core.documents.kept_evidence import Said, Sheet
 from core.knowledge.document_definitions import (
     DocumentDefinition,
@@ -41,19 +49,29 @@ from core.knowledge.document_definitions import (
 )
 from core.knowledge.model import KnowledgeSnapshot
 
-# The most a question is given of its documents' statements (some six pages of rules).
+# The most a question is given of its documents' statements (some six pages of rules), and of
+# all that is written to give them (each one's document, what it is of): a page of short
+# definitions is written in several times its words.
 MOST_CHARACTERS = 12_000
+MOST_WRITTEN = 40_000
 # How far from a statement found a rule is beside it, in its page's text.
 BESIDE = 1_500
 # The statements a figure is computed by; a fact is given with its whole document alone, or
 # where it was read to bear on what the question is about.
 RULE_KINDS = frozenset({"rule", "definition", "metric"})
+# Those that say what a word is.
+DEFINES = frozenset({"definition", "metric"})
 # The most statements one thing found is given with.
 MOST_WITH_ONE = 60
 # How a rule of everything its document defines is marked.
 EVERYTHING_DEFINED = "everything this document defines"
 # A document's own reading of a word, as a term of one question (definition_choice).
 _OF_DOCUMENT = "document:"
+
+
+# What owners declined of the documents: (the document's id, the word or the words of the
+# definition, as `plain` writes them).
+Declined = Collection[tuple[str, str]]
 
 
 class About(NamedTuple):
@@ -118,15 +136,32 @@ def words_said(snapshot: KnowledgeSnapshot, sheet: Sheet) -> tuple[int, ...]:
     """The places in `sheet` of the statements defining a word the question is read with as
     this document's."""
     said = {
-        _plain(t.term)
+        plain(t.term)
         for t in snapshot.terms
         if _is_document(t) and t.source == _OF_DOCUMENT + sheet.document_id
     }
-    return tuple(i for i, s in enumerate(sheet.said) if s.term and _plain(s.term) in said)
+    return tuple(i for i, s in enumerate(sheet.said) if s.term and plain(s.term) in said)
 
 
 # A statement among those of the documents read together: its document's place, its own in it.
 Place = tuple[int, int]
+
+
+class _Room:
+    """What is left of what a question is given: of the statements' own words, and of all that
+    is written to give them."""
+
+    def __init__(self) -> None:
+        self.words, self.written = MOST_CHARACTERS, MOST_WRITTEN
+
+    def fits(self, sizes: Sequence[tuple[int, int]]) -> bool:
+        """Whether statements of these sizes (their words, written) all fit; taken if so."""
+        words, written = sum(w for w, _ in sizes), sum(w for _, w in sizes)
+        if words > self.words or written > self.written:
+            return False
+        self.words -= words
+        self.written -= written
+        return True
 
 
 def given_rules(
@@ -134,43 +169,109 @@ def given_rules(
     tables: Sequence[str],
     about: Sequence[About],
     unplaced: Sequence[Sheet] = (),
+    declined: Declined = (),
 ) -> list[dict[str, str]]:
     """What a question reading `tables` is given: of the documents about them, the first the
     most to the point, and of those nothing places (module docstring)."""
-    asked, left = set(tables), MOST_CHARACTERS
+    asked, room = set(tables), _Room()
     sheets = [*(sheet for sheet, _ in about), *unplaced]
     here: list[set[int]] = []
     of_them: list[set[int]] = []
-    for n, sheet in enumerate(sheets):
+    outs = [_left_out(sheet, declined) for sheet in sheets]
+    for n, (sheet, out) in enumerate(zip(sheets, outs, strict=True)):
         # Of a document nothing places, nothing is known to be about other tables.
         places = _places(snapshot, sheet) if n < len(about) else {}
-        here.append({i for i, s in enumerate(sheet.said) if _here(s, places, asked)})
+        here.append(
+            {i for i, s in enumerate(sheet.said) if i not in out and _here(s, places, asked)}
+        )
         of_them.append({i for i in here[n] if _tables_of(sheet.said[i], places) & asked})
+    entries = [
+        _as_given(sheet, sorted(at), out) for sheet, at, out in zip(sheets, here, outs, strict=True)
+    ]
+
+    def size(n: int, i: int) -> tuple[int, int]:
+        return len(sheets[n].said[i].text), len(json.dumps(entries[n][i], ensure_ascii=False))
+
+    library = _Library(snapshot, sheets)
     chosen: list[set[int]] = [set() for _ in sheets]
-    for n, i in _to_the_point(snapshot, sheets, here, [found for _, found in about]):
-        size = len(sheets[n].said[i].text)
-        if i in here[n] and i not in chosen[n] and size <= left:
+    for n, i in _to_the_point(library, here, [found for _, found in about]):
+        if i in here[n] and i not in chosen[n] and room.fits([size(n, i)]):
             chosen[n].add(i)
-            left -= size
     # Then the rest, first of the document most of which is known to be of the question: the
     # rules of staff leave take no room a handbook's own are left out for.
     share = [len(chosen[n] | of_them[n]) / max(1, len(here[n])) for n in range(len(sheets))]
     more = [_length(sheets[n], here[n] - chosen[n]) for n in range(len(sheets))]
     for n in sorted(range(len(sheets)), key=lambda n: (-share[n], n >= len(about), more[n])):
-        if more[n] <= left:
+        rest = sorted(here[n] - chosen[n], key=partial(_rest_first, sheets[n]))
+        if room.fits([size(n, i) for i in rest]):
             chosen[n] = here[n]
-            left -= more[n]
         elif share[n]:
-            for i in sorted(here[n] - chosen[n], key=partial(_rest_first, sheets[n])):
-                if len(sheets[n].said[i].text) > left:
+            for i in rest:
+                if not room.fits([size(n, i)]):
                     break
                 chosen[n].add(i)
-                left -= len(sheets[n].said[i].text)
-    return [
-        entry
-        for sheet, kept in zip(sheets, chosen, strict=True)
-        for entry in _as_given(sheet, sorted(kept))
-    ]
+    again = _defined_again(library, chosen)
+    given: list[dict[str, str]] = []
+    for n, sheet in enumerate(sheets):
+        tied = _of_tables(snapshot, sheet, of_them[n], asked)
+        for i in sorted(chosen[n]):
+            says = entries[n][i].pop("says")
+            if others := again.get((n, i)):
+                entries[n][i]["also_defined_in"] = "; ".join(others)
+            entries[n][i]["says"] = says
+            entries[n][i].of_tables = i in tied
+            given.append(entries[n][i])
+    return given
+
+
+def _left_out(sheet: Sheet, declined: Declined) -> set[int]:
+    """The places of what an owner declined of this document, by its word or its words, and of
+    the rules that bear on nothing else."""
+    of = {word for document, word in declined if document == sheet.document_id}
+    if not of:
+        return set()
+    out = {i for i, s in enumerate(sheet.said) if {plain(s.term) or "\n", plain(s.text)} & of}
+    things: dict[int, set[int]] = defaultdict(set)
+    for thing, rule in sheet.bears:
+        things[rule].add(thing)
+    return out | {rule for rule, on in things.items() if on <= out and rule not in sheet.every}
+
+
+def _of_tables(
+    snapshot: KnowledgeSnapshot, sheet: Sheet, linked: set[int], asked: set[str]
+) -> set[int]:
+    """The places of the statements known to be of the tables `asked` (GivenRule.of_tables):
+    those `linked` to them, those defining a word whose definition reads one, the rules bearing
+    on one of these, and of a document with one, the rules of everything it defines."""
+    held: list[DocumentDefinition] = snapshot._document_definitions
+    words = {
+        plain(d.word)
+        for d in held
+        if d.document_id == sheet.document_id and d.word.strip() and tables_read(d) & asked
+    }
+    of = linked | {i for i, s in enumerate(sheet.said) if s.term and plain(s.term) in words}
+    of |= {rule for thing, rule in sheet.bears if thing in of}
+    return of | set(sheet.every) if of else of
+
+
+def _defined_again(library: _Library, chosen: Sequence[set[int]]) -> dict[Place, list[str]]:
+    """Of the statements given, each saying what a word is that another document given says
+    too, in other words: those documents' names."""
+    by: dict[str, list[Place]] = defaultdict(list)
+    for at, forms in library.forms.items():
+        n, i = at
+        if i in chosen[n] and library.said(at).kind in DEFINES:
+            for form in forms:
+                by[form].append(at)
+    found: dict[Place, list[str]] = defaultdict(list)
+    for at in [at for places in by.values() if len(places) > 1 for at in places]:
+        for form in library.forms[at]:
+            for other in by[form]:
+                name = library.sheets[other[0]].name
+                same = _compact(library.said(other).text) == _compact(library.said(at).text)
+                if other[0] != at[0] and not same and name not in found[at]:
+                    found[at].append(name)
+    return found
 
 
 def computed_with(
@@ -208,24 +309,25 @@ class _Library:
                     self.forms[n, i] = {_compact(form) for form in written}
         self._named: dict[Place, list[Place]] = {}
 
+    def said(self, at: Place) -> Said:
+        return self.sheets[at[0]].said[at[1]]
+
     def named_by(self, at: Place) -> list[Place]:
         """The statements defining a word the one at `at` says, its own document's first."""
         if at not in self._named:
-            n, i = at
-            words = f"{self.sheets[n].said[i].text}\n{self.sheets[n].said[i].quote}"
+            n, _ = at
+            words = f"{self.said(at).text}\n{self.said(at).quote}"
             squeezed = _compact(words)
             found = [
                 other
                 for other, written in self.forms.items()
                 if other != at
                 and any(form in squeezed for form in written)
-                and said_at(self.snapshot, self._term(other), words, names=self.names) is not None
+                and said_at(self.snapshot, self.said(other).term, words, names=self.names)
+                is not None
             ]
             self._named[at] = sorted(found, key=lambda other: other[0] != n)
         return self._named[at]
-
-    def _term(self, at: Place) -> str:
-        return self.sheets[at[0]].said[at[1]].term
 
     def computed_with(self, places: Iterable[Place]) -> list[Place]:
         found = list(dict.fromkeys(places))
@@ -241,10 +343,7 @@ class _Library:
 
 
 def _to_the_point(
-    snapshot: KnowledgeSnapshot,
-    sheets: Sequence[Sheet],
-    here: Sequence[set[int]],
-    found: Sequence[Sequence[int]],
+    library: _Library, here: Sequence[set[int]], found: Sequence[Sequence[int]]
 ) -> Iterator[Place]:
     """What is given before the rest of any document, the most to the point first: each thing
     found (every document's first, then their second) with what it is computed with, and the
@@ -252,6 +351,7 @@ def _to_the_point(
     beside one of those found whose bearing was not read, the nearest first."""
     if not any(found):
         return
+    sheets = library.sheets
     of = [
         [i for i in at if i in here[n] and sheets[n].said[i].kind in RULE_KINDS]
         for n, at in enumerate(found)
@@ -262,7 +362,6 @@ def _to_the_point(
         for n, at in enumerate(of)
         if turn < len(at)
     ]
-    library = _Library(snapshot, sheets)
     begun: set[int] = set()
     for seed in first:
         with_it = library.computed_with([seed])
@@ -344,26 +443,28 @@ def _length(sheet: Sheet, at: Iterable[int]) -> int:
     return sum(len(sheet.said[i].text) for i in at)
 
 
-def _as_given(sheet: Sheet, places: Sequence[int]) -> list[dict[str, str]]:
-    """The statements at `places` as the writers read them, a rule with what it bears on of
-    those given: the document's own names for them, or everything it defines."""
+def _as_given(sheet: Sheet, places: Sequence[int], out: set[int]) -> dict[int, GivenRule]:
+    """The statements at `places` as the writers read them, each by its place, a rule with
+    what it bears on: the document's own names for them, or everything it defines. One whose
+    figure is left out for want of room is still that figure's (with nothing said of it, it
+    was one that "may be of any"); what an owner declined (`out`) is named by none."""
     kept, every = set(places), set(sheet.every)
     bears: dict[int, list[str]] = defaultdict(list)
     for of, rule in sheet.bears:
-        if of in kept and rule in kept and sheet.said[of].term not in bears[rule]:
+        if rule in kept and of not in out and sheet.said[of].term not in bears[rule]:
             bears[rule].append(sheet.said[of].term)
-    given = []
+    given = {}
     for i in places:
         said = sheet.said[i]
-        of = said.term or " / ".join(
+        of_it = said.term or " / ".join(
             n for node in said.about for n in sheet.names.get(node, ())[:1]
         )
         on = EVERYTHING_DEFINED if i in every else "; ".join(bears[i])
-        given.append(
+        given[i] = GivenRule(
             {
                 "document": sheet.name,
                 "kind": said.kind,
-                **({"about": of} if of else {}),
+                **({"about": of_it} if of_it else {}),
                 **({"bears_on": on} if on else {}),
                 "says": said.text,
             }
@@ -375,5 +476,6 @@ def _is_document(term: Any) -> bool:
     return term.source.startswith(_OF_DOCUMENT) and term.document_definition is None
 
 
-def _plain(word: str) -> str:
+def plain(word: str) -> str:
+    """Words as one is told from another here: however they are spaced, in any case."""
     return " ".join(word.split()).casefold()

@@ -36,6 +36,7 @@ from core.documents.evidence import (
 from core.documents.given_rules import (
     RULE_KINDS,
     About,
+    Declined,
     documents_defining,
     found_sheets,
     given_rules,
@@ -309,6 +310,7 @@ def graph_rules(
     claims: Callable[[str, list[Document]], list[Document]] | None = None,
     *,
     sheets: KeptSheets | None = None,
+    declined: Callable[[str], Declined] = lambda _project: (),
     call: Callable[..., Any] = lambdas.call,
     deadline: float = RULES_DEADLINE,
 ) -> Callable[[str, KnowledgeSnapshot, list[str], Sequence[str]], list[dict[str, str]]]:
@@ -316,8 +318,9 @@ def graph_rules(
     about a document entity linked to one of them or a column of one (core.documents.links),
     rules and definitions alone, those that define what the question's words come nearest
     to (core.documents.meant_statements), and what their documents say beside those or whole
-    (core.documents.given_rules), read of their files. Nothing when the read fails or is
-    late: the question is written without them, as before."""
+    (core.documents.given_rules), read of their files, but what an owner `declined`
+    (application.knowledge.declined_definitions). Nothing when the read fails or is late: the
+    question is written without them, as before."""
     from core.knowledge.rdf import concept_class, item_iri, table_class
     from core.query.intent import ancestors
 
@@ -357,6 +360,11 @@ def graph_rules(
         )
         if not items:
             return []
+        try:
+            out = declined(project_id)
+        except Exception as error:
+            log.warning("declined definitions of %s unread: %s", project_id, type(error).__name__)
+            return []
         until = time.monotonic() + deadline
         with span("graph.rules", tables=len(items)) as observed:
             try:
@@ -366,10 +374,11 @@ def graph_rules(
                 read = []
             found = [e for e in read if e.kind in RULE_KINDS][:RULES]
             try:
-                said = around(project_id, snapshot, tables, asked, found, until)
+                said = around(project_id, snapshot, tables, asked, found, until, out)
             except Exception as error:
                 log.warning("documents of %s unread: %s", project_id, type(error).__name__)
-                said = given_rules(snapshot, tables, [About(s) for s in found_sheets(found)])
+                about = [About(s) for s in found_sheets(found)]
+                said = given_rules(snapshot, tables, about, declined=out)
             observed["rules"] = len(said)
             observed["characters"] = sum(len(s["says"]) for s in said)
             observed["documents"] = len({s["document"] for s in said})
@@ -382,6 +391,7 @@ def graph_rules(
         asked: Sequence[str],
         found: list[DocumentEvidence],
         until: float,
+        out: Declined,
     ) -> list[dict[str, str]]:
         """What the documents of the statements `found`, and those of the question's own
         words and tables, say (given_rules): of one that was not opened, what was found."""
@@ -413,9 +423,8 @@ def graph_rules(
             places = [*words_said(snapshot, sheet), *near.get(i, ()), *first]
             placed.append(About(sheet, tuple(dict.fromkeys(places))))
         others = [opened[d.id] for d in every if d.id in opened and d.id not in order]
-        return given_rules(
-            snapshot, tables, placed, [s for s in others if not placed_elsewhere(snapshot, s)]
-        )
+        unplaced = [s for s in others if not placed_elsewhere(snapshot, s)]
+        return given_rules(snapshot, tables, placed, unplaced, out)
 
     def open_sheets(wanted: Sequence[Document], until: float) -> dict[str, Sheet]:
         """Each document's sheet, of those read in time."""

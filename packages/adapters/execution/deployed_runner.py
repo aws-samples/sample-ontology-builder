@@ -30,6 +30,7 @@ from application.analysis.deadlines import Overdue, question
 from application.documents.collection_store import RecentDocuments, VisibleDocuments
 from application.documents.field_dictionaries import FieldDictionaries
 from application.documents.source_knowledge import usable_claim_documents
+from application.knowledge.declined_definitions import DeclinedDefinitions
 from application.knowledge.document_definitions import pending as pending_definitions
 from application.knowledge.document_definitions import pending_revision, usable_documents
 from application.knowledge.knowledge_search import KnowledgeSearch
@@ -159,6 +160,7 @@ def deployed_runner(
                 visible_documents,
                 claims=partial(usable_claim_documents, expansion),
                 sheets=sheets,
+                declined=DeclinedDefinitions(expansion),
             )
             if settings.graph_reader_function_name
             else None

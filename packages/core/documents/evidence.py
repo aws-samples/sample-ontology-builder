@@ -62,6 +62,22 @@ class EvidenceRead(BaseModel):
     partial: bool = False
 
 
+class GivenRule(dict[str, str]):
+    """A document's statement as a question's writers read it (KnowledgeSnapshot.
+    _document_rules; core.documents.given_rules)."""
+
+    # Whether it is known to be of the question's tables: of what an entity linked to one is
+    # about, of a word whose definition reads one, or bearing on one of these.
+    of_tables: bool = True
+
+
+def of_tables(rule: dict[str, str]) -> bool:
+    """Whether the code may carry out what a statement given says by itself (a currency to
+    show amounts in, the day a month is counted back from): one known to be of the question's
+    tables. A writer weighs what the others are of; the code does not."""
+    return getattr(rule, "of_tables", True)
+
+
 class Asked(NamedTuple):
     # The instances' IRIs, the words, and the concepts the instances are of.
     entities: list[str]
