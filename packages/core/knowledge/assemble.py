@@ -495,6 +495,32 @@ def join_id(rel: Relationship) -> str:
     return f"{rel.child_table}->{rel.parent_table}:" + "+".join(p.child for p in rel.pairs)
 
 
+def measured_join(rel: Relationship, project_id: str, source_id: str) -> JoinKnowledge:
+    """A join with what its relationship measured of it."""
+    m = rel.measurement
+    return JoinKnowledge(
+        id=join_id(rel),
+        child_table=rel.child_table,
+        parent_table=rel.parent_table,
+        pairs=[(p.child, p.parent) for p in rel.pairs],
+        parent_conditions=[(c.column, c.value) for c in rel.parent_conditions],
+        cardinality="1:1" if rel.cardinality == "1:1" else "N:1",
+        inner_safe=bool(rel.inner_safe),
+        verification=rel.verification.model_copy(
+            update={"project_id": project_id, "source_id": source_id}
+        )
+        if rel.verification
+        else None,
+        coverage=measured_coverage(m.child_matched_rows, m.child_rows) if m else None,
+        parent_unique=(
+            m.max_rows_per_parent_key <= 1 if m and m.max_rows_per_parent_key is not None else None
+        ),
+        parent_repeats=(m.parent_duplicate_keys or 0) if m and near_unique(m) else 0,
+        aligned_on=(rel.aligned_on.child, rel.aligned_on.parent) if rel.aligned_on else None,
+        aligned_coverage=rel.aligned_coverage,
+    )
+
+
 def assemble(
     *,
     project_id: str,
@@ -522,44 +548,7 @@ def assemble(
         if rel.status != "join":
             continue
         conditions = [(c.column, c.value) for c in rel.parent_conditions]
-        joins.append(
-            JoinKnowledge(
-                id=join_id(rel),
-                child_table=rel.child_table,
-                parent_table=rel.parent_table,
-                pairs=[(p.child, p.parent) for p in rel.pairs],
-                parent_conditions=conditions,
-                cardinality="1:1" if rel.cardinality == "1:1" else "N:1",
-                inner_safe=bool(rel.inner_safe),
-                verification=rel.verification.model_copy(
-                    update={
-                        "project_id": project_id,
-                        "source_id": source_id,
-                    }
-                )
-                if rel.verification
-                else None,
-                coverage=measured_coverage(
-                    rel.measurement.child_matched_rows, rel.measurement.child_rows
-                )
-                if rel.measurement
-                else None,
-                parent_unique=(
-                    rel.measurement.max_rows_per_parent_key <= 1
-                    if rel.measurement and rel.measurement.max_rows_per_parent_key is not None
-                    else None
-                ),
-                parent_repeats=(
-                    rel.measurement.parent_duplicate_keys or 0
-                    if rel.measurement and near_unique(rel.measurement)
-                    else 0
-                ),
-                aligned_on=(rel.aligned_on.child, rel.aligned_on.parent)
-                if rel.aligned_on
-                else None,
-                aligned_coverage=rel.aligned_coverage,
-            )
-        )
+        joins.append(measured_join(rel, project_id, source_id))
         if conditions and len(rel.pairs) == 1:
             dictionary = profiles.get(rel.parent_table)
             code_column = rel.pairs[0].parent

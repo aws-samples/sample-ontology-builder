@@ -35,10 +35,12 @@ from core.analysis.link_relationships import (
 )
 from core.analysis.link_struct_keys import struct_keys
 from core.analysis.unseen import absent_problem, flagged_values, unseen_values
+from core.knowledge.assemble import measured_join
 from core.knowledge.concepts import uniqueness_candidates
 from core.knowledge.edit import EditError, check_denominator, check_metric
 from core.knowledge.model import (
     ColumnKnowledge,
+    JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
     TableKnowledge,
@@ -911,8 +913,8 @@ def verify_edited(
 
 # A join published before at least this share of its child rows found is held when a
 # re-analysis would leave it unconfirmed. Inner-safe or not: a share this high not
-# inner-safe was read on a bounded part of its child (link.discover sets it so), and
-# the join keeps its flag, read as an outer join, as when it was published.
+# inner-safe was read on a bounded part of its child (link.discover sets it so). Held for
+# what it found then, it says what is found now (_measured_again).
 HELD_JOIN_COVERAGE = 0.99
 # One left unconfirmed for what its name does not say, or not of which of several parents, is
 # held by its values as they are now: by this share of the rows naming a key, as measured
@@ -921,18 +923,43 @@ HELD_JOIN_FOUND = 0.9
 UNNAMED = frozenset({LOW_CARDINALITY_PARENT, SHORT_NAME, CODES_ALONE, PARENTS_ALIKE})
 
 
+def _measured_again(
+    join: JoinKnowledge, rel: Relationship, snapshot: KnowledgeSnapshot
+) -> JoinKnowledge:
+    """A held join saying of itself what this analysis measured, as one it confirms does
+    (assemble.measured_join): rows that found their parent when it was published may find
+    none now, and a query or a foreign key told to Ontop goes by its coverage. The days two
+    daily tables are paired on are measured of a confirmed join alone (link_dates.align):
+    these stay as published."""
+    now = measured_join(rel, snapshot.project_id, snapshot.table(join.child_table).source_id)
+    proof, before = now.verification, join.verification
+    if join.aligned_on and proof is not None:
+        days = before.aligned_days if before else []
+        proof = proof.model_copy(update={"aligned_days": days}) if days else before
+    return join.model_copy(
+        update={
+            "cardinality": now.cardinality,
+            "inner_safe": now.inner_safe,
+            "coverage": now.coverage,
+            "parent_unique": now.parent_unique,
+            "parent_repeats": now.parent_repeats,
+            "verification": proof,
+        }
+    )
+
+
 def hold_published_joins(
     snapshot: KnowledgeSnapshot,
     previous: KnowledgeSnapshot | None,
     relationships: Sequence[Relationship],
 ) -> tuple[KnowledgeSnapshot, dict[str, list[str]]]:
     """A join `previous` published, single-column, that this analysis leaves unconfirmed (one
-    of its pairs, said why) stays published as it was: a rule of the link stage changing is no
-    reason to lose it. It covered HELD_JOIN_COVERAGE of its child rows, or is unconfirmed for
-    want of a name (UNNAMED) and found again as `relationships` measured it
-    (HELD_JOIN_FOUND). Its unconfirmed pair stays beside it, its reason saying what the stage
-    now thinks, for a person to approve dropping it. Returned with the joins held, by
-    reason (join ids)."""
+    of its pairs, said why) stays published: a rule of the link stage changing is no reason to
+    lose it. It covered HELD_JOIN_COVERAGE of its child rows, or is unconfirmed for want of a
+    name (UNNAMED) and found again as `relationships` measured it (HELD_JOIN_FOUND). What it
+    says of itself is what they measured (_measured_again), and as published where they did
+    not. Its unconfirmed pair stays beside it, its reason saying what the stage now thinks,
+    for a person to approve dropping it. Returned with the joins held, by reason (join ids)."""
     if previous is None:
         return snapshot, {}
     have = {(j.child_table, j.parent_table, tuple(j.pairs)) for j in snapshot.joins}
@@ -941,18 +968,20 @@ def hold_published_joins(
         (p.table, p.other_table, ((p.column, p.other_column),)): p.reason
         for p in snapshot.unconfirmed_pairs
     }
-    found = {
-        (r.child_table, r.parent_table, tuple((p.child, p.parent) for p in r.pairs)): (
-            r.measurement.named_containment
-        )
+    measured = {
+        (r.child_table, r.parent_table, tuple((p.child, p.parent) for p in r.pairs)): r
         for r in relationships
         if r.measurement is not None and not r.parent_conditions
     }
+
+    def found(rel: Relationship | None) -> float:
+        return rel.measurement.named_containment if rel and rel.measurement else 0.0
+
     held: dict[str, list[str]] = {}
     joins = list(snapshot.joins)
     for join in previous.joins:
         signature = (join.child_table, join.parent_table, tuple(join.pairs))
-        reason = unconfirmed.get(signature)
+        reason, rel = unconfirmed.get(signature), measured.get(signature)
         if (
             reason is None
             or signature in have
@@ -960,7 +989,7 @@ def hold_published_joins(
             or join.parent_conditions
             or not (
                 (join.coverage or 0.0) >= HELD_JOIN_COVERAGE
-                or (reason in UNNAMED and found.get(signature, 0.0) >= HELD_JOIN_FOUND)
+                or (reason in UNNAMED and found(rel) >= HELD_JOIN_FOUND)
             )
         ):
             continue
@@ -969,6 +998,6 @@ def hold_published_joins(
             join.parent_table, set()
         ):
             continue
-        joins.append(join)
+        joins.append(_measured_again(join, rel, snapshot) if rel else join)
         held.setdefault(reason, []).append(join.id)
     return snapshot.model_copy(update={"joins": joins}), held

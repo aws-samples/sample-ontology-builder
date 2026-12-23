@@ -308,7 +308,7 @@ The scan budget is a reference line for how much data one analysis scans. Every 
 | A published metric | Keeps its definition, unless it was published as `invalid`: then the new reading replaces it. A model does not answer the same way twice, and a metric must not change its meaning because the analysis ran again |
 | A different definition of a published metric | Kept beside it as a proposal once two consecutive successful analyses find it, unless a person declined that definition before. Only metrics that are new are added outright |
 | A published concept | Keeps its name. A new name for the same columns becomes a synonym |
-| A published single-column join that this run leaves unconfirmed | Stays published if it covered at least 99% of its child rows, or, where the only doubt is that the column's name does not say which table it refers to, if at least 90% of the rows that hold a value still find their parent. The doubt is kept beside it for a person to decide |
+| A published single-column join that this run leaves unconfirmed | Stays published if it covered at least 99% of its child rows, or, where the only doubt is that the column's name does not say which table it refers to, if at least 90% of the rows that hold a value still find their parent. Its coverage is the one this run measured. The doubt is kept beside it for a person to decide |
 | People's edits | Applied again over the new analysis. An edit that no longer applies is skipped and named on the run (`skipped_edits`) |
 
 By the rule under [Publish](#publish), a re-analysis that changes only measurements becomes active by itself, and one that changes meaning waits as a candidate.

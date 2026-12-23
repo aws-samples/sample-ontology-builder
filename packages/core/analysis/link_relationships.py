@@ -454,10 +454,11 @@ def one_parent_per_column(
     directed declaration names (a column comment, a structural link: `directed`; a key
     note pairing peers is no direction), else the one whose key has the child's own name
     (purchase_order_id of the order header: "order" of work_order is the end of the name,
-    not what it names), else the one the child is named after (vendor_id of vendor) or by
-    the word its key is (to_vnd, of vendor.vnd_cd), else
-    one whose key is its table's own row key (_record_id, id) where others' are not, else the
-    one its name agrees with: the others are
+    not what it names), else the one the child is named after (vendor_id of vendor), else
+    one whose key is its table's own row key (_record_id, id) where others' are not, else
+    the one whose key's word the child says (to_vnd, of vendor.vnd_cd): a short word may be
+    another's too (dep_prt, of port.port_no, where a part's key is prt_no), so a key named
+    after its own table tells first. Else the one its name agrees with: the others are
     unconfirmed (PARENT_NAMED_ELSEWHERE). Nothing telling them apart, none is picked
     (PARENTS_ALIKE: an uploader id held by three user tables)."""
     by = {(c.table_id, c.name): c for c in columns}
@@ -520,7 +521,6 @@ def one_parent_per_column(
         return (
             _named_after(pair.child, table)
             or (parent is not None and names_table_key(pair.child, parent))
-            or says_its_word(rel)
             # Named in short by its table (reclink of recommendations), not only by a
             # column's name (a record's rectrace).
             or abbreviated_reference(
@@ -575,7 +575,7 @@ def one_parent_per_column(
         if len(groups) < 2:
             continue
         alive = groups
-        for test in (declared, same_name, named_for, row_key, agrees):
+        for test in (declared, same_name, named_for, row_key, says_its_word, agrees):
             kept = [s for s in alive if any(test(r) for r in s)]
             if kept and len(kept) < len(alive):
                 alive = kept

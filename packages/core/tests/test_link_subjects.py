@@ -30,7 +30,9 @@ from core.analysis.link_relationships import (
     Measurement,
     Pair,
     Relationship,
+    judge,
 )
+from core.knowledge.assemble import measured_join
 from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
@@ -39,6 +41,7 @@ from core.knowledge.model import (
     UnconfirmedPair,
 )
 from core.knowledge.verify import HELD_JOIN_COVERAGE, hold_published_joins
+from core.query.join_contract import JoinVerification
 
 DEVICES = 600
 
@@ -248,7 +251,7 @@ def test_a_join_left_unconfirmed_for_its_name_is_held_by_what_it_finds_now(reaso
     ]
     held, report = hold_published_joins(fresh, previous, again)
     assert report == {reason: ["ended", "half_empty", "a_code_dropped"]}
-    assert held.joins == previous.joins[:3]
+    assert [j.id for j in held.joins] == report[reason]
     # Another rule's doubt is not its name's: held by its coverage alone, as before.
     doubted = fresh.model_copy(
         update={
@@ -259,6 +262,74 @@ def test_a_join_left_unconfirmed_for_its_name_is_held_by_what_it_finds_now(reaso
         }
     )
     assert hold_published_joins(doubted, previous, again)[1] == {}
+
+
+@pytest.mark.parametrize("reason", [SHORT_NAME, PARENT_NAMED_ELSEWHERE])
+@pytest.mark.parametrize(
+    ("found", "repeated", "whole", "safe"),
+    [
+        (1000, 0, True, True),
+        (960, 0, True, True),
+        (750, 0, True, False),
+        (750, 3, True, False),
+        (960, 0, False, False),
+    ],
+)
+def test_a_held_join_says_of_itself_what_is_found_now(found, repeated, whole, safe, reason):
+    """Every log found its device when the join was published; since, some name one no longer
+    listed, a device is listed twice, or a part of the logs is all that was read. A join this
+    analysis confirms would say so: a held one left at 1.0, inner-safe, told Ontop of a
+    foreign key that is none. Its days, measured of a confirmed join alone, stay."""
+    [previous, fresh] = published_and_again([("devices", 1.0)], {"devices": reason})
+    proof = JoinVerification(
+        signature="deviceid", measured_at=datetime.now(UTC), project_id="p", source_id="s"
+    )
+    before = previous.joins[0].model_copy(
+        update={
+            "parent_unique": True,
+            "aligned_on": ("dt", "dt"),
+            "aligned_coverage": 1.0,
+            "verification": proof.model_copy(
+                update={"all_child_rows_matched": True, "aligned_days": ["20261201"]}
+            ),
+        }
+    )
+    rel = Relationship(
+        child_table="db.logs",
+        parent_table="db.devices",
+        pairs=[Pair(child="deviceid", parent="id")],
+        evidence=[],
+        verification=proof.model_copy(
+            update={"child_sampled": not whole, "parent_partition": {"dt": "20261224"}}
+        ),
+    )
+    judge(
+        rel,
+        Measurement(
+            child_rows=1000,
+            parent_rows=100,
+            child_matched_rows=found,
+            parent_matched_rows=100,
+            joined_rows=found,
+            max_parent_rows_per_child_key=1,
+            max_child_rows_per_parent_key=100,
+            child_null_key_rows=1000 - found,
+            max_rows_per_parent_key=2 if repeated else 1,
+            parent_duplicate_keys=repeated,
+        ),
+    )
+    rel.inner_safe = rel.inner_safe and whole  # as link.discover leaves a bounded read
+    previous = previous.model_copy(update={"joins": [before]})
+    [held] = hold_published_joins(fresh, previous, [rel])[0].joins
+    fresh_join = measured_join(rel, "p", "s")
+    assert (held.coverage, held.inner_safe) == (found / 1000, safe)
+    assert held.parent_unique is not bool(repeated)
+    days = {"aligned_on": before.aligned_on, "aligned_coverage": before.aligned_coverage}
+    assert held.verification is not None and held.verification.aligned_days == ["20261201"]
+    assert held.model_copy(update={"id": fresh_join.id}) == fresh_join.model_copy(
+        update={**days, "verification": held.verification}
+    )
+    assert held.verification.model_copy(update={"aligned_days": []}) == fresh_join.verification
 
 
 def test_a_log_joins_both_device_tables_one_row_to_one_on_another_key():
