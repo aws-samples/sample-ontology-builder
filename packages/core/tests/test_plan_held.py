@@ -1377,7 +1377,13 @@ def test_row_figure_alone_inherits_its_definition_table_without_changing_the_req
     from core.query.spec import InnerQuery, Measure
 
     d = score()
-    ref = Measure(label="Risk", aggregation="avg", expression=Expression(definition=d.id))
+    ref = Measure(
+        label="Risk",
+        aggregation="avg",
+        expression=Expression(definition=d.id),
+        decimals=2,
+        stated=[0],
+    )
     spec = QuerySpec(answerable=True, measures=[ref])
     full = placed(spec, {d.id: d}).spec
     assert not ref.table
@@ -1404,3 +1410,55 @@ def test_row_figure_alone_inherits_its_definition_table_without_changing_the_req
     ]:
         changed = spec.model_copy(update={"measures": [m]})
         assert placed(changed, {d.id: d}).spec.measures[0].table == m.table
+
+
+def test_comparison_and_root_keep_each_operands_canonical_route():
+    from core.query.spec import ColumnRef, ColumnsCompared
+
+    left = ColumnRef(table="bank.cost", column="amount", via=["paid"])
+    right = ColumnRef(table="bank.cost", column="amount", via=["due"])
+    comparison = ConditionTree(columns=ColumnsCompared(column=left, op=">", other=right))
+    a, b = Expression(column=left), Expression(column=right)
+    assert canonical(comparison) == ("columns", canonical(a), ">", canonical(b))
+    assert canonical(Expression(sqrt=a)) == ("sqrt", canonical(a))
+    assert canonical(Expression(sqrt=a)) != canonical(Expression(sqrt=b))
+
+
+def test_held_ratio_reuses_the_existing_input_even_with_its_own_presentation_and_evidence():
+    from core.query.spec import Derived, Measure
+
+    total = Measure(label="Total", table=RISK.id, aggregation="sum", column="behaviour")
+    baseline = total.model_copy(update={"label": "Baseline", "column": "relation"})
+    ratio = Measure(label="Ratio", derive=Derived(op="ratio", of=0, other=1))
+    h = HeldDefinition(
+        id="doc:ratio",
+        term="Rate",
+        kind="measures",
+        table=RISK.id,
+        whole=True,
+        words="Total divided by baseline",
+        measures=[total, baseline, ratio],
+    )
+    existing = total.model_copy(update={"label": "Shown total", "decimals": 1, "stated": [0]})
+    request = Measure(label="Rate", definition=h.id, decimals=2)
+    spec = QuerySpec(answerable=True, measures=[existing, request])
+    full = placed(spec, {h.id: h}).spec
+    assert len(full.measures) == 3
+    assert full.measures[0] == existing
+    assert full.measures[1].derive == Derived(op="ratio", of=0, other=2)
+    assert full.measures[2].column == baseline.column
+    assert collapsed(full) == spec
+
+
+def test_placement_reports_each_missing_and_misused_reference_without_committing_part_of_it():
+    from core.query.spec import Measure
+
+    d = score()
+    keys = ["doc:first", d.id, "doc:second"]
+    request = QuerySpec(
+        answerable=True, measures=[Measure(label=key, definition=key) for key in keys]
+    )
+    result = placed(request, {d.id: d})
+    assert result.unknown == ("doc:first", "doc:second")
+    assert result.misplaced == (d.id,)
+    assert result.spec == request

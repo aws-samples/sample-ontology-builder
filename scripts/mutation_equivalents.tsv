@@ -313,7 +313,7 @@ V	held	_group	flat += list(cast(tuple[Hashable, ...], item[1]))	flat += list(cas
 V	held	_held_shapes	frozenset(cast(tuple[Hashable, ...], shape[1]))	frozenset(cast(None, shape[1]))	typing.cast returns its value as it is, whatever type it names
 V	held	_lists_matched	return cast(QuerySpec, matched(spec, False))	return cast(None, matched(spec, False))	typing.cast returns its value as it is, whatever type it names
 V	held	applied_over	return cast(QuerySpec, _rewritten(spec, f))	return cast(None, _rewritten(spec, f))	typing.cast returns its value as it is, whatever type it names
-V	held	collapsed	return cast(T, _rewritten(spec, f))	return cast(None, _rewritten(spec, f))	typing.cast returns its value as it is, whatever type it names
+V	held	collapsed	return cast(T, _rewritten(_measures_rewritten(spec, _without_calculations), f))	return cast(None, _rewritten(_measures_rewritten(spec, _without_calculations), f))	typing.cast returns its value as it is, whatever type it names
 V	held	hand_written	out = cast(QuerySpec, _rewritten(_lists_matched(spec, conditions), f))	out = cast(None, _rewritten(_lists_matched(spec, conditions), f))	typing.cast returns its value as it is, whatever type it names
 V	held	minted	cast(BaseModel, figure if figure is not None else condition), snapshot.table_aliases	cast(None, figure if figure is not None else condition), snapshot.table_aliases	typing.cast returns its value as it is, whatever type it names
 V	held	minted	figure=cast(Expression, structure) if kind == "figure" else None,	figure=cast(None, structure) if kind == "figure" else None,	typing.cast returns its value as it is, whatever type it names
@@ -321,7 +321,7 @@ V	held	minted	condition=cast(Condition | ConditionTree, structure) if kind == "c
 V	held	parts_of	role=cast(Any, role),	role=cast(None, role),	typing.cast returns its value as it is, whatever type it names
 V	held	parts_of	op=cast(Any, m.op),	op=cast(None, m.op),	typing.cast returns its value as it is, whatever type it names
 V	held	placed	spec = cast(QuerySpec, _rewritten(spec, taken_out))	spec = cast(None, _rewritten(spec, taken_out))	typing.cast returns its value as it is, whatever type it names
-V	held	placed	out = cast(QuerySpec, _expanded(spec, held, (), found))	out = cast(None, _expanded(spec, held, (), found))	typing.cast returns its value as it is, whatever type it names
+V	held	placed	out = cast(QuerySpec, _expanded(out, held, (), found))	out = cast(None, _expanded(out, held, (), found))	typing.cast returns its value as it is, whatever type it names
 V	held	_held_shapes	if d.kind == "condition"	if (d.kind == "condition") or True	a figure's operands are never read: hand_written reads h.operands of the conditions only (of a figure its shape, columns and numbers), and _operand of a figure's case conditions refuses nothing
 V	held	_lists_matched	items = [matched(x, tree) for x in value]	items = [matched(x, None) for x in value]	the flag a list passes reaches only its items: a model reads its fields' own (_TREE_FIELDS), a scalar none, and no field of a spec is a list of lists
 V	held	_lists_matched	return cast(QuerySpec, matched(spec, False))	return cast(QuerySpec, matched(spec, None))	the top value is a QuerySpec, a model: it reads its fields' own flags (_TREE_FIELDS), never the one it is given
