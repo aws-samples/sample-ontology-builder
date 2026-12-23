@@ -622,6 +622,7 @@ def _documents() -> DocumentPipeline:
         tier_models=settings.document_tier_models,
         about_model=settings.document_about_model,
         document_calculations=settings.document_calculations,
+        document_bearings=settings.document_bearings,
         knowledge_lookup=lambda snapshot, text, kinds: _knowledge_lookup().lookup(
             snapshot, text, kinds, size=8
         ),

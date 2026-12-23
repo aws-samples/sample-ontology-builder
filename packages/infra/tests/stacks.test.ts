@@ -127,7 +127,7 @@ beforeAll(() => {
   // An install with an ID, as a CloudShell one is (KNORIA_INSTALL_ID): main.ts gives it no
   // local origin; its remote MCP is on, as every install's is by default.
   const configured = withSettings(
-    { ...ANSWERING, KNORIA_DOCUMENT_CALCULATIONS: '0' },
+    { ...ANSWERING, KNORIA_DOCUMENT_CALCULATIONS: '0', KNORIA_DOCUMENT_BEARINGS: '0' },
     () =>
       new AppStack(cdk, 'Configured', {
         ...props,
@@ -685,13 +685,16 @@ describe('app', () => {
     },
   );
 
-  test('document calculations default on and can be disabled on the analysis worker', () => {
-    const setting = (id: string, template: Template) =>
-      lambdaNamed(id, template)[1].Properties.Environment.Variables.KNORIA_DOCUMENT_CALCULATIONS;
-    expect(setting('AnalysisWorker', app)).toBe('1');
-    expect(setting('AnalysisWorker', configuredApp)).toBe('0');
-    expect(setting('ApiFunction', app)).toBeUndefined();
-  });
+  test.each(['KNORIA_DOCUMENT_CALCULATIONS', 'KNORIA_DOCUMENT_BEARINGS'])(
+    '%s defaults on and can be disabled on the analysis worker',
+    (name) => {
+      const setting = (id: string, template: Template) =>
+        lambdaNamed(id, template)[1].Properties.Environment.Variables[name];
+      expect(setting('AnalysisWorker', app)).toBe('1');
+      expect(setting('AnalysisWorker', configuredApp)).toBe('0');
+      expect(setting('ApiFunction', app)).toBeUndefined();
+    },
+  );
 
   test('what only answering a question reads is set where one is answered, never on the API', () => {
     const answers = [

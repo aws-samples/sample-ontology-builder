@@ -16,6 +16,8 @@ from application.documents.document_store import (
     save_analysis,
 )
 from application.documents.entity_links import links_key
+from application.documents.statement_bearings import bearings_key
+from core.documents.bearings import Bearing, DocumentBearings
 from core.documents.evidence_index import graph_membership
 from core.documents.links import DocumentLinks, Link
 from core.documents.model import (
@@ -249,14 +251,92 @@ def test_a_sheet_is_read_once_a_window_and_again_for_a_new_analysis_or_new_links
     files.get_json = lambda key: opened.append(key) or keep(key)  # type: ignore[method-assign]
     now = [0.0]
     sheets = KeptSheets(files, clock=lambda: now[0])
-    assert sheets.sheet(document) is sheets.sheet(document) and len(opened) == 2
+    assert sheets.sheet(document) is sheets.sheet(document) and len(opened) == 3
     # Judged again: another receipt, whatever the window.
     linked_again = published(files, 0, ORDER)
     assert sheets.sheet(linked_again).said[0].text == ORDER[2]
     now[0] = KeptSheets.SECONDS
     opened.clear()
     sheets.sheet(document)
-    assert len(opened) == 2
+    assert len(opened) == 3
+
+
+def handbook(files: InMemoryDocumentFiles) -> Document:
+    """A handbook past what a question is given, of no table anyone linked: figures of
+    pages of prose, a rule of one of them, a rule of all, and what each bears on."""
+    page = " It is described at length." * 60
+    said = [
+        ("metric", "On-time percentage", f"Loans back by their due day over completed ones.{page}"),
+        *(("metric", f"Figure {i}", f"Kilometres driven by van {i}.{page}") for i in range(12)),
+        ("rule", "", "A second scan moves nothing."),
+        ("rule", "", "Days are counted in UTC."),
+        ("rule", "", "Vans are washed on Mondays."),
+    ]
+    document = Document(
+        id="book",
+        project_id="p",
+        name="handbook.md",
+        media_type="text/markdown",
+        uploaded_by="u",
+        uploaded_at=NOW,
+        analysis_version=1,
+    )
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id="book",
+        version=1,
+        created_at=NOW,
+        model="synthetic",
+        prompt_version="test",
+        statements=[
+            DocumentStatement(
+                id=f"s{i}",
+                kind=kind,
+                term=term,
+                text=text,
+                evidence=Evidence(segment=i, start=0, end=len(text), quote=text),
+            )
+            for i, (kind, term, text) in enumerate(said)
+        ],
+    )
+    save_analysis(files, analysis)
+    bears = DocumentBearings(
+        project_id="p",
+        document_id="book",
+        analysis_version=1,
+        model="synthetic",
+        created_at=NOW,
+        bearings=[
+            Bearing(statement="s13", on=["s0"], role="once"),
+            Bearing(statement="s14", every=True, role="date"),
+            Bearing(statement="s15"),
+        ],
+    )
+    files.put_json(bearings_key("p", "book", 1), bears.model_dump_json())
+    graph = document_graph(document, analysis, set(), "ko", None, SNAPSHOT)
+    return document.model_copy(update={"evidence_index": graph_membership(graph, "p", "book", 1)})
+
+
+def test_a_question_saying_no_name_of_a_handbook_is_given_the_figure_it_means_with_its_rules():
+    files = InMemoryDocumentFiles()
+    rules = graph_rules("reader", listing(handbook(files)), sheets=KeptSheets(files), call=refused)
+    asked = "How many loans came back by the day they were due, per branch?"
+    given = {r["says"].split(".")[0]: r for r in rules("p", SNAPSHOT, ["dw.orders"], [asked])}
+    assert given["Loans back by their due day over completed ones"]["about"] == "On-time percentage"
+    assert given["A second scan moves nothing"]["bears_on"] == "On-time percentage"
+    assert given["Days are counted in UTC"]["bears_on"] == "everything this document defines"
+    # Known to bear on nothing it defines, and the document is too long to give whole.
+    assert "Vans are washed on Mondays" not in given
+    # Nothing asked, nothing it is known to be about: too long to be given for its own sake.
+    assert rules("p", SNAPSHOT, ["dw.orders"]) == []
+
+
+def test_a_document_of_other_tables_is_not_given_for_the_words_it_shares():
+    files = InMemoryDocumentFiles()
+    documents = listing(published(files, 0, VENDOR), published(files, 1, ORDER))
+    rules = graph_rules("reader", documents, sheets=KeptSheets(files), call=refused)
+    said = [r["says"] for r in rules("p", SNAPSHOT, ["dw.orders"], ["신용등급 4등급"])]
+    assert said == [ORDER[2]]
 
 
 def test_the_sheets_held_are_bounded(monkeypatch):

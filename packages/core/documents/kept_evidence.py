@@ -11,6 +11,7 @@ order of their own: by what was asked, first things first, then as the documents
 from collections.abc import Sequence
 from typing import Any, NamedTuple
 
+from core.documents.bearings import DocumentBearings
 from core.documents.evidence import TEXTS
 from core.documents.model import DocumentAnalysis
 from core.documents.rdf import document_node, entity_nodes
@@ -44,6 +45,12 @@ class Sheet(NamedTuple):
     names: dict[str, tuple[str, ...]]
     # The links taken: (the entity's node, the knowledge item's kind and id).
     links: tuple[tuple[str, str, str], ...]
+    # What bears on what (core.documents.bearings), by the places of the statements: a thing
+    # defined with one that bears on it, those that bear on everything defined, and those
+    # whose bearing was read at all.
+    bears: tuple[tuple[int, int], ...] = ()
+    every: tuple[int, ...] = ()
+    read: frozenset[int] = frozenset()
 
 
 class Wanted(NamedTuple):
@@ -55,9 +62,17 @@ class Wanted(NamedTuple):
     items: Sequence[str] = ()
 
 
-def sheet_of(name: str, analysis: DocumentAnalysis, links: Any | None) -> Sheet:
-    """The sheet of `analysis` and its `links` (core.documents.links.DocumentLinks)."""
+def sheet_of(
+    name: str,
+    analysis: DocumentAnalysis,
+    links: Any | None,
+    bearings: DocumentBearings | None = None,
+) -> Sheet:
+    """The sheet of `analysis`, its `links` (core.documents.links.DocumentLinks) and what its
+    rules bear on, each where it was read."""
     doc = document_node(analysis.project_id, analysis.document_id)
+    at = {s.id: i for i, s in enumerate(analysis.statements)}
+    known = [b for b in (bearings.bearings if bearings else []) if b.statement in at]
     nodes = {k: str(v) for k, v in entity_nodes(analysis.project_id, doc, analysis, links).items()}
     names: dict[str, tuple[str, ...]] = {}
     for entity in analysis.entities:
@@ -86,6 +101,9 @@ def sheet_of(name: str, analysis: DocumentAnalysis, links: Any | None) -> Sheet:
             for link in (links.links if links is not None else [])
             if link.status == "accepted" and link.entity in nodes
         ),
+        bears=tuple((at[of], at[b.statement]) for b in known for of in b.on if of in at),
+        every=tuple(at[b.statement] for b in known if b.every),
+        read=frozenset(at[b.statement] for b in known),
     )
 
 

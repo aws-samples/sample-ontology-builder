@@ -20,6 +20,7 @@ from typing import Any, NamedTuple
 from adapters.execution import lambdas
 from application.documents.document_store import DocumentRepository, JsonFiles, load_analysis
 from application.documents.entity_links import load_links
+from application.documents.statement_bearings import load_bearings
 from application.questions.evidence import Evidence
 from core.documents.evidence import (
     CANDIDATES,
@@ -42,6 +43,7 @@ from core.documents.given_rules import (
     words_said,
 )
 from core.documents.kept_evidence import Sheet, Wanted, kept_rows, sheet_of
+from core.documents.meant_statements import meant
 from core.documents.model import Document
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.execution_trace import in_context, span
@@ -61,10 +63,11 @@ KEPT_DOCUMENTS = 64
 
 
 class KeptSheets:
-    """What each published document says, read from its kept analysis and links and held
-    SECONDS: a question reads its documents for its rules and again for its evidence, and
-    the next question of the conversation too. A sheet is one analysis version's under one
-    membership receipt; links judged again under the same receipt are read past the window."""
+    """What each published document says, read from its kept analysis, its links and what its
+    rules bear on, and held SECONDS: a question reads its documents for its rules and again
+    for its evidence, and the next question of the conversation too. A sheet is one analysis
+    version's under one membership receipt; links judged again under the same receipt are
+    read past the window."""
 
     SECONDS = 60.0
     MOST = 256
@@ -84,7 +87,7 @@ class KeptSheets:
         if held is not None and now - held[0] < self.SECONDS:
             return held[1]
         at = (self._files, document.project_id, document.id, version)
-        found = sheet_of(document.name, load_analysis(*at), load_links(*at))
+        found = sheet_of(document.name, load_analysis(*at), load_links(*at), load_bearings(*at))
         with self._lock:
             self._held[key] = (now, found)
             self._held.move_to_end(key)
@@ -308,10 +311,11 @@ def graph_rules(
     sheets: KeptSheets | None = None,
     call: Callable[..., Any] = lambdas.call,
     deadline: float = RULES_DEADLINE,
-) -> Callable[[str, KnowledgeSnapshot, list[str]], list[dict[str, str]]]:
+) -> Callable[[str, KnowledgeSnapshot, list[str], Sequence[str]], list[dict[str, str]]]:
     """What the documents state about `tables` (the question's, best first): the statements
     about a document entity linked to one of them or a column of one (core.documents.links),
-    rules and definitions alone, and what their documents say beside those or whole
+    rules and definitions alone, those that define what the question's words come nearest
+    to (core.documents.meant_statements), and what their documents say beside those or whole
     (core.documents.given_rules), read of their files. Nothing when the read fails or is
     late: the question is written without them, as before."""
     from core.knowledge.rdf import concept_class, item_iri, table_class
@@ -322,7 +326,7 @@ def graph_rules(
     )
 
     def rules(
-        project_id: str, snapshot: KnowledgeSnapshot, tables: list[str]
+        project_id: str, snapshot: KnowledgeSnapshot, tables: list[str], asked: Sequence[str] = ()
     ) -> list[dict[str, str]]:
         known = {t.id for t in snapshot.tables}
         tables = [t for t in tables if t in known]
@@ -362,7 +366,7 @@ def graph_rules(
                 read = []
             found = [e for e in read if e.kind in RULE_KINDS][:RULES]
             try:
-                said = around(project_id, snapshot, tables, found, until)
+                said = around(project_id, snapshot, tables, asked, found, until)
             except Exception as error:
                 log.warning("documents of %s unread: %s", project_id, type(error).__name__)
                 said = given_rules(snapshot, tables, [About(s) for s in found_sheets(found)])
@@ -375,6 +379,7 @@ def graph_rules(
         project_id: str,
         snapshot: KnowledgeSnapshot,
         tables: list[str],
+        asked: Sequence[str],
         found: list[DocumentEvidence],
         until: float,
     ) -> list[dict[str, str]]:
@@ -392,6 +397,10 @@ def graph_rules(
         about = [by_id[i] for i in order if i in by_id][:KEPT_DOCUMENTS]
         every = available if len(available) <= EVERY_DOCUMENT else about
         opened = open_sheets(every, until)
+        near = meant(asked, [opened[d.id] for d in every if d.id in opened])
+        # One nothing ties to these tables, or to any, that says what the question's words
+        # come near to is about it too: after those that are tied to them.
+        order += [i for i in near if i not in order and not placed_elsewhere(snapshot, opened[i])]
         placed = []
         for i in order:
             if (sheet := opened.get(i)) is None:
@@ -400,9 +409,9 @@ def graph_rules(
             at = {(s.segment, s.text): place for place, s in enumerate(sheet.said)}
             held = apart[i].said if i in apart else ()
             first = [at[one] for s in held if (one := (s.segment, s.text)) in at]
-            placed.append(
-                About(sheet, tuple(dict.fromkeys([*first, *words_said(snapshot, sheet)])))
-            )
+            # What the question names, then what it is near to, then what is of its tables.
+            places = [*words_said(snapshot, sheet), *near.get(i, ()), *first]
+            placed.append(About(sheet, tuple(dict.fromkeys(places))))
         others = [opened[d.id] for d in every if d.id in opened and d.id not in order]
         return given_rules(
             snapshot, tables, placed, [s for s in others if not placed_elsewhere(snapshot, s)]

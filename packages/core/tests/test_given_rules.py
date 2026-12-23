@@ -1,6 +1,6 @@
 """What a question is given of its documents' statements: each document about its tables
-whole where that is short enough, the statements found and the rules beside them of a longer
-one, and those nothing places only where they all fit."""
+whole where that is short enough, the statements found with all they are computed with and the
+rules of everything of a longer one, and those nothing places only where they all fit."""
 
 from datetime import UTC, datetime
 
@@ -8,7 +8,9 @@ import pytest
 
 from core.documents import given_rules as module
 from core.documents.given_rules import (
+    EVERYTHING_DEFINED,
     About,
+    computed_with,
     documents_defining,
     found_sheets,
     given_rules,
@@ -152,7 +154,8 @@ def test_a_metric_a_term_and_a_concept_are_of_the_tables_they_read(kind, item):
 
 
 def long(count: int, *, words_of=lambda i: "", kind_of=lambda i: "rule", gap: int = 400) -> Sheet:
-    """A document past what a question is given: statements of a hundred characters."""
+    """A document of statements of a hundred characters: past what a question is given at
+    MOST_CHARACTERS / 100 of them."""
     return sheet(
         "book",
         *(
@@ -163,7 +166,7 @@ def long(count: int, *, words_of=lambda i: "", kind_of=lambda i: "rule", gap: in
 
 
 def test_of_a_long_document_the_statements_found_and_the_rules_beside_them_are_given():
-    book = long(100, words_of=lambda i: "word" if i == 21 else "")
+    book = long(200, words_of=lambda i: "word" if i == 21 else "")
     given = given_rules(snapshot(), ["dw.loans"], [About(book, (20, 60))])
     # Up to BESIDE away on either side; a definition of another word is not beside it.
     beside = [17, 18, 19, 20, 22, 23, *range(57, 64)]
@@ -179,20 +182,146 @@ def test_the_nearest_rules_are_given_first_where_not_all_fit(monkeypatch):
 
 
 def test_a_fact_is_given_with_its_whole_document_alone():
-    book = long(100, kind_of=lambda i: "fact" if i == 20 else "rule")
+    book = long(200, kind_of=lambda i: "fact" if i == 20 else "rule")
     assert given_rules(snapshot(), ["dw.loans"], [About(book, (20,))]) == []
 
 
 def test_rules_on_another_page_are_not_beside():
     pages = sheet(
         "book",
-        *(said("a".ljust(3_100, "x"), segment=i, start=0) for i in range(2)),
+        *(said("a".ljust(6_100, "x"), segment=i, start=0) for i in range(2)),
         said("b", segment=1, start=module.BESIDE),
         said("c", segment=1, start=module.BESIDE + 1),
     )
     assert [w[0] for w in words(given_rules(snapshot(), ["dw.loans"], [About(pages, (1,))]))] == [
         "a",
         "b",
+    ]
+
+
+def handbook(pad: int = 0) -> Sheet:
+    """A handbook of two figures: a rule of everything on its first page, one of each figure
+    pages from it, and a word one of them is built on."""
+    filler = "x" * pad
+    return Sheet(
+        "book",
+        "book.md",
+        (
+            said("Days are counted in UTC.", segment=0),
+            said("A completed loan has been scanned.", "definition", word="Completed loan"),
+            said(f"Timely returns over completed loans. {filler}", "metric", word="On-time rate"),
+            said(f"Fines charged. {filler}", "metric", word="Fine total", segment=4),
+            said("A second scan moves nothing.", segment=6),
+            said("A waived fine is not charged.", segment=7),
+            said("The manual is kept by the desk.", segment=8),
+            said("Ask the desk for the key.", segment=9),
+        ),
+        {},
+        (),
+        bears=((2, 4), (3, 5), (1, 4)),
+        every=(0,),
+        read=frozenset({0, 4, 5, 6}),
+    )
+
+
+def test_what_a_figure_is_computed_with_is_what_bears_on_it_and_what_its_words_name():
+    # The rate's rule, the word it is built on; a rule of both is had once.
+    assert computed_with(snapshot(), handbook(), [2]) == [2, 4, 1]
+    assert computed_with(snapshot(), handbook(), [3]) == [3, 5]
+    assert computed_with(snapshot(), handbook(), [3, 2]) == [3, 2, 5, 4, 1]
+    assert computed_with(snapshot(), handbook(), []) == []
+
+
+def test_what_one_is_computed_with_is_followed_in_turn_and_bounded(monkeypatch):
+    chain = sheet(
+        "d",
+        *(
+            said(f"Built on step {i + 1}." if i < 5 else "The end.", "metric", word=f"Step {i}")
+            for i in range(6)
+        ),
+    )
+    assert computed_with(snapshot(), chain, [0]) == [0, 1, 2, 3, 4, 5]
+    monkeypatch.setattr(module, "MOST_WITH_ONE", 3)
+    assert computed_with(snapshot(), chain, [0]) == [0, 1, 2]
+
+
+def test_of_a_long_document_a_figure_is_given_with_its_rules_wherever_they_stand(monkeypatch):
+    book = handbook(pad=600)
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 900)
+    given = given_rules(snapshot(), ["dw.loans"], [About(book, (2,))])
+    # In the document's order: the rule of everything, the word it is built on, the figure
+    # and its rule; the other figure's are left out, and one whose bearing was not read too,
+    # which stands beside nothing found.
+    assert [(g["says"].split(".")[0], g.get("bears_on")) for g in given] == [
+        ("Days are counted in UTC", EVERYTHING_DEFINED),
+        ("A completed loan has been scanned", None),
+        ("Timely returns over completed loans", None),
+        ("A second scan moves nothing", "On-time rate; Completed loan"),
+    ]
+
+
+def test_a_rule_says_what_it_bears_on_of_the_things_given_alone(monkeypatch):
+    whole = given_rules(snapshot(), ["dw.loans"], [About(handbook(), (2,))])
+    assert [g.get("bears_on") for g in whole] == [
+        EVERYTHING_DEFINED,
+        None,
+        None,
+        None,
+        "On-time rate; Completed loan",
+        "Fine total",
+        None,
+        None,
+    ]
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 700)
+    [scan] = [
+        g
+        for g in given_rules(snapshot(), ["dw.loans"], [About(handbook(pad=600), (1,))])
+        if g["says"] == "A second scan moves nothing."
+    ]
+    assert scan["bears_on"] == "Completed loan"
+
+
+def test_what_is_most_to_the_point_is_given_first_where_not_all_fit(monkeypatch):
+    book = handbook(pad=100)
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 160)
+    fines = given_rules(snapshot(), ["dw.loans"], [About(book, (3, 2))])
+    # The fines and their rule, then what is of everything; no room is left for the rate.
+    assert [g["says"].split(".")[0] for g in fines] == [
+        "Fines charged",
+        "A waived fine is not charged",
+    ]
+
+
+def test_a_rule_known_to_bear_on_nothing_found_is_not_given_for_standing_beside_it(monkeypatch):
+    def beside(read: frozenset[int]) -> list[str]:
+        pages = sheet(
+            "d",
+            said("The figure.", "metric", word="Figure"),
+            said("A rule beside.", start=10),
+            said("z" * 500, segment=3),
+        )._replace(read=read)
+        monkeypatch.setattr(module, "MOST_CHARACTERS", 100)
+        return words(given_rules(snapshot(), ["dw.loans"], [About(pages, (0,))]))
+
+    assert beside(frozenset()) == ["The figure.", "A rule beside."]
+    assert beside(frozenset({1})) == ["The figure."]
+
+
+def test_what_the_question_is_of_is_given_before_the_rest_of_any_document(monkeypatch):
+    """A short page of exceptions is not crowded out by the handbook before it."""
+    page = sheet("page", said("An exception.", start=0), said("Another.", start=9_000))
+    monkeypatch.setattr(module, "MOST_CHARACTERS", 320)
+    given = given_rules(snapshot(), ["dw.loans"], [About(handbook(pad=100), (2,)), About(page)])
+    said_of = {
+        d: [g["says"].split(".")[0] for g in given if g["document"] == d]
+        for d in ("book.md", "page.md")
+    }
+    assert said_of["page.md"] == ["An exception", "Another"]
+    assert said_of["book.md"] == [
+        "Days are counted in UTC",
+        "A completed loan has been scanned",
+        "Timely returns over completed loans",
+        "A second scan moves nothing",
     ]
 
 

@@ -164,7 +164,10 @@ class Bm25:
         self.postings: dict[str, tuple[tuple[str, int], ...]] = {}
 
     def rank(self, question: str) -> list[tuple[str, float]]:
-        asked = set(tokens(question))
+        return self.ranked(set(tokens(question)))
+
+    def ranked(self, asked: Iterable[str]) -> list[tuple[str, float]]:
+        """Ranked for tokens cut already, each counted once."""
         scores: dict[str, float] = {}
         # Accumulate only matching postings. The final stable sort preserves the
         # snapshot's tie order. Floating totals can differ at roundoff precision

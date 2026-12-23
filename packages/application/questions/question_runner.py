@@ -257,10 +257,13 @@ class QuestionRunner(TermLearning, NewestData):
     parts_together: bool = False
     # What the documents say about an answer, from the graph; None: no graph here.
     evidence: Evidence | None = None
-    # What the documents state about the question's tables, read off the graph before
-    # it is written (adapters.execution.evidence.graph_rules): (project, snapshot, tables
-    # best first) -> rules. None: written without them.
-    graph_rules: Callable[[str, KnowledgeSnapshot, list[str]], list[dict[str, str]]] | None = None
+    # What the documents state about the question and its tables, read before it is
+    # written (adapters.execution.evidence.graph_rules): (project, snapshot, tables best
+    # first, what is asked: the question, then the one it follows) -> rules. None: written
+    # without them.
+    graph_rules: (
+        Callable[[str, KnowledgeSnapshot, list[str], Sequence[str]], list[dict[str, str]]] | None
+    ) = None
     # The rules of a document the question names, as what its name means
     # (adapters.execution.named_rules, settings.named_rules): (project, snapshot, question)
     # -> definitions. None: a document's name means nothing of its own.
@@ -1516,24 +1519,36 @@ class QuestionRunner(TermLearning, NewestData):
         return snapshot
 
     def _linked_view(
-        self, project_id: str, scope: DataScope, snapshot: KnowledgeSnapshot, tables: Any
+        self,
+        project_id: str,
+        scope: DataScope,
+        snapshot: KnowledgeSnapshot,
+        tables: Any,
+        texts: Sequence[str],
     ) -> KnowledgeSnapshot:
         """The knowledge an attempt over the linked `tables` is written with: those tables,
-        and what the documents state about them. Every attempt is made through it, the
-        widened retry as the first: a retry without the rules computed what they ruled out."""
-        return self._with_rules(project_id, scope, linking.linked(snapshot, tables), tables)
+        and what the documents state about them and what is asked (`texts`: the question,
+        then the one it follows). Every attempt is made through it, the widened retry as the
+        first: a retry without the rules computed what they ruled out."""
+        view = linking.linked(snapshot, tables)
+        return self._with_rules(project_id, scope, view, tables, texts)
 
     def _with_rules(
-        self, project_id: str, scope: DataScope, view: KnowledgeSnapshot, tables: Any
+        self,
+        project_id: str,
+        scope: DataScope,
+        view: KnowledgeSnapshot,
+        tables: Any,
+        texts: Sequence[str],
     ) -> KnowledgeSnapshot:
-        """`view` with what the documents state about its tables (graph_rules), for a person
-        who reads the whole data alone (as the documents' evidence is): a read that fails
-        or is late leaves it as it was."""
+        """`view` with what the documents state about its tables and what is asked
+        (graph_rules), for a person who reads the whole data alone (as the documents'
+        evidence is): a read that fails or is late leaves it as it was."""
         if self.graph_rules is None or scope != EVERYTHING:
             return view
         order = [*tables.ranked, *sorted(set(tables.tables) - set(tables.ranked))]
         try:
-            view._document_rules = self.graph_rules(project_id, view, order)
+            view._document_rules = self.graph_rules(project_id, view, order, texts)
         except Exception:
             log.exception("graph rules for %s could not be read", project_id)
         return view
@@ -1940,7 +1955,11 @@ class QuestionRunner(TermLearning, NewestData):
                 pick=past_target,
                 taught=taught,
             )
-        if (before := previous_answer()) is not None and before.tables - tables.tables:
+        # A follow-up is about what the answer before it was about too: "and by region?" says
+        # nothing of its figure.
+        before = previous_answer()
+        about = [text] if before is None else [text, before.question]
+        if before is not None and before.tables - tables.tables:
             # A follow-up edits the answer before it: the tables that answer read are its
             # too, whatever its own words name.
             from core.query.prompt_knowledge import needed_tables
@@ -1949,7 +1968,7 @@ class QuestionRunner(TermLearning, NewestData):
                 tables,
                 tables=frozenset(needed_tables(snapshot, tables.tables | before.tables, text)),
             )
-        found = asked(self._linked_view(project_id, scope, snapshot, tables))
+        found = asked(self._linked_view(project_id, scope, snapshot, tables, about))
         # What the question cost is every call it made: the tables picked, each answer.
         spent = [tables.tokens, found.tokens]
         # A new authoring episode would forget this relationship, even if the first
@@ -2048,7 +2067,7 @@ class QuestionRunner(TermLearning, NewestData):
                 # A repeated selection gives the same model the same input and no new
                 # evidence. Keep the first result and all its timings instead.
                 if wider.tables != tables.tables or wider.repair:
-                    view = self._linked_view(project_id, scope, snapshot, wider)
+                    view = self._linked_view(project_id, scope, snapshot, wider, about)
                     found = asked(view, alone=repair.simpler)
                     spent.append(found.tokens)
                 if repair.simpler:

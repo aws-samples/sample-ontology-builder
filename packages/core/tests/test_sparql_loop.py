@@ -212,7 +212,10 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # is every writer's, a document's statements in its order and read together
         # (query/semantics/document-rules.md); no live prompt-ab, measured on the synthetic
         # businesses, 15 of 30 before and 23 with every statement given.
-        == "00b7fdc0590fbc0d2057b5a7c875b381e5a962fc4fec334ee24ebf9750cf48e4"
+        # Repinned 2026-12-24: a document's rule says which of its figures it decides
+        # (`bears_on`, core.documents.bearings), and what is asked may be said in other words
+        # than the document's.
+        == "55f2726df1adbd56d95f0a504063ecab5c582b50276a9ab005fc306e074d688e"
     )
 
 

@@ -1403,10 +1403,10 @@ export class AppStack extends Stack {
       ],
     });
     worker.addEnvironment('KNORIA_DOCUMENT_RENDERER_FUNCTION_NAME', renderer.functionName);
-    worker.addEnvironment(
-      'KNORIA_DOCUMENT_CALCULATIONS',
-      process.env.KNORIA_DOCUMENT_CALCULATIONS ?? '1',
-    );
+    // What a document's analysis reads past its statements, each a model call of its own.
+    for (const name of ['KNORIA_DOCUMENT_CALCULATIONS', 'KNORIA_DOCUMENT_BEARINGS']) {
+      worker.addEnvironment(name, process.env[name] ?? '1');
+    }
 
     // Documents: prepare, extract batches in parallel, publish. Extraction waits on the
     // model; a throttled call retries with backoff (document_pipeline.py).

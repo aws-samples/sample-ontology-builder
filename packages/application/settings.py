@@ -159,6 +159,9 @@ class Settings(BaseSettings):
     # is asked back today and to lose nothing that is answered.
     named_rules: bool = False
     document_calculations: bool = True
+    # Whether what each rule of a document bears on is read as it is published, for a
+    # question to be given a figure's rules with it (core.documents.bearings).
+    document_bearings: bool = True
     # Whether the later paths are asked for less: not for a form they have no value of, all
     # of them once more only where one lacked a table, SQL that did not run written again
     # in its own place (core.query.lean), a query's writer told to call its tool and not

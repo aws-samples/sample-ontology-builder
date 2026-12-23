@@ -122,26 +122,29 @@ def test_the_rules_are_read_for_the_tables_and_kept_to_rules_and_definitions():
 def test_a_person_kept_to_part_of_the_data_is_not_shown_them():
     runner = SimpleNamespace(graph_rules=lambda *_: [RULE])
     tables = SimpleNamespace(ranked=("pu.vendor",), tables=frozenset({"pu.vendor"}))
-    whole = QuestionRunner._with_rules(runner, "p", EVERYTHING, SNAPSHOT.model_copy(), tables)
+    view = SNAPSHOT.model_copy()
+    whole = QuestionRunner._with_rules(runner, "p", EVERYTHING, view, tables, ["q"])
     assert whole._document_rules == [RULE]
-    part = QuestionRunner._with_rules(runner, "p", object(), SNAPSHOT.model_copy(), tables)
+    part = QuestionRunner._with_rules(runner, "p", object(), SNAPSHOT.model_copy(), tables, ["q"])
     assert part._document_rules == []
 
 
 def test_every_attempt_is_written_with_the_rules_of_its_own_tables():
     """The widened retry as the first (2026-11-30 review: the retry was written without the
-    documents' rules the first attempt had, and computed what they ruled out)."""
+    documents' rules the first attempt had, and computed what they ruled out), and with what
+    is asked: the question, then the one it follows."""
     asked = []
 
-    def rules(_project, _view, order):
-        asked.append(order)
+    def rules(_project, _view, order, texts):
+        asked.append((order, texts))
         return [RULE]
 
     runner = SimpleNamespace(graph_rules=rules)
     runner._with_rules = lambda *a: QuestionRunner._with_rules(runner, *a)
     first = SimpleNamespace(ranked=(), tables=frozenset({"pu.vendor"}), repair=())
-    view = QuestionRunner._linked_view(runner, "p", EVERYTHING, SNAPSHOT, first)
-    assert view._document_rules == [RULE] and asked == [["pu.vendor"]]
+    texts = ["지역별로는?", "재무 검토가 필요한 협력사 수"]
+    view = QuestionRunner._linked_view(runner, "p", EVERYTHING, SNAPSHOT, first, texts)
+    assert view._document_rules == [RULE] and asked == [(["pu.vendor"], texts)]
 
 
 def test_a_projects_documents_are_listed_once_for_its_rules_and_evidence_within_the_window():

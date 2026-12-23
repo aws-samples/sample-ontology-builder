@@ -317,6 +317,8 @@ class DocumentPipeline:
     texts: Any = None
 
     document_calculations: bool = True
+    # Reads what each rule of the document bears on (statement_bearings).
+    document_bearings: bool = True
 
     def _base(self, project_id: str) -> str:
         return self.languages(project_id)[0]
@@ -1511,7 +1513,26 @@ class DocumentPipeline:
         kept = self.knowledge.get(project_id, version)
         return load_snapshot(self.artifacts, kept) if kept else None
 
+    def _read_bearings(self, document: Document, analysis: DocumentAnalysis) -> None:
+        """What the document's rules bear on, kept beside its analysis (statement_bearings):
+        before its definitions are registered, whose calculations are read with it. A page
+        read by code has none; a read that fails leaves the document as it was published."""
+        if not self.document_bearings or self._by_code(document):
+            return
+        from application.documents.statement_bearings import read_bearings
+
+        try:
+            read_bearings(
+                self.files,
+                analysis,
+                lambda: self._counted(document),
+                self._model_for(document),
+            )
+        except Exception:
+            log.exception("what the rules of %s bear on was not read", document.id)
+
     def _after_publish(self, document: Document, analysis: DocumentAnalysis) -> None:
+        self._read_bearings(document, analysis)
         if self.expansion is not None:
             from application.knowledge.expansion_intake import observe_document
 
@@ -1553,6 +1574,7 @@ class DocumentPipeline:
         ):
             return False
         analysis = load_analysis(self.files, project_id, document_id, document.analysis_version)
+        self._read_bearings(document, analysis)
         try:
             self.expansion.document(
                 document, analysis, comparer=self._comparer(document), again=True

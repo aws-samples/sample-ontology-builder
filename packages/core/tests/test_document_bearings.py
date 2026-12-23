@@ -1,0 +1,256 @@
+"""What a document's rules bear on, read once with it: every rule asked by its number, one
+left out asked once more, and nothing made up of an answer."""
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from core.documents import bearings as module
+from core.documents.bearings import (
+    BearingsFailed,
+    DocumentBearings,
+    defined,
+    parts_of,
+    read,
+    request,
+)
+from core.documents.model import DocumentStatement, Evidence
+
+
+def said(n: int, kind: str, text: str, term: str = "", *, segment: int = 0, **held: Any):
+    at = Evidence(segment=segment, start=0, end=len(text), quote=text)
+    return DocumentStatement(id=f"s{n}", kind=kind, term=term, text=text, evidence=at, **held)
+
+
+STATED = [
+    said(0, "rule", "The store's day is counted in UTC."),
+    said(1, "definition", "A loan is completed once it is scanned.", "Completed loan", segment=1),
+    said(2, "metric", "Timely returns over completed loans.", "On-time rate", segment=2),
+    said(3, "fact", "The manual replaces version 2.", segment=3),
+    said(4, "rule", "A lost item is never timely.", "Lost item", segment=2),
+]
+SECTIONS = {0: "1. General", 1: "2. Loans", 2: "3. Returns", 3: "", 4: "3. Returns"}
+
+
+def answered(*rules: dict[str, Any]) -> dict[str, Any]:
+    use = {"toolUse": {"name": module.TOOL, "input": {"rules": list(rules)}}}
+    return {"output": {"message": {"content": [{"text": "read"}, use]}}}
+
+
+class Reader:
+    """A model that gives its answers in turn, and keeps what it was asked."""
+
+    def __init__(self, *answers: Any) -> None:
+        self.answers, self.asked = list(answers), []
+
+    def __call__(self, **asked: Any) -> dict[str, Any]:
+        self.asked.append(json.loads(asked["messages"][0]["content"][0]["text"]))
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def test_a_document_defining_nothing_or_stating_no_rule_is_asked_nothing():
+    assert parts_of([STATED[0], STATED[3]]) == []
+    assert parts_of([STATED[1], STATED[2]]) == []
+    assert read([STATED[0]], {}, Reader(), "m") == ([], [])
+
+
+def test_the_reader_is_shown_the_headings_the_things_defined_and_every_rule():
+    # A rule of a word is both a thing a question may ask for and a rule of the others.
+    assert defined(STATED) == [1, 2, 4]
+    [part] = parts_of(STATED)
+    assert part == ([1, 2, 4], [0, 3, 4])
+    asked = request(STATED, SECTIONS, part, "the-model")
+    assert asked["modelId"] == "the-model"
+    assert asked["toolConfig"]["toolChoice"] == {"tool": {"name": module.TOOL}}
+    shown = json.loads(asked["messages"][0]["content"][0]["text"])
+    assert shown == {
+        "sections": ["1. General", "2. Loans", "3. Returns"],
+        "defines": [
+            {"n": 2, "name": "Completed loan", "in": "2. Loans", "says": STATED[1].text},
+            {"n": 3, "name": "On-time rate", "in": "3. Returns", "says": STATED[2].text},
+            {"n": 5, "name": "Lost item", "in": "3. Returns", "says": STATED[4].text},
+        ],
+        "rules": [
+            {"n": 1, "in": "1. General", "says": STATED[0].text},
+            {"n": 4, "in": "", "says": STATED[3].text},
+            {"n": 5, "in": "3. Returns", "says": STATED[4].text},
+        ],
+    }
+
+
+def test_a_written_formula_is_shown_with_the_words_that_do_not_hold_it_and_words_are_cut():
+    with_formula = [
+        said(0, "metric", "The rate of returns.", "Rate", formula="a / b"),
+        said(1, "metric", "It is a / b.", "Rate two", formula="a / b"),
+        said(2, "rule", "x" * (module.SAID_CHARS + 5)),
+    ]
+    [part] = parts_of(with_formula)
+    asked = request(with_formula, {}, part, "m")
+    shown = json.loads(asked["messages"][0]["content"][0]["text"])
+    assert [d["says"] for d in shown["defines"]] == ["The rate of returns. (a / b)", "It is a / b."]
+    assert shown["rules"][0]["says"] == "x" * module.SAID_CHARS
+    assert shown["sections"] == []
+
+
+def test_each_rule_is_kept_with_what_it_bears_on_and_one_of_nothing_too():
+    reader = Reader(
+        answered(
+            {"n": 1, "every": True, "role": "date"},
+            {"n": 4},
+            {"n": 5, "on": [3, 5, 3], "role": "counts"},
+        )
+    )
+    bearings, unread = read(STATED, SECTIONS, reader, "m")
+    assert unread == [] and len(reader.asked) == 1
+    assert [b.model_dump() for b in bearings] == [
+        {"statement": "s0", "on": [], "every": True, "role": "date"},
+        {"statement": "s3", "on": []},
+        # Never on itself, and once.
+        {"statement": "s4", "on": ["s2"], "role": "counts"},
+    ]
+
+
+def test_a_rule_of_everything_names_nothing_beside():
+    reader = Reader(answered({"n": 1, "on": [2], "every": True}, {"n": 4}, {"n": 5}))
+    bearings, _ = read(STATED, SECTIONS, reader, "m")
+    assert bearings[0].every and bearings[0].on == []
+
+
+def test_a_number_that_is_no_rules_or_nothing_defined_is_dropped():
+    reader = Reader(
+        answered(
+            {"n": 1, "on": [1, 2, 4, 99, 0, -1]},
+            {"n": 2, "on": [3]},
+            {"n": 77, "on": [3]},
+            {"n": 4},
+            {"n": 5},
+        )
+    )
+    bearings, unread = read(STATED, SECTIONS, reader, "m")
+    assert [(b.statement, b.on) for b in bearings] == [("s0", ["s1"]), ("s3", []), ("s4", [])]
+    assert unread == []
+
+
+def test_a_rule_answered_twice_bears_on_all_it_was_said_to():
+    reader = Reader(
+        answered(
+            {"n": 1, "on": [2], "role": "date"},
+            {"n": 1, "on": [3, 2]},
+            {"n": 4, "every": True},
+            {"n": 4, "on": [2], "role": "holds"},
+            {"n": 5},
+        )
+    )
+    bearings, _ = read(STATED, SECTIONS, reader, "m")
+    assert [(b.on, b.every, b.role) for b in bearings] == [
+        (["s1", "s2"], False, "date"),
+        ([], True, "holds"),
+        ([], False, None),
+    ]
+
+
+def test_the_rules_left_out_are_asked_once_more_alone_and_then_kept_as_unread():
+    reader = Reader(answered({"n": 1, "on": [2]}), answered({"n": 1, "on": [3]}, {"n": 4}))
+    bearings, unread = read(STATED, SECTIONS, reader, "m")
+    assert [[r["n"] for r in asked["rules"]] for asked in reader.asked] == [[1, 4, 5], [4, 5]]
+    # What was answered stays as it was; a fact left out is no rule to be read again.
+    assert [(b.statement, b.on) for b in bearings] == [("s0", ["s1"]), ("s3", [])]
+    assert unread == ["s4"]
+
+
+def test_an_answer_of_another_shape_is_asked_again():
+    reader = Reader(
+        answered({"on": [2]}), answered({"n": 1}, {"n": 4}, {"n": 5, "on": [2], "role": "once"})
+    )
+    bearings, unread = read(STATED, SECTIONS, reader, "m")
+    assert [b.on for b in bearings] == [[], [], ["s1"]] and unread == []
+
+
+@pytest.mark.parametrize(
+    "answer", [answered({"on": [2]}), {"output": {"message": {"content": []}}}]
+)
+def test_a_document_no_call_answered_has_all_its_rules_unread(answer):
+    told: list[Exception] = []
+    bearings, unread = read(STATED, SECTIONS, Reader(answer, answer), "m", failed=told.append)
+    assert bearings == [] and unread == ["s0", "s4"]
+    assert [type(e) for e in told] == [BearingsFailed]
+
+
+def many(defines: int, rules: int) -> list[DocumentStatement]:
+    held = [said(i, "metric", f"figure {i}", f"F{i}") for i in range(defines)]
+    return held + [said(defines + i, "rule", f"rule {i}") for i in range(rules)]
+
+
+def test_a_long_document_is_asked_in_parts_every_rule_of_everything_defined(monkeypatch):
+    monkeypatch.setattr(module, "DEFINED_AT_ONCE", 2)
+    monkeypatch.setattr(module, "RULES_AT_ONCE", 2)
+    stated = many(3, 3)
+    assert parts_of(stated) == [
+        ([0, 1], [3, 4]),
+        ([2], [3, 4]),
+        ([0, 1], [5]),
+        ([2], [5]),
+    ]
+    reader = Reader(
+        answered({"n": 4, "on": [1], "role": "counts"}, {"n": 5}),
+        answered({"n": 4, "on": [3]}, {"n": 5, "every": True, "role": "date"}),
+        answered({"n": 6, "on": [2]}),
+        answered({"n": 6}),
+    )
+    bearings, unread = read(stated, {}, reader, "m")
+    assert [(b.statement, b.on, b.every, b.role) for b in bearings] == [
+        ("s3", ["s0", "s2"], False, "counts"),
+        ("s4", [], True, "date"),
+        ("s5", ["s1"], False, None),
+    ]
+    assert unread == []
+
+
+def test_a_rule_read_of_some_of_the_things_defined_alone_is_unread(monkeypatch):
+    """What it bears on among the others is not known: kept, it would read as all it is of."""
+    monkeypatch.setattr(module, "DEFINED_AT_ONCE", 2)
+    told: list[Exception] = []
+    reader = Reader(answered({"n": 4, "on": [1]}), RuntimeError("throttled"))
+    bearings, unread = read(many(3, 1), {}, reader, "m", failed=told.append)
+    assert bearings == [] and unread == ["s3"] and str(told[0]) == "throttled"
+
+
+def test_a_book_past_the_most_calls_has_the_rules_of_its_first_read(monkeypatch):
+    monkeypatch.setattr(module, "RULES_AT_ONCE", 1)
+    monkeypatch.setattr(module, "MOST_CALLS", 2)
+    reader = Reader(answered({"n": 2, "on": [1]}), answered({"n": 3}))
+    bearings, unread = read(many(1, 4), {}, reader, "m")
+    assert [b.statement for b in bearings] == ["s1", "s2"] and unread == ["s3", "s4"]
+
+
+def test_the_calls_are_run_as_the_caller_runs_them(monkeypatch):
+    monkeypatch.setattr(module, "RULES_AT_ONCE", 1)
+    ran = []
+
+    def backwards(one, parts):
+        parts = list(parts)
+        ran.append(len(parts))
+        return [one(p) for p in parts]
+
+    reader = Reader(answered({"n": 2, "on": [1]}), answered({"n": 3}))
+    read(many(1, 2), {}, reader, "m", at_once=backwards)
+    assert ran == [2]
+
+
+def test_what_is_kept_is_read_back_and_what_is_not_so_is_not_written():
+    kept = DocumentBearings(
+        project_id="p",
+        document_id="d",
+        analysis_version=2,
+        model="m",
+        created_at=datetime(2026, 12, 24, tzinfo=UTC),
+        bearings=[{"statement": "s0", "on": ["s1"]}],  # type: ignore[list-item]
+    )
+    written = kept.model_dump_json()
+    assert DocumentBearings.model_validate_json(written) == kept
+    assert "unread" not in written and "every" not in written and "role" not in written

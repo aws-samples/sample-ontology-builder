@@ -54,3 +54,11 @@ def test_document_calculations_default_on_with_explicit_opt_out(monkeypatch):
     assert Settings(auth_mode="dev").document_calculations
     monkeypatch.setenv(key, "0")
     assert not Settings(auth_mode="dev").document_calculations
+
+
+def test_document_bearings_default_on_with_explicit_opt_out(monkeypatch):
+    key = "KNORIA_DOCUMENT_BEARINGS"
+    monkeypatch.delenv(key, raising=False)
+    assert Settings(auth_mode="dev").document_bearings
+    monkeypatch.setenv(key, "0")
+    assert not Settings(auth_mode="dev").document_bearings
