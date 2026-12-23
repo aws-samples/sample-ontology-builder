@@ -60,7 +60,7 @@ from typing import Any, Literal
 import sqlglot
 from pydantic import BaseModel, Field
 from sqlglot import exp
-from sqlglot.tokens import TokenType
+from sqlglot.tokenizer_core import TokenType
 
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge
 from core.knowledge.written_formula import formula_said
@@ -456,7 +456,7 @@ def compact_reply(words: str) -> str:
     flat = " ".join(words.split())
     if "\n" not in words and "\r" not in words:
         return flat
-    parts = []
+    parts: list[str] = []
     for line in words.splitlines():
         line = " ".join(line.split())
         if not line:
@@ -1281,6 +1281,24 @@ def spec_repair(missing: Sequence[Unheld], spec: QuerySpec | None = None) -> str
             "숫자를 적용하지 못했다고 말합니다. 질문 전체를 이 스펙으로 답할 수 없을 때만 "
             "answerable=false로 그 이유를 적으세요."
         )
+        selector = (
+            spec is not None
+            and any(u.kind == "number" and u.missing == "1" for u in figures)
+            and any(
+                m.aggregation in {"first", "last"} and m.by
+                for level in (spec, spec.over)
+                if level is not None
+                for m in level.measures
+            )
+        )
+        if selector:
+            said.append(
+                "숫자 1이 뜻하는 바를 확인하세요. first·last는 안쪽 질의(over)에서도 그룹마다 "
+                "by 기준으로 한 행을 선택합니다. 사람이 말한 1이 그 한 행을 뜻하고 그룹과 "
+                "정렬 기준이 맞으면 기존 스펙을 그대로 다시 제출하세요. 1을 적기 위해 "
+                "차원이나 순위, top_per_group을 추가하면 집계 대상이 달라질 수 있습니다. "
+                "별도의 임계값, 필터, 수식에 쓰인 1은 해당 조건이나 식에 명시해야 합니다."
+            )
     if values := [u for u in missing if u.kind == "value"]:
         labels = ", ".join(f"'{label}'" for label in _labels(spec)) if spec is not None else ""
         said.append(

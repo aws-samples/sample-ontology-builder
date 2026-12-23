@@ -810,3 +810,27 @@ def test_a_document_s_scale_of_a_column_the_sql_reads_is_the_column_s_own():
     assert _kinds(unheld([Told("amt", "Keep an amt under 10.")], [], UNFILTERED)) == [
         ("number", "10")
     ]
+
+
+@pytest.mark.parametrize("aggregation", ["first", "last"])
+def test_repair_explains_one_selected_row_but_still_checks_a_separate_threshold(aggregation):
+    from core.query.spec import InnerQuery
+    from core.query.told_parts import spec_repair
+
+    measure = Measure(
+        table="dw.sales", column="price", aggregation=aggregation, by="sold_at", label="price"
+    )
+    direct = QuerySpec(answerable=True, measures=[measure])
+    nested = _by_country(over=InnerQuery(measures=[measure], dimensions=_by_country().dimensions))
+    with told_with([{"term": "eligible", "meaning": "The price must exceed 1."}]):
+        for spec in (direct, nested):
+            missing = spec_unheld(SNAPSHOT, spec)
+            assert [m.missing for m in missing] == ["1"]
+            correction = spec_repair(missing, spec)
+            assert "first·last" in correction and "The price must exceed 1" in correction
+            assert "임계값" in correction
+            assert "first·last" not in spec_repair(missing, _by_country())
+    with told_with([{"term": "eligible", "meaning": "The price must exceed 2."}]):
+        missing = spec_unheld(SNAPSHOT, nested)
+        assert [m.missing for m in missing] == ["2"]
+        assert "first·last" not in spec_repair(missing, nested)
