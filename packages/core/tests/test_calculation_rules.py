@@ -178,6 +178,13 @@ def test_what_the_analysis_says_of_a_definition_past_its_quote_is_a_rule_of_it()
 
 def test_a_word_the_document_does_not_state_has_no_rules():
     assert rules_on(BOOK, KNOWN, ["Laundry"], []) == []
+    # Of a word read as another document defines it: what this one rules of its own definition
+    # of it, that definition left out, which is a second one and no rule of the first.
+    beside = rules_on(BOOK, KNOWN, [], [], ["takings"])
+    mine = Rule("Takings are what the stays paid.")
+    assert mine not in beside
+    assert beside == [r for r in rules_on(BOOK, KNOWN, ["Takings"], []) if r != mine]
+    assert mine in rules_on(BOOK, KNOWN, ["Takings"], [], ["takings"])
 
 
 def test_another_document_s_rules_that_say_the_word_are_given_whatever_it_defines():

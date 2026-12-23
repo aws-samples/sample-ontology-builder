@@ -1294,6 +1294,12 @@ def set_aside(
     return listed - {(d.word, d.meaning) for d in undecided if d.document_id == document}
 
 
+def listed(records: ExpansionRepository, project: str) -> list[DocumentDefinition]:
+    """Every definition registered of the documents, whatever was decided of it, each with
+    what was read of its calculation, held or not."""
+    return [d for _, found in _rows(records, project, PENDING) for d in found]
+
+
 def pending_revision(records: ExpansionRepository, knowledge: Any) -> Callable[[str], object]:
     """What moves whenever `pending` may read otherwise, read as it is now in any process
     (QuestionRunner.definitions_revision): the registry's revision (each write of its rows:

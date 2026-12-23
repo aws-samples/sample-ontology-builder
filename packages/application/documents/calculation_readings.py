@@ -2,10 +2,10 @@
 
 Each is read with the rules of its document that bear on it (application/documents/
 statement_bearings.py, read first: document_pipeline), with those of another document that bear
-on a definition its words name or that say its word themselves, and with the names the documents
-give the catalog's codes. A document whose rules were not read is read by its definitions' own
-words. One that needs the rules of another document still to be read waits for them: it is read
-once they are (document_pipeline._calculate).
+on a definition its words name, or on that document's own definition of its word, or that say
+its word themselves, and with the names the documents give the catalog's codes. A document whose
+rules were not read is read by its definitions' own words. One that needs the rules of another
+document still to be read waits for them: it is read once they are (document_pipeline._calculate).
 
 What a document says of one word in several statements is read as one definition, each of them
 answered for (core.knowledge.document_definitions.together), and every one of them keeps what was
@@ -31,7 +31,7 @@ from application.documents.document_store import (
 from application.documents.in_time import in_time
 from application.documents.source_knowledge import Blocked, blocked_keys
 from application.documents.statement_bearings import load_bearings, sections_of
-from application.knowledge.document_definitions import computed, pending, set_aside
+from application.knowledge.document_definitions import computed, listed, pending, set_aside
 from application.knowledge.expansion_store import ExpansionRepository
 from core.documents.bearings import DocumentBearings, parts_of
 from core.documents.definition_rules import Rule, rules_on, rules_saying
@@ -149,6 +149,13 @@ class CalculationReader:
             ):
                 others.append(d)
         others.extend(stands)
+        # What the other documents say, whatever was decided of it: one whose definition of a
+        # word was turned down rules of that word what it did.
+        beside = [
+            d
+            for d in listed(records, project)
+            if d.document_id != document and usable(project, d.document_id)
+        ]
         # Which of all their words a text says: read once for every definition.
         words_said = definitions_said(snapshot, [o.word for o in others])
         # The catalog's codes by the names the documents give them, this one's now among them.
@@ -197,7 +204,7 @@ class CalculationReader:
             of_words = [w for w in words_said(d.word) if w not in itself and w not in built_on]
             built_on += of_words
             of = [document, *(p.document_id for o in named for p in o.parts)]
-            of += [o.document_id for o in dc.told_by(snapshot, d, built_on, related)]
+            of += [o.document_id for o in dc.told_by(snapshot, d, built_on, [*related, *beside])]
             if (many := len(set(of))) > MOST_TOLD:
                 return ReadCalculation(why="rules_many", detail=[f"{many} documents"])
             said = [dc.own_words(o) for o in [d, *named]]
@@ -210,8 +217,13 @@ class CalculationReader:
                 analysis, bearings = held
                 words = [p.word for o in [d, *named] for p in o.parts if p.document_id == at]
                 words += of_words
+                # What another document rules of its own definition of a word is ruled of that
+                # word here: such a rule hangs on that definition, and seldom says it again.
+                also = () if at == document else (*itself, *built_on)
                 found = (
-                    [] if bearings is None else rules_on(analysis.statements, bearings, words, said)
+                    []
+                    if bearings is None
+                    else rules_on(analysis.statements, bearings, words, said, also)
                 )
                 # Of one that defines more than its rules are asked of, those of its words.
                 if at != document or bearings is None:
@@ -363,7 +375,9 @@ class CalculationReader:
         }
         for d, named in asked:
             held = readings.get(id(d.parts[0]))
-            if held and held.held and (on := [o.word for o in named if o.word in against]):
+            if not held or not held.held:
+                continue
+            if on := [o.word for o in named if o.word in against]:
                 keep(d, ReadCalculation(why="ambiguous_dependency", detail=on))
         log.info(
             "document.calculations targets=%d code=%d held=%d reused=%d failed=%d left=%d "

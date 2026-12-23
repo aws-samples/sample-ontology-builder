@@ -9,7 +9,11 @@ what its words name in turn (given_rules.computed_with), as much as fits: nothin
 on a rule left out being known to be.
 
 Another document may change it: a memo says from which day a handbook's figure is counted
-otherwise, in rules of its own words (`rules_saying`).
+otherwise, in rules of its own words (`rules_saying`). One that defines the word itself rules
+of it as of its own definition, and those rules seldom say it again: "two moves of one day are
+one" hung on what a memo calls a distance, and a guide's reading of that distance, given only
+the rules that say the word, summed every move (2026-12-24). They are asked of its bearings
+(`rules_on`'s `beside`), as its own reading asks them.
 """
 
 from collections import defaultdict
@@ -39,17 +43,23 @@ def rules_on(
     bearings: DocumentBearings,
     words: Collection[str],
     said: Collection[str],
+    beside: Collection[str] = (),
 ) -> list[Rule]:
     """The rules of a document that bear on what defines one of `words`, or on a rule that
     does, and those of everything it defines; with them each rule no reading placed, which may
     be one. What the analysis says of a definition past the words quoted of it (`said`, given
-    beside them) is a rule of it too. None where the document states none of `words`."""
-    asked = {plain(w) for w in words}
+    beside them) is a rule of it too. None where the document states none of `words`.
+
+    `beside`: words read as another document defines them. What this one rules of its own
+    definition of one is ruled of that word; the definition is no rule of the other, and which
+    of the two holds is their owner's to say."""
+    asked, also = {plain(w) for w in words}, {plain(w) for w in beside}
     of: dict[str, list[str]] = defaultdict(list)
     for b in bearings.bearings:
         for thing in b.on:
             of[thing].append(b.statement)
-    met = dict.fromkeys(s.id for s in statements if s.term.strip() and plain(s.term) in asked)
+    stated = [s for s in statements if s.term.strip() and plain(s.term) in asked | also]
+    met = dict.fromkeys(s.id for s in stated)
     if not met:
         return []
     ahead = list(met)
@@ -59,6 +69,7 @@ def rules_on(
                 met[rule] = None
                 ahead.append(rule)
     taken = {*met, *(b.statement for b in bearings.bearings if b.every), *bearings.unread}
+    taken -= {s.id for s in stated if s.kind not in BEARING and plain(s.term) not in asked}
     return _given([s for s in statements if s.id in taken], said)
 
 

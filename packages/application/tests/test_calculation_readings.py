@@ -222,6 +222,35 @@ def test_the_rules_of_another_document_s_word_are_given_and_pinned(reader, monke
     assert found.calculation.rules_of == {"guide": 1, "manual": 1}
 
 
+def both_define_reach(reader: CalculationReader) -> dict[str, DocumentDefinition]:
+    """A guide and a memo that each define Reach and rule of it, saying the word or not."""
+    reader.documents.put_new(published("memo"))
+    ruled(reader, "guide", {"A move called off reaches nothing.": "Reach"})
+    ruled(reader, "memo", {"Two moves of one day are one.": "Reach"}, "Reach is by the day.")
+    mine = definition("Reach").model_copy(update={"candidate_id": "c0"})
+    memo = definition("Reach", "memo", "Reach is by the day.")
+    return {"guide": mine, "memo": memo.model_copy(update={"candidate_id": "c1"})}
+
+
+@pytest.mark.parametrize("decided", [(), ("c1",)])
+def test_what_a_document_rules_of_its_own_definition_of_the_word_is_given(
+    reader, monkeypatch, decided
+):
+    """Two documents define one word: what the memo says of how a move is counted hangs on its
+    own definition and never says the word, so it was given to the memo's reading alone, and
+    the guide's summed every move (2026-12-24). It is ruled of the word whichever is read, and
+    whatever was decided of the memo's definition; that one is no rule of the guide's."""
+    each = both_define_reach(reader)
+    records = registered(list(each.values()), *decided)
+    given = rules_given(monkeypatch)
+    guide, memo = "A move called off reaches nothing.", "Two moves of one day are one."
+    reader(KNOWN, [each["guide"]], records)
+    assert given == {"Reach": [guide, memo]}
+    given.clear()
+    reader(KNOWN, [each["memo"]], records)
+    assert given == ({} if decided else {"Reach": [memo, guide]})
+
+
 def test_a_document_that_says_the_word_is_read_with_it_once_its_own_rules_are(reader, monkeypatch):
     """A memo that changes a guide's figure from a day on: its rules of that word are given,
     and until they are read the guide's figure waits, read by neither."""
