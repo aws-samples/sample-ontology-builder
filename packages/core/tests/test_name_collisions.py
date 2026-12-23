@@ -16,7 +16,17 @@ from core.knowledge.model import MetricKnowledge, TermKnowledge
 from core.knowledge.name_collisions import name_collisions, with_name_collisions
 from core.knowledge.publication import requires_review
 from core.query.metric_choice import metric_asked, metric_choice, namesake_choice
-from core.query.spec import Measure, QuerySpec
+from core.query.spec import (
+    Condition,
+    Dimension,
+    InnerQuery,
+    Measure,
+    QuerySpec,
+    RelativePeriod,
+    Stated,
+    Top,
+    TopPerGroup,
+)
 
 REGISTRY = table(
     "d.gadget",
@@ -448,26 +458,94 @@ def _reading(*metrics: MetricKnowledge) -> QuerySpec:
 
 
 @pytest.mark.parametrize(
-    "units, word, question",
+    "units, word, question, early",
     [
-        # What the question keeps, or how far back it looks, is no unit of the figure's.
-        (("minutes", "hours"), "watch time", "How long is watch time for shows under 30 minutes?"),
-        (("days", "hours"), "use", "What was the use in the last 7 days?"),
-        (("minutes", "hours"), "시청 시간", "30 minutes 이내인 영상의 시청 시간은?"),
-        (("minutes", "hours"), "시청 시간", "30분 이내인 영상의 시청 시간은?"),
-        (("USD", "KRW"), "매출", "1,000USD 이상인 주문의 지난달 매출은?"),
-        (("minutes", "hours"), "視聴時間", "30 minutes 以内の動画の視聴時間は？"),  # noqa: RUF001
-        (("minutes", "hours"), "視聴時間", "30分以内の動画の視聴時間は？"),  # noqa: RUF001
-        (("minutes", "hours"), "視聴時間", "長さが30 minutes以内の動画の視聴時間は？"),  # noqa: RUF001
-        (("USD", "JPY"), "売上", "1,000 USD 以上の注文の先月の売上は？"),  # noqa: RUF001
+        # What the question keeps, or how far back it looks, is no unit of the figure's. A number
+        # that might be how many rows are asked for is the spec's to read first.
+        (
+            ("minutes", "hours"),
+            "watch time",
+            "How long is watch time for shows under 30 minutes?",
+            False,
+        ),
+        (("days", "hours"), "use", "What was the use in the last 7 days?", False),
+        (("minutes", "hours"), "시청 시간", "30 minutes 이내인 영상의 시청 시간은?", False),
+        (("minutes", "hours"), "시청 시간", "30분 이내인 영상의 시청 시간은?", True),
+        (("USD", "KRW"), "매출", "1,000USD 이상인 주문의 지난달 매출은?", True),
+        (("minutes", "hours"), "視聴時間", "30 minutes 以内の動画の視聴時間は？", False),  # noqa: RUF001
+        (("minutes", "hours"), "視聴時間", "30分以内の動画の視聴時間は？", True),  # noqa: RUF001
+        (("minutes", "hours"), "視聴時間", "長さが30 minutes以内の動画の視聴時間は？", False),  # noqa: RUF001
+        (("USD", "JPY"), "売上", "1,000 USD 以上の注文の先月の売上は？", True),  # noqa: RUF001
     ],
 )
-def test_the_unit_of_an_amount_the_question_says_picks_no_figure(units, word, question):
+def test_the_unit_of_an_amount_the_question_says_picks_no_figure(units, word, question, early):
     data, members = _sold(word, *units)
-    assert metric_asked(data, question) is not None
+    assert (metric_asked(data, question) is not None) is early
     for m in members:
         assert metric_choice(data, _reading(m), question)[1] is not None
         assert namesake_choice(data, _reading(m), question)[1] is not None
+
+
+STORE = Dimension(table="d.sales", column="sale_id", label="store")
+
+
+@pytest.mark.parametrize(
+    "word, question, rows",
+    [
+        ("revenue", "What are the top 10 USD revenue stores?", {"top": Top(n=10)}),
+        ("매출", "상위 5 USD 매출 매장은?", {"top": Top(n=5)}),
+        ("売上", "上位 5 USD 売上の店は？", {"top": Top(n=5)}),  # noqa: RUF001
+        (
+            "revenue",
+            "The top 3 USD revenue stores of each region?",
+            {"top_per_group": TopPerGroup(dimension=0, n=3)},
+        ),
+        (
+            "revenue",
+            "How many regions hold the top 10 USD revenue stores?",
+            {"over": InnerQuery(measures=[], dimensions=[STORE], top=Top(n=10))},
+        ),
+    ],
+)
+def test_a_unit_after_how_many_rows_are_asked_for_picks_the_figure_in_it(word, question, rows):
+    data, [mine, other] = _sold(word, "USD", "KRW")
+
+    def read(m: MetricKnowledge, **fields) -> QuerySpec:
+        return _reading(m).model_copy(update=fields)
+
+    assert metric_asked(data, question) is None
+    assert metric_choice(data, read(mine, **rows), question) == (read(mine, **rows), None)
+    assert namesake_choice(data, read(mine, **rows), question)[1] is None
+    # The figure in another unit was not asked for, nor is the number one the spec reads so.
+    for spec in (read(other, **rows), read(mine)):
+        assert metric_choice(data, spec, question)[1] is not None
+        assert namesake_choice(data, spec, question)[1] is not None
+
+
+@pytest.mark.parametrize(
+    "question, fields",
+    [
+        ("The top 10 stores by use in the last 10 days?", {}),
+        # The rows asked for said in a word, the number the period's or a condition's.
+        (
+            "The top ten stores by use in the last 10 days?",
+            {"period_relative": RelativePeriod(relative="last_n_days", n=10)},
+        ),
+        (
+            "The top ten stores by use of 10 days or more?",
+            {"filters": [Condition(table="d.sales", column="amount_0", op=">=", value="10")]},
+        ),
+        (
+            "The top ten stores by use in the last 10 days?",
+            {"stated": [Stated(kind="period", quote="the last 10 days")]},
+        ),
+    ],
+)
+def test_an_amount_the_same_as_the_rows_asked_for_is_still_an_amount(question, fields):
+    data, [mine, _] = _sold("use", "days", "hours")
+    spec = _reading(mine).model_copy(update={"top": Top(n=10), **fields})
+    assert metric_choice(data, spec, question)[1] is not None
+    assert namesake_choice(data, spec, question)[1] is not None
 
 
 @pytest.mark.parametrize(

@@ -18,9 +18,10 @@ the figure down or keeps rows by; one alone left is answered.
 
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
+from typing import Any
 
 from core.knowledge.labels import labelled, table_label
 from core.knowledge.model import (
@@ -35,6 +36,7 @@ from core.knowledge.semantics import _norm
 from core.query.asked_words import asked, listed
 from core.query.choices import decision_key
 from core.query.spec import (
+    ROWS_SHOWN,
     Clarification,
     Measure,
     Option,
@@ -61,6 +63,7 @@ def metric_choice(
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     measured = {m.metric for m in spec.measures if m.metric}
     tables = {t.id: t for t in snapshot.tables}
+    shown = _rows_shown(spec, said)
     for collision in snapshot.name_collisions:
         if not _occurrences(collision.word, said) or collision.word in defined:
             continue
@@ -69,7 +72,7 @@ def metric_choice(
         if len(members) < 2 or len(read) != 1:
             continue
         [spec_s] = read
-        if _told_apart(spec_s, members, collision, said, tables) or _condition_said(
+        if _told_apart(spec_s, members, collision, said, tables, shown) or _condition_said(
             snapshot, spec_s, members, said
         ):
             continue  # the question says the name, or the condition, only it has
@@ -238,13 +241,14 @@ def _told_apart(
     collision: NameCollision,
     said: str,
     tables: Mapping[str, TableKnowledge],
+    shown: Container[int] = (),
 ) -> bool:
     """Whether the question (`said`, normalised) says a name only `m` of `members` has,
-    longer than the word they share, or the unit only it is in."""
+    longer than the word they share, or the unit only it is in (`shown`: _units_said)."""
     rest = [o for o in members if o.id != m.id]
     own = figure_names(m, tables) - set().union(*(figure_names(o, tables) for o in rest))
     return any(n in said for n in own if len(n) > len(collision.word)) or _unit_said(
-        m, rest, said, tables
+        m, rest, said, tables, shown
     )
 
 
@@ -254,19 +258,56 @@ _AMOUNT = re.compile(r"(?<![a-z0-9_.,])(?!(?:19|20)\d\d\s*$)\d[\d.,]*\+?\s*$")
 
 
 def _units_said(
-    members: Sequence[MetricKnowledge], said: str, tables: Mapping[str, TableKnowledge]
+    members: Sequence[MetricKnowledge],
+    said: str,
+    tables: Mapping[str, TableKnowledge],
+    shown: Container[int] = (),
 ) -> set[str]:
     """Those of `members` whose unit the question (`said`, normalised) says: the one its label
     ends with, by which none of the others is called ("USD revenue" of the revenue in USD and
     the one in KRW). An amount's unit is the amount's ("shows under 30 minutes", "the last 7
-    days"), whatever the figure is in."""
+    days"), whatever the figure is in; a number of `shown` is no amount, but how many rows are
+    asked for ("the top 10 USD revenue stores": _rows_shown)."""
+
+    def of_figure(at: int) -> bool:
+        amount = _AMOUNT.search(said[:at])
+        number = amount[0].strip() if amount else ""
+        return amount is None or (number.isdigit() and int(number) in shown)
+
     found = set()
     for m in members:
         others = set().union(*(names_of(o) for o in members if o.id != m.id))
         for unit in names_of(m) - figure_names(m, tables) - others:
-            if any(not _AMOUNT.search(said[:at]) for at in _occurrences(unit, said)):
+            if any(of_figure(at) for at in _occurrences(unit, said)):
                 found.add(m.id)
     return found
+
+
+def _rows_shown(spec: QuerySpec, said: str) -> set[int]:
+    """The numbers of the question (`said`, normalised) that are how many rows `spec` shows
+    (the first n, of all or of each group) and nothing else: said once, and neither read by
+    another field of it (a condition, a period) nor in the words it quotes for what bounds the
+    rows counted (stated)."""
+    ranked = [spec.top, spec.top_per_group, spec.over.top if spec.over else None]
+    counts = {r.n for r in ranked if r is not None}
+    if not counts:
+        return set()
+
+    def read(value: Any) -> list[str]:
+        if isinstance(value, dict):
+            return [x for v in value.values() for x in read(v)]
+        if isinstance(value, list):
+            return [x for v in value for x in read(v)]
+        return [f"{value:g}" if isinstance(value, float) else str(value)]
+
+    n = {"n": True}
+    held = read(spec.model_dump(exclude={"top": n, "top_per_group": n, "over": {"top": n}}))
+    held += [number for s in spec.stated for number in re.findall(r"\d+", s.quote)]
+    return {
+        c
+        for c in counts
+        if str(c) not in held and len(re.findall(rf"(?<![\d.,]){c}(?![.,]?\d)", said)) == 1
+    }
 
 
 def _unit_said(
@@ -274,11 +315,12 @@ def _unit_said(
     others: Iterable[MetricKnowledge],
     said: str,
     tables: Mapping[str, TableKnowledge],
+    shown: Container[int] = (),
 ) -> bool:
-    """Whether the question says `m`'s unit and none of `others`'. A unit names no figure
-    (name_collisions.figure_names), so it is never the word asked about; beside one, it says
-    which. Two of them said leave it open ("in KRW, not USD")."""
-    return _units_said([m, *others], said, tables) == {m.id}
+    """Whether the question says `m`'s unit and none of `others`' (_units_said). A unit names
+    no figure (name_collisions.figure_names), so it is never the word asked about; beside one,
+    it says which. Two of them said leave it open ("in KRW, not USD")."""
+    return _units_said([m, *others], said, tables, shown) == {m.id}
 
 
 def _condition_said(
@@ -376,8 +418,10 @@ def metric_asked(snapshot: KnowledgeSnapshot, question: str) -> Clarification | 
             for m in members
         ):
             continue
-        if len(_units_said(members, said, tables)) > 1:
-            continue  # both may be asked for, or one and not the other: the spec reads which
+        if _units_said(members, said, tables, range(1, ROWS_SHOWN + 1)):
+            # Two of them: both may be asked for, or one and not the other. One right after a
+            # number: an amount's, or how many rows are asked for. The spec reads which.
+            continue
         if any(
             len(n) > len(collision.word) and collision.word in n and _occurrences(n, said)
             for m in valid.values()
@@ -635,6 +679,7 @@ def namesake_choice(
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     spread: Counter[str] | None = None
     tables = {t.id: t for t in snapshot.tables}
+    shown = _rows_shown(spec, said)
     for index, measure in enumerate(spec.measures):
         chosen = valid.get(measure.metric or "")
         if chosen is None:
@@ -670,7 +715,7 @@ def namesake_choice(
         others = set().union(*(figure_names(m, tables) for m in alternatives.values()))
         own = figure_names(chosen, tables)
         if any(n in said for n in own - others if n) or _unit_said(
-            chosen, alternatives.values(), said, tables
+            chosen, alternatives.values(), said, tables, shown
         ):
             continue  # the question says a name, or the unit, only the spec's has
         members = [chosen, *alternatives.values()]
@@ -749,7 +794,7 @@ def _across(
         table = _norm(table_label(snapshot, m.table))
         return any(n and _occurrences(n, said) for n in [*figure_names(m, tables), table])
 
-    if says(chosen) or _unit_said(chosen, others, said, tables):
+    if says(chosen) or _unit_said(chosen, others, said, tables, _rows_shown(spec, said)):
         return None  # the person named the spec's figure, its table or its unit
     saying = [o for o in others if says(o)]
     if len(saying) == 1:
