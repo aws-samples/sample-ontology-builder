@@ -280,6 +280,46 @@ def test_a_document_defining_more_than_its_rules_are_asked_of_gives_those_of_the
     assert given == {"Reach": ["A move called off adds nothing to Reach."]}
 
 
+def test_what_is_ruled_of_a_word_is_ruled_of_the_definition_whose_own_word_holds_it(
+    reader, monkeypatch
+):
+    """ "The fleet's is worked out the same way", said of Fleet Reach, names no Reach: what a
+    memo changes of Reach would be left out of it in silence."""
+    records = InMemoryExpansionRepository()
+    reader.documents.put_new(published("memo"))
+    old = definition("Old way", "memo", "The old way.").model_copy(update={"candidate_id": "c1"})
+    _keep_pending(records, "p", old)
+    records.transact("p", {"CANDIDATE#c1": None}, {"CANDIDATE#c1": {"status": "open"}})
+    fleet = definition("Fleet Reach", meaning="The fleet's is worked out the same way.")
+    off = "A move called off adds nothing."
+    ruled(reader, "guide", {off: "Reach", "Cranes are blue.": "Crane"})
+    memo = "From 1 May the reach of a move called off is counted."
+    ruled(reader, "memo", {memo: "Old way"}, "The old way of Reach.")
+    asked = []
+
+    def read(_client, _model, _snapshot, d, others, _shown, rules):
+        asked.append((d.word, [o.word for o in others], [r.says for r in rules]))
+        return ReadCalculation(held={"id": "fleet"})
+
+    monkeypatch.setattr(module.dc, "read", read)
+    # The memo says the word itself among what it defines.
+    said = old.model_copy(update={"quotes": ["The old way of Reach."]})
+    _keep_pending(records, "p", said)
+    found, _ = reader(KNOWN, [fleet, definition("Reach")], records)
+    reach = definition("Reach").meaning
+    assert ("Fleet Reach", [], [reach, off, memo]) in asked
+    assert found.calculation is not None and found.calculation.of_words == ["Reach"]
+    assert found.calculation.rules_of == {"guide": 1, "memo": 1}
+    # And the memo starts the reading of the guide for it.
+    named = InMemoryExpansionRepository()
+    for n, d in enumerate([fleet, said]):
+        _keep_pending(named, "p", d.model_copy(update={"candidate_id": f"d{n}"}))
+    assert counted_with(named, published("memo"), KNOWN) == []
+    reached = definition("Reach", "memo", "Every move.").model_copy(update={"candidate_id": "d9"})
+    _keep_pending(named, "p", reached)
+    assert counted_with(named, published("memo"), KNOWN) == ["guide"]
+
+
 def test_the_catalog_is_shown_with_the_names_the_document_gives_its_codes(reader, monkeypatch):
     coded = snapshot(
         [table("dw.moves", [column("state", "string", "dimension", values=["OK", "XX"])])]

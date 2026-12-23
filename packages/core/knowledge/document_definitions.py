@@ -101,6 +101,9 @@ class ReadCalculation(BaseModel):
     # The analysis of each other document whose rules it was read with: one analysed again
     # makes this one not read.
     rules_of: dict[str, int] = Field(default={}, exclude_if=lambda v: not v)
+    # The words of other definitions that its own word holds ("Fleet load": "Load"): what is
+    # ruled of them it was read with too.
+    of_words: list[str] = Field(default=[], exclude_if=lambda v: not v)
 
 
 class WeightRoute(BaseModel, frozen=True):

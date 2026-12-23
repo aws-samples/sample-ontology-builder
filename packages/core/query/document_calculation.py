@@ -128,9 +128,10 @@ def as_read(
         return None
     # Read with the rules of these documents, each in this analysis: one that says its words
     # and is none of them, or is analysed again since, may count it otherwise.
+    told = [*d.calculation.written_with, *d.calculation.of_words]
     if (read_in := d.calculation.rules_of) and any(
         o.document_id not in read_in or analysis_of(o) not in (None, read_in[o.document_id])
-        for o in told_by(snapshot, d, d.calculation.written_with, others)
+        for o in told_by(snapshot, d, told, others)
     ):
         return None
     return held if unbound(snapshot, held) is None else None

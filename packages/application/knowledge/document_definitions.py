@@ -1732,9 +1732,7 @@ def counted_with(
     said = definitions_said(current, [d.word for d in every])
     told = dict.fromkeys(word for text in ours for word in said(text))
     names = definitions_said(current, told)
-    return list(
-        dict.fromkeys(d.document_id for d in figures if d.word in told or names(own_words(d)))
-    )
+    return list(dict.fromkeys(d.document_id for d in figures if names(f"{d.word}\n{own_words(d)}")))
 
 
 def computed(d: DocumentDefinition) -> bool:

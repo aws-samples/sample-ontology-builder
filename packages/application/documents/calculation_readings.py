@@ -147,15 +147,20 @@ class CalculationReader:
             d: DocumentDefinition,
             named: list[DocumentDefinition],
             related: list[DocumentDefinition],
-        ) -> tuple[list[Rule], dict[str, int]] | ReadCalculation | None:
-            """The rules a definition is read with, its own document's first, and the analysis
-            of each document they were looked for in; none while its own document's are not
-            read. None: another document's, which may change it, are still to be read. A
-            reading of none: more documents may change it, or more rules bear on it, than are
-            read right for one definition."""
+        ) -> tuple[list[Rule], dict[str, Any]] | ReadCalculation | None:
+            """The rules a definition is read with, its own document's first, and what they
+            were looked for by (ReadCalculation: the analysis of each document, the words its
+            own word holds); none while its own document's are not read. None: another
+            document's, which may change it, are still to be read. A reading of none: more
+            documents may change it, or more rules bear on it, than are read right for one
+            definition."""
             if stated(document) is None:
                 return [], {}
             built_on = [o.word for o in named]
+            # "Fleet load" is a load: what is ruled of Load is ruled of it, its words naming
+            # it or not ("worked out the same way").
+            of_words = [w for w in words_said(d.word) if w != d.word and w not in built_on]
+            built_on += of_words
             of = [document, *(o.document_id for o in named)]
             of += [o.document_id for o in dc.told_by(snapshot, d, built_on, related)]
             if (many := len(set(of))) > MOST_TOLD:
@@ -168,7 +173,7 @@ class CalculationReader:
                 if (held := stated(at)) is None:
                     return None
                 analysis, bearings = held
-                words = [o.word for o in [d, *named] if o.document_id == at]
+                words = [o.word for o in [d, *named] if o.document_id == at] + of_words
                 found = (
                     [] if bearings is None else rules_on(analysis.statements, bearings, words, said)
                 )
@@ -182,12 +187,12 @@ class CalculationReader:
                 read_in[at] = analysis.version
             if len(rules) > MOST_RULES:
                 return ReadCalculation(why="rules_many", detail=[f"{len(rules)} rules"])
-            return rules, read_in
+            return rules, {"rules_of": read_in, "of_words": of_words}
 
         prefix = document_prefix(project, document)
         shown = None
         basis = ""
-        with_rules: dict[int, tuple[list[Rule], dict[str, int]]] = {}
+        with_rules: dict[int, tuple[list[Rule], dict[str, Any]]] = {}
         readings: dict[int, ReadCalculation] = {}
         to_read: list[tuple[DocumentDefinition, list[DocumentDefinition], str]] = []
         hits = by_code = failed = waiting = 0
@@ -219,7 +224,7 @@ class CalculationReader:
                 if isinstance(found, ReadCalculation):
                     readings[id(d)] = found
                     continue
-                rules, read_in = with_rules[id(d)] = found
+                rules, looked_for = with_rules[id(d)] = found
                 digest = fingerprint(
                     [
                         basis,
@@ -237,7 +242,7 @@ class CalculationReader:
                     result = None
                 if result is not None and result.held is not None:
                     # Of the same rules, in another analysis of the document they are of.
-                    result = result.model_copy(update={"rules_of": read_in})
+                    result = result.model_copy(update=looked_for)
                     kept = d.model_copy(update={"calculation": result})
                     if dc.as_read(snapshot, kept, related) is None:
                         result = None
@@ -261,10 +266,10 @@ class CalculationReader:
             d, named, key = one
             if shown is None or time.monotonic() >= until:
                 return None
-            rules, read_in = with_rules[id(d)]
+            rules, looked_for = with_rules[id(d)]
             result = dc.read(self.client(), self.model, known, d, named, shown, rules)
             if result.held is not None:
-                result = result.model_copy(update={"rules_of": read_in})
+                result = result.model_copy(update=looked_for)
             if result.why != "unwritten":
                 self.files.put_json(key, result.model_dump_json())
             return result

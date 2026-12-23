@@ -472,6 +472,11 @@ def test_a_calculation_read_with_the_rules_of_documents_stands_while_they_are_th
     assert not stands(read, note, memo) and stands(
         read_with({"guide": 1, "note": 3, "memo": 1}), note, memo
     )
+    # Nor one that says a word its own word holds, whose rules it was read with.
+    kilos = definition("Old weight", "The weight by the old way.", of="memo")
+    assert stands(read, note, kilos)
+    of_words = read.calculation.model_copy(update={"of_words": ["Weight"]})
+    assert not stands(read.model_copy(update={"calculation": of_words}), note, kilos)
     laundry = definition("Laundry", "Laundry is by the kilo.", of="memo")
     assert stands(read, note, laundry, memo.model_copy(update={"document_id": "guide"}))
     # One read by its own words alone, before its rules were read with it: as it was.
