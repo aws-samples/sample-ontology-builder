@@ -1562,27 +1562,28 @@ class DocumentPipeline:
 
     def _changed_by(self, document: Document) -> list[str]:
         """The other documents whose figures this one may change, read again with its rules
-        (document_definitions.counted_with); none where more are than one is read with."""
-        from application.documents.calculation_readings import MOST_TOLD
-
+        (document_definitions.counted_with)."""
         if self.expansion is None or not (self.document_calculations and self.document_bearings):
             return []
         try:
-            found = self.expansion.counted_with(document)
+            return self.expansion.counted_with(document)
         except Exception as error:
             log.warning("document.calculations_beside error=%s", type(error).__name__)
             return []
-        return found if len(found) <= MOST_TOLD else []
 
     def _calculate(self, document: Document, remaining_s: Callable[[], float]) -> bool:
         """The document's calculations, read with what its rules bear on once that is read,
         onto its definitions as they are registered; then those of the documents it may
         change, whose rules are read. Whether the time was too short for some. A read that
         fails leaves the definitions their words."""
+        from application.documents.calculation_readings import READING_S, REGISTER_RESERVE_S
+
         if self.expansion is None:
             return False
         left = 0
         for at in [document.id, *self._changed_by(document)]:
+            if at != document.id and remaining_s() < REGISTER_RESERVE_S + READING_S:
+                return True
             of = self.documents.get(document.project_id, at)
             if of is None or of.status != "analyzed" or of.analysis_version is None:
                 continue

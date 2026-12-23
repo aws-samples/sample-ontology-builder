@@ -475,11 +475,10 @@ def test_the_figures_a_document_may_change_are_read_again_with_its_rules(monkeyp
     done.clear()
     pipeline._after_publish(document, BOOK)
     assert done == ["registered with calculations", "started"]
-    # Of more documents than a figure is read with, none is read again.
+    # What no time is left for is the next round's.
     done.clear()
-    pipeline.expansion.changes = [f"d{i}" for i in range(99)]  # type: ignore[attr-defined]
-    pipeline._after_publish(document, BOOK)
-    assert done == ["registered with calculations"]
+    assert pipeline.bearings_round("p", "d", lambda: 100.0) == {"document": "d", "more": True}
+    assert done == ["calculated"]
 
 
 def test_rules_that_cannot_be_read_leave_the_calculations_to_their_words(caplog):

@@ -18,7 +18,7 @@ comparison is pending: then the answer says a document defines the word too
 import json
 import re
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -29,6 +29,8 @@ from core.knowledge.definition_structure import StructuredDefinition, described
 from core.knowledge.document_definitions import (
     FORMULA_NAME,
     DocumentDefinition,
+    _compact,
+    _variants,
     called,
     canonical,
     concept_names,
@@ -524,6 +526,35 @@ def word_forms(word: str) -> list[str]:
     return [f for f in dict.fromkeys(found) if len(f) >= 2]
 
 
+_SLOPE = re.compile(r"([A-Z][A-Z0-9]{1,8})[-\u2013]([A-Z][A-Z0-9]{1,8}) Regression Slope")
+
+
+def definitions_said(
+    snapshot: KnowledgeSnapshot, words: Iterable[str]
+) -> Callable[[str], list[str]]:
+    """Which of `words` a text says (definition_said_at), in their order: of many words, or
+    in many texts. How each may be written is worked out once, and a text is read only for
+    those whose letters it holds."""
+    names = concept_names(snapshot)
+    written: dict[str, set[str]] = {}
+    for word in dict.fromkeys(words):
+        if word.strip():
+            forms = {v for form in word_forms(word) for v in _variants(snapshot, form, names)}
+            # A slope is said in another order than its letters'.
+            written[word] = set() if _SLOPE.fullmatch(word) else {_compact(v) for v in forms}
+
+    def said(text: str) -> list[str]:
+        letters = _compact(text)
+        return [
+            word
+            for word, forms in written.items()
+            if (not forms or any(form in letters for form in forms))
+            and definition_said_at(snapshot, word, text, names=names) is not None
+        ]
+
+    return said
+
+
 def definition_said_at(
     snapshot: KnowledgeSnapshot,
     word: str,
@@ -545,9 +576,7 @@ def definition_said_at(
         if at is not None:
             return at
     # In a named Y-X slope the order matters: the slope of X on Y is different.
-    metric = re.fullmatch(
-        r"([A-Z][A-Z0-9]{1,8})[-\u2013]([A-Z][A-Z0-9]{1,8}) Regression Slope", word
-    )
+    metric = _SLOPE.fullmatch(word)
     if metric and metric[1] != metric[2]:
         y, x = map(re.escape, metric.groups())
         mention = re.search(

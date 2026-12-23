@@ -20,6 +20,7 @@ from core.knowledge.document_definitions import (
 )
 from core.knowledge.model import ValueLabel
 from core.query import document_calculation as dc
+from core.query.definition_choice import definitions_said
 from core.query.held import HeldDefinition
 
 STAYS = table(
@@ -186,7 +187,7 @@ def test_another_document_s_rules_that_say_the_word_are_given_whatever_it_define
         said(3, "rule", "The kitchen closes at ten."),
         said(4, "rule", "Takings are what the stays paid."),
     ]
-    says = dc.saying(HOTEL, ["Takings"])
+    says = definitions_said(HOTEL, ["Takings"])
     assert rules_saying(memo, says, ["Takings are what the stays paid."]) == [
         Rule("From 1 May 2026 a cot is counted.", "Takings count a cot now."),
         Rule("The takings of April stay as they are."),

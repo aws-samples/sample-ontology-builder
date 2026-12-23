@@ -1718,23 +1718,23 @@ def counted_with(
     records: ExpansionRepository, document: Document, current: KnowledgeSnapshot
 ) -> list[str]:
     """The other documents whose figures this one may change: each with a definition its
-    words compute that names a word of this document, or whose word this one's definitions
-    say. Such a figure is read with the rules of both (application/documents/
-    calculation_readings), and one read before this document was published no longer is."""
-    from core.query.document_calculation import named_in, told_by
+    words compute whose word this one's definitions say, or that names a word they say. Such
+    a figure is read with the rules of both (application/documents/calculation_readings),
+    and one read before this document was published no longer is."""
+    from core.query.definition_choice import definitions_said
+    from core.query.document_calculation import own_words
 
-    said = [d for _, found in _rows(records, document.project_id, PENDING) for d in found]
-    ours = [d for d in said if d.document_id == document.id and d.word]
-    found: dict[str, None] = {}
-    for d in said if ours else []:
-        if (
-            d.document_id != document.id
-            and d.document_id not in found
-            and computed(d)
-            and (told_by(current, d, (), ours) or named_in(current, d, ours))
-        ):
-            found[d.document_id] = None
-    return list(found)
+    every = [d for _, found in _rows(records, document.project_id, PENDING) for d in found]
+    ours = [f"{d.word}\n{own_words(d)}" for d in every if d.document_id == document.id]
+    figures = [d for d in every if d.document_id != document.id and computed(d)]
+    if not ours or not figures:
+        return []
+    said = definitions_said(current, [d.word for d in every])
+    told = dict.fromkeys(word for text in ours for word in said(text))
+    names = definitions_said(current, told)
+    return list(
+        dict.fromkeys(d.document_id for d in figures if d.word in told or names(own_words(d)))
+    )
 
 
 def computed(d: DocumentDefinition) -> bool:

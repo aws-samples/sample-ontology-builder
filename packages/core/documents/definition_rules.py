@@ -63,10 +63,13 @@ def rules_on(
 
 
 def rules_saying(
-    statements: Sequence[DocumentStatement], says: Callable[[str], bool], said: Collection[str]
+    statements: Sequence[DocumentStatement],
+    says: Callable[[str], Collection[str]],
+    said: Collection[str],
 ) -> list[Rule]:
     """The rules of another document that say a word the definition is of or is built on
-    (`says`), whatever that document defines: they may change how it is computed."""
+    (`says`: which of them a text says), whatever that document defines: they may change how
+    it is computed."""
     return _given(
         [s for s in statements if s.kind in BEARING and (says(s.text) or says(s.evidence.quote))],
         said,

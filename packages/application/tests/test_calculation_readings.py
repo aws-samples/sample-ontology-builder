@@ -262,8 +262,22 @@ def test_a_definition_of_more_rules_than_are_answered_right_keeps_its_words(
     given = rules_given(monkeypatch)
     monkeypatch.setattr(module, limit, 0)
     [found] = reader(KNOWN, [definition("Reach")], InMemoryExpansionRepository())
-    why = found.calculation.why if found.calculation else None
-    assert given == {} and why == ("rules_many" if limit == "MOST_RULES" else None)
+    assert given == {} and found.calculation and found.calculation.why == "rules_many"
+    assert found.calculation.detail == ["1 rules" if limit == "MOST_RULES" else "1 documents"]
+
+
+def test_a_document_defining_more_than_its_rules_are_asked_of_gives_those_of_the_word(
+    reader, monkeypatch
+):
+    """A dictionary of thousands of words is asked nothing of what its rules bear on
+    (core.documents.bearings.parts_of): a figure of it is not read as one of no rule."""
+    monkeypatch.setattr("core.documents.bearings.MOST_CALLS", 0)
+    rules = {"A move called off adds nothing to Reach.": "Reach", "Cranes are blue.": "Crane"}
+    ruled(reader, "guide", rules)
+    reader.files.items.pop(bearings_key("p", "guide", 1))
+    given = rules_given(monkeypatch)
+    reader(KNOWN, [definition("Reach")], InMemoryExpansionRepository())
+    assert given == {"Reach": ["A move called off adds nothing to Reach."]}
 
 
 def test_the_catalog_is_shown_with_the_names_the_document_gives_its_codes(reader, monkeypatch):
@@ -372,10 +386,16 @@ def test_a_document_may_change_the_figures_that_say_its_words_or_whose_word_it_s
             ),
             definition("Span", "memo"),
             definition("Old way", "memo", "Reach was worked out by the old way."),
+            # Built on a word of a third document's, which the memo says too.
+            definition("Rest", "roster", "The Idle days of a crew over all its days."),
+            definition("Idle", "terms", "A day of no move.").model_copy(
+                update={"kind": "definition"}
+            ),
+            definition("New way", "memo", "From April an Idle day is one of no order."),
         ]
     ):
         _keep_pending(records, "p", d.model_copy(update={"candidate_id": f"c{n}"}))
-    assert counted_with(records, published("memo"), KNOWN) == ["guide", "manual"]
+    assert counted_with(records, published("memo"), KNOWN) == ["guide", "manual", "roster"]
     assert counted_with(records, published("notes"), KNOWN) == []
     assert counted_with(records, published("nothing"), KNOWN) == []
 

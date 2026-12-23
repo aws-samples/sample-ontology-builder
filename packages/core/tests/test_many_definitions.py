@@ -8,8 +8,14 @@ import pytest
 from core.knowledge import document_definitions
 from core.knowledge.document_definitions import DocumentDefinition, concept_names
 from core.knowledge.model import ColumnKnowledge, Concept, KnowledgeSnapshot, TableKnowledge
-from core.query import definition_choice, meant_definitions
-from core.query.definition_choice import document_terms, formulas_of
+from core.query import definition_choice, document_calculation, meant_definitions
+from core.query.definition_choice import (
+    definition_said_at,
+    definitions_said,
+    document_terms,
+    formulas_of,
+)
+from core.query.document_calculation import named_in, told_by
 
 
 def snapshot(definitions: int) -> KnowledgeSnapshot:
@@ -56,6 +62,7 @@ def built(monkeypatch):
 
     for module in (document_definitions, definition_choice, meant_definitions):
         monkeypatch.setattr(module, "concept_names", counted)
+    monkeypatch.setattr(document_calculation, "concept_names", counted, raising=False)
     return times
 
 
@@ -73,3 +80,60 @@ def test_a_word_said_by_another_name_of_a_concept_is_found_among_many():
     [found] = formulas_of(known, "What is the run yield 299 by line?")
     assert found.word == "Batch yield 299"
     assert [t.term for t in document_terms(known, "Show batch yield 120")] == ["Batch yield 120"]
+
+
+@pytest.mark.parametrize(
+    "found", [named_in, lambda known, d, others: told_by(known, d, (), others)]
+)
+def test_what_a_definition_is_built_on_is_found_with_the_names_read_once(built, found):
+    counts = []
+    for many in (20, 200):
+        first, *others = snapshot(many)._document_definitions
+        built.clear()
+        found(snapshot(many), first.model_copy(update={"meaning": "Batch yield 7 a day"}), others)
+        counts.append(len(built))
+    assert counts[0] == counts[1] <= 1
+
+
+WORDS = [
+    "Batch yield 12",
+    "Batch count",
+    "Output Range Score (ORS)",
+    "OR",
+    "Yields",
+    "AB-CD Regression Slope",
+    "가동률",
+    "구매 금액",
+    "구매 건수",
+    "x",
+    " ",
+]
+TEXTS = [
+    "the run yield 12 of a line",
+    "batch yield 120",
+    "How many batches: the batch counts of a day",
+    "ORS by line, or none",
+    "an or b",
+    "a yield of nothing",
+    "the regression slope of AB on CD",
+    "the regression slope of CD on AB",
+    "장비별 가동률은 달마다",
+    "비가동률",
+    "구매금액이 큰 날",
+    "구매를 세고 구매 금액도",
+    "x",
+    "",
+]
+
+
+@pytest.mark.parametrize("text", TEXTS)
+def test_many_words_are_looked_for_as_each_is(text):
+    known = snapshot(0)
+    each = [w for w in WORDS if definition_said_at(known, w, text) is not None]
+    assert definitions_said(known, WORDS)(text) == each
+
+
+def test_the_words_looked_for_are_said_somewhere():
+    known = snapshot(0)
+    said = definitions_said(known, WORDS)
+    assert {w for text in TEXTS for w in said(text)} == set(WORDS) - {"x", " "}

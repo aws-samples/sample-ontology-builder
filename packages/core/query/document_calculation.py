@@ -69,7 +69,6 @@ from core.knowledge.document_definitions import (
     PairWords,
     ReadCalculation,
     analysis_of,
-    concept_names,
 )
 from core.knowledge.identifiers import canonical_tables, physical_ids
 from core.knowledge.json_columns import with_field_columns
@@ -145,24 +144,15 @@ def told_by(
 ) -> list[DocumentDefinition]:
     """The definitions of other documents that say the word of `d`, or one it is built on:
     what those documents rule of it may change how it is computed."""
-    says = saying(snapshot, [d.word, *built_on])
+    from core.query.definition_choice import definitions_said
+
+    said = definitions_said(snapshot, [d.word, *built_on])
     return [
         o
         for o in others
         if o.document_id != d.document_id
-        and (o.word in built_on or says(f"{o.word}\n{own_words(o)}"))
+        and (o.word in built_on or said(f"{o.word}\n{own_words(o)}"))
     ]
-
-
-def saying(snapshot: KnowledgeSnapshot, words: Collection[str]) -> Callable[[str], bool]:
-    """Whether a text says one of `words`, as documents say a definition's word."""
-    from core.query.definition_choice import definition_said_at
-
-    names = concept_names(snapshot)
-    asked = [w for w in dict.fromkeys(words) if w.strip()]
-    return lambda said: any(
-        definition_said_at(snapshot, w, said, names=names) is not None for w in asked
-    )
 
 
 def unbound(snapshot: KnowledgeSnapshot, held: HeldDefinition) -> tuple[str, str] | None:
@@ -416,22 +406,21 @@ def _rows_counted(view: KnowledgeSnapshot, m: Measure) -> Measure:
 
 
 def named_in(
-    snapshot: KnowledgeSnapshot, d: DocumentDefinition, others: Sequence[DocumentDefinition]
+    snapshot: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    others: Sequence[DocumentDefinition],
+    said: Callable[[str], list[str]] | None = None,
 ) -> list[DocumentDefinition]:
-    """The definitions `d`'s words name, and those theirs name in turn."""
-    from core.query.definition_choice import definition_said_at
+    """The definitions `d`'s words name, and those theirs name in turn. `said`: which of the
+    words of `others` a text says (definitions_said), where it was made for many of them."""
+    if said is None:
+        from core.query.definition_choice import definitions_said
 
+        said = definitions_said(snapshot, [o.word for o in others])
     found = [d]
     for at in found:
-        words = own_words(at)
-        found += [
-            o
-            for o in others
-            if o not in found
-            and o.word.strip()
-            and o.word != d.word
-            and definition_said_at(snapshot, o.word, words) is not None
-        ]
+        named = {*said(own_words(at))} - {d.word}
+        found += [o for o in others if o.word in named and o not in found]
     return found[1:]
 
 

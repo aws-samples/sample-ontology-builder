@@ -40,6 +40,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.prompts import text
 from core.query import document_calculation as dc
+from core.query.definition_choice import definitions_said
 from core.query.document_held import minted
 
 log = logging.getLogger(__name__)
@@ -118,6 +119,8 @@ class CalculationReader:
             ):
                 others.append(d)
         others.extend(definitions)
+        # Which of all their words a text says: read once for every definition.
+        words_said = definitions_said(snapshot, [o.word for o in others])
         # The catalog's codes by the names the documents give them, this one's now among them.
         labelled = snapshot.model_copy()
         labelled._document_definitions = others
@@ -144,20 +147,21 @@ class CalculationReader:
             d: DocumentDefinition,
             named: list[DocumentDefinition],
             related: list[DocumentDefinition],
-        ) -> tuple[list[Rule], dict[str, int]] | None:
+        ) -> tuple[list[Rule], dict[str, int]] | ReadCalculation | None:
             """The rules a definition is read with, its own document's first, and the analysis
             of each document they were looked for in; none while its own document's are not
-            read. None: another document's, which may change it, are still to be read, or
-            more documents may than are read for one definition (MOST_TOLD)."""
+            read. None: another document's, which may change it, are still to be read. A
+            reading of none: more documents may change it, or more rules bear on it, than are
+            read right for one definition."""
             if stated(document) is None:
                 return [], {}
             built_on = [o.word for o in named]
             of = [document, *(o.document_id for o in named)]
             of += [o.document_id for o in dc.told_by(snapshot, d, built_on, related)]
-            if len(set(of)) > MOST_TOLD:
-                return None
+            if (many := len(set(of))) > MOST_TOLD:
+                return ReadCalculation(why="rules_many", detail=[f"{many} documents"])
             said = [dc.own_words(o) for o in [d, *named]]
-            says = dc.saying(snapshot, [d.word, *built_on])
+            says = definitions_said(snapshot, [d.word, *built_on])
             rules: list[Rule] = []
             read_in: dict[str, int] = {}
             for at in dict.fromkeys(of):
@@ -168,12 +172,16 @@ class CalculationReader:
                 found = (
                     [] if bearings is None else rules_on(analysis.statements, bearings, words, said)
                 )
+                # Of one that defines more than its rules are asked of, those of its words.
+                if at != document or bearings is None:
+                    found += rules_saying(analysis.statements, says, said)
                 if at != document:
                     name = self.documents.get(project, at)
-                    found += rules_saying(analysis.statements, says, said)
                     found = [r._replace(of=name.name if name else at) for r in found]
                 rules += [r for r in dict.fromkeys(found) if r not in rules]
                 read_in[at] = analysis.version
+            if len(rules) > MOST_RULES:
+                return ReadCalculation(why="rules_many", detail=[f"{len(rules)} rules"])
             return rules, read_in
 
         prefix = document_prefix(project, document)
@@ -199,7 +207,7 @@ class CalculationReader:
                     basis = fingerprint(
                         [1, self.model, shown, text("knowledge/calculation/system"), dc.tool_spec()]
                     )
-                named = dc.named_in(snapshot, d, related)
+                named = dc.named_in(snapshot, d, related, words_said)
                 # A reading can only pin one meaning per word. A conflict will
                 # never bind at query time, so do not pay for either interpretation.
                 if len({(o.word, dc.says(o)) for o in named}) > len({o.word for o in named}):
@@ -208,10 +216,10 @@ class CalculationReader:
                 if (found := ruled(d, named, related)) is None:
                     waiting += 1
                     continue
-                rules, read_in = with_rules[id(d)] = found
-                if len(rules) > MOST_RULES:
-                    readings[id(d)] = ReadCalculation(why="rules_many", detail=[str(len(rules))])
+                if isinstance(found, ReadCalculation):
+                    readings[id(d)] = found
                     continue
+                rules, read_in = with_rules[id(d)] = found
                 digest = fingerprint(
                     [
                         basis,
@@ -234,7 +242,7 @@ class CalculationReader:
                     if dc.as_read(snapshot, kept, related) is None:
                         result = None
                 if result is None:
-                    to_read.append((d, related, key))
+                    to_read.append((d, named, key))
                 else:
                     hits += 1
                     readings[id(d)] = result
@@ -250,11 +258,11 @@ class CalculationReader:
         def read(
             one: tuple[DocumentDefinition, list[DocumentDefinition], str],
         ) -> ReadCalculation | None:
-            d, related, key = one
+            d, named, key = one
             if shown is None or time.monotonic() >= until:
                 return None
             rules, read_in = with_rules[id(d)]
-            result = dc.read(self.client(), self.model, known, d, related, shown, rules)
+            result = dc.read(self.client(), self.model, known, d, named, shown, rules)
             if result.held is not None:
                 result = result.model_copy(update={"rules_of": read_in})
             if result.why != "unwritten":
