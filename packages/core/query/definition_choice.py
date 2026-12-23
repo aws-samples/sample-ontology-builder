@@ -30,6 +30,7 @@ from core.knowledge.document_definitions import (
     FORMULA_NAME,
     DocumentDefinition,
     canonical,
+    concept_names,
     named,
     said_at,
 )
@@ -146,6 +147,7 @@ def _held_by_word(
     for d in definitions:
         by_word[canon(d.word)].append(d)
     classify = re.search(r"\b(?:categorizing|classifying|categorize|classify)\b", question, re.I)
+    names = concept_names(snapshot)  # once for every word, not once for each
     spans = []
     for word, held in by_word.items():
         if word in defined:
@@ -154,7 +156,7 @@ def _held_by_word(
         # Said as a word of the question (said_at: at its edges, a particle after it), or
         # as a name of a metric it is held against.
         # By any form a text says it by ("Confirmation Confidence Score (CCS)": "CCS").
-        own = definition_said_at(snapshot, held[0].word, question)
+        own = definition_said_at(snapshot, held[0].word, question, names=names)
         if own is None and classify and held[0].read_as_words:
             base = held[0].word.removesuffix(" Classification")
             if base != held[0].word and len(base.split()) >= 2:
@@ -426,14 +428,14 @@ def _formula_reading(
             found.append(stated)
             words.add(word)
     said = len(found)
-    canon = canonical(snapshot)
+    canon, names = canonical(snapshot), concept_names(snapshot)
     for _ in range(FORMULA_DEPTH):
         meanings = " ".join(d.meaning for d in found)
         more = [
             d
             for d in every
             if canon(d.word) not in words
-            and definition_said_at(snapshot, d.word, meanings) is not None
+            and definition_said_at(snapshot, d.word, meanings, names=names) is not None
         ]
         if not more:
             break

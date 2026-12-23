@@ -40,7 +40,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from core.bedrock import SHORT_ANSWER_TOKENS, tokens_of
-from core.knowledge.document_definitions import DocumentDefinition, canonical
+from core.knowledge.document_definitions import DocumentDefinition, canonical, concept_names
 from core.knowledge.model import KnowledgeSnapshot
 from core.prompts import text
 from core.query.asked_words import READER, asked
@@ -95,7 +95,7 @@ def candidates(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefin
     held that a question saying their word is read with, none whose word (by any form of
     it) the question says or a person's term defines."""
     held: list[DocumentDefinition] = getattr(snapshot, "_document_definitions", None) or []
-    canon = canonical(snapshot)
+    canon, names = canonical(snapshot), concept_names(snapshot)
     defined = defined_words(snapshot)
     found: dict[tuple[str, str, str], DocumentDefinition] = {}
     for d in held:
@@ -103,7 +103,7 @@ def candidates(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefin
             continue
         if canon(d.word) in defined:
             continue
-        if definition_said_at(snapshot, d.word, question) is not None:
+        if definition_said_at(snapshot, d.word, question, names=names) is not None:
             continue
         found.setdefault((d.document_id, canon(d.word), prose_of(d)), d)
     return list(found.values())
