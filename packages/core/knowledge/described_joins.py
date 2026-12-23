@@ -16,9 +16,12 @@ own table (a manager's row in the same employee table).
 
 A column the link stage kept unconfirmed for want of a name (link_relationships.CODES_ALONE,
 SHORT_NAME: a route's end_a and end_b, holding the ports' codes; a vsl that is a vessel or a
-count of them) proposes the join where its label is the parent's own, a role perhaps before
-it ("Arrival port", "End A port code"). Its description proposes none: one says what a
-column is near as readily as what it is ("the process, within the plant, that found it").
+count of them) proposes the join where its label is the parent's own, word for word ("Vessel
+ID", as the vessels' key is labelled). One that says more is left for a person: what stands
+before the parent's label may be a role ("Arrival port") or make another list of it (a
+"Quality grade", beside the members' grades; an "Insurance company code", beside the group's
+companies). Its description proposes none: one says what a column is near as readily as what
+it is ("the process, within the plant, that found it").
 
 Each is measured as the link stage measures any candidate (fan-out over the whole tables,
 link_relationships.judge), and kept only as a join of one parent row a child row with
@@ -99,51 +102,28 @@ def _words(label: str) -> list[str]:
     return _WORDS.findall(label.casefold())
 
 
-def _before(label: list[str], name: list[str]) -> str | None:
-    """What stands before `name` where `label` ends in it ("arrival" of Arrival port); None
-    where it does not. By whole words, but where a language sets no blank between them."""
-    said, ending = "".join(label), "".join(name)
-    if len(ending) < MIN_LABEL or not said.endswith(ending):
-        return None
-    if ending[0].isascii() and label[-len(name) :] != name:
-        return None
-    return said[: len(said) - len(ending)]
-
-
 def _labelled_as(
-    snapshot: KnowledgeSnapshot,
-    column: ColumnKnowledge,
-    parent: TableKnowledge,
-    key: ColumnKnowledge,
-    names: ShortNames,
+    column: ColumnKnowledge, parent: TableKnowledge, key: ColumnKnowledge, names: ShortNames
 ) -> bool:
-    """Whether the column's label is the parent's own: its table's, its key's, or its key's
-    but for the word that makes it a key ("Port" of "Port code"), a role before it or none.
-    - The key's counts where it tells which table: it says something of the table beside
-      being a code, and the table's name holds no word the key leaves unsaid ("Status code"
-      of order_status is any status's).
-    - What stands before it is no role where it names a table: a "Member status" is what a
-      member has, not a status in a part of its own.
-    - A number may be how many of the parent's rows there are ("Clients", "Served client"):
-      its label is the key's, or the key's but for that last word with nothing before it."""
-    mine, own, of = _words(column.label), _words(parent.label), _words(key.label)
-    whole, table = "".join(of), "".join(own)
-    says_it = any(same_word(a, b) for a in of[:-1] for b in own) or (
-        # Written together, its first letters (献立番号, of 献立マスタ).
+    """Whether the column's label is the parent's own, word for word: its table's or its key's.
+    - The key's counts where it tells which table, its first word the first of the table's
+      label ("Grade code" of the members' grades is any grade's), the table's name holding no
+      word the key leaves unsaid ("Status code" of order_status is any status's).
+    - A number may be how many of the parent's rows there are ("Clients"): its label is the
+      key's."""
+    own, of = _words(parent.label), _words(key.label)
+    mine, table, whole = "".join(_words(column.label)), "".join(own), "".join(of)
+    if len(mine) < MIN_LABEL:
+        return False
+    tells = (len(of) > 1 and bool(own) and same_word(of[0], own[0])) or (
+        # Written together, by its first letters (献立番号, of 献立マスタ).
         not whole.isascii()
         and whole not in table
-        and any(whole[:n] in table for n in range(MIN_LABEL, len(whole)))
+        and any(table.startswith(whole[:n]) for n in range(MIN_LABEL, len(whole)))
     )
-    if not says_it or names.before(parent.name, key.name):
-        of = []
-    number = _numbers(column)
-    tables = ["".join(_words(t.label)) for t in snapshot.tables]
-    for name, alone in ((of, False), ([] if number else own, False), (of[:-1], number)):
-        role = _before(mine, name)
-        if role is None or (role and (alone or any(same_word(role, t) for t in tables))):
-            continue
-        return True
-    return False
+    return (mine == whole and tells and not names.before(parent.name, key.name)) or (
+        mine == table and not _numbers(column)
+    )
 
 
 def _wanting_a_name(
@@ -232,7 +212,7 @@ def described_candidates(snapshot: KnowledgeSnapshot) -> list[Relationship]:
                     for t in snapshot.tables
                     if t.id != table.id
                     and t.id in keys
-                    and _labelled_as(snapshot, column, t, keys[t.id], names)
+                    and _labelled_as(column, t, keys[t.id], names)
                 }
                 named = [*said] if said <= parents else []
             if len(set(named)) != 1:

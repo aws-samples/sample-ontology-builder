@@ -14,12 +14,23 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
 
 from core.analysis import link
 from core.analysis.link_declared import declared_candidates, flattened_candidates
+from core.analysis.link_relationships import (
+    CODES_ALONE,
+    LOW_CARDINALITY_PARENT,
+    PARENT_NAMED_ELSEWHERE,
+    PARENTS_ALIKE,
+    SHORT_NAME,
+    Measurement,
+    Pair,
+    Relationship,
+)
 from core.knowledge.model import (
     ColumnKnowledge,
     JoinKnowledge,
@@ -123,17 +134,13 @@ def test_events_join_the_device_table_and_service_devices_join_the_hub_despite_k
     assert ("jdms_devices", "koid") in joins_of(result, "jme_devices", "koid")
 
 
-def test_a_join_published_before_whole_is_held_when_a_rule_unconfirms_it():
-    def join(id_: str, coverage: float, inner_safe: bool = True) -> JoinKnowledge:
-        return JoinKnowledge(
-            id=id_,
-            child_table="db.logs",
-            parent_table=f"db.{id_}",
-            pairs=[("deviceid", "id")],
-            cardinality="N:1",
-            inner_safe=inner_safe,
-            coverage=coverage,
-        )
+def published_and_again(
+    published: list[tuple[str, float]],
+    reasons: dict[str, str],
+    unsafe: frozenset[str] = frozenset(),
+) -> tuple[KnowledgeSnapshot, KnowledgeSnapshot]:
+    """Logs joined to each of these parents, as published (its coverage), and analysed again:
+    none a join, each a pair to confirm for a reason."""
 
     def snapshot(joins, pairs) -> KnowledgeSnapshot:
         tables = [
@@ -144,7 +151,7 @@ def test_a_join_published_before_whole_is_held_when_a_rule_unconfirms_it():
                 name=t.split(".")[1],
                 columns=[ColumnKnowledge(name=c, type="string") for c in ("deviceid", "id")],
             )
-            for t in ("db.logs", "db.devices", "db.thin", "db.unsafe")
+            for t in ("db.logs", *(f"db.{parent}" for parent, _ in published))
         ]
         return KnowledgeSnapshot(
             project_id="p",
@@ -159,8 +166,20 @@ def test_a_join_published_before_whole_is_held_when_a_rule_unconfirms_it():
             metrics=[],
         )
 
-    def pair(parent: str) -> UnconfirmedPair:
-        return UnconfirmedPair(
+    joins = [
+        JoinKnowledge(
+            id=parent,
+            child_table="db.logs",
+            parent_table=f"db.{parent}",
+            pairs=[("deviceid", "id")],
+            cardinality="N:1",
+            inner_safe=parent not in unsafe,
+            coverage=coverage,
+        )
+        for parent, coverage in published
+    ]
+    pairs = [
+        UnconfirmedPair(
             id=parent,
             table="db.logs",
             column="deviceid",
@@ -168,20 +187,77 @@ def test_a_join_published_before_whole_is_held_when_a_rule_unconfirms_it():
             other_column="id",
             shared=10,
             overlap=1.0,
-            reason="link.parent_named_elsewhere",
+            reason=reason,
         )
+        for parent, reason in reasons.items()
+    ]
+    return snapshot(joins, []), snapshot([], pairs)
 
-    previous = snapshot(
-        [join("devices", 1.0), join("thin", HELD_JOIN_COVERAGE - 0.05), join("unsafe", 1.0, False)],
-        [],
+
+def test_a_join_published_before_whole_is_held_when_a_rule_unconfirms_it():
+    published = [("devices", 1.0), ("thin", HELD_JOIN_COVERAGE - 0.05), ("unsafe", 1.0)]
+    previous, fresh = published_and_again(
+        published,
+        {parent: PARENT_NAMED_ELSEWHERE for parent, _ in published},
+        unsafe=frozenset({"unsafe"}),
     )
-    fresh = snapshot([], [pair("devices"), pair("thin"), pair("unsafe")])
-    held, report = hold_published_joins(fresh, previous)
+    held, report = hold_published_joins(fresh, previous, [])
     # Not inner-safe (read on part of its child) but whole as read: held too.
     assert [j.id for j in held.joins] == ["devices", "unsafe"]
-    assert report == {"link.parent_named_elsewhere": ["devices", "unsafe"]}
+    assert report == {PARENT_NAMED_ELSEWHERE: ["devices", "unsafe"]}
     assert len(held.unconfirmed_pairs) == 3  # still shown, for a person to approve
-    assert hold_published_joins(fresh, None) == (fresh, {})
+    assert hold_published_joins(fresh, None, []) == (fresh, {})
+
+
+@pytest.mark.parametrize("reason", [LOW_CARDINALITY_PARENT, SHORT_NAME, CODES_ALONE])
+def test_a_join_left_unconfirmed_for_its_name_is_held_by_what_it_finds_now(reason):
+    """A trip's end station, empty until it ends, and a status no longer listed: 96 and 90
+    rows in a hundred found their parent, and nothing of the rows naming one is lost."""
+    measured = {
+        # Rows, those naming no key, those that found theirs.
+        "ended": (1000, 40, 960),
+        "half_empty": (1000, 500, 480),
+        "a_code_dropped": (1000, 0, 900),
+        "drifted": (1000, 0, 890),
+        "empty": (1000, 1000, 0),
+    }
+    published = [(parent, found / rows) for parent, (rows, _, found) in measured.items()]
+    previous, fresh = published_and_again(
+        [*published, ("unmeasured", 0.96)], dict.fromkeys([*measured, "unmeasured"], reason)
+    )
+    again = [
+        Relationship(
+            child_table="db.logs",
+            parent_table=f"db.{parent}",
+            pairs=[Pair(child="deviceid", parent="id")],
+            evidence=[],
+            status="shared_domain",
+            why=reason,
+            measurement=Measurement(
+                child_rows=rows,
+                parent_rows=10,
+                child_matched_rows=found,
+                parent_matched_rows=10,
+                joined_rows=found,
+                max_parent_rows_per_child_key=1,
+                max_child_rows_per_parent_key=100,
+                child_null_key_rows=unnamed,
+            ),
+        )
+        for parent, (rows, unnamed, found) in measured.items()
+    ]
+    held, report = hold_published_joins(fresh, previous, again)
+    assert report == {reason: ["ended", "half_empty", "a_code_dropped"]}
+    assert held.joins == previous.joins[:3]
+    # Another rule's doubt is not its name's: held by its coverage alone, as before.
+    doubted = fresh.model_copy(
+        update={
+            "unconfirmed_pairs": [
+                p.model_copy(update={"reason": PARENTS_ALIKE}) for p in fresh.unconfirmed_pairs
+            ]
+        }
+    )
+    assert hold_published_joins(doubted, previous, again)[1] == {}
 
 
 def test_a_log_joins_both_device_tables_one_row_to_one_on_another_key():

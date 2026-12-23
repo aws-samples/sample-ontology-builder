@@ -296,10 +296,12 @@ def test_a_code_tables_key_is_its_tables_own_where_the_table_is_called_so(own):
     assert joined(found) == set()
 
 
-def test_codes_a_name_does_not_say_are_kept_to_confirm():
+@pytest.mark.parametrize("count", [10, 24])
+def test_codes_a_name_does_not_say_are_kept_to_confirm(count):
     """A port's codes in columns named for the ends of a route: one table keys its rows by
-    them, and still no name says the route's ends are ports."""
-    ports = ["ALD", "BRN", "CRH", "DNM", "EIL", "FES", "GRV", "HAL", "INV", "STR"]
+    them, and still no name says the route's ends are ports. Of ten ports, a column named by
+    their one word is kept to confirm as well."""
+    ports = [f"P{letter}T" for letter in "ABCDEFGHIJKLMNOPQRSTUVWX"][:count]
     found = pairs(
         keyed("port", "prt_cd", ports),
         rows("route", 40, 101, end_a=drawn(ports, "a"), end_b=drawn(ports, "b")),
@@ -312,11 +314,56 @@ def test_codes_a_name_does_not_say_are_kept_to_confirm():
             via_prt=drawn(ports, "e"),
         ),
     )
-    assert joined(found) == {"sailing.via_prt > port.prt_cd"}
-    assert {pair: verdict for pair, verdict in found.items() if verdict != JOIN} == {
-        f"{child} > port.prt_cd": CODES_ALONE
-        for child in ("route.end_a", "route.end_b", "sailing.p_dep", "sailing.p_arr")
+    named = "sailing.via_prt > port.prt_cd"
+    assert found == {
+        **{
+            f"{child} > port.prt_cd": CODES_ALONE
+            for child in ("route.end_a", "route.end_b", "sailing.p_dep", "sailing.p_arr")
+        },
+        named: JOIN if count > 20 else CODES_ALONE,
     }
+
+
+@pytest.mark.parametrize(
+    ("kind", "codes"),
+    [("VARCHAR", ["A1", "A2", "B1", "B2", "C1", "C2"]), ("BIGINT", [10, 20, 30, 40, 99])],
+)
+def test_a_short_list_called_by_one_word_is_no_ones_by_that_word(kind, codes):
+    """A grade table that says nothing of whose grades they are, and a module's statuses
+    (fi_): a product's grade, a loan's, and another module's statuses hold the same codes."""
+    found = pairs(
+        keyed("tb_grade", "grd_cd", codes, kind),
+        keyed("fi_status", "sts_cd", codes, kind),
+        keyed("tb_region", "rgn_cd", [f"R{n:02}" for n in range(25)]),
+        rows("tb_prd", 900, 300_001, qlt_grd=drawn(codes[:-1], "a", kind)),
+        rows("tb_loan", 2000, 500_001, crdt_grd=drawn(codes[:-1], "b", kind)),
+        rows("sd_order", 3000, 700_001, ord_sts=drawn(codes[:-1], "c", kind)),
+        rows("hr_emp", 900, 100_001, emp_sts=drawn(codes[:-1], "d", kind)),
+    )
+    assert joined(found) == set()
+    # Kept for a person to confirm.
+    kept = {"tb_prd.qlt_grd > tb_grade.grd_cd", "sd_order.ord_sts > fi_status.sts_cd"}
+    assert {found[pair][0] for pair in kept} == {"shared_domain"}
+
+
+@pytest.mark.parametrize("special", [[999], [9999], [99, 999, 9999]])
+def test_a_special_number_makes_no_reference_of_a_count(special):
+    """Clients 1 to 60 and branches 1 to 30, and a number or a few for what is none of them:
+    the clients a depot serves are still a count of them. Hauliers begin past any count."""
+    few = [*range(1, 13), 15, 19, 23]
+    found = pairs(
+        keyed("clnt", "cln_no", [*range(1, 61), *special], "BIGINT"),
+        keyed("branch", "brn_no", [*range(1, 31), *special], "BIGINT"),
+        keyed("haulier", "hlr_no", [*range(201, 231), *special[1:]], "BIGINT"),
+        rows(
+            "depot", 600, 9_001, n_cln=drawn(few, "a", "BIGINT"), vst_brn=drawn(few, "b", "BIGINT")
+        ),
+        rows("sales_day", 900, 100_001, new_cln=drawn(few, "c", "BIGINT")),
+        rows("trip", 900, 200_001, hlr=drawn(list(range(201, 231)), "d", "BIGINT")),
+    )
+    assert joined(found) == {"trip.hlr > haulier.hlr_no"}
+    counts = ("depot.n_cln > clnt.cln_no", "sales_day.new_cln > clnt.cln_no")
+    assert [found[pair] for pair in (*counts, "depot.vst_brn > branch.brn_no")] == [SHORT_NAME] * 3
 
 
 def test_a_suggested_pair_that_could_not_be_measured_is_kept_as_failed():
@@ -340,11 +387,11 @@ def test_a_suggested_pair_that_could_not_be_measured_is_kept_as_failed():
 
 
 def test_the_pairs_suggested_are_measured_up_to_a_number(caplog):
-    """Six tables keyed by the same ten codes under one word, 100 columns named by it: 600
+    """Six tables keyed by the same twenty codes under one word, 100 columns named by it: 600
     pairs and the 30 of the six themselves, each a fan-out to read. How many are left out is
     said."""
     caplog.set_level("INFO", logger="core.analysis.link")
-    codes = [f"K{n}Q" for n in range(10)]
+    codes = [f"K{letter}Q" for letter in "ABCDEFGHIJKLMNOPQRST"]
     kinds = ("port", "port_list", "port_area", "port_kind", "port_zone", "port_class")
     result = discovered(
         *(keyed(name, "prt_cd", codes) for name in kinds),

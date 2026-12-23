@@ -776,6 +776,7 @@ class Pipeline:
         }
         refuse_outside_failures(profiles)
         linked = json.loads(self.artifacts.get_json(relationships_key(run)))
+        relationships = [Relationship.model_validate(r) for r in linked["relationships"]]
         interpretations = {
             i: InterpretationResult.model_validate_json(
                 self.artifacts.get_json(interpretation_key(run, *i.split(".", 1)))
@@ -805,7 +806,7 @@ class Pipeline:
                 run_id=run.id,
                 catalog=catalog,
                 profiles=profiles,
-                relationships=[Relationship.model_validate(r) for r in linked["relationships"]],
+                relationships=relationships,
                 interpretations=interpretations,
                 dictionary_rows=linked.get("dictionary_rows", {}),
                 shared_axes=[Axis.model_validate(a) for a in linked.get("shared_axes", [])],
@@ -1049,7 +1050,7 @@ class Pipeline:
             snapshot = carry_unverified(snapshot, previous)
             # A join published before that this analysis would leave unconfirmed stays
             # published until a person approves dropping it: said by reason.
-            snapshot, held_joins = hold_published_joins(snapshot, previous)
+            snapshot, held_joins = hold_published_joins(snapshot, previous, relationships)
             if held_joins:
                 log.info(
                     "knowledge.joins_held %s",

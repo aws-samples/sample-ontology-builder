@@ -227,6 +227,9 @@ CODES_FOUND = 0.9
 # A count runs from 1: a key whose numbers begin past this share of their highest holds few
 # of a count's.
 COUNT_STARTS = 0.1
+# The highest of a key's numbers may be special ones (999: others, 9999: the head office),
+# past the range the rest fill: this share of them, one at least.
+SPECIAL_NUMBERS = 0.1
 
 
 def listed(column: Column) -> set[str]:
@@ -247,22 +250,33 @@ def holds_codes(child: Column, parent: Column) -> bool:
 
 def counted_alike(parent: Column) -> bool:
     """Whether the key's numbers are those any count or list is numbered by: 1, 2, 3 or, in
-    steps, 10, 20, 30, filling their range from its start or near it (2 to 70)."""
-    numbers = [int(v) for v in listed(parent) | parent.values if v.lstrip("-").isdigit()]
-    step = math.gcd(*numbers) or 1
-    low, high = min(numbers, default=0) // step, max(numbers, default=0) // step
-    dense = max(parent.distinct, len(set(numbers))) >= DENSE_SHARE * (high - low + 1)
-    return dense and low <= 1 + COUNT_STARTS * high
+    steps, 10, 20, 30, filling their range from its start or near it (2 to 70), all of them
+    or all but the special ones at its end (SPECIAL_NUMBERS: 1 to 60, and 999)."""
+    numbers = sorted({int(v) for v in listed(parent) | parent.values if v.lstrip("-").isdigit()})
+    usual = numbers[: len(numbers) - max(1, int(SPECIAL_NUMBERS * len(numbers)))]
+    keys = max(parent.distinct, len(numbers))
+
+    def filled(held: list[int]) -> bool:
+        step = math.gcd(*held) or 1
+        low, high = min(held, default=0) // step, max(held, default=0) // step
+        share = len(held) / len(numbers) if numbers else 1.0
+        return keys * share >= DENSE_SHARE * (high - low + 1) and low <= 1 + COUNT_STARTS * high
+
+    return filled(numbers) or filled(usual)
 
 
 def points_at(child: Column, parent: Column, names: ShortNames) -> bool:
     """Whether the child's name says it is this parent's, in the schema's short words
     (link_short_names): every word of a parent named by several (ord_sts of ord_status), or
-    the one its key and table are named by. That one word may name another thing too: enough
-    only beside the key's own codes (holds_codes: base_prt and prt_via of port), or numbers
-    no count holds (counted_alike: hlr, of hauliers 101 to 126). More after the word, among
-    numbers, is what a table says of the thing (br_open_yr), never the thing."""
+    the one its key and table are named by. That one word may name another thing too: never
+    enough for a list of fewer than LOW_CARDINALITY keys (a grade: a member's, a product's, a
+    loan's), and for a longer one only beside the key's own codes (holds_codes: work_br of
+    branch), or numbers no count holds (counted_alike: hlr, of hauliers 101 to 126). More
+    after the word, among numbers, is what a table says of the thing (br_open_yr), never the
+    thing."""
     said, follows = names.says(child, parent)
+    if said is Said.WORD and parent.distinct < LOW_CARDINALITY:
+        return False
     if _numeric(child) and _numeric(parent):
         return not follows and (
             said is Said.WHOLE or (said is Said.WORD and not counted_alike(parent))

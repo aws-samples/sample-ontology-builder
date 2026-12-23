@@ -26,6 +26,12 @@ from sqlglot import exp
 from core.analysis.athena import QueryFailed, QueryResult
 from core.analysis.interpret import TIME_COLUMN_PROBLEM
 from core.analysis.link_columns import _KEY_TYPES
+from core.analysis.link_relationships import (
+    CODES_ALONE,
+    LOW_CARDINALITY_PARENT,
+    SHORT_NAME,
+    Relationship,
+)
 from core.analysis.link_struct_keys import struct_keys
 from core.analysis.unseen import absent_problem, flagged_values, unseen_values
 from core.knowledge.concepts import uniqueness_candidates
@@ -907,15 +913,23 @@ def verify_edited(
 # inner-safe was read on a bounded part of its child (link.discover sets it so), and
 # the join keeps its flag, read as an outer join, as when it was published.
 HELD_JOIN_COVERAGE = 0.99
+# One left unconfirmed for what its name does not say is held by its values as they are now:
+# by this share of the rows naming a key, as measured again. Of all its rows, one in a
+# hundred naming none (a trip not ended yet) would lose it.
+HELD_JOIN_FOUND = 0.9
+UNNAMED = frozenset({LOW_CARDINALITY_PARENT, SHORT_NAME, CODES_ALONE})
 
 
 def hold_published_joins(
-    snapshot: KnowledgeSnapshot, previous: KnowledgeSnapshot | None
+    snapshot: KnowledgeSnapshot,
+    previous: KnowledgeSnapshot | None,
+    relationships: Sequence[Relationship],
 ) -> tuple[KnowledgeSnapshot, dict[str, list[str]]]:
-    """A join `previous` published, single-column, covering HELD_JOIN_COVERAGE of its
-    child rows, that this analysis leaves unconfirmed (one of its pairs,
-    said why) stays published as it was: a rule of the link stage changing is no reason
-    to lose it. Its unconfirmed pair stays beside it, its reason saying what the stage
+    """A join `previous` published, single-column, that this analysis leaves unconfirmed (one
+    of its pairs, said why) stays published as it was: a rule of the link stage changing is no
+    reason to lose it. It covered HELD_JOIN_COVERAGE of its child rows, or is unconfirmed for
+    want of a name (UNNAMED) and found again as `relationships` measured it
+    (HELD_JOIN_FOUND). Its unconfirmed pair stays beside it, its reason saying what the stage
     now thinks, for a person to approve dropping it. Returned with the joins held, by
     reason (join ids)."""
     if previous is None:
@@ -925,6 +939,13 @@ def hold_published_joins(
     unconfirmed = {
         (p.table, p.other_table, ((p.column, p.other_column),)): p.reason
         for p in snapshot.unconfirmed_pairs
+    }
+    found = {
+        (r.child_table, r.parent_table, tuple((p.child, p.parent) for p in r.pairs)): (
+            r.measurement.named_containment
+        )
+        for r in relationships
+        if r.measurement is not None and not r.parent_conditions
     }
     held: dict[str, list[str]] = {}
     joins = list(snapshot.joins)
@@ -936,7 +957,10 @@ def hold_published_joins(
             or signature in have
             or len(join.pairs) != 1
             or join.parent_conditions
-            or (join.coverage or 0.0) < HELD_JOIN_COVERAGE
+            or not (
+                (join.coverage or 0.0) >= HELD_JOIN_COVERAGE
+                or (reason in UNNAMED and found.get(signature, 0.0) >= HELD_JOIN_FOUND)
+            )
         ):
             continue
         [(child, parent)] = join.pairs

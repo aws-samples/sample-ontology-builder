@@ -10,7 +10,8 @@ find by coincidence (synthetic tables only):
 - a small key's codes named by many columns (a port's, in both ends of a route and both
   ports of a sailing): held so widely that comparing by value sets them aside, and compared
   all the same, a hub's key being no value that says nothing; joined where the column's name
-  says it is the key's, or the label the analysis gave it.
+  says it is the key's, of a list long enough that one word tells, or the label the analysis
+  gave it is the parent's own.
 """
 
 import sys
@@ -79,15 +80,18 @@ def test_a_small_key_named_alike_is_compared_on_every_value():
     assert not [j for j in found if j[1][0][0] in ("disc", "side", "take")]
 
 
-def ports():
-    """Ten ports by a code of three letters, held by seven columns of other tables, and
-    eight shelves by one letter, held by six columns of grades (A to E)."""
+PORTS = ["ALD", "BRN", "CRH", "DNM", "EIL", "FES", "GRV", "HAL", "INV", "STR"]
+
+
+def ports(count=10):
+    """Ten ports, or more, by a code of three letters, held by seven columns of other tables,
+    and eight shelves by one letter, held by six columns of grades (A to E)."""
     db = duckdb.connect()
     db.execute("CREATE SCHEMA tpch")
-    codes = "['ALD','BRN','CRH','DNM','EIL','FES','GRV','HAL','INV','STR']"
+    codes = [*PORTS, *(f"Q{letter}Z" for letter in "ABCDEFGHIJKLMN")][:count]
     db.execute(
         f"CREATE TABLE tpch.port AS SELECT {codes}[1 + i] AS prt_cd, 'port ' || i AS title "
-        "FROM range(10) t(i)"
+        f"FROM range({count}) t(i)"
     )
     db.execute(
         "CREATE TABLE tpch.shelf AS SELECT chr(CAST(65 + i AS INTEGER)) AS shelf_cd, "
@@ -99,20 +103,21 @@ def ports():
     )
     db.execute(
         "CREATE TABLE tpch.route AS SELECT 'R' || (100 + i) AS rte_cd, "
-        f"{codes}[1 + i % 9] AS end_a, {codes}[1 + (i * 3 + 1) % 10] AS end_b, {grades} "
-        "FROM range(40) t(i)"
+        f"{codes}[1 + i % {count - 1}] AS end_a, {codes}[1 + (i * 3 + 1) % {count}] AS end_b, "
+        f"{grades} FROM range(40) t(i)"
     )
     db.execute(
         f"CREATE TABLE tpch.sailing AS SELECT CAST(260000 + i AS BIGINT) AS slg_no, "
-        f"{codes}[1 + i % 10] AS p_dep, {codes}[1 + (i * 7) % 10] AS p_arr, "
-        f"{codes}[1 + (i * 3) % 10] AS base_prt, {codes}[1 + (i * 9) % 10] AS prt_via, "
+        f"{codes}[1 + i % {count}] AS p_dep, {codes}[1 + (i * 7) % {count}] AS p_arr, "
+        f"{codes}[1 + (i * 11) % {count}] AS base_prt, {codes}[1 + (i * 13) % {count}] AS prt_via, "
         f"{codes}[1 + i % 2] AS prt_side, {grades} FROM range(2000) t(i)"
     )
     return db
 
 
-def test_a_code_many_columns_hold_is_a_hubs_key_where_a_table_is_keyed_by_it():
-    db = ports()
+@pytest.mark.parametrize("count", [10, 24])
+def test_a_code_many_columns_hold_is_a_hubs_key_where_a_table_is_keyed_by_it(count):
+    db = ports(count)
     result = link.discover(linkbench.profiles(db), {}, linkbench.querier(db))
     assert "ALD" in result.widespread_values
     to_port = {
@@ -120,13 +125,14 @@ def test_a_code_many_columns_hold_is_a_hubs_key_where_a_table_is_keyed_by_it():
         for r in result.relationships
         if len(r.pairs) == 1 and r.parent_table == "tpch.port"
     }
-    # Named for the key, its role before it or after: joined.
-    assert to_port["base_prt"] == to_port["prt_via"] == ("join", "")
     # The codes alone, whoever's they are, name no parent: kept for a person to confirm.
     alone = ("shared_domain", CODES_ALONE)
     assert {name: to_port[name] for name in ("end_a", "end_b", "p_dep", "p_arr")} == {
         name: alone for name in ("end_a", "end_b", "p_dep", "p_arr")
     }
+    # Named for the key, its role before it or after: joined, but of a short list, whose one
+    # word may be anything's.
+    assert to_port["base_prt"] == to_port["prt_via"] == (("join", "") if count > 20 else alone)
     # Two codes under the key's word may be anything's (a side of the port), and one letter
     # is in every list: neither is even kept.
     assert "prt_side" not in to_port
@@ -243,9 +249,6 @@ def _read(table_id, roles):
     )
 
 
-PORTS = ["ALD", "BRN", "CRH", "DNM", "EIL", "FES", "GRV", "HAL", "INV", "STR"]
-
-
 def ports_knowledge(*, codes=PORTS, held=PORTS, reason=CODES_ALONE, role="code", daily=False):
     """The ports' knowledge as the link stage leaves it: the `codes` of the port table that
     each column holds (`held`) kept as pairs to confirm, for want of a name."""
@@ -260,7 +263,7 @@ def ports_knowledge(*, codes=PORTS, held=PORTS, reason=CODES_ALONE, role="code",
             column("dt", "date", "attribute"),
         ],
         role="dimension",
-        label="Ferry port",
+        label="Port",
         key_columns=["dt", "prt_cd"] if daily else ["prt_cd"],
         temporal_partition_keys=["dt"] if daily else [],
         key_verified=True,
@@ -270,7 +273,7 @@ def ports_knowledge(*, codes=PORTS, held=PORTS, reason=CODES_ALONE, role="code",
         [
             column("rte_cd", "string", "identifier"),
             read("end_a", "First end", "Code of the port at the first end of the route."),
-            read("end_b", "End B port code"),
+            read("end_b", "Port code"),
         ],
         role="dimension",
         label="Ferry routes",
@@ -317,9 +320,10 @@ def test_a_pair_wanting_a_name_joins_where_the_columns_label_is_the_parents():
             for r in described_candidates(ports_knowledge(**how))
         }
 
-    # A role and the key's label, whole or without the word that makes it a key. A port only
-    # spoken of in the description (end_a) names nothing sure, and p_dep names no table.
-    labelled = {("tpch.route", "end_b", "tpch.port"), ("tpch.sailing", "p_arr", "tpch.port")}
+    # The key's own label. One that says more (p_arr, "Arrival port") may be a role or
+    # another list of ports, a port only spoken of in the description (end_a) names nothing
+    # sure, and p_dep names no table.
+    labelled = {("tpch.route", "end_b", "tpch.port")}
     assert proposed() == proposed(reason=LOW_CARDINALITY_PARENT) == labelled
     # Of a few keys: few of the codes, other values beside them, or letters every list holds.
     few = {"reason": LOW_CARDINALITY_PARENT}
@@ -335,9 +339,8 @@ def test_a_pair_wanting_a_name_joins_where_the_columns_label_is_the_parents():
     measured = measure_described_joins(ports_knowledge(), linkbench.querier(ports()))
     assert {(j.child_table, *j.pairs, j.parent_table) for j in measured.joins} == {
         ("tpch.route", ("end_b", "prt_cd"), "tpch.port"),
-        ("tpch.sailing", ("p_arr", "prt_cd"), "tpch.port"),
     }
-    assert {p.column for p in measured.unconfirmed_pairs} == {"end_a", "p_dep"}
+    assert {p.column for p in measured.unconfirmed_pairs} == {"end_a", "p_dep", "p_arr"}
 
 
 def _proposes(child, parent, *, reason, role, kind="string", values=PORTS):
@@ -386,9 +389,29 @@ def _proposes(child, parent, *, reason, role, kind="string", values=PORTS):
 @pytest.mark.parametrize(
     ("child", "parent", "joined"),
     [
-        (("Handler", "Sits at (branch code)", ""), ("branch.br_cd", "Branch", "Branch code"), True),
-        (("운항", "도착 항구", ""), ("port.prt_cd", "항구", "항구 코드"), True),
-        (("配食実績", "主献立番号", ""), ("menu.mn_no", "献立マスタ", "献立番号"), True),
+        (("Handler", "Branch code", ""), ("branch.br_cd", "Branch", "Branch code"), True),
+        (("운항", "항구", ""), ("port.prt_cd", "항구", "항구 코드"), True),
+        (("配食実績", "献立番号", ""), ("menu.mn_no", "献立マスタ", "献立番号"), True),
+        (("Member", "Member grade", ""), ("grade.grd_cd", "Member grade", "Grade code"), True),
+        # What more it says is a role, or makes another list of it: no label tells which.
+        (
+            ("Handler", "Sits at (branch code)", ""),
+            ("branch.br_cd", "Branch", "Branch code"),
+            False,
+        ),
+        (("운항", "도착 항구", ""), ("port.prt_cd", "항구", "항구 코드"), False),
+        (("配食実績", "主献立番号", ""), ("menu.mn_no", "献立マスタ", "献立番号"), False),
+        (("Partner", "Quality grade", ""), ("grade.grd_cd", "Member grade", "Grade code"), False),
+        (("협력사", "인증 등급", ""), ("grade.grd_cd", "회원 등급", "등급 코드"), False),
+        (("접수", "보험회사 코드", ""), ("company.co_cd", "계열 회사", "회사 코드"), False),
+        (
+            ("Claim", "Insurance company code", ""),
+            ("company.co_cd", "Company", "Company code"),
+            False,
+        ),
+        (("상품", "과세 지역 코드", ""), ("region.rgn_cd", "지역", "지역 코드"), False),
+        # The key's own label, any grade's: the table says whose grades they are.
+        (("상품", "등급 코드", ""), ("grade.grd_cd", "회원 등급", "등급 코드"), False),
         # The parent only spoken of: where the thing is, what it is part of, a like word.
         (
             ("불량", "공정", "공장 안에서 불량이 발견된 공정의 코드"),
@@ -422,7 +445,7 @@ def test_a_label_says_whose_code_a_column_holds_and_a_description_does_not(
         assert _proposes(child, parent, reason=reason, role=role) is joined
 
 
-@pytest.mark.parametrize("label", ["가입 상태", "처리 상태 코드"])
+@pytest.mark.parametrize("label", ["상태", "상태 코드"])
 def test_codes_of_digits_are_in_every_list_whatever_the_label(label):
     """A member's statuses 01 to 08, labelled as the table of an order's: 01 to 08 there too."""
     digits = [f"{n:02}" for n in range(1, 9)]
@@ -436,14 +459,15 @@ def test_codes_of_digits_are_in_every_list_whatever_the_label(label):
     ("child", "parent", "joined"),
     [
         (("Sailing", "Vessel ID", ""), ("vessel.vsl_id", "Vessel", "Vessel ID"), True),
-        (("출고", "보낸 거래처 번호", ""), ("clnt.cln_no", "거래처", "거래처 번호"), True),
-        (("Depot", "Client", ""), ("clnt.cln_no", "Clients", "Client number"), True),
-        # How many there are, as said, or as a table's label in the plural may say it.
+        (("출고", "거래처 번호", ""), ("clnt.cln_no", "거래처", "거래처 번호"), True),
+        (("출고", "보낸 거래처 번호", ""), ("clnt.cln_no", "거래처", "거래처 번호"), False),
+        # How many there are, as said, or as a table's label may say it.
         (
             ("창고", "거래처 수", "창고가 맡은 거래처 수"),
             ("clnt.cln_no", "거래처", "거래처 번호"),
             False,
         ),
+        (("Depot", "Client", ""), ("clnt.cln_no", "Client", "Client number"), False),
         (("Depot", "Clients", ""), ("clnt.cln_no", "Clients", "Client number"), False),
         (("Depot", "Served client", ""), ("clnt.cln_no", "Clients", "Client number"), False),
     ],
