@@ -11,7 +11,7 @@ Names follow conventions only some warehouses keep (`country_iso2_cd` joins
    column's own "no value" marker as known, is not compared unless the source or a
    reviewer explicitly defines it as a code;
    values held by many columns (`0`, `1`, `Y`) are dropped from comparison, but for
-   the codes a table keys its rows by (hub_candidates: a port's, a yard's);
+   the codes a table keys its rows by (a port's, a yard's: link_suggestions);
 3. every relationship needs a parent: a side whose values are unique in its
    table. The child's values must be contained in the parent's;
 4. small domains are compared exactly. Large domains are compared through a
@@ -67,26 +67,27 @@ from core.analysis.link_relationships import (
     composites,
     fanout_sql,
     find_candidates,
-    hub_candidates,
     judge,
     line_keys,
     one_parent_per_column,
     two_own_keys,
-    unconfirm_counts,
     unconfirm_dense_keys,
     unconfirm_low_cardinality_parents,
     unconfirm_references_as_parents,
     unconfirm_role_references,
     witnesses,
 )
+from core.analysis.link_short_names import ShortNames
 from core.analysis.link_sketches import (
     Lookups,
     drop_widespread,
     fill_sketches,
+    look_up_named,
     look_up_roles,
     look_up_thin,
 )
 from core.analysis.link_struct_keys import counted_candidates, counted_keys, struct_candidates
+from core.analysis.link_suggestions import settle, short_named, suggestions
 from core.analysis.profile import TableProfile, dominant_shape
 from core.query.join_contract import JoinVerification, comparison_supported, signature
 from core.sources.json_files import PARENT_ID
@@ -218,7 +219,7 @@ def discover(
         f"{p.database}.{p.table}" for p in profiles if any(c.name == PARENT_ID for c in p.columns)
     )
     relationships = [
-        *best_per_child([*keyed, *hub_candidates(columns, keyed, own)], arrays),
+        *best_per_child(keyed, arrays),
         *composites(partial, keyed, reference, own=own),
         *line_keys(partial, keyed, columns, reference, own),
     ]
@@ -274,6 +275,23 @@ def discover(
             for rel in relationships
         ):
             relationships.append(supplied.model_copy(deep=True))
+    # What a short word or a list's codes suggest, where nothing above pairs the column with
+    # that table: beside the rest, so that no composite, line or dictionary group is read
+    # otherwise for it (link_suggestions).
+    names = ShortNames.of(columns)
+    paired = {
+        (f"{r.child_table}.{p.child}", r.parent_table) for r in relationships for p in r.pairs
+    }
+    numbers = short_named(columns, paired, names)
+    if measure:
+        by_name, missed = look_up_named(numbers, filters, reading("lookup"))
+        errors += missed
+    else:
+        by_name = {}
+    hinted, left_out = suggestions(columns, paired, names, numbers, by_name)
+    suggested = {(str(child), str(parent)) for child, parent, _ in hinted}
+    relationships += best_per_child(hinted, arrays)
+    lap("suggested", suggested=len(suggested), left_out=left_out)
     for rel in relationships:
         if (
             rel.child_table,
@@ -432,6 +450,7 @@ def discover(
                 list(pool.map(measure_batch, batches))
 
         measure_all(relationships)
+        relationships = settle(relationships, suggested, columns, names, own, provided)
         # A key into a dictionary that repeats across its groups: measured again within
         # the group it belongs to.
         for rel in relationships:
@@ -507,9 +526,8 @@ def discover(
         unconfirm_dense_keys(relationships, columns, own)
         unconfirm_role_references(relationships)
         unconfirm_references_as_parents(relationships, columns, own)
-        unconfirm_low_cardinality_parents(relationships, columns, own, provided)
-        unconfirm_counts(relationships, columns, own)
-        one_parent_per_column(relationships, columns, own, directed)
+        unconfirm_low_cardinality_parents(relationships, columns, own, provided, names)
+        one_parent_per_column(relationships, columns, own, directed, names)
         relationships = plain_keys_over_groups(relationships)
         by_id = {f"{p.database}.{p.table}": p for p in profiles}
 
@@ -525,6 +543,7 @@ def discover(
         "keyed": len(keyed),
         "partial": len(partial),
         "measured": measured,
+        "suggested": len(suggested),
         "regrouped": len(regrouped),
         "again": len(again),
         "aligned": len(relationships) if measure else 0,

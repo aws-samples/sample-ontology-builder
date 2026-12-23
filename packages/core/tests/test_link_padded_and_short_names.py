@@ -17,7 +17,7 @@ import linkbench
 from core.analysis import link
 from core.analysis.link_columns import _key_like
 from core.analysis.link_keys import abbreviated_reference
-from core.analysis.link_relationships import COUNT_OR_REFERENCE, PARENTS_ALIKE
+from core.analysis.link_relationships import PARENTS_ALIKE, SHORT_NAME
 from core.analysis.profile import ColumnProfile, ValueCount
 
 
@@ -202,40 +202,43 @@ def test_numbers_named_by_a_tables_name_in_short_refer_to_its_key():
     db = _short_names()
     result = link.discover(linkbench.profiles(db), {}, linkbench.querier(db))
     joins, unconfirmed = _joins(result), _unconfirmed(result)
-    # The word alone, or a role beside it where no count holds the key's numbers (a vessel
-    # of 1 to 9 is held so widely that comparing by value sets it aside).
+    # The word alone, or a role before it, where no count is written as the key is.
     assert {j for j in joins if j[0] in ("sailing", "depot")} == {
         ("sailing", "hlr", "haulier", "hlr_no"),
-        ("sailing", "hlr_in", "haulier", "hlr_no"),
         ("sailing", "snd_hlr", "haulier", "hlr_no"),
-        ("sailing", "vsl", "vessel", "vsl_id"),
-        ("sailing", "cln", "clnt", "cln_no"),
     }
     # A client who sent something and a count of clients are written alike and hold the same
-    # numbers; a count crowds into a part of them, whatever its name.
-    assert unconfirmed[("sailing", "snd_cln", "clnt", "cln_no")] == COUNT_OR_REFERENCE
-    assert unconfirmed[("depot", "cln", "clnt", "cln_no")] == COUNT_OR_REFERENCE
-    # The first few of a key's numbers count something of the row's own, a word of a table
-    # called something else names no key of it (a player's level, a table of stages), a word
-    # after the key's is what a table says of the thing where any measure holds its numbers,
-    # and a table's name in full, no short form of it, is read as it was (how many are open).
-    named = {(j[0], j[1]) for j in (*joins, *unconfirmed)}
-    assert not named & {
-        ("sailing", "drop_cln"),
-        ("sailing", "player_level"),
-        ("sailing", "vsl_deck"),
-        ("sailing", "open_shops"),
+    # numbers, as do a vessel of nine and a part of a day: kept for a person to confirm.
+    assert {pair: why for pair, why in unconfirmed.items() if pair[0] in ("sailing", "depot")} == {
+        ("sailing", "vsl", "vessel", "vsl_id"): SHORT_NAME,
+        ("sailing", "cln", "clnt", "cln_no"): SHORT_NAME,
+        ("sailing", "snd_cln", "clnt", "cln_no"): SHORT_NAME,
+        ("depot", "cln", "clnt", "cln_no"): SHORT_NAME,
     }
+    # Not even that: the first few of a key's numbers, counting something of the row's own
+    # (drop_cln); a word of a table called something else (a player's level, a table of
+    # stages); a word with more after it, said of the thing (vsl_deck, hlr_in); a table's
+    # name in full, no short form of it (how many shops are open).
 
 
 def test_two_tables_a_short_name_may_name_are_both_left_unconfirmed():
-    db = _short_names()
+    """Clients and clinics are both numbered 101 to 160 under the word cln, as rooms, seats
+    and desks are: a visit's cln is a client or a clinic."""
+    db = duckdb.connect()
+    db.execute("CREATE SCHEMA tpch")
+    for name, key in (("clnt", "cln_no"), ("clinic", "cln_id")):
+        db.execute(
+            f"CREATE TABLE tpch.{name} AS SELECT CAST(101 + i AS BIGINT) AS {key}, "
+            f"'{name} ' || i AS title FROM range(60) t(i)"
+        )
     db.execute(
-        "CREATE TABLE tpch.clinic AS SELECT CAST(1 + i AS BIGINT) AS cln_id, "
-        "'clinic ' || i AS title FROM range(60) t(i)"
+        "CREATE TABLE tpch.visit AS SELECT CAST(260000 + i AS BIGINT) AS vst_no, "
+        "CAST(101 + (i * 7) % 60 AS BIGINT) AS cln, CAST(101 + (i * 11) % 60 AS BIGINT) AS room, "
+        "CAST(101 + (i * 13) % 60 AS BIGINT) AS seat, CAST(101 + (i * 17) % 60 AS BIGINT) AS desk "
+        "FROM range(2700) t(i)"
     )
     result = link.discover(linkbench.profiles(db), {}, linkbench.querier(db))
     unconfirmed = _unconfirmed(result)
-    assert not [j for j in _joins(result) if j[:2] == ("sailing", "cln")]
-    assert unconfirmed[("sailing", "cln", "clnt", "cln_no")] == PARENTS_ALIKE
-    assert unconfirmed[("sailing", "cln", "clinic", "cln_id")] == PARENTS_ALIKE
+    assert not [j for j in _joins(result) if j[0] == "visit"]
+    assert unconfirmed[("visit", "cln", "clnt", "cln_no")] == PARENTS_ALIKE
+    assert unconfirmed[("visit", "cln", "clinic", "cln_id")] == PARENTS_ALIKE

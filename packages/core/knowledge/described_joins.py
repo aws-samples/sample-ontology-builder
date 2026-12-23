@@ -12,11 +12,15 @@ So a column no join leaves from named as another table's verified key of one col
 identifier column whose description names exactly one table
 (its label or its name, as words) holding a verified key of one column, proposes a join
 onto that key; one naming its own table's key column by name proposes the join onto its
-own table (a manager's row in the same employee table). A column the link stage left
-unconfirmed for want of a word (a route's end_a and end_b, holding the ports' codes; a
-snd_cln that may count clients or name one) proposes the join where it was read as a code,
-and its label and description name that one table ("the port of departure"). Each is
-measured as the link stage measures any candidate (fan-out over the whole tables,
+own table (a manager's row in the same employee table).
+
+A column the link stage kept unconfirmed for want of a name (link_relationships.CODES_ALONE,
+SHORT_NAME: a route's end_a and end_b, holding the ports' codes; a vsl that is a vessel or a
+count of them) proposes the join where its label is the parent's own, a role perhaps before
+it ("Arrival port", "End A port code"). Its description proposes none: one says what a
+column is near as readily as what it is ("the process, within the plant, that found it").
+
+Each is measured as the link stage measures any candidate (fan-out over the whole tables,
 link_relationships.judge), and kept only as a join of one parent row a child row with
 DESCRIBED_FOUND of the child rows naming a key finding it: the words propose, the values
 decide.
@@ -27,17 +31,20 @@ from collections import defaultdict
 from collections.abc import Callable
 
 from core.analysis.athena import QueryFailed, QueryResult
+from core.analysis.link_keys import same_word
 from core.analysis.link_relationships import (
+    CODES_ALONE,
     CODES_FOUND,
     CODES_SHARED,
-    COUNT_OR_REFERENCE,
     LOW_CARDINALITY_PARENT,
+    SHORT_NAME,
     Measurement,
     Pair,
     Relationship,
     fanout_sql,
     judge,
 )
+from core.analysis.link_short_names import ShortNames
 from core.knowledge.model import ColumnKnowledge, JoinKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.query.join_contract import comparison_supported, measured_coverage
 from core.sources.json_files import SYSTEM
@@ -53,6 +60,7 @@ NAMED_ROLES = frozenset({"identifier", "code", "dimension"})
 # A key's name naming its own table's row in a sentence: one of a table's own (an
 # employee_id), not a word every description holds (id, no, seq).
 MIN_KEY_NAME = 4
+_INTEGERS = ("bigint", "int", "smallint", "tinyint")
 
 
 def _says(text: str, word: str) -> bool:
@@ -76,34 +84,107 @@ def _key(table: TableKnowledge) -> ColumnKnowledge | None:
     return next((c for c in table.columns if c.name == key[0]), None)
 
 
-def _wanting_a_word(
+def _numbers(column: ColumnKnowledge) -> bool:
+    """Whether the column holds numbers, as integers or as text (01, 02): counted alike in
+    every list, whoever's it is."""
+    return column.type.lower().startswith(_INTEGERS) or (
+        bool(column.values) and all(v.strip().isdigit() for v in column.values)
+    )
+
+
+_WORDS = re.compile(r"[^\W_]+")
+
+
+def _words(label: str) -> list[str]:
+    return _WORDS.findall(label.casefold())
+
+
+def _before(label: list[str], name: list[str]) -> str | None:
+    """What stands before `name` where `label` ends in it ("arrival" of Arrival port); None
+    where it does not. By whole words, but where a language sets no blank between them."""
+    said, ending = "".join(label), "".join(name)
+    if len(ending) < MIN_LABEL or not said.endswith(ending):
+        return None
+    if ending[0].isascii() and label[-len(name) :] != name:
+        return None
+    return said[: len(said) - len(ending)]
+
+
+def _labelled_as(
+    snapshot: KnowledgeSnapshot,
+    column: ColumnKnowledge,
+    parent: TableKnowledge,
+    key: ColumnKnowledge,
+    names: ShortNames,
+) -> bool:
+    """Whether the column's label is the parent's own: its table's, its key's, or its key's
+    but for the word that makes it a key ("Port" of "Port code"), a role before it or none.
+    - The key's counts where it tells which table: it says something of the table beside
+      being a code, and the table's name holds no word the key leaves unsaid ("Status code"
+      of order_status is any status's).
+    - What stands before it is no role where it names a table: a "Member status" is what a
+      member has, not a status in a part of its own.
+    - A number may be how many of the parent's rows there are ("Clients", "Served client"):
+      its label is the key's, or the key's but for that last word with nothing before it."""
+    mine, own, of = _words(column.label), _words(parent.label), _words(key.label)
+    whole, table = "".join(of), "".join(own)
+    says_it = any(same_word(a, b) for a in of[:-1] for b in own) or (
+        # Written together, its first letters (献立番号, of 献立マスタ).
+        not whole.isascii()
+        and whole not in table
+        and any(whole[:n] in table for n in range(MIN_LABEL, len(whole)))
+    )
+    if not says_it or names.before(parent.name, key.name):
+        of = []
+    number = _numbers(column)
+    tables = ["".join(_words(t.label)) for t in snapshot.tables]
+    for name, alone in ((of, False), ([] if number else own, False), (of[:-1], number)):
+        role = _before(mine, name)
+        if role is None or (role and (alone or any(same_word(role, t) for t in tables))):
+            continue
+        return True
+    return False
+
+
+def _wanting_a_name(
     snapshot: KnowledgeSnapshot, keys: dict[str, ColumnKnowledge]
 ) -> dict[tuple[str, str], set[str]]:
-    """(table, column) -> the tables whose key its values are, each left unconfirmed only
-    because no name tells it: a few keys whose codes it holds past coincidence
-    (link_relationships.LOW_CARDINALITY_PARENT, holds_codes), or one a count of the same
-    things would hold as well (COUNT_OR_REFERENCE)."""
+    """(table, column) -> the tables whose key's values it holds, kept unconfirmed for want of
+    a name, the column read as what such a one is: a list's codes (CODES_ALONE, or of a few
+    keys, LOW_CARDINALITY_PARENT, five of two letters or more: A, B and C are in every
+    list, as 01, 02 and 03 are), or a number (SHORT_NAME). Never of a table keyed anew each
+    day: the key's rows of every day would be read."""
+    tables = {t.id: t for t in snapshot.tables}
     columns = {(t.id, c.name): c for t in snapshot.tables for c in t.columns}
     held: dict[tuple[str, str], set[str]] = defaultdict(set)
-    for p in snapshot.unconfirmed_pairs:
-        key, column = keys.get(p.other_table), columns.get((p.table, p.column))
-        if key is None or key.name != p.other_column or column is None:
+    for pair in snapshot.unconfirmed_pairs:
+        key, column = keys.get(pair.other_table), columns.get((pair.table, pair.column))
+        if key is None or key.name != pair.other_column or column is None:
             continue
-        codes = sum(len(v.strip()) > 1 for v in {*column.values} & {*key.values})
+        if tables[pair.other_table].temporal_partition_keys or column.role not in NAMED_ROLES:
+            continue
+        shared = {v.strip() for v in column.values} & {v.strip() for v in key.values}
+        codes = sum(len(v) > 1 and not v.isdigit() for v in shared)
         few = codes >= CODES_SHARED and codes >= CODES_FOUND * len(column.values)
-        if column.role in NAMED_ROLES and (
-            (p.reason == LOW_CARDINALITY_PARENT and few)
-            or (p.reason == COUNT_OR_REFERENCE and p.overlap >= CODES_FOUND)
+        if (
+            pair.reason == CODES_ALONE
+            or (pair.reason == LOW_CARDINALITY_PARENT and few)
+            or (pair.reason == SHORT_NAME and column.role != "dimension")
         ):
-            held[(p.table, p.column)].add(p.other_table)
+            held[(pair.table, pair.column)].add(pair.other_table)
     return held
 
 
 def described_candidates(snapshot: KnowledgeSnapshot) -> list[Relationship]:
-    """The joins the columns' descriptions propose (module docstring)."""
+    """The joins the identifier columns' descriptions propose (module docstring)."""
     leaving = {(j.child_table, child) for j in snapshot.joins for child, _ in j.pairs}
     keys = {t.id: k for t in snapshot.tables if (k := _key(t)) is not None}
-    wanting = _wanting_a_word(snapshot, keys)
+    wanting = _wanting_a_name(snapshot, keys)
+    names = ShortNames(
+        (t.name, c.name, t.id in keys and keys[t.id].name == c.name)
+        for t in snapshot.tables
+        for c in t.columns
+    )
     found: list[Relationship] = []
     for table in snapshot.tables:
         if table.temporal_partition_keys:
@@ -144,13 +225,16 @@ def described_candidates(snapshot: KnowledgeSnapshot) -> list[Relationship]:
                 if own is not None and len(own.name) >= MIN_KEY_NAME and _says(text, own.name):
                     named.append(table.id)
             if not named and (parents := wanting.get((table.id, column.name))):
-                said = f"{column.label}. {text}"
-                told = {
+                # Of every table, not of those alone whose keys it holds: a label two tables
+                # share names neither.
+                said = {
                     t.id
                     for t in snapshot.tables
-                    if t.id != table.id and (_says(said, t.label) or _says(said, t.name))
+                    if t.id != table.id
+                    and t.id in keys
+                    and _labelled_as(snapshot, column, t, keys[t.id], names)
                 }
-                named = [*told] if told <= parents else []
+                named = [*said] if said <= parents else []
             if len(set(named)) != 1:
                 continue
             [parent_id] = set(named)

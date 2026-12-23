@@ -9,14 +9,15 @@ find by coincidence (synthetic tables only):
   unconfirmed;
 - a small key's codes named by many columns (a port's, in both ends of a route and both
   ports of a sailing): held so widely that comparing by value sets them aside, and compared
-  all the same, a hub's key being no value that says nothing; joined where the column's name,
-  or the analysis's reading of it, names the key.
+  all the same, a hub's key being no value that says nothing; joined where the column's name
+  says it is the key's, or the label the analysis gave it.
 """
 
 import sys
 from pathlib import Path
 
 import duckdb
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 import linkbench
@@ -26,9 +27,10 @@ from core.analysis import link
 from core.analysis.interpret import ColumnMeaning, InterpretationResult, TableInterpretation
 from core.analysis.link_relationships import (
     BESIDE_KEY,
-    COUNT_OR_REFERENCE,
+    CODES_ALONE,
     LOW_CARDINALITY_PARENT,
     PARENTS_ALIKE,
+    SHORT_NAME,
     Pair,
     Relationship,
 )
@@ -120,8 +122,8 @@ def test_a_code_many_columns_hold_is_a_hubs_key_where_a_table_is_keyed_by_it():
     }
     # Named for the key, its role before it or after: joined.
     assert to_port["base_prt"] == to_port["prt_via"] == ("join", "")
-    # Values alone tie nothing to so few keys: kept for a person to confirm.
-    alone = ("shared_domain", LOW_CARDINALITY_PARENT)
+    # The codes alone, whoever's they are, name no parent: kept for a person to confirm.
+    alone = ("shared_domain", CODES_ALONE)
     assert {name: to_port[name] for name in ("end_a", "end_b", "p_dep", "p_arr")} == {
         name: alone for name in ("end_a", "end_b", "p_dep", "p_arr")
     }
@@ -244,32 +246,34 @@ def _read(table_id, roles):
 PORTS = ["ALD", "BRN", "CRH", "DNM", "EIL", "FES", "GRV", "HAL", "INV", "STR"]
 
 
-def ports_knowledge(*, codes=PORTS, held=PORTS, reason=LOW_CARDINALITY_PARENT, role="code", **said):
+def ports_knowledge(*, codes=PORTS, held=PORTS, reason=CODES_ALONE, role="code", daily=False):
     """The ports' knowledge as the link stage leaves it: the `codes` of the port table that
     each column holds (`held`) kept as pairs to confirm, for want of a name."""
 
-    def described(name, text="", label=""):
-        return column(
-            name, "string", role, description=said.get(name, text), label=label, values=held
-        )
+    def read(name, label, text=""):
+        return column(name, "string", role, description=text, label=label, values=held)
 
     port = table(
         "tpch.port",
-        [column("prt_cd", "string", "identifier", values=codes)],
+        [
+            column("prt_cd", "string", "identifier", label="Port code", values=codes),
+            column("dt", "date", "attribute"),
+        ],
         role="dimension",
-        label="Ferry Port",
-        key_columns=["prt_cd"],
+        label="Ferry port",
+        key_columns=["dt", "prt_cd"] if daily else ["prt_cd"],
+        temporal_partition_keys=["dt"] if daily else [],
         key_verified=True,
     )
     route = table(
         "tpch.route",
         [
             column("rte_cd", "string", "identifier"),
-            described("end_a", "Code of the first end port of the route."),
-            described("end_b", label="End B port code"),
+            read("end_a", "First end", "Code of the port at the first end of the route."),
+            read("end_b", "End B port code"),
         ],
         role="dimension",
-        label="Ferry Routes",
+        label="Ferry routes",
         key_columns=["rte_cd"],
         key_verified=True,
     )
@@ -277,9 +281,10 @@ def ports_knowledge(*, codes=PORTS, held=PORTS, reason=LOW_CARDINALITY_PARENT, r
         "tpch.sailing",
         [
             column("slg_no", "bigint", "identifier"),
-            described("p_dep", "Where the sailing starts."),
-            described("p_arr", "The port at the far end of the route."),
+            read("p_dep", "Departure", "Where the sailing starts."),
+            read("p_arr", "Arrival port"),
         ],
+        label="Sailing",
         key_columns=["slg_no"],
         key_verified=True,
     )
@@ -305,36 +310,152 @@ def ports_knowledge(*, codes=PORTS, held=PORTS, reason=LOW_CARDINALITY_PARENT, r
     return known
 
 
-def test_a_small_key_left_unconfirmed_joins_where_the_columns_words_name_its_table():
+def test_a_pair_wanting_a_name_joins_where_the_columns_label_is_the_parents():
     def proposed(**how):
         return {
             (r.child_table, r.pairs[0].child, r.parent_table)
             for r in described_candidates(ports_knowledge(**how))
         }
 
-    ends = {("tpch.route", "end_a", "tpch.port"), ("tpch.route", "end_b", "tpch.port")}
-    # Its label or its description names the ports; one naming no table (p_dep), or a second
-    # one beside them (p_arr), says nothing sure.
-    assert proposed() == ends
-    assert proposed(p_arr="The port of arrival.") == {
-        *ends,
-        ("tpch.sailing", "p_arr", "tpch.port"),
-    }
-    # Few of the codes, other values beside them, letters every list holds, a figure, or a
-    # pair left for another reason: the words alone name no key.
+    # A role and the key's label, whole or without the word that makes it a key. A port only
+    # spoken of in the description (end_a) names nothing sure, and p_dep names no table.
+    labelled = {("tpch.route", "end_b", "tpch.port"), ("tpch.sailing", "p_arr", "tpch.port")}
+    assert proposed() == proposed(reason=LOW_CARDINALITY_PARENT) == labelled
+    # Of a few keys: few of the codes, other values beside them, or letters every list holds.
+    few = {"reason": LOW_CARDINALITY_PARENT}
     letters = list("ABCDEFGH")
-    assert proposed(held=PORTS[:4]) == proposed(held=[*PORTS[:6], "XXX", "YYY"]) == set()
-    assert proposed(codes=letters, held=letters) == proposed(role="measure") == set()
-    assert proposed(reason=PARENTS_ALIKE) == set()
-    # A count or a reference, by its name and its values: the words say which.
-    assert proposed(codes=letters, held=letters, reason=COUNT_OR_REFERENCE) == ends
+    assert proposed(held=PORTS[:4], **few) == set()
+    assert proposed(held=[*PORTS[:6], "XXX", "YYY"], **few) == set()
+    assert proposed(codes=letters, held=letters, **few) == set()
+    # A figure, a pair left for another reason, and ports keyed anew each day (every day's
+    # rows would be read).
+    assert proposed(role="measure") == proposed(reason=PARENTS_ALIKE) == set()
+    assert proposed(daily=True) == set()
     # Measured, the pair is a join, and no longer one to confirm.
     measured = measure_described_joins(ports_knowledge(), linkbench.querier(ports()))
     assert {(j.child_table, *j.pairs, j.parent_table) for j in measured.joins} == {
-        ("tpch.route", ("end_a", "prt_cd"), "tpch.port"),
         ("tpch.route", ("end_b", "prt_cd"), "tpch.port"),
+        ("tpch.sailing", ("p_arr", "prt_cd"), "tpch.port"),
     }
-    assert {p.column for p in measured.unconfirmed_pairs} == {"p_dep", "p_arr"}
+    assert {p.column for p in measured.unconfirmed_pairs} == {"end_a", "p_dep"}
+
+
+def _proposes(child, parent, *, reason, role, kind="string", values=PORTS):
+    """Whether a pair kept to confirm is proposed as a join, of a column read as `child` (its
+    table's label, its own, its description) and a key read as `parent` (its table and name,
+    the table's label, its own)."""
+    (of, label, text), (key, parent_label, key_label) = child, parent
+    name, key = key.split(".")
+    held = table(
+        "d.held",
+        [
+            column("row_no", "bigint", "identifier"),
+            column("x", kind, role, label=label, description=text, values=values),
+        ],
+        label=of,
+        key_columns=["row_no"],
+        key_verified=True,
+    )
+    parents = table(
+        f"d.{name}",
+        [column(key, kind, "identifier", label=key_label, values=values)],
+        role="dimension",
+        label=parent_label,
+        key_columns=[key],
+        key_verified=True,
+    )
+    known = snapshot([held, parents])
+    known.unconfirmed_pairs = [
+        UnconfirmedPair(
+            id="p",
+            table="d.held",
+            column="x",
+            other_table=f"d.{name}",
+            other_column=key,
+            shared=len(values),
+            overlap=1.0,
+            reason=reason,
+        )
+    ]
+    return [(r.pairs[0].child, r.parent_table) for r in described_candidates(known)] == [
+        ("x", f"d.{name}")
+    ]
+
+
+@pytest.mark.parametrize("role", ["code", "dimension"])
+@pytest.mark.parametrize(
+    ("child", "parent", "joined"),
+    [
+        (("Handler", "Sits at (branch code)", ""), ("branch.br_cd", "Branch", "Branch code"), True),
+        (("운항", "도착 항구", ""), ("port.prt_cd", "항구", "항구 코드"), True),
+        (("配食実績", "主献立番号", ""), ("menu.mn_no", "献立マスタ", "献立番号"), True),
+        # The parent only spoken of: where the thing is, what it is part of, a like word.
+        (
+            ("불량", "공정", "공장 안에서 불량이 발견된 공정의 코드"),
+            ("plant.plt_cd", "공장", "공장 코드"),
+            False,
+        ),
+        (
+            ("Defects", "Process step", "Step of the plant process where the defect was found"),
+            ("plant.plt_cd", "Plant", "Plant code"),
+            False,
+        ),
+        (
+            ("売上", "売場区分", "店舗内の売場の区分コード"),
+            ("m_tenpo.tenpo_cd", "店舗", "店舗コード"),
+            False,
+        ),
+        (
+            ("Partner", "Partner level", "Certification grade of the reseller company"),
+            ("grade.grade_code", "Grade", "Grade code"),
+            False,
+        ),
+        # What a member has, and any table's status: neither says it is this table's.
+        (("회원", "회원 상태", ""), ("sts.sts_cd", "상태", "상태 코드"), False),
+        (("Visit", "Entry status code", ""), ("ord_status.sts_cd", "Orders", "Status code"), False),
+    ],
+)
+def test_a_label_says_whose_code_a_column_holds_and_a_description_does_not(
+    child, parent, joined, role
+):
+    for reason in (LOW_CARDINALITY_PARENT, CODES_ALONE):
+        assert _proposes(child, parent, reason=reason, role=role) is joined
+
+
+@pytest.mark.parametrize("label", ["가입 상태", "처리 상태 코드"])
+def test_codes_of_digits_are_in_every_list_whatever_the_label(label):
+    """A member's statuses 01 to 08, labelled as the table of an order's: 01 to 08 there too."""
+    digits = [f"{n:02}" for n in range(1, 9)]
+    parent = ("sts.sts_cd", "상태", "상태 코드")
+    how = {"reason": LOW_CARDINALITY_PARENT, "role": "code"}
+    assert not _proposes(("회원", label, ""), parent, values=digits, **how)
+    assert _proposes(("회원", label, ""), parent, **how)
+
+
+@pytest.mark.parametrize(
+    ("child", "parent", "joined"),
+    [
+        (("Sailing", "Vessel ID", ""), ("vessel.vsl_id", "Vessel", "Vessel ID"), True),
+        (("출고", "보낸 거래처 번호", ""), ("clnt.cln_no", "거래처", "거래처 번호"), True),
+        (("Depot", "Client", ""), ("clnt.cln_no", "Clients", "Client number"), True),
+        # How many there are, as said, or as a table's label in the plural may say it.
+        (
+            ("창고", "거래처 수", "창고가 맡은 거래처 수"),
+            ("clnt.cln_no", "거래처", "거래처 번호"),
+            False,
+        ),
+        (("Depot", "Clients", ""), ("clnt.cln_no", "Clients", "Client number"), False),
+        (("Depot", "Served client", ""), ("clnt.cln_no", "Clients", "Client number"), False),
+    ],
+)
+@pytest.mark.parametrize("kind", ["bigint", "string"])
+def test_a_number_is_a_reference_by_its_keys_label_and_not_by_its_tables(
+    child, parent, joined, kind
+):
+    numbers = {"kind": kind, "values": [str(n) for n in range(1, 9)], "reason": SHORT_NAME}
+    assert _proposes(child, parent, role="code", **numbers) is joined
+    # One read as a breakdown is no reference, whatever its label.
+    assert not _proposes(child, parent, role="dimension", **numbers)
 
 
 def test_an_address_meeting_an_address_beside_a_key_join_is_unconfirmed():

@@ -1512,11 +1512,13 @@ def _few_keys(child_name: str, parent_table: str, parent_name: str, keys: list[s
 
 def test_a_join_onto_few_keys_stands_where_the_child_is_named_what_the_key_names():
     # A repair's performing_shop holds the shop_id of a table called workshops: the key says
-    # what it names (shop), whatever its table is called, and the role before it is the
-    # child's own. Left unconfirmed, "every shop" was read as the shops some repair names.
+    # what it names (shop), and the role before it is the child's own. Left unconfirmed,
+    # "every shop" was read as the shops some repair names.
     shops = ["W1", "W2", "W3", "W4"]
     assert _few_keys("performing_shop", "workshops", "shop_id", shops) == "join"
-    assert _few_keys("shop", "sites", "shop_code", shops) == "join"
+    # A table called something else holds the codes of whatever it is of (a payment's status
+    # beside order_state_codes.status_code): the key's name alone says no table.
+    assert _few_keys("shop", "sites", "shop_code", shops) == "shared_domain"
     # Another thing's name, a key of no such ending, or a word the key only holds in part.
     assert _few_keys("performing_team", "workshops", "shop_id", shops) == "shared_domain"
     assert _few_keys("performing_shop", "sites", "shop_title", shops) == "shared_domain"

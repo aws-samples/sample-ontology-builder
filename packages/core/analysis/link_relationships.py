@@ -6,7 +6,8 @@ unconfirmed (part of link).
 """
 
 import itertools
-from collections import Counter, defaultdict
+import math
+from collections import defaultdict
 from collections.abc import Sequence
 from typing import Literal
 
@@ -14,22 +15,20 @@ from pydantic import BaseModel
 
 from core.analysis.link_columns import Column, DefinedValues, Markers
 from core.analysis.link_keys import (
+    DENSE_SHARE,
     _dense,
     _heads,
     _named_after,
     _numeric,
     abbreviated_reference,
-    counted_from_one,
     element_position,
     names_agree,
     names_in_short,
-    names_key_and_role,
-    names_key_in_short,
     names_table_key,
     row_numbers,
     same_word,
-    spread_over,
 )
+from core.analysis.link_short_names import Said, ShortNames
 from core.analysis.link_sketches import MIN_SHARED, Lookups, compare
 from core.analysis.profile import Shape, ident
 from core.query.join_contract import JoinVerification, key, null_key
@@ -149,18 +148,21 @@ ROLE_REFERENCE = "link.role_reference"
 # beside the values says it refers there: the importer declared it, it is one group of a
 # dictionary's codes (parent conditions), or its name points at the parent key
 # (link_keys.names_agree: game_id -> games.game_id; names_table_key: payer -> payers.id,
-# performing_shop -> workshops.shop_id; names_key_in_short: vsl -> vessel.vsl_id;
-# names_key_and_role, beside the key's own codes: yd_in -> yard.yd_cd).
+# performing_shop -> workshops.shop_id; points_at: yd_in -> yard.yd_cd).
 LOW_CARDINALITY_PARENT = "link.low_cardinality_parent"
 LOW_CARDINALITY = 20
 
 
-# A join of numbers that only a short word names (link_keys.names_key_in_short), onto a key
-# among whose numbers a count falls (link_keys.counted_from_one: clients 1 to 60): a count
-# of clients (n_cln) is written as the client who sent something is (snd_cln). Kept with
-# why, unconfirmed, unless the word stands alone, every number found its key and they lie
-# over its keys as picks among them do (link_keys.spread_over).
-COUNT_OR_REFERENCE = "link.count_or_reference"
+# A pair only a short word or a list's codes suggested (link_suggestions), measured to hold
+# the parent's keys, where nothing says that it is this parent's:
+# - SHORT_NAME: numbers under a word the parent's key is named by. A count of clients is
+#   named and numbered as a client is, and another thing's status as an order's.
+# - CODES_ALONE: a small key's codes under a name that says nothing of its table (both ends
+#   of a route, beside the ports), however many the key has: two lists lettered alike hold
+#   one another's codes (contracts C0001 to C0080, customers C0001 to C0200).
+# Kept with why, unconfirmed, for a person to confirm.
+SHORT_NAME = "link.short_name"
+CODES_ALONE = "link.codes_alone"
 
 
 # One column joined to several parents' keys on its values alone (an id space many
@@ -205,7 +207,8 @@ UNCONFIRMED = frozenset(
         DENSE_KEYS_UNNAMED,
         ROLE_REFERENCE,
         LOW_CARDINALITY_PARENT,
-        COUNT_OR_REFERENCE,
+        SHORT_NAME,
+        CODES_ALONE,
         PARENT_NAMED_ELSEWHERE,
         PARENTS_ALIKE,
     }
@@ -215,6 +218,58 @@ UNCONFIRMED = frozenset(
 def confirmed(rel: Relationship) -> bool:
     """Whether what the relationship says may be published (as a join, or an axis)."""
     return rel.why not in UNCONFIRMED
+
+
+# Values that are a key's own past coincidence: this many of them or more, and at least this
+# share of what the child holds.
+CODES_SHARED = 5
+CODES_FOUND = 0.9
+# A count runs from 1: a key whose numbers begin past this share of their highest holds few
+# of a count's.
+COUNT_STARTS = 0.1
+
+
+def listed(column: Column) -> set[str]:
+    """Every value the column's profile holds that is one of its own."""
+    return {v.value for v in column.profile.values if column.keeps(v.value)}
+
+
+def holds_codes(child: Column, parent: Column) -> bool:
+    """Whether the child holds a small key's codes past coincidence (CODES_SHARED,
+    CODES_FOUND), both columns read whole: text of two characters or more, as A, B and C are
+    in every list, and 01, 02 and 03."""
+    if not (child.complete and parent.complete) or _numeric(child) or _numeric(parent):
+        return False
+    mine = listed(child)
+    codes = sum(len(v.strip()) > 1 and not v.strip().isdigit() for v in mine & listed(parent))
+    return codes >= CODES_SHARED and codes >= CODES_FOUND * len(mine)
+
+
+def counted_alike(parent: Column) -> bool:
+    """Whether the key's numbers are those any count or list is numbered by: 1, 2, 3 or, in
+    steps, 10, 20, 30, filling their range from its start or near it (2 to 70)."""
+    numbers = [int(v) for v in listed(parent) | parent.values if v.lstrip("-").isdigit()]
+    step = math.gcd(*numbers) or 1
+    low, high = min(numbers, default=0) // step, max(numbers, default=0) // step
+    dense = max(parent.distinct, len(set(numbers))) >= DENSE_SHARE * (high - low + 1)
+    return dense and low <= 1 + COUNT_STARTS * high
+
+
+def points_at(child: Column, parent: Column, names: ShortNames) -> bool:
+    """Whether the child's name says it is this parent's, in the schema's short words
+    (link_short_names): every word of a parent named by several (ord_sts of ord_status), or
+    the one its key and table are named by. That one word may name another thing too: enough
+    only beside the key's own codes (holds_codes: base_prt and prt_via of port), or numbers
+    no count holds (counted_alike: hlr, of hauliers 101 to 126). More after the word, among
+    numbers, is what a table says of the thing (br_open_yr), never the thing."""
+    said, follows = names.says(child, parent)
+    if _numeric(child) and _numeric(parent):
+        return not follows and (
+            said is Said.WHOLE or (said is Said.WORD and not counted_alike(parent))
+        )
+    return (said is Said.WHOLE and not follows) or (
+        said is not Said.NOTHING and holds_codes(child, parent)
+    )
 
 
 def unconfirm_dense_keys(
@@ -290,7 +345,6 @@ def unconfirm_dense_keys(
             or _named_after(parent, child_name)
             or extends(child_name, parent_name)
             or abbreviated_reference(child, child_name, parent, parent_name)
-            or names_key_in_short(by[a], by[b])
         )
         if named or parents[a] & parents[b] or children[a] & children[b]:
             continue
@@ -311,10 +365,13 @@ def unconfirm_low_cardinality_parents(
     columns: list[Column],
     own: frozenset[str],
     declared: Sequence[Relationship] = (),
+    names: ShortNames | None = None,
 ) -> None:
     """Every single-pair join onto a parent key of fewer than LOW_CARDINALITY values is
     left unconfirmed (LOW_CARDINALITY_PARENT), its measurement kept, unless declared,
-    a dictionary group's, or named for the parent key."""
+    a dictionary group's, or named for the parent key: by every word of a parent called by
+    several (`names`: a payment_status is no order_status's), and by a short word only where
+    nearly every row naming a key finds it (CODES_FOUND)."""
     by = {(c.table_id, c.name): c for c in columns}
     said = {
         (d.child_table, d.parent_table, tuple((p.child, p.parent) for p in d.pairs))
@@ -339,44 +396,19 @@ def unconfirm_low_cardinality_parents(
             and parent is not None
             and (
                 names_agree(child, parent, own)
-                or names_table_key(child.name, parent)
-                or names_key_in_short(child, parent)
-                or (names_key_and_role(child, parent) and holds_codes(child, parent))
+                or (
+                    names_table_key(child.name, parent)
+                    and not (names is not None and names.unsaid(child, parent))
+                )
+                or (
+                    names is not None
+                    and m.named_containment >= CODES_FOUND
+                    and points_at(child, parent, names)
+                )
             )
         ):
             continue
         rel.status, rel.why = "shared_domain", LOW_CARDINALITY_PARENT
-
-
-def _named_in_full(child: Column, parent: Column, own: frozenset[str]) -> bool:
-    """Whether the child's name points at the parent's key by more than a short word of it
-    or a role after it (link_keys.names_key_in_short, names_key_and_role)."""
-    return (
-        names_agree(child, parent, own)
-        or names_table_key(child.name, parent)
-        or names_in_short(child, parent)
-    )
-
-
-def unconfirm_counts(
-    relationships: list[Relationship], columns: list[Column], own: frozenset[str]
-) -> None:
-    """Every single-pair join of numbers a count may hold as well as a reference
-    (COUNT_OR_REFERENCE) is left unconfirmed, its measurement kept, unless declared."""
-    by = {(c.table_id, c.name): c for c in columns}
-    for rel in relationships:
-        m = rel.measurement
-        if rel.status != "join" or len(rel.pairs) != 1 or rel.parent_conditions or m is None:
-            continue
-        [pair] = rel.pairs
-        child = by.get((rel.child_table, pair.child))
-        parent = by.get((rel.parent_table, pair.parent))
-        if child is None or parent is None or not names_key_in_short(child, parent):
-            continue
-        alone = "_" not in child.name and m.named_containment == 1 and spread_over(child, parent)
-        said = rel.declared or alone or _named_in_full(child, parent, own)
-        if not said and counted_from_one(parent):
-            rel.status, rel.why = "shared_domain", COUNT_OR_REFERENCE
 
 
 def one_parent_per_column(
@@ -384,6 +416,7 @@ def one_parent_per_column(
     columns: list[Column],
     own: frozenset[str],
     directed: Sequence[Relationship] = (),
+    names: ShortNames | None = None,
 ) -> None:
     """Of the plain single-column joins of one child column to several parents, those of
     one subject stand together: parents whose keys join one another (a device table and
@@ -452,9 +485,10 @@ def one_parent_per_column(
             _named_after(pair.child, table)
             or (parent is not None and names_table_key(pair.child, parent))
             or (
-                child is not None
+                names is not None
+                and child is not None
                 and parent is not None
-                and (names_key_in_short(child, parent) or names_key_and_role(child, parent))
+                and points_at(child, parent, names)
             )
             # Named in short by its table (reclink of recommendations), not only by a
             # column's name (a record's rectrace).
@@ -615,27 +649,15 @@ def _counted(columns: list[Column], pairs: set[tuple[int, int]]) -> set[int]:
 def _by_value_alone(child: Column, parent: Column, own: frozenset[str], counted: bool) -> bool:
     """Whether holding the child's values is evidence of a reference to the parent: not
     between numbers when the parent's are keys counted from 1 (`counted`), unless the
-    names agree or the child names the parent in short (link_keys.names_in_short,
-    names_key_in_short, names_key_and_role), and the measurement then decides."""
+    names agree or the child names the parent in short (link_keys.names_in_short), and
+    the measurement then decides."""
     if _numeric(child) and _numeric(parent) and counted:
         return (
-            _named_in_full(child, parent, own)
-            or names_key_in_short(child, parent)
-            or names_key_and_role(child, parent)
+            names_agree(child, parent, own)
+            or names_table_key(child.name, parent)
+            or names_in_short(child, parent)
         )
     return True
-
-
-def asked_of_values(
-    child: Column, parent: Column, own: frozenset[str], counted: bool
-) -> tuple[int, float]:
-    """How many values the two must share, and what share of the child's must be the
-    parent's, for the pair to be measured: more where a short word (CODES_FOUND) or a role
-    after it (CODES_SHARED too) is all that names one of the keys counted alike
-    (_by_value_alone)."""
-    if not (counted and _numeric(child)) or _named_in_full(child, parent, own):
-        return MIN_SHARED, MIN_CONTAINMENT
-    return (MIN_SHARED if names_key_in_short(child, parent) else CODES_SHARED), CODES_FOUND
 
 
 def _name_candidates(
@@ -661,19 +683,6 @@ def _name_candidates(
     # A name in short (link_keys.names_in_short) only for a column no name agrees with:
     # read by its table, it would pair with every number of the table it names.
     agreed = {i for i, _ in found}
-    # Named by the word the parent's key is, where more is asked of the values for it (vsl
-    # of vessel.vsl_id, hnd_a of handler.hnd_id: asked_of_values, unconfirm_counts): that
-    # column of its table alone, as an agreeing name points at one.
-    found += [
-        (i, j)
-        for i in numbers
-        for j in parents
-        if (i, j) not in known
-        and columns[i].table_id != columns[j].table_id
-        and (
-            names_key_in_short(columns[i], columns[j]) or names_key_and_role(columns[i], columns[j])
-        )
-    ]
     return found + [
         (i, j)
         for i in numbers
@@ -742,8 +751,7 @@ def find_candidates(
             shared, share = _compare_all(child, parent)
         else:
             shared, share = compare(child, parent)
-        least, most_of = asked_of_values(child, parent, own, j in counted)
-        if share < most_of or shared < least:
+        if share < MIN_CONTAINMENT or shared < MIN_SHARED:
             continue
         evidence = Evidence(
             child=str(child),
@@ -756,81 +764,6 @@ def find_candidates(
         )
         (keyed if parent.unique else partial).append((child, parent, evidence))
     return keyed, partial
-
-
-# Values that are a key's own past coincidence: this many of them or more, and at least this
-# share of the values the child holds.
-CODES_SHARED = 5
-CODES_FOUND = 0.9
-# Pairs that nothing but such codes suggests, at most a run: each is measured.
-MAX_CODE_PAIRS = 200
-
-
-def _values(column: Column) -> set[str]:
-    """Every value the column's profile holds that is one of its own."""
-    return {v.value for v in column.profile.values if column.keeps(v.value)}
-
-
-def holds_codes(child: Column, parent: Column) -> bool:
-    """Whether the child holds a small key's values past coincidence (CODES_SHARED,
-    CODES_FOUND), both columns read whole: values of two characters or more, as A, B and C
-    are in every list (and numbers only beside a name that asks for ones no measure holds:
-    link_keys.names_key_and_role)."""
-    if not (child.complete and parent.complete) or _numeric(child) != _numeric(parent):
-        return False
-    mine = _values(child)
-    codes = sum(len(value.strip()) > 1 for value in mine & _values(parent))
-    return codes >= CODES_SHARED and codes >= CODES_FOUND * len(mine)
-
-
-def hub_candidates(
-    columns: list[Column], known: Sequence[Candidate], own: frozenset[str] = frozenset()
-) -> list[Candidate]:
-    """The columns of text holding a small key's codes that comparison by value set aside as
-    widespread (link_sketches.drop_widespread): a port's code in both ends of a route, both
-    ports of a sailing and a haulier's base. A code many columns hold says nothing only
-    while no table keys its rows by it; where one does, it is a hub's key every table names,
-    as an identifier is. Compared on every value both hold: a column named for the key as
-    any candidate is, one whose name does not say so only where it holds the key's codes
-    past coincidence (holds_codes; MAX_CODE_PAIRS, the best contained first). The
-    measurement then decides, and a parent of few keys that no name points at is left
-    unconfirmed (LOW_CARDINALITY_PARENT). `known`: the candidates already found."""
-    seen = {(str(child), str(parent)) for child, parent, _ in known}
-    held = [_values(c) if c.complete and not c.days and not _numeric(c) else set() for c in columns]
-    hubs = [j for j, c in enumerate(columns) if c.unique and held[j] - c.values]
-    keys = set().union(*(held[j] for j in hubs))
-    holders: dict[str, list[int]] = defaultdict(list)
-    for i, values in enumerate(held):
-        for value in values & keys:
-            holders[value].append(i)
-    named: list[Candidate] = []
-    by_codes: list[Candidate] = []
-    for j in hubs:
-        parent = columns[j]
-        met = Counter(i for value in held[j] for i in holders[value])
-        for i, shared in sorted(met.items()):
-            child, share = columns[i], shared / len(held[i])
-            if child.table_id == parent.table_id or (str(child), str(parent)) in seen:
-                continue
-            if share < MIN_CONTAINMENT or shared < MIN_SHARED:
-                continue
-            candidate = (
-                child,
-                parent,
-                Evidence(
-                    child=str(child),
-                    parent=str(parent),
-                    shared=shared,
-                    containment=round(share, 4),
-                    sketch_level=0,
-                ),
-            )
-            if names_agree(child, parent, own) or names_table_key(child.name, parent):
-                named.append(candidate)
-            elif holds_codes(child, parent):
-                by_codes.append(candidate)
-    by_codes.sort(key=lambda c: (-c[2].containment, -c[2].shared, c[2].child, c[2].parent))
-    return [*named, *by_codes[:MAX_CODE_PAIRS]]
 
 
 def composites(
