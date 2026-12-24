@@ -542,6 +542,10 @@ COMPUTED_NOTES = frozenset(
         "unit.day",
         "unit.hour",
         "unit.minute",
+        "unit.second",
+        "moment.first_of",
+        "moment.latest_of",
+        "moment.earliest_of",
         "all",
         "whose.same",
         "whose.each",
@@ -612,7 +616,9 @@ COMPUTED_NOTES = frozenset(
         # A condition tree, a case's branches and labels, said in words (their phrases
         # are parts of the notes that hold them).
         "expression.case",
+        "expression.elapsed",
         "filter.case",
+        "filter.elapsed",
         "filter.tree",
         "condition.by_day",
         "filter.tree_null",

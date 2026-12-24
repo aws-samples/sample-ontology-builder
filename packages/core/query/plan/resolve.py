@@ -92,6 +92,7 @@ from core.query.spec import (
     Period,
     QuerySpec,
     RelativePeriod,
+    on_day,
 )
 from core.query.sticky import problems as reading_problems
 
@@ -296,6 +297,7 @@ def _resolved(
 ) -> BoundSpec:
     if not spec.answerable:
         raise ResolveError("answer.unanswerable", reason=spec.reason or "답할 수 없는 질문입니다.")
+    spec = on_day(spec, today)
     # Its applied default filters' scope: a selected path must reach that scope.
     snapshot = with_scope_orphans(snapshot, spec.defaulted, held_on(snapshot, spec))
     if spec.parts:

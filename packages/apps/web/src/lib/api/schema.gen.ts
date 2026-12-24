@@ -8272,6 +8272,21 @@ export interface components {
             };
         };
         /**
+         * ElapsedTime
+         * @description How long it is from one moment of a row to another, in whole `unit`s toward zero (days
+         *     counted by their dates), below zero where the end is before the start, and no number
+         *     where either has no value (definition table expression.elapsed).
+         */
+        ElapsedTime: {
+            start: components["schemas"]["Moment"];
+            end: components["schemas"]["Moment"];
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "day" | "hour" | "minute" | "second";
+        };
+        /**
          * EmptyMeaning
          * @description What the rows where a column is empty are, as the evidence says: their name, and the
          *     name of their count.
@@ -8842,6 +8857,7 @@ export interface components {
             sqrt?: components["schemas"]["Expression"] | null;
             /** @description 조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 맞는 조건의 then, 맞는 것이 없으면 otherwise(없으면 그 행은 값이 없다) */
             case?: components["schemas"]["Case"] | null;
+            elapsed?: components["schemas"]["ElapsedTime"] | null;
         };
         /**
          * Fallthrough
@@ -11491,6 +11507,39 @@ export interface components {
              * @default false
              */
             retry: boolean;
+        };
+        /**
+         * Moment
+         * @description A date or a time of each row (definition table expression.elapsed): a column's; one
+         *     `day`, or the day the question is asked of (`today`), the same for every row; or one of
+         *     several moments: the first of them that has a value (`first_of`: when a report was
+         *     corrected, else when it was first made), the latest or the earliest of them (none where
+         *     one of them has no value). Exactly one of the six.
+         */
+        Moment: {
+            column?: components["schemas"]["ColumnRef"] | null;
+            /** Day */
+            day?: string | null;
+            /**
+             * Today
+             * @default false
+             */
+            today: boolean;
+            /**
+             * First Of
+             * @default []
+             */
+            first_of: components["schemas"]["Moment"][];
+            /**
+             * Latest Of
+             * @default []
+             */
+            latest_of: components["schemas"]["Moment"][];
+            /**
+             * Earliest Of
+             * @default []
+             */
+            earliest_of: components["schemas"]["Moment"][];
         };
         /**
          * MovementRead

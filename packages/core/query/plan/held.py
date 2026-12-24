@@ -49,6 +49,7 @@ import re
 import sys
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, cast, get_args
 
@@ -84,12 +85,14 @@ from core.query.spec import (
     Mapped,
     MappedNumber,
     Measure,
+    Moment,
     Narrowed,
     NumbersCompared,
     PlanSpec,
     QuerySpec,
     column_leaves,
     condition_columns,
+    on_day,
 )
 
 type Node = Expression | ConditionTree | Condition
@@ -788,6 +791,9 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
         return ("sqrt", canonical(x.sqrt))
     if x.number is not None:
         return ("number", exact(x.number))
+    if x.elapsed is not None:
+        e = x.elapsed
+        return ("elapsed", _canonical_moment(e.start), _canonical_moment(e.end), e.unit)
     if x.mapped is not None:
         m = x.mapped
         return (
@@ -810,6 +816,18 @@ def canonical(x: Node | Sequence[Node]) -> Hashable:
     if x.op in ("+", "*"):
         return (x.op, _sorted(canonical(e) for e in _chain(x, x.op)))
     return (x.op, canonical(x.left), canonical(x.right))
+
+
+def _canonical_moment(m: Moment) -> Hashable:
+    """A moment's structure: which of several comes first is of `first_of` alone."""
+    if m.column is not None:
+        return ("column", m.column.table, m.column.column, tuple(m.column.via))
+    if not m.among:
+        return ("day", None if m.today else str(m.day))
+    each = [_canonical_moment(x) for x in m.among]
+    if m.first_of:
+        return ("first_of", tuple(each))
+    return ("latest_of" if m.latest_of else "earliest_of", _sorted(set(each)))
 
 
 def case_mapping(case: Case) -> Mapped | None:
@@ -1023,7 +1041,8 @@ def _binds(
     others: Mapping[str, HeldDefinition],
 ) -> bool:
     try:
-        inside = _expanded(structure, others, ())
+        # (Any day binds alike: the one a question is asked of is not known yet.)
+        inside = on_day(_expanded(structure, others, ()), date.max)
         if isinstance(inside, Expression):
             bound_expression(snapshot, table, inside, term, "held")
         else:

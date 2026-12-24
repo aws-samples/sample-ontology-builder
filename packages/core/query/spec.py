@@ -7,9 +7,9 @@ refused where it is written, never compiled nor read as exact.
 
 import hashlib
 import json
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import date
-from typing import Any, Literal, Self, get_args
+from typing import Any, Literal, Self, cast, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, ValidationInfo, model_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -376,6 +376,10 @@ def _unset(value: object) -> bool:
     return value is None
 
 
+def _empty(value: Sequence[object] | bool) -> bool:
+    return not value
+
+
 ExpressionOp = Literal["+", "-", "*", "/"]
 # The most nodes one formula of figures holds: a definition's own figure of a few others.
 FORMULA_NODES = 64
@@ -549,6 +553,75 @@ class Mapped(BaseModel):
         return self
 
 
+# The most moments one of an elapsed time's ends chooses among, and how deep one is written.
+MOMENTS = 8
+MOMENT_DEPTH = 3
+ElapsedUnit = Literal["day", "hour", "minute", "second"]
+
+
+class Moment(BaseModel):
+    """A date or a time of each row (definition table expression.elapsed): a column's; one
+    `day`, or the day the question is asked of (`today`), the same for every row; or one of
+    several moments: the first of them that has a value (`first_of`: when a report was
+    corrected, else when it was first made), the latest or the earliest of them (none where
+    one of them has no value). Exactly one of the six."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    column: ColumnRef | None = Field(default=None, exclude_if=_unset)
+    day: date | None = Field(default=None, exclude_if=_unset)
+    today: bool = Field(default=False, exclude_if=_empty)
+    first_of: list[Moment] = Field(default=[], max_length=MOMENTS, exclude_if=_empty)
+    latest_of: list[Moment] = Field(default=[], max_length=MOMENTS, exclude_if=_empty)
+    earliest_of: list[Moment] = Field(default=[], max_length=MOMENTS, exclude_if=_empty)
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> Self:
+        groups = [g for g in (self.first_of, self.latest_of, self.earliest_of) if g]
+        alone = [self.column is not None, self.day is not None, self.today]
+        if len(groups) + sum(alone) != 1:
+            raise PydanticCustomError(
+                "moment_kind",
+                "a moment is one of column, day, today, first_of, latest_of, earliest_of",
+            )
+        if groups and len(groups[0]) < 2:
+            raise PydanticCustomError("moment_choice", "a moment is chosen among two or more")
+        if self.depth() > MOMENT_DEPTH:
+            raise PydanticCustomError(
+                "moment_depth", f"a moment is chosen at most {MOMENT_DEPTH} times over"
+            )
+        return self
+
+    @property
+    def among(self) -> list[Moment]:
+        """The moments it is one of (none for a column's, or a day)."""
+        return self.first_of or self.latest_of or self.earliest_of
+
+    def depth(self) -> int:
+        return 1 + max(m.depth() for m in self.among) if self.among else 0
+
+    def size(self) -> int:
+        return 1 + sum(m.size() for m in self.among)
+
+    def columns(self) -> list[tuple[str, str]]:
+        """(table, column) of each column it reads, in order."""
+        if self.column is not None:
+            return [(self.column.table, self.column.column)]
+        return [c for m in self.among for c in m.columns()]
+
+
+class ElapsedTime(BaseModel):
+    """How long it is from one moment of a row to another, in whole `unit`s toward zero (days
+    counted by their dates), below zero where the end is before the start, and no number
+    where either has no value (definition table expression.elapsed)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    start: Moment
+    end: Moment
+    unit: ElapsedUnit
+
+
 # The most nodes one expression holds: a formula a person or a document writes out, each
 # figure it is built of in its place (of 242 readings of a public benchmark's definitions the
 # largest are of 65, 70 and 74: 2026-12-25).
@@ -583,6 +656,9 @@ class Expression(BaseModel):
         description="조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 "
         "맞는 조건의 then, 맞는 것이 없으면 otherwise(없으면 그 행은 값이 없다)",
     )
+    # The time from one of the row's moments to another, written by the code for a definition
+    # that says one. The model is not shown it (intent.tool_spec).
+    elapsed: ElapsedTime | None = Field(default=None, exclude_if=_unset)
     # A figure a person defined in this conversation, by its id (query/held.py): expanded
     # by the code into its definition before anything reads the spec (plan/held.placed),
     # never compiled as written. Its schema is the model's only while one is held
@@ -607,6 +683,7 @@ class Expression(BaseModel):
                 self.op,
                 self.case,
                 self.sqrt,
+                self.elapsed,
                 self.definition,
             )
         ]
@@ -632,15 +709,18 @@ class Expression(BaseModel):
             inside += [b.then for b in self.case.branches]
             inside += [self.case.otherwise] if self.case.otherwise is not None else []
             inside += [e for b in self.case.branches for e in expressions_of(b.when)]
-        return 1 + sum(e.size() for e in inside)
+        ends = (self.elapsed.start, self.elapsed.end) if self.elapsed is not None else ()
+        return 1 + sum(e.size() for e in inside) + sum(m.size() for m in ends)
 
     def columns(self) -> list[tuple[str, str]]:
-        """(table, column) of each column it reads, a mapped one's and a case's conditions'
-        too, in order (a held definition not yet expanded: none)."""
+        """(table, column) of each column it reads, a mapped one's, a moment's and a case's
+        conditions' too, in order (a held definition not yet expanded: none)."""
         if self.column is not None:
             return [(self.column.table, self.column.column)]
         if self.mapped is not None:
             return [(self.mapped.table, self.mapped.column)]
+        if self.elapsed is not None:
+            return [*self.elapsed.start.columns(), *self.elapsed.end.columns()]
         if self.case is not None:
             found = []
             for b in self.case.branches:
@@ -648,6 +728,24 @@ class Expression(BaseModel):
                 found += b.then.columns()
             return found + (self.case.otherwise.columns() if self.case.otherwise else [])
         return [c for e in (self.left, self.right, self.sqrt) if e is not None for c in e.columns()]
+
+
+def on_day[T](value: T, day: date) -> T:
+    """A spec, or a part of one, with each moment that is the day the question is asked of
+    (`Moment.today`) as that day: read before it is compiled, wherever the moment is written."""
+    if isinstance(value, Moment) and value.today:
+        return cast(T, Moment(day=day))
+    if isinstance(value, BaseModel):
+        read = {name: getattr(value, name) for name in value.model_fields_set}
+        dated = {name: on_day(held, day) for name, held in read.items()}
+        changed = {name: held for name, held in dated.items() if held is not read[name]}
+        return value.model_copy(update=changed) if changed else value
+    if isinstance(value, list):
+        items = [on_day(x, day) for x in value]
+        return (
+            cast(T, items) if any(a is not b for a, b in zip(items, value, strict=True)) else value
+        )
+    return value
 
 
 # The most branches a case or a set of labels holds.

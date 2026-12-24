@@ -206,6 +206,8 @@ def _said(node: Any, terms: Mapping[str, str]) -> str:
             return "case" if mapping is None else f"case({mapping.column})"
         if node.sqrt is not None:
             return f"sqrt({_said(node.sqrt, terms)})"
+        if node.elapsed is not None:
+            return f"{node.elapsed.unit}s({', '.join(c for _, c in node.columns())})"
         return f"({_said(node.left, terms)} {node.op} {_said(node.right, terms)})"
     if isinstance(node, Condition):
         return f"{node.column} {node.op} {node.value}"

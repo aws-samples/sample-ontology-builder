@@ -15,9 +15,12 @@ from core.query.plan.bound import (
     BoundCase,
     BoundColumn,
     BoundCondition,
+    BoundDay,
+    BoundElapsed,
     BoundExpression,
     BoundFigure,
     BoundMapped,
+    BoundMoment,
     BoundNumber,
     BoundPredicate,
     BoundSquareRoot,
@@ -327,6 +330,38 @@ def _exact_literal(value: Decimal, scale: int) -> exp.Expr:
     return cast(string(format(written, "f")), f"DECIMAL({digits + scale},{scale})")
 
 
+def _moment_sql(ref: Callable[[BoundColumn], exp.Expr], m: BoundMoment, by_day: bool) -> exp.Expr:
+    """A moment of the row (definition table expression.elapsed) as its DATE, or as the
+    TIMESTAMP it is stored as (`by_day` False: only a time's column is bound so)."""
+    if isinstance(m, BoundDay):
+        return _day_literal(m.day)
+    if isinstance(m, BoundColumn):
+        return as_day(m, ref(m)) if by_day else ref(m)
+    first, *rest = (_moment_sql(ref, x, by_day) for x in m.among)
+    if m.kind == "first_of":
+        return exp.Coalesce(this=first, expressions=rest)
+    # Trino's GREATEST and LEAST are NULL where one of theirs is, as the definition says.
+    chosen = exp.Greatest if m.kind == "latest_of" else exp.Least
+    return chosen(this=first, expressions=rest, ignore_nulls=False)
+
+
+def _elapsed_sql(ref: Callable[[BoundColumn], exp.Expr], e: BoundElapsed) -> exp.Expr:
+    """Definition table expression.elapsed: the days between two dates, or the whole hours,
+    minutes or seconds between two times, toward zero."""
+    by_day = e.unit == "day"
+    start, end = _moment_sql(ref, e.start, by_day), _moment_sql(ref, e.end, by_day)
+    if by_day:
+        return fragment("date_diff('day', :s, :e)", s=start, e=end)
+    if e.unit == "second":
+        return fragment("date_diff('second', :s, :e)", s=start, e=end)
+    return fragment(
+        "CAST(truncate(CAST(date_diff('second', :s, :e) AS DOUBLE) / :u) AS BIGINT)",
+        s=start,
+        e=end,
+        u=number(_UNIT_SECONDS[e.unit]),
+    )
+
+
 def expression_sql(
     ref: Callable[[BoundColumn], exp.Expr],
     e: BoundExpression,
@@ -341,7 +376,8 @@ def expression_sql(
     (expression.case) is a CASE WHEN of its conditions as `condition` writes them, each
     COALESCEd to FALSE: a choice of the row's number, never a figure's own condition on its
     rows (contradiction.py reads those), and its numbers each cast to the type they have
-    together (expression.case_kind), a decimal never a DOUBLE."""
+    together (expression.case_kind), a decimal never a DOUBLE. The time between two moments
+    (expression.elapsed) is a whole number of its unit."""
     if isinstance(e, BoundColumn):
         value = ref(e)
         kind = e.type.lower()
@@ -352,6 +388,8 @@ def expression_sql(
         return value
     if isinstance(e, BoundNumber):
         return _exact_literal(e.value, numbers_kind([e.value])[1])
+    if isinstance(e, BoundElapsed):
+        return _elapsed_sql(ref, e)
     if isinstance(e, BoundMapped):
         numbers = [n for _, n in e.numbers] + ([e.otherwise] if e.otherwise is not None else [])
         scale = numbers_kind(numbers)[1]

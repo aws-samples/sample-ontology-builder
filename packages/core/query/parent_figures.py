@@ -26,6 +26,7 @@ from core.query.plan.bound import (
     BoundColumn,
     BoundCompared,
     BoundDimension,
+    BoundElapsed,
     BoundJoin,
     BoundMapped,
     BoundMeasure,
@@ -35,6 +36,7 @@ from core.query.plan.bound import (
     BoundTable,
     BoundTree,
 )
+from core.query.plan.expression import moment_columns
 
 CODE = "figure.parent_over_child_rows"
 
@@ -52,6 +54,9 @@ def _columns(node: object) -> Iterator[BoundColumn]:
         yield node
     elif isinstance(node, BoundMapped | BoundPredicate):
         yield node.column
+    elif isinstance(node, BoundElapsed):
+        yield from moment_columns(node.start)
+        yield from moment_columns(node.end)
     elif isinstance(node, BoundSquareRoot):
         yield from _columns(node.value)
     elif isinstance(node, BoundArithmetic | BoundCompared):

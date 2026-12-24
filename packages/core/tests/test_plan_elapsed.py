@@ -1,0 +1,445 @@
+"""The time from one moment of a row to another (definition table expression.elapsed): whole
+units toward zero, days counted by their dates, below zero where the end is first, no number
+where either has no value; each end a column's, a day, the day the question is asked of, or
+one of several (the first that has a value, the latest, the earliest). It is a number of the
+row as any other: summed, averaged, compared, chosen by. Written by the code for a definition
+that says one; the model is not shown it. Compiled and run on DuckDB as Trino runs it.
+Synthetic data."""
+
+import json
+import sys
+from datetime import date, datetime
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from core.query.intent import tool_spec
+from core.query.plan import PlanRefusal, answer_rows, compile_plan
+from core.query.plan.bound import BoundChosen, BoundDay, BoundElapsed
+from core.query.plan.errors import Unsupported
+from core.query.plan.expression import bound_expression, columns_of, kind_of
+from core.query.plan.held import canonical
+from core.query.plan.render import formula_text
+from core.query.spec import (
+    MOMENT_DEPTH,
+    MOMENTS,
+    Expression,
+    Moment,
+    QuerySpec,
+    on_day,
+)
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_query_semantics import _ran, column, join, loaded, snapshot, table
+
+T = date(2026, 7, 31)
+JOBS = table(
+    "fix.jobs",
+    [
+        column("job_id", "string", "identifier"),
+        column("shop_id", "string", "identifier"),
+        column("opened_at", "timestamp", "time"),
+        column("promised_at", "timestamp", "time"),
+        column("finished_at", "timestamp", "time"),
+        column("redone_at", "timestamp", "time"),
+        column("due_on", "date", "time"),
+        column("paid_on", "string", "time", values=["2026-07-04"]),
+        column("logged", "string", "time", values=["2026-07-04 09:00:00"]),
+        column("noted", "string", "time"),
+        column("fee", "double", "measure"),
+    ],
+    key_columns=["job_id"],
+    key_verified=True,
+)
+SHOPS = table(
+    "fix.shops",
+    [
+        column("shop_id", "string", "identifier"),
+        column("since", "date", "time"),
+    ],
+    role="dimension",
+    key_columns=["shop_id"],
+    key_verified=True,
+)
+KNOWN = snapshot([JOBS, SHOPS], [join("fix.jobs", "fix.shops", ("shop_id", "shop_id"))])
+
+
+def at(day: int, hour: int = 0, minute: int = 0, second: int = 0) -> datetime:
+    return datetime(2026, 7, day, hour, minute, second)
+
+
+ROWS = {
+    "fix.jobs": [
+        # Opened late in the evening, finished 10 minutes and 30 seconds after the time
+        # promised, never done again; due the day it was promised, paid two days later.
+        ("j1", "s1", at(1, 23, 50), at(2, 10), at(2, 10, 10, 30), None, date(2026, 7, 2),
+         "2026-07-04", "2026-07-02 10:00:00", None, 10.0),
+        # Finished a minute and a half before the time promised, done again nine days on.
+        ("j2", "s1", at(2, 0, 10), at(3, 12), at(3, 11, 58, 30), at(12, 9), date(2026, 7, 5),
+         "2026-07-05", "2026-07-03 11:00:00", None, 20.0),
+        # Not finished yet.
+        ("j3", "s2", at(5, 9), at(6, 9), None, None, None, None, None, None, 30.0),
+        # Finished two hours and a second late; its due day before the day it was opened.
+        ("j4", "s2", at(20, 8), at(21, 8), at(21, 10, 0, 1), at(22, 8), date(2026, 7, 19),
+         "2026-07-31", "2026-07-21 10:00:00", None, 40.0),
+    ],
+    "fix.shops": [("s1", date(2026, 6, 1)), ("s2", date(2026, 7, 20))],
+}  # fmt: skip
+
+
+def when(name: str, table_id: str = "fix.jobs") -> dict:
+    return {"column": {"table": table_id, "column": name}}
+
+
+def between(start: dict, end: dict, unit: str = "minute") -> dict:
+    return {"elapsed": {"start": start, "end": end, "unit": unit}}
+
+
+def spec(*measures: dict, **extra) -> QuerySpec:
+    return QuerySpec.model_validate({"answerable": True, "measures": list(measures), **extra})
+
+
+def figure(expression: dict, aggregation: str = "max", label: str = "wait", **extra) -> dict:
+    return {
+        "table": "fix.jobs",
+        "aggregation": aggregation,
+        "label": label,
+        "expression": expression,
+        **extra,
+    }
+
+
+BY_JOB = [{"table": "fix.jobs", "column": "job_id", "label": "job"}]
+
+
+def answered(s: QuerySpec, known=KNOWN, rows=ROWS, today: date = T):
+    planned = compile_plan(known, s, today_is=today)
+    got, _ = answer_rows(planned, _ran(loaded(known, rows), planned.sql))
+    return planned, [tuple(r) for r in got]
+
+
+def of_each(expression: dict, today: date = T) -> dict:
+    """The expression's number on each job."""
+    return dict(answered(spec(figure(expression), dimensions=BY_JOB), today=today)[1])
+
+
+LATE = (when("promised_at"), when("finished_at"))
+
+
+# ---- what it counts ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("unit", "j1", "j2", "j4"),
+    [("second", 630, -90, 7201), ("minute", 10, -1, 120), ("hour", 0, 0, 2), ("day", 0, 0, 0)],
+)
+def test_whole_units_toward_zero_and_none_where_an_end_has_no_value(unit, j1, j2, j4):
+    assert of_each(between(*LATE, unit)) == {"j1": j1, "j2": j2, "j3": None, "j4": j4}
+
+
+def test_days_are_counted_by_their_dates_however_each_is_written():
+    # Opened at 23:50 on the 1st, promised for the 2nd: a day, though ten hours.
+    assert of_each(between(when("opened_at"), when("promised_at"), "day")) == {
+        "j1": 1, "j2": 1, "j3": 1, "j4": 1,
+    }  # fmt: skip
+    # A time and a date, a date and a text that writes one, a text that writes a time.
+    assert of_each(between(when("opened_at"), when("due_on"), "day")) == {
+        "j1": 1, "j2": 3, "j3": None, "j4": -1,
+    }  # fmt: skip
+    assert of_each(between(when("due_on"), when("paid_on"), "day")) == {
+        "j1": 2, "j2": 0, "j3": None, "j4": 12,
+    }  # fmt: skip
+    assert of_each(between(when("logged"), when("paid_on"), "day")) == {
+        "j1": 2, "j2": 2, "j3": None, "j4": 10,
+    }  # fmt: skip
+
+
+def test_the_first_moment_that_has_a_value():
+    # Done again where it was, else finished: j2 on the 12th, j4 on the 22nd.
+    done = {"first_of": [when("redone_at"), when("finished_at")]}
+    assert of_each(between(when("opened_at"), done, "day")) == {
+        "j1": 1, "j2": 10, "j3": None, "j4": 2,
+    }  # fmt: skip
+    # Among three, a time and dates: the first of them each row has.
+    any_of = {"first_of": [when("redone_at"), when("finished_at"), when("opened_at")]}
+    assert of_each(between(when("opened_at"), any_of, "hour")) == {
+        "j1": 10, "j2": 248, "j3": 0, "j4": 48,
+    }  # fmt: skip
+
+
+def test_the_latest_and_the_earliest_have_no_value_where_one_of_theirs_has_none():
+    both = [when("promised_at"), when("finished_at")]
+    assert of_each(between(when("promised_at"), {"latest_of": both}, "second")) == {
+        "j1": 630, "j2": 0, "j3": None, "j4": 7201,
+    }  # fmt: skip
+    assert of_each(between(when("promised_at"), {"earliest_of": both}, "second")) == {
+        "j1": 0, "j2": -90, "j3": None, "j4": 0,
+    }  # fmt: skip
+    # The first with a value inside: no row without one.
+    held = {"latest_of": [when("promised_at"), {"first_of": [*reversed(both)]}]}
+    assert of_each(between(when("promised_at"), held, "second")) == {
+        "j1": 630, "j2": 0, "j3": 0, "j4": 7201,
+    }  # fmt: skip
+
+
+def test_the_day_the_question_is_asked_of_and_one_day():
+    since = between(when("opened_at"), {"today": True}, "day")
+    assert of_each(since) == {"j1": 30, "j2": 29, "j3": 26, "j4": 11}
+    assert of_each(since, today=date(2026, 8, 1)) == {"j1": 31, "j2": 30, "j3": 27, "j4": 12}
+    fixed = between({"day": "2026-07-10"}, when("opened_at"), "day")
+    assert of_each(fixed) == {"j1": -9, "j2": -8, "j3": -5, "j4": 10}
+    # Still open: counted to the day asked, else to the day it was finished.
+    until = {"first_of": [when("finished_at"), {"today": True}]}
+    assert of_each(between(when("opened_at"), until, "day")) == {
+        "j1": 1, "j2": 1, "j3": 26, "j4": 1,
+    }  # fmt: skip
+
+
+def test_a_moment_of_the_thing_the_row_is_tied_to():
+    planned, got = answered(
+        spec(
+            figure(between(when("since", "fix.shops"), when("opened_at"), "day")),
+            dimensions=BY_JOB,
+        )
+    )
+    assert dict(got) == {"j1": 30, "j2": 31, "j3": -15, "j4": 0}
+    assert 'JOIN "fix"."shops"' in planned.sql
+
+
+# ---- a number of the row as any other ------------------------------------------------
+
+
+def compared(expression: dict, op: str, value: float) -> dict:
+    return {"compared": {"expression": expression, "op": op, "value": value}}
+
+
+def in_time(most: float) -> dict:
+    """1 on each job finished at most so many minutes late, else 0."""
+    kept = {"when": compared(between(*LATE), "<=", most), "then": {"number": 1}}
+    return {"case": {"branches": [kept], "otherwise": {"number": 0}}}
+
+
+JOBS_COUNTED = {"table": "fix.jobs", "aggregation": "count", "label": "jobs"}
+
+
+def test_a_share_by_the_time_between():
+    # j1 (10 whole minutes) and j2 (early) of four: the job not finished is none of them.
+    assert answered(spec(figure(in_time(10), "avg", "in time")))[1] == [(0.5,)]
+    assert answered(spec(figure(in_time(9), "avg", "in time")))[1] == [(0.25,)]
+    counted = [figure(in_time(10), "sum", "in time"), JOBS_COUNTED]
+    assert answered(spec(*counted))[1] == [(2, 4)]
+
+
+def test_an_average_and_a_formula_of_it():
+    done = {"first_of": [when("redone_at"), when("finished_at")]}
+    days = between(when("opened_at"), done, "day")
+    # 1, 10 and 2 days; the job not finished has none.
+    assert answered(spec(figure(days, "avg")))[1] == [(13 / 3,)]
+    hours = {"op": "/", "left": between(*LATE, "second"), "right": {"number": 3600}}
+    _, got = answered(spec(figure(hours, "sum", "hours")))
+    assert got == [(pytest.approx((630 - 90 + 7201) / 3600),)]
+    fee = {"op": "*", "left": days, "right": when("fee")}
+    assert answered(spec(figure(fee, "sum", "fee")))[1] == [(10.0 + 200.0 + 80.0,)]
+
+
+def test_only_the_rows_so_long():
+    long = compared(between(when("opened_at"), when("finished_at"), "hour"), ">=", 12)
+    # 10, 35 and 26 hours: two jobs of twelve or more.
+    planned, got = answered(spec(JOBS_COUNTED, filters=[long]))
+    assert got == [(2,)]
+    said = {n.code: n.text for n in planned.notes}
+    assert said["filter.elapsed"] == (
+        "[1]은(는) jobs.opened_at부터 jobs.finished_at까지 시간 수입니다."
+    )
+    # The rows of one figure alone, and none of them: the job of no such time is in it.
+    kept = {**JOBS_COUNTED, "label": "long", "filters": [long]}
+    assert answered(spec(JOBS_COUNTED, kept))[1] == [(4, 2)]
+    assert answered(spec(JOBS_COUNTED, filters=[{"none_of": [long]}]))[1] == [(2,)]
+
+
+# ---- what the answer says ------------------------------------------------------------
+
+
+def test_the_answer_says_from_which_to_which_in_what():
+    done = {"first_of": [when("redone_at"), when("finished_at"), {"today": True}]}
+    planned, _ = answered(spec(figure(between(when("opened_at"), done, "day"), "avg", "waits")))
+    said = {n.code: n.text for n in planned.notes}
+    assert said["measure.expression"].endswith("[1]") or "[1]" in said["measure.expression"]
+    assert said["expression.elapsed"] == (
+        "waits: [1]은(는) jobs.opened_at부터 jobs.redone_at, jobs.finished_at, 2026-07-31 중 "
+        "값이 있는 첫 번째까지 일 수입니다."
+    )
+
+
+def test_two_times_in_one_formula_are_told_apart():
+    gap = {"op": "-", "left": between(*LATE), "right": between(when("opened_at"), LATE[0])}
+    planned, _ = answered(spec(figure(gap)))
+    said = [n.text for n in planned.notes if n.code == "expression.elapsed"]
+    assert [t.split("은(는)")[0] for t in said] == ["wait: [1]", "wait: [2]"]
+    chosen = {
+        "earliest_of": [when("promised_at"), {"latest_of": [when("redone_at"), LATE[1]]}],
+    }
+    bound = bound_expression(
+        KNOWN, "fix.jobs", Expression.model_validate(between(LATE[0], chosen, "second")), "x", "x"
+    )
+    assert formula_text(bound) == (
+        "seconds(jobs.promised_at -> earliest_of(jobs.promised_at, "
+        "latest_of(jobs.redone_at, jobs.finished_at)))"
+    )
+
+
+# ---- what it is not counted from -----------------------------------------------------
+
+
+def elapsed_refused() -> list[tuple[QuerySpec, object]]:
+    """(spec, knowledge) each refused as the plan's (test_plan_check's every code)."""
+    return [
+        (spec(figure(between(when("opened_at"), when("fee")))), KNOWN),  # elapsed.not_time
+        (spec(figure(between(when("opened_at"), when("due_on"), "hour"))), KNOWN),  # only_days
+        (spec(figure(between(when("opened_at"), when("opened_at")))), KNOWN),  # elapsed.same
+    ]
+
+
+def test_each_refusal_is_said_by_its_code():
+    found = []
+    for s, known in elapsed_refused():
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(known, s, today_is=T)
+        found.append((refused.value.code, refused.value.params))
+    assert found == [
+        ("elapsed.not_time", {"measure": "wait", "column": "fee", "column_label": "fee"}),
+        ("elapsed.only_days", {"measure": "wait", "column_label": "due_on", "unit": "hour"}),
+        ("elapsed.same", {"measure": "wait"}),
+    ]
+
+
+@pytest.mark.parametrize("unit", ["hour", "minute", "second"])
+def test_a_day_has_no_hours(unit):
+    for start in ({"day": "2026-07-10"}, {"today": True}, when("since", "fix.shops")):
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(KNOWN, spec(figure(between(start, when("opened_at"), unit))), today_is=T)
+        assert refused.value.code == "elapsed.only_days"
+
+
+@pytest.mark.parametrize("text", ["logged", "noted"])
+def test_the_hours_of_a_time_written_as_text_are_not_read(text):
+    with pytest.raises(Unsupported) as unsupported:
+        compile_plan(KNOWN, spec(figure(between(when("opened_at"), when(text)))), today_is=T)
+    assert unsupported.value.params == {"field": "elapsed.text_time"}
+
+
+def test_the_same_moment_in_other_words_is_the_same():
+    """The day asked of is a day: from it to itself is nothing to count."""
+    same = between({"today": True}, {"day": str(T)}, "day")
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(KNOWN, spec(figure(same)), today_is=T)
+    assert refused.value.code == "elapsed.same"
+
+
+# ---- the words it is written in ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("moment", "why"),
+    [
+        ({}, "moment_kind"),
+        ({**when("opened_at"), "today": True}, "moment_kind"),
+        ({"first_of": [when("opened_at"), when("due_on")], "day": "2026-07-01"}, "moment_kind"),
+        ({"first_of": [when("opened_at")]}, "moment_choice"),
+    ],
+)
+def test_a_moment_is_one_thing_and_chosen_among_two_or_more(moment, why):
+    with pytest.raises(ValidationError) as invalid:
+        Moment.model_validate(moment)
+    assert [e["type"] for e in invalid.value.errors()] == [why]
+
+
+def test_a_moment_is_as_deep_and_as_wide_as_it_may_be():
+    deep = when("opened_at")
+    for _ in range(MOMENT_DEPTH):
+        deep = {"latest_of": [deep, when("due_on")]}
+    assert Moment.model_validate(deep).depth() == MOMENT_DEPTH
+    with pytest.raises(ValidationError) as invalid:
+        Moment.model_validate({"first_of": [deep, when("due_on")]})
+    assert [e["type"] for e in invalid.value.errors()] == ["moment_depth"]
+    wide = [when("opened_at")] * MOMENTS
+    assert Moment.model_validate({"first_of": wide}).size() == MOMENTS + 1
+    with pytest.raises(ValidationError):
+        Moment.model_validate({"first_of": [*wide, when("opened_at")]})
+
+
+def test_what_an_expression_holds_and_reads():
+    done = {"first_of": [when("redone_at"), when("finished_at")]}
+    e = Expression.model_validate(
+        {"op": "+", "left": between(when("opened_at"), done), "right": {"number": 1}}
+    )
+    # The sum, the time between, its start, its end and the two chosen among, the number.
+    assert e.size() == 7
+    assert e.columns() == [("fix.jobs", n) for n in ("opened_at", "redone_at", "finished_at")]
+    assert e.model_dump() == {
+        "op": "+",
+        "left": between(
+            {"column": {"table": "fix.jobs", "column": "opened_at"}},
+            {"first_of": [
+                {"column": {"table": "fix.jobs", "column": "redone_at"}},
+                {"column": {"table": "fix.jobs", "column": "finished_at"}},
+            ]},
+        ),
+        "right": {"number": 1.0},
+    } or json.loads(e.model_dump_json(exclude_defaults=True)) == {
+        "op": "+",
+        "left": between(when("opened_at"), done),
+        "right": {"number": 1.0},
+    }  # fmt: skip
+    bound = bound_expression(KNOWN, "fix.jobs", e, "x", "x")
+    assert [c.name for c in columns_of(bound)] == ["opened_at", "redone_at", "finished_at"]
+
+
+def test_the_day_asked_of_is_written_wherever_it_is_said():
+    since = between(when("opened_at"), {"today": True}, "day")
+    either = {"any_of": [compared(since, ">", 7), compared(since, "=", 7)]}
+    written = spec(
+        {**JOBS_COUNTED, "filters": [either]},
+        figure({"op": "*", "left": since, "right": {"number": 2}}, "sum"),
+        filters=[compared(since, ">", 1)],
+    )
+    dated = on_day(written, T).model_dump_json()
+    assert '"today":true' not in dated and dated.count('"day":"2026-07-31"') == 4
+    # The question's own words are kept as they were.
+    assert written.model_dump_json().count('"today":true') == 4
+    # Nothing said of today: the same spec, not another like it.
+    plain = spec(JOBS_COUNTED, dimensions=BY_JOB)
+    assert on_day(plain, T) is plain
+
+
+def test_moments_alike_in_another_order():
+    a, b = when("promised_at"), when("finished_at")
+    of = lambda end, unit="day": canonical(  # noqa: E731
+        Expression.model_validate(between(when("opened_at"), end, unit))
+    )
+    assert of({"latest_of": [a, b]}) == of({"latest_of": [b, a]})
+    assert of({"latest_of": [a, b]}) != of({"earliest_of": [a, b]})
+    assert of({"first_of": [a, b]}) != of({"first_of": [b, a]})
+    assert of(a) != of(a, "hour") and of(a) != of(b)
+    assert of({"today": True}) != of({"day": "2026-07-31"}) != of({"day": "2026-07-30"})
+
+
+def test_its_number_is_a_whole_one():
+    bound = bound_expression(
+        KNOWN, "fix.jobs", Expression.model_validate(between(*LATE, "hour")), "x", "x"
+    )
+    assert isinstance(bound, BoundElapsed) and kind_of(bound, "x") == ("integer", 0)
+    due = {"earliest_of": [when("due_on"), {"day": "2026-07-10"}]}
+    paid = Expression.model_validate(between(due, when("paid_on"), "day"))
+    day = bound_expression(KNOWN, "fix.jobs", paid, "x", "x")
+    assert isinstance(day, BoundElapsed) and isinstance(day.start, BoundChosen)
+    assert day.start.among[1] == BoundDay(date(2026, 7, 10))
+    planned = compile_plan(KNOWN, spec(figure(between(*LATE, "hour"), "sum")), today_is=T)
+    assert "DOUBLE) / 3600" in planned.sql
+
+
+def test_the_writer_is_not_shown_it_and_a_reader_of_the_api_is():
+    shown = json.dumps([tool_spec(), tool_spec(membership=True)])
+    assert "elapsed" not in shown and "Moment" not in shown
+    assert {"ElapsedTime", "Moment"} <= set(QuerySpec.model_json_schema()["$defs"])

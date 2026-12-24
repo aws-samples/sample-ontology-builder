@@ -23510,6 +23510,35 @@
     ],
     "title": "Edit"
    },
+   "ElapsedTime": {
+    "properties": {
+     "start": {
+      "$ref": "#/components/schemas/Moment"
+     },
+     "end": {
+      "$ref": "#/components/schemas/Moment"
+     },
+     "unit": {
+      "type": "string",
+      "enum": [
+       "day",
+       "hour",
+       "minute",
+       "second"
+      ],
+      "title": "Unit"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "start",
+     "end",
+     "unit"
+    ],
+    "title": "ElapsedTime",
+    "description": "How long it is from one moment of a row to another, in whole `unit`s toward zero (days\ncounted by their dates), below zero where the end is before the start, and no number\nwhere either has no value (definition table expression.elapsed)."
+   },
    "EmptyMeaning": {
     "properties": {
      "rows": {
@@ -24710,6 +24739,16 @@
        }
       ],
       "description": "조건마다 다른 수(구간마다 다른 가중치처럼): branches를 순서대로 보아 처음 맞는 조건의 then, 맞는 것이 없으면 otherwise(없으면 그 행은 값이 없다)"
+     },
+     "elapsed": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ElapsedTime"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "additionalProperties": false,
@@ -30880,6 +30919,68 @@
      "max_usd"
     ],
     "title": "ModelInput"
+   },
+   "Moment": {
+    "properties": {
+     "column": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ColumnRef"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "day": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Day"
+     },
+     "today": {
+      "type": "boolean",
+      "title": "Today",
+      "default": false
+     },
+     "first_of": {
+      "items": {
+       "$ref": "#/components/schemas/Moment"
+      },
+      "type": "array",
+      "maxItems": 8,
+      "title": "First Of",
+      "default": []
+     },
+     "latest_of": {
+      "items": {
+       "$ref": "#/components/schemas/Moment"
+      },
+      "type": "array",
+      "maxItems": 8,
+      "title": "Latest Of",
+      "default": []
+     },
+     "earliest_of": {
+      "items": {
+       "$ref": "#/components/schemas/Moment"
+      },
+      "type": "array",
+      "maxItems": 8,
+      "title": "Earliest Of",
+      "default": []
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "Moment",
+    "description": "A date or a time of each row (definition table expression.elapsed): a column's; one\n`day`, or the day the question is asked of (`today`), the same for every row; or one of\nseveral moments: the first of them that has a value (`first_of`: when a report was\ncorrected, else when it was first made), the latest or the earliest of them (none where\none of them has no value). Exactly one of the six."
    },
    "MovementRead": {
     "properties": {

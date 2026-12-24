@@ -1,8 +1,9 @@
 """A number computed on each row (definition table measure.expression), bound: its columns
 reached from the counted row (its own, or N:1), each a number; a mapped column's values each
 one the column was measured to hold; a number chosen by conditions on the row
-(expression.case); and the SQL type the computation has, as Trino types it (exact but for a
-division, whose quotient is a DOUBLE).
+(expression.case); the time from one of its moments to another (expression.elapsed); and the
+SQL type the computation has, as Trino types it (exact but for a division, whose quotient is
+a DOUBLE).
 
 A condition on the row (definition table cond.tree) is bound here too, the two reading each
 other: a case chooses by conditions, and a condition compares numbers computed on the row.
@@ -21,17 +22,21 @@ from core.knowledge.sql import is_number
 from core.query.plan.bound import (
     BoundArithmetic,
     BoundCase,
+    BoundChosen,
     BoundColumn,
     BoundCompared,
     BoundCondition,
+    BoundDay,
+    BoundElapsed,
     BoundExpression,
     BoundMapped,
+    BoundMoment,
     BoundNumber,
     BoundPredicate,
     BoundSquareRoot,
     BoundTree,
 )
-from core.query.plan.errors import ResolveError
+from core.query.plan.errors import ResolveError, Unsupported
 from core.query.plan.resolve_tables import _condition, _reached, _typed_check, known_column
 from core.query.spec import (
     CONDITION_DEPTH,
@@ -39,8 +44,10 @@ from core.query.spec import (
     ColumnsCompared,
     Condition,
     ConditionTree,
+    ElapsedTime,
     Expression,
     Mapped,
+    Moment,
     tree_shape,
 )
 from core.query.stored_values import stored_forms
@@ -89,6 +96,8 @@ def bound_expression(
         return BoundNumber(exact(e.number))
     if e.mapped is not None:
         return _mapped(snapshot, counted, e.mapped, measure, field)
+    if e.elapsed is not None:
+        return _elapsed(snapshot, counted, e.elapsed, measure, field)
     if e.case is not None:
         return BoundCase(
             tuple(
@@ -301,6 +310,62 @@ def compared_in(c: BoundCondition) -> Iterator[BoundCompared]:
             yield from compared_in(inner)
 
 
+def _elapsed(
+    snapshot: KnowledgeSnapshot, counted: str, e: ElapsedTime, measure: str, field: str
+) -> BoundElapsed:
+    """Definition table expression.elapsed: each of its two ends a day or a time of the row."""
+
+    def bound(m: Moment, at: str) -> BoundMoment:
+        if m.column is not None:
+            c = _reached(
+                snapshot, counted, m.column.table, m.column.column, via=m.column.via, field=at
+            )
+            _measurable(c, e, measure)
+            return c
+        if m.day is not None:
+            if e.unit != "day":
+                raise ResolveError(
+                    "elapsed.only_days", measure=measure, column_label=str(m.day), unit=e.unit
+                )
+            return BoundDay(m.day)
+        assert m.among, "the day a question is asked of is written before it is bound (on_day)"
+        kind: Literal["first_of", "latest_of", "earliest_of"] = (
+            "first_of" if m.first_of else "latest_of" if m.latest_of else "earliest_of"
+        )
+        return BoundChosen(kind, tuple(bound(x, f"{at}.{kind}.{i}") for i, x in enumerate(m.among)))
+
+    start, end = bound(e.start, f"{field}.elapsed.start"), bound(e.end, f"{field}.elapsed.end")
+    if start == end:
+        raise ResolveError("elapsed.same", measure=measure)
+    return BoundElapsed(start, end, e.unit)
+
+
+def _measurable(c: BoundColumn, e: ElapsedTime, measure: str) -> None:
+    """A column whose values tell the unit asked: a day or a time by days; by hours or less
+    a time stored as one (a day's hours are not its midnight's, and a text's are not read)."""
+    kind = _moment(c)
+    if kind is None:
+        raise ResolveError(
+            "elapsed.not_time", measure=measure, column=c.name, column_label=c.label or c.name
+        )
+    if e.unit == "day" or value_kind(c.type) == "timestamp":
+        return
+    if kind == "timestamp" or c.form == "iso_or_compact":
+        raise Unsupported("plan.unplanned", field="elapsed.text_time")
+    raise ResolveError(
+        "elapsed.only_days", measure=measure, column_label=c.label or c.name, unit=e.unit
+    )
+
+
+def moment_columns(m: BoundMoment) -> Iterator[BoundColumn]:
+    """The columns a moment of the row is read from, in order."""
+    if isinstance(m, BoundColumn):
+        yield m
+    elif isinstance(m, BoundChosen):
+        for inner in m.among:
+            yield from moment_columns(inner)
+
+
 def _mapped(
     snapshot: KnowledgeSnapshot, counted: str, m: Mapped, measure: str, field: str
 ) -> BoundMapped:
@@ -366,11 +431,14 @@ def _same_number(a: str, b: str) -> bool:
 
 
 def columns_of(e: BoundExpression) -> Iterator[BoundColumn]:
-    """The columns an expression reads, a case's conditions' too, in order."""
+    """The columns an expression reads, a moment's and a case's conditions' too, in order."""
     if isinstance(e, BoundColumn):
         yield e
     elif isinstance(e, BoundMapped):
         yield e.column
+    elif isinstance(e, BoundElapsed):
+        yield from moment_columns(e.start)
+        yield from moment_columns(e.end)
     elif isinstance(e, BoundSquareRoot):
         yield from columns_of(e.value)
     elif isinstance(e, BoundArithmetic):
@@ -460,6 +528,8 @@ def kind_of(e: BoundExpression, measure: str) -> tuple[Kind, int]:
     if isinstance(e, BoundSquareRoot):
         kind_of(e.value, measure)
         return "double", 0
+    if isinstance(e, BoundElapsed):
+        return "integer", 0
     if isinstance(e, BoundCase):
         return case_kind(e, measure)
     if e.op == "/":

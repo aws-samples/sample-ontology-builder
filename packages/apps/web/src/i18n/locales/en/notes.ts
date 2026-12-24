@@ -3,7 +3,12 @@ import type ko from '../ko/notes';
 
 export default {
   text: '{{text}}',
-  unit: { day: 'days', hour: 'hours', minute: 'minutes' },
+  unit: { day: 'days', hour: 'hours', minute: 'minutes', second: 'seconds' },
+  moment: {
+    first_of: 'the first of {{moments}} that has a value',
+    latest_of: 'the latest of {{moments}}',
+    earliest_of: 'the earliest of {{moments}}',
+  },
   all: 'overall',
   whose: { same: 'of the same {{subject}} ', each: 'per {{subject}}' },
   point: {
@@ -126,6 +131,7 @@ export default {
     mapped_unlisted:
       '{{measure}}: {{column}} read as numbers ({{numbers}}). Rows of any other value, or none, have no mapped number.',
     divided: '{{measure}}: rows that would divide by 0 have no value.',
+    elapsed: '{{measure}}: {{elapsed}} is the {{between}}.',
   },
   condition: {
     no_label: 'no label otherwise',
@@ -489,6 +495,7 @@ export default {
       "A row with no value meets no condition on that value, so it is in each 'not' condition.",
     tree: 'Counted only rows where {{condition}}.',
     case: '{{case}} is, on each row, the value of the first condition the row meets: {{branches}}.',
+    elapsed: '{{elapsed}} is the {{between}}.',
     matched_values:
       "{{column}}: counted the {{n}} values holding '{{pattern}}' as a word: {{values}}.",
     shared_name:

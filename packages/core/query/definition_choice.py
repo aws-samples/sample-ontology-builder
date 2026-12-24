@@ -57,6 +57,7 @@ from core.query.spec import (
     InnerQuery,
     Measure,
     MeasureCompare,
+    Moment,
     Option,
     QuerySpec,
     RowsIn,
@@ -1202,6 +1203,8 @@ def _query_reads(
                 found.add((node.mapped.table, node.mapped.column))
         elif isinstance(node, Condition):
             found.add((node.table, node.column))
+        elif isinstance(node, Moment) and node.column is not None:
+            found.add((node.column.table, node.column.column))
         elif isinstance(node, RowsIn) and node.having is not None and node.having.column:
             found.add((node.table, node.having.column))
         elif isinstance(node, MeasureCompare):

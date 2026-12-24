@@ -19,15 +19,19 @@ from core.query.notes import Note, note
 from core.query.plan.bound import (
     BoundArithmetic,
     BoundCase,
+    BoundChosen,
     BoundColumn,
     BoundCompared,
     BoundCondition,
+    BoundDay,
+    BoundElapsed,
     BoundExpression,
     BoundFigure,
     BoundHaving,
     BoundInside,
     BoundLabels,
     BoundMapped,
+    BoundMoment,
     BoundNumber,
     BoundPeriod,
     BoundPredicate,
@@ -369,21 +373,28 @@ def _between_phrase(said: Said, e: Elapsed) -> Note:
     return note("between", start=start, end=end, unit=note(f"unit.{e.unit}"))
 
 
-def formula_text(e: BoundExpression, top: bool = True, cases: list[BoundCase] | None = None) -> str:
+# What a formula says by its place ([1]) and the notes after it in words.
+type Apart = BoundCase | BoundElapsed
+
+
+def formula_text(e: BoundExpression, top: bool = True, cases: list[Apart] | None = None) -> str:
     """Definition table measure.expression as the answer says it: the columns by their
     labels, the numbers as written, a mapped column by its label (its numbers said apart),
-    a case (expression.case) by its place among `cases` ([1], said apart in words), or, of
-    no such list (the explain tree), inline."""
+    a case (expression.case) and a time between two moments (expression.elapsed) by its
+    place among `cases` ([1], said apart in words), or, of no such list (the explain tree),
+    inline."""
     if isinstance(e, BoundColumn):
         return _column_label(e)
     if isinstance(e, BoundNumber):
         return format(e.value, "f")
     if isinstance(e, BoundMapped):
         return _column_label(e.column)
+    if isinstance(e, BoundCase | BoundElapsed) and cases is not None:
+        cases.append(e)
+        return f"[{len(cases)}]"
+    if isinstance(e, BoundElapsed):
+        return f"{e.unit}s({_moment_text(e.start)} -> {_moment_text(e.end)})"
     if isinstance(e, BoundCase):
-        if cases is not None:
-            cases.append(e)
-            return f"[{len(cases)}]"
         branches = [f"{_condition_text(c)} -> {formula_text(x)}" for c, x in e.branches]
         otherwise = formula_text(e.otherwise) if e.otherwise is not None else "null"
         return f"case({'; '.join([*branches, f'else {otherwise}'])})"
@@ -393,6 +404,26 @@ def formula_text(e: BoundExpression, top: bool = True, cases: list[BoundCase] | 
     left, right = formula_text(e.left, False, cases), formula_text(e.right, False, cases)
     text = f"{left} {e.op} {right}"
     return text if top else f"({text})"
+
+
+def _moment_text(m: BoundMoment) -> str:
+    """A moment of the row as the explain tree writes it."""
+    if isinstance(m, BoundColumn):
+        return _column_label(m)
+    if isinstance(m, BoundDay):
+        return str(m.day)
+    return f"{m.kind}({', '.join(_moment_text(x) for x in m.among)})"
+
+
+def _moment_said(m: BoundMoment) -> Note | str:
+    """A moment of the row in the reader's words (definition table expression.elapsed)."""
+    if not isinstance(m, BoundChosen):
+        return _moment_text(m)
+    each = [_moment_said(x) for x in m.among]
+    listed = each[-1]
+    for first in reversed(each[:-1]):
+        listed = note("condition.next", first=first, rest=listed)
+    return note(f"moment.{m.kind}", moments=listed)
 
 
 def figures_text(e: FigureOperand, labels: Mapping[str, str], top: bool = True) -> str:
@@ -422,7 +453,7 @@ def _group_text(kind: str, inner: list[str]) -> str:
 
 
 def condition_said(
-    c: BoundCondition, top: bool = True, cases: list[BoundCase] | None = None
+    c: BoundCondition, top: bool = True, cases: list[Apart] | None = None
 ) -> Note | str:
     """A condition on the row in the reader's words (definition table cond.tree): a
     column's as written, numbers compared as their formulas, a group its conditions joined
@@ -491,7 +522,7 @@ def _tree_notes(said: Said, node: Part, c: BoundCondition, measure: str | None) 
     """A tree, or numbers compared, of the question's rows or of a figure's own (cond.tree):
     said in words, and where a row of no value falls; each column's condition keeping NULL
     rows said as one alone is."""
-    cases: list[BoundCase] = []
+    cases: list[Apart] = []
     condition = condition_said(c, cases=cases)
     if measure is None:
         said.add(node, note("filter.tree", condition=condition))
@@ -518,7 +549,7 @@ def _by_day(said: Said, node: Part, conditions: Iterable[BoundCondition]) -> Non
 def _row_labels_notes(said: Said, k: GrainKey) -> None:
     """A breakdown by labels (dim.labels): each label's condition, in order."""
     assert k.labels is not None
-    cases: list[BoundCase] = []
+    cases: list[Apart] = []
     branches = [(condition_said(c, cases=cases), label) for c, label in k.labels.branches]
     chosen = _labels_said(branches, k.labels.otherwise)
     said.add(k, note("groups.labels", dimension=k.label, branches=chosen))
@@ -531,14 +562,26 @@ def _row_labels_notes(said: Said, k: GrainKey) -> None:
             _null_kept(said, k, p)
 
 
-def _cases_notes(said: Said, node: Part, label: str | None, cases: list[BoundCase]) -> None:
+def _cases_notes(said: Said, node: Part, label: str | None, cases: list[Apart]) -> None:
     """Each case a formula said by its place ([1], formula_text) holds, said apart in words:
     its branches in order, then what is left (expression.case; filter.case of the question's
-    conditions, no figure's). A branch's number said may hold a case of its own, said after."""
+    conditions, no figure's); and each time between two moments: from which, to which, in
+    what. A branch's number said may hold one of its own, said after."""
     k = 0
     while k < len(cases):
         case = cases[k]
         k += 1
+        if isinstance(case, BoundElapsed):
+            start, end = _moment_said(case.start), _moment_said(case.end)
+            between = note("between", start=start, end=end, unit=note(f"unit.{case.unit}"))
+            if label is None:
+                said.add(node, note("filter.elapsed", elapsed=f"[{k}]", between=between))
+            else:
+                elapsed = note(
+                    "expression.elapsed", measure=label, elapsed=f"[{k}]", between=between
+                )
+                said.add(node, elapsed)
+            continue
         rest = (
             note("condition.otherwise", value=formula_text(case.otherwise, cases=cases))
             if case.otherwise is not None
@@ -559,7 +602,7 @@ def _cases_notes(said: Said, node: Part, label: str | None, cases: list[BoundCas
 
 def _expression_notes(said: Said, n: TimedAgg | TimelessAgg, e: BoundExpression) -> None:
     label = n.measure.label
-    cases: list[BoundCase] = []
+    cases: list[Apart] = []
     formula = formula_text(e, cases=cases)
     said.add(n, note("measure.expression", measure=label, formula=formula))
     _cases_notes(said, n, label, cases)

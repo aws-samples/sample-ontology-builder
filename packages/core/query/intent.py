@@ -510,12 +510,15 @@ def tool_spec(
     schema.get("$defs", {}).pop("DimensionOrder", None)
     if not period_order:
         schema["properties"].pop("newest_period_first", None)
-    # API readers need the server's relationship-choice metadata, and the formula of figures a
-    # held definition is computed by; the model cannot author either and must not see it as
-    # part of the record_query tool's contract.
+    # API readers need the server's relationship-choice metadata, and the formula of figures
+    # and the time between two moments a held definition is computed by; the model cannot
+    # author any of them and must not see it as part of the record_query tool's contract.
     definitions = schema.get("$defs", {})
     if not square_root:
         definitions["Expression"]["properties"].pop("sqrt", None)
+    definitions["Expression"]["properties"].pop("elapsed")
+    definitions.pop("ElapsedTime")
+    definitions.pop("Moment")
     option = definitions.get("Option", {})
     option.get("properties", {}).pop("join_path", None)
     if "required" in option:

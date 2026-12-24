@@ -166,6 +166,14 @@ PLAN = {
         "{dimension}: 구간(bins)은 숫자 컬럼을 경계값으로 나눌 때 쓰고, 시간 단위와 함께 "
         "쓰지 않습니다."
     ),
+    "elapsed.not_time": (
+        "{measure}: {column_label}({column})은(는) 날짜나 시각이 아니라 걸린 시간을 셀 수 없습니다."
+    ),
+    "elapsed.only_days": (
+        "{measure}: {column_label}은(는) 날짜만 있고 시각이 없어, 하루보다 짧은 단위({unit})로 "
+        "걸린 시간을 셀 수 없습니다. 날 수로만 셀 수 있습니다."
+    ),
+    "elapsed.same": "{measure}: 시작과 끝이 같은 때라 걸린 시간이 늘 0입니다.",
     "expression.aggregation": (
         "{measure}: 행마다 계산하는 식(expression)은 sum·avg·min·max로 집계합니다"
         " ({aggregation}이(가) 아니라)."

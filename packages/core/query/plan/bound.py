@@ -10,7 +10,13 @@ from decimal import Decimal
 from typing import Literal
 
 from core.knowledge.model import TableKnowledge
-from core.query.spec import RANK_OPS, DimensionOrder, RelativeKind, RelativePeriod
+from core.query.spec import (
+    RANK_OPS,
+    DimensionOrder,
+    ElapsedUnit,
+    RelativeKind,
+    RelativePeriod,
+)
 
 # A spec field's path: measures[1].filters[0], period, top.
 SpecPath = str
@@ -212,6 +218,38 @@ class BoundSquareRoot:
 
 
 @dataclass(frozen=True)
+class BoundDay:
+    """One day, the same for every row (spec Moment.day): the day the question is asked of
+    among them."""
+
+    day: date
+
+
+@dataclass(frozen=True)
+class BoundChosen:
+    """One of several moments of a row (spec Moment): the first that has a value, or the
+    latest or the earliest of them, none where one of them has no value."""
+
+    kind: Literal["first_of", "latest_of", "earliest_of"]
+    among: tuple[BoundMoment, ...]
+
+
+# A date or a time of each row (definition table expression.elapsed).
+BoundMoment = BoundColumn | BoundDay | BoundChosen
+
+
+@dataclass(frozen=True)
+class BoundElapsed:
+    """How long it is from one moment of a row to another (definition table
+    expression.elapsed): whole units toward zero, days by their dates; NULL where either
+    has no value."""
+
+    start: BoundMoment
+    end: BoundMoment
+    unit: ElapsedUnit
+
+
+@dataclass(frozen=True)
 class BoundCase:
     """A number chosen by ordered conditions on the row (definition table expression.case): the
     first branch whose condition holds gives its number, none `otherwise` (None: NULL)."""
@@ -221,10 +259,17 @@ class BoundCase:
 
 
 # A number on each row (definition table measure.expression): a numeric column (its own, or
-# one it reaches N:1), a number, a mapped column, two of them combined, or one of several
-# chosen by conditions on the row (expression.case).
+# one it reaches N:1), a number, a mapped column, two of them combined, one of several
+# chosen by conditions on the row (expression.case), or the time from one of its moments to
+# another (expression.elapsed).
 BoundExpression = (
-    BoundColumn | BoundNumber | BoundMapped | BoundArithmetic | BoundCase | BoundSquareRoot
+    BoundColumn
+    | BoundNumber
+    | BoundMapped
+    | BoundArithmetic
+    | BoundCase
+    | BoundSquareRoot
+    | BoundElapsed
 )
 
 

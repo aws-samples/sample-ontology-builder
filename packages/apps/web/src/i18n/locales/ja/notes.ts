@@ -3,7 +3,12 @@ import type ko from '../ko/notes';
 
 export default {
   text: '{{text}}',
-  unit: { day: '日', hour: '時間', minute: '分' },
+  unit: { day: '日', hour: '時間', minute: '分', second: '秒' },
+  moment: {
+    first_of: '{{moments}}のうち値がある最初のもの',
+    latest_of: '{{moments}}のうち最も遅いもの',
+    earliest_of: '{{moments}}のうち最も早いもの',
+  },
   all: '全体',
   whose: { same: '同じ{{subject}}の', each: '{{subject}}ごと' },
   point: {
@@ -126,6 +131,7 @@ export default {
     mapped_unlisted:
       '{{measure}}: {{column}}の値を数として読みました({{numbers}})。それ以外の値と値のない行は数値に対応しません。',
     divided: '{{measure}}: 0で割る行は値がないものとしました。',
+    elapsed: '{{measure}}: {{elapsed}}は{{between}}です。',
   },
   condition: {
     no_label: 'それ以外はラベルなし',
@@ -470,6 +476,7 @@ export default {
     tree_null: '値がない行はその値の条件を満たさないものとし、「ではない」条件には含めました。',
     tree: '{{condition}}の行だけを数えました。',
     case: '{{case}}は行ごとに最初に当てはまる条件の値です: {{branches}}。',
+    elapsed: '{{elapsed}}は{{between}}です。',
     matched_values: "{{column}}：'{{pattern}}'を語として含む値{{n}}件を数えました：{{values}}。",
     shared_name:
       "{{table}}には{{column}}が'{{value}}'の行が{{n}}件（{{keys}}）あり、すべて合わせて数えました。",
