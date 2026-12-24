@@ -35,7 +35,14 @@ from core.analysis.interpret import Aggregation, Filter, FilterOp
 from core.bedrock import SHORT_ANSWER_TOKENS
 from core.knowledge.identifiers import physical_ids
 from core.knowledge.json_columns import with_field_columns
-from core.knowledge.model import MODEL, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from core.knowledge.model import (
+    MODEL,
+    ColumnKnowledge,
+    Concept,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+)
 from core.knowledge.written_formula import arithmetic_of
 from core.literals import exact_literal
 from core.prompts import text
@@ -768,6 +775,22 @@ def _names_a_value(
             label = labels.get((table, column), {}).get(of[0])
             names += [of[0], *((label.meaning, label.display) if label else ())]
     return any(says(word, name) for name in names)
+
+
+# What a bracket adds to a name in the catalog: a unit, a note ("Yearly spend (KRW)").
+_ADDED = re.compile(r"\s*[(\[\uff08].*$")
+
+
+def catalog_names(item: TableKnowledge | ColumnKnowledge | Concept | MetricKnowledge) -> list[str]:
+    """What the catalog calls an item, in each language of its knowledge: as written, and
+    without what a bracket adds."""
+    names = [item.name, item.name.rpartition(".")[2], item.label]
+    if not isinstance(item, TableKnowledge):
+        names += item.synonyms
+    for form in item.i18n.values():
+        names += [form.label, *form.synonyms]
+    names += [_ADDED.sub("", name) for name in names]
+    return [name for name in dict.fromkeys(names) if name.strip()]
 
 
 def says(text: str, name: str) -> bool:

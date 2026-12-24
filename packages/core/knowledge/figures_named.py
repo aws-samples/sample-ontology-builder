@@ -17,10 +17,13 @@ from core.knowledge.definition_structure import (
     StructuredDefinition,
     _counts_rows,
     _names_a_value,
+    catalog_names,
+    says,
 )
-from core.knowledge.document_definitions import DocumentDefinition, canonical
+from core.knowledge.document_definitions import DocumentDefinition, canonical, said_at
 from core.knowledge.json_columns import with_field_columns
-from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
+from core.knowledge.semantics import _norm
 
 # The parts of a definition that say nothing of which rows it means.
 ASIDE = ("remark", "usual", "each_of")
@@ -34,7 +37,8 @@ def built_on(
     """The names each definition read whole says of others that no row of the data holds, by
     its place in `found`: one it is built on makes what it was read to another figure. A name
     the catalog calls a column its structure reads is held by that column, unless the other is
-    computed of it."""
+    computed of it; so is one said only inside that column's longer name. What the data calls
+    the rows themselves is no such name, whatever its definition leaves out of them."""
     from core.query.definition_choice import definitions_said
 
     canon = canonical(snapshot)
@@ -69,12 +73,13 @@ def built_on(
         codes = not read.comparisons and {(c.table, c.column) for c in _each(read)} <= coded
         apart = [
             name
-            for name in names
+            for name in _outside_columns(view, d, read, said, names)
             if not _held_by_a_column(view, read, lacking.get(name) or figures[name])
             and (
                 _over_rows(snapshot, read, figures[name])
                 if name in figures
-                else not codes or any(_made_of_parts(d) for d in lacking[name])
+                else not (codes or _are_its_rows(view, read, lacking[name]))
+                or any(_made_of_parts(d) for d in lacking[name])
             )
         ]
         if apart:
@@ -110,9 +115,7 @@ def _others_said(
     part of its own ("Late order" of "Late order rate")."""
     from core.query.definition_choice import word_forms
 
-    text = f"{d.meaning}\n{d.formula}"
-    for beside in [p.words for p in read.left_out if p.what in ASIDE]:
-        text = text.replace(beside, " ")
+    text = _told_by(d, read)
     own = word_forms(d.word)
     of_own = {canon(form) for form in own}
     names = [n for n in said(text) if of_own.isdisjoint(canon(f) for f in word_forms(n))]
@@ -123,6 +126,94 @@ def _others_said(
         again = said(text)
         names = [n for n in names if n not in inside or n in again]
     return names
+
+
+def _told_by(d: DocumentDefinition, read: StructuredDefinition) -> str:
+    """What a definition says, without the parts said beside it."""
+    text = f"{d.meaning}\n{d.formula}"
+    for beside in [p.words for p in read.left_out if p.what in ASIDE]:
+        text = text.replace(beside, " ")
+    return text
+
+
+def _outside_columns(
+    view: KnowledgeSnapshot,
+    d: DocumentDefinition,
+    read: StructuredDefinition,
+    said: Callable[[str], list[str]],
+    names: Sequence[str],
+) -> list[str]:
+    """Of the `names` a definition says, those it says elsewhere than inside the longer name
+    of a column its structure reads: "annual sales of 100,000 or more", read on a column the
+    catalog calls Annual sales, says nothing of what another document computes "sales" of."""
+    from core.query.definition_choice import word_forms
+
+    forms = {name: word_forms(name) for name in names}
+    longer = {
+        called
+        for _, column in _columns_read(view, read)
+        for called in catalog_names(column)
+        for name in names
+        if any(says(called, form) for form in forms[name])
+        and _letters(called) not in {_letters(form) for form in forms[name]}
+    }
+    if not longer:
+        return list(names)
+    text = _norm(_told_by(d, read))
+    for called in sorted(longer, key=len, reverse=True):
+        while (at := said_at(view, called, text, exact=True, names={})) is not None:
+            text = f"{text[: at[0]]} | {text[at[1] :]}"
+    still = said(text)
+    return [name for name in names if name in still]
+
+
+def _are_its_rows(
+    view: KnowledgeSnapshot, read: StructuredDefinition, named: Sequence[DocumentDefinition]
+) -> bool:
+    """Whether a word no column holds (`named`, what is said of it) is what the data calls the
+    rows `read` is of: read to count every one of them, what its reading leaves out says what
+    those are like ("Booking: a place reserved, by phone or online"), and a class of them is
+    said by it. A class no column says is read to count every row too ("Late: after the
+    promised hour"), and is no name of theirs in the catalog: what is built on that one is
+    another's (2026-12-24: 3 of the 48 so read in 24 projects were their rows' name)."""
+    from core.query.definition_choice import word_forms
+
+    tables = {read.table, *(c.table for c in _each(read)), *(c.table for c in read.comparisons)}
+    for d in named:
+        if not _not_held(d):
+            continue
+        made = StructuredDefinition.model_validate(d.structure or d.partial or {"mapped": False})
+        counts = made.aggregation in ("count", "count_distinct")
+        rows = counts or (made.aggregation is None and made.column is None)
+        narrowed = _limits(made) or made.joined == "any" or _made_of_parts(d)
+        if made.table not in tables or not rows or narrowed:
+            return False
+        if not any(
+            says(called, form) or said_at(view, form, called, names={}) is not None
+            for called in _rows_called(view, made)
+            for form in word_forms(d.word)
+        ):
+            return False
+    return True
+
+
+def _rows_called(view: KnowledgeSnapshot, made: StructuredDefinition) -> list[str]:
+    """What the catalog calls the rows a structure counts: their table, its key, the column
+    counted, the concept that key is of, and a metric that counts them all."""
+    found: list[str] = []
+    for table in view.tables:
+        if table.id == made.table:
+            keys = {*table.key_columns, *table.grain_columns, made.column}
+            found += catalog_names(table)
+            found += [name for c in table.columns if c.name in keys for name in catalog_names(c)]
+    for concept in view.concepts:
+        if any(b.identity and b.table == made.table for b in concept.bindings):
+            found += catalog_names(concept)
+    for metric in view.metrics:
+        counts = (metric.table, metric.aggregation, metric.target_column)
+        if counts == (made.table, made.aggregation, made.column) and not metric.filters:
+            found += catalog_names(metric)
+    return found
 
 
 def _held(d: DocumentDefinition) -> bool:
@@ -196,21 +287,29 @@ def _held_by_a_column(
     and none the name's own formula makes its figure of."""
     from core.query.definition_choice import word_forms
 
+    forms = {_letters(form) for d in named for form in word_forms(d.word)}
+    formulas = " ".join(_letters(d.formula) for d in named)
+    for field, c in _columns_read(view, read):
+        called = {_letters(x) for x in (c.name, field, c.label)} - {""}
+        if called & forms and _letters(field) not in formulas:
+            return True
+    return False
+
+
+def _columns_read(
+    view: KnowledgeSnapshot, read: StructuredDefinition
+) -> list[tuple[str, ColumnKnowledge]]:
+    """The columns a structure reads, each with its own name (a JSON field's, its last key)."""
     reads = {(c.table, c.column) for c in _each(read)}
     reads |= {(c.table, name) for c in read.comparisons for name in (c.column, c.other)}
     if read.table and read.column:
         reads.add((read.table, read.column))
-    forms = {_letters(form) for d in named for form in word_forms(d.word)}
-    formulas = " ".join(_letters(d.formula) for d in named)
-    for table in view.tables:
-        for c in table.columns:
-            if (table.id, c.name) not in reads:
-                continue
-            field = c.name.rpartition(".")[2]
-            called = {_letters(x) for x in (c.name, field, c.label)} - {""}
-            if called & forms and _letters(field) not in formulas:
-                return True
-    return False
+    return [
+        (c.name.rpartition(".")[2], c)
+        for table in view.tables
+        for c in table.columns
+        if (table.id, c.name) in reads
+    ]
 
 
 def _letters(text: str) -> str:

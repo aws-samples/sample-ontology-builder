@@ -905,13 +905,14 @@ def scoped(
 ) -> tuple[KnowledgeSnapshot, list[DocumentDefinition]]:
     """A person's view and the documents' definitions they are read with (for_questions):
     of the documents they may read (`reads`, by id: firewall.DataScope.reads_document),
-    whatever tables a definition is about; of what the view holds only (within_view),
+    whatever tables a definition is about, those alone held to one another (what another says
+    of a word changes nothing they are given); of what the view holds only (within_view),
     whatever document says it; and, for one kept to some rows, naming none of the others
     (row_values.definition_kept: "2 is the Jeju store, closing in March"). The terms adopted
     from one not theirs are taken out of the view too, their words naming what it reads."""
     from core.query.row_values import definitions_kept, with_documents_names
 
-    asked = for_questions(snapshot, held)
+    asked = for_questions(snapshot, [d for d in held if reads(d.document_id)])
     adopted = {
         i: DocumentDefinition.model_validate(t.document_definition)
         for i, t in enumerate(snapshot.terms)

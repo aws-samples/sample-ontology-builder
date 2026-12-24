@@ -10,9 +10,20 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import column, snapshot, table
 
-from core.knowledge.document_definitions import DocumentDefinition, for_questions, still_held
+from core.knowledge.document_definitions import (
+    DocumentDefinition,
+    for_questions,
+    scoped,
+    still_held,
+)
 from core.knowledge.figures_named import built_on
-from core.knowledge.model import MetricKnowledge
+from core.knowledge.model import (
+    Concept,
+    ConceptBinding,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TextForm,
+)
 
 STAYS, GUESTS = "stay.stays", "stay.guests"
 KNOWN = snapshot(
@@ -196,3 +207,161 @@ def test_codes_the_documents_name_are_no_column_a_name_was_put_near():
     # A number the documents make of parts is no code, however near one is.
     bonded = told("Bonded", "A guest whose BS is over 0.7.", counted(weekly))
     assert built_on(KNOWN, [codes, score(), bonded]) == {2: ["Bond Score (BS)"]}
+
+
+def spend(word="Spend", said="Spend is the price of a night times the nights."):
+    return told(word, said, formula=f"{word} = price * nights", read_as_words=True)
+
+
+def called(name, *, column="points"):
+    """KNOWN, its column called so."""
+    tables = [
+        t.model_copy(
+            update={
+                "columns": [
+                    c.model_copy(update={"label": name}) if c.name == column else c
+                    for c in t.columns
+                ]
+            }
+        )
+        for t in KNOWN.tables
+    ]
+    return KNOWN.model_copy(update={"tables": tables})
+
+
+@pytest.mark.parametrize(
+    ("word", "column", "key"),
+    [
+        ("Spend", "Yearly spend", "A key guest is one of a yearly spend of 100 or more."),
+        ("Spend", "Yearly spend (KRW)", "A key guest is one of a yearly spend of 100 or more."),
+        ("이용액", "연간 이용액", "우수 고객은 연간 이용액이 100 이상인 고객이다."),
+        ("이용액", "연간이용액", "우수 고객은 연간 이용액이 100 이상인 고객이다."),
+        ("利用額", "年間利用額", "優良客とは、年間利用額が100以上の客である。"),
+    ],
+)
+def test_a_name_said_only_inside_a_columns_own_longer_one_is_the_columns(word, column, key):
+    """ "Yearly spend" is a column's name: what another document computes "spend" of says
+    nothing of it."""
+    guest = told("Key guest", key, counted(of("points", "100", ">=")), document="policy")
+    held = [spend(word), guest]
+    assert built_on(called(column), held) == {}
+    [now] = [d for d in for_questions(called(column), held) if d.word == "Key guest"]
+    assert now.usable
+    # Said by itself too, it is the other's figure.
+    both = guest.model_copy(update={"meaning": f"{key} {word}: 200."})
+    assert built_on(called(column), [spend(word), both]) == {1: [word]}
+    # A column of another name holds no such word, for all the code can tell.
+    assert built_on(called("Turnover"), held) == {1: [word]}
+
+
+def in_part(word, meaning, what, *, column=None):
+    """A word read as every row of the stays, a condition of its words left out."""
+    unsaid = {"words": what, "what": "condition", "of": ""}
+    read = {
+        "mapped": False,
+        "table": STAYS,
+        "aggregation": "count_distinct" if column else "count",
+        "column": column,
+        "left_out": [unsaid],
+    }
+    return told(word, meaning, partial=read, read_as_words=True)
+
+
+def of_stays(**names):
+    """KNOWN with its table of stays called so (label, i18n)."""
+    first, *others = KNOWN.tables
+    return KNOWN.model_copy(update={"tables": [first.model_copy(update=names), *others]})
+
+
+def form(label):
+    return TextForm(label=label, origin="generated", basis="-")
+
+
+@pytest.mark.parametrize(
+    ("word", "said", "what", "long", "known"),
+    [
+        (
+            "Stay",
+            "A stay is a room taken for some nights, by phone or online.",
+            "by phone or online",
+            "A long one is a stay of 14 nights or more.",
+            of_stays(label="Stays"),
+        ),
+        (
+            "숙박",
+            "숙박은 전화나 인터넷으로 방을 잡아 묵는 일이다.",
+            "전화나 인터넷으로",
+            "장기 건은 14박 이상인 숙박을 말한다.",
+            of_stays(label="숙박"),
+        ),
+        # What the catalog calls it in another of its languages.
+        (
+            "宿泊",
+            "宿泊とは、電話かネットで部屋を取って泊まることをいう。",
+            "電話かネットで",
+            "長期とは、14泊以上の宿泊をいう。",
+            of_stays(label="숙박", i18n={"ja": form("宿泊")}),
+        ),
+    ],
+)
+def test_a_class_of_what_the_data_calls_its_rows_is_built_on_no_missing_figure(
+    word, said, what, long, known
+):
+    """ "Stay: a room taken by phone or online" has no column for how it was taken, and is
+    the rows' own name all the same: every class of stays is said by it."""
+    stay = in_part(word, said, what)
+    own = told("Long one", long, counted(of("nights", "14", ">=")))
+    assert built_on(known, [stay, own]) == {}
+    # A class of those rows that no column says is read as every one of them too: what is
+    # built on it is another's.
+    late = in_part("Late", "Late is after the promised hour.", "after the promised hour")
+    poor = told("Poor stay", "A poor one is a late one.", counted(of("nights", "14", ">=")))
+    assert built_on(known, [late, poor]) == {1: ["Late"]}
+
+
+@pytest.mark.parametrize("by", ["key", "counted", "concept", "metric"])
+def test_what_the_data_calls_its_rows_is_told_by_any_name_of_them(by):
+    stay = in_part(
+        "Visit",
+        "A visit is made by phone or online.",
+        "by phone or online",
+        column="guest_id" if by == "counted" else None,
+    )
+    own = told("Long one", "A visit of 14 nights or more.", counted(of("nights", "14", ">=")))
+    assert built_on(KNOWN, [stay, own]) == {1: ["Visit"]}
+    more: dict = {}
+    if by in ("key", "counted"):
+        column = "stay_id" if by == "key" else "guest_id"
+        more = {"tables": called("Visit number", column=column).tables}
+    elif by == "concept":
+        binding = ConceptBinding(table=STAYS, columns=["stay_id"], identity=True)
+        more = {"concepts": [Concept(name="visit", label="Visit", bindings=[binding])]}
+    else:
+        counts = MetricKnowledge(
+            id=f"{STAYS}.visits",
+            name="visits",
+            label="Visits",
+            table=STAYS,
+            aggregation="count",
+            target_column=None,
+            time_column=None,
+        )
+        more = {"metrics": [counts]}
+    assert built_on(KNOWN.model_copy(update=more), [stay, own]) == {}
+
+
+def test_a_document_one_may_not_read_changes_nothing_of_what_they_are_given():
+    guest = told(
+        "Key guest",
+        "A key guest is one of a spend of 100 or more.",
+        counted(of("points", "100", ">=")),
+        document="policy",
+    )
+    known: KnowledgeSnapshot = called("Turnover")
+    _, alone = scoped(known, [guest], lambda _: True)
+    assert [(d.word, d.usable) for d in alone] == [("Key guest", True)]
+    _, theirs = scoped(known, [spend(), guest], lambda document: document != "guide")
+    assert theirs == alone
+    # Who reads both is told the figure is the other's.
+    _, both = scoped(known, [spend(), guest], lambda _: True)
+    assert all(not d.usable for d in both)
