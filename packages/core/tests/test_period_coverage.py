@@ -580,6 +580,32 @@ def test_a_share_asked_about_with_more_that_it_left_out_is_answered_as_it_is_rea
     assert ASKED_ABOUT in given[1] and condition_coverage.repair(["2번 이상"]) in given[1]
 
 
+def test_a_share_asked_about_alone_leaves_the_reading_that_mends_a_mistake():
+    """A column there is not is told of once it is compiled, which a figure asked about is not yet:
+    its writer mends what it is told of alone, and both are told."""
+    question, nowhere = "G등급 회원 중 3월 가입자의 비율은?", _on("no_such_column", "=", "G")
+    first = _spec(["3월"], _count("3월", MARCH, nowhere), _count("G등급", nowhere), RATE)
+    right = _spec(["3월"], _count("3월", MARCH, G), _count("G등급", G), RATE)
+    found, given = _asked(question, first, first, right)
+    assert found.rows == [["1", "3", "0.333333"]] and len(given) == 3
+    assert ASKED_ABOUT in given[1] and ASKED_ABOUT not in given[2] and "no_such_column" in given[2]
+    # Once: written so yet again, a later path tries.
+    found, given = _asked(question, first)
+    assert not found.rows and len(given) == 3
+    # Told of more than the other figure in that turn, it was the turn a mistake takes.
+    lost = [{"kind": "number", "quote": "2번 이상", "value": 2}, {"kind": "period", "quote": "3월"}]
+    both = first.model_dump(exclude_defaults=True) | {"stated": lost}
+    told = QuerySpec.model_validate(both)
+    found, given = _asked("2번 이상 산 G등급 회원 중 3월 가입자 비율은?", told, told, right)
+    assert not found.rows and len(given) == 2
+    assert ASKED_ABOUT in given[1] and condition_coverage.repair(["2번 이상"]) in given[1]
+    # On the reading after one that could not be compiled, it is asked about all the same.
+    broken = _spec(["3월"], _count("3월", MARCH, nowhere), _count("G등급", MARCH, nowhere), RATE)
+    found, given = _asked(question, broken, _spec(["3월"], OF_MARCH, _count("G등급", G), RATE))
+    assert found.rows == [["2", "3", "0.666667"]] and len(given) == 3
+    assert "no_such_column" in given[1] and ASKED_ABOUT in given[2]
+
+
 def test_more_of_the_question_read_when_asked_of_a_share_is_answered():
     """The first leaves out what else its question says of March's: the next says it, and is no
     first reading again."""

@@ -1254,10 +1254,12 @@ def _spec_path(
     quotes_sent = False
     # Whether one was for a period the dates of no figure hold, and the figures made of two
     # that one was for (period_coverage): once each, whichever reading it was. And the reading
-    # sent back for those figures alone, till the next is read.
+    # sent back for those figures alone, till the next is read: it asks which of its questions
+    # was meant, so it takes no other check's turn (`sides_spent`).
     periods_sent = False
     sides_told: list[period_coverage.OneSided] = []
     sides_asked: Authored | None = None
+    sides_spent = 0
     # Whether a reading was sent back for a formula the question says that it does not
     # compute (the formula gate, _what_it_asks): once, in the readings' own turns.
     formula_sent = False
@@ -1268,9 +1270,10 @@ def _spec_path(
     sent_words: list[str] = []
     for attempt in itertools.count():
         # The readings spent on corrections, the one a value or a restricting word nothing
-        # given says took aside (untold_values, restricting_words): it takes no other
-        # check's turn, each still sends its reading back once.
-        tries = attempt - unsaid_spent - partial_spent - missing_spent
+        # given says took aside (untold_values, restricting_words), and the one asked about a
+        # figure made of two: it takes no other check's turn, each still sends its reading back
+        # once.
+        tries = attempt - unsaid_spent - partial_spent - missing_spent - sides_spent
         if not state.can_read(attempt):
             break
         on_step("retry" if attempt else "interpret")
@@ -1685,7 +1688,10 @@ def _spec_path(
                 periods_sent = periods_sent or bool(undated)
                 sides_told += rates
                 sides_asked = authored if rates and len(repairs) == 1 else None
-                if sent:
+                if sides_asked is not None:
+                    sides_spent = 1
+                    state = replace(state, readings=state.readings + 1)
+                elif sent:
                     # Sent back on a reading after the first: one reading more for it.
                     state = replace(state, readings=max(state.readings, attempt + 2))
                 if (
