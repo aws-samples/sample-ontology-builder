@@ -1,9 +1,12 @@
 from datetime import UTC, datetime
 
+import pytest
+
 from core.analysis.json_text import JsonField
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import CodeDomain, MetricKnowledge, TermKnowledge, TermRef, ValueLabel
 from core.query.firewall import DataScope, visible
+from core.query.held import HeldDefinition
 from core.query.prompt_knowledge import FEW_VALUES, description_shown, detail, needed_tables
 from core.query.row_scope import RowScope
 from packages.core.tests.test_query_semantics import column, join, snapshot, table
@@ -432,3 +435,63 @@ def test_a_shown_code_column_says_its_codes_and_one_a_document_explains_is_shown
     whole = detail(known, ["d.a", "d.b"], "anything", compact=True, whole=["d.b"]).table("d.b")
     assert len(whole.columns) == len(b.columns)
     assert len({c.name: c for c in whole.columns}["kd"].value_labels) == 6
+
+
+@pytest.mark.parametrize("source", ["document:guide", "conversation:c1"])
+def test_what_a_definition_is_computed_from_is_sent_though_its_words_name_none_of_it(source):
+    """A document's definition of a word, read into a calculation on the catalog: a question
+    saying the word was sent none of what it is computed from where the document's words name
+    no column, so in a catalog of many tables its rows could not be counted by anything."""
+    stay = table(
+        "d.stay",
+        [
+            column("stay_id", "string", "identifier"),
+            column("until", "date", "attribute"),
+            column("left", "date", "attribute"),
+            *[column(f"x{i}", "string", "attribute") for i in range(30)],
+            column("extra", "string", "attribute"),
+        ],
+    )
+    stay.columns[-1].json_fields = [JsonField(path=["fee", "waived"], kind="boolean", seen=9)]
+    others = [
+        table(f"d.t{i}", [column("id", "string", "identifier"), column("note", "string", "code")])
+        for i in range(30)
+    ]
+    document = source.startswith("document:")
+    left, until = ({"table": "d.stay", "column": c} for c in ("left", "until"))
+    late = HeldDefinition.model_validate(
+        {
+            "id": "doc:late0000" if document else "d00000001",
+            "term": "Late stay",
+            "kind": "condition",
+            "table": "d.stay",
+            "condition": {
+                "all_of": [
+                    {"columns": {"column": left, "op": ">", "other": until}},
+                    {"table": "d.stay", "column": "extra.fee.waived", "op": "=", "value": "false"},
+                ]
+            },
+            "words": "a guest who left after the day booked to, no fee waived",
+            "whole": True,
+        }
+    )
+    term = TermKnowledge(
+        term="Late stay",
+        meaning="A guest who left after the day booked to, the fee not waived.",
+        source=source,
+        added_by="document" if document else "u",
+        added_at=datetime.now(UTC),
+        held=late.model_dump(mode="json"),
+    )
+    known = snapshot([stay, *others]).model_copy(update={"terms": [term]})
+    question = "How many late stays were there?"
+    assert needed_tables(known, [], question) == {"d.stay"}
+    shown = detail(with_field_columns(known), ["d.stay"], question, compact=True).table("d.stay")
+    names = {c.name for c in shown.columns}
+    assert names >= {"left", "until", "extra.fee.waived"} and len(names) < 12
+    # A word of the conversation the question does not say is none of its own, and a term
+    # holding nothing is linked by what it refers to, as it was.
+    other = "How many notes were there?"
+    assert needed_tables(known, [], other) == ({"d.stay"} if document else set())
+    bare = known.model_copy(update={"terms": [term.model_copy(update={"held": None})]})
+    assert needed_tables(bare, [], question) == set()

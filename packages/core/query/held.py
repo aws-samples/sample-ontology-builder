@@ -195,6 +195,19 @@ def held_of(term: TermKnowledge) -> HeldDefinition | None:
     return held if held.id.startswith(DOCUMENT_PREFIX) == is_document(term) else None
 
 
+def computed_from(term: TermKnowledge) -> dict[str, set[str]]:
+    """Each table the definition a term holds (held_of) is computed from, with the columns
+    of it: what its words alone may name none of ("a stay is late when the guest left after
+    the day it was booked to")."""
+    from core.knowledge.document_definitions import read_by
+
+    found: dict[str, set[str]] = {}
+    if held_of(term) is not None:
+        for table, column, _ in read_by(term.held):
+            found.setdefault(table, set()).update([column] if column else [])
+    return found
+
+
 def held_in(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
     """The definitions this conversation holds, by id, and the rows of each class they name
     (class_rows.each_class), by its own."""

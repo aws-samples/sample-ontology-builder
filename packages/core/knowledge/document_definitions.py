@@ -1008,7 +1008,7 @@ def _names_kept(kept: ColumnsKept, d: DocumentDefinition) -> bool:
     ]
     if not d.structure or not d.structure.get("mapped"):
         return bool(said)
-    read = {table for table, _, _ in _read_by(d.structure)}
+    read = {table for table, _, _ in read_by(d.structure)}
     read |= {str(r.get("rows")) for r in d.structure.get("reads") or []}
     with_table = {(a.casefold(), b.casefold()) for a, b in _WITH_ITS_TABLE.findall(stated)}
     return any(
@@ -1020,12 +1020,12 @@ def _names_kept(kept: ColumnsKept, d: DocumentDefinition) -> bool:
     )
 
 
-def _read_by(part: Any, table: str = "") -> Iterator[tuple[str, str | None, bool]]:
+def read_by(part: Any, table: str = "") -> Iterator[tuple[str, str | None, bool]]:
     """The tables and columns a held calculation reads, each with whether its rows or its
     values are only counted there."""
     if isinstance(part, list):
         for each in part:
-            yield from _read_by(each, table)
+            yield from read_by(each, table)
     if not isinstance(part, dict):
         return
     if isinstance(part.get("table"), str) and part["table"]:
@@ -1036,7 +1036,7 @@ def _read_by(part: Any, table: str = "") -> Iterator[tuple[str, str | None, bool
         if isinstance(part.get(key), str) and part[key]:
             yield table, part[key], counted and key == "column"
     for each in part.values():
-        yield from _read_by(each, table)
+        yield from read_by(each, table)
 
 
 # What of a column only its rows, or how many values it holds, is read of.
@@ -1111,7 +1111,7 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
     held = definition.calculation.held if definition.calculation else None
     if not all(
         seen(table, None if counted and (table, column) in kept.keys else column)
-        for table, column, counted in _read_by(held)
+        for table, column, counted in read_by(held)
     ):
         return False
     if not all(seen(c.get("table"), c.get("column")) for c in s.get("conditions") or []):

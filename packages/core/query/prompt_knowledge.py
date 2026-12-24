@@ -13,6 +13,7 @@ from core.knowledge.model import (
 )
 from core.knowledge.sql import row_rules, with_row_rules
 from core.query.grounding import requirements
+from core.query.held import computed_from
 from core.query.linking import Bm25, restricted, said, tokens
 from core.query.seeds import Seeds
 
@@ -103,6 +104,8 @@ def needed_tables(snapshot: KnowledgeSnapshot, seeds: Iterable[str], question: s
     for term in snapshot.terms:
         if named([term.term, *term.synonyms], question) or read_for_question(term):
             roots.update(ref.table for ref in term.refers if ref.table in known)
+            # What the code computes its definition from, whether or not its words name it.
+            roots.update(computed_from(term).keys() & known)
     graph: dict[str, set[str]] = defaultdict(set)
     for join in snapshot.joins:
         if join.child_table in known and join.parent_table in known:
@@ -288,6 +291,8 @@ def detail(
             if ref.table and ref.column:
                 fields[ref.table].add(ref.column)
                 values[f"{ref.table}.{ref.column}"].update(ref.values)
+        for table_id, computed in computed_from(term).items():
+            fields[table_id] |= computed
     for table_id, joined in joined_columns(snapshot).items():
         fields[table_id] |= joined
     for column_id in seeds.columns:
