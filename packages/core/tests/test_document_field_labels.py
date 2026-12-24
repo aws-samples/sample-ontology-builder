@@ -4,8 +4,11 @@ with_document_labels), and the rows a definition tells by it (query/definition_c
 document_terms). A field is a column of its own to the QuerySpec path (json_columns) and an
 entry of its column to one writing SQL (direct.catalog). Synthetic tables and wording."""
 
+import json
 import sys
 from pathlib import Path
+
+from pydantic import BaseModel
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import TODAY, _ran, column, loaded, snapshot, table
@@ -13,6 +16,7 @@ from test_query_semantics import TODAY, _ran, column, loaded, snapshot, table
 from core.analysis.json_text import JsonField
 from core.knowledge.document_definitions import (
     DocumentDefinition,
+    held_in_view,
     scoped,
     with_document_labels,
     within_view,
@@ -140,6 +144,57 @@ SEA_SIDE = definition(
     conditions=[{"table": ROOMS, "column": VIEW, "op": "=", "value": "7"}],
 )
 QUESTION = "How many sea side rooms are there?"
+
+
+def everything(item) -> str:
+    """All an object holds in words, what a dump leaves out of it (private) with the rest."""
+    if isinstance(item, BaseModel):
+        return everything([*item.__dict__.values(), *(item.__pydantic_private__ or {}).values()])
+    if isinstance(item, dict):
+        return everything([*item.keys(), *item.values()])
+    if isinstance(item, list | tuple | set | frozenset):
+        return "\n".join(map(everything, item))
+    return str(item)
+
+
+def test_nothing_a_document_says_reaches_one_who_may_not_read_it():
+    """A field's names are kept on its column in no field of the catalog (_field_labels), and
+    what a reading leaves out beside the definition (partial): one kept from the document is
+    given neither, whatever is read next, and one who may read it is not given the second,
+    its owner's to see."""
+    march = {"words": "the wing closing in March", "what": "condition"}
+    quiet = definition("Quiet room", document="board").model_copy(
+        update={
+            "usable": False,
+            "structure": None,
+            "read_as_words": True,
+            "partial": {"mapped": False, "table": ROOMS, "left_out": [march]},
+        }
+    )
+    board = [
+        definition("Outlook", (VIEW, "7", "the closing wing"), document="board"),
+        definition("Floors", ("floor", "H", "closing after the sale"), document="board"),
+        quiet,
+    ]
+    seen = visible(KNOWN, DataScope(tables=frozenset({ROOMS})))
+
+    def given_to(*documents, whole=False):
+        view, held = held_in_view(
+            seen, [SEA, *board], whole=whole, reads=set(documents).__contains__
+        )
+        assert all(d.partial is None for d in held)
+        labelled = read_with(*held, known=view)
+        terms = document_terms(labelled, "How many quiet rooms of each outlook and floor?")
+        return everything([labelled, held, terms]), json.dumps(direct.catalog(labelled))
+
+    for text in given_to("guide"):
+        assert "facing the sea" in text and "clos" not in text and "board" not in text
+    for text in given_to():
+        assert "facing the sea" not in text and "clos" not in text
+    for text in (*given_to("guide", "board"), *given_to(whole=True)):
+        assert "facing the sea" in text and "the closing wing" in text and "March" not in text
+    # Nor is it put on a column that the next person is shown.
+    assert "clos" not in everything(seen) and "facing" not in everything(seen)
 
 
 def test_the_rows_a_definition_tells_by_a_field_are_said_to_both_writers():
