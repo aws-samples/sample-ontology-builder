@@ -62,6 +62,8 @@ export default {
       '{{names}}など{{n}}個のグループは質問期間に行がないため除きました。期間を{{start}}からにすると表示されます。',
   },
   ratio: {
+    numerator: '{{measure}}の分子',
+    denominator: '{{measure}}の分母',
     expression_all_rows:
       '{{measure}} は値の合計を、この指標の対象となる全レコード数で割って計算しました。',
     defined_rows:

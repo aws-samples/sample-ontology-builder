@@ -71,6 +71,8 @@ export default {
       '{{names}} 등 {{n}}개 그룹은 질문 기간에 행이 없어 뺐습니다. 기간을 {{start}}부터로 잡으면 보입니다.',
   },
   ratio: {
+    numerator: '{{measure}}의 분자',
+    denominator: '{{measure}}의 분모',
     expression_all_rows: '{{measure}}: 값의 합을 전체 입력 행 수로 나눴습니다.',
     defined_rows:
       '{{measure}}: 분모는 {{columns}} 값이 있는 행만 셌습니다(값이 없는 행은 비교할 수 없어 분자에도 들지 않습니다).',

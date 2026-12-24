@@ -38,6 +38,8 @@ KO = {
     "days.range": "{start}~{end}",
     "days.from": "{start}부터",
     "days.to": "{end}까지",
+    "ratio.numerator": "{measure}의 분자",
+    "ratio.denominator": "{measure}의 분모",
     "having.sum": "{column} 합계",
     "having.count": "행 수",
     "having.count_distinct": "{column} 고유 수",

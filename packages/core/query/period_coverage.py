@@ -35,6 +35,13 @@ first half's cancellation rate": those that ended in it, in all). It is asked ab
 its name does not say, for its dates can be read as those ("the first half's cancellation rate of
 those begun in January", or this year): said of the reference to it, they hold for all it counts.
 
+A metric divided by another (`divide_by`, the question's or the catalog's: sales over orders) says
+its rows of the first alone, so "March's sales per order", its month a condition of the figure,
+counts March's sales over every order (the review of 2026-12-25: 0.3875 for 38.75, said to be of
+March's rows). It is asked about once as well. Written so again it is answered where the two count
+one thing, March's share of all, and not where they do not: over all there are, a rate is written
+as the two figures it is made of. The answer says the days of each of the two.
+
 The days are read however a table keeps them: a date, a year or a month written as one value
 (202603, 2026/03), a year and its months each a number in a column of its own, a year among other
 letters (FY2025, 2026Q3). And however a period is said: "2023, 2024 and 2025" is one time from the
@@ -53,11 +60,11 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from itertools import permutations
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot
+from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge
 from core.query.counted_days import asked_day, counted, counted_by, day_written
 from core.query.held import held_of, split_tag, tag_of
 from core.query.notes import Note, note
@@ -106,10 +113,11 @@ _UNITS: tuple[tuple[Callable[[date], int], Callable[[int], set[int]], int], ...]
 @dataclass(frozen=True)
 class Unheld:
     """The periods of the question that the dates of no figure hold, and the figures named by one
-    that their own dates do not."""
+    that their own dates do not. And those that are a metric over another, for what is told."""
 
     periods: tuple[str, ...] = ()
     figures: tuple[str, ...] = ()
+    over: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
         return bool(self.periods or self.figures)
@@ -119,14 +127,15 @@ class Unheld:
 class OneSided:
     """A figure made of two others, one alone of which is of periods the question states: their
     words, the name of the figure no date keeps, and whether that is the second of the two. The
-    place of the one that is of them, and whether a definition says what the figure is."""
+    place of the one that is of them. And what makes it: the spec (`made`), a definition, or a
+    metric over another, a `share` where the question divides a thing by all of it, or a `rate`."""
 
     label: str
     periods: tuple[str, ...]
     without: str
     second: bool
     of: int
-    defined: bool = False
+    kind: Literal["made", "defined", "share", "rate"] = "made"
 
     def asked_in(self, told: Iterable[OneSided]) -> bool:
         """Whether it was asked about so: each period, in as many words or not, left out on the
@@ -266,6 +275,7 @@ def unheld(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec) -
     return Unheld(
         tuple(q for q in asked if not any(d.hold(q, numbers) for d in (whole, *kept.values()))),
         tuple(figure.label for place, figure in enumerate(measures) if lost(place, figure)),
+        tuple(m.label for m in measures if _divided_by(snapshot, m) is not None),
     )
 
 
@@ -275,7 +285,8 @@ def one_sided(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec
     written as the same two figures; so are the share of March in this year's, the year left out,
     and in all there are. Which was asked is the writer's to say again (rate_repair), told once.
     Of a definition's, the periods its name does not say; of one made of more than two (a formula),
-    one that is of them and one that is not."""
+    one that is of them and one that is not. And a metric over another, its own conditions of them
+    and the other counted without: a share within the days kept of every row is one."""
     asked = periods_said(question, spec)
     if not asked or not _each_its_own(spec):
         return []
@@ -299,9 +310,16 @@ def one_sided(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec
             ]
             if lost:
                 second, without = reads.index(beside) > reads.index(of), measures[beside].label
-                found.append(OneSided(m.label, tuple(lost), without, second, of, tag is not None))
+                kind = "made" if tag is None else "defined"
+                found.append(OneSided(m.label, tuple(lost), without, second, of, kind))
                 if len(reads) > 2:
                     break
+    for place, over in _over(snapshot, spec, question, asked).items():
+        if over.share and whole.bounded:
+            continue
+        if lost := [q for q in asked if over.above.hold(q, numbers) and not over.under.hold(q)]:
+            label, kind = measures[place].label, "share" if over.share else "rate"
+            found.append(OneSided(label, tuple(lost), over.below.label, True, place, kind))
     return found
 
 
@@ -350,7 +368,7 @@ def read_again(
     olds, news = (_figures(snapshot, spec, question, asked)[1] for spec in (first, again))
     dated = {place for place, column in columns.items() if _dated(column)}
     # The figure each is in the next reading: that which the same one made of others reads there.
-    pairs = zip(_made(were), _made(now), strict=False)
+    pairs = zip(_made(snapshot, were), _made(snapshot, now), strict=False)
     then = {
         (label, was): written
         for (label, reads), (_, read) in pairs
@@ -402,10 +420,17 @@ def read_again(
     return ReadAgain(same=left and how == {"same"}, first="gone" in how)
 
 
-def _made(measures: Sequence[Measure]) -> list[tuple[str, tuple[int, ...]]]:
-    """The name of each figure made of others, and the places of those."""
-    made = [(m.label, m.derive.reads()) for m in measures if m.derive is not None]
-    return [(label, reads) for label, reads in made if len(reads) > 1]
+def _made(
+    snapshot: KnowledgeSnapshot, measures: Sequence[Measure]
+) -> list[tuple[str, tuple[int, ...]]]:
+    """The name of each figure made of others, and the places of those: of a metric over another,
+    its own."""
+    return [
+        (m.label, reads)
+        for place, m in enumerate(measures)
+        if len(reads := m.derive.reads() if m.derive is not None else (place,)) > 1
+        or _divided_by(snapshot, m) is not None
+    ]
 
 
 def _days_kept(was: _Dates, now: _Dates, dated: AbstractSet[_Place]) -> bool:
@@ -484,46 +509,61 @@ def still_unheld(
 ) -> tuple[str, ...]:
     """The periods (or the figures named by one) a reading does not hold when it is to answer:
     those no date of it does; else those of a figure made of two that is of them on one side alone
-    and was not `told` of so. Written again as it was told of, it is what was asked."""
+    and was not `told` of so. Written again as it was told of, it is what was asked: but for a
+    metric over another thing, which is written as two where that other is of every date."""
     lost = unheld(snapshot, question, spec)
     if lost or not told:
         return lost.periods or lost.figures
     sides = one_sided(snapshot, question, spec)
-    return next((s.periods for s in sides if not s.asked_in(told)), ())
+    return next((s.periods for s in sides if s.kind == "rate" or not s.asked_in(told)), ())
 
 
 def said(snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None = None) -> list[Note]:
     """The days each figure is of, where the question's periods are the figures' own: those its
-    conditions keep of each date, and that a figure beside one of a period is of every date."""
+    conditions keep of each date, and that a figure beside one of a period is of every date. Of a
+    metric over another whose own conditions are of the periods, the days of each of the two."""
     asked = periods_said(None, spec)
     if not asked or not _each_its_own(spec):
         return []
     whole, kept = _figures(snapshot, spec, question, asked)
     measures = (spec.over or spec).measures
-    of_days: dict[tuple[str, str, str], list[str]] = defaultdict(list)
-    for place in kept:
-        for days in _own_days(snapshot, spec, measures[place]):
-            of_days[days].append(measures[place].label)
-    of_all = [
-        measures[place].label
-        for place, dates in kept.items()
-        if not (whole.bounded or dates.of(asked))
-    ]
+    over = _over(snapshot, spec, question, asked)
+    # Each part of a figure, by what it is called: the whole of it, or one of its two.
+    parts: list[tuple[str, Measure, _Dates]] = []
+    for place, dates in kept.items():
+        figure, two = measures[place], over.get(place)
+        if two is None or not two.own.of(asked):
+            parts.append(("", figure, dates))
+            continue
+        below = Measure(label=figure.label, metric=two.below.id)
+        parts += [("ratio.numerator", figure, dates), ("ratio.denominator", below, two.under)]
+    of_days: dict[tuple[str, str, str, str], list[str]] = defaultdict(list)
+    of_all: dict[str, list[str]] = defaultdict(list)
+    for part, figure, dates in parts:
+        for days in _own_days(snapshot, spec, figure):
+            of_days[part, *days].append(figure.label)
+        if not (whole.bounded or dates.of(asked)):
+            of_all[part].append(figure.label)
+
+    def named(part: str, labels: Sequence[str]) -> Note | str:
+        return note(part, measure=", ".join(labels)) if part else ", ".join(labels)
+
     return [
         *(
-            note("sense.dated_by", measure=", ".join(labels), column=column, days=_said(*days))
-            for (column, *days), labels in of_days.items()
+            note("sense.dated_by", measure=named(part, labels), column=column, days=_said(*days))
+            for (part, column, *days), labels in of_days.items()
         ),
         *(
-            [note("sense.undated", measure=", ".join(of_all))]
-            if 0 < len(of_all) < len(kept)
-            else []
+            note("sense.undated", measure=named(part, labels))
+            for part, labels in of_all.items()
+            if sum(map(len, of_all.values())) < len(parts)
         ),
     ]
 
 
 def repair(found: Unheld) -> str:
-    """What the model is told of the periods its dates do not hold."""
+    """What the model is told of the periods its dates do not hold: of a metric over another, that
+    a condition of the figure is the numerator's alone."""
     words = [f"'{q}'" for q in found.periods or found.figures]
     where = "질문이 말한 기간이" if found.periods else "이름에 기간이 있는 다음 측정에 그 기간이"
     return (
@@ -532,15 +572,26 @@ def repair(found: Unheld) -> str:
         "filters에 그 기간의 날짜 컬럼을 시작과 끝으로 적으세요. 끝만 말한 기간(3월까지)이면 그 "
         "마지막 날을 <=로 적습니다. 그 기간의 행만 남기는 조건이 이미 있으면 period를 더하지 "
         "말고 그대로 두세요."
+        + (
+            f" 지표를 지표로 나눈 측정({_quoted(found.over)})의 filters는 나뉘는 수(분자)에만 "
+            "걸립니다. 측정마다 기간이 다르면 그 측정은 분자와 분모를 각각 측정으로 적고 둘 다의 "
+            f"filters에 그 기간을 적은 뒤 derive의 ratio로 나누세요. {_NUMERATOR}"
+            if found.over
+            else ""
+        )
     )
 
 
 def rate_repair(rates: Sequence[OneSided]) -> str:
     """What the model is told of the figures made of a period's rows and of every date's. Which
     question each is stays the writer's to read, and the shapes are told, no words of a business."""
-    made, defined = ([r for r in rates if r.defined is so] for so in (False, True))
+    told = (
+        (("made",), _made_repair),
+        (("defined",), _defined_repair),
+        (("share", "rate"), _over_repair),
+    )
     return "\n".join(
-        [*([_made_repair(made)] if made else []), *([_defined_repair(defined)] if defined else [])]
+        say(of) for kinds, say in told if (of := [r for r in rates if r.kind in kinds])
     )
 
 
@@ -579,6 +630,34 @@ def _made_repair(rates: Sequence[OneSided]) -> str:
     )
 
 
+# How the first of the two is written alone: by the id of a metric the catalog divides, it is
+# divided again.
+_NUMERATOR = "분자는 나누기 전의 수로 적습니다(카탈로그가 나누는 지표의 id를 쓰면 또 나뉩니다)."
+
+
+def _over_repair(rates: Sequence[OneSided]) -> str:
+    """Of a metric over another: a period of both is every figure's, or is said of each of the two
+    written apart. Over all there are, a share is written as it is and a rate as the two."""
+    each = ", ".join(
+        f"'{r.label}'({_quoted(r.periods)} 기간이 없는 분모: '{r.without}')" for r in rates
+    )
+    share = all(r.kind == "share" for r in rates)
+    of_all = (
+        "(전체 중 그 기간의 비중) 고칠 것이 없으니 이 스펙을 그대로 다시 쓰세요."
+        if share
+        else "(전체 하나당 그 기간의 값) 분자와 분모를 각각 측정으로 적고 분자의 filters에만 그 "
+        "기간을 적은 뒤 derive의 ratio로 나누세요."
+    )
+    return (
+        "다음 측정은 지표를 지표로 나눈 값인데, 측정의 filters는 나뉘는 수(분자)에만 걸려 분모는 "
+        f"그 기간이 아닌 행도 셉니다: {each}. 질문이 분모를 무엇이라고 하는지 다시 읽고 맞는 것을 "
+        "고릅니다. (1) 분모도 그 기간의 것이고 모든 측정이 한 기간이면 그 기간을 filters에서 빼고 "
+        "period나 period_relative에 적습니다. (2) 분모도 그 기간의 것인데 측정마다 기간이 다르면 "
+        "분자와 분모를 각각 측정으로 적고 둘 다의 filters에 그 기간을 적은 뒤 derive의 ratio로 "
+        f"나누세요. {_NUMERATOR} (3) 분모가 모든 날짜의 것이면{of_all}"
+    )
+
+
 def _each_its_own(spec: QuerySpec) -> bool:
     """Whether the periods of a spec, if it has any, are its figures' own: none is said of all."""
     of_all = spec.period or spec.period_relative or (spec.over is not None and spec.over.period)
@@ -590,19 +669,80 @@ def _figures(
 ) -> tuple[_Dates, dict[int, _Dates]]:
     """The dates that keep every row a spec counts, and those of each of its figures counted from
     rows, by its place (of one counted again over groups, of the figures within)."""
+    shared, columns, beside = _shared(spec), _columns(snapshot), _beside(question, asked)
+    whole = _dates(snapshot, columns, shared, spec.used_terms, None, beside)
+    whole.dated = whole.dated or _in_time(spec)
+    return whole, {
+        place: _dates(snapshot, columns, [*shared, m], m.used_terms, m, beside)
+        for place, m in enumerate((spec.over or spec).measures)
+        if m.derive is None
+    }
+
+
+def _shared(spec: QuerySpec) -> list[Any]:
+    """What a spec says of the rows of every figure it counts from rows."""
     inner = spec.over
     shared: list[Any] = [value for name, value in spec if name not in ("measures", "over")]
     if inner is not None:
         # What the outer question keeps of the rows counted within it, and its other parts.
         shared += [spec.measures, *(value for name, value in inner if name != "measures")]
-    columns, beside = _columns(snapshot), _beside(question, asked)
-    whole = _dates(snapshot, columns, shared, spec.used_terms, None, beside)
-    whole.dated = whole.dated or _in_time(spec)
-    return whole, {
-        place: _dates(snapshot, columns, [*shared, m], m.used_terms, m, beside)
-        for place, m in enumerate((inner or spec).measures)
-        if m.derive is None
-    }
+    return shared
+
+
+@dataclass(frozen=True)
+class _Over:
+    """A figure that is a metric over another: the dates of its own conditions, which the plan
+    counts the first by alone, and those with every row's; the other metric and the dates it is
+    counted by, every row's; and whether the question divides a thing by all of it."""
+
+    own: _Dates
+    above: _Dates
+    below: MetricKnowledge
+    under: _Dates
+    share: bool
+
+
+def _over(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str | None, asked: Sequence[str]
+) -> dict[int, _Over]:
+    """The figures of a spec that are a metric over another, by their places. What the catalog says
+    of the first (its conditions, its name) is of the metric it publishes, and not said here."""
+    shared, columns, beside = _shared(spec), _columns(snapshot), _beside(question, asked)
+    found: dict[int, _Over] = {}
+    for place, m in enumerate((spec.over or spec).measures):
+        if (two := _divided_by(snapshot, m)) is None:
+            continue
+        below, share = two
+        counted = Measure(label=m.label, metric=below.id)
+        own, above = (
+            _dates(snapshot, columns, [*of_all, m], m.used_terms, None, beside)
+            for of_all in ((), shared)
+        )
+        found[place] = _Over(
+            own,
+            above,
+            below,
+            _dates(snapshot, columns, shared, spec.used_terms, counted, beside),
+            share,
+        )
+    return found
+
+
+def _divided_by(snapshot: KnowledgeSnapshot, m: Measure) -> tuple[MetricKnowledge, bool] | None:
+    """The metric a figure is divided by, the question's or its own metric's, and whether the
+    question divides so what that one counts too: a share of it."""
+    metrics = {k.id: k for k in snapshot.metrics}
+    of = metrics.get(m.metric or "")
+    below = metrics.get(m.divide_by or (of.divide_by if of is not None else None) or "")
+    if below is None:
+        return None
+    counted = (
+        (m.table, m.aggregation, m.column)
+        if of is None
+        else (of.table, of.aggregation, of.target_column)
+    )
+    same = counted == (below.table, below.aggregation, below.target_column)
+    return below, bool(m.divide_by) and same
 
 
 def _beside(question: str | None, asked: Sequence[str]) -> Callable[[str], bool]:

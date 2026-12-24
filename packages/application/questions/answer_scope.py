@@ -559,6 +559,8 @@ COMPUTED_NOTES = frozenset(
         "days.range",
         "days.from",
         "days.to",
+        "ratio.numerator",
+        "ratio.denominator",
         "having.sum",
         "having.count",
         "having.count_distinct",

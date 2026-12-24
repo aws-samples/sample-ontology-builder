@@ -1030,7 +1030,7 @@ def test_a_rate_a_document_defines_is_asked_once_of_a_period_its_name_does_not_s
 
 def test_what_is_told_of_a_definition_s_figure_is_told_apart_from_one_made_of_two():
     of_all = OneSided("비율", ("3월",), "전체", True, 0)
-    defined = OneSided("해지율", ("올해", "1월"), "구독", True, 0, defined=True)
+    defined = OneSided("해지율", ("올해", "1월"), "구독", True, 0, "defined")
     told = rate_repair([defined, of_all]).split("\n")
     assert len(told) == 2 and told[0].startswith(ASKED_ABOUT) and "해지율" not in told[0]
     assert told[1].startswith(DEFINED_ASKED) and ": '해지율'('올해', '1월'). " in told[1]
@@ -1045,12 +1045,202 @@ def test_a_formula_is_asked_about_as_a_figure_made_of_two_is():
 
     def apart(*of: dict, made: dict = index) -> list[tuple]:
         found = one_sided(SNAPSHOT, "3월 가입자 지수는?", _spec(["3월"], *of, made))
-        return [(one.label, one.periods, one.without, one.of, one.defined) for one in found]
+        return [(one.label, one.periods, one.without, one.of, one.kind) for one in found]
 
-    assert apart(*figures) == [("지수", ("3월",), "G등급", 0, False)]
-    assert apart(figures[1], figures[2], figures[0]) == [("지수", ("3월",), "G등급", 2, False)]
+    assert apart(*figures) == [("지수", ("3월",), "G등급", 0, "made")]
+    assert apart(figures[1], figures[2], figures[0]) == [("지수", ("3월",), "G등급", 2, "made")]
     assert not apart(*(_count(str(n), MARCH) for n in range(3)))
     assert not apart(_count("4월", APRIL), *(_count(str(n), MARCH) for n in range(2)))
+
+
+def _metric(name: str, label: str, of: str, **computes: Any) -> MetricKnowledge:
+    day = "ordered_on" if of == ORDERS else "signup_on"
+    counted = {"aggregation": "count", "target_column": None, "time_column": day, "filters": []}
+    known = {"id": f"{of}.{name}", "name": name, "label": label, "table": of, "description": ""}
+    return MetricKnowledge.model_validate(known | counted | computes)
+
+
+# Sales over orders, as the catalog divides them and as a question may: 65 in March and 50 in
+# April, 32.5 and 12.5 over every order. And grade G in all members, a rate of the catalog's.
+AMOUNTS: dict[str, Any] = {"aggregation": "sum", "target_column": "amount"}
+ORDER_COUNT, PEOPLE = _metric("count", "주문 수", ORDERS), _metric("people", "회원 수", MEMBERS)
+PER_ORDER = _metric("per_order", "객단가", ORDERS, **AMOUNTS, divide_by=ORDER_COUNT.id)
+GRADE_G = [{"column": "grade", "op": "=", "value": "G"}]
+RATE_OF_G = _metric("rate_g", "G등급 비율", MEMBERS, filters=GRADE_G, divide_by=PEOPLE.id)
+OVER_KNOWN = _known(metrics=[*SNAPSHOT.metrics, ORDER_COUNT, PEOPLE, PER_ORDER, RATE_OF_G])
+IN_ORDERS = {
+    month: _on("ordered_on", "between", [f"2026-0{month}-01", f"2026-0{month}-{days}"], of=ORDERS)
+    for month, days in ((3, 31), (4, 30))
+}
+SUM_OF = {"table": ORDERS, "aggregation": "sum", "column": "amount"}
+SHARE_OF_ALL = {"metric": PEOPLE.id, "divide_by": PEOPLE.id, "label": "비율"}
+OVER_ASKED = "다음 측정은 지표를 지표로 나눈 값인데"
+
+
+def _apart(name: str, above: Sequence[dict], below: Sequence[dict], at: int = 0) -> list[dict]:
+    """Sales and orders, each of its own conditions, and the one over the other."""
+    return [
+        SUM_OF | {"label": f"{name} 매출", "filters": list(above)},
+        _count(f"{name} 주문", *below, of=ORDERS),
+        _of(at, at + 1) | {"label": name},
+    ]
+
+
+@pytest.mark.parametrize(
+    "per_order",
+    [
+        {"metric": PER_ORDER.id},
+        SALES | {"divide_by": ORDER_COUNT.id},
+        SUM_OF | {"divide_by": ORDER_COUNT.id},
+    ],
+)
+def test_a_metric_over_another_is_not_answered_with_the_first_alone_of_the_period(per_order):
+    """What a figure says of its rows is said of the one divided: March's sales over all orders."""
+    question = "3월과 4월의 객단가를 비교해줘"
+    march, april = (
+        per_order | {"label": f"{month}월 객단가", "filters": [IN_ORDERS[month]]}
+        for month in (3, 4)
+    )
+    first = _spec(["3월", "4월"], march, april, time_sense="period")
+    found, given = _asked(question, first, known=OVER_KNOWN)
+    assert not found.rows and len(given) == 2
+    assert [f.kind for f in found.fallthrough] == ["period.unheld"] and "(3월)" in found.message
+    each = ", ".join(f"'{m}월 객단가'('{m}월' 기간이 없는 분모: '주문 수')" for m in (3, 4))
+    assert given[1].count(OVER_ASKED) == 1 and f"셉니다: {each}. " in given[1]
+    assert ASKED_ABOUT not in given[1]
+    # Each of the two written apart, of its month; and of one month, that of every figure.
+    months = [[IN_ORDERS[month]] for month in (3, 4)]
+    apart = [
+        *_apart("3월 객단가", months[0], months[0]),
+        *_apart("4월 객단가", months[1], months[1], at=3),
+    ]
+    found, given = _asked(question, first, _spec(["3월", "4월"], *apart), known=OVER_KNOWN)
+    assert found.rows == [["130.0", "2", "65.0", "50.0", "1", "50.0"]] and len(given) == 2
+    this_march = {"relative": "named", "month": 3}
+    for said_so in ({"filters": months[0]}, {"period_relative": this_march}):
+        mended = _spec(["3월"], march | {"filters": []}, **said_so)
+        found, given = _asked("3월 객단가는?", _spec(["3월"], march), mended, known=OVER_KNOWN)
+        assert (found.rows, len(given)) == ([["65.0"]], 2), said_so
+        # Said so at first, nothing is asked.
+        found, given = _asked("3월 객단가는?", mended, known=OVER_KNOWN)
+        assert (found.rows, len(given)) == ([["65.0"]], 1), said_so
+
+
+def test_a_thing_over_all_of_it_is_the_share_of_the_period_said_so_again():
+    """March's sign-ups in all members, by one metric over itself: asked about, for a grade's share
+    of March's sign-ups comes to be written so too; and the two said apart."""
+    question = "전체 회원 중 3월 가입자의 비율은?"
+    in_march = "signup_on이(가) 2026-03-01~2026-03-31인 행으로 계산했습니다."
+    found, given = _asked(
+        question, _spec(["3월"], SHARE_OF_ALL | {"filters": [MARCH]}), known=OVER_KNOWN
+    )
+    assert (found.rows, len(given)) == ([["0.4"]], 2)
+    assert OVER_ASKED in given[1] and "이 스펙을 그대로 다시 쓰세요" in given[1]
+    assert _said(found) == [f"비율의 분자: {in_march}", "비율의 분모: 날짜 조건 없이 계산했습니다."]
+    assert "answer.retried_sent_back" not in {n.code for n in found.notes}
+    # Of what is kept by a day of another table's rows, as well.
+    ordered = {"rows_in": [{"table": ORDERS, "by": "member_id", "filters": [IN_ORDERS[3]]}]}
+    found, given = _asked(
+        "전체 회원 중 3월에 주문한 회원의 비율은?",
+        _spec(["3월"], SHARE_OF_ALL | ordered),
+        known=OVER_KNOWN,
+    )
+    assert (found.rows, len(given)) == ([["0.4"]], 2)
+    assert _said(found) == ["비율의 분모: 날짜 조건 없이 계산했습니다."]
+    # Within the days kept of every row, it is a share of those: answered as it is.
+    found, given = _asked(
+        "올해 가입자 중 3월 가입자의 비율은?",
+        _spec(["올해", "3월"], SHARE_OF_ALL | {"filters": [MARCH]}, filters=[THIS_YEAR]),
+        known=OVER_KNOWN,
+    )
+    assert (found.rows, len(given)) == ([["0.5"]], 1)
+    this_year = in_march.replace("2026-03-01~2026-03-31", "2026-01-01~2026-12-31")
+    assert _said(found) == [f"비율의 분자: {in_march}", f"비율의 분모: {this_year}"]
+
+
+def test_a_metric_over_another_thing_is_not_what_was_asked_said_again():
+    """Two counts of members in the catalog's rate, and two of orders within this year: the period
+    is not said of the other, however often it is written so. Sales of March over all members are
+    asked too: the two written apart say it."""
+    of_g = {"metric": RATE_OF_G.id, "label": "G등급 비율", "filters": [MARCH]}
+    within = _on("ordered_on", ">=", "2026-01-01", of=ORDERS)
+    per_order = {"metric": PER_ORDER.id, "label": "객단가", "filters": [IN_ORDERS[3]]}
+    per_member = SALES | {"divide_by": PEOPLE.id, "label": "1인당", "filters": [IN_ORDERS[3]]}
+    for question, spec in (
+        ("3월 가입자의 G등급 비율은?", _spec(["3월"], of_g)),
+        ("올해 3월의 객단가는?", _spec(["올해", "3월"], per_order, filters=[within])),
+        ("회원 1인당 3월 매출은?", _spec(["3월"], per_member)),
+    ):
+        found, given = _asked(question, spec, known=OVER_KNOWN)
+        assert not found.rows and len(given) == 2, question
+        assert [f.kind for f in found.fallthrough] == ["period.unheld"], question
+        assert "분자의 filters에만 그 기간을 적은 뒤" in given[1], question
+    # The year said of every row and the month of the figure, each by a number.
+    known = LEFT_KNOWN.model_copy(update={"metrics": OVER_KNOWN.metrics})
+    by_number = _spec(["2026년 3월"], of_g | {"filters": [IN_MARCH]}, filters=[IN_2026])
+    found, given = _asked(
+        "2026년 3월 가입자의 G등급 비율은?", by_number, known=known, rows=LEFT_ROWS
+    )
+    assert not found.rows and OVER_ASKED in given[1]
+    two = [SUM_OF | {"label": "매출", "filters": [IN_ORDERS[3]]}, _count("회원"), _of(0, 1)]
+    found, given = _asked(question, spec, _spec(["3월"], *two), known=OVER_KNOWN)
+    assert found.rows == [["130.0", "5", "26.0"]] and len(given) == 2
+    assert _said(found)[-1] == "회원: 날짜 조건 없이 계산했습니다."
+
+
+def test_what_the_catalog_says_of_a_metric_is_not_said_of_one_side_by_the_question():
+    """A metric of March's sales over all members, as it is published; and one over the orders of
+    this year, whose days are said of what it divides by."""
+    of_march = [IN_ORDERS[3] | {"value": ["2026-03-01", "2026-03-31"]}]
+    march = _metric("march", "3월 매출", ORDERS, **AMOUNTS, divide_by=PEOPLE.id, filters=of_march)
+    since = [{"column": "ordered_on", "op": ">=", "value": "2026-03-02"}]
+    lately = _metric("lately", "최근 주문 수", ORDERS, filters=since)
+    known = _known(metrics=[*OVER_KNOWN.metrics, march, lately])
+    found, given = _asked(
+        "3월 매출은?", _spec(["3월"], {"metric": march.id, "label": "매출"}), known=known
+    )
+    assert (found.rows, len(given)) == ([["26.0"]], 1)
+    per = SALES | {"label": "매출", "divide_by": lately.id, "filters": [IN_ORDERS[3]]}
+    over = _spec(["3월"], per)
+    assert [n.text for n in said(known, over)] == [
+        "매출의 분자: ordered_on이(가) 2026-03-01~2026-03-31인 행으로 계산했습니다.",
+        "매출의 분모: ordered_on이(가) 2026-03-02부터인 행으로 계산했습니다.",
+    ]
+    # Counted for each group first, it is asked about as well.
+    per |= {"divide_by": ORDER_COUNT.id}
+    of_groups = _spec(["3월"], AVERAGE, over={"dimensions": [GRADE], "measures": [per]})
+    (one,) = one_sided(known, "등급별 3월 매출의 평균은?", of_groups)
+    assert (one.periods, one.without, one.of, one.kind) == (("3월",), "주문 수", 0, "rate")
+
+
+def test_a_metric_over_another_is_read_again_as_a_figure_made_of_two_is():
+    """What was divided is of the days it was of: in the two written apart, said of every row, or
+    of another metric. Of other days, no reading of it is answered."""
+    question, joined = "전체 회원 중 3월 가입자의 비율은?", _on("joined_month", "=", "3")
+    known = MONTHLY_KNOWN.model_copy(update={"metrics": OVER_KNOWN.metrics})
+    first = _spec(["3월"], SHARE_OF_ALL | {"filters": [MARCH]})
+
+    def so(*figures: dict, **more: Any) -> str:
+        return _taken(first, _spec(["3월"], *figures, **more), question, known=known)
+
+    assert so(SHARE_OF_ALL | {"filters": [MARCH]}) == "same"
+    assert so(SHARE_OF_ALL | {"filters": [joined]}) == "first"
+    assert so(SHARE_OF_ALL | {"filters": [APRIL]}) == "moved"
+    assert so(SHARE_OF_ALL, filters=[MARCH]) == "read"
+    for above, taken in ((MARCH, "read"), (APRIL, "moved")):
+        assert so(_count("3월", above), EVERY, RATE) == taken
+        assert so(EVERY, _count("3월", above), _of(1, 0)) == taken
+
+
+def test_what_is_told_of_a_period_no_date_holds_says_how_a_metric_over_another_is_written():
+    """Told to write the period in the figure's filters, its writer would say it of one side."""
+    per_order = {"metric": PER_ORDER.id, "label": "객단가"}
+    lost = _spec(["3월"], per_order, _count("주문", of=ORDERS))
+    found = unheld(OVER_KNOWN, "3월 객단가와 주문 수는?", lost)
+    assert found == Unheld(("3월",), (), ("객단가",))
+    told, without = repair(found), repair(Unheld(("3월",)))
+    assert told.startswith(without) and "('객단가')의 filters는 나뉘는 수(분자)에만" in told
+    assert not Unheld((), (), ("객단가",)) and "분자" not in without
 
 
 def test_a_period_and_a_figure_made_of_two_are_each_told_of_once():

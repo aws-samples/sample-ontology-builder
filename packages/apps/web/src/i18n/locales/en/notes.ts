@@ -63,6 +63,8 @@ export default {
       '{{names}} and others, {{n}} groups in all: no rows in the question’s period, so left out. Start the period at {{start}} to see them.',
   },
   ratio: {
+    numerator: '{{measure}} (numerator)',
+    denominator: '{{measure}} (denominator)',
     expression_all_rows:
       '{{measure}} sums the available values and divides by the number of all input records for this measure.',
     defined_rows:
