@@ -150,6 +150,8 @@ def settle(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> QuerySpec:
 # a day's state, then a total to date).
 _SENSE = {"period": "event", "day_state": "state", "to_date": "cumulative"}
 DEFAULT_ORDER = ("event", "state", "cumulative")
+# A condition that keeps the rows of some dates (not one that leaves some out).
+_BOUNDS = frozenset({"=", "in", "between", ">", ">=", "<", "<="})
 # Each semantics in words, by language: Korean's in the answer's notes and in the Korean
 # words of a refusal; a refusal's values in the reader's language (READER) too, for the
 # person reading it (refusals.to_person, the screen's catalogue).
@@ -234,6 +236,30 @@ def _own_date(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) ->
 
 def _dated(column: ColumnKnowledge) -> bool:
     return column.role == "time" or column.type.lower().startswith(("date", "timestamp"))
+
+
+def _dated_by_conditions(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> frozenset[int]:
+    """The figures of their tables' own rows whose period is said by their conditions, where the
+    question's is said so alone (March and April side by side, each a figure of its own; no
+    period of the spec): all of them, each bounded on a date of its own table. None where one is
+    not: read as all of its rows, it would be answered with everything."""
+    if spec.time_sense != "period" or spec.period or spec.period_relative:
+        return frozenset()
+    tables = {t.id: t for t in snapshot.tables}
+    own = [i for i, m in enumerate(spec.measures) if not m.metric and not m.derive]
+    for index in own:
+        measure = spec.measures[index]
+        table = tables.get(measure.table or "")
+        dates = {c.name for c in table.columns if _dated(c)} if table else set()
+        if not any(
+            isinstance(c, Condition)
+            and (c.table, c.column) in {(measure.table, name) for name in dates}
+            and c.op in _BOUNDS
+            and not c.via
+            for c in [*measure.filters, *spec.filters]
+        ):
+            return frozenset()
+    return frozenset(own)
 
 
 def _a_period_of_days(snapshot: KnowledgeSnapshot, spec: QuerySpec, measure: Measure) -> bool:
@@ -603,6 +629,7 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
         return _over_inner(snapshot, spec)
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     measures, notes, read = [], [], []
+    by_conditions = _dated_by_conditions(snapshot, spec)
     for index, measure in enumerate(spec.measures):
         chosen = valid.get(measure.metric or "")
         if chosen is None:
@@ -633,6 +660,9 @@ def by_sense(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> SenseReading:
                 code = "sense.snapshot_state" if own == "day_state" else "sense.event_period"
                 sense = (_SENSE[spec.time_sense],)
                 return _refused(spec, code, {"sense": sense}, measure=measure.label)
+            elif own is None and index in by_conditions:
+                # Its rows are those its own conditions date, which the answer says.
+                read.append(index)
             elif own is None and (dated := _own_date(snapshot, spec, measure)) is not None:
                 # A count of a table's own rows (the subjects themselves) over a period the
                 # question states on that table's own date (the day a subject enrolled):

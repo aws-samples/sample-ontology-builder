@@ -4,6 +4,7 @@ it for, and those measures' nodes consume it (I1, provenance). One settle did no
 still trips I1: the check stays strict, nothing is exempted or stripped before it."""
 
 from datetime import date
+from typing import Any
 
 import pytest
 from test_query_semantics import FEB_TO_APR, PAYING
@@ -11,7 +12,7 @@ from test_query_semantics import FEB_TO_APR, PAYING
 from core.query.plan import compile_plan
 from core.query.plan.errors import PlanBug
 from core.query.settle import by_sense
-from core.query.spec import Measure, QuerySpec
+from core.query.spec import Condition, ConditionTree, Derived, Measure, QuerySpec
 
 TODAY = date(2026, 9, 27)
 
@@ -674,3 +675,53 @@ def test_a_period_on_the_counted_table_s_own_date_is_read_for_its_rows():
     elsewhere = on.model_copy(update={"column": ColumnRef(table="dw.orders", column="base_dt")})
     other = asked.model_copy(update={"period": elsewhere})
     assert by_sense(SHOP, other).code == "sense.no_time"
+
+
+def test_a_period_said_by_each_figure_s_own_date_conditions_is_read():
+    """March and April side by side: each figure's rows dated by a condition of its own, no
+    period of the question's (a spec of the study, 2026-12-24: right, and refused as of no
+    time). Read as those conditions say, the same as with no sense stated."""
+    from test_plan_resolve import SHOP
+
+    def within(first: str, last: str, **more: Any) -> Condition:
+        said = {"table": "dw.users", "column": "signup_on", "op": "between", "value": [first, last]}
+        return Condition(**(said | more))
+
+    def joined(label: str, *filters: Any) -> Measure:
+        return Measure(table="dw.users", aggregation="count", label=label, filters=list(filters))
+
+    march, april = within("2026-03-01", "2026-03-31"), within("2026-04-01", "2026-04-30")
+    asked = QuerySpec(
+        answerable=True,
+        measures=[
+            joined("3월 가입자", march),
+            joined("4월 가입자", april),
+            Measure(label="비율", derive=Derived(op="ratio", of=1, other=0)),
+        ],
+        time_sense="period",
+    )
+    reading = by_sense(SHOP, asked)
+    assert not reading.refused and reading.read == (0, 1) and not reading.notes
+    planned = compile_plan(SHOP, reading.spec, today_is=TODAY, sense_read=reading.read)
+    unstated = asked.model_copy(update={"time_sense": "unstated"})
+    assert planned.sql == compile_plan(SHOP, unstated, today_is=TODAY).sql
+
+    # A condition every figure shares dates them all.
+    shared = asked.model_copy(
+        update={"measures": [joined("가입자")], "filters": [march]},
+    )
+    assert by_sense(SHOP, shared).read == (0,)
+
+    # One figure of all its rows: "over the period" would be answered with everything.
+    whole = asked.model_copy(update={"measures": [joined("3월 가입자", march), joined("가입자")]})
+    # A date left out, one of two ways, and another table's date bound no rows of the figure's.
+    out = joined("가입자", march.model_copy(update={"op": "!=", "value": "2026-03-01"}))
+    either = joined("가입자", ConditionTree(any_of=[march, april]))
+    elsewhere = joined(
+        "가입자", march.model_copy(update={"table": "dw.orders", "column": "base_dt"})
+    )
+    for refused in (
+        whole,
+        *(asked.model_copy(update={"measures": [m]}) for m in (out, either, elsewhere)),
+    ):
+        assert by_sense(SHOP, refused).code == "sense.no_time"
