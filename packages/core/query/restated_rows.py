@@ -681,13 +681,30 @@ class _Reader:
             tuple(x for rows in self.every(_said_by(m), start) for x in _each(rows))
             for m, start in zip(counted, starts, strict=True)
         ]
-        # Two tables reach one column each by its own relationships.
-        said = _any_way if len(set(starts)) > 1 else (lambda rows: rows)
-        shared = set.intersection(*({said(x) for x in rows} for rows in own))
+        several = len(set(starts)) > 1
+
+        def has(rows: tuple[Rows, ...], x: Rows) -> bool:
+            # A condition that is `x` by another writing too ("> 4" of a whole number, "5 or
+            # more"). Two tables reach one column each by its own relationships.
+            if several:
+                return _any_way(x) in map(_any_way, rows)
+            return x in rows or any(self._same(x, y) for y in rows)
+
         return [
-            _Figure(start, self.counts(m), rows, tuple(x for x in rows if said(x) not in shared))
+            _Figure(
+                start,
+                self.counts(m),
+                rows,
+                tuple(x for x in rows if not all(has(others, x) for others in own)),
+            )
             for m, start, rows in zip(counted, starts, own, strict=True)
         ]
+
+    def _same(self, x: Rows, y: Rows) -> bool:
+        """Whether two conditions of one column keep the same rows, whatever a row holds."""
+        return _columns([x]) == _columns([y]) and bool(
+            self.always(lambda kind: _keeps(x, kind) == _keeps(y, kind), (x, y))
+        )
 
     def counts(self, m: Measure) -> Hashable:
         """What a figure computes of its rows, whichever they are. The key of a table counted

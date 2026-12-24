@@ -625,6 +625,24 @@ def test_conditions_a_definition_writes_as_one_are_each_its_own(beside):
     assert figure(world(held), spec(ref(held, filters=beside)), "?") == 1 / 3
 
 
+@pytest.mark.parametrize(
+    ("type_", "said", "answer"),
+    [
+        ("int", [], 0.0),
+        ("int", [LONG_ENOUGH], 0.0),
+        ("int", [REWORK], 0.0),
+        ("int", [LONG_ENOUGH, L2], 0.0),
+        # Of a double the two are not one condition: 4.5 is between them.
+        ("double", [LONG_ENOUGH], UNSETTLED),
+    ],
+)
+def test_one_condition_by_two_writings_is_what_both_figures_have(type_, said, answer):
+    long = cond("hours", ">", "4")
+    held = definition("42", "장시간재작업률", count("r", REWORK, long), count("n", LONG_ENOUGH))
+    view = with_columns(held, column("hours", type_, "measure"))
+    assert figure(view, spec(ref(held, filters=said)), "?") == answer
+
+
 @pytest.mark.parametrize("name", ["완료재작업", "완료", "재작업"])
 def test_a_term_of_both_conditions_of_the_numerator_is_said_once(name):
     again = spec(ref(DONE_RATE, used_terms=[name]))
