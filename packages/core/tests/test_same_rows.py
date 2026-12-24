@@ -5,6 +5,7 @@ tables only."""
 
 import json
 import random
+from datetime import date
 from itertools import combinations
 
 import pytest
@@ -27,9 +28,12 @@ from core.query.intent import catalog, fitted_catalog
 from core.query.join_choice import nothing_to_choose
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.combined import combined_view
-from core.query.plan.resolve import _identity_path
+from core.query.plan.nodes import JoinN1, walk
+from core.query.plan.render import derive_notes
+from core.query.plan.resolve import _identity_path, resolve
 from core.query.plan.resolve_tables import candidate_paths, join_path, nearest, relationships
-from core.query.plan.same_rows import as_read, reads
+from core.query.plan.same_rows import alike, as_read, reads
+from core.query.plan.single import plan_single
 from core.query.spec import Condition, Dimension, Measure, QuerySpec
 
 INVOICE, CUSTOMER, REGION = "d.invoice", "d.customer", "d.region"
@@ -744,6 +748,35 @@ def test_a_relationship_found_or_changed_since_is_asked_about():
     assert len(relationships(changed(known, PAYER, coverage=0.5), INVOICE, CUSTOMER)) == 1
 
 
+def test_what_a_relationship_reads_is_stored_as_later_versions_find_it():
+    """A stored fact stands by these words: another form would have every one read again."""
+    buyer = joined(BUYER, INVOICE, CUSTOMER, ("buyer", "id"))
+    grouped = joined("grouped", INVOICE, CUSTOMER, ("b", "b2"), ("a", "a2"))
+    grouped = grouped.model_copy(
+        update={"parent_conditions": [("kind", "k")], "aligned_on": ("day", "day")}
+    )
+    assert (reads([buyer]), reads([grouped])) == ("2b0f8f28203ac91e", "e13cd5074f7ddc70")
+
+
+def test_a_fact_is_read_of_what_is_left_of_it():
+    known, rows = world()
+    known = measured(known, rows)
+    [fact] = known.same_rows
+    [buyer, payer] = [j for j in known.joins if j.parent_table == CUSTOMER]
+    assert as_read(known, fact) == [(buyer,), (payer,)]
+    # The other relationship is gone: what is left is one, as it was read.
+    assert as_read(known.model_copy(update={"joins": [payer]}), fact) == [(payer,)]
+    # One of which nothing says how it was read was not: they are two, and asked about.
+    part = fact.model_copy(update={"read": fact.read[:1]})
+    assert as_read(known, part) == [(buyer,)]
+    cut = known.model_copy(update={"same_rows": [part]})
+    assert len(relationships(cut, INVOICE, CUSTOMER)) == 2
+    # A way of more joins is no other name of a shorter one.
+    [region] = [j for j in known.joins if j.parent_table == REGION]
+    with pytest.raises(ValueError):
+        alike(known, (buyer,), (payer, region))
+
+
 def test_paths_as_many_as_are_looked_for_are_never_told_to_be_one():
     known, rows = world()
     known = measured(known, rows)
@@ -804,7 +837,14 @@ def test_an_identifier_carried_by_one_of_them_is_carried():
     )
     known = known.model_copy(update={"concepts": [concept]})
     assert _identity_path(known, INVOICE, CUSTOMER) is None
-    assert _identity_path(measured(known, rows), INVOICE, CUSTOMER) == (BUYER,)
+    known = measured(known, rows)
+    assert _identity_path(known, INVOICE, CUSTOMER) == (BUYER,)
+    # An identifier of another numbering is none of these, however the tables are joined.
+    [held, target, also] = concept.bindings
+    elsewhere = target.model_copy(update={"identity_scope": "elsewhere"})
+    concept = concept.model_copy(update={"bindings": [held, elsewhere, also]})
+    known = known.model_copy(update={"concepts": [concept]})
+    assert _identity_path(known, INVOICE, CUSTOMER) is None
 
 
 def test_members_read_together_are_asked_about_together():
@@ -829,9 +869,23 @@ def test_members_read_together_are_asked_about_together():
         }
     )
     assert compile_plan(both, by())
+    [fact] = known.same_rows
+    other = fact.model_copy(update={"table": PARCEL})
+    both = both.model_copy(update={"same_rows": [fact, other]})
     view, members = combined_view(both, by().model_copy(update={"combined": [INVOICE]}))
     assert set(members) == {INVOICE}
-    assert not view.same_rows
+    # What was read of a table that is none of them stands.
+    assert view.same_rows == [other]
+
+
+def test_the_join_it_is_said_of_is_the_one_noted():
+    known, rows = world()
+    bound = resolve(measured(known, rows), by(), today=date(2026, 9, 27))
+    plan = plan_single(bound)
+    [join] = [n for n in walk(plan) if isinstance(n, JoinN1)]
+    said = derive_notes(plan, bound)
+    assert [n.code for n in said.notes].count("join.same_rows") == 1
+    assert id(join) in said.noted
 
 
 # ---- what a model is told -----------------------------------------------------------------

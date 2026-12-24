@@ -267,3 +267,43 @@ def test_the_same_date_by_the_name_of_the_one_relationship_to_it_is_refused_too(
     with pytest.raises(PlanRefusal) as refused:
         compile_plan(known, spec, today_is=T)
     assert refused.value.code == "window.anchor_self"
+
+
+def reached(*joins, **ends):
+    """A window over the days of the players each row reaches by `joins`."""
+    players = PLAYERS.model_copy(
+        update={
+            "columns": [
+                *PLAYERS.columns,
+                column("joined_on", "date", "time"),
+                column("left_on", "date", "time"),
+            ]
+        }
+    )
+    known = snapshot([JOINED, players], [*KNOWN.joins, *joins])
+    window = Window(**{"start_days": 0, "end_days": 3, **ends})
+    return known, QuerySpec(answerable=True, measures=[new_users("x", window=window)])
+
+
+JOINED_ON = ColumnRef(table="w.players", column="joined_on")
+NAMED = JOINED_ON.model_copy(update={"via": [KNOWN.joins[0].id]})
+
+
+def test_another_date_or_a_picked_one_by_that_name_is_a_window():
+    """The name of the relationship makes no date another's: only the row's own, nothing
+    picked, is compared with itself."""
+    left = ColumnRef(table="w.players", column="left_on")
+    known, spec = reached(column=NAMED, anchor=left)
+    assert compile_plan(known, spec, today_is=T).sql
+    known, spec = reached(column=NAMED, anchor=JOINED_ON, anchor_pick="latest", per="w.players")
+    assert compile_plan(known, spec, today_is=T).sql
+
+
+def test_a_date_two_relationships_reach_is_not_said_to_be_its_own():
+    """Which of the two the one not named is by is not known: that is what is asked."""
+    known, spec = reached(
+        join("w.joined", "w.players", ("country_cd", "guid")), column=NAMED, anchor=JOINED_ON
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, spec, today_is=T)
+    assert refused.value.code == "path.ambiguous"
