@@ -38,6 +38,29 @@ def test_legacy_invalid_comparisons_do_not_block_restore(monkeypatch):
         assert "clean restored version active" in read()
 
 
+def test_the_definitions_stored_say_what_their_readings_leave_out(monkeypatch):
+    """Without one, a release that could not read those fields passed the check."""
+    from moto import mock_aws
+
+    from adapters.persistence.expansion_store import DynamoExpansionRepository
+    from application.knowledge.document_definitions import pending
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    with mock_aws():
+        rollback_check._create()
+        written = rollback_check._document_definition_fixture()
+        records = DynamoExpansionRepository(rollback_check.TABLE)
+        held = {d.candidate_id: d for d in pending(records, written["project"])}
+        whole, partly = held[written["read_whole"]], held[written["read_in_part"]]
+        assert whole.structure["left_out"] and whole.partial is None
+        assert partly.partial["left_out"] and partly.structure is None
+        read = dict(rollback_check._reads({"codes": [], "document_definitions": written}))[
+            "document definitions: candidates and card"
+        ]
+        assert "source candidate" in read()
+
+
 @pytest.mark.parametrize("shell_bucket", ["", "unrelated-live-bucket"])
 def test_source_reader_uses_the_fixture_bucket_regardless_of_shell_settings(
     monkeypatch, shell_bucket

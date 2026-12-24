@@ -1855,7 +1855,8 @@ def _document_definition_fixture() -> dict[str, Any]:
     """A document's definitions as they publish (document_definitions.register):
     one of a word a metric defines otherwise (its term candidate, its case classified a
     decision, the card's context with the definition beside its need), one of no metric's
-    word (a source candidate, classified so)."""
+    word (a source candidate, classified so), and two kept with what their reading leaves out:
+    one read whole beside a remark, one read in part (partial)."""
     from adapters.persistence.artifacts import S3ArtifactStore
     from adapters.persistence.expansion_store import DynamoExpansionRepository
     from application.knowledge.document_definitions import register
@@ -1911,6 +1912,8 @@ def _document_definition_fixture() -> dict[str, Any]:
         ("Approval band", "The amount range a role may approve"),
         # Read onto no structure: its comparison pending, kept apart (no card).
         ("Active vendors count", "Vendors the credit committee rated good this quarter"),
+        ("Listed vendor", "A vendor whose active flag is Y, the ones buyers call first"),
+        ("Trusted vendor", "A vendor whose active flag is Y and whom buyers trust"),
     ]
     document = Document(
         id="document-definitions",
@@ -1951,28 +1954,49 @@ def _document_definition_fixture() -> dict[str, Any]:
         ],
     )
     from application.knowledge.document_definitions import Comparer
-    from core.knowledge.definition_structure import RelatedRows, StructuredDefinition
+    from core.knowledge.definition_structure import (
+        DefinedCondition,
+        LeftOut,
+        RelatedRows,
+        StructuredDefinition,
+    )
 
-    # As the model reads the definition onto the catalog: a condition the metric lacks.
-    read_as = StructuredDefinition(
+    flagged = StructuredDefinition(
         mapped=True,
         table="shop.vendor",
-        aggregation="count_distinct",
-        column="vendor_id",
-        related_rows=[RelatedRows(table="shop.vendor")],
+        aggregation="count",
+        conditions=[DefinedCondition(table="shop.vendor", column="active_flag", op="=", value="Y")],
+        left_out=[LeftOut(words="the ones buyers call first", what="remark")],
     )
-    conflict, plain, waiting = register(
+    trusted = LeftOut(words="whom buyers trust", what="condition")
+    read_as = {
+        # As the model reads the definition onto the catalog: a condition the metric lacks.
+        "Active vendor": StructuredDefinition(
+            mapped=True,
+            table="shop.vendor",
+            aggregation="count_distinct",
+            column="vendor_id",
+            related_rows=[RelatedRows(table="shop.vendor")],
+        ),
+        "Listed vendor": flagged,
+        "Trusted vendor": flagged.model_copy(
+            update={"mapped": False, "unmapped": [trusted.words], "left_out": [trusted]}
+        ),
+    }
+    conflict, plain, waiting, whole, partly = register(
         registry,
         document,
         analysis,
         known,
-        Comparer(structure=lambda _s, _t, word, _m: read_as if word == "Active vendor" else None),
+        Comparer(structure=lambda _s, _t, word, _m: read_as.get(word)),
     )
     return {
         "project": project,
         "decision": [conflict, registry.candidate(project, conflict).case_id],
         "source": [plain, registry.candidate(project, plain).case_id],
         "pending": waiting,
+        "read_whole": whole,
+        "read_in_part": partly,
     }
 
 
@@ -3639,6 +3663,17 @@ def _reads(written: dict[str, Any]) -> list[tuple[str, Callable[[], str]]]:
         ]
         # The conflict stays a decision, the plain definition out of the review list.
         assert classes == ["decision", "source"], classes
+        # What a reading leaves out is kept in fields a release before may not know: the
+        # definition reads all the same, by its structure or as its words.
+        from application.knowledge import document_definitions as definitions
+
+        if hasattr(definitions, "pending"):
+            kept = {d.candidate_id: d for d in definitions.pending(repo, project)}
+            whole, partly = kept[data["read_whole"]], kept[data["read_in_part"]]
+            assert whole.usable and whole.structure is not None
+            [condition] = whole.structure["conditions"]
+            assert (condition["column"], condition["value"]) == ("active_flag", "Y")
+            assert not partly.usable and "whom buyers trust" in partly.meaning
         return "conflict a decision with its need, plain definition a source candidate"
 
     def improvement_review() -> str:
