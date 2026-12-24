@@ -62,6 +62,16 @@ def _leaves(x: Said) -> Iterator[Condition | RowsIn]:
         yield x
 
 
+def _always(said: Said, x: Condition) -> bool:
+    """Whether every row of `said` meets `x`, one of its conditions."""
+    if not isinstance(said, ConditionTree):
+        return said is x
+    if said.none_of:
+        return False
+    met = [_always(y, x) for y in said.items]
+    return any(met) if said.all_of else all(met)
+
+
 def _written(c: Condition) -> list[str]:
     return c.value if isinstance(c.value, list) else [c.value]
 
@@ -326,6 +336,35 @@ class Calculation:
         self.op = d.measures[-1].derive.op if d.measures[-1].derive else ""
         self._asked = [Rows(snapshot, m.table, [], said) for m in counted]
         self._kept = [list(map(of.kept, said)) for of in self._asked]
+        self._of_one = [self._one_of(snapshot, m, said) for m in counted]
+        rows_of = [m.model_copy(update={"aggregation": "count", "column": None}) for m in counted]
+        self._rows_of = [
+            str(m.model_dump(exclude={"label", "filters", "rows_in"})) for m in rows_of
+        ]
+        self._sums = [m.aggregation == "sum" for m in counted]
+
+    @staticmethod
+    def _one_of(snapshot: KnowledgeSnapshot, m: Measure, said: list[Said]) -> int | None:
+        """Which condition said holds the column a figure adds up, or takes the average or the
+        most of, to one number, where the knowledge lists none of its own but 0."""
+        if m.aggregation in ("count", "count_distinct") or m.column is None:
+            return None
+        column = next(c for c in snapshot.table(m.table).columns if c.name == m.column)
+        if any(Decimal(v) for v in column.values):
+            return None
+        return next(
+            (
+                i
+                for i, one in enumerate(said)
+                for x in _leaves(one)
+                if isinstance(x, Condition)
+                and (x.table, x.column, x.op in ("=", "in")) == (m.table, m.column, True)
+                and len(_written(x)) == 1
+                and Decimal(_written(x)[0])
+                and _always(one, x)
+            ),
+            None,
+        )
 
     @property
     def share(self) -> bool:
@@ -370,8 +409,30 @@ class Calculation:
         found = f.rows.nowhere(apart & f.left(near), [*f.own, *g.own], near)
         return found, [] if found is False else by
 
+    def _one_value(self, said: Sequence[int]) -> tuple[bool | None, list[int]]:
+        """Whether a column held to one number leaves the calculation one: every figure is it,
+        or a sum of it is the rows it is over, so many times."""
+        by = [
+            i if i in said and f.left(f.own) & ~f.said[i].rows else None
+            for i, f in zip(self._of_one, self.figures, strict=True)
+        ]
+        sums = [i is not None and its_sum for i, its_sum in zip(by, self._sums, strict=True)]
+        if not any(sums) and None not in by:
+            return True, [i for i in by if i is not None]
+        if self.op != "ratio" or not any(sums):
+            return False, []
+        counts = [
+            rows if its_sum else f.counts
+            for f, rows, its_sum in zip(self.figures, self._rows_of, sums, strict=True)
+        ]
+        left = [f.left([*f.own, *(f.said[i] for i in said)]) for f in self.figures]
+        alike = counts[0] == counts[1] and left[0] == left[1]
+        return alike, [i for i in by if i is not None] if alike else []
+
     def one_number(self, said: Sequence[int]) -> tuple[bool | None, list[int]]:
         """Whether the number is one whatever the data hold, on the rows said, and by which."""
+        if (one := self._one_value(said))[0]:
+            return one
         none = [self._none(f, said) for f in self.figures]
         same = self._same(said)
         if self.op == "difference":
