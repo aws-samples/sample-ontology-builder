@@ -33,7 +33,7 @@ from core.query.plan.expression import (
 )
 from core.query.plan.lower_values import expression_sql
 from core.query.plan.resolve_tables import bound_column
-from core.query.spec import Expression, Mapped, Measure, QuerySpec
+from core.query.spec import EXPRESSION_NODES, Expression, Mapped, Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _ran, column, join, loaded, snapshot, table
@@ -217,10 +217,11 @@ def test_a_node_is_one_thing_and_a_value_is_mapped_once():
             }
         )
     deep = num(1)
-    for _ in range(40):
+    for _ in range(EXPRESSION_NODES // 2 - 1):
         deep = op("+", deep, num(1))
+    assert Expression.model_validate(deep).size() == EXPRESSION_NODES - 1
     with pytest.raises(ValidationError):
-        Expression.model_validate(deep)
+        Expression.model_validate(op("+", deep, num(1)))
 
 
 def expression_refused() -> list[tuple[QuerySpec, object]]:
