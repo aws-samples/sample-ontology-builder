@@ -39,7 +39,8 @@ def built_on(
     its place in `found`: one it is built on makes what it was read to another figure. A name
     the catalog calls a column its structure reads is held by that column, unless the other is
     computed of it; so is one said only inside that column's longer name. What the data calls
-    the rows themselves is no such name, whatever its definition leaves out of them."""
+    the rows themselves is no such name, whatever its definition leaves out of them. A rule is
+    held to what else is said of the class it puts its rows in too (_left_open)."""
     from core.query.definition_choice import definitions_said
 
     canon = canonical(snapshot)
@@ -53,7 +54,8 @@ def built_on(
             figures[held[0].word] = held
         elif any(_not_held(d) for d in held) and not any(_held(d) for d in held):
             lacking[held[0].word] = held
-    if not lacking and not figures:
+    classes = _classes_in_part(found) if any(d.by_rule and d.structure for d in found) else []
+    if not lacking and not figures and not classes:
         return {}
     said = definitions_said(snapshot, [*lacking, *figures], as_written=True)
     coded = {
@@ -66,7 +68,8 @@ def built_on(
         if read is None or not read.mapped or not _limits(read) or _is_its_value(d, read):
             continue
         names = _others_said(d, read, said, canon)
-        if not names:
+        of_its_name = _left_open(d, read, classes, canon) if d.by_rule else {}
+        if not names and not of_its_name:
             continue
         view = view or with_field_columns(snapshot)
         # Of codes the documents name, only a number made of parts was put to a column for its
@@ -83,9 +86,56 @@ def built_on(
                 or any(_made_of_parts(d) for d in lacking[name])
             )
         ]
+        apart += [
+            name
+            for name, open_ in of_its_name.items()
+            if name not in apart and not codes and not _are_its_rows(view, read, open_)
+        ]
         if apart:
             built[i] = apart
     return built
+
+
+# A class of rows, by its name, and the statement that says it by more than its reading holds.
+_InPart = tuple[str, StructuredDefinition, DocumentDefinition]
+
+
+def _classes_in_part(found: Sequence[DocumentDefinition]) -> list[_InPart]:
+    """The classes whose rows a statement tells by what no column says, whatever it was read
+    to count: a word's, or the one a rule of no name puts rows in."""
+    parts = []
+    for d in found:
+        made = StructuredDefinition.model_validate(d.partial or {"mapped": False})
+        name = d.word or made.assigns
+        if not d.structure and name and made.table and _counts(made) and _not_held(d):
+            parts.append((name, made, d))
+    return parts
+
+
+def _left_open(
+    d: DocumentDefinition,
+    read: StructuredDefinition,
+    classes: Sequence[_InPart],
+    canon: Callable[[str], str],
+) -> dict[str, list[DocumentDefinition]]:
+    """The classes of the same rows that the one a rule puts its rows in is called by, and
+    that are read in part, with what says each. "One of over 100 points counts as a guest of a
+    long stay" is of a class its page tells by more ("a stay is long by its season"): it says
+    which rows are counted in as well, or which of them it is about, never what all of them
+    are. One of a shorter name said in the class's own, or of that very name where another
+    rule puts rows in it."""
+    from core.query.definition_choice import word_forms
+
+    found: dict[str, list[DocumentDefinition]] = defaultdict(list)
+    for name, made, other in classes:
+        if made.table != read.table:
+            continue
+        if canon(name) == canon(d.word):
+            if other.by_rule:
+                found[name].append(other)
+        elif any(says(d.word, form) for form in word_forms(name)):
+            found[name].append(other)
+    return found
 
 
 def _limits(read: StructuredDefinition) -> bool:
@@ -184,10 +234,8 @@ def _are_its_rows(
         if not _not_held(d):
             continue
         made = StructuredDefinition.model_validate(d.structure or d.partial or {"mapped": False})
-        counts = made.aggregation in ("count", "count_distinct")
-        rows = counts or (made.aggregation is None and made.column is None)
         narrowed = _limits(made) or made.joined == "any" or _made_of_parts(d)
-        if made.table not in tables or not rows or narrowed:
+        if made.table not in tables or not _counts(made) or narrowed:
             return False
         if not any(
             says(called, form) or said_at(view, form, called, names={}) is not None
@@ -196,6 +244,13 @@ def _are_its_rows(
         ):
             return False
     return True
+
+
+def _counts(made: StructuredDefinition) -> bool:
+    """Whether a structure is of rows, counted or only told, and of no figure over them."""
+    if made.aggregation is None:
+        return made.column is None
+    return made.aggregation in ("count", "count_distinct")
 
 
 def _rows_called(view: KnowledgeSnapshot, made: StructuredDefinition) -> list[str]:

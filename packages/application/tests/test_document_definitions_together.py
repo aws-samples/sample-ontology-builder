@@ -494,6 +494,30 @@ def test_a_word_its_document_defines_in_words_is_no_rules_name():
     assert set(held) == {"Long stay", "Extended stay"} and held["Extended stay"].usable
 
 
+def test_a_class_several_rules_put_guests_in_is_no_one_rules_where_one_says_more():
+    """A page says in two sentences which stays are long: one read whole was all of it."""
+    by_season = "In winter a stay is long from 14 nights."
+    by_points = "A stay of over 100 points is a long stay too."
+    readings = {
+        by_season: counted(assigns="Long stay") | unread(left("In winter", "condition")),
+        by_points: counted(of("points", "100", ">"), assigns="long stay"),
+    }
+    rules = [said("rule", "", by_season), said("rule", "", by_points)]
+    for stated in (rules, rules[::-1]):
+        held, _ = registered(readings, *stated)
+        assert set(held) == {"long stay"} and held["long stay"].meaning == by_points
+        assert not held["long stay"].usable and held["long stay"].read_as_words
+        # What it was read to is its reviewer's to see.
+        assert held["long stay"].partial["conditions"][0]["column"] == "points"
+    # Each read whole, or alone, it is what it says.
+    assert registered(readings, rules[1])[0]["long stay"].usable
+    whole = readings | {by_season: counted(of("nights", "14", ">="), assigns="Long stay")}
+    assert all(d.usable for d in registered(whole, *rules)[0].values())
+    # A rule of the page that puts none in the class says nothing of it.
+    readings[by_season] = unread(left(by_season, "condition"))
+    assert registered(readings, *rules)[0]["long stay"].usable
+
+
 def test_a_rule_saying_what_codes_mean_names_them():
     sea = "Rooms of view 7 face the sea."
     reading = labels("extras.view", **{"7": "faces the sea"})

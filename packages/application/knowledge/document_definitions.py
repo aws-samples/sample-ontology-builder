@@ -723,8 +723,8 @@ def _of_rule(
         or structure.table is None
         or not (structure.conditions or structure.comparisons or structure.related_rows)
     ):
-        if not name:
-            return definition
+        # One of no name is no definition: what it says of the class it puts rows in is kept
+        # until the document's other rules of that class are held to it (_with_figures).
         return definition.model_copy(update={"word": name, "partial": _in_part(structure)})
     named = metrics_named(snapshot, word)
     terms = terms_against(snapshot, word, definition.meaning)

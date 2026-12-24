@@ -350,6 +350,80 @@ def test_what_the_data_calls_its_rows_is_told_by_any_name_of_them(by):
     assert built_on(KNOWN.model_copy(update=more), [stay, own]) == {}
 
 
+# A rule's class.
+def ruled(assigned, text, *conditions):
+    """What a rule says of the class it puts the stays of its conditions in, read whole."""
+    return told(assigned, text, counted(*conditions, assigns=assigned))
+
+
+@pytest.mark.parametrize(
+    ("word", "said", "assigned", "more"),
+    [
+        (
+            "Long stay",
+            "A stay is long by its season: from 14 nights in winter, 21 in summer.",
+            "Guest of a long stay",
+            "One of over 100 points counts as a guest of a long stay.",
+        ),
+        (
+            "장기 투숙",
+            "장기 투숙은 겨울에는 14박, 여름에는 21박부터이다.",
+            "장기 투숙 손님",
+            "100점이 넘으면 장기 투숙 손님으로 본다.",
+        ),
+        (
+            "長期滞在",
+            "長期滞在は、冬は14泊、夏は21泊からとする。",
+            "長期滞在の客",
+            "100点を超える客は長期滞在の客とみなす。",
+        ),
+    ],
+)
+def test_what_a_rule_counts_in_a_class_as_well_is_not_what_the_class_is(word, said, assigned, more):
+    """2026-12-24: such a rule, read whole, was what its class is, and the rows the same page
+    puts there by a limit no column says were not of it."""
+    by_season, rule = in_part(word, said, said), ruled(assigned, more, of("points", "100"))
+    for held in ([by_season, rule], [rule, by_season]):
+        assert built_on(KNOWN, held) == {held.index(rule): [word]}
+        [now] = [d for d in for_questions(KNOWN, held) if d.word == assigned]
+        assert now.structure is None and now.read_as_words and now.meaning == more
+    # Nothing leaves the class open: it is what its rule says.
+    assert built_on(KNOWN, [rule]) == {}
+    # Another rule puts stays in the class of that very name, by what no column says. As it is
+    # registered: none of no name but the class it assigns is held after.
+    unsaid = [{"words": said, "what": "condition", "of": ""}]
+    by_more = {"mapped": False, "table": STAYS, "aggregation": "count", "left_out": unsaid}
+    another = told("", said, partial=by_more | {"assigns": assigned})
+    assert built_on(KNOWN, [another, rule]) == {1: [assigned]}
+
+
+def test_a_class_a_rule_tells_by_itself_is_what_the_rule_says():
+    very = ruled("Very long stay", "From 30 nights a stay is very long.", of("nights", "30", ">="))
+    # Its shorter name is of a class read whole, or of all the rows there are.
+    long = told("Long stay", "A stay of 14 nights.", counted(of("nights", "14", ">=")))
+    assert built_on(KNOWN, [long, very]) == {}
+    stay = in_part("Stay", "A stay is a room taken by phone or online.", "by phone or online")
+    assert built_on(of_stays(label="Stays"), [stay, very]) == {}
+    # It is no class of the stays: what a guest is, or when one came.
+    of_guests = in_part("Long stay", "Guests of a long stay come by habit.", "by habit")
+    of_guests.partial["table"] = GUESTS
+    came = in_part("Long stay", "A long stay is till the first knock.", "the first knock")
+    came.partial.update(table=None, aggregation=None)
+    for other in (of_guests, came):
+        assert built_on(KNOWN, [other, very]) == {}
+    # Read to codes the documents name, it is of the codes.
+    codes = [
+        {"table": STAYS, "column": "rhythm", "value": v, "label": v} for v in ("Weekly", "Rarely")
+    ]
+    listed = told("Rhythm", "Weekly or Rarely.", {"mapped": True, "code_labels": codes})
+    open_ = in_part("Regular", "A regular is a guest we know.", "we know")
+    of_code = ruled(
+        "Loyal regular", "Guests of every week are loyal regulars.", of("rhythm", "Weekly", "=")
+    )
+    assert built_on(KNOWN, [listed, open_, of_code]) == {}
+    assert built_on(KNOWN, [open_, of_code]) == {1: ["Regular"]}
+
+
 def test_a_document_one_may_not_read_changes_nothing_of_what_they_are_given():
     guest = told(
         "Key guest",
