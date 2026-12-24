@@ -430,6 +430,36 @@ def test_a_definition_is_read_onto_a_field_of_a_json_column():
     assert not unknown.mapped and "extras.bed.colour" in unknown.unmapped[0]
 
 
+def test_a_value_is_written_as_its_column_holds_it_in_small_letters_or_capitals():
+    """A guide says a sea view is "sea" and a lamp is on where it is "True"; no row holds
+    either. JSON keeps a flag as true or false."""
+    known = of_kinds(["on", "off", "ON"], name="lamp")
+    lit = JsonField(
+        path=["lit"], kind="boolean", seen=2, values=["true", "false"], values_complete=True
+    )
+    flags = column("flags", "string", "dimension").model_copy(update={"json_fields": [lit]})
+    known.tables[0].columns.append(flags)
+
+    def held(wrote, word="Such a room"):
+        return read(Reader(wrote), word, known=known)
+
+    def values(name, *written, op="="):
+        wrote = COUNTED | {"conditions": [of(name, v, op) for v in written]}
+        return [c.value for c in held(wrote).conditions]
+
+    assert values("flags.lit", "False") == ["false"]
+    assert values("view", "sea", "CITY", "Sea") == ["Sea", "City", "Sea"]
+    assert values("view", ["sea", "Garden"], op="in") == [["Sea", "Garden"]]
+    # Two of the same letters, a value it does not hold, a column whose values are not listed.
+    assert values("lamp", "On", "on", "ON") == ["On", "on", "ON"]
+    assert values("floor", "top") == ["top"] and values("room_id", "r1") == ["r1"]
+    blue = {"table": GUESTS, "column": "rank", "op": "=", "value": "BLUE"}
+    related = held(COUNTED | {"related_rows": [{"table": GUESTS, "conditions": [blue]}]})
+    assert related.related_rows[0].conditions[0].value == "Blue"
+    named = held({"code_labels": [dict(LISTED["code_labels"][0], value="SEA")]}, "Room views")
+    assert [(c.value, c.label) for c in named.code_labels] == [("Sea", "facing the sea")]
+
+
 def test_a_column_defined_by_its_own_name_holds_whatever_is_said_of_it():
     """A data dictionary's "score: ..., of a cancelled stay the last one given" tells no rows
     apart, whatever a reader calls it; said of a word, it may."""

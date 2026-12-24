@@ -615,6 +615,7 @@ def read_definition(
         if wrote is None:
             return None
         read = RecordedDefinition.model_validate(_by_id(wrote, ids), context=MODEL)
+        read = _as_held(view, read)
         return within(view, every if whole else tables, settled(view, word, read))
 
     first = once()
@@ -630,6 +631,39 @@ def read_definition(
     lacking = second.unmapped if second is not None else []
     return first.model_copy(
         update={"mapped": False, "unmapped": lacking or [p.words for p in first.left_out]}
+    )
+
+
+def _as_held(snapshot: KnowledgeSnapshot, read: RecordedDefinition) -> RecordedDefinition:
+    """`read` with each value written as its column holds it, where the column's values are
+    all listed and one alone is of the same letters, small or capital: of a flag kept as
+    "true" and "false", a condition of "False" is met by no row, and its name is of no code."""
+    held = {(t.id, c.name): c.values for t in snapshot.tables for c in t.columns if c.values}
+
+    def value(table: str, column: str, written: str) -> str:
+        values = held.get((table, column), [])
+        alike = [v for v in values if v.casefold() == written.casefold()]
+        return alike[0] if written not in values and len(alike) == 1 else written
+
+    def each(conditions: Sequence[DefinedCondition]) -> list[DefinedCondition]:
+        def of(c: DefinedCondition) -> str | list[str]:
+            if isinstance(c.value, str):
+                return value(c.table, c.column, c.value)
+            return [value(c.table, c.column, v) for v in c.value]
+
+        return [c.model_copy(update={"value": of(c)}) for c in conditions]
+
+    return read.model_copy(
+        update={
+            "conditions": each(read.conditions),
+            "related_rows": [
+                r.model_copy(update={"conditions": each(r.conditions)}) for r in read.related_rows
+            ],
+            "code_labels": [
+                c.model_copy(update={"value": value(c.table, c.column, c.value)})
+                for c in read.code_labels
+            ],
+        }
     )
 
 
