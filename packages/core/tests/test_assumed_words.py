@@ -124,6 +124,24 @@ def test_a_word_of_the_document_s_own_statement_is_not_asked_of_who_never_said_i
     assert unasked(SNAPSHOT, spec, None, asked_for) != []
 
 
+def test_a_person_s_own_word_is_asked_however_the_writer_spells_it():
+    """The person wrote it, one or several, in one word or two, and a document only mentions
+    it: what it means is still theirs to say."""
+    for says, question, listed in (
+        ("Large customer accounts are a desk's.", "Sales to large customers?", "large customer"),
+        ("Re-leases of a unit are filed by its site.", "How many re leases in May?", "re-leases"),
+        ("큰 고객은 별도로 관리한다.", "큰고객 매출은 얼마인가요?", "큰 고객"),
+        ("신규고객 응대는 본사가 맡는다.", "신규 고객은 몇 명인가요?", "신규고객"),
+        ("遅延 配送は本社が扱う。", "遅延配送は何件ですか?", "遅延 配送"),
+    ):  # fmt: skip
+        given = SNAPSHOT.model_copy()
+        given._document_rules = [{"kind": "metric", "about": "Handling time", "says": says}]
+        wrote = guessed(listed)
+        assert unasked(given, wrote, None, person_said(question, None, None)), listed
+        assert unasked(given, wrote, None, person_said("Sales?", [{"question": question}], None))
+        assert not unasked(given, wrote, None, person_said("Handling time by country?", None, None))
+
+
 def test_only_an_answer_resting_on_a_guess_is_asked():
     # A spec guessing nothing, or one asking back or refusing already, is left as it is.
     plain = by_country()

@@ -123,9 +123,12 @@ def person_said(
 
 
 def _a_document_s_own(snapshot: KnowledgeSnapshot, word: str, person: Sequence[str]) -> bool:
-    """A word a document's statement given with the question writes and the person did not."""
+    """A word a document's statement given with the question writes and the person did not, in
+    this spelling or another (said_at): one they wrote is theirs, however the writer lists it."""
     given = [s.whole for s in statements(snapshot)]
-    return bool(given) and not said(word, person) and said(word, given)
+    if not given or not said(word, given) or said(word, person):
+        return False
+    return all(said_at(snapshot, word, text, names={}) is None for text in person)
 
 
 def _reads_as(word: AssumedTerm) -> Literal["stored", "condition"]:
