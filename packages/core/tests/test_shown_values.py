@@ -230,6 +230,33 @@ def test_a_code_two_documents_name_apart_is_shown_by_both_and_each_code_s_docume
     assert data._document_labels == {"shop.po.state_cd": "settling.md"}
 
 
+def test_a_code_is_called_what_its_documents_list_calls_it_whatever_is_said_of_its_rows():
+    """2026-12-24: a word's definition, once read as its code, called the code by the
+    sentence the document says of it, and a list that repeats the codes hid what the
+    definitions say of them; whichever was held first."""
+    said = _names("desk.md", _4="물건이 다 들어와 더 고칠 것이 없는 상태")
+    listed = _names("desk.md", _1="승인 대기", _4="완료")
+
+    def shown_of(*held: DocumentDefinition) -> dict[str, tuple[str, str]]:
+        data = with_document_labels(holding(snapshot([ORDERS]), *held))
+        state = next(c for c in data.table("shop.po").columns if c.name == "state_cd")
+        return {v: (x.display, x.meaning) for v, x in state.value_labels.items()}
+
+    for held in ((said, listed), (listed, said)):
+        assert shown_of(*held)["4"] == ("완료", "완료")
+    # Alone, what it says is what the code is called.
+    assert shown_of(said)["4"][0].startswith("물건이 다 들어와")
+    # A list that calls the codes by themselves: shown so, what is said of them the meaning.
+    plain = _names("desk.md", _1="1", _4="4")
+    for held in ((said, plain), (plain, said)):
+        assert shown_of(*held) == {
+            "1": ("1", "1"),
+            "4": ("4", "물건이 다 들어와 더 고칠 것이 없는 상태"),
+        }
+        data = with_document_labels(holding(snapshot([ORDERS]), *held))
+        assert asked(data, "state_cd", "상태코드").columns == ["상태코드", "건수"]
+
+
 def test_a_column_labelled_already_keeps_its_own_labels():
     own = labelled({"1": "대기", "4": "종료"})
     data = with_document_labels(holding(own, coded()))

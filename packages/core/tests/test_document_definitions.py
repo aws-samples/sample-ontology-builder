@@ -662,6 +662,137 @@ def test_one_definition_counted_either_way_is_one_meaning():
     assert document_terms(with_held(snapshot([genres]), rows, names), question) == []
 
 
+def _stay(
+    document: str = "desk", segment: int = 3, meaning: str = "", **read
+) -> DocumentDefinition:
+    """What a document says of a late stay, and the structure it was read as."""
+    return DocumentDefinition(
+        word="늦은 숙박",
+        meaning=meaning or "늦은 숙박은 정오가 지나 나간 숙박이다.",
+        document_id=document,
+        document_name=f"{document}.md",
+        citations=[f"document:{document}#analysis-1/segment-{segment}"],
+        usable=True,
+        structure=StructuredDefinition(mapped=True, table="inn.stay", **read).model_dump(
+            mode="json"
+        ),
+    )
+
+
+STAYS = table(
+    "inn.stay",
+    [
+        column("stay_id", "string", "identifier"),
+        column("booking_no", "string", "identifier"),
+        column("out_cd", "string", "code", values=["L", "N"]),
+        column("view", "string", "code", label="전망", values=["Garden", "Sea"]),
+    ],
+)
+LATE = [cond("inn.stay", "out_cd", "L")]
+HOW_MANY = "늦은 숙박은 몇 건이야?"
+
+
+def test_what_a_reading_names_beside_what_it_counts_tells_no_two_meanings_apart():
+    """2026-12-24: a class said once as a definition and once as a rule that puts its rows in
+    it, and a definition whose sentence names the column's codes too, were each read as two,
+    and the word with neither."""
+    from core.knowledge.definition_structure import CodeLabel
+    from core.query.definition_choice import document_terms
+
+    said = _stay(aggregation="count", conditions=LATE)
+    rule = _stay(
+        meaning="정오 뒤에 나가면 늦은 숙박으로 적는다.",
+        aggregation="count",
+        conditions=LATE,
+        assigns="늦은 숙박",
+    )
+    labels = [
+        CodeLabel(table="inn.stay", column="out_cd", value=v, label=m)
+        for v, m in (("L", "늦음"), ("N", "제때"))
+    ]
+    named = _stay(aggregation="count", conditions=LATE, code_labels=labels)
+    for other in (rule, named):
+        [term] = document_terms(with_held(snapshot([STAYS]), said, other), HOW_MANY)
+        assert "out_cd = L" in term.meaning and "count(*)" in term.meaning
+    # Nor two options of a question back, where they conflict with one metric.
+    counts = MetricKnowledge(
+        id="late",
+        name="late",
+        label="늦은 숙박 수",
+        table="inn.stay",
+        aggregation="count",
+        target_column=None,
+        time_column=None,
+    )
+    data = snapshot([STAYS], metrics=[counts])
+    each = [d.model_copy(update={"usable": False, "metrics": ["late"]}) for d in (said, named)]
+    asking = definition_choice(with_held(data, *each), counted("late"), HOW_MANY)
+    assert asking is not None and len(asking.options) == 2
+
+
+def test_what_one_passage_says_of_a_word_in_two_structures_is_given_in_its_words():
+    """2026-12-24: one sentence said what a late stay is, the next that the rooms of one
+    booking count once; each read as a structure, the question was given neither."""
+    from core.query.definition_choice import document_terms, used_definition_notes
+
+    said = _stay(aggregation="count", conditions=LATE)
+    once = {"aggregation": "count_distinct", "column": "booking_no", "conditions": LATE}
+    how = "한 예약의 방이 여럿이면 늦은 숙박 한 건으로 센다."
+    data = with_held(snapshot([STAYS]), said, _stay(meaning=how, **once))
+    [term] = document_terms(data, HOW_MANY)
+    assert said.meaning in term.meaning and how in term.meaning
+    assert "카탈로그로" not in term.meaning  # neither structure is chosen
+    assert [n.code for n in used_definition_notes(data, HOW_MANY)] == [
+        "figure.document_definition_used"
+    ]
+    # Another passage, or another document (its words the same too), means another thing.
+    for other in (_stay(segment=9, meaning=how, **once), _stay("tour", **once)):
+        assert document_terms(with_held(snapshot([STAYS]), said, other), HOW_MANY) == []
+
+
+def test_a_rule_that_puts_more_rows_in_a_words_class_is_said_with_its_definition():
+    """Wherever its document says it: a stay of no code is a late one too."""
+    from core.query.definition_choice import document_terms
+
+    said = _stay(aggregation="count", conditions=LATE)
+    none = _stay(
+        segment=8,
+        meaning="나간 시각이 비어 있으면 늦은 숙박으로 본다.",
+        aggregation="count",
+        conditions=[cond("inn.stay", "out_cd", "", op="is null")],
+        assigns="늦은 숙박",
+    )
+    [term] = document_terms(with_held(snapshot([STAYS]), none, said), HOW_MANY)
+    # In the document's order, whichever is held first.
+    assert f"{said.meaning} {none.meaning}" in term.meaning
+
+
+def test_a_list_that_calls_its_codes_by_themselves_says_which_column_the_word_is():
+    """Beside their column such names say nothing, and the question was not told what the
+    document calls it. One that names them otherwise is shown there, and is no term."""
+    from core.knowledge.definition_structure import CodeLabel
+    from core.query.definition_choice import document_terms, read_as_term
+
+    def listing(**names: str) -> DocumentDefinition:
+        labels = [
+            CodeLabel(table="inn.stay", column="view", value=v, label=m) for v, m in names.items()
+        ]
+        return _stay(code_labels=labels).model_copy(update={"word": "바라보는 쪽"})
+
+    question = "바라보는 쪽마다 숙박 건수는?"
+    plain, naming = listing(Sea="sea", Garden="Garden"), listing(Sea="바다", Garden="정원")
+    [term] = document_terms(with_held(snapshot([STAYS]), plain), question)
+    assert "이 말은 수치가 아니라 컬럼 view(전망)의 값" in term.meaning
+    assert [(r.table, r.column) for r in term.refers] == [("inn.stay", "view")]
+    assert document_terms(with_held(snapshot([STAYS]), naming), question) == []
+    assert read_as_term(plain) and not read_as_term(naming)
+    # Two columns are two meanings of the word.
+    other = plain.model_copy(deep=True)
+    for label in other.structure["code_labels"]:
+        label["column"] = "out_cd"
+    assert document_terms(with_held(snapshot([STAYS]), plain, other), question) == []
+
+
 def test_a_code_list_finds_the_table_by_its_values_whatever_the_words() -> None:
     """A handbook's "evening state" is a daily column the catalog calls by a code: the column
     holding nothing outside the list finds its table. One holding a value outside it, one of a

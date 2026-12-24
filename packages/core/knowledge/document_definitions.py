@@ -13,7 +13,7 @@ the catalog whole: said beside an answer, never asked).
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, Field, PrivateAttr
 
@@ -958,21 +958,74 @@ def _language_of(labels: Iterable[str]) -> str | None:
     return found.most_common(1)[0][0] if found else None
 
 
-# What the documents call a code: (document, name) of each, in the order they are held.
-_CodeNames = list[tuple[str, str]]
+class _CodeName(NamedTuple):
+    """What one document calls a code: its words of it, and the name shown beside it."""
+
+    document: str
+    says: str
+    shown: str
+
+
+# What the documents call a code, in the order they are held.
+_CodeNames = list[_CodeName]
+
+
+def _names_given(
+    held: Iterable[DocumentDefinition],
+) -> tuple[dict[tuple[str, str], dict[str, _CodeNames]], dict[tuple[str, str, str], list[str]]]:
+    """What each document calls each code of a column, by (table, column) and code; and the
+    other names the documents call it by, read beside its label (so a question saying 본점
+    finds 강남점's code) and shown as the label alone. Of what one document says of a code,
+    the name its list of the codes gives it ("Checked out") comes before what the definition
+    of a word says of its rows ("the guest has left and the bill is paid"), and either before
+    the code itself said again (2026-12-24: whichever was held first was its name). A code its
+    list calls by itself is shown so, what a definition says of it its meaning alone."""
+    from core.knowledge.definition_structure import StructuredDefinition
+
+    best: dict[tuple[str, str], dict[str, dict[str, tuple[bool, bool, str]]]] = {}
+    called: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    itself: set[tuple[tuple[str, str], str, str]] = set()
+    for d in held:
+        if not d.structure:
+            continue
+        by = d.document_name or d.document_id
+        labels = StructuredDefinition.model_validate(d.structure).code_labels
+        of = Counter((c.table, c.column) for c in labels)
+        for c in labels:
+            place = (c.table, c.column)
+            again = c.label.strip().casefold() == c.value.strip().casefold()
+            if again and of[place] > 1:
+                itself.add((place, c.value, by))
+            names = best.setdefault(place, {}).setdefault(c.value, {})
+            name = (again, of[place] == 1, c.label)
+            if by not in names or name[:2] < names[by][:2]:
+                names[by] = name
+            others = called[(*place, c.value)]
+            others += [a for a in c.aliases if a not in others]
+    given = {
+        place: {
+            value: [
+                _CodeName(by, says, value if (place, value, by) in itself else says)
+                for by, (_, _, says) in names.items()
+            ]
+            for value, names in found.items()
+        }
+        for place, found in best.items()
+    }
+    return given, called
 
 
 def _told_apart(names: _CodeNames) -> _CodeNames:
     """The names documents give one code, those only that say another thing than the first:
     not its words with more or fewer of them ("승인", "승인 완료"), nor another language's."""
     kept: _CodeNames = names[:1]
-    for document, name in names[1:]:
-        said = "".join(name.casefold().split())
-        others = ["".join(n.casefold().split()) for _, n in kept]
+    for name in names[1:]:
+        said = "".join(name.says.casefold().split())
+        others = ["".join(n.says.casefold().split()) for n in kept]
         alike = any(said in o or o in said for o in others)
-        languages = {label_language(n) for _, n in kept}
-        if not alike and label_language(name) in {*languages, None}:
-            kept.append((document, name))
+        languages = {label_language(n.says) for n in kept}
+        if not alike and label_language(name.says) in {*languages, None}:
+            kept.append(name)
     return kept
 
 
@@ -1011,12 +1064,12 @@ def _with_aliases(label: str, aliases: list[str]) -> str:
 
 
 def _shown(names: _CodeNames) -> str:
-    return " / ".join(name for _, name in names)
+    return " / ".join(n.shown for n in names)
 
 
 def _documents(found: dict[str, _CodeNames]) -> str:
     """The documents that name a column's codes, as they are said."""
-    return ", ".join(dict.fromkeys(by for names in found.values() for by, _ in names))
+    return ", ".join(dict.fromkeys(n.document for names in found.values() for n in names))
 
 
 def _labels(
@@ -1027,10 +1080,11 @@ def _labels(
     """The labels of a column the catalog has none of, by the documents' names of its codes."""
     labels = {}
     for value, names in found.items():
-        each = _shown(names)
+        each = names[0].says
         if len(names) > 1:
-            each = " / ".join(f"{name} ({by})" for by, name in names)
-        meaning = _with_aliases(each, called[(*place, value)])
+            each = " / ".join(f"{n.says} ({n.document})" for n in names)
+        others = [a for a in called[(*place, value)] if a != names[0].says]
+        meaning = _with_aliases(each, others)
         labels[value] = ValueLabel(meaning=meaning, display=_shown(names))
     return labels
 
@@ -1065,25 +1119,10 @@ def with_document_labels(snapshot: KnowledgeSnapshot, question: str = "") -> Kno
     JSON column's field are kept on the column for the field (_field_labels): its own column
     where the knowledge is read by its fields (json_columns.field_column), and its entry in
     the column's `json_fields` where SQL is written over them."""
-    from core.knowledge.definition_structure import StructuredDefinition
     from core.knowledge.forms import question_language
 
     # (A runner's knowledge may be none: a question it cannot answer.)
-    held: list[DocumentDefinition] = getattr(snapshot, "_document_definitions", None) or []
-    given: dict[tuple[str, str], dict[str, _CodeNames]] = {}
-    # code -> the other names the documents call it by: read beside its label (meaning),
-    # so a question saying 본점 finds 강남점's code; shown as the label alone.
-    called: dict[tuple[str, str, str], list[str]] = defaultdict(list)
-    for d in held:
-        if not d.structure:
-            continue
-        by = d.document_name or d.document_id
-        for c in StructuredDefinition.model_validate(d.structure).code_labels:
-            names = given.setdefault((c.table, c.column), {}).setdefault(c.value, [])
-            if by not in {document for document, _ in names}:
-                names.append((by, c.label))
-            others = called[(c.table, c.column, c.value)]
-            others += [a for a in c.aliases if a not in others and a != names[0][1]]
+    given, called = _names_given(getattr(snapshot, "_document_definitions", None) or [])
     if not given:
         return snapshot
     _labels_of_the_concept(snapshot, given, called)

@@ -15,7 +15,6 @@ comparison is pending: then the answer says a document defines the word too
 (document_definition_notes).
 """
 
-import json
 import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
@@ -25,7 +24,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from core.knowledge.definition_structure import StructuredDefinition, described
+from core.knowledge.definition_structure import StructuredDefinition, described, places_of
 from core.knowledge.document_definitions import (
     FORMULA_NAME,
     DocumentDefinition,
@@ -224,10 +223,8 @@ def definition_choice(
         # One option per definition: two read as one structure are one.
         distinct: dict[str, DocumentDefinition] = {}
         for d in confirmed:
-            # What a reading left out as no condition is no part of what it counts.
-            counted = {k: v for k, v in (d.structure or {}).items() if k != "left_out"}
-            key = json.dumps(counted, sort_keys=True) if counted else _norm(d.meaning)
-            distinct.setdefault(key, d)
+            read = StructuredDefinition.model_validate(d.structure) if d.structure else None
+            distinct.setdefault(_way(snapshot, read) if read else _norm(d.meaning), d)
         meanings = list(distinct.values())[:_DOCUMENTS_SHOWN]
         # One option per answer: metrics of one structure are one.
         by_structure: dict[tuple[object, ...], MetricKnowledge] = {}
@@ -296,8 +293,10 @@ def _as_structured(
     from core.knowledge.definition_structure import StructuredDefinition
 
     # One of codes alone (its code_labels, no rows counted) is shown as value labels
-    # (with_document_labels), no term.
-    usable = [d for d in held if d.usable and d.structure and not _no_reading(d.structure)]
+    # (with_document_labels), no term; but where they name none, the word is its column.
+    usable = _counted(held) or [
+        d for d in held if d.usable and d.structure and _names_no_code(d.structure)
+    ]
     ways = {_way(snapshot, StructuredDefinition.model_validate(d.structure)) for d in usable}
     codes = [d.structure for d in held if d.usable and d.structure and _codes_alone(d.structure)]
     if len(ways) == 1 and all(_codes_within(c, usable[0].structure) for c in codes):
@@ -305,19 +304,29 @@ def _as_structured(
     return None
 
 
+def _counted(held: Sequence[DocumentDefinition]) -> list[DocumentDefinition]:
+    """Of a word's definitions, those whose structure says what the word is on the catalog."""
+    return [d for d in held if d.usable and d.structure and not _no_reading(d.structure)]
+
+
 def _way(snapshot: KnowledgeSnapshot, structure: StructuredDefinition) -> str:
     """The structure as it reads, one per row counted written either way (a count of the
     rows, a distinct count of its one-column key: compare's same row count): 2026-12-01, a
-    document's 주요 장르 written both ways was read as two definitions and dropped."""
+    document's 주요 장르 written both ways was read as two definitions and dropped. What it
+    names beside what it counts tells no two apart: the class a rule puts its rows in is the
+    word, and a code's name is its column's (with_document_labels). 2026-12-24: a class said
+    once as a definition and once as a rule was read with neither."""
     from core.knowledge.definition_structure import _counts_rows, structure_key
 
+    is_column = "" if structure.aggregation else str(places_of(structure))
+    structure = structure.model_copy(update={"assigns": "", "code_labels": []})
     if (
         structure.table
         and structure.aggregation
         and _counts_rows(snapshot, structure.table, structure.aggregation, structure.column)
     ):
         structure = structure.model_copy(update={"aggregation": "count", "column": None})
-    return structure_key(structure)
+    return structure_key(structure) + is_column
 
 
 def _codes_within(codes: dict[str, Any], reading: dict[str, Any] | None) -> bool:
@@ -349,6 +358,15 @@ def _codes_alone(structure: dict[str, Any]) -> bool:
     aggregation): a code list, not a rule a question is read with."""
     return bool(structure.get("code_labels")) and not (
         structure.get("table") and structure.get("aggregation")
+    )
+
+
+def _names_no_code(structure: dict[str, Any]) -> bool:
+    """A code list that calls each code by itself ("a view is one of Sea, Garden"): beside
+    its column it says nothing (shown_values.column_labels), nor which column the word is."""
+    return _codes_alone(structure) and all(
+        str(c["value"]).strip().casefold() == str(c.get("label", "")).strip().casefold()
+        for c in structure["code_labels"]
     )
 
 
@@ -441,16 +459,16 @@ def _formula_reading(
     """_formulas apart: those of the words the question says, and those found in their
     words after."""
     held: list[DocumentDefinition] = snapshot._document_definitions
-    every = [d for d in held if _read_in_words(d)]
-    if not every:
-        return [], []
     found: list[DocumentDefinition] = []
     words: set[str] = set()
     for word, defined in _held_by_word(snapshot, question):
-        if (stated := as_stated([d for d in defined if d in every], held)) is not None:
+        if (stated := _in_words(snapshot, defined)) is not None:
             found.append(stated)
             words.add(word)
     said = len(found)
+    every = [d for d in held if _read_in_words(d)] if found else []
+    if not every:
+        return found, []
     canon, names = canonical(snapshot), concept_names(snapshot)
     for _ in range(FORMULA_DEPTH):
         meanings = " ".join(d.meaning for d in found)
@@ -475,6 +493,27 @@ def _read_in_words(d: DocumentDefinition) -> bool:
     return bool(d.named or d.read_as_words) and not d.usable and not d.structure
 
 
+def _in_words(
+    snapshot: KnowledgeSnapshot, defined: Sequence[DocumentDefinition]
+) -> DocumentDefinition | None:
+    """What the definitions of a word say together, given as its document's words: of those
+    read so (_read_in_words), and of those read as structures where they are more than one and
+    one document says them as one (as_stated). Each hid the other, and a question saying the
+    word was given nothing its document says of it (2026-12-24: one sentence says what a late
+    stay is, the next that the rooms of one booking count once). Two documents' are not one,
+    however alike their words: each means its own columns (_usable)."""
+    held: list[DocumentDefinition] = snapshot._document_definitions
+    if _counted(defined) and _as_structured(snapshot, defined) is None:
+        # A code list of the word is one more thing said of it, a route rule is not.
+        said = [
+            d for d in defined if read_as_term(d) or (d.usable and _codes_alone(d.structure or {}))
+        ]
+        one = len({d.document_id for d in said}) == 1
+        if one and (stated := as_stated(said, held)) is not None:
+            return stated.model_copy(update={"usable": False, "structure": None})
+    return as_stated([d for d in defined if _read_in_words(d)], held)
+
+
 def as_stated(
     defined: Sequence[DocumentDefinition], every: Sequence[DocumentDefinition] = ()
 ) -> DocumentDefinition | None:
@@ -485,7 +524,8 @@ def as_stated(
     all of them: held as two, each hid the other, and a question naming a figure its glossary
     writes whole was answered that no document defines it (2026-12-23). So is what several
     passages of it say, where its calculation was read of all of them as one (_read_as_one),
-    those of `every` definition that say the word by a structure among them."""
+    those of `every` definition that say the word by a structure among them; and a rule that
+    puts more rows in the word's class ("one of no channel is a walk-in"), wherever it is said."""
     if not defined:
         return None
     first = defined[0]
@@ -493,7 +533,9 @@ def as_stated(
         return first
     if len({d.document_id for d in defined}) > 1:
         return None
-    return together(defined) if one_passage(defined) or _read_as_one(defined, every) else None
+    own = [d for d in defined if not (d.structure or {}).get("assigns")]
+    as_one = not own or one_passage(own) or _read_as_one(defined, every)
+    return together(defined) if as_one else None
 
 
 def _read_as_one(
@@ -637,7 +679,7 @@ def referred(snapshot: KnowledgeSnapshot, spec: BaseModel | None) -> list[Docume
         structured = _as_structured(snapshot, held)
         # One of a structure is computed by id only where its calculation is held too.
         by_id = structured is not None and structured.calculation and structured.calculation.held
-        words = None if by_id else as_stated([d for d in held if _read_in_words(d)], held)
+        words = None if by_id else _in_words(snapshot, held)
         if (d := words or structured) is not None:
             found.append(d)
     return found
@@ -808,6 +850,8 @@ def _refers(structure: StructuredDefinition, *, earlier: bool = False) -> list[T
         each = {(structure.table or "", column) for _, column in each}
     else:
         each |= {(c.table, c.column) for r in structure.related_rows for c in r.conditions}
+    if not each and structure.aggregation is None and not earlier:
+        each = set(places_of(structure))
     if not each and structure.table:
         return [TermRef(table=structure.table)]
     return [TermRef(table=table, column=column) for table, column in sorted(each)]
@@ -1276,7 +1320,8 @@ def read_as_term(d: DocumentDefinition) -> bool:
     saying its word is asked which definition it means (definition_choice)."""
     if d.usable:
         structure = d.structure or {}
-        return bool(d.members) or (bool(structure) and not _no_reading(structure))
+        said = not _no_reading(structure) or _names_no_code(structure)
+        return bool(d.members) or (bool(structure) and said)
     return bool(d.named or d.read_as_words) and not d.structure
 
 

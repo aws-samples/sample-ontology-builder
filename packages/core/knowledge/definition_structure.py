@@ -310,15 +310,26 @@ def described(
     parts += [
         f"{r.table}의 행이 {'없음' if r.absent else '있음'}{of(r)}" for r in definition.related_rows
     ]
-    figure = f"{definition.aggregation}({definition.column or '*'})"
+    figure = f"수치는 {definition.aggregation}({definition.column or '*'})"
+    if definition.aggregation is None and not earlier:
+        held = ", ".join(column(t, name) for t, name in places_of(definition))
+        figure = f"이 말은 수치가 아니라 컬럼 {held}의 값" if held else "수치는 정하지 않음"
     # What the definition says beside, that a reader could take for one more condition.
     beside = [f"“{p.words}”" for p in definition.left_out if p.what not in ("remark", "each_of")]
     return (
         f"{table}의 행 중 "
         + (" 그리고 ".join(parts) or "모든 행")
-        + f"; 수치는 {figure}"
+        + f"; {figure}"
         + (f"; 조건으로 쓰지 않은 말: {', '.join(beside)}" if beside else "")
     )
+
+
+def places_of(definition: StructuredDefinition) -> list[tuple[str, str]]:
+    """The columns the word of a structure that counts nothing is: the one it reads, else those
+    whose values it lists."""
+    if definition.table and definition.column:
+        return [(definition.table, definition.column)]
+    return list(dict.fromkeys((c.table, c.column) for c in definition.code_labels))
 
 
 def catalog_text(
