@@ -184,6 +184,30 @@ def test_a_value_of_a_list_is_read_on_the_column_the_list_is_of():
     assert found["Rarely"].structure["left_out"][0] == left("less than once a year", "usual")
 
 
+def test_a_value_read_to_its_code_that_still_lacks_a_condition_is_its_words():
+    """Its own reading had the list's code and said more is needed: the list says nothing of
+    that, and the figure would count what the document leaves out."""
+    weekly = said("definition", "Weekly", "Comes each week; those of the staff do not count.")
+    rest = left("those of the staff do not count", "condition")
+    for own in (
+        of("visits", "Weekly"),
+        of("visits", ["Weekly", "Monthly"], "in"),
+        of("visits", "Monthly"),
+    ):
+        part = counted(own, mapped=False, unmapped=[rest["words"]], left_out=[rest])
+        found, _ = registered({"Visit rhythm": LIST, "Weekly": part}, LISTED, weekly)
+        assert not found["Weekly"].usable and found["Weekly"].partial["left_out"] == [rest]
+    # What else it says of them is no condition of the figure.
+    usual = left("comes with a friend", "usual")
+    part = counted(of("visits", "Weekly"), mapped=False, unmapped=["?"], left_out=[usual])
+    found, _ = registered({"Visit rhythm": LIST, "Weekly": part}, LISTED, weekly)
+    assert found["Weekly"].usable
+    # Read to another column's code, what it lacked is what the list says.
+    part = counted(of("logins", "Weekly"), mapped=False, unmapped=["?"], left_out=[rest])
+    found, _ = registered({"Visit rhythm": LIST, "Weekly": part}, LISTED, weekly)
+    assert found["Weekly"].structure["conditions"] == [of("visits", "Weekly")]
+
+
 def test_a_value_with_a_limit_of_its_own_or_out_of_the_lists_passage_is_read_as_it_was():
     limit = counted(of("nights", "7", ">="))
     logins = counted(of("logins", "Weekly"))

@@ -72,12 +72,17 @@ def _code(listed: DocumentDefinition | None, written: str) -> CodeLabel | None:
 def _as_code(
     d: DocumentDefinition, code: CodeLabel, called: Mapping[tuple[str, str, str], set[str]]
 ) -> StructuredDefinition | None:
-    """The definition of a value read as the rows of its code; None where it is (of_their_lists)
-    or where it is read by more than a value called so (`called`: by the documents)."""
+    """The definition of a value read as the rows of its code; None where it is (of_their_lists),
+    where it is read by more than a value called so (`called`: by the documents), or where its
+    own reading had that column and still lacked a condition: the list says nothing of it."""
     if d.terms or d.formula:
         return None
     if d.structure is None:
-        parts = StructuredDefinition.model_validate(d.partial or {"mapped": False}).left_out
+        own = StructuredDefinition.model_validate(d.partial or {"mapped": False})
+        had = {(c.table, c.column) for c in own.conditions if c.op in ("=", "in")}
+        parts = own.left_out
+        if (code.table, code.column) in had and any(p.what == "condition" for p in parts):
+            return None
         return StructuredDefinition(
             mapped=True,
             table=code.table,
