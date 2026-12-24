@@ -52,6 +52,7 @@ from core.query.spec_attempt import read_held
 from core.query.spec_edit import SpecEdit
 
 UNSETTLED, CONSTANT = "held.rows_unsettled", "held.rows_constant"
+BESIDE = "held.beside_unsettled"
 AT = datetime(2026, 7, 1, tzinfo=UTC)
 
 MACHINES = table(
@@ -1040,7 +1041,8 @@ def test_a_condition_of_the_whole_question_stays_with_the_figures_beside(by_line
 @pytest.mark.parametrize(
     ("label", "question", "repairs"),
     [
-        ("수리 건수", "수리 건수와 재작업률은?", 8),
+        # The term is the rate's own, and nothing says whether it is of the repairs too.
+        ("수리 건수", "수리 건수와 재작업률은?", BESIDE),
         ("재작업 건수", "재작업률과 그 건수는?", 2),
         ("건수", "재작업 건수와 재작업률은?", 2),
         ("건수", "재작업한 수리의 건수와 재작업률은?", 2),
@@ -1048,21 +1050,26 @@ def test_a_condition_of_the_whole_question_stays_with_the_figures_beside(by_line
 )
 def test_a_term_of_the_whole_question_goes_where_it_is_said(label, question, repairs):
     asked = spec(count(label), ref(RATE), used_terms=["재작업"])
-    [row] = told(world(RATE), asked, question)
-    assert row[:2] == (repairs, 0.25)
+    found = told(world(RATE), asked, question)
+    assert found == repairs if repairs == BESIDE else found[0][:2] == (repairs, 0.25)
 
 
 def test_the_terms_left_of_the_whole_questions_are_each_there_once():
-    asked = spec(count("n"), ref(RATE), used_terms=["재작업", "일라인"])
+    asked = spec(count("재작업 n"), ref(RATE), used_terms=["재작업", "일라인"])
     read = read_held(world(RATE), asked, ALONE, may_send_back=True)
-    assert read.spec.used_terms == ["일라인"]
+    assert (read.spec.used_terms, read.spec.measures[0].used_terms) == (["일라인"], ["재작업"])
 
 
 def test_two_terms_one_figures_label_says_both_go_there():
-    asked = spec(count("완료 재작업 건수"), ref(RATE), ref(PER_DONE), used_terms=["재작업", "완료"])
-    question = "재작업률과 완료 건당 시간, 그 건수는?"
-    [row] = told(world(RATE, PER_DONE), asked, question)
-    assert row[:3] == pytest.approx((2, 0.25, 32 / 6), abs=5e-4)
+    share = definition("83", "완료비중", count("d", DONE), count("n"))  # 6/8
+    both = {"used_terms": ["재작업", "완료"]}
+    of_both, question = count("완료 재작업 건수"), "재작업률과 완료비중, 그 건수는?"
+    view = world(RATE, share)
+    named = [ref(RATE, "완료 중 재작업률"), ref(share, "재작업 중 완료비중")]
+    [row] = told(view, spec(of_both, *named, **both), question)
+    assert row[:3] == pytest.approx((2, 1 / 3, 1.0), abs=5e-4)
+    # Of the one definition, whether it is of the other's term too is not said.
+    assert told(view, spec(of_both, ref(RATE), ref(share, "y"), **both), question) == BESIDE
 
 
 @pytest.mark.parametrize(
@@ -1164,16 +1171,10 @@ def test_a_condition_is_not_moved_to_a_figure_that_would_be_another_by_it():
     assert told(view, spec(per, ref(RATE), filters=[L1]), OF_THEM)[0][:2] == (3.0, 0.4)
     divided = hours("시간") | {"divide_by": "plant.repairs.n"}
     assert told(view, spec(divided, ref(RATE), filters=[REWORK]), OF_THEM) == CONSTANT
-    # Said in the definition's name alone it is the definition's, but where a label says it.
-    named = "건당 시간과 재작업률은?"
-    assert told(view, spec(per, ref(RATE), used_terms=["재작업"]), named)[0][:2] == (4.0, 0.25)
-    labelled = spec(per | {"label": "재작업 건당 시간"}, ref(RATE), used_terms=["재작업"])
-    assert told(view, labelled, named) == CONSTANT
-    # One that is not moved narrows both; the definition's own beside it is left out all the same.
-    of_line = definition("82", "일라인재작업률", count("r", REWORK), count("n"))
-    asked = spec(per | {"label": "일라인 건당 시간"}, ref(of_line), used_terms=["일라인", "재작업"])
-    found = told(world(of_line, view=per_repair()), asked, "건당 시간과 일라인재작업률은?")
-    assert found[0][:2] == (3.0, 0.4)
+    # Said in the definition's name alone it is the definition's, and may be the metric's.
+    for label in ("건당 시간", "재작업 건당 시간"):
+        asked = spec(per | {"label": label}, ref(RATE), used_terms=["재작업"])
+        assert told(view, asked, "건당 시간과 재작업률은?") == CONSTANT
 
 
 @pytest.mark.parametrize("op", ["change_rate", "previous", "moving_average"])
@@ -1454,8 +1455,8 @@ def test_rows_of_a_value_and_of_none():
         ("date", str, (0.5, 4 / 6, 0.5)),
         # A day is every time of it.
         ("timestamp", lambda day: datetime(day.year, day.month, day.day, 9, 30), (0.5, 4 / 6, 0.5)),
-        # A day written as text is compared by nothing here but itself.
-        ("string", str, (0.5, UNSETTLED, UNSETTLED)),
+        # A day written as text is that day, where every value known of it is one.
+        ("string", str, (0.5, 4 / 6, 0.5)),
     ],
 )
 def test_days_by_how_they_are_kept(type_, written, answers):

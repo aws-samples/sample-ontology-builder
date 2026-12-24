@@ -746,18 +746,19 @@ def _beside_names(
     snapshot: KnowledgeSnapshot, spec: QuerySpec, question: str
 ) -> list[TermKnowledge]:
     """The defined concepts the question's words hold (_said_in), but for those said in the
-    names of the documents' calculations `spec` refers to alone ("재작업" of "재작업률")."""
+    names of the documents' calculations `spec` refers to alone, and counted by these already
+    ("재작업" of "재작업률")."""
     from core.query.held import held_in
     from core.query.plan.held import referenced
-    from core.query.restated_rows import NamesSaid
+    from core.query.restated_rows import names_own
 
     said = _said_in(snapshot, question)
     held = held_in(snapshot) if said else {}
     counted = [d for i in referenced(spec) if (d := held.get(i)) and d.kind == "measures"]
     if not counted:
         return said
-    names = NamesSaid(snapshot, counted, question)
-    return [t for t in said if not names.alone_says(t, counted)]
+    own = names_own(snapshot, held, counted, question, said)
+    return [t for t in said if t not in own]
 
 
 def with_definitions(

@@ -584,7 +584,17 @@ SPEC = {
         "정의를 다시 알려 주세요."
     ),
     # What is said beside a document's calculation that asks for either of two numbers, or
-    # for one that is the same whatever the data hold (query/restated_rows.py).
+    # for one that is the same whatever the data hold; or of the whole question, and may be
+    # the calculation's alone (query/restated_rows.py).
+    "held.beside_unsettled": (
+        "'{said}'은(는) '{term}'의 정의에 이미 든 말이라, 함께 물은 {measures}도 '{said}'인 것만 "
+        "세는지 정하지 못했습니다. {measures}을(를) 전체로 셀지, '{said}'인 것만 셀지 알려 주세요."
+    ),
+    "held.name_unsettled": (
+        "'{said}'은(는) '{term}'의 이름에 든 말이지만 그 정의의 계산에는 '{said}'의 조건이 없어, "
+        "무엇을 셀지 정하지 못했습니다. 정의 그대로 셀지, '{said}'의 조건에 맞는 것만 셀지 알려 "
+        "주세요."
+    ),
     "held.rows_constant": (
         "'{term}'을(를) {conditions}인 행만으로 세면 데이터와 상관없이 늘 같은 값이 되어 답하지 "
         "않았습니다. 정의 그대로 셀지, 다른 조건으로 좁힐지 알려 주세요."

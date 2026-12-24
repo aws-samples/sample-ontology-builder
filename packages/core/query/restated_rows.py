@@ -12,13 +12,21 @@ the rows it keeps, never by how it is written:
 - the rows the question is about ("the rework rate of line L1"): every figure is held to it,
   the numerator's and the denominator's alike (plan/held._counted_on).
 
-It is read so:
+The rows a figure counts are those its own conditions keep and those its number chooses: the
+average of 1 where reworked, else 0, is the count of the reworked over the count of all
+(`_Reader.made`, row_numbers.py). It is read so:
 
 1. A term (`used_terms`) the question says only as a part of the definition's name ("재작업"
-   in "재작업률은?") is the definition's, whichever figure has it: the name says what the
-   document defined, not a second condition. Found by the names a definition and a term go
-   by, in any language, and no other words; where the question names no definition (a
-   follow-up), or says the term outside of the name too, it is read as any condition is.
+   in "재작업률은?") is read by what the calculation counts of its rows (`_Reader.part`). Where a
+   figure counts rows of the term alone, and another does not, it is the definition's own: the
+   name says what the document defined, not a second condition. Where every figure does, it
+   takes nothing away, and stays. Where none does, the calculation does not say what the person
+   defined, and it narrows as any condition does ("고객", no test account, of "고객 이탈률"),
+   but where the figures count rows apart and not each is called by it: it may be what the
+   document counts by another column ("신규 고객 비율", by the day they joined), and it is sent
+   back. Found by the names a definition and a term go by, in any language, and no other words;
+   where the question names no definition (a follow-up), or says the term outside of the name
+   too, it is read as any condition is.
 2. A condition that reads a column the figures are told apart by is compared by the kinds of
    rows the knowledge says there may be (`_Reader.always`): each value of each column the
    conditions tell apart. Where the definition is a share (the ratio of one count, or sum, on
@@ -28,8 +36,8 @@ It is read so:
    otherwise (a sum of the reworked over a count of all, one of two conditions, a
    difference), the same words ask for either number: it is sent back.
 3. Any other narrows. Not to nothing: where no row of a figure could be left, or both
-   figures of a share would count the same rows, the number is one whatever the data hold
-   (always 0, always 1), and it is sent back.
+   figures of a share would count the same rows, or one number of several is left to average,
+   the number is one whatever the data hold (always 0, always 1), and it is sent back.
 
 What the values do not tell is not guessed: "!= N" keeps the rows of no value and of a value
 not listed, which "= Y" does not, and "like Y%" those of a text beginning so, and the knowledge
@@ -39,22 +47,29 @@ back is written once more, told both readings; written so again it is refused, t
 what to settle.
 
 What the whole question says holds every figure of it to its rows, the definition's too: it is
-read as what is said beside is, but one that is the definition's own goes to the other figures
-of the question alone ("the repairs and the rework rate, of the reworked": 2, and 2 of 8), or
-is sent back where one of these would be another figure so (`_as_its_own`); and a number of
-its own it gives ("the hours per repair, of the reworked") is as it is written.
+read as what is said beside is, but
+
+- one that is the definition's own goes to the other figures of the question alone ("the
+  repairs and the rework rate, of the reworked": 2, and 2 of 8), or is sent back where one of
+  these would be another figure so (`_as_its_own`). A term said in the name alone goes to those
+  its words are said of, by their label or by the name of a definition that does not count by
+  it; where of one figure nothing says whether it is of the term, it is sent back, never lost
+  of it unsaid;
+- a number of its own it gives ("the hours per repair, of the reworked") is as it is written,
+  and so is one on a column nothing is known of.
 """
 
 import itertools
 import operator
 import re
-from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
-from core.knowledge.document_definitions import called, concept_names
+from core.analysis.interpret import Aggregation
+from core.knowledge.document_definitions import called, concept_names, said_at
 from core.knowledge.labels import labelled, note_names
 from core.knowledge.model import (
     DefinitionCondition,
@@ -63,14 +78,24 @@ from core.knowledge.model import (
     TermKnowledge,
 )
 from core.knowledge.semantics import _norm
-from core.query.defined_concepts import _SIGNS, _condition, _listed, _words, by_word, whole_of
-from core.query.definition_choice import definition_said_at
+from core.knowledge.sql import date_form, is_time
+from core.query.defined_concepts import (
+    _SIGNS,
+    _condition,
+    _listed,
+    _words,
+    by_word,
+    whole_of,
+)
+from core.query.definition_choice import definition_said_at, word_forms
 from core.query.document_held import document_id
 from core.query.held import HeldDefinition, held_in, tag_of
 from core.query.notes import Note, note
 from core.query.plan.held import canonical, decimal_of, expanded, other_number
 from core.query.plan.resolve_tables import candidate_paths
+from core.query.row_numbers import ONE, ZERO, numbers
 from core.query.spec import (
+    ColumnRef,
     Condition,
     ConditionTree,
     Expression,
@@ -98,22 +123,30 @@ _FIELDS: tuple[_Field, ...] = ("filters", "used_terms", "excluded_terms", "rows_
 
 # What is told, and what a person is told where it is written so again.
 UNSETTLED, CONSTANT = "held.rows_unsettled", "held.rows_constant"
+NAME, BESIDE = "held.name_unsettled", "held.beside_unsettled"
 
 
 @dataclass(frozen=True)
 class Unsettled:
     """What is said beside a reference (`at`) to a definition that is not read: the
-    conditions (`said`), and whether they leave the definition one number whatever the data
-    hold (`constant`), or ask for either of two."""
+    conditions (`said`), and why (`code`): they ask for either of two numbers, or leave the
+    definition one whatever the data hold, or are a word of its name its calculation does not
+    count by, or its own and may be of the figures `beside` it too, by their labels."""
 
     definition: HeldDefinition
     at: str
     said: str
-    constant: bool
+    code: str
+    beside: str = ""
 
-    @property
-    def code(self) -> str:
-        return CONSTANT if self.constant else UNSETTLED
+    def told(self) -> str:
+        if self.code == BESIDE:
+            of = f"정의 '{self.definition.term}'({self.at})"
+            return f"- '{self.said}': {of}, 옆 수치 {self.beside}"
+        return (
+            f'- {self.at}: {{"definition": "{self.definition.id}"}} '
+            f"('{self.definition.term}')와 {self.said}"
+        )
 
 
 @dataclass(frozen=True)
@@ -133,21 +166,17 @@ class RowsRead:
     def repair(self) -> str:
         """What the writer is told of each condition not read."""
         return "\n".join(
-            _TOLD[code].format(
-                said="\n".join(
-                    f'- {u.at}: {{"definition": "{u.definition.id}"}} '
-                    f"('{u.definition.term}')와 {u.said}"
-                    for u in self.unsettled
-                    if u.code == code
-                )
-            )
+            _TOLD[code].format(said="\n".join(u.told() for u in self.unsettled if u.code == code))
             for code in dict.fromkeys(u.code for u in self.unsettled)
         )
 
     def refused(self) -> tuple[str, dict[str, Any]]:
         """What the person is told of the first, written so again."""
         first = self.unsettled[0]
-        return first.code, {"term": first.definition.term, "conditions": first.said}
+        said = {"said" if first.code in (NAME, BESIDE) else "conditions": first.said}
+        if first.code == BESIDE:
+            said["measures"] = first.beside
+        return first.code, {"term": first.definition.term, **said}
 
 
 _BOTH_READINGS = (
@@ -165,6 +194,20 @@ _TOLD = {
         f"[{CONSTANT}] 자료가 정한 계산을 id로 가리키면서 함께 쓴 조건의 행만 세면, 그 계산은 "
         "데이터와 상관없이 늘 같은 값이 됩니다(분자와 분모가 같은 행을 세거나 한쪽에 셀 행이 "
         "없습니다):\n{said}" + _BOTH_READINGS
+    ),
+    NAME: (
+        f"[{NAME}] 질문이 자료가 정한 계산의 이름 안에서만 말한 용어를 그 계산에 걸었는데, 정의의 "
+        "계산에는 이 조건이 없고 수마다 세는 행이 다릅니다. 정의의 이름일 뿐인지, 그 조건인 행만 "
+        "세라는 것인지 정할 수 없습니다:\n{said}\n정의 그대로의 수를 묻는 질문이면 그 용어를 "
+        "빼세요. 그 조건인 행만 세는 질문이면 용어를 빼고 그 조건을 filters에 쓰세요. 질문이 어느 "
+        "쪽인지 말하지 않으면 clarify로 물어보세요."
+    ),
+    BESIDE: (
+        f"[{BESIDE}] 질문 전체에 쓴 용어 가운데, 자료가 정한 계산이 이미 셈에 넣은 말이 있습니다. "
+        "그 계산은 정의대로 세므로, 옆 수치도 그 용어의 행만 세는지 정할 수 없습니다:\n{said}\n"
+        "질문 전체에서는 그 용어를 빼세요. 옆 수치도 그 용어의 행만 세는 것이면 그 수치의 "
+        "used_terms에 쓰고, 모든 행을 세는 것이면 쓰지 마세요. 질문이 어느 쪽인지 말하지 않으면 "
+        "clarify로 물어보세요."
     ),
 }
 
@@ -199,6 +242,7 @@ class Group:
 type Rows = Group | Test
 # One kind of row: each test, whether it keeps it.
 type Kind = Mapping[Test, bool]
+_EVERY = Group("all", ())
 
 
 def _keeps(rows: Rows, kind: Kind) -> bool:
@@ -228,6 +272,11 @@ def _each(rows: Rows) -> Iterator[Rows]:
             yield from _each(x)
     else:
         yield rows
+
+
+def _any_of(rows: Sequence[Rows]) -> tuple[Rows, ...]:
+    """The rows any of these keeps, as the conditions each of them meets."""
+    return tuple(_each(rows[0])) if len(rows) == 1 else (Group("any", tuple(rows)),)
 
 
 def _any_way(rows: Rows) -> Rows:
@@ -292,7 +341,7 @@ _WHOLE_NUMBERS = frozenset({"tinyint", "smallint", "int", "integer", "bigint"})
 _NUMBERS = frozenset({"decimal", "numeric", "double", "float", "real"})
 _TEXTS = frozenset({"string", "varchar", "char"})
 _SCALE = re.compile(r"\(\s*\d+\s*,\s*(\d+)\s*\)")
-_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+_DAY, _COMPACT = re.compile(r"\d{4}-\d{2}-\d{2}"), re.compile(r"(\d{4})(\d{2})(\d{2})")
 _TRUTHS = {"true": Decimal(1), "false": Decimal(0)}
 _COMPARES = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
 # A text no condition calls, after every one of them; what follows a text at once; and, that no
@@ -305,13 +354,15 @@ class _Values:
     """A column's values: how they are read (`kind`; none: by nothing here), the least a
     number of it moves by (`step`; none: by any), those listed, whether these are every one
     the table holds (`whole`), and whether the column is one of more than are listed
-    (`many`: a value a condition calls, or none does, is there to be met)."""
+    (`many`: a value a condition calls, or none does, is there to be met). `compact`: a day
+    is written with no sign between too (20260731)."""
 
     kind: Literal["text", "number", "day", "truth"] | None
     step: Decimal | None = None
     listed: frozenset[Any] = frozenset()
     whole: bool = False
     many: bool = False
+    compact: bool = False
 
     def read(self, text: str) -> Any | None:
         """A value written as the column's own: a text (a blank after it is none), a number
@@ -322,6 +373,8 @@ class _Values:
             return decimal_of(text)
         if self.kind == "truth":
             return _TRUTHS.get(text.strip().casefold())
+        if self.kind == "day" and self.compact:
+            text = _COMPACT.sub(r"\1-\2-\3", text)
         if self.kind == "day" and _DAY.fullmatch(text):
             try:
                 return Decimal(date.fromisoformat(text).toordinal())
@@ -445,13 +498,13 @@ def _written(pattern: str, between: str = "") -> str:
 
 def _values_of(table: TableKnowledge, name: str) -> _Values:
     """What the knowledge says of a column's values: none of a column it does not have, or
-    of one read by nothing here (a day written as text, an array)."""
+    of one read by nothing here (a month written as text, an array)."""
     column = next((c for c in table.columns if c.name == name), None)
     if column is None:
         return _Values(None)
     type_ = column.type.lower()
     base = type_.partition("(")[0].strip()
-    step = None
+    step, form = None, date_form(table, column)
     kind: Literal["text", "number", "day", "truth"] | None = None
     if base in _WHOLE_NUMBERS:
         kind, step = "number", Decimal(1)
@@ -461,18 +514,19 @@ def _values_of(table: TableKnowledge, name: str) -> _Values:
             step = Decimal(1).scaleb(-int(scale[1]))
     elif base == "boolean":
         kind = "truth"
-    elif base.startswith(("date", "timestamp")):
-        kind, step = "day", Decimal(1)
-    elif base in _TEXTS and column.role != "time":
+    elif base.startswith(("date", "timestamp")) or (base in _TEXTS and form is not None):
+        kind, step = "day", Decimal(1)  # a day written as text is compared as its day too
+    elif base in _TEXTS and not is_time(column):
         kind = "text"
-    plain = _Values(kind, step)
+    compact = form in ("compact_date", "iso_or_compact")
+    plain = _Values(kind, step, compact=compact)
     listed = frozenset(v for text in column.values if (v := plain.read(text)) is not None)
     # Values are listed where the profile read each of them: of a table it read, a column
     # with none listed holds more than a list.
     many = kind == "truth" or (
         not listed and (table.rows is not None or column.role == "measure" or kind == "day")
     )
-    return _Values(kind, step, listed, bool(listed) and listed_whole(table, name), many)
+    return _Values(kind, step, listed, bool(listed) and listed_whole(table, name), many, compact)
 
 
 def _met(test: Test, value: Any) -> bool:
@@ -499,15 +553,58 @@ def _like(pattern: str, text: str) -> bool:
 _OPPOSITE = {"!=": "=", "not in": "in", "not like": "like", "is not null": "is null"}
 
 
-@dataclass(frozen=True)
+# What a figure counts where it is the rows themselves.
+_ROWS = "rows"
+# What says which rows a figure counts, and what of them: read apart; anything else it says is
+# compared as it is.
+_COUNTED_BY = frozenset(
+    {"label", "decimals", "held", "narrowed", "stated", "table", *_FIELDS}
+    | {"aggregation", "column", "expression", "denominator_scope"}
+)
+# The aggregations of a number each row has.
+_OF_NUMBERS = frozenset(get_args(Aggregation)) - {"count", "count_distinct"}
+# What a concept the name of a definition says is of its calculation: all it counts is of it
+# already, or some; or none of it, which is then to narrow it, or (`either`) may be what the
+# name calls by another column.
+type _Part = Literal["all", "some", "none", "either"]
+
+
+@dataclass(eq=False)
 class _Figure:
-    """A figure of a definition: the table whose rows it counts, what it counts of them, the
-    conditions it counts them on, and those of these not every figure of it has."""
+    """A figure of a definition: the table whose rows it counts, what it counts or adds up of
+    them, the conditions it counts them on, and how many times each (`times`, of the first
+    rows it is of; None: by a number of its own). `apart`: those of its conditions not every
+    figure of the definition has."""
 
     start: str
     counts: Hashable
     own: tuple[Rows, ...]
-    apart: tuple[Rows, ...]
+    times: tuple[tuple[Rows, Decimal | None], ...]
+    apart: tuple[Rows, ...] = ()
+
+
+@dataclass(frozen=True, eq=False)
+class _Number:
+    """A number made of figures, or of numbers so made: by a derive's `op`; or the greatest,
+    the least or a middle one of constants (`op` that aggregation), one whatever the data hold
+    where the average of the constants is."""
+
+    op: str
+    of: tuple[_Number | _Figure, ...]
+
+
+def _figures(number: _Number | _Figure) -> list[_Figure]:
+    """Each figure a number is made of, once."""
+    if isinstance(number, _Figure):
+        return [number]
+    return list(dict.fromkeys(f for x in number.of for f in _figures(x)))
+
+
+def _counted(f: _Figure, kind: Kind) -> Decimal | None:
+    """How many times a figure counts a row (0: not at all), or None: by its own number."""
+    if not _keep_all(f.own, kind):
+        return ZERO
+    return next((times for rows, times in f.times if _keeps(rows, kind)), None)
 
 
 class _Reader:
@@ -522,6 +619,7 @@ class _Reader:
         self._names = note_names(snapshot)
         self._values: dict[tuple[str, str], _Values] = {}
         self._rows: dict[tuple[_Said, str], Rows | None] = {}
+        self._numbers: dict[str, _Number | _Figure] = {}
         self._to_look_at = _MOST_KINDS
 
     # As tests of a row of a table.
@@ -538,6 +636,10 @@ class _Reader:
         if said.field != "used_terms":
             return None
         return _listed(self.snapshot, self._terms, said.item)
+
+    def _words_of(self, said: _Said) -> list[str]:
+        term = self.term(said)
+        return [] if term is None else _words(term)
 
     def of_rows(self, said: _Said) -> bool:
         """Whether `said` is of rows at all: not a name of no concept people defined, as the
@@ -692,14 +794,24 @@ class _Reader:
 
     # Of a definition.
 
-    def figures(self, d: HeldDefinition) -> list[_Figure]:
-        counted = [m for m in d.measures if m.derive is None]
-        starts = [m.table or d.table for m in counted]
-        own = [
-            tuple(x for rows in self.every(_said_by(m), start) for x in _each(rows))
-            for m, start in zip(counted, starts, strict=True)
-        ]
-        several = len(set(starts)) > 1
+    def number(self, d: HeldDefinition) -> _Number | _Figure:
+        """The definition's own number, by its figures."""
+        if d.id not in self._numbers:
+            made: list[_Number | _Figure] = []
+            for m in d.measures:
+                of = [] if m.derive is None else [m.derive.of, m.derive.other]
+                parts = tuple(made[i] for i in of if i is not None)
+                made.append(
+                    self.made(m, m.table or d.table)
+                    if m.derive is None
+                    else _Number(m.derive.op, parts)
+                )
+            self._numbers[d.id] = made[-1]
+            self._tell_apart(_figures(made[-1]))
+        return self._numbers[d.id]
+
+    def _tell_apart(self, figures: Sequence[_Figure]) -> None:
+        several = len({f.start for f in figures}) > 1
 
         def has(rows: tuple[Rows, ...], x: Rows) -> bool:
             # A condition that is `x` by another writing too ("> 4" of a whole number, "5 or
@@ -708,15 +820,76 @@ class _Reader:
                 return _any_way(x) in map(_any_way, rows)
             return x in rows or any(self._same(x, y) for y in rows)
 
-        return [
-            _Figure(
-                start,
-                self.counts(m),
-                rows,
-                tuple(x for x in rows if not all(has(others, x) for others in own)),
-            )
-            for m, start, rows in zip(counted, starts, own, strict=True)
-        ]
+        for f in figures:
+            f.apart = tuple(x for x in f.own if not all(has(other.own, x) for other in figures))
+
+    def made(self, m: Measure, start: str) -> _Number | _Figure:
+        """A measure by the rows it counts, those its number chooses among them: the average
+        of 1 where reworked, else 0, is the count of the reworked over the count of all."""
+        own = tuple(x for rows in self.every(_said_by(m), start) for x in _each(rows))
+        e = m.expression
+        if e is None and m.column is not None:
+            e = Expression(column=ColumnRef(table=start, column=m.column))
+        # What else it says: another's rows are not counted as its are.
+        rest = repr(sorted(m.model_dump(exclude=_COUNTED_BY, exclude_defaults=True).items()))
+
+        def figure(
+            counts: Hashable,
+            conditions: Sequence[Rows] = (),
+            times: Sequence[tuple[Rows, Decimal | None]] = ((_EVERY, ONE),),
+        ) -> _Figure:
+            return _Figure(start, (counts, rest), (*own, *conditions), tuple(times))
+
+        table = self._tables.get(start)
+        if m.aggregation in ("count", "count_distinct"):
+            if table is not None and table.key_verified and table.key_columns == [m.column]:
+                return figure(_ROWS)  # the key of a table counted is its rows counted
+            if m.aggregation == "count" and m.column is None:
+                return figure(_ROWS)
+            if m.aggregation == "count":  # of a column, the rows it has a value on
+                valued = Condition(table=start, column=m.column, op="is not null")
+                return figure(_ROWS, [self._condition(valued, start)])
+        text = "" if e is None else e.model_dump_json(exclude_none=True)
+        as_written = figure((m.aggregation, text, m.denominator_scope))
+        if e is None or m.aggregation not in _OF_NUMBERS:
+            return as_written
+        parts = [(self._meeting(met, start), number) for met, number in numbers(e, self._listed)]
+        numbered = [(rows, number) for rows, number in parts if number is not None]
+        kinds = {number for _, number in numbered}
+        some = () if len(numbered) == len(parts) else _any_of([rows for rows, _ in numbered])
+        constant = not any(number.of for number in kinds)
+
+        def total(conditions: Sequence[Rows]) -> _Figure:
+            """The sum of the rows' numbers, by those not 0."""
+            added = [(rows, n) for rows, n in numbered if n.of or n.times]
+            of = {n.of for _, n in added}
+            counts = ("sum", *of) if len(of) == 1 and "" not in of else _ROWS
+            if len({n for _, n in added}) == 1:
+                among = () if len(added) == len(parts) else _any_of([rows for rows, _ in added])
+                return figure(counts, [*conditions, *among], [(_EVERY, added[0][1].times)])
+            each = [(rows, n.times if len(of) == 1 or not n.of else None) for rows, n in added]
+            return figure(counts, conditions, [*each, (_EVERY, ZERO)])
+
+        only = next(iter(kinds)) if len(kinds) == 1 else None
+        every = m.denominator_scope == "all_rows"
+        if m.aggregation == "sum":
+            return total(())
+        if only is not None and only.of and not every:
+            return figure((m.aggregation, only.of), some, [(_EVERY, only.times)])
+        if m.aggregation == "avg" or constant:
+            among = () if every else some
+            over = figure(_ROWS if constant or every else ("count", text), among)
+            op = "ratio" if m.aggregation == "avg" else m.aggregation
+            return _Number(op, (total(among), over))
+        return as_written
+
+    def _meeting(self, met: Iterable[tuple[Condition | ConditionTree, bool]], start: str) -> Rows:
+        conditions = [(self._condition(c, start), holds) for c, holds in met]
+        return Group("all", tuple(x if holds else Group("none", (x,)) for x, holds in conditions))
+
+    def _listed(self, c: ColumnRef) -> Collection[Decimal]:
+        known = self._of(c.table, c.column)
+        return known.listed if known.kind == "number" else ()
 
     def _same(self, x: Rows, y: Rows) -> bool:
         """Whether two conditions of one column keep the same rows, whatever a row holds."""
@@ -724,23 +897,43 @@ class _Reader:
             self.always(lambda kind: _keeps(x, kind) == _keeps(y, kind), (x, y))
         )
 
-    def counts(self, m: Measure) -> Hashable:
-        """What a figure computes of its rows, whichever they are. The key of a table counted
-        is its rows counted."""
-        said = m.model_dump(exclude={"label", "decimals", "held", "narrowed", "stated", *_FIELDS})
-        table = self._tables.get(m.table or "")
-        if (
-            table is not None
-            and m.aggregation in ("count", "count_distinct")
-            and table.key_verified
-            and table.key_columns == [m.column]
-        ):
-            said |= {"aggregation": "count", "column": None}
-        return repr(sorted(said.items()))
-
     def tells_apart(self, said: _Said, figures: Iterable[_Figure]) -> bool:
         """Whether `said` reads a column the figures are told apart by."""
         return any(_meet(_columns(self.every([said], f.start)), _columns(f.apart)) for f in figures)
+
+    def counted_already(self, said: _Said, own: Sequence[Rows], start: str) -> bool:
+        """Whether every row counted on `own` is of `said`."""
+        rows = self.every([said], start)
+        return bool(
+            self.always(lambda kind: not _keep_all(own, kind) or _keep_all(rows, kind), own, rows)
+        )
+
+    def of_already(self, m: Measure, said: _Said) -> bool:
+        """Whether a figure of the spec counts rows of `said` alone, by its definition or by
+        what it says itself."""
+        d = self.held.get(m.definition or "")
+        if d is not None and d.kind == "measures":
+            return self.part(d, said) == "all"
+        own = self.every(_said_by(m), m.table) if m.table is not None else []
+        return m.table is not None and self.counted_already(said, own, m.table)
+
+    def part(self, d: HeldDefinition, said: _Said) -> _Part:
+        """What a concept the definition's name says is of its calculation."""
+        figures = _figures(self.number(d))
+        within = [
+            self.counted_already(said, [*f.own, rows], f.start)
+            for f in figures
+            for rows, times in f.times
+            if times != ZERO
+        ]
+        if any(within):
+            return "all" if all(within) else "some"
+        words = self._words_of(said)
+        if any(f.apart for f in figures) and not all(
+            _says(m.label, words) for m in d.measures if m.derive is None
+        ):
+            return "either"
+        return "none"
 
     # In words.
 
@@ -818,29 +1011,22 @@ class _Read:
     constant: bool = False
 
 
-def _number(d: HeldDefinition, figures: Sequence[_Figure]) -> tuple[str, list[_Figure]]:
-    """How the definition's number is made (`derive`'s op; none: it is a figure counted) and of
-    which of its figures."""
-    last = len(d.measures) - 1
-    made = d.measures[last].derive
-    places = [last] if made is None else [i for i in (made.of, made.other) if i is not None]
-    # A figure's place among those counted: before it, those derived count nothing.
-    of = [figures[sum(m.derive is None for m in d.measures[:i])] for i in places]
-    return "" if made is None else made.op, of
+def _alike(number: _Number | _Figure) -> tuple[_Figure, _Figure] | None:
+    """The two figures a number is made of, where they count one thing, each on its rows."""
+    match number:
+        case _Number(of=(_Figure() as one, _Figure() as other)):
+            same = (one.start, one.counts) == (other.start, other.counts)
+            return (one, other) if same else None
+    return None
 
 
-def _share(d: HeldDefinition, figures: Sequence[_Figure]) -> tuple[_Figure, _Figure] | None:
-    """The two figures whose ratio the definition's number is, where they count one thing on
-    two sets of rows (the reworked, of the repairs)."""
-    op, of = _number(d, figures)
-    if op != "ratio" or len(of) != 2 or not _alike(*of):
+def _share(number: _Number | _Figure) -> tuple[_Figure, _Figure] | None:
+    """The two figures whose ratio the number is, where they count one thing on two sets of
+    rows (the reworked, of the repairs), each row as many times as any."""
+    two = _alike(number)
+    if two is None or isinstance(number, _Figure) or number.op != "ratio":
         return None
-    return of[0], of[1]
-
-
-def _alike(one: _Figure, other: _Figure) -> bool:
-    """Whether two figures count one thing, each on its rows."""
-    return (one.start, one.counts) == (other.start, other.counts)
+    return two if all(len(f.times) == 1 for f in two) else None
 
 
 def _said_again(
@@ -925,16 +1111,14 @@ def _all(found: Sequence[_Found]) -> _Found:
     return (None if None in known else True), [x for _, of in found for x in of]
 
 
-def _left(
-    reader: _Reader, d: HeldDefinition, figures: Sequence[_Figure], said: list[_Said]
-) -> tuple[_Found, _Found]:
+def _left(reader: _Reader, number: _Number | _Figure, said: list[_Said]) -> tuple[_Found, _Found]:
     """What `said` leaves of the definition's number, where it is not so without it: one
-    whatever the data hold (a ratio of no rows, or of the same rows; a difference of the
-    same), and one of its figures alone, another left no row."""
-    op, of = _number(d, figures)
+    whatever the data hold (a ratio of no rows, or of rows in one proportion; a difference of
+    the same), and one of what it is made of alone, another left no row."""
 
     def found(parts: Sequence[_Figure], holds: Callable[[Kind], bool]) -> _Found:
-        own, start = [x for f in parts for x in f.own], parts[0].start
+        own = [x for f in parts for x in (*f.own, *(rows for rows, _ in f.times))]
+        start = parts[0].start
         near = _bearing(own, reader.every(said, start))
         by = [x for x in said if reader.rows(x, start) in near]
         if not by:
@@ -945,15 +1129,34 @@ def _left(
         kept = reader.always(lambda kind: not _keep_all(given, kind) or holds(kind), own, given)
         return kept, [] if kept is False else by
 
-    def none(f: _Figure) -> _Found:
-        return found([f], lambda kind: not _keep_all(f.own, kind))
+    def empty(x: _Number | _Figure) -> _Found:
+        if isinstance(x, _Figure):
+            return found([x], lambda kind: _counted(x, kind) == 0)
+        parts = [empty(y) for y in x.of]
+        return _all(parts) if x.op in ("sum", "difference") else _any(parts)
 
-    empty, same = [none(f) for f in of], (False, list[_Said]())
-    if len(of) == 2 and _alike(*of):
-        one, other = of
-        same = found(of, lambda kind: _keep_all(one.own, kind) == _keep_all(other.own, kind))
-    number = {"sum": _all(empty), "difference": _any([_all(empty), same])}
-    return number.get(op, _any([*empty, same])), _any(empty)
+    def one(x: _Number | _Figure) -> _Found:
+        if isinstance(x, _Figure):
+            return empty(x)
+        rates: Iterable[tuple[Decimal, Decimal]] = ()
+        if (two := _alike(x)) is not None and x.op != "sum":
+            each = ([times for _, times in f.times if times] for f in two)
+            rates = [(ONE, ONE)] if x.op == "difference" else itertools.product(*each)
+        same = [found(two, _in(two, *rate)) for rate in dict.fromkeys(rates)] if two else []
+        return _any([empty(x), *same, _all([one(y) for y in x.of])])
+
+    parts = (number,) if isinstance(number, _Figure) else number.of
+    return one(number), _any([one(x) for x in parts])
+
+
+def _in(two: tuple[_Figure, _Figure], times: Decimal, by: Decimal) -> Callable[[Kind], bool]:
+    """Whether of a kind of row the one counts `times` where the other counts `by`."""
+
+    def holds(kind: Kind) -> bool:
+        one, other = (_counted(f, kind) for f in two)
+        return one is not None and other is not None and one * by == other * times
+
+    return holds
 
 
 def _beside(reader: _Reader, d: HeldDefinition, beside: list[_Said], wide: list[_Said]) -> _Read:
@@ -961,7 +1164,8 @@ def _beside(reader: _Reader, d: HeldDefinition, beside: list[_Said], wide: list[
     against the definition (module doc, 2 and 3)."""
     if not beside and not wide:
         return _Read()
-    figures = reader.figures(d)
+    number = reader.number(d)
+    figures = _figures(number)
     for start in dict.fromkeys(f.start for f in figures):
         rows = reader.every([*wide, *beside], start)
         while rows:
@@ -972,21 +1176,28 @@ def _beside(reader: _Reader, d: HeldDefinition, beside: list[_Said], wide: list[
     apart = [x for x in (*beside, *wide) if reader.tells_apart(x, figures)]
     rest = [x for x in (*beside, *wide) if x not in apart]
 
+    def known(by: list[_Said]) -> bool:
+        # Of the whole question, on a column nothing is known of, it is as it is written.
+        return any(x in beside for x in by) or any(
+            reader.always(lambda kind, kept=kept: not _keep_all(kept, kind), (), kept) is False
+            for kept in (reader.every(by, f.start) for f in figures)
+        )
+
     def not_narrowing(said: list[_Said], own: list[_Said]) -> _Read | None:
         # Why the definition held to `said`, and the rest, is no number of those rows: None
         # where it is. `own`: those of them no figure of it may have already.
         others = [*rest, *(x for x in said if x not in own)]
         if own and _of_one_figure(reader, figures, own, others):
             return _Read(unsettled=own)
-        (one, by), (_, alone) = _left(reader, d, figures, [*said, *rest])
-        if one or (one is None and any(x in by for x in said)):
+        (one, by), (_, alone) = _left(reader, number, [*said, *rest])
+        if one or (one is None and any(x in by for x in said) and known(by)):
             return _Read(unsettled=by, constant=bool(one))
         # Of a sum or a difference one figure left no row leaves the other's number: what a
         # question of those rows asks, and beside the definition's id either of the two.
         return _Read(unsettled=alone) if any(x in alone for x in own) else None
 
     why = not_narrowing([], []) or not_narrowing(apart, [x for x in apart if x in beside])
-    share = _share(d, figures)
+    share = _share(number)
     if why is None or share is None or len(apart) > _MOST_CONDITIONS:
         return why or _Read()
     # Some of it is the definition's own, said again, and the rest narrows: the fewest that
@@ -1016,68 +1227,102 @@ def _says(text: str, words: Iterable[str]) -> bool:
     return False
 
 
-def _names_said(
-    snapshot: KnowledgeSnapshot, definitions: Iterable[HeldDefinition], text: str
-) -> tuple[dict[str, list[str]], list[str]]:
-    """Where `text` says each definition by a name it goes by (its document's word, in any
-    language, its short form too), the longest first, and the rest of the text."""
-    names = {
-        d.id: [
-            d.term,
-            *(
-                name
-                for x in snapshot._document_definitions
-                if document_id(x.document_id, x.word) == d.id
-                for name in called(x)
-            ),
-        ]
-        for d in definitions
-    }
-    concepts = concept_names(snapshot)
-    said: dict[str, list[str]] = {}
-    left, rest = [_norm(text)], []
-    while left:
-        piece = _norm(left.pop())
-        places = [
-            (at, of)
-            for of, words in names.items()
-            for word in dict.fromkeys(words)
-            if (at := definition_said_at(snapshot, word, piece, names=concepts)) is not None
-        ]
-        if not places:
-            rest.append(piece)
-            continue
-        start, end = max((at for at, _ in places), key=lambda at: at[1] - at[0])
-        for at, of in places:
-            if at == (start, end):
-                said.setdefault(of, []).append(piece[start:end])
-        left += [piece[:start], piece[end:]]
-    return said, rest
-
-
 class NamesSaid:
     """The definitions a question is read with, by where it says their names, and what it
     says beside them (module doc, 1)."""
 
     def __init__(
-        self, snapshot: KnowledgeSnapshot, definitions: Sequence[HeldDefinition], question: str
+        self, snapshot: KnowledgeSnapshot, definitions: Iterable[HeldDefinition], question: str
     ) -> None:
         self._snapshot = snapshot
-        self._definitions = definitions
-        self._named, self._rest = _names_said(snapshot, definitions, question)
+        # Each by the names it goes by: its document's word, in any language, its short form.
+        self._names = {
+            d.id: [
+                d.term,
+                *(
+                    name
+                    for x in snapshot._document_definitions
+                    if document_id(x.document_id, x.word) == d.id
+                    for name in called(x)
+                ),
+            ]
+            for d in definitions
+        }
+        self._concepts = concept_names(snapshot)
+        self._named, rest = self._cut(self._names, [question], exact=True)
+        # By its name without the count it ends with ("신규 고객" of "신규 고객 수") only where
+        # nothing else calls it: said beside the name, it is the term's own word.
+        short, self._rest = self._cut(
+            {of: words for of, words in self._names.items() if of not in self._named}, rest
+        )
+        self._named |= short
 
-    def alone_says(self, term: TermKnowledge, among: Iterable[HeldDefinition]) -> bool:
-        """Whether the question says `term` as a part of a name of one of `among`, and says
-        it nowhere else."""
-        words = _words(term)
-        return any(
-            _says(piece, words) for d in among for piece in self._named.get(d.id, ())
-        ) and not any(_says(piece, words) for piece in self._rest)
+    def _cut(
+        self, names: Mapping[str, Sequence[str]], texts: Iterable[str], exact: bool = False
+    ) -> tuple[dict[str, list[str]], list[str]]:
+        """Where `texts` say each definition by one of `names`, the longest first, and the
+        rest of them."""
+
+        def at(name: str, piece: str) -> tuple[int, int] | None:
+            if not exact:
+                return definition_said_at(self._snapshot, name, piece, names=self._concepts)
+            found = (said_at(self._snapshot, x, piece, exact=True) for x in word_forms(name))
+            return max(filter(None, found), key=lambda at: at[1] - at[0], default=None)
+
+        said: dict[str, list[str]] = {}
+        left, rest = [*texts], []
+        while left:
+            piece = _norm(left.pop())
+            places = [
+                (place, of)
+                for of, words in names.items()
+                for word in dict.fromkeys(words)
+                if (place := at(word, piece)) is not None
+            ]
+            if not places:
+                rest.append(piece)
+                continue
+            start, end = max((x for x, _ in places), key=lambda x: x[1] - x[0])
+            for place, of in places:
+                if place == (start, end):
+                    said.setdefault(of, []).append(piece[start:end])
+            left += [piece[:start], piece[end:]]
+        return said, rest
+
+    def within(self, term: TermKnowledge, d: HeldDefinition) -> bool:
+        """Whether the question says `term` as a part of a name of `d`."""
+        return any(_says(piece, _words(term)) for piece in self._named.get(d.id, ()))
+
+    def beside(self, term: TermKnowledge) -> bool:
+        """Whether the question says `term` outside of the definitions' names."""
+        return any(_says(piece, _words(term)) for piece in self._rest)
 
     def labelled(self, m: Measure, term: TermKnowledge) -> bool:
         """Whether a figure's own label says `term`, outside of the definitions' names."""
-        _, rest = _names_said(self._snapshot, self._definitions, m.label)
+        _, rest = self._cut(self._names, [m.label], exact=True)
         return any(_says(piece, _words(term)) for piece in rest)
+
+
+def names_own(
+    snapshot: KnowledgeSnapshot,
+    held: Mapping[str, HeldDefinition],
+    definitions: Sequence[HeldDefinition],
+    question: str,
+    terms: Iterable[TermKnowledge],
+) -> list[TermKnowledge]:
+    """Those of `terms` the question says in the names of these definitions alone, and whose
+    rows one so named counts by already (module doc, 1)."""
+    reader, names = _Reader(snapshot, held), NamesSaid(snapshot, definitions, question)
+    return [
+        term
+        for term in terms
+        if not names.beside(term)
+        and any(
+            names.within(term, d)
+            and reader.part(d, _Said("used_terms", term.term)) in ("all", "some")
+            for d in definitions
+        )
+    ]
 
 
 # The spec.
@@ -1140,52 +1385,82 @@ def rows_read(
     if not asked:
         return RowsRead(spec)
     reader = _Reader(snapshot, held)
-    definitions = list({d.id: d for d in asked.values()}.values())
-    names = NamesSaid(snapshot, definitions, question)
+    names = NamesSaid(snapshot, {d.id: d for d in asked.values()}.values(), question)
     beside = {i: _said_by(layer.measures[i]) for i in asked}
     # A term of the whole question is counted within where its rows are: the inner query's.
     wide = _said_by(layer) + ([x for x in _said_by(spec) if _is_term(x)] if spec.over else [])
     others = [i for i, m in enumerate(layer.measures) if m.derive is None and m.labels is None]
-    beside_it = [i for i in others if i not in asked]
-    moves = _as_its_own(snapshot, spec, layer.measures, beside_it)
+    moves = _as_its_own(snapshot, spec, layer.measures, [i for i in others if i not in asked])
     changed: dict[int, list[_Said]] = {}
     again: dict[str, list[_Said]] = {}
+    unsettled: list[Unsettled] = []
 
     def left_out(d: HeldDefinition, said: Iterable[_Said]) -> None:
         again.setdefault(d.id, []).extend(said)
 
-    # 1. A term of the name alone.
+    def not_read(i: int, said: Sequence[_Said], code: str, by: str = "") -> None:
+        at = f"{'over.' if spec.over else ''}measures[{i}]"
+        unsettled.append(Unsettled(asked[i], at, reader.words(said), code, by))
+
+    # 1. A term said in the definitions' names alone.
+    def in_name(term: TermKnowledge | None, d: HeldDefinition) -> bool:
+        return term is not None and names.within(term, d) and not names.beside(term)
+
     for i, d in asked.items():
-        named = [
-            x for x in beside[i] if (t := reader.term(x)) is not None and names.alone_says(t, [d])
-        ]
-        if named:
-            left_out(d, named)
-            beside[i] = changed[i] = [x for x in beside[i] if x not in named]
+        for x in [x for x in beside[i] if in_name(reader.term(x), d)]:
+            part = reader.part(d, x)
+            if part == "some":
+                left_out(d, [x])
+            elif part == "either":
+                not_read(i, [x], NAME)
+            else:
+                continue
+            beside[i] = changed[i] = [y for y in beside[i] if y != x]
     kept = list(wide)
+    # Those a definition counts by already, where a figure beside it takes none of its own.
+    fixed: dict[int, list[_Said]] = {i: [] for i in asked}
     for x in wide:
-        term = reader.term(x)
-        of = [d for d in definitions if term is not None and names.alone_says(term, [d])]
-        if term is None or not of:
+        if (term := reader.term(x)) is None:
             continue
-        counted = [i for i in beside_it if names.labelled(layer.measures[i], term)]
-        if counted and not moves:
+        parts = {i: reader.part(d, x) for i, d in asked.items() if in_name(term, d)}
+        if untold := [i for i, part in parts.items() if part == "either"]:
+            kept.remove(x)
+            for i in untold:
+                not_read(i, [x], NAME)
             continue
-        left_out(of[0], [x])
+        owners = [i for i, part in parts.items() if part == "some"]
+        if not owners:
+            continue  # every figure is held to it, as it is written
+        # The other figures: held to it where the label, or a definition's name, says it, or
+        # of it already; of any other it is not known.
+        rest = [i for i in others if i not in owners]
+        its = [i for i in rest if parts.get(i) == "none" or names.labelled(layer.measures[i], term)]
+        unknown = [i for i in rest if i not in its and not reader.of_already(layer.measures[i], x)]
+        if (its or unknown) and not moves:
+            for i in owners:
+                fixed[i].append(x)
+            continue
         kept.remove(x)
-        for i in counted:
+        if unknown:
+            labels = ", ".join(f"'{layer.measures[i].label}'" for i in unknown)
+            not_read(owners[0], [x], BESIDE, labels)
+            continue
+        left_out(asked[owners[0]], [x])
+        for i in its:
             changed[i] = [*changed.get(i, _said_by(layer.measures[i])), x]
+            if i in asked:
+                beside[i] = changed[i]
     # 2 and 3. By the rows.
-    unsettled = []
     own: dict[int, list[_Said]] = {}
     for i, d in asked.items():
         read = _beside(reader, d, beside[i], kept)
         own[i] = [x for x in read.again if x in kept]
         if own[i] and not moves:
             read = _Read(unsettled=own[i], constant=True)  # held to it, it is one number
+        elif fixed[i] and not read.unsettled:
+            read = _Read(unsettled=fixed[i])
         if read.unsettled:
-            at = f"{'over.' if spec.over else ''}measures[{i}]"
-            unsettled.append(Unsettled(d, at, reader.words(read.unsettled), read.constant))
+            not_read(i, read.unsettled, CONSTANT if read.constant else UNSETTLED)
             continue
         left_out(d, read.again)
         if any(x in beside[i] for x in read.again):
@@ -1264,10 +1539,11 @@ def answer_notes(
         number = m.derive
         if not tag_of(m) or number is None or number.op != "ratio" or number.other is None:
             continue
-        over, under = spec.measures[number.of], spec.measures[number.other]
+        of = [spec.measures[i] for i in (number.of, number.other)]
+        share = _share(_Number("ratio", tuple(reader.made(x, x.table or "") for x in of)))
         counted = [(row[first + number.of], row[first + number.other]) for row in rows]
         if (
-            (over.table, reader.counts(over)) == (under.table, reader.counts(under))
+            share is not None
             and any(map(reader.of_rows, [*narrowed(m), *_said_by(spec)]))
             and all(a == b for a, b in counted)
             and any(float(b or 0) for _, b in counted)  # a group may have no such row
