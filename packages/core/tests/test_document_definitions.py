@@ -808,6 +808,25 @@ def test_what_another_documents_rule_says_of_a_word_is_no_second_meaning_of_it(r
         assert ("out_cd = L" in term.meaning) is whole
 
 
+@pytest.mark.parametrize("document", ["desk", "tour"])
+def test_what_is_said_of_a_word_beside_its_structure_is_said_after_it(document):
+    """2026-12-24: a word its document reads onto a column in one sentence, and says more of in
+    another, was given as the second alone: a question keeps one term of a name."""
+    said = _stay(aggregation="count", conditions=LATE)
+    more = _stay(document, 5, "전망이 좋은 방의 늦은 숙박은 따로 적는다.", aggregation="count")
+    more = _in_words(more).model_copy(update={"named": [("inn.stay", "view")]})
+    for held in ((said, more), (more, said)):
+        [term] = _terms(*held)
+        assert term.source == "document:desk"
+        first, _, after = term.meaning.partition("[카탈로그로: ")
+        assert said.meaning in first and "out_cd = L" in after
+        assert more.meaning in after and f"'{document}.md'" in after
+        assert [(r.table, r.column) for r in term.refers] == [
+            ("inn.stay", "out_cd"),
+            ("inn.stay", "view"),
+        ]
+
+
 def test_a_rule_is_what_a_word_means_where_no_document_defines_it():
     [term] = _terms(CHARGED)
     assert CHARGED.meaning in term.meaning and "view = Sea" in term.meaning

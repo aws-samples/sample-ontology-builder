@@ -694,7 +694,8 @@ def document_terms(
     of that question only: source-based, not approved (자료 기준, 미승인), each its
     document's words and the structure it was read as (what the paths count by); a list
     of figures, each figure it names (_listing_term); a formula, its words and the columns
-    it names (_formulas). `also`: those the answer it changes was read with (referred)."""
+    it names (_formulas). `also`: those the answer it changes was read with (referred). One
+    of each name (_one_a_name)."""
     terms = [_listing_term(snapshot, d) for d in _listings(snapshot, question)]
     terms += [_structured_term(snapshot, d) for d in _usable(snapshot, question)]
     terms += [_formula_term(d) for d in formulas_of(snapshot, question)]
@@ -704,7 +705,27 @@ def document_terms(
             said.add(d.word)
             structured = d.usable and d.structure is not None
             terms.append(_structured_term(snapshot, d) if structured else _formula_term(d))
-    return terms
+    return _one_a_name(terms)
+
+
+def _one_a_name(terms: Sequence[TermKnowledge]) -> list[TermKnowledge]:
+    """`terms`, those of one name as one: the structure a word is counted by, then what is
+    said of it in words. A question keeps the last term of a name (edit.TermAdd), and a
+    sentence beside the structure took its place."""
+    found: dict[str, TermKnowledge] = {}
+    for t in terms:
+        first = found.get(t.term.casefold())
+        if first is not None:
+            refers = {(r.table, r.column): r for r in [*first.refers, *t.refers]}
+            t = first.model_copy(
+                update={
+                    "meaning": f"{first.meaning} 그리고 {t.meaning}",
+                    "synonyms": list(dict.fromkeys([*first.synonyms, *t.synonyms])),
+                    "refers": list(refers.values()),
+                }
+            )
+        found[t.term.casefold()] = t
+    return list(found.values())
 
 
 def _structured_term(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> TermKnowledge:
