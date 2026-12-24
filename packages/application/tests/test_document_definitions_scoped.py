@@ -365,8 +365,13 @@ def translated(word: str, said: str) -> DocumentDefinition:
         (False, saying("표와 함께", meaning="Paid, whatever club.member.tier says")),
         # The payments' own column is what a word said of them is, whatever word it is.
         (False, saying("비고 말", meaning="상태가 paid인 결제. note는 보지 않는다")),
-        # What no structure says: the words beside it, a formula's names, words alone.
+        # What no structure says: the words beside it or its calculation, a formula's names,
+        # words alone, and those of a definition read in part.
         (False, beside("곁말", "mostly of a low tier")),
+        (False, saying("계산 곁말", calculation=ReadCalculation(
+            held={"kind": "measures", "table": PAYMENT}, left_out=["of a tier above 5"]))),
+        (False, saying("일부만", meaning="상태가 paid인 결제 가운데 tier가 낮은 것",
+                       structure=OPEN.structure | {"mapped": False, "unmapped": ["낮은 것"]})),
         (False, saying("식", formula="식 = amount * tier")),
         (False, saying("말뿐", structure=None, read_as_words=True, named=[(PAYMENT, "amount")],
                        meaning="amount를 tier로 나눈 것")),

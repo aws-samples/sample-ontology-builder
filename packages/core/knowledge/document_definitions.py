@@ -979,14 +979,16 @@ def _names_kept(kept: ColumnsKept, d: DocumentDefinition) -> bool:
     are given to no question.
 
     A structure says what the words mean, but for its formula's names and the words beside it
-    (left_out): each of those may be any column's name, or a JSON field's. Of the rest a word
-    is a column's name where the structure reads the table that has it, or where it can be
-    nothing else (_CODED, visits.site): "a rejected quantity over 5% of that ordered" says
-    nothing of the `quantity` of the stock (2026-12-25). In words no structure says, any
-    column's name may be what they are read of."""
+    or beside its calculation (left_out): each of those may be any column's name, or a JSON
+    field's. Of the rest a word is a column's name where the structure reads the table that
+    has it, or where it can be nothing else (_CODED, visits.site): "a rejected quantity over
+    5% of that ordered" says nothing of the `quantity` of the stock (2026-12-25). In words no
+    structure says, or one says a part of alone, any column's name may be what they are read
+    of."""
     stated = "\n".join([d.word, d.meaning, d.formula])
     written = {n.casefold() for node in read_formula(d.formula) for n in node.names()}
     beside = [str(p.get("words") or "") for p in (d.structure or {}).get("left_out") or []]
+    beside += d.calculation.left_out if d.calculation else []
     unsaid = written | {m.casefold() for w in beside for m in FORMULA_NAME.findall(w)}
     if not unsaid.isdisjoint(kept.names) or not unsaid.isdisjoint(kept.fields):
         return True
@@ -995,7 +997,7 @@ def _names_kept(kept: ColumnsKept, d: DocumentDefinition) -> bool:
         for m in FORMULA_NAME.findall(stated)
         if m.casefold() in kept.names
     ]
-    if not d.structure:
+    if not d.structure or not d.structure.get("mapped"):
         return bool(said)
     read = {table for table, _, _ in _read_by(d.structure)}
     read |= {str(r.get("rows")) for r in d.structure.get("reads") or []}
