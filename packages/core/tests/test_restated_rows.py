@@ -1372,6 +1372,8 @@ TYRES_FROM_B = [("like", "%tyre%"), (">=", "b")]
         (TYRES_FROM_B, [("like", "%tyre%")], UNSETTLED),
         ([("like", "t_re"), ("not like", "%yre")], [("like", "t_re")], UNSETTLED),
         ([("like", "%worn%"), ("not like", "%e%")], [("like", "%e")], UNSETTLED),
+        # "oiled new" begins so, and has no such word.
+        ([("like", "%new"), ("not like", "%oil%")], [("like", "oil%")], UNSETTLED),
         # What holds of any text at all is known: the same again, a value, and none.
         (TYRES_FROM_B, TYRES_FROM_B, 0.5),
         (TYRES_FROM_B, [("=", "oil")], CONSTANT),

@@ -381,7 +381,9 @@ class _Values:
             for side in (0, -1)
         )
         begins, ends = ({"", "x", *some} if some else {""} for some in (begun, ended))
-        ends |= {f"x{end}" for end in ended}  # as a word of its own, or as the end of another
+        # Each as a word of its own, or as where another begins or ends.
+        begins |= {f"{text}x" for text in begun}
+        ends |= {f"x{text}" for text in ended}
         words = [w for w in map(contained_term, patterns) if w is not None]
         for begin, some, end in itertools.product(begins, ((), *_together(words)), ends):
             there = bool(some) and not begun and not ended and written.issuperset(some)
