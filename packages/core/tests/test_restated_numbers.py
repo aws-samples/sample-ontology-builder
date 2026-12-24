@@ -60,6 +60,10 @@ def times(e, by, op="*"):
     return {"op": op, "left": e, "right": n(by)}
 
 
+def by(left, right, op="*"):
+    return {"op": op, "left": left, "right": right}
+
+
 def of(aggregation, e, label="n", *filters, **more):
     figure = {"aggregation": aggregation, "table": T, "label": label, "filters": list(filters)}
     return figure | {"expression": e} | more
@@ -133,6 +137,39 @@ def test_the_condition_a_rate_chooses_its_number_by_is_its_own(written):
     # Of no rework, or of both conditions at once, it is one number whatever the data hold.
     for said in ({"excluded_terms": ["재작업"]}, {"used_terms": ["완료재작업"]}):
         assert told(view, spec(ref(rate, **said)), OF_THEM) == CONSTANT
+
+
+# The hours of the reworked over those of all, 3 of 32: the hours where reworked, or 1 there
+# times the hours, each way a document's calculation may write it.
+HOURS_OF_REWORK = {
+    "the hours there": where(REWORK, HOURS, n(0)),
+    "1 or 0 times the hours": by(ONE, HOURS),
+    "the hours times 1 or 0": by(HOURS, ONE),
+    "1 or none times the hours": by(where(REWORK), HOURS),
+    "numbers times the hours": by(mapped("rework", Y=1, N=0), HOURS),
+    "the hours times a number and any other": by(HOURS, mapped("rework", 0, Y=1)),
+    "hundredths of 100 or 0 times the hours": times(
+        by(where(REWORK, n(100), n(0)), HOURS), 100, "/"
+    ),
+    "the hours less those of any other": by(HOURS, where(REWORK, n(0), HOURS), "-"),
+    "the hours there and 0": by(where(REWORK, HOURS, n(0)), n(0), "+"),
+}
+
+
+@pytest.mark.parametrize("written", HOURS_OF_REWORK)
+def test_the_hours_of_the_reworked_are_theirs_written_as_a_product_too(written):
+    share = per(of("sum", HOURS_OF_REWORK[written]), hours("all"))
+    view = world(share)
+    for said in ({"filters": [REWORK]}, {"used_terms": ["재작업"]}):
+        for question in (ALONE, OF_THEM):
+            assert figure(view, spec(ref(share, **said)), question) == 3 / 32
+            assert figure(view, spec(ref(share), **said), question) == 3 / 32
+        asked = spec(count("건수"), ref(share), **said)
+        assert told(view, asked, "재작업 건수와 재작업률은?")[0][:2] == (2, pytest.approx(3 / 32))
+    for said in ({"filters": [L1]}, {"filters": [L1, REWORK]}):
+        assert figure(view, spec(ref(share, **said)), OF_THEM) == 3 / 15
+        assert figure(view, spec(ref(share), **said), OF_THEM) == 3 / 15
+    assert told(view, spec(ref(share, excluded_terms=["재작업"])), OF_THEM) == CONSTANT
 
 
 SCORE = mapped("kind", tyre=3, oil=1)  # 4 of each: 2 on average
@@ -220,6 +257,13 @@ TWICE_OF_OIL = {
         (single(of("avg", where(REWORK, HOURS))), [TYRE], 2.0),
         (single(of("max", where(REWORK, HOURS))), [REWORK], 2.0),
         (single(of("min", where(REWORK, HOURS))), [OIL], 1.0),
+        (single(of("avg", by(where(REWORK), HOURS))), [REWORK], 1.5),
+        (single(of("avg", by(ONE, HOURS))), [REWORK], UNSETTLED),
+        # 1 for each hour of a rework, 1.5, over the 3.06 of all; hours squared, 5 of 176, each
+        # way round.
+        (per(of("sum", by(ONE, HOURS, "/")), of("sum", by(n(1), HOURS, "/"))), [REWORK], 0.49),
+        (per(of("sum", by(by(ONE, HOURS), HOURS)), of("sum", by(HOURS, HOURS))), [REWORK], 5 / 176),
+        (per(of("sum", by(HOURS, by(HOURS, ONE))), of("sum", by(HOURS, HOURS))), [REWORK], 5 / 176),
         # Over every row, of which the condition is one figure's alone: either is asked.
         (single(of("avg", where(REWORK, HOURS, n(0)))), [], 3 / 8),
         (single(of("avg", where(REWORK, HOURS, n(0)))), [REWORK], UNSETTLED),

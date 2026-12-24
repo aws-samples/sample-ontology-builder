@@ -22,11 +22,11 @@ ZERO, ONE = Decimal(0), Decimal(1)
 
 @dataclass(frozen=True)
 class Number:
-    """A row's number: a constant, or what the row holds (`of`, as it is written) so many
-    times."""
+    """A row's number: a constant, or what the row holds (`of`: each as it is written, one
+    times another) so many times."""
 
     times: Decimal
-    of: str = ""
+    of: tuple[str, ...] = ()
 
 
 # What a row meets: a condition, and whether it does.
@@ -81,7 +81,7 @@ def _few(parts: list[Part], e: Expression) -> list[Part]:
 
 
 def _own(e: Expression) -> Number:
-    return Number(ONE, e.model_dump_json(exclude_none=True))
+    return Number(ONE, (e.model_dump_json(exclude_none=True),))
 
 
 def _at(c: ColumnRef) -> dict[str, Any]:
@@ -106,14 +106,21 @@ def _of_column(c: ColumnRef, values: Collection[Decimal]) -> list[Part]:
 
 
 def _made(op: str, x: Number | None, y: Number | None) -> Number | None:
-    """Two numbers of a row made one: of a constant and what the row holds, that so many
-    times."""
+    """Two numbers of a row made one: what the row holds so many times where a constant, or the
+    same it holds, is the other, and 0 of 0 times anything it holds ("1 where returned, else
+    0", times the amount)."""
     if x is None or y is None:
         return None
     if op == "/" and not y.of:
-        return Number(x.times / y.times, x.of) if y.times else None
-    if op == "*" and not (x.of and y.of) and x.times and y.times:
-        return Number(x.times * y.times, x.of or y.of)
-    if not (x.of or y.of):
-        return Number(x.times + y.times if op == "+" else x.times - y.times if op == "-" else ZERO)
-    return Number(ONE, f"({x.times} {x.of} {op} {y.times} {y.of})")
+        return _times(x.times / y.times, x.of) if y.times else None
+    if op == "*":
+        return _times(x.times * y.times, tuple(sorted((*x.of, *y.of))))
+    if op == "/" and not x.times:
+        return Number(ZERO)
+    if op in ("+", "-") and (x.of == y.of or not (x.times and y.times)):
+        return _times(x.times + (y.times if op == "+" else -y.times), x.of or y.of)
+    return Number(ONE, (f"({x.times} {x.of} {op} {y.times} {y.of})",))
+
+
+def _times(times: Decimal, of: tuple[str, ...]) -> Number:
+    return Number(times, of) if times else Number(ZERO)

@@ -58,7 +58,10 @@ def read(e, listed=()):
         what = (
             None
             if number is None
-            else (str(number.times), "hours" if "hours" in number.of else number.of)
+            else (
+                str(number.times),
+                "hours" if "hours" in "".join(number.of) else "".join(number.of),
+            )
         )
         found.append((", ".join(rows), what))
     return found
@@ -113,6 +116,69 @@ def test_the_rows_by_their_number(e, parts):
     assert read(e) == parts
 
 
+QTY = {"column": {"table": T, "column": "qty"}}
+
+
+def by(left, op, right):
+    return {"op": op, "left": left, "right": right}
+
+
+@pytest.mark.parametrize(
+    ("e", "times", "what"),
+    [
+        # 0 of anything a row holds, either way round, and 0 over it.
+        (by(n(0), "*", HOURS), "0", []),
+        (by(HOURS, "*", n(0)), "0", []),
+        (by(n(0), "/", HOURS), "0", []),
+        (by(by(HOURS, "/", n(4)), "*", n(0)), "0", []),
+        # So many times what it holds, and what it holds of two things in any order.
+        (by(n(3), "*", HOURS), "3", ["hours"]),
+        (by(HOURS, "/", n(4)), "0.25", ["hours"]),
+        (by(by(n(2), "*", HOURS), "*", by(QTY, "*", n(3))), "6", ["hours", "qty"]),
+        (by(by(QTY, "*", n(3)), "*", by(n(2), "*", HOURS)), "6", ["hours", "qty"]),
+        (by(by(QTY, "*", HOURS), "*", QTY), "1", ["hours", "qty", "qty"]),
+        (by(QTY, "*", by(QTY, "*", HOURS)), "1", ["hours", "qty", "qty"]),
+        # The same twice, once less, and nothing more or less.
+        (by(HOURS, "+", by(n(2), "*", HOURS)), "3", ["hours"]),
+        (by(HOURS, "-", by(n(3), "*", HOURS)), "-2", ["hours"]),
+        (by(HOURS, "-", HOURS), "0", []),
+        (by(HOURS, "+", n(0)), "1", ["hours"]),
+        (by(n(0), "+", HOURS), "1", ["hours"]),
+        (by(n(0), "-", HOURS), "-1", ["hours"]),
+        (by(n(5), "-", n(3)), "2", []),
+        (by(n(5), "+", n(3)), "8", []),
+        (by(n(5), "-", n(5)), "0", []),
+    ],
+)
+def test_two_numbers_of_a_row_made_one(e, times, what):
+    [(met, number)] = numbers(of(**e), lambda c: ())
+    names = [Expression.model_validate_json(x).column.column for x in number.of]
+    assert (met, number.times, names) == ((), Decimal(times), what)
+
+
+@pytest.mark.parametrize("op", ["+", "-", "/"])
+def test_two_things_a_row_holds_are_one_number_of_its_own(op):
+    """Neither of the two, and another than the same the other way round."""
+    one, other = (
+        numbers(of(**by(a, op, b)), lambda c: ())[0][1] for a, b in ((HOURS, QTY), (QTY, HOURS))
+    )
+    assert one.times == other.times == 1 and one.of != other.of
+    assert not {one.of, other.of} & {numbers(of(**x), lambda c: ())[0][1].of for x in (HOURS, QTY)}
+
+
+def test_what_is_multiplied_is_told_apart_from_what_is_added_in_it():
+    """(hours * qty + hours) * (line * qty + line) is not the same with the two added swapped."""
+    line = {"column": {"table": T, "column": "line"}}
+
+    def both(one, other):
+        left, right = by(by(HOURS, "*", QTY), "+", one), by(by(line, "*", QTY), "+", other)
+        orders = (by(left, "*", right), by(right, "*", left))
+        [it] = {numbers(of(**e), lambda c: ())[0][1] for e in orders}
+        return it
+
+    assert both(HOURS, line) != both(line, HOURS)
+
+
 def test_a_number_of_the_row_and_another_are_one_of_its_own():
     plus = {"op": "+", "left": HOURS, "right": n(1)}
     for e in (plus, {"op": "/", "left": n(1), "right": HOURS}, {"sqrt": HOURS}):
@@ -149,6 +215,10 @@ def test_a_value_is_of_its_column_by_the_relationship_named():
         assert parts[0][1] == Number(Decimal(1))
 
 
+def own(e):
+    return Number(Decimal(1), (of(**e).model_dump_json(exclude_none=True),))
+
+
 def test_past_so_many_parts_it_is_one_number_of_the_rows_own():
     scores = {f"k{i}": i for i in range(12)}
     one = {"op": "+", "left": mapped(**scores), "right": case((LATE, n(1)), otherwise=n(0))}
@@ -158,7 +228,7 @@ def test_past_so_many_parts_it_is_one_number_of_the_rows_own():
     assert len(numbers(of(**most), lambda c: ())) == 128
     over = case((LATE, most), otherwise=n(0))
     [(met, number)] = numbers(of(**over), lambda c: ())
-    assert met == () and number == Number(Decimal(1), of(**over).model_dump_json(exclude_none=True))
+    assert met == () and number == own(over)
     two = {"op": "+", "left": mapped(**scores), "right": mapped(**scores)}
     [(met, number)] = numbers(of(**two), lambda c: ())
-    assert met == () and number == Number(Decimal(1), of(**two).model_dump_json(exclude_none=True))
+    assert met == () and number == own(two)

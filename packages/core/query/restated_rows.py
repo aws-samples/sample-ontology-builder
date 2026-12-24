@@ -864,7 +864,7 @@ class _Reader:
             """The sum of the rows' numbers, by those not 0."""
             added = [(rows, n) for rows, n in numbered if n.of or n.times]
             of = {n.of for _, n in added}
-            counts = ("sum", *of) if len(of) == 1 and "" not in of else _ROWS
+            counts = ("sum", *of) if len(of) == 1 and () not in of else _ROWS
             if len({n for _, n in added}) == 1:
                 among = () if len(added) == len(parts) else _any_of([rows for rows, _ in added])
                 return figure(counts, [*conditions, *among], [(_EVERY, added[0][1].times)])
