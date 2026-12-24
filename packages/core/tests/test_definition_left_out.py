@@ -17,7 +17,9 @@ from core.analysis.json_text import JsonField
 from core.knowledge import definition_structure
 from core.knowledge.definition_structure import (
     RecordedDefinition,
+    StructuredDefinition,
     catalog_text,
+    counts_a_part,
     described,
     read_definition,
     settled,
@@ -420,3 +422,108 @@ def test_each_condition_is_said_with_the_table_it_is_of():
         assert _adopted_calculation(known, adopted, "Gold sea room", set()) == d
         edited = adopted.model_copy(update={"meaning": f"{term.meaning} And more."})
         assert _adopted_calculation(known, edited, "Gold sea room", set()) is None
+
+
+# A figure whose formula the document writes, read as a count or a sum.
+STAYS = "stay.stays"
+
+
+def paid_stays(**labels):
+    """Stays, their columns called so."""
+    called = {"revenue": "Revenue", "price": "Price of a night (KRW)", "nights": "Nights"} | labels
+    measures = [column(name, "double", "measure", label=label) for name, label in called.items()]
+    return snapshot(
+        [
+            table(STAYS, [column("stay_id", "string", "identifier"), *measures], label="Stays"),
+            table("stay.guests", [column("guest_id", "string", "identifier")], label="Guests"),
+        ]
+    )
+
+
+def figure(aggregation, name=None, of=STAYS):
+    return StructuredDefinition(mapped=True, table=of, aggregation=aggregation, column=name)
+
+
+TIMES, OVER = "\u00d7", "\u00f7"
+KOREAN = {"revenue": "객실 매출액", "price": "단가", "nights": "박수"}
+JAPANESE = {"revenue": "客室売上", "price": "単価", "nights": "泊数"}
+
+
+@pytest.mark.parametrize(
+    ("word", "formula", "labels"),
+    [
+        ("Room revenue", "Room revenue = price * nights * (1 - discount)", {}),
+        ("Room revenue", "Room revenue = \\text{price} \\times \\text{nights}", {}),
+        ("Room revenue", f"Room revenue = price of a night {TIMES} nights", {}),
+        ("객실 매출", f"객실 매출 = 단가 {TIMES} 박수", KOREAN),
+        ("객실 매출", f"객실 매출 = 판매단가 {TIMES} 박수", KOREAN),
+        ("客室売上", f"客室売上 = 単価 {TIMES} 泊数", JAPANESE),
+    ],
+)
+def test_a_sum_is_a_part_of_a_product_only_where_it_adds_one_of_what_is_multiplied(
+    word, formula, labels
+):
+    """The amount of a stay is kept on the stay: its sum is the figure the document computes
+    from the price and the nights, and no part of it."""
+    known = paid_stays(**labels)
+    assert not counts_a_part(known, word, figure("sum", "revenue"), formula)
+    for one in ("price", "nights"):
+        assert counts_a_part(known, word, figure("sum", one), formula)
+
+
+@pytest.mark.parametrize(
+    ("word", "formula"),
+    [
+        # What is beside a dot or a stroke is listed: the figure is one sum.
+        ("총 물동량", "총 물동량 = 입고·출고 수량의 합"),
+        ("총매출", "총매출 = 카드/현금 결제 금액의 합"),
+        ("Takings", "Takings = card/cash payments of the day"),
+        ("総扱量", "総扱量 = 入庫·出庫の数量の合計"),
+        # Bold and italics are no multiplying.
+        ("Takings", "Takings = the total of **paid_amt**"),
+        ("Takings", "Takings = the total of *paid_amt* and *tips*"),
+    ],
+)
+def test_a_mark_between_words_is_no_operation(word, formula):
+    known = paid_stays(revenue="결제 금액", price="수량", nights="payments")
+    for name in ("revenue", "price", "nights"):
+        assert not counts_a_part(known, word, figure("sum", name), formula)
+
+
+@pytest.mark.parametrize(
+    ("word", "formula", "labels"),
+    [
+        ("Rate", "Rate = revenue / nights", {}),
+        ("Rate", "Rate = revenue/nights", {}),
+        ("Rate", "Rate = revenue/nights * 100", {}),
+        ("Rate", "Rate = (revenue - tax)/nights", {}),
+        ("객단가", "객단가 = 객실 매출액/구매 고객 수", KOREAN),
+        ("객단가", "객단가 = 매출액/구매 고객 수", {**KOREAN, "revenue": "매출액"}),
+        ("성장률", "성장률 = 매출/전월 매출", KOREAN),
+        # A stroke before one phrase may list words or divide: a column of the first of them
+        # is a part of either.
+        ("객단가", "객단가 = 매출액/구매 고객 수", KOREAN),
+        ("총매출", "총매출 = 카드/현금 결제 금액의 합", {**KOREAN, "revenue": "카드 결제 금액"}),
+    ],
+)
+def test_a_sum_is_a_part_of_whatever_divides(word, formula, labels):
+    known = paid_stays(**labels)
+    assert counts_a_part(known, word, figure("sum", "revenue"), formula)
+
+
+def test_a_count_is_a_part_of_a_rate_a_weight_or_a_product_of_what_it_counts():
+    known = paid_stays()
+    stays, guests = figure("count"), figure("count_distinct", "guest_id", "stay.guests")
+    for rate in (
+        "Return rate = returning guests/all guests",
+        "Return rate = returning/all guests of a year",
+        "재방문율 = 재방문/전체 방문 고객",
+        f"Return rate = returning guests {OVER} all guests {TIMES} 100",
+    ):
+        assert counts_a_part(known, "Return rate", guests, rate)
+    # A number of rows is weighed by no 0.3, and is no product of itself.
+    weighed = "Bond = 0.3 \\times points + 0.7 \\times nights"
+    assert counts_a_part(known, "Bond", guests, weighed)
+    assert counts_a_part(known, "Guest nights", guests, "Guest nights = guests * nights")
+    # Each row may be one of what a product makes.
+    assert not counts_a_part(known, "Stays", stays, "Stays = rooms * stays a room")

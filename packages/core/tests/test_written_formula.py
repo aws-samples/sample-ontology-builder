@@ -16,6 +16,7 @@ from core.knowledge.written_formula import (
     grouped,
     parse,
     read_formula,
+    side_of,
     written_formula,
 )
 
@@ -390,3 +391,30 @@ def test_outer_delimiters_do_not_hide_the_end_of_the_formula(line):
 )
 def test_a_stop_does_not_hide_an_incomplete_equation_or_a_later_operand(line):
     assert checked(line)[0] is None
+
+
+@pytest.mark.parametrize(
+    ("side", "marks", "names"),
+    [
+        ("price * nights", "multiplies", ["price", "nights"]),
+        ("a**2 + b**2", "multiplies", ["a", "b"]),
+        ("price \u00b7 nights", "multiplies", ["price", "nights"]),
+        ("2\u00b7(price - tax)", "multiplies", ["price", "tax"]),
+        ("\\text{room price} \\cdot \\text{nights}", "multiplies", ["room price", "nights"]),
+        ("price/nights", "divides", ["price", "nights"]),
+        ("(revenue - tax)/2", "divides", ["revenue", "tax"]),
+        ("\\frac{revenue}{nights}", "divides", ["revenue", "nights"]),
+        ("the revenue of rooms/nights", "divides", ["the revenue of rooms", "nights"]),
+        ("the total of **paid amount**", "", ["the total of paid amount"]),
+        ("**결제 금액**의 합", "", ["결제 금액의 합"]),
+        ("inbound\u00b7outbound quantity", "", ["inbound", "outbound quantity"]),
+        ("card/cash payments", "listed", ["card"]),
+        # The phrase ends in one of the words before it: the same thing over another.
+        ("guests/all guests", "divides", ["guests", "all guests"]),
+    ],
+)
+def test_what_one_side_is_made_of_is_told_by_its_marks_in_any_script(side, marks, names):
+    read = side_of(side)
+    said = {"divides": read.divides, "multiplies": read.multiplies, "listed": read.listed}
+    assert [mark for mark, there in said.items() if there] == ([marks] if marks else [])
+    assert read.names == names

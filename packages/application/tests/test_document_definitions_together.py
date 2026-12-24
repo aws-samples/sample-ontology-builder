@@ -281,6 +281,42 @@ def test_a_count_is_not_the_share_the_documents_formula_makes():
     assert registered({"Long stays": long}, total)[0]["Long stays"].usable
 
 
+@pytest.mark.parametrize(
+    "formula",
+    [
+        "Stay revenue = price * nights * (1 - discount)",
+        "Stay revenue = \\text{price} \\times \\text{nights}",
+        "Stay revenue = card/cash payments of the stay",
+        "Stay revenue = the total of **paid**",
+    ],
+)
+def test_an_amount_a_column_keeps_is_the_figure_the_documents_formula_multiplies_out(formula):
+    kept = KNOWN.model_copy(deep=True)
+    kept.tables[0].columns.append(column("paid", "Amount paid", "double"))
+    revenue = said("metric", "Stay revenue", "What a stay brings in.", formula=formula)
+    total = {"mapped": True, "table": GUESTS, "aggregation": "sum", "column": "paid"}
+    held, _ = registered({"Stay revenue": total}, revenue, known=kept)
+    assert held["Stay revenue"].usable
+    # Where a metric of its name adds the same column, it says that metric again: nothing is
+    # left for a person to decide, nor to be said beside an answer.
+    metric = MetricKnowledge(
+        id=f"{GUESTS}.revenue",
+        name="revenue",
+        label="Stay revenue",
+        table=GUESTS,
+        aggregation="sum",
+        target_column="paid",
+        time_column=None,
+    )
+    known = kept.model_copy(update={"metrics": [metric]})
+    assert registered({"Stay revenue": total}, revenue, known=known)[0] == {}
+    # The nights a stay is paid by are one of what is multiplied.
+    if "nights" in formula:
+        nights = total | {"column": "nights"}
+        held, _ = registered({"Stay revenue": nights}, revenue, known=kept)
+        assert not held["Stay revenue"].usable
+
+
 # Rules.
 LONG = "From the 14th night on, a stay is a long one."
 

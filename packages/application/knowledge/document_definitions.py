@@ -496,7 +496,7 @@ def _as_defined(
     """`read` as far as it is the definition's: not the whole of it where it only counts a
     part of the figure the document's own formula makes, nor where it counts every row of its
     table for a class the definition says more of, whatever its reading calls the rest."""
-    if read.mapped and counts_a_part(read, definition.formula):
+    if read.mapped and counts_a_part(snapshot, definition.word, read, definition.formula):
         return lacking(read, LeftOut(words=definition.formula, what="computation"))
     if read.mapped and definition.kind == "definition" and _every_row(snapshot, read):
         return read.model_copy(

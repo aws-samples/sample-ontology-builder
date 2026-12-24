@@ -43,7 +43,7 @@ from core.knowledge.model import (
     MetricKnowledge,
     TableKnowledge,
 )
-from core.knowledge.written_formula import arithmetic_of
+from core.knowledge.written_formula import Side, arithmetic_of, numbers_of, side_of
 from core.literals import exact_literal
 from core.prompts import text
 from core.query.context import converse_within
@@ -679,22 +679,51 @@ def _amounts_unnamed(snapshot: KnowledgeSnapshot, read: RecordedDefinition) -> R
     )
 
 
-# An operation between two figures, as a document's formula writes it.
-_OPERATED = re.compile(r"\\[dt]?frac|\\times|\\cdot|\\div|[*/\u00d7\u00f7\u00b7]")
+def counts_a_part(
+    snapshot: KnowledgeSnapshot, word: str, read: StructuredDefinition, formula: str
+) -> bool:
+    """Whether the structure is a part of the figure of `word` that the document's `formula`
+    makes: it counts or adds up, where every side of the formula divides (the rows over the
+    line of a share), or multiplies what is counted or added. An amount kept in a column of
+    its own ("Revenue = price * nights", on each stay) is the figure, and its sum no part of
+    it. A number of rows is weighed by no 0.3. An average is written as a sum over a count,
+    and a comparison holds a multiple of its own: neither tells."""
+    sides = [side_of(side) for side in arithmetic_of(formula)]
+    adds = read.aggregation == "sum"
+    if not adds and read.aggregation not in ("count", "count_distinct"):
+        return False
+    if read.comparisons or not sides:
+        return False
+    called: list[str] = []
+    for table in with_field_columns(snapshot).tables:
+        if table.id == read.table:
+            called = [n for c in table.columns if c.name == read.column for n in catalog_names(c)]
+            called += [] if adds else catalog_names(table)
+
+    def a_part(side: Side) -> bool:
+        if side.divides:
+            return True
+        if side.listed:  # over the last of them, or beside it: a column of the first is a part
+            return not adds or any(says(c, name) for c in called for name in side.names)
+        weighed = not adds and any(not n.is_integer() for n in numbers_of(formula))
+        return side.multiplies and (weighed or _is_one_of(called, side.names, word))
+
+    return all(a_part(side) for side in sides)
 
 
-def counts_a_part(read: StructuredDefinition, formula: str) -> bool:
-    """Whether the structure is a part of the figure the document's `formula` makes (the rows
-    over the line of a share of them): it counts or adds up, where every side of the formula
-    divides or multiplies. An average is written as a sum over a count, and a comparison
-    holds a multiple of its own: neither tells."""
-    sides = arithmetic_of(formula)
-    return (
-        read.aggregation in ("count", "count_distinct", "sum")
-        and not read.comparisons
-        and bool(sides)
-        and all(_OPERATED.search(side) for side in sides)
+def _is_one_of(called: Sequence[str], names: Sequence[str], word: str) -> bool:
+    """Whether one of the `names` a formula is written of is what the catalog calls a column
+    (`called`), or holds it in a longer name ("sale price" of Price) that is none of the word
+    defined ("Total amount" of "unit amount * quantity": the column Amount may be either)."""
+    letters = {_letters(c) for c in called}
+    return any(
+        _letters(name) in letters or any(says(name, c) and not says(word, c) for c in called)
+        for name in names
     )
+
+
+def _letters(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text.casefold())
 
 
 def lacking(read: StructuredDefinition, *parts: LeftOut) -> StructuredDefinition:

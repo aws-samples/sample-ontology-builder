@@ -226,6 +226,60 @@ def arithmetic_of(formula: str) -> list[str]:
     return sides if all(sides) else []
 
 
+# Words a document sets in bold or italics ("the total of **sales_amt**"): their marks are
+# no operation. A power ("a**2") opens beside what it raises.
+_SET_OFF = re.compile(
+    r"(?<![\w)\]}*])(?:\*\*(\S(?:.*?\S)?)\*\*|\*([^\s*](?:[^*]*[^\s*])?)\*(?![\w(\[{*]))"
+)
+# A stroke or a middle dot standing apart, or beside a number or a group, is an operation;
+# between two words it may only set them side by side ("inbound\u00b7outbound quantity").
+_APART = r"(?<=\s){0}(?=\s)|(?<=[\d)\]}}]){0}|{0}(?=[\d(\[{{\\])"
+_DIVIDES = re.compile(r"\\[dt]?frac|\\div|\u00f7|" + _APART.format("/"))
+_MULTIPLIES = re.compile(
+    r"\\times|\\cdot|[*\u00d7\u2219\u22c5]|" + _APART.format("\u00b7"),
+)
+# Words a stroke sets side by side at the head of one phrase ("card/cash payments received").
+_SIDE_BY_SIDE = re.compile(r"(?P<words>[^\s/]+(?:/[^\s/]+)+)(?P<phrase>(?:\s+[^\s/]+)+)")
+_BETWEEN_NAMES = re.compile(
+    r"\\[A-Za-z]+|[*/=(){}\[\]|+\u00d7\u00f7\u00b7\u2219\u22c5]|(?<=\s)[-\u2212\u2013](?=\s)"
+)
+
+
+@dataclass(frozen=True)
+class Side:
+    """What one side of a formula is made of (arithmetic_of), by its marks alone, whatever
+    script its names are in: the reader below reads Latin letters."""
+
+    divides: bool
+    multiplies: bool
+    # The names between its operations and groups; of words set side by side, those before
+    # the last, which the phrase runs on from.
+    names: list[str]
+    # Whether a stroke sets words side by side at the head of a phrase: "card/cash payments"
+    # lists them, "sales/all customers" divides, and nothing in how it is written says which.
+    listed: bool
+
+
+def side_of(written: str) -> Side:
+    """A side of a formula as written, read for what it is made of (Side)."""
+    text = _SET_OFF.sub(lambda m: m[1] or m[2], written)
+    divides = _DIVIDES.search(text) is not None
+    multiplies = _MULTIPLIES.search(text) is not None
+    if not divides and "/" in text:
+        beside = None if multiplies else _SIDE_BY_SIDE.fullmatch(text.strip())
+        words = beside["words"].split("/") if beside else []
+        if beside and beside["phrase"].split()[-1] not in words:
+            return Side(divides=False, multiplies=False, names=words[:-1], listed=True)
+        divides = True
+    names = [" ".join(n.split()) for n in _BETWEEN_NAMES.split(text)]
+    return Side(
+        divides=divides,
+        multiplies=multiplies,
+        names=[n for n in names if n and not _NUMBER.fullmatch(n)],
+        listed=False,
+    )
+
+
 def _before_comma(text: str) -> str:
     """The words before the first comma outside any group: what follows is said of it
     ("custlifeval, which factors in ..."), never its arithmetic. A comma between digits is

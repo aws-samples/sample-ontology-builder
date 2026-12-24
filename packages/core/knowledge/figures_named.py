@@ -16,6 +16,7 @@ from core.knowledge.definition_structure import (
     DefinedCondition,
     StructuredDefinition,
     _counts_rows,
+    _letters,
     _names_a_value,
     catalog_names,
     says,
@@ -310,7 +311,3 @@ def _columns_read(
         for c in table.columns
         if (table.id, c.name) in reads
     ]
-
-
-def _letters(text: str) -> str:
-    return re.sub(r"[\W_]+", "", text.casefold())
