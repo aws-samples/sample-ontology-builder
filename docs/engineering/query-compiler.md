@@ -110,7 +110,7 @@ An analysis follows every row of a table along each of the shortest paths to ano
 A document can say which relationship an attribute of some rows is read through: “A rental's store is the store of the staff member who handled it.” The rule is kept with those rows, the column, the one path to it and the column's concept (`query/route_rules.py`). It is what a document says and nobody approved, so it is used only as follows, before the spec is compiled.
 
 - A breakdown or a condition on another column of the concept is read through the rule's column and path, and the answer names the document (`document.route`).
-- A reference to the rule's own column that names no path takes the rule's path only where the paths there are read as one relationship. Anywhere else the person is asked (`path.ambiguous`). A reference that names another path keeps it.
+- A reference to the rule's own column that names no path takes the rule's path only where the paths there are read as one relationship. Where they are several relationships, the person is asked as without a rule (`path.ambiguous`). A reference that names another path keeps it.
 - A question that reads the concept of those rows by two things, such as the store of the staff and the store of the rented copy, keeps both as written. What tells the two apart is the column that holds the value: a store reached through the staff is the staff's own `store_id`.
 - A rule the document gives for some of its rows (with a condition, a comparison or related rows it requires), or with a part that no column says, is applied to no question. If it reads those rows otherwise than a rule of all of them, the two conflict.
 - Rules that conflict are not applied, and the answer names the documents (`document.route_conflict`).
