@@ -517,6 +517,82 @@ def test_a_document_s_definition_naming_the_others_is_not_read_with():
     assert _read_with(*kept, *left, scope=tables) == {d.word for d in [CLOSING, *kept, *left]}
 
 
+def _in_words(word: str, meaning: str, left: str = "", **read: Any) -> DocumentDefinition:
+    """One held in its document's words: what a reading made of it (`read`) is not all of it."""
+    part = {"mapped": False, "table": "d.sale", "aggregation": "count", **read}
+    part["left_out"] = [{"words": left or meaning, "what": "condition"}]
+    words = {"structure": None, "usable": False, "read_as_words": True, "partial": part}
+    named = [("d.sale", "stage")] if "stage" in meaning else []
+    return _definition(word, meaning).model_copy(update=words | {"named": named})
+
+
+# A definition said by a day no column marks, and what the document says of such a day: read
+# whole to a stage of some store's sales, it is given in its words (figures_named.built_on).
+BUSY = [
+    (
+        ("busy day", "A busy day is one the manager marks.", "the manager marks"),
+        ("pier sales", "Sales of a busy day at stage W, where the pier is being rebuilt."),
+    ),
+    (
+        ("바쁜 날", "바쁜 날은 지점장이 표시한 날이다.", "지점장이 표시한"),
+        ("부두 매출", "바쁜 날의 매출 가운데 부두를 다시 짓는 곳의 stage W 건이다."),
+    ),
+    (
+        ("繁忙日", "繁忙日とは、店長が印を付けた日をいう。", "店長が印を付けた"),
+        ("桟橋売上", "繁忙日の売上のうち、桟橋を建て替えている所の stage W の件である。"),
+    ),
+]
+
+
+@pytest.mark.parametrize(("day", "sales"), BUSY)
+def test_what_a_definition_was_read_to_decides_whose_it_is_where_its_words_alone_are_given(
+    day, sales
+):
+    """2026-12-25: a definition of the other store's rows, or by a column kept from a person,
+    was none of theirs until a question was given its words in place of its structure."""
+    won = _is("d.sale.stage", "W")
+    whole = {"table": "d.sale", "aggregation": "count"}
+    busy, (word, meaning) = _in_words(*day), sales
+
+    def told(scope: DataScope, *conditions: dict[str, Any], **more: Any) -> list[bool]:
+        """Whether they are given it: turned to its words by the other as it is asked, and
+        held in them from its registration."""
+        read = {"conditions": [won, *conditions], **more}
+        asked = _definition(word, meaning, structure=whole | read)
+        found = [
+            scoped(visible(WHOLE, scope), [busy, d])[1]
+            for d in (asked, _in_words(word, meaning, day[0], **read))
+        ]
+        for d in (d for each in found for d in each):
+            assert d.word == word and d.structure is None and d.partial is None
+        return [bool(each) for each in found]
+
+    no_partner = DataScope(denied_columns=frozenset({"d.sale.partner"}))
+    no_clerk = DataScope(tables=frozenset({"d.sale", "d.shop"}))
+    assert told(HILL, _is("d.sale.shop_id", "2")) == [False, False]
+    assert told(HILL, _is("d.sale.shop_id", ["1", "2"], "in")) == [False, False]
+    assert told(no_partner, _is("d.sale.partner", "Hanbit")) == [False, False]
+    clerks = [{"table": "d.clerk", "conditions": [_is("d.clerk.clerk_id", "C1")]}]
+    assert told(no_clerk, related_rows=clerks) == [False, False]
+    # What is theirs is told them, in its words.
+    assert told(HILL, _is("d.sale.shop_id", "1")) == [True, True]
+    assert told(no_partner) == told(no_clerk) == told(HILL) == [True, True]
+
+
+def test_words_read_in_part_are_still_asked_whose_name_they_say():
+    """What is read of some of its words says nothing of the rest: a table it names is not
+    what it counts, as a structure's is."""
+    ours = _in_words("own stock", "What is left at stage W in the Hill store")
+    theirs = _in_words("closing stock", "What is left at stage W in the Quay store")
+    assert _read_with(ours, theirs) == {"own stock"}
+    # A name is another's by whatever list of the document gives it, one read in part too.
+    labels = [_label("d.shop.shop_id", "2", "Pier Nine")]
+    names = _in_words("piers", "What we call each store", code_labels=labels)
+    said = _in_words("pier stock", "What is left at stage W on Pier Nine")
+    assert _read_with(said) == {"pier stock"}
+    assert _read_with(names, said) == set()
+
+
 def test_a_term_adopted_from_a_definition_naming_the_others_leaves_their_view():
     taken = [
         term(word, document_definition=_definition(word, meaning).model_dump(mode="json"))

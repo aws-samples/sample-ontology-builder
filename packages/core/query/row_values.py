@@ -151,10 +151,10 @@ def _reads(part: Any) -> bool:
 
 def with_documents_names(names: RowNames, held: Iterable[Any]) -> RowNames:
     """`names` with what the documents' definitions (`held`) call the values of the columns
-    the rules are of."""
+    the rules are of, one read in part too."""
     called = []
     for d in held:
-        for label in (d.structure or {}).get("code_labels") or []:
+        for label in (d.read_to or {}).get("code_labels") or []:
             kept = names.kept.get((label.get("table"), label.get("column")))
             if kept is not None:
                 value = str(label.get("value"))
@@ -169,10 +169,12 @@ def definition_kept(names: RowNames, definition: Any) -> bool:
     whatever words it is said in. Read by nothing, it is not where it is of the very name of
     another's (a figure of that name is a figure), nor where it is of the things the rules
     keep the rows of and names another's. A longer word than such a name ("영업일" beside 영업)
-    is no saying of it."""
+    is no saying of it. One given in its words alone is asked both: by the values it was read
+    to (DocumentDefinition.read_to), and by whose name they say."""
     held = definition.calculation and definition.calculation.held
     read = [definition.structure, held]
-    if not all(values_kept(names, *said) for part in read for said in _said_values(part)):
+    counted = [*read, definition.read_to]
+    if not all(values_kept(names, *said) for part in counted for said in _said_values(part)):
         return False
     if any(_reads(part) for part in read):
         return True

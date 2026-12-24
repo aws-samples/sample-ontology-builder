@@ -169,6 +169,9 @@ class DocumentDefinition(BaseModel):
     # where a question is read with it (for_questions): `own` where its document defines the
     # word, or none does; `another` where another document alone defines it. Never stored.
     _by_rule: Literal["", "own", "another"] = PrivateAttr(default="")
+    # Of one a question is given in its words alone (for_questions): the tables, columns and
+    # values a reading made of it, for whose data it is of (read_to). Never stored.
+    _read_to: dict[str, Any] | None = PrivateAttr(default=None)
     word: str = Field(description="The word as the document writes it")
     meaning: str = Field(description="What the document says it means, its own words")
     kind: Literal["definition", "metric"] = "definition"
@@ -254,6 +257,14 @@ class DocumentDefinition(BaseModel):
     def parts(self) -> list[DocumentDefinition]:
         """The statements it is: itself, where its document says its word in one."""
         return self._parts or [self]
+
+    @property
+    def read_to(self) -> dict[str, Any] | None:
+        """The structure a reading made of it, whether figures are counted by it, it is not
+        the whole of it (partial) or a question is given its words in its place: a person
+        kept to part of the data is given it by what this reads (within_view, row_values.
+        definition_kept), its words saying less of whose it is."""
+        return self.structure or self.partial or self._read_to
 
     @property
     def by_rule(self) -> bool:
@@ -678,7 +689,14 @@ def _as_words(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> DocumentDef
             "pending": pending,
         }
     )
+    words._read_to = _places(d.structure)
     return formulas(snapshot, words)
+
+
+def _places(read: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What a reading reads of the data, without what it says in the document's words."""
+    said = {"left_out", "unmapped", "assigns"}
+    return {k: v for k, v in (read or {}).items() if k not in said} or None
 
 
 def adopted(snapshot: KnowledgeSnapshot | None) -> list[DocumentDefinition]:
@@ -860,8 +878,13 @@ def for_questions(
     decided = {(d.document_id, _norm(d.word)): d._decided for d in held if d._decided}
     theirs = adopted(snapshot)
     read = _rules_told(snapshot, newest_readings([d for d in held if d._decided is None]), theirs)
-    # What a reading left out is its owner's to see: it names columns a reader may not have.
-    kept = [d.model_copy(update={"partial": None}) for d in still_held(snapshot, read)]
+    kept = []
+    for d in still_held(snapshot, read):
+        # What a reading left out is its owner's to see: it names columns a reader may not have.
+        told = d.model_copy(update={"partial": None})
+        if not told.structure:
+            told._read_to = _places(d.read_to)
+        kept.append(told)
     found = [*kept, *theirs]
     if snapshot is None or not decided:
         return found
@@ -899,7 +922,9 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
     structure's table and column, each condition, comparison, related row, code label and
     route (its rows, its column and every join of its relation), and the metrics it lists.
     One reading anything else is not theirs to read with: its conditions would count by a
-    column they cannot read, its labels name values of one (2026-12-02, A4)."""
+    column they cannot read, its labels name values of one (2026-12-02, A4). One given in its
+    words alone is asked of what it was read to as well (DocumentDefinition.read_to): they
+    name some of its columns, or none a scope keeps from them."""
     from core.knowledge.json_columns import field_names
 
     tables = {t.id: t for t in snapshot.tables}
@@ -942,7 +967,7 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
         ):
             return False
 
-    s: dict[str, Any] = definition.structure or {}
+    s: dict[str, Any] = definition.read_to or {}
     if s.get("table") and not seen(s["table"], s.get("column")):
         return False
     if not all(seen(c.get("table"), c.get("column")) for c in s.get("conditions") or []):
