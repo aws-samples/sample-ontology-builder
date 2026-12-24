@@ -124,14 +124,15 @@ NOT_FOLLOWED = {
     "RelationType": "name domain range source i18n",
     "RoleBinding": "table column service success failure",
     "RowIdentity": "column marker instead groups",
+    "SameRows": "table other_table paths read held",
     "ScanFloorProposal": "shapes run",
     "ScopeValue": "table column value",
     "SharedAxis": "id table column other_table other_column",
     "SummaryMatch": "column",
     "TableKnowledge": "id source_id source_name database name grain grain_columns "
     "temporal_partition_keys latest_partition earliest_partition storage_format column_bytes "
-    "file_layout newest_date earliest_date key_columns unique_sets counted_not_unique names "
-    "repeated_names partition_lag unverified i18n",
+    "file_layout files_digest newest_date earliest_date key_columns unique_sets "
+    "counted_not_unique names repeated_names partition_lag unverified i18n",
     "TermKnowledge": "term source added_by i18n meaning_id document_definition held documents",
     "TermRef": "table column values",
     "TextForm": "label description synonyms basis",

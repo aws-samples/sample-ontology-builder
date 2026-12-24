@@ -1,4 +1,5 @@
-"""Different relationships to one parent stay distinct in generated SQL and the oracle."""
+"""Different relationships to one parent stay distinct in generated SQL and the oracle;
+those the knowledge says reach one row are one."""
 
 from collections import defaultdict
 
@@ -12,8 +13,10 @@ from oracle.generator import (
     REGION,
     REGIONS,
     ROUTES,
+    SAME_ROWS_KINDS,
     RandomChooser,
     role_example,
+    same_rows_example,
 )
 
 
@@ -87,3 +90,40 @@ def test_omitting_a_role_does_not_choose_the_relationship_with_more_coverage():
     out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
     assert out.kind == "refused_both", (out.kind, out.detail)
     assert out.undefined == "path.ambiguous"
+
+
+def told_so(ex, kind, out):
+    """Whether the plan asked which relationship is meant just where the knowledge does not say
+    that all of them are one and the question names none, and else counted as the interpreter,
+    or refused with it a window from a date to itself."""
+    asked = kind != "one" and "same_rows.unnamed" in ex.features
+    itself = "role.window" in ex.features and out.undefined == "window.anchor_self"
+    if asked and not itself:
+        return out.refusal.startswith("path.ambiguous")
+    return out.kind == ("refused_both" if itself else "match")
+
+
+@pytest.mark.parametrize("kind", SAME_ROWS_KINDS)
+def test_relationships_told_to_reach_one_row_are_read_by_any_and_others_asked_about(kind):
+    seen = set()
+    for seed in range(12):
+        ex = same_rows_example(RandomChooser(seed), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        assert told_so(ex, kind, out), (seed, out.kind, out.detail, out.refusal, out.sql)
+        seen |= {f for f in ex.features if f.startswith("role.")}
+    assert len(seen & {f"role.{k}" for k in ("both", "filters", "mixed", "two_hops", "window")}) > 2
+
+
+def test_a_fact_not_true_of_the_rows_makes_the_two_differ():
+    """The interpreter follows another of the relationships than the plan: the comparison
+    would see a fact written of two that are not one."""
+    kinds = set()
+    for seed in range(12):
+        ex = same_rows_example(RandomChooser(seed), "one")
+        [fact] = ex.world.snapshot.same_rows
+        ex.world.rows[ROUTES].append(("odd", "a", "elsewhere", 1000))
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds.add(out.kind)
+        assert fact.paths == [[ORIGIN], [DESTINATION]]
+    # A match where every reference names its own; a refusal, of a window (told_so).
+    assert kinds >= {"match", "mismatch"} and "crash" not in kinds

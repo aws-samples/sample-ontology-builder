@@ -100,6 +100,7 @@ from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
 from core.knowledge.namesakes import fold_published, one_per_definition
 from core.knowledge.null_meanings import with_null_readings
 from core.knowledge.row_identity import measure_row_identities
+from core.knowledge.same_rows import measure_same_rows
 from core.knowledge.scan_floor import answered, propose_floors
 from core.knowledge.scope_coverage import measure_scope_coverage
 from core.knowledge.semantics import measure_semantics, propose_labels
@@ -1087,6 +1088,24 @@ class Pipeline:
                     time_left=time_left,
                     previous=previous,
                 )
+            left_to_read = (
+                left
+                - sum(r.scanned_bytes or 0 for r in identities)
+                - sum(c.scanned_bytes or 0 for c in covered)
+            )
+            # Which of the relationships between two tables reach one row from every row:
+            # there a question is not asked which it means (same_rows.py), read on the joins
+            # as published.
+            with report.phase("scope_coverage"), measures.measuring("same_rows") as time_left:
+                snapshot, compared = measure_same_rows(
+                    snapshot,
+                    lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
+                    left_to_read,
+                    source_id=run.source_id,
+                    done=measures.same_rows,
+                    time_left=time_left,
+                    previous=previous,
+                )
             # Two metrics named as one figure counting one entity on two tables, by day:
             # one figure written twice or two definitions of it, for a person to decide
             # (definitions.py), nominated on the knowledge as published: people's labels
@@ -1098,9 +1117,7 @@ class Pipeline:
                 snapshot, pairs = measure_definition_pairs(
                     snapshot,
                     lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
-                    left
-                    - sum(r.scanned_bytes or 0 for r in identities)
-                    - sum(c.scanned_bytes or 0 for c in covered),
+                    left_to_read - sum(c.scanned_bytes or 0 for c in compared),
                     source_id=run.source_id,
                     done=measures.pairs,
                     time_left=time_left,
@@ -1109,6 +1126,11 @@ class Pipeline:
                 log.info(
                     "publish.scope_coverage %s",
                     json.dumps([c.model_dump() for c in covered], ensure_ascii=False),
+                )
+            if compared:
+                log.info(
+                    "publish.same_rows %s",
+                    json.dumps([c.model_dump() for c in compared], ensure_ascii=False),
                 )
             # What follows reads nothing: it is not checkpointed, so it starts only with
             # FINAL_RESERVE_S of the invocation left; else this round stops here, every

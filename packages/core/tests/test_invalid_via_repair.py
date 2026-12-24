@@ -146,7 +146,7 @@ def test_successful_questions_do_not_prepare_or_search_for_a_repair(explicit, mo
             update={"dimensions": [fixed.dimensions[0].model_copy(update={"via": []})]}
         )
     monkeypatch.setattr(repair_module, "prepare", forbidden)
-    monkeypatch.setattr(repair_module, "candidate_paths", forbidden)
+    monkeypatch.setattr(repair_module, "relationships", forbidden)
     model = Model(fixed)
     found = ask(known, model, on_duck(known, rows))
     assert found.status == "answered"

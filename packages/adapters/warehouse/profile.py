@@ -8,7 +8,7 @@ from typing import Any
 import boto3
 
 from adapters.warehouse.athena import run_query
-from adapters.warehouse.size import column_bytes, partition_bytes
+from adapters.warehouse.size import column_bytes, files_digest, partition_bytes
 from core.analysis.athena import AthenaTarget, QueryFailed, QueryResult, outside_the_data
 from core.analysis.json_text import (
     JSON_COLUMNS_PER_QUERY,
@@ -117,6 +117,7 @@ def profile_table(
         session, table, partitions, result.partition, result.partition_bytes, groups
     )
     result.file_layout = file_layout(table.storage_format, groups)
+    result.files_digest = files_digest(session, table)
     where = partition_filter(table, result.partition)
     run = partial(query, session, target)
     # Each read lost, its cause outside the data ("" for the data's own): the count, and

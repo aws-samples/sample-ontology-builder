@@ -22,6 +22,7 @@ from core.knowledge.model import (
     JoinKnowledge,
     KnowledgeSnapshot,
     MetricKnowledge,
+    SameRows,
     SharedAxis,
     TableKnowledge,
 )
@@ -103,6 +104,9 @@ def remap_references(
                 updates[field] = column(item)
             elif field in MEMBER_FIELDS and isinstance(item, str):
                 updates[field] = members.get(MEMBER_FIELDS[field], {}).get(item, item)
+            elif field == "paths" and isinstance(value, SameRows):
+                joins = members.get("join", {})
+                updates[field] = [[joins.get(i, i) for i in path] for path in item]
             elif field == "metrics" and isinstance(item, tuple):
                 updates[field] = tuple(members.get("metric", {}).get(i, i) for i in item)
             elif field == "identifiers" or (

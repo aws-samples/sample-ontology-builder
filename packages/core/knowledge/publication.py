@@ -11,13 +11,22 @@ from core.knowledge.model import KnowledgeSnapshot
 # join conditions, units, row rules, time semantics and the status of usable metrics.
 _MEASUREMENTS = {
     # name_collisions follow from the metrics (name_collisions.py): derived, not decided.
-    "KnowledgeSnapshot": {"version", "created_at", "analysis_runs", "name_collisions"},
+    # same_rows: which relationships reach one row, counted on the data as it is (same_rows.py);
+    # the relationships themselves are the joins, compared below.
+    "KnowledgeSnapshot": {
+        "version",
+        "created_at",
+        "analysis_runs",
+        "name_collisions",
+        "same_rows",
+    },
     "TableKnowledge": {
         "rows",
         "partition_bytes",
         "column_bytes",
         "storage_format",
         "file_layout",
+        "files_digest",
         "latest_partition",
         "earliest_partition",
         "newest_date",

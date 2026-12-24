@@ -832,6 +832,21 @@ def visible(
         and ok(j.parent_table, *(p for _, p in j.pairs), *(c for c, _ in j.parent_conditions))
     ]
 
+    # Relationships that reach one row do so by the joins they see, and by no table on the way
+    # whose rows are kept from them: one may then lose the row the other still meets. How many
+    # rows were read is of rows that may not be theirs.
+    parents = {j.id: j.parent_table for j in joins}
+    partly = set(held.found) if held is not None else set()
+
+    def followed(path: list[str]) -> bool:
+        return all(i in parents for i in path) and partly.isdisjoint(parents[i] for i in path[:-1])
+
+    same_rows = [
+        fact.model_copy(update={"rows": 0, "met": 0, "held": ""})
+        for f in snapshot.same_rows
+        if (fact := f.of_paths(followed)) is not None
+    ]
+
     def computes(m) -> bool:
         return ok(m.table, m.target_column, m.time_column, *(f.column for f in m.filters))
 
@@ -979,6 +994,7 @@ def visible(
         update={
             "tables": tables,
             "joins": joins,
+            "same_rows": same_rows,
             "shared_axes": [a for a in snapshot.shared_axes if both(a)],
             "shared_domains": [a for a in snapshot.shared_domains if both(a)],
             "unconfirmed_pairs": [a for a in snapshot.unconfirmed_pairs if both(a)],

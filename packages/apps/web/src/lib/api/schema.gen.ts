@@ -10262,6 +10262,8 @@ export interface components {
             tables: components["schemas"]["TableKnowledge"][];
             /** Joins */
             joins: components["schemas"]["JoinKnowledge"][];
+            /** Same Rows */
+            same_rows?: components["schemas"]["SameRows"][];
             /**
              * Shared Axes
              * @default []
@@ -14677,6 +14679,34 @@ export interface components {
             quote: string;
         };
         /**
+         * SameRows
+         * @description Relationships from one table to another that reach one row: from every row of `table`,
+         *     each of `paths` (its joins' ids, in order) reaches the same row of `other_table`, or none
+         *     of them reaches one, as read over every row at publish (knowledge/same_rows.py). Which of
+         *     them a question means changes nothing it counts, so it is read by one of them and not
+         *     asked (query/plan/same_rows.py). Each path is named: a relationship found later is in
+         *     none of them, and is asked about until it is read beside them.
+         */
+        SameRows: {
+            /** Table */
+            table: string;
+            /** Other Table */
+            other_table: string;
+            /** Paths */
+            paths: string[][];
+            /** Read */
+            read: string[];
+            /** Rows */
+            rows: number;
+            /** Met */
+            met: number;
+            /**
+             * Held
+             * @default
+             */
+            held: string;
+        };
+        /**
          * ScanFloorProposal
          * @description A table's scan floor as an analysis's own reads measure it (knowledge/scan_floor.py):
          *     the least scanned / estimated ratio over its reads of it alone, each estimated by its
@@ -15580,6 +15610,11 @@ export interface components {
             scan_floor_samples: components["schemas"]["FloorSample"][];
             /** File Layout */
             file_layout?: string | null;
+            /**
+             * Files Digest
+             * @default
+             */
+            files_digest: string;
             /** Newest Date */
             newest_date?: string | null;
             /** Earliest Date */
@@ -15680,6 +15715,11 @@ export interface components {
             column_bytes_unmeasured: string;
             /** File Layout */
             file_layout?: string | null;
+            /**
+             * Files Digest
+             * @default
+             */
+            files_digest: string;
             /**
              * Sample Percent
              * @default 100

@@ -257,10 +257,13 @@ def restricted(snapshot: KnowledgeSnapshot, ids: Iterable[str]) -> KnowledgeSnap
     def both(a: str, b: str) -> bool:
         return a in keep and b in keep
 
+    joins = [j for j in snapshot.joins if both(j.child_table, j.parent_table)]
+    known = {j.id for j in joins}
     return snapshot.model_copy(
         update={
             "tables": [t for t in snapshot.tables if t.id in keep],
-            "joins": [j for j in snapshot.joins if both(j.child_table, j.parent_table)],
+            "joins": joins,
+            "same_rows": [f for s in snapshot.same_rows if (f := s.of_paths(known.issuperset))],
             "shared_axes": [a for a in snapshot.shared_axes if both(a.table, a.other_table)],
             "shared_domains": [d for d in snapshot.shared_domains if both(d.table, d.other_table)],
             "unconfirmed_pairs": [

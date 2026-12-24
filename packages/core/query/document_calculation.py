@@ -573,7 +573,11 @@ def catalog_text(snapshot: KnowledgeSnapshot) -> str:
     project: made once, and kept in the prompt cache from the first."""
     from core.query.intent import fitted_catalog
 
-    shown = with_field_columns(snapshot).model_copy(update={"metrics": [], "terms": []})
+    # Nothing of which relationships reach one row (same_rows): a definition is read onto the
+    # joins as it was before they were followed, and what was read of it stands.
+    shown = with_field_columns(snapshot).model_copy(
+        update={"metrics": [], "terms": [], "same_rows": []}
+    )
     return fitted_catalog(shown).text
 
 

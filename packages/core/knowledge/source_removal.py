@@ -37,6 +37,7 @@ def without_source(
             "analysis_runs": [],
             "tables": [],
             "joins": [],
+            "same_rows": [],
             "shared_axes": [],
             "shared_domains": [],
             "unconfirmed_pairs": [],

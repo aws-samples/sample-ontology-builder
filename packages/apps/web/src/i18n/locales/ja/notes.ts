@@ -164,6 +164,8 @@ export default {
   },
   join: {
     selected: '{{reference}}: {{relationship}} の関係で計算しました。',
+    same_rows:
+      '{{table}}に至る関係は複数ありますが、分析したデータのすべての行で{{table}}の同じ行に届くため、{{relationship}}の関係で読みました。',
     newest_day: '{{table}}の条件・基準は最新日({{day}})時点の状態で読みました。',
     parent_repeats:
       '{{table}}には同じキーの行が2つあるキーが{{keys}}個あり、そのキーを指す行は2回数えられた可能性があります。',

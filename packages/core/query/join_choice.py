@@ -12,7 +12,8 @@ from core.knowledge.model import KnowledgeSnapshot, TermRef
 from core.query.asked_words import asked
 from core.query.notes import Note, note
 from core.query.plan.errors import PlanRefusal
-from core.query.plan.resolve_tables import candidate_paths, join_path
+from core.query.plan.resolve_tables import candidate_paths, join_path, nearest
+from core.query.plan.same_rows import as_read
 from core.query.spec import (
     Clarification,
     ColumnRef,
@@ -47,6 +48,23 @@ def signature(snapshot: KnowledgeSnapshot, via: Sequence[str]) -> str:
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, ensure_ascii=False, default=str).encode()
     ).hexdigest()
+
+
+def nothing_to_choose(snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:
+    """Of each table, those every nearest relationship to which reaches one row from every row
+    of it (plan/same_rows.py): a reader of the joins has nothing to choose between there."""
+    if not snapshot.same_rows:
+        return {}
+    away = nearest(snapshot)
+    found: dict[str, list[str]] = {}
+    for fact in snapshot.same_rows:
+        chains = [chain for chain in as_read(snapshot, fact) if chain]
+        if away.get(fact.table, {}).get(fact.other_table) == (
+            len(chains[0]) if chains else 0,
+            len(chains),
+        ):
+            found.setdefault(fact.table, []).append(fact.other_table)
+    return {table: sorted(found[table]) for table in sorted(found)}
 
 
 def references(value: BaseModel, path: str = "") -> Iterator[tuple[str, Reference]]:

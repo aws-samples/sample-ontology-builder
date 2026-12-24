@@ -13,6 +13,7 @@ from application.analysis.publish_measures import PublishMeasures, publish_measu
 from application.artifacts import InMemoryArtifactStore
 from core.knowledge.definitions import PairRead
 from core.knowledge.model import DefinitionPair
+from core.knowledge.same_rows import SameRowsRead
 from core.knowledge.scope_coverage import ScopeCoverageRead
 
 RUN = AnalysisRun(
@@ -36,7 +37,7 @@ class Clock:
         return self.now
 
 
-LIMITS = {"scope_coverage": 50.0, "definition_pairs": 100.0}
+LIMITS = {"scope_coverage": 50.0, "same_rows": 60.0, "definition_pairs": 100.0}
 
 
 def test_what_a_round_measured_and_the_time_it_took_are_read_by_the_next():
@@ -53,19 +54,24 @@ def test_what_a_round_measured_and_the_time_it_took_are_read_by_the_next():
             PairRead(metrics=("a", "b"), scanned_bytes=7, outcome="measured"),
         )
         first.coverage["j|s|y"] = (0.5, ScopeCoverageRead(join="j", scope="s"))
+        first.same_rows["z"] = ([60, 60, 30], SameRowsRead(table="a", other_table="b", paths=2))
     with first.measuring("scope_coverage"):
         clock.now = 40
+    with first.measuring("same_rows"):
+        clock.now = 45
     first.save()
 
     second = PublishMeasures(store, key, resumed=True, round_=1, limits_s=LIMITS, clock=clock)
-    assert second.spent == {"scope_coverage": 10, "definition_pairs": 30}
-    assert second.spent_s == 40
+    assert second.spent == {"scope_coverage": 10, "same_rows": 5, "definition_pairs": 30}
+    assert second.spent_s == 45
     assert second.time_left("definition_pairs") == 70
+    assert second.time_left("same_rows") == 55
     assert second.time_left("scope_coverage") == 40
     assert second.pairs == first.pairs and second.coverage == first.coverage
+    assert second.same_rows == first.same_rows
     # A paused phase counts its time too.
     with pytest.raises(RuntimeError), second.measuring("definition_pairs"):
-        clock.now = 140
+        clock.now = 145
         raise RuntimeError
     assert second.time_left("definition_pairs") <= 0
     assert second.time_left("scope_coverage") == 40
@@ -85,9 +91,9 @@ def test_a_first_round_reads_nothing_kept_and_the_last_round_measures_nothing_ne
         key,
         resumed=True,
         round_=PUBLISH_ROUNDS - 1,
-        limits_s={"scope_coverage": 10**6, "definition_pairs": 10**6},
+        limits_s=dict.fromkeys(LIMITS, 10**6),
     )
-    assert last.time_left("scope_coverage") <= 0 and last.time_left("definition_pairs") <= 0
+    assert all(last.time_left(measure) <= 0 for measure in LIMITS)
 
 
 def test_the_one_time_a_round_of_the_release_before_kept_is_the_pairs_and_is_still_written():
@@ -95,7 +101,8 @@ def test_the_one_time_a_round_of_the_release_before_kept_is_the_pairs_and_is_sti
     key = publish_measures_key(RUN)
     store.put_json(key, json.dumps({"spent_s": 30.0, "pairs": {}, "coverage": {}}))
     resumed = PublishMeasures(store, key, resumed=True, round_=1, limits_s=LIMITS)
-    assert resumed.spent == {"scope_coverage": 0.0, "definition_pairs": 30.0}
+    assert resumed.spent == {"scope_coverage": 0.0, "same_rows": 0.0, "definition_pairs": 30.0}
+    assert resumed.same_rows == {}  # it measured none
     resumed.spent["scope_coverage"] = 5.0
     resumed.save()
     # The release before reads the one total it knows.

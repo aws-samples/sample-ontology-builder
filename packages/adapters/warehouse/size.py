@@ -1,6 +1,8 @@
 """A table's bytes read from S3: its partitions' objects listed, its files' footers read
 (core.analysis.size's layout rules)."""
 
+import hashlib
+import json
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -31,6 +33,7 @@ RUNS_AS = {
     "_whole": ("api", "customer", "worker"),
     "listed": ("api", "customer", "worker"),
     "_files": ("api", "customer", "worker"),
+    "files_digest": ("api", "customer", "worker"),
     "_parquet_footer": ("api", "customer", "worker"),
     "_orc_footer": ("api", "customer", "worker"),
 }
@@ -145,6 +148,31 @@ def _files(s3: Any, location: str) -> list[tuple[str, str, int]]:
         for o in page.get("Contents", [])
         if _read(o["Key"].removeprefix(prefix)) and o["Size"] > 0
     ]
+
+
+def files_digest(session: boto3.Session, table: Table) -> str:
+    """What a table of no partitions holds, as one digest: each file the engine reads of it by
+    its name, size and ETag (S3 gives other content another), so two alike hold the same rows.
+    "" where that is not told: a table of partitions, one of no files, one of more files than
+    one listing gives, or files the role may not list."""
+    url = urlparse(table.location or "")
+    if table.partition_keys or url.scheme not in _SCHEMES or not url.netloc:
+        return ""
+    prefix = url.path.lstrip("/")
+    prefix = prefix if not prefix or prefix.endswith("/") else prefix + "/"
+    try:
+        page = session.client("s3").list_objects_v2(Bucket=url.netloc, Prefix=prefix)
+    except Exception as error:
+        log.warning("files of %s not listed (%s)", table.qualified_name, _kind(error))
+        return ""
+    files = [
+        [o["Key"], o["Size"], o["ETag"]]
+        for o in page.get("Contents", [])
+        if _read(o["Key"].removeprefix(prefix))
+    ]
+    if page.get("IsTruncated") or not files:
+        return ""
+    return hashlib.sha256(json.dumps([url.netloc, sorted(files)]).encode()).hexdigest()
 
 
 def _parquet_footer(

@@ -13,7 +13,7 @@ import pytest
 from moto import mock_aws
 
 from adapters.warehouse.profile import glue_partitions, profile_table
-from adapters.warehouse.size import partition_bytes
+from adapters.warehouse.size import files_digest, partition_bytes
 from core.analysis.profile import RECENT_PARTITIONS, pin_of
 from core.sources.catalog import Column, Table
 
@@ -158,3 +158,51 @@ def test_the_profile_holds_the_bytes_of_one_partition(aws):
 
     assert profile.partition_bytes == 300  # the larger of the newest
     assert profile.partition.values == {"part_day": "2026-09-02"}
+
+
+def test_the_files_of_a_table_of_no_partitions_are_known_by_what_they_hold(aws):
+    table = catalogued("held", location=f"s3://{BUCKET}/held")
+    assert files_digest(aws, table) == ""  # of no files: nothing says it holds no rows
+    stored("held/0.parquet", 500)
+    stored("held/1.parquet", 250)
+    known = files_digest(aws, table)
+    assert known and files_digest(aws, table) == known
+    # What the engine does not read is no part of it, nor what is beside the table.
+    stored("held/_SUCCESS", 7)
+    stored("held/_temporary/0/2.parquet", 9)
+    stored("held_too/0.parquet", 9)
+    assert files_digest(aws, table) == known
+    # The same file written again holds what it held; another of its size does not.
+    stored("held/1.parquet", 250)
+    assert files_digest(aws, table) == known
+    boto3.client("s3").put_object(Bucket=BUCKET, Key="held/1.parquet", Body=b"y" * 250)
+    rewritten = files_digest(aws, table)
+    assert rewritten not in ("", known)
+    stored("held/2.parquet", 1)
+    assert files_digest(aws, table) not in ("", known, rewritten)
+
+
+def test_where_a_table_s_files_do_not_tell_what_it_holds_nothing_is_said(aws, caplog):
+    stored("dated/part_day=2026-09-01/0.parquet", 5)
+    dated = catalogued("dated", ["part_day"], location=f"s3://{BUCKET}/dated/")
+    assert files_digest(aws, dated) == ""
+    assert files_digest(aws, catalogued("view")) == ""  # no location
+    # More than one listing gives: a digest of the first of them would miss the others.
+    for n in range(1001):
+        stored(f"many/{n:04}.parquet", 1)
+    many = catalogued("many", location=f"s3://{BUCKET}/many/")
+    assert files_digest(aws, many) == ""
+    boto3.client("s3").delete_object(Bucket=BUCKET, Key="many/0000.parquet")
+    assert files_digest(aws, many)
+    # Files the role may not list, as a bucket that is not there: said in the log, not raised.
+    with caplog.at_level(logging.WARNING):
+        assert files_digest(aws, catalogued("gone", location="s3://no-such-bucket/gone/")) == ""
+    assert "db.gone" in caplog.text
+
+
+def test_the_profile_holds_what_a_table_s_files_hold(aws):
+    table = catalogued("held", location=f"s3://{BUCKET}/held/")
+    stored("held/0.parquet", 500)
+    meter, _ = budget_of(10**9)
+    profile = profile_table(aws, TARGET, table, meter, query=FakeAthena())
+    assert profile.files_digest == files_digest(aws, table) != ""

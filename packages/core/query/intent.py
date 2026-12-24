@@ -134,6 +134,8 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
     groups of P ids instead of P x (P - 1)); `alike_grouped` False lists them beside each,
     as before (prompt A/B's base). A column's sample values are shown where they name a
     category or a key: a time or an amount is rarely what a question filters by."""
+    from core.query.join_choice import nothing_to_choose
+
     tables = []
     shown_labels = table_labels(snapshot)  # alike labels told apart (labels.py)
     sets_of = code_sets_of(snapshot)
@@ -218,6 +220,9 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         for m in valid
     ]
     groups = [ids for ids in named.values() if len(ids) > 1] if alike_grouped else []
+    # Where several joins, or chains of them, lead from one table to another and every row
+    # reaches one row by them all, which is meant is no question (knowledge/same_rows.py).
+    one_row = nothing_to_choose(snapshot)
     # Keep distinct roles between the same tables and expose the exact IDs `via`
     # accepts. This catalog is prompt-only; direct SQL and SPARQL use their own forms.
     joins = [
@@ -317,6 +322,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         "metrics": metrics,
         "tables": tables,
         "joins": joins,
+        **({"joins_reach_same_row": one_row} if one_row else {}),
         **({"shared_axes": axes} if axes else {}),
         "code_lists": codes,
         **({"code_sets": sets} if (sets := code_set_list(snapshot)) else {}),

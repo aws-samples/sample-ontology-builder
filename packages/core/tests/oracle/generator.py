@@ -30,9 +30,11 @@ from core.knowledge.model import (
     MetricKnowledge,
     PartitionLag,
     RowIdentity,
+    SameRows,
     TableKnowledge,
     ValueDynamics,
 )
+from core.query.plan.same_rows import reads
 from core.query.spec import (
     CONDITION_DEPTH,
     CONDITION_NODES,
@@ -856,6 +858,74 @@ def role_example(c: Chooser, kind: str | None = None) -> Example:
     )
     features = {f"role.{kind}", "role.unequal_coverage", "role.orphans", "role.null_keys"}
     return Example(World(snapshot, rows, features), spec, features)
+
+
+SAME_ROWS_KINDS = ("one", "unread", "changed", "found_since")
+
+
+def same_rows_example(c: Chooser, kind: str | None = None) -> Example:
+    """Two roles of one parent (role_example) that take every row to one row of it, each
+    reference of the question by either of them or by none named. `kind`: told so by the
+    knowledge ("one"); by nothing ("unread"); told of one of them that reads other columns now
+    ("changed"); told before a third was found ("found_since")."""
+    kind = kind or c.pick(SAME_ROWS_KINDS)
+    if kind not in SAME_ROWS_KINDS:
+        raise ValueError(kind)
+    ex = role_example(c)
+    snapshot, rows = ex.world.snapshot, ex.world.rows
+    # The second role by the location's own key as the first, or by its name.
+    named = {ident: name for ident, name, *_ in rows[LOCATIONS]}
+    by_name = c.chance(0.5)
+    rows[ROUTES] = [
+        (ident, origin, named.get(origin, origin) if by_name else origin, amount)
+        for ident, origin, _, amount in rows[ROUTES]
+    ]
+    now, other = ("name", "id") if by_name else ("id", "name")
+    joins = {j.id: j for j in snapshot.joins}
+    joins[DESTINATION] = joins[DESTINATION].model_copy(update={"pairs": [("destination", now)]})
+    told = [[ORIGIN], [DESTINATION]]
+    read = [reads([joins[i] for i in path]) for path in told]
+    if kind == "changed":
+        former = joins[DESTINATION].model_copy(update={"pairs": [("destination", other)]})
+        read[1] = reads([former])
+    if kind == "found_since":
+        joins["routes.since"] = joins[ORIGIN].model_copy(
+            update={"id": "routes.since", "pairs": [("origin", "name")]}
+        )
+    fact = SameRows(
+        table=ROUTES, other_table=LOCATIONS, paths=told, read=read, rows=len(rows[ROUTES]), met=0
+    )
+    ex.world.snapshot = snapshot.model_copy(
+        update={
+            "joins": c.subset(list(joins.values()), len(joins), len(joins)),
+            "same_rows": [] if kind == "unread" else [fact],
+        }
+    )
+    written: list[list[str]] = []
+
+    def by_either(ref):
+        onward = ref.via[1:]
+        written.append(c.pick([[], [ORIGIN, *onward], [DESTINATION, *onward]]))
+        return ref.model_copy(update={"via": written[-1]})
+
+    windows = [
+        w.model_copy(update={"column": by_either(w.column), "anchor": by_either(w.anchor)})
+        for w in ex.spec.windows
+    ]
+    # Of one location now: two names of it would be no row's.
+    filters = [
+        f.model_copy(update={"op": "!=", "value": "west"} if at else {})
+        for at, f in enumerate(ex.spec.filters)
+    ]
+    ex.spec = ex.spec.model_copy(
+        update={
+            "dimensions": [by_either(d) for d in ex.spec.dimensions],
+            "filters": [by_either(f) for f in filters],
+            "windows": windows,
+        }
+    )
+    ex.features |= {f"same_rows.{kind}", f"same_rows.{'named' if all(written) else 'unnamed'}"}
+    return ex
 
 
 def _cond(c: Chooser, table: str, column: str, kind: str) -> Condition:

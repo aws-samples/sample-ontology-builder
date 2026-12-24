@@ -28184,6 +28184,13 @@
       "type": "array",
       "title": "Joins"
      },
+     "same_rows": {
+      "items": {
+       "$ref": "#/components/schemas/SameRows"
+      },
+      "type": "array",
+      "title": "Same Rows"
+     },
      "shared_axes": {
       "items": {
        "$ref": "#/components/schemas/SharedAxis"
@@ -37465,6 +37472,60 @@
     "title": "Said",
     "description": "One claim the words make, quoted (module doc)."
    },
+   "SameRows": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "other_table": {
+      "type": "string",
+      "title": "Other Table"
+     },
+     "paths": {
+      "items": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": "array",
+      "title": "Paths"
+     },
+     "read": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Read"
+     },
+     "rows": {
+      "type": "integer",
+      "title": "Rows"
+     },
+     "met": {
+      "type": "integer",
+      "title": "Met"
+     },
+     "held": {
+      "type": "string",
+      "title": "Held",
+      "default": ""
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "table",
+     "other_table",
+     "paths",
+     "read",
+     "rows",
+     "met"
+    ],
+    "title": "SameRows",
+    "description": "Relationships from one table to another that reach one row: from every row of `table`,\neach of `paths` (its joins' ids, in order) reaches the same row of `other_table`, or none\nof them reaches one, as read over every row at publish (knowledge/same_rows.py). Which of\nthem a question means changes nothing it counts, so it is read by one of them and not\nasked (query/plan/same_rows.py). Each path is named: a relationship found later is in\nnone of them, and is asked about until it is read beside them."
+   },
    "ScanFloorProposal": {
     "properties": {
      "floor": {
@@ -39527,6 +39588,11 @@
       ],
       "title": "File Layout"
      },
+     "files_digest": {
+      "type": "string",
+      "title": "Files Digest",
+      "default": ""
+     },
      "newest_date": {
       "anyOf": [
        {
@@ -39750,6 +39816,11 @@
        }
       ],
       "title": "File Layout"
+     },
+     "files_digest": {
+      "type": "string",
+      "title": "Files Digest",
+      "default": ""
      },
      "sample_percent": {
       "type": "number",

@@ -20,6 +20,7 @@ from typing import Any
 from core.knowledge.labels import table_label
 from core.knowledge.model import (
     ColumnKnowledge,
+    ConceptBinding,
     KnowledgeSnapshot,
     TableKnowledge,
 )
@@ -73,11 +74,13 @@ from core.query.plan.resolve_tables import (
     candidate_paths,
     held_on,
     join_path,
+    relationships,
     route_text,
     table_rules,
     with_scope_orphans,
 )
 from core.query.plan.roster import bound_roster, one_roster
+from core.query.plan.same_rows import Chain, standing_for
 from core.query.plan.single import sql_type
 from core.query.plan.top_share import bound_share, check_asked, ranked_spec
 from core.query.spec import (
@@ -886,15 +889,14 @@ def _identity_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> tuple[
     Each equality must carry the source's bound identifier to the target's identity
     columns. Going through a different entity and then one of its attributes does
     not preserve that identifier. Two roles bound to the same concept still leave
-    two paths, so neither is selected.
+    two paths, so neither is selected, unless they are one relationship (same_rows.py).
     """
-    paths = candidate_paths(snapshot, start, goal)
-    if len(paths) >= _MOST_CHAINS:
+    groups = relationships(snapshot, start, goal)
+    if sum(len(group) for group in groups) >= _MOST_CHAINS:
         # A bounded candidate list cannot prove uniqueness: another identity-
         # preserving path may exist beyond the enumeration limit.
         return None
-    joins = {join.id: join for join in snapshot.joins}
-    preserved: set[tuple[str, ...]] = set()
+    preserved: dict[int, list[Chain]] = {}
     for concept in snapshot.concepts:
         if concept.problems:
             continue
@@ -908,21 +910,28 @@ def _identity_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> tuple[
         ]
         for source in sources:
             for target in targets:
-                if source.identity_scope != target.identity_scope:
+                if source.identity_scope != target.identity_scope or not source.columns:
                     continue
-                for path in paths:
-                    columns = tuple(source.columns)
-                    if not columns:
-                        continue
-                    for ident in path:
-                        pairs = dict(joins[ident].pairs)
-                        if not all(column in pairs for column in columns):
-                            break
-                        columns = tuple(pairs[column] for column in columns)
-                    else:
-                        if columns == tuple(target.columns):
-                            preserved.add(path)
-    return next(iter(preserved)) if len(preserved) == 1 else None
+                for at, group in enumerate(groups):
+                    kept = [path for path in group if _carries(path, source, target)]
+                    if kept:
+                        preserved.setdefault(at, []).extend(kept)
+    if len(preserved) != 1:
+        return None
+    [paths] = preserved.values()
+    return tuple(join.id for join in standing_for(snapshot, paths))
+
+
+def _carries(path: Chain, source: ConceptBinding, target: ConceptBinding) -> bool:
+    """Whether each equality of `path` carries the identifier on, from the source's columns
+    to the target's."""
+    columns = list(source.columns)
+    for join in path:
+        pairs = dict(join.pairs)
+        if not all(column in pairs for column in columns):
+            return False
+        columns = [pairs[column] for column in columns]
+    return columns == list(target.columns)
 
 
 def _axis_named(snapshot: KnowledgeSnapshot, table: str, column: str) -> str:

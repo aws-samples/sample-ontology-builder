@@ -247,3 +247,23 @@ def test_the_plan_holds_no_window_of_a_row_against_itself():
         replace(node, anchor=replace(node.anchor, picked=None, column=node.column))
     with pytest.raises(PlanBug, match="some days"):
         replace(node, end_days=node.start_days)
+
+
+@pytest.mark.parametrize("named", ["column", "anchor"])
+def test_the_same_date_by_the_name_of_the_one_relationship_to_it_is_refused_too(named):
+    """Reached by a relationship that one of the two names and the other does not: one join,
+    one date, whatever it is called."""
+    players = PLAYERS.model_copy(
+        update={"columns": [*PLAYERS.columns, column("joined_on", "date", "time")]}
+    )
+    known = snapshot([JOINED, players], KNOWN.joins)
+    day = ColumnRef(table="w.players", column="joined_on")
+    by_name = day.model_copy(update={"via": [KNOWN.joins[0].id]})
+    ends = {"column": day, "anchor": day} | {named: by_name}
+    spec = QuerySpec(
+        answerable=True,
+        measures=[new_users("x", window=Window(**ends, start_days=0, end_days=3))],
+    )
+    with pytest.raises(PlanRefusal) as refused:
+        compile_plan(known, spec, today_is=T)
+    assert refused.value.code == "window.anchor_self"

@@ -112,6 +112,7 @@ from core.query.plan.resolve_tables import (
     bound_column,
     bound_table,
     join_path,
+    relationships,
     table_rules,
 )
 from core.query.plan.roster import bound_roster
@@ -1749,6 +1750,8 @@ def _window(
     """Definition table window: the row's own date reached N:1, its anchor picked latest by
     default."""
     code = degenerate(w)
+    if not code and _of_itself(snapshot, counted, w):
+        code = "window.anchor_self"
     if code:
         # Rows it cannot tell apart (windows.py): refused in phase 1's words.
         raise ResolveError(code, text=said(code, w, source))
@@ -1775,6 +1778,17 @@ def _window(
         w.anchor.via,
     )
     return BoundWindow(source, own, anchor, w.start_days, w.end_days)
+
+
+def _of_itself(snapshot: KnowledgeSnapshot, counted: str, w: Window) -> bool:
+    """Whether the window's anchor is the row's own date by another way of naming it: one of
+    the two names a relationship (`via`), the other none, and there is no other to the table."""
+    named = w.column.via or w.anchor.via
+    one = (w.column.table, w.column.column) == (w.anchor.table, w.anchor.column)
+    if not one or w.anchor_pick is not None or not named or (w.column.via and w.anchor.via):
+        return False
+    ways = relationships(snapshot, counted, w.column.table)
+    return len(ways) == 1 and named in [[join.id for join in chain] for chain in ways[0]]
 
 
 def _derived(spec: QuerySpec, kinds: Mapping[int, str]) -> tuple[BoundDerived, ...]:

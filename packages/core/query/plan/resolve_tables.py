@@ -3,8 +3,9 @@ each is reached by, the rules those tables carry (§2.3) and the question's cond
 them (query-compiler.md, part of resolve).
 
 Joins follow a unique shortest chain. Coverage measures missing parents, not the meaning
-of a relationship: two paths are ambiguous even when their coverage differs. What the
-knowledge does not bind to one thing is a coded ResolveError, never a guess.
+of a relationship: two paths are ambiguous even when their coverage differs. Paths the
+analysis read to reach one row from every row are one (same_rows.py), and said to be. What
+the knowledge does not bind to one thing is a coded ResolveError, never a guess.
 """
 
 import json
@@ -48,6 +49,7 @@ from core.query.plan.bound import (
     ParentRule,
 )
 from core.query.plan.errors import ResolveError, Unsupported
+from core.query.plan.same_rows import Chain, standing_for, together
 from core.query.spec import (
     Condition,
     QuerySpec,
@@ -382,11 +384,52 @@ def candidate_paths(
     *,
     parent_conditions: Sequence[tuple[str, str]] | None = None,
 ) -> tuple[tuple[str, ...], ...]:
-    """The shortest candidate relationships, without choosing one by data coverage."""
+    """The shortest candidate relationships, without choosing one by data coverage: of those
+    that reach one row (relationships), the one followed for them."""
     return tuple(
-        tuple(join.id for join in path)
-        for path in _candidate_chains(snapshot, start, goal, parent_conditions)
+        tuple(join.id for join in standing_for(snapshot, group))
+        for group in relationships(snapshot, start, goal, parent_conditions)
     )
+
+
+def relationships(
+    snapshot: KnowledgeSnapshot,
+    start: str,
+    goal: str,
+    parent_conditions: Sequence[tuple[str, str]] | None = None,
+) -> list[tuple[Chain, ...]]:
+    """The shortest chains of joins between two tables, those the analysis read to reach one
+    row from every row together (same_rows.py): a group is one relationship, two are two to
+    choose between. Where the chains are as many as are looked for, another may be left out
+    that differs: none is told to be another then."""
+    found = _candidate_chains(snapshot, start, goal, parent_conditions)
+    if len(found) >= _MOST_CHAINS:
+        return [(chain,) for chain in found]
+    return together(snapshot, found)
+
+
+def nearest(snapshot: KnowledgeSnapshot) -> dict[str, dict[str, tuple[int, int]]]:
+    """Of each table, the tables its joins lead to: how many joins away, and how many chains
+    of as few joins go there."""
+    outgoing: dict[str, list[str]] = {}
+    for join in snapshot.joins:
+        if _followed(join):
+            outgoing.setdefault(join.child_table, []).append(join.parent_table)
+    found: dict[str, dict[str, tuple[int, int]]] = {}
+    for start in outgoing:
+        away: dict[str, tuple[int, int]] = {start: (0, 1)}
+        last = [start]
+        while last:
+            hops = away[last[0]][0] + 1
+            reached: dict[str, int] = {}
+            for table in last:
+                for parent in outgoing.get(table, []):
+                    if parent not in away:
+                        reached[parent] = reached.get(parent, 0) + away[table][1]
+            away |= {parent: (hops, ways) for parent, ways in reached.items()}
+            last = list(reached)
+        found[start] = {table: to for table, to in away.items() if table != start}
+    return found
 
 
 def _candidate_chains(
@@ -475,9 +518,10 @@ def _join_path(
                 goal_label=_label(snapshot, goal),
             )
         return tuple(_bound_join(snapshot, join) for join in selected)
-    found = _candidate_chains(snapshot, start, goal, parent_conditions)
-    if not found:
+    groups = relationships(snapshot, start, goal, parent_conditions)
+    if not groups:
         raise ResolveError("path.none", start=start, goal=goal)
+    found = [standing_for(snapshot, group) for group in groups]
     if len(found) > 1:
         raise ResolveError(
             "path.ambiguous",
@@ -490,7 +534,13 @@ def _join_path(
             hint="",
             via_options=json.dumps([[join.id for join in path] for path in found[:8]]),
         )
-    return tuple(_bound_join(snapshot, j) for j in found[0])
+    [chain] = found
+    joins = tuple(_bound_join(snapshot, j) for j in chain)
+    if len(groups[0]) == 1:
+        return joins
+    # Said in the answer: which of the relationships that reach one row it was read by.
+    said = replace(joins[-1].evidence, one_of=route_text(snapshot, start, chain))
+    return (*joins[:-1], replace(joins[-1], evidence=said))
 
 
 def _table(snapshot: KnowledgeSnapshot, table_id: str) -> TableKnowledge:

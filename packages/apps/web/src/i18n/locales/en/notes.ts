@@ -166,6 +166,8 @@ export default {
   },
   join: {
     selected: '{{reference}}: calculated using the {{relationship}} relationship.',
+    same_rows:
+      'Several relationships lead to {{table}}, but every row of the analyzed data reaches the same row of {{table}} by each of them: it was read through {{relationship}}.',
     newest_day:
       'Conditions and breakdowns on {{table}} were read as it stood on its newest day ({{day}}).',
     parent_repeats:

@@ -9,7 +9,7 @@ from core.knowledge.model import KnowledgeSnapshot
 from core.query.intent import MAX_DIAGNOSTIC
 from core.query.join_choice import references, signature
 from core.query.plan.errors import PlanRefusal
-from core.query.plan.resolve_tables import candidate_paths, join_path
+from core.query.plan.resolve_tables import join_path, relationships
 from core.query.spec import QuerySpec
 
 
@@ -19,35 +19,43 @@ class ViaRepair:
     field: str
     start: str
     goal: str
-    path: tuple[str, ...]
-    meaning: str
+    # The one relationship between the two tables: each chain of joins that is it, with what
+    # it means (join_choice.signature). Several where they reach one row (plan/same_rows.py).
+    paths: dict[tuple[str, ...], str]
     diagnostic: str
 
     def accepts(self, candidate: QuerySpec) -> bool:
         """Only this via and the prose reason may differ from the original tool input."""
         reference = dict(references(candidate)).get(self.field)
-        if reference is None or tuple(reference.via) != self.path:
+        if reference is None or tuple(reference.via) not in self.paths:
             return False
         expected = self.written.model_dump(mode="json")
         proposed = candidate.model_dump(mode="json")
         parent: Any = expected
         for part in self.field.split("."):
             parent = parent[int(part)] if isinstance(parent, list) else parent[part]
-        parent["via"] = list(self.path)
+        parent["via"] = list(reference.via)
         expected["reason"] = proposed["reason"]
         return json.dumps(expected, sort_keys=True) == json.dumps(proposed, sort_keys=True)
 
     def still_valid(self, snapshot: KnowledgeSnapshot) -> bool:
         """Refreshes cannot change the one relationship the correction was offered for."""
-        if candidate_paths(snapshot, self.start, self.goal) != (self.path,):
-            return False
-        try:
-            if signature(snapshot, self.path) != self.meaning:
-                return False
-            join_path(snapshot, self.start, self.goal, via=self.path)
-        except KeyError, PlanRefusal:
-            return False
-        return True
+        return _only(snapshot, self.start, self.goal) == self.paths
+
+
+def _only(snapshot: KnowledgeSnapshot, start: str, goal: str) -> dict[tuple[str, ...], str]:
+    """The one relationship between two tables, each chain that is it with what it means;
+    {} where there is none, there are several, or one of them is not to be followed."""
+    groups = relationships(snapshot, start, goal)
+    if len(groups) != 1:
+        return {}
+    paths = [tuple(join.id for join in chain) for chain in groups[0]]
+    try:
+        for path in paths:
+            join_path(snapshot, start, goal, via=path)
+    except PlanRefusal:
+        return {}
+    return {path: signature(snapshot, path) for path in paths if path}
 
 
 def prepare(
@@ -79,13 +87,8 @@ def prepare(
             return None
     else:
         return None
-    paths = candidate_paths(snapshot, start, goal)
-    if len(paths) != 1 or not paths[0]:
-        return None
-    path = paths[0]
-    try:
-        join_path(snapshot, start, goal, via=path)
-    except PlanRefusal:
+    paths = _only(snapshot, start, goal)
+    if not paths:
         return None
     diagnostic = (
         f"[path.invalid] {field}.via is not a valid directed relationship path "
@@ -108,7 +111,6 @@ def prepare(
         field,
         start,
         goal,
-        path,
-        signature(snapshot, path),
+        paths,
         diagnostic,
     )

@@ -39,6 +39,7 @@ from oracle.generator import (
     RATIO_UNSUPPORTED,
     ROLE_KINDS,
     ROW_PICK_KINDS,
+    SAME_ROWS_KINDS,
     SENSE_KINDS,
     SHAPES,
     TOP_SHARE_KINDS,
@@ -69,6 +70,7 @@ from oracle.generator import (
     role_example,
     rostered_example,
     row_pick_example,
+    same_rows_example,
     sense_example,
     shaped_example,
     top_share_example,
@@ -79,6 +81,7 @@ from oracle.generator import (
 from oracle.interpreter import Undefined, interpret
 from oracle.known import known
 from oracle.plan_survey import survey_subset
+from oracle.test_role_generator import told_so
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
 N = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "1000"))
@@ -172,6 +175,25 @@ def test_explicit_relationships_answer_as_the_interpreter_follows_each_role():
         if out.kind != "match":
             wrong.append((i, kind, out.kind, out.detail[:200]))
     assert not wrong, wrong[:5]
+
+
+def test_relationships_told_to_reach_one_row_answer_as_the_interpreter_follows_another():
+    """Definition table path.same_rows: named or not, of them all; asked about where the
+    knowledge does not say it of every one of them as they are."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 5)
+    for i in range(n):
+        kind = SAME_ROWS_KINDS[1 + i // 2 % (len(SAME_ROWS_KINDS) - 1)] if i % 2 else "one"
+        ex = same_rows_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        said = out.undefined if out.kind == "refused_both" else out.kind
+        kinds[f"{kind}: {said}"] += 1
+        if not told_so(ex, kind, out):
+            wrong.append((i, kind, out.kind, out.refusal, out.detail[:200]))
+    print("same rows:", dict(sorted(kinds.items())))
+    assert not wrong, wrong[:5]
+    assert kinds["one: match"] >= n * 2 // 5
 
 
 def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():

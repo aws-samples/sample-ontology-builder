@@ -321,31 +321,75 @@ def test_definition_pairs_measured_before_a_round_paused_are_resumed_not_measure
     assert run.status == "succeeded"
 
 
-def test_scope_coverage_is_measured_before_the_pairs_within_a_time_the_pairs_cannot_spend(
+def test_relationships_compared_before_a_round_paused_are_resumed_not_compared_again(
+    app, client, as_user, monkeypatch
+):
+    from application.analysis import analysis
+    from application.knowledge.knowledge_store import load_snapshot
+    from core.knowledge.model import SameRows
+    from core.knowledge.same_rows import SameRowsRead
+
+    seen: list[list[str]] = []
+    fact = SameRows(
+        table="a", other_table="b", paths=[["x"], ["y"]], read=["1", "2"], rows=5, met=5
+    )
+
+    def compared(snapshot, query_within, budget, *, source_id, done, time_left, previous):
+        seen.append(sorted(done))
+        if not done:
+            done["q"] = ([5, 5, 5], SameRowsRead(table="a", other_table="b", paths=2, rows=5))
+            raise RoundPaused
+        assert done["q"][0] == [5, 5, 5]
+        return snapshot.model_copy(update={"same_rows": [fact]}), [r for _, r in done.values()]
+
+    monkeypatch.setattr(analysis, "measure_same_rows", compared)
+    run = only_run(app, connected(client, as_user, "one"))
+
+    assert seen == [[], ["q"]]
+    assert run.status == "succeeded"
+    # What it found is of the version published.
+    version = app.state.knowledge.get(run.project_id, run.knowledge_version)
+    assert load_snapshot(app.state.artifacts, version).same_rows == [fact]
+
+
+def test_scope_coverage_is_measured_first_and_each_measurement_within_its_own_time(
     app, client, as_user, monkeypatch
 ):
     # The pairs, measured first, once spent the one time both shared and the
     # coverage, which decides which joins an answer may take, never ran.
     from application.analysis import analysis, publish_measures
+    from core.knowledge.same_rows import SameRowsRead
+    from core.knowledge.scope_coverage import ScopeCoverageRead
 
-    limits = {"scope_coverage": 50.0, "definition_pairs": 100.0}
+    limits = {"scope_coverage": 50.0, "same_rows": 100.0, "definition_pairs": 200.0}
     monkeypatch.setattr(publish_measures, "LIMITS_S", limits)
     order: list[tuple[str, float]] = []
+    left: list[int] = []
 
     def covered(snapshot, defaults, query_within, budget, *, done, time_left, previous):
         order.append(("scope_coverage", time_left()))
-        return snapshot, []
+        left.append(budget)
+        return snapshot, [ScopeCoverageRead(join="j", scope="s", scanned_bytes=30)]
+
+    def compared(snapshot, query_within, budget, *, source_id, done, time_left, previous):
+        order.append(("same_rows", time_left()))
+        left.append(budget)
+        return snapshot, [SameRowsRead(table="a", other_table="b", paths=2, scanned_bytes=7)]
 
     def paired(snapshot, query_within, budget, *, source_id, done, time_left):
         order.append(("definition_pairs", time_left()))
+        left.append(budget)
         return snapshot, []
 
     monkeypatch.setattr(analysis, "measure_scope_coverage", covered)
+    monkeypatch.setattr(analysis, "measure_same_rows", compared)
     monkeypatch.setattr(analysis, "measure_definition_pairs", paired)
     run = only_run(app, connected(client, as_user, "order"))
 
-    assert [name for name, _ in order] == ["scope_coverage", "definition_pairs"]
-    assert 0 < order[0][1] <= 50 and 50 < order[1][1] <= 100
+    assert [name for name, _ in order] == ["scope_coverage", "same_rows", "definition_pairs"]
+    assert 0 < order[0][1] <= 50 < order[1][1] <= 100 < order[2][1] <= 200
+    # One budget in bytes: each has what those before it left.
+    assert [left[0] - b for b in left] == [0, 30, 37]
     assert run.status == "succeeded"
 
 

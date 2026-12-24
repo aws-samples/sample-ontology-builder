@@ -178,14 +178,16 @@ def _chosen(via: list[str], joins: dict[str, JoinKnowledge], snapshot: Knowledge
     relationship between its ends is the join every path takes unasked (resolve_tables.
     join_path without `via`): no later path reads it otherwise (BIRD-Interact s2b: a
     follow-up naming its only join was held from every later path, none answering it).
+    So is one of several that reach one row from every row (plan/same_rows.py): another
+    path reads the same rows by whichever it takes.
     A path naming a join the knowledge does not hold is a choice (never read otherwise)."""
-    from core.query.plan.resolve_tables import candidate_paths
+    from core.query.plan.resolve_tables import relationships
 
     chain = [joins[ident] for ident in via if ident in joins]
     if len(chain) != len(via):
         return True
-    shortest = candidate_paths(snapshot, chain[0].child_table, chain[-1].parent_table)
-    return shortest != (tuple(via),)
+    shortest = relationships(snapshot, chain[0].child_table, chain[-1].parent_table)
+    return len(shortest) != 1 or tuple(chain) not in shortest[0]
 
 
 # Direct SQL and Ontop receive the question's words, not these selected relationships: a

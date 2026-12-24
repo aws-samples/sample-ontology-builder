@@ -202,7 +202,10 @@ def combined_view(
     if not members:
         return snapshot, members
     tables = [_cover(t, members[t.id]) if t.id in members else t for t in snapshot.tables]
-    return snapshot.model_copy(update={"tables": tables}), members
+    # Which relationships reach one row was read of each member's own rows: what was read of
+    # one is not said of the rest (same_rows.py), and is asked of them together.
+    same_rows = [f for f in snapshot.same_rows if f.table not in members]
+    return snapshot.model_copy(update={"tables": tables, "same_rows": same_rows}), members
 
 
 def _rebuilt(

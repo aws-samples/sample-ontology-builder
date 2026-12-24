@@ -696,6 +696,7 @@ def assemble(
                 storage_format=profile.storage_format if profile else None,
                 column_bytes=profile.column_bytes if profile else {},
                 file_layout=profile.file_layout if profile else None,
+                files_digest=profile.files_digest if profile else "",
                 columns=columns,
                 geo=geo_columns(
                     columns, profile, {c.column: c.coordinate for c in by_column.values()}

@@ -38,7 +38,7 @@ from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.errors import Unsupported
 from core.query.plan.held import placed
 from core.query.plan.resolve_fields import time_of
-from core.query.plan.resolve_tables import candidate_paths
+from core.query.plan.resolve_tables import candidate_paths, relationships
 from core.query.spec import (
     ColumnRef,
     Condition,
@@ -384,13 +384,15 @@ def _path(
     if node.table == parent:
         return [average.relation]
     own = candidate_paths(view, parent, node.table)
-    from_link = candidate_paths(view, average.link, node.table)
     if not own:
         owner = average.owner
         return [owner[2]] if owner is not None and node.table == owner[0] else []
-    through = [(average.relation, *path) for path in own]
-    if len(through) == 1 and set(from_link) <= set(through):
-        return list(through[0])
+    through = [average.relation, *own[0]]
+    from_link = relationships(view, average.link, node.table)
+    # Of the link's own ways there, the one through the subject alone, or others found to
+    # reach the same row as it.
+    if len(own) == 1 and all(through in [[j.id for j in c] for c in g] for g in from_link):
+        return through
     raise refused
 
 

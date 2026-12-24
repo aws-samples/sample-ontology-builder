@@ -5,6 +5,7 @@ concepts, an R2RML mapping, metric definitions) for the graph and for Ontop.
 """
 
 import logging
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal
 
@@ -389,6 +390,10 @@ class TableKnowledge(Persisted):
     # the layout of the files they were read under (analysis/size.file_layout).
     scan_floor_samples: list[FloorSample] = []
     file_layout: str | None = None
+    # What a table of no partitions holds, as profiled: a digest of its files' names and
+    # contents (adapters/warehouse/size.files_digest). Two alike hold the same rows. "" where
+    # it is not known (a dated table, one of no files, one of more than are listed at once).
+    files_digest: str = Field(default="", exclude_if=lambda v: not v)
     # A table with no dated partition: its time column's newest day, measured when its
     # questions are read (not kept in the knowledge), for "last month" to mean its own.
     newest_date: str | None = None
@@ -526,6 +531,37 @@ class JoinKnowledge(Persisted):
     # scope_key): a join the scope's rows never meet (0) is no path for its questions.
     # Additive: a release that does not know it keeps it and plans as before.
     scope_coverage: dict[str, float] = Field(default_factory=dict, exclude_if=lambda v: not v)
+
+
+class SameRows(Persisted):
+    """Relationships from one table to another that reach one row: from every row of `table`,
+    each of `paths` (its joins' ids, in order) reaches the same row of `other_table`, or none
+    of them reaches one, as read over every row at publish (knowledge/same_rows.py). Which of
+    them a question means changes nothing it counts, so it is read by one of them and not
+    asked (query/plan/same_rows.py). Each path is named: a relationship found later is in
+    none of them, and is asked about until it is read beside them."""
+
+    table: str
+    other_table: str
+    paths: list[list[str]]
+    # What each of `paths` read, as its joins were then (plan/same_rows.reads): one whose join
+    # was changed since under the same id is not the one that was read.
+    read: list[str]
+    # The rows of `table` compared, and those of them that reach a row of `other_table`.
+    rows: int
+    met: int
+    # What the tables on the paths held when they were read (same_rows.held), "" where
+    # nothing says it: a later analysis that does not read them again keeps the fact only
+    # where they hold the same.
+    held: str = Field(default="", exclude_if=lambda v: not v)
+
+    def of_paths(self, stands: Callable[[list[str]], bool]) -> SameRows | None:
+        """The fact as far as those of its paths that stand; None where they are no longer two."""
+        kept = [(p, r) for p, r in zip(self.paths, self.read, strict=False) if stands(p)]
+        if len(kept) < 2:
+            return None
+        paths, read = [p for p, _ in kept], [r for _, r in kept]
+        return self.model_copy(update={"paths": paths, "read": read})
 
 
 class CodeDomain(Persisted):
@@ -1123,6 +1159,9 @@ class KnowledgeSnapshot(Persisted):
     analysis_runs: list[str]
     tables: list[TableKnowledge]
     joins: list[JoinKnowledge]
+    # Relationships between two tables found to reach one row from every row (SameRows).
+    # Additive: a release that does not know it keeps it and asks which is meant, as before.
+    same_rows: list[SameRows] = Field(default_factory=list, exclude_if=lambda value: not value)
     # The row rules of each table as worked out on the whole knowledge, kept on the
     # knowledge one person sees (firewall.visible): figures leave those rows out even
     # where the rule reads what the person may not see. Never stored or sent.

@@ -24,6 +24,7 @@ those the labels, read in their order, call by its name, whatever the condition 
 (core.query.class_rows) says.
 """
 
+import hashlib
 import itertools
 import json
 import math
@@ -412,6 +413,17 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # it, a condition picking one, its row read N:1, or a name of it. What nothing says divides
 # them, or not, is read as any value there (D22's ties).
 
+# D50 (definition table path.same_rows) Several shortest chains of N:1 joins from one table to
+# another are one relationship where the knowledge says they reach one row (same_rows). A fact
+# of it names chains between its two tables, by their joins' ids, each with what it read (its
+# joins' columns, the parents' conditions and the days, as one digest): a chain whose joins
+# read something else now is none of the fact's. A chain that holds one of them, its joins in
+# a row, is one with the chain that holds another of them there, and so on from one to the
+# next. A question that names no relationship is read by any of the shortest where they are all
+# one: here by the last found, by the plan as it chooses, so a fact that is not true of the
+# rows makes the two differ. Else it is ambiguous, whatever the rows hold.
+JOIN_CONTRACT = "raw-equality-v1"  # how the values of two columns meet, said in the digest
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -690,7 +702,8 @@ class Data:
 
     def path(self, start: str, goal: str, via: Iterable[str] = ()) -> list[JoinKnowledge] | None:
         """The N:1 chain from start to goal: the shortest; two shortest ones are
-        ambiguous (§2.1, I6). Explicit references follow the named relationship chain."""
+        ambiguous (§2.1, I6) unless they are one relationship (D50). Explicit references
+        follow the named relationship chain."""
         selected = list(via)
         if selected:
             by_id = {j.id: j for j in self.joins}
@@ -711,6 +724,13 @@ class Data:
             return chain
         if start == goal:
             return []
+        found = self.shortest(start, goal)
+        if found and not self.one_relationship(found):
+            raise Undefined("path.ambiguous", f"{start} -> {goal}")
+        return found[-1] if found else None
+
+    def shortest(self, start: str, goal: str) -> list[list[JoinKnowledge]]:
+        """The chains of as few N:1 joins as lead from start to goal."""
         frontier: list[list[JoinKnowledge]] = [[]]
         seen = {start}
         while frontier:
@@ -724,13 +744,38 @@ class Data:
                     elif j.parent_table not in seen:
                         nxt.append([*chain, j])
             if found:
-                if len(found) > 1:
-                    raise Undefined("path.ambiguous", f"{start} -> {goal}")
-                return found[0]
+                return found
             for chain in nxt:
                 seen.add(chain[-1].parent_table)
             frontier = nxt
-        return None
+        return []
+
+    def one_relationship(self, chains: list[list[JoinKnowledge]]) -> bool:
+        """D50: whether the chains are one, each come to from the first by exchanging paths
+        of a fact for one another."""
+        facts = []
+        by_id = {j.id: j for j in self.joins}
+        for fact in self.snapshot.same_rows:
+            told = zip(fact.paths, fact.read, strict=True)
+            facts.append(
+                [
+                    tuple(path)
+                    for path, read in told
+                    if all(i in by_id for i in path) and _read_by([by_id[i] for i in path]) == read
+                ]
+            )
+        every = {tuple(j.id for j in chain) for chain in chains}
+        first = tuple(j.id for j in chains[0])
+        reached, todo = {first}, [first]
+        while todo:
+            here = todo.pop()
+            for paths in facts:
+                for at, path in itertools.product(range(len(here)), paths):
+                    if here[at : at + len(path)] == path:
+                        there = {here[:at] + other + here[at + len(path) :] for other in paths}
+                        todo += (there & every) - reached
+                        reached |= there & every
+        return reached == every
 
     def value(
         self, table_id: str, row: dict, target: str, column: str, via: Iterable[str] = ()
@@ -757,6 +802,16 @@ class Data:
             return self.path(table_id, target, via) is not None
         except Undefined:
             return False
+
+
+def _read_by(chain: list[JoinKnowledge]) -> str:
+    """D50: what a chain of joins reads, as a fact says it (SameRows.read)."""
+
+    def digest(said: Any) -> str:
+        return hashlib.sha256(json.dumps(said).encode()).hexdigest()
+
+    columns = [digest([JOIN_CONTRACT, j.pairs, j.parent_conditions]) for j in chain]
+    return digest([[c, j.aligned_on] for c, j in zip(columns, chain, strict=True)])[:16]
 
 
 # ======================================================================================
@@ -3871,6 +3926,7 @@ def _interpret(
     spec = _key_day(snapshot, spec)
     _refuse_contradictions(snapshot, spec)
     data = Data(snapshot, rows, readings)
+    _refuse_windows_of_one_date(data, spec)
     _refuse_other_days(data, spec)
     if spec.over is not None:
         _refuse_other_days(data, spec.over)
@@ -5039,6 +5095,21 @@ def _refuse_windows_of_no_rows(spec: QuerySpec) -> None:
         own = (w.column.table, w.column.column, tuple(w.column.via))
         if w.anchor_pick is None and (w.anchor.table, w.anchor.column, tuple(w.anchor.via)) == own:
             raise Undefined("window.anchor_self", f"{own}")
+
+
+def _refuse_windows_of_one_date(data: Data, spec: QuerySpec) -> None:
+    """D25, D50: the anchor is the row's own date too where one of the two names the
+    relationship it is reached by and the other names none, and there is no other to name."""
+    for query in (spec, spec.over):
+        for m in query.measures if query is not None else ():
+            for w in [*query.windows, *([m.window] if m.window else [])]:
+                ends = [(w.column.table, w.column.column), (w.anchor.table, w.anchor.column)]
+                named = [r.via for r in (w.column, w.anchor) if r.via]
+                if ends[0] != ends[1] or len(named) != 1 or w.anchor_pick or not m.table:
+                    continue
+                ways = data.shortest(m.table, w.column.table)
+                if named[0] in [[j.id for j in c] for c in ways] and data.one_relationship(ways):
+                    raise Undefined("window.anchor_self", f"{ends[0]} by {named[0]}")
 
 
 def _refuse_unread(spec: QuerySpec) -> None:

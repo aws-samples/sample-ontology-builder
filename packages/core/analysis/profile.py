@@ -169,6 +169,9 @@ class TableProfile(BaseModel):
     column_bytes_unmeasured: str = ""
     # Its files' layout (format and stripe or row group size bucket: size.file_layout).
     file_layout: str | None = None
+    # Its files' names and contents as one digest, a table of no partitions' (adapters/
+    # warehouse/size.files_digest); "": not known.
+    files_digest: str = ""
     sample_percent: float = 100.0
     sample_rows: int = 0
     partition: PartitionPin | None = None

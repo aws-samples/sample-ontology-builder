@@ -464,6 +464,9 @@ def merge_source(
     ]
     tables = _held_unique_sets(active, _confirmed_roles(active, _held_roles(active, tables)))
     held_concepts = _held_identities(active, tables, concepts)
+    joins = [j for j in active.joins if keeps(j.child_table) and keeps(j.parent_table)]
+    joins += _held_joins(active, fresh, held) + fresh.joins
+    known = {j.id for j in joins}
     merged = fresh.model_copy(
         update={
             # A republish of the same run is one run.
@@ -471,9 +474,14 @@ def merge_source(
                 -20:
             ],
             "tables": [t for t in active.tables if keeps(t.id)] + tables,
-            "joins": [j for j in active.joins if keeps(j.child_table) and keeps(j.parent_table)]
-            + _held_joins(active, fresh, held)
-            + fresh.joins,
+            "joins": joins,
+            # Of the tables analysed again they are read again, on the joins as merged
+            # (same_rows.measure_same_rows, after people's corrections replay).
+            "same_rows": [
+                fact
+                for f in active.same_rows
+                if keeps(f.table) and (fact := f.of_paths(known.issuperset)) is not None
+            ],
             "shared_axes": [
                 a for a in active.shared_axes if keeps(a.table) and keeps(a.other_table)
             ]

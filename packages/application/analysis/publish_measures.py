@@ -1,23 +1,26 @@
 """What a publish's optional measurements found, kept across its rounds, and the time they
 may take in all.
 
-The definition pairs and the scope coverage are measured at publish on the knowledge as
-published: for each pair, the plan compiler's query, then its read. Their reads are kept
+The scope coverage, the relationships that reach one row and the definition pairs are
+measured at publish on the knowledge as published: for each pair of definitions, the plan
+compiler's query, then its read. Their reads are kept
 by RoundReads, but not the work around them: each pair's query is compiled again every
 round (3 to 6 seconds on a 233-table project, the plan's checks over every table), so a
 resumed round replayed every pair measured before it, and each round had less time for
 new reads than the one before (1827, 43, 11, 4, 2 reads in five rounds, the
 last four spending 4 to 9 minutes replaying pairs before their first new read; the
-publish failed unfinished). What each pair and each coverage found is kept here, under
-the run, so a round resumes them where the last one stopped.
+publish failed unfinished). What each of them found is kept here, under the run, so a
+round resumes them where the last one stopped.
 
-Neither is needed to publish: a pair not measured keeps what the version before measured
-of it, a join not measured is planned as before. So each takes its own time of the publish
+None is needed to publish: a pair not measured keeps what the version before measured
+of it, a join not measured is planned as before, relationships not compared are asked
+about as before. So each takes its own time of the publish
 (LIMITS_S), over its rounds, and none in its last round (PUBLISH_ROUNDS): past it, what is
 not yet measured is skipped, said on its read (definitions.TIME_SPENT,
-scope_coverage.TIME_SPENT), and the version is published. Each has its own because they
-are not worth the same: the scope coverage decides which joins a question's rows may take,
-and so its answer; a pair only adds a note. Sharing one time, the pairs measured first spent
+scope_coverage.TIME_SPENT, same_rows.TIME_SPENT), and the version is published. Each has its
+own because they are not worth the same: the scope coverage decides which joins a question's
+rows may take, and so its answer; relationships that reach one row spare a question asked
+back; a pair only adds a note. Sharing one time, the pairs measured first spent
 all of it on a large source and the coverage never ran.
 """
 
@@ -33,14 +36,19 @@ from application.analysis.deadlines import PUBLISH_ROUNDS
 from application.artifacts import ArtifactNotFound, ArtifactStore
 from core.knowledge.definitions import PairRead
 from core.knowledge.model import DefinitionPair
+from core.knowledge.same_rows import Counts, SameRowsRead
 from core.knowledge.scope_coverage import ScopeCoverageRead
 
-Measure = Literal["scope_coverage", "definition_pairs"]
+Measure = Literal["scope_coverage", "same_rows", "definition_pairs"]
 # What each optional measurement may take of a publish, over all its rounds, measured in
-# this order: the coverage first, for the answers it decides. Both, half an hour of a
+# this order: the coverage first, for the answers it decides. All, forty minutes of a
 # worker's 15-minute runs, with the required phases of a large source (about 6 minutes)
 # still well inside the five rounds' 75 minutes.
-LIMITS_S: dict[Measure, float] = {"scope_coverage": 600.0, "definition_pairs": 1200.0}
+LIMITS_S: dict[Measure, float] = {
+    "scope_coverage": 600.0,
+    "same_rows": 600.0,
+    "definition_pairs": 1200.0,
+}
 
 
 def publish_measures_key(run: AnalysisRun) -> str:
@@ -74,6 +82,7 @@ class PublishMeasures:
         self.spent: dict[Measure, float] = dict.fromkeys(LIMITS_S, 0.0)
         self.pairs: dict[str, tuple[DefinitionPair, PairRead]] = {}
         self.coverage: dict[str, tuple[float | None, ScopeCoverageRead]] = {}
+        self.same_rows: dict[str, tuple[Counts, SameRowsRead]] = {}
         # The version this publish wrote, and its steps after (analysis._after_publish):
         # done, deferred. None until it is written; a resumed round finds it here.
         self.published: dict[str, Any] | None = None
@@ -90,6 +99,10 @@ class PublishMeasures:
             self.coverage = {
                 k: (share, ScopeCoverageRead.model_validate(r))
                 for k, (share, r) in kept.get("coverage", {}).items()
+            }
+            self.same_rows = {
+                k: (counts, SameRowsRead.model_validate(r))
+                for k, (counts, r) in kept.get("same_rows", {}).items()
             }
 
     def _optional(self) -> dict[str, Any] | None:
@@ -135,6 +148,10 @@ class PublishMeasures:
                     "coverage": {
                         k: [share, r.model_dump(mode="json")]
                         for k, (share, r) in self.coverage.items()
+                    },
+                    "same_rows": {
+                        k: [counts, r.model_dump(mode="json")]
+                        for k, (counts, r) in self.same_rows.items()
                     },
                     **({"published": self.published} if self.published is not None else {}),
                 },

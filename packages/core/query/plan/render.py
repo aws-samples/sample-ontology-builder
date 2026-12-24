@@ -1025,9 +1025,13 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
                     said.add(n, note("period.snapshot"))
         elif isinstance(n, TimeSpine):
             _spine_notes(said, n, spec)
-        elif isinstance(n, JoinN1) and (n.via[-1].on_newest or n.via[-1].evidence.parent_repeats):
+        elif isinstance(n, JoinN1):
             parent = n.via[-1].parent
             named = parent.label or parent.name
+            if n.via[-1].evidence.one_of:
+                # Several relationships reach the parent, the same row of it: said, not asked.
+                relationship = n.via[-1].evidence.one_of
+                said.add(n, note("join.same_rows", table=named, relationship=relationship))
             if n.via[-1].evidence.parent_repeats:
                 # A near-unique parent: rows naming a repeated key are read twice, as counted.
                 keys = n.via[-1].evidence.parent_repeats

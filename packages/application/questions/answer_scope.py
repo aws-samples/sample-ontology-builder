@@ -806,6 +806,7 @@ SAID_NOTES = frozenset(
         "answer.retried",  # the model's reason, as it was stored before kinds
         "source.unreachable",  # the error's words
         "join.selected",  # reference and relationship labels read under the earlier scope
+        "join.same_rows",
         "document.route",  # a document's name and the reference read by its rule
         "document.route_conflict",  # the documents' names whose rules disagree
         # The person's cut identifier, and the value of the rows it matched.

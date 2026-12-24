@@ -93,6 +93,10 @@ class JoinEvidence:
     beaten: tuple[str, ...] = ()
     # Of a near-unique parent (JoinKnowledge.parent_repeats): its keys held by two rows.
     parent_repeats: int = 0
+    # Of a parent several relationships reach, the same row of it from every row
+    # (same_rows.py): the one followed for them, as a person reads it. Said of a read, no
+    # part of which rows it reads.
+    one_of: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)

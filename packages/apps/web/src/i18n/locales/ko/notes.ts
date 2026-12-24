@@ -172,6 +172,8 @@ export default {
   },
   join: {
     selected: '{{reference}}: {{relationship}} 관계로 계산했습니다.',
+    same_rows:
+      '{{table}}에 이르는 관계가 여럿이지만 분석한 데이터의 모든 행에서 {{table}}의 같은 행에 닿아, {{relationship}} 관계로 읽었습니다.',
     newest_day: '{{table}}의 조건·기준은 최신일({{day}}) 기준의 상태로 읽었습니다.',
     parent_repeats:
       '{{table}}에는 같은 키의 행이 둘인 키가 {{keys}}개 있어, 그 키를 가리키는 행은 두 번 셌을 수 있습니다.',
