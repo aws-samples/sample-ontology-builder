@@ -215,6 +215,7 @@ Asking back is a question put to the person before an answer is given, when the 
 | Case | What is offered |
 |------|-----------------|
 | A word the knowledge does not know (**Unknown word**) | Candidate meanings grounded in the catalog (the model is told to give 2 to 4), or none when nothing grounds one |
+| A word that a document defines under another name, or that is the name of one class a document defines ("Watch" of a risk level) | That definition or class to confirm first, with its document and meaning shown in the question, then the other candidates |
 | A value left open (**Value left open**): which subject, which period or which item | The candidates |
 | Several relationships between two tables (`path.ambiguous`) | The join routes to pick from, which the server finds among the knowledge's joins |
 | No path could answer for want of a word's meaning | The word, with up to 4 options |

@@ -45,7 +45,7 @@ from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm
 from core.knowledge.written_formula import formula_said
 from core.query.asked_words import asked
-from core.query.held import HeldDefinition
+from core.query.held import HeldDefinition, class_name
 from core.query.metric_choice import metric_option
 from core.query.notes import Note, note
 from core.query.over_columns import INNER_NAME
@@ -1346,17 +1346,43 @@ def read_as_term(d: DocumentDefinition) -> bool:
     return bool(d.named or d.read_as_words) and not d.structure
 
 
-def definition_option(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> Option:
+def class_named(
+    snapshot: KnowledgeSnapshot, d: DocumentDefinition, word: str
+) -> HeldDefinition | None:
+    """The rows of the class a document's definition calls by `word` (class_rows.each_class):
+    the one of its very name, else the only one whose name the word says ("Watch" of "Watch
+    sites"). None where it names no class so, or two."""
+    read = d.calculation.held if d.calculation else None
+    if not word.strip() or read is None or read.get("kind") != "classes":
+        return None
+    held = _executable(snapshot, d)
+    if held is None or held.labels is None:
+        return None
+    from core.query.class_rows import each_class, number_places
+    from core.query.document_statements import said
+
+    canon = canonical(snapshot)
+    named = [(class_name(one, held), one) for one in each_class(held, number_places(snapshot))]
+    found = [one for name, one in named if canon(name) == canon(word)]
+    found = found or [one for name, one in named if said(name, (word,))]
+    return found[0] if len(found) == 1 else None
+
+
+def definition_option(
+    snapshot: KnowledgeSnapshot, d: DocumentDefinition, rows: HeldDefinition | None = None
+) -> Option:
     """A document's definition (read_as_term) offered for another word of a question back:
     its label its document and word, its description its meaning, its meaning what a
     question saying its word is read with (document_terms), that word named. A formula's
     carries the executable definition it is minted into (core.query.document_held, as
     with_document_held mints it), the person's once picked (terms.term_from_option): never
-    applied before."""
+    applied before. `rows`: those of the one class of it that is meant (class_named), what
+    the person's word is then, not the whole of its classes."""
     name = d.document_name or d.document_id
-    label = asked("document_term_option", options="", word=d.word, document=name)[:120]
+    word = d.word if rows is None else rows.term
+    label = asked("document_term_option", options="", word=word, document=name)[:120]
     description = d.meaning[:300]
-    said = f"자료 기준(미승인), {of_document(d)} '{d.word}' 정의"
+    said = f"자료 기준(미승인), {of_document(d)} '{word}' 정의"
     if d.usable and d.structure and not _no_reading(d.structure):
         structure = StructuredDefinition.model_validate(d.structure)
         read_as = _executable(snapshot, d) if d.calculation and d.calculation.held else None
@@ -1379,7 +1405,7 @@ def definition_option(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> Opt
                 dict.fromkeys([d.document_id, *(x.document_id for x in _listed(snapshot, d))])
             ),
         )
-    held = _executable(snapshot, d)
+    held = rows or _executable(snapshot, d)
     return Option(
         label=label,
         description=description,

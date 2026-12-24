@@ -224,6 +224,11 @@ def held_in(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
     return found
 
 
+def class_name(one: HeldDefinition, of: HeldDefinition) -> str:
+    """What the definition `of` calls the class whose rows `one` is (class_rows)."""
+    return one.term.removeprefix(f"{of.term}: ")
+
+
 def class_names(held: Mapping[str, HeldDefinition]) -> set[str]:
     """What the definitions held call the classes they put rows in."""
     each = [d.labels for d in held.values() if d.labels is not None]
@@ -240,7 +245,7 @@ def names_of(held: Mapping[str, HeldDefinition], ids: Iterable[str]) -> set[str]
         of = held.get(definition_of(one.id), one)
         found |= {one.id, one.term, of.id, of.term}
         if of is not one:
-            found.add(one.term.removeprefix(f"{of.term}: "))
+            found.add(class_name(one, of))
     return found
 
 

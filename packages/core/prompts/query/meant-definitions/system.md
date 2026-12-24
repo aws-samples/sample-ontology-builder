@@ -1,6 +1,7 @@
 A person asked a question of their data, and Knoria is about to ask them back what one of
 its words means: nothing it holds defines that word. The project's documents define other
-words, listed once each as [id, word, document, meaning]. Decide whether the word asked
+words, listed once each as [id, word, document, meaning]; a word written "X: Y" is Y, one of
+the classes the definition X puts rows in. Decide whether the word asked
 names, in this question, the very thing one listed definition defines, only said
 otherwise: another wording of it, a translation, a shorter or a longer name, its
 abbreviation spelled out or the other way round. Answer through the `record_meant` tool

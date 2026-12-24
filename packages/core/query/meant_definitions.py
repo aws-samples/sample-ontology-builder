@@ -16,7 +16,9 @@ holds) that a question saying their word is read with (definition_choice.read_as
 none whose word the question says (read in already, or asked which definition) or a
 person's term defines, each listed by its word, document and meaning on one line. Past
 MOST_CANDIDATES of them nothing is read: the question back is asked as before. The model
-names one listed definition or none; anything else is none.
+names one listed definition or none; anything else is none. Where the word is the name of a
+class a definition puts rows in ("Watch" of a document's risk level), what is listed and
+offered is that class, and picked the word is its rows, never the whole of the classes.
 
 A definition found by its meaning is a guess, never applied: the question back offers it
 to confirm, its document, word and meaning (and formula) shown in the sentence, so a reply
@@ -47,12 +49,14 @@ from core.query.asked_words import READER, asked
 from core.query.assumed_words import known_words
 from core.query.context import converse_within
 from core.query.definition_choice import (
+    class_named,
     defined_words,
     definition_option,
     prose_of,
     read_as_term,
     said_by_name,
 )
+from core.query.held import HeldDefinition
 from core.query.spec import Clarification
 from core.untrusted import BLOCK
 
@@ -115,15 +119,22 @@ def _line(words: str, most: int) -> str:
 
 
 def request(
-    question: str, asking: Clarification, listed: Sequence[DocumentDefinition], model_id: str
+    question: str,
+    asking: Clarification,
+    listed: Sequence[DocumentDefinition],
+    model_id: str,
+    classes: Mapping[int, HeldDefinition] | None = None,
 ) -> dict[str, Any]:
     """The model request reading which listed definition the question back's word is: the
     list in the system prompt (one project's, most questions alike: cached), the question,
-    the word and what it is read as in the message."""
-    rows = [
-        [f"D{i}", d.word, d.document_name or d.document_id, _line(d.meaning, _LINE)]
-        for i, d in enumerate(listed)
-    ]
+    the word and what it is read as in the message. `classes`: of those listed (by their
+    place), the one class the word names (class_named): listed as that class, its meaning as
+    long as it is shown."""
+    rows = []
+    for i, d in enumerate(listed):
+        one = (classes or {}).get(i)
+        word, most = (d.word, _LINE) if one is None else (one.term, _SHOWN)
+        rows.append([f"D{i}", word, d.document_name or d.document_id, _line(d.meaning, most)])
     asked_of = {"question": question, "word": asking.term.strip(), "reads_as": asking.reads_as}
     return dict(
         modelId=model_id,
@@ -186,9 +197,11 @@ def read_meant(
     question: str,
     asking: Clarification,
     listed: Sequence[DocumentDefinition],
+    classes: Mapping[int, HeldDefinition] | None = None,
 ) -> tuple[int | None, dict[str, int]]:
     """Which of `listed` the question back's word names (picked), and the tokens spent."""
-    response = converse_within(client, "meant", **request(question, asking, listed, model_id))
+    asked_of = request(question, asking, listed, model_id, classes)
+    response = converse_within(client, "meant", **asked_of)
     return picked(response, len(listed)), tokens_of(response.get("usage", {}))
 
 
@@ -201,12 +214,16 @@ def _closed(words: str, language: str) -> str:
 
 
 def to_confirm(
-    snapshot: KnowledgeSnapshot, asking: Clarification, d: DocumentDefinition
+    snapshot: KnowledgeSnapshot,
+    asking: Clarification,
+    d: DocumentDefinition,
+    rows: HeldDefinition | None = None,
 ) -> Clarification:
     """The question back offering `d` to confirm: its sentence the document's definition
     shown whole (its formula as written beside a meaning that does not write it), then the
     question as it was asked; of one word, `d` its first option and the others after it (one
-    that is `d`, once); of several, no option."""
+    that is `d`, once); of several, no option. `rows`: those of the class of it the word
+    names, offered in its place."""
     language = READER.get()
     shown = _closed(_line(d.meaning, _SHOWN), language)
     if d.formula and _flat(d.formula) not in _flat(d.meaning):
@@ -216,7 +233,7 @@ def to_confirm(
         options="",
         word=asking.term.strip(),
         document=d.document_name or d.document_id,
-        definition=d.word,
+        definition=d.word if rows is None else rows.term,
         meaning=shown,
     )
     if asking.also:
@@ -226,7 +243,7 @@ def to_confirm(
             question += " " + asked("formula_inputs", options="")
         return asking.model_copy(update={"question": question, "documents": [d.document_id]})
     question = f"{sentence} {asked('meant_otherwise', options='', question=asking.question)}"
-    option = definition_option(snapshot, d)
+    option = definition_option(snapshot, d, rows)
     others = [o for o in asking.options if o.meaning != option.meaning]
     return asking.model_copy(
         update={
@@ -262,12 +279,14 @@ def meant_asked(
     if len(listed) > MOST_CANDIDATES:
         log.info("meant.over_cap candidates=%d most=%d", len(listed), MOST_CANDIDATES)
         return asking, {}
+    found = ((i, class_named(snapshot, d, asking.term)) for i, d in enumerate(listed))
+    classes = {i: rows for i, rows in found if rows is not None}
     try:
-        index, tokens = read_meant(client, model_id, question, asking, listed)
+        index, tokens = read_meant(client, model_id, question, asking, listed, classes)
     except Exception as error:  # a help: the question back is asked as it was
         log.warning("meant.read_failed error=%s", type(error).__name__)
         return asking, {}
     log.info("meant.read candidates=%d picked=%s", len(listed), index is not None)
     if index is None:
         return asking, tokens
-    return to_confirm(snapshot, asking, listed[index]), tokens
+    return to_confirm(snapshot, asking, listed[index], classes.get(index)), tokens

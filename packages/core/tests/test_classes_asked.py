@@ -3,10 +3,13 @@ once at analysis (core.query.document_calculation), given to a question saying t
 an id for the whole of them and one for each, and computed by the code wherever the spec
 writes one, in the project's languages. Synthetic tables and wording."""
 
+import json
+
 import pytest
 from test_calculation_reading import Writes as Reads
 from test_held_answer import NoModel, Writes
 from test_held_classes import ROWS, SHOT, SITE, VISIT, of
+from test_meant_definitions import Reader
 from test_query_semantics import TODAY, on_duck
 
 from core.knowledge.document_definitions import DocumentDefinition, for_questions, formulas
@@ -16,6 +19,7 @@ from core.query import intent
 from core.query.answer import answer
 from core.query.assumed_words import known_words
 from core.query.definition_choice import (
+    class_named,
     document_terms,
     uncomputed_formulas,
     used_definition_notes,
@@ -25,6 +29,7 @@ from core.query.document_calculation import read
 from core.query.document_held import document_id, document_ids
 from core.query.held import class_id, held_in
 from core.query.spec import QuerySpec
+from core.query.terms import term_from_option
 
 # The word, its document's sentence, its three classes and the words of the last one, and a
 # question by it and of one of them.
@@ -303,3 +308,65 @@ def test_an_id_of_no_class_is_sent_back_once_and_never_counted():
     )
     assert result.status == "answered" and [int(r[0]) for r in result.rows] == [2]
     assert len(engine.asked) == 2
+
+
+ALONE = {
+    "en": ("How many Watch sites are there?", "Watch", "Watch sites", "High risk or Watch"),
+    "ko": ("주의 지점은 몇 곳이야?", "주의", "주의 지점", "고위험이나 주의"),
+    "ja": ("要注意の拠点は何か所?", "要注意", "要注意の拠点", "高危険か要注意"),
+}
+
+
+def _asks(word: str) -> dict:
+    asking = {"kind": "term", "term": word, "question": f"{word}?", "reads_as": "condition"}
+    return {"answerable": False, "clarify": {**asking, "options": []}}
+
+
+@LANGUAGES
+def test_a_class_asked_back_by_its_name_alone_is_offered_and_picked_is_its_rows(language):
+    """A question naming a class and not the word it is a class of is read with nothing of
+    it, and asked back what it means. Offered the whole of the classes and picked, the word
+    was all of them, for the writer to choose among once more."""
+    d = defined(language)
+    word, sentence, (_, watch, _), *_ = SAID[language]
+    question, name, *_ = ALONE[language]
+    view = asked_of(d, question)
+    assert held_in(view) == {} and name == watch
+    model = Reader(_asks(name), meant="D0")
+    asked = answer(
+        question, view, client=model, model_id="m", run_sql=on_duck(view, ROWS), today=TODAY
+    )
+    [reading] = model.meant_calls()
+    [_, _, listed, _] = [b.get("text", "") for b in reading["system"]]
+    assert json.loads(listed.removeprefix("DEFINITIONS ")) == [
+        ["D0", f"{word}: {watch}", "guide", sentence]
+    ]
+    asking = asked.clarification
+    assert asking is not None and f"{word}: {watch}" in asking.question
+    [offer] = asking.options
+    assert f"{word}: {watch}" in offer.label and offer.held["kind"] == "condition"
+    # Picked: the person's word is the rows of that class, and the question asked again of it.
+    term = term_from_option(asking, offer, source="conversation:c1", added_by="u")
+    kept = apply_changes(view, [TermAdd(term=term)])
+    kept._document_definitions = view._document_definitions
+    [(id_, held)] = held_in(kept).items()
+    assert (held.kind, held.term) == ("condition", name)
+    result, engine = answered(kept, question, spec_of({"definition": id_}))
+    assert len(engine.asked) == 1 and [int(r[0]) for r in result.rows] == [2]
+
+
+@LANGUAGES
+def test_a_word_of_one_class_is_that_class_and_one_of_two_or_of_none_the_whole(language):
+    d = defined(language)
+    word, _, (_, watch, _), *_ = SAID[language]
+    _, name, more, either = ALONE[language]
+    for by_ in (name, more, name.upper()):
+        rows = class_named(SHOT, d, by_)
+        assert rows is not None and rows.id == class_id(document_id("guide", word), watch)
+    for by_ in (either, "score", word, " "):
+        assert class_named(SHOT, d, by_) is None
+
+
+def test_a_definition_of_no_classes_names_none():
+    d = DocumentDefinition(word="Risk", meaning="Watch.", document_id="guide", document_name="g")
+    assert class_named(SHOT, d, "Watch") is None
