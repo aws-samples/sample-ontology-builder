@@ -18,15 +18,18 @@ from typing import Any
 
 # Whole numbers up to this are said of anything ("both stores", "in three steps").
 SMALL = 10
-# How large numbers are written: a numeral's scale, never a word about the data.
+# How large numbers are written: a numeral's scale, never a word about the data; of two, one of
+# the other ("3백만", "5千万").
 _SCALE = {
-    "천": 1e3, "千": 1e3, "만": 1e4, "万": 1e4, "억": 1e8, "億": 1e8, "조": 1e12, "兆": 1e12,
+    "십": 1e1, "十": 1e1, "백": 1e2, "百": 1e2, "천": 1e3, "千": 1e3,
+    "만": 1e4, "万": 1e4, "억": 1e8, "億": 1e8, "조": 1e12, "兆": 1e12,
     "thousand": 1e3, "million": 1e6, "billion": 1e9, "trillion": 1e12,
     "K": 1e3, "M": 1e6, "B": 1e9,
 }  # fmt: skip
 _NUMBER = re.compile(
     r"(?<![A-Za-z0-9_.,])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?"
-    r"(?:([천千만万억億조兆])|\s(thousand|million|billion|trillion)\b|([KMB])(?![A-Za-z0-9]))?"
+    r"(?:([십十백百천千]?[만万억億조兆]|[백百천千])"
+    r"|\s(thousand|million|billion|trillion)\b|([KMB])(?![A-Za-z0-9]))?"
     "(\\s?(?:%|\uff05|퍼센트|パーセント|percent\\b))?"
 )
 # A cell as it is shown: a number, an amount, a share.
@@ -109,7 +112,7 @@ def numbers(
             continue
         whole, part, *marks, percent = m.groups()
         mark = next((k for k in marks if k), "")
-        scale = _SCALE.get(mark, 1.0)
+        scale = _scale(mark)
         plain = float(whole.replace(",", "") + (part or ""))
         value, first = plain * scale, m.start()
         if larger and value < larger[1] and not text[larger[0] : m.start()].strip():
@@ -130,6 +133,13 @@ def numbers(
         )
         larger = (m.end(), scale) if scale > 1 and not mark.isascii() else None
     return found
+
+
+def _scale(mark: str) -> float:
+    """What a numeral's scale makes of the digits before it: of 천만, a thousand of 만."""
+    if not mark:
+        return 1.0
+    return _SCALE[mark] if mark in _SCALE else _SCALE[mark[0]] * _SCALE[mark[1]]
 
 
 def sizes(text: str) -> list[float]:

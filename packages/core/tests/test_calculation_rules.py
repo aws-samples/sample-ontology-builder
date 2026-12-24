@@ -555,7 +555,7 @@ def test_a_rule_unanswered_is_told_once_then_not_held():
         return dc.read(model, "m", HOTEL, TAKINGS, [TAKINGS], "the catalog", [OFF, SHOWN])
 
     assert read(left, whole, whole).held is not None
-    found = read(left, left)
+    found = read(left, left, left, left)
     assert (found.held, found.why) == (None, "rule_unanswered")
 
 

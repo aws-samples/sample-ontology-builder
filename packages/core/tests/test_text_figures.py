@@ -23,6 +23,9 @@ def said(text: str) -> list[float]:
         ("약 3만 건, 1억 2,000만 원", [30_000, 120_000_000]),
         ("売上は1.2億円で、35%増", [120_000_000, 35]),
         ("about 1.2 million orders and 48K visits", [1_200_000, 48_000]),
+        # A scale of a scale, and one below ten thousand.
+        ("3백만 원과 5천만 원, 2억 3천만 원", [3_000_000, 50_000_000, 230_000_000]),
+        ("5千万円、3百人、4천 명, 1.5조", [50_000_000, 300, 4_000, 1.5e12]),
         # Digits within a word are a name's, and a date's are no figure.
         ("SP0417 on 2024-03-05, 3월 2일 14:30, March 4, 2024", []),
         ("2시간 동안 12건", [2, 12]),

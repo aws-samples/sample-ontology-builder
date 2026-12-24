@@ -89,6 +89,7 @@ from core.knowledge.model import STORED, KnowledgeSnapshot, MetricKnowledge, Ter
 from core.knowledge.proposal_identity import fingerprint, prose, source_family, word
 from core.knowledge.registration import DecisionNeed, classify
 from core.query.metric_choice import metric_conditions
+from core.query.plan.held import written_numbers
 from core.query.scan_estimate import upper_bound
 
 log = logging.getLogger(__name__)
@@ -2064,9 +2065,28 @@ def counted_with(
     return list(dict.fromkeys(d.document_id for d in figures if names(f"{d.word}\n{own_words(d)}")))
 
 
-def computed(d: DocumentDefinition) -> bool:
-    """Whether a definition's words say how it is computed: a figure, or a formula."""
+def figured(d: DocumentDefinition) -> bool:
+    """Whether a definition's words say how a number is computed: a figure, or a formula."""
     return bool(d.word and (d.formula or d.kind == "metric") and not d.members)
+
+
+def computed(d: DocumentDefinition) -> bool:
+    """Whether a definition's words say what a calculation is read from: a number (figured), or
+    rows its structure does not hold whole (partial), by another definition's figure, by one of
+    several conditions that is enough, or as one of several classes. Said of a column alone,
+    what it says of the column's numbers ("below 3 is poor") is classes too. Not where all a
+    reading left out is a remark: it computes nothing."""
+    if figured(d):
+        return True
+    if not d.word or d.members:
+        return False
+    if d.partial is not None:
+        return any(x.get("what") != "remark" for x in d.partial.get("left_out", []))
+    read = d.structure or {}
+    counts = ("aggregation", "conditions", "comparisons", "related_rows", "code_labels")
+    if not read.get("column") or any(read.get(key) for key in counts):
+        return False
+    return bool(written_numbers("\n".join([*d.quotes, d.meaning])))
 
 
 def _rows(

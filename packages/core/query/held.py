@@ -7,7 +7,8 @@ subject, the period, the grain and which definition; the formula is the code's.
 A document's calculation over many rows (a maximum, a total, a rate of two) is held as the
 measures it is (`kind` measures: its figures in order, the definition's own number last),
 read from the document's words at its analysis (core.query.document_calculation) and referred
-to where a measure stands.
+to where a measure stands. The classes it puts the rows in by name ("below 3 is poor, 3 to 6
+fair") are held as the labels a breakdown is made of (`kind` classes).
 
 A definition is the conversation's alone: it is held by a session term (a conversation's or
 an evaluation's, TermKnowledge.held) and by what a question taught (KnowledgeAdded.held),
@@ -27,7 +28,15 @@ from pydantic_core import PydanticCustomError
 
 from core.knowledge.edit import SESSION_SOURCES
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
-from core.query.spec import CompareOp, Condition, ConditionTree, Expression, ExpressionOp, Measure
+from core.query.spec import (
+    CompareOp,
+    Condition,
+    ConditionTree,
+    Expression,
+    ExpressionOp,
+    Labels,
+    Measure,
+)
 
 # A conversation's definition's id: this prefix and its hash.
 SESSION_PREFIX = "d"
@@ -59,20 +68,22 @@ class HeldPart(BaseModel):
 class HeldDefinition(BaseModel):
     """A person's definition of a word, held (module doc): a figure computed on each row of
     `table`, the rows of it a condition keeps, or a document's figures over many rows (its
-    `measures`, `table` the last aggregate's); `whole` when every part was bound to the
-    catalog and every number is the person's, else the `parts` that were (only the binding
-    check reads them)."""
+    `measures`, `table` the last aggregate's) or named classes of a row (its `labels`);
+    `whole` when every part was bound to the catalog and every number is the person's, else
+    the `parts` that were (only the binding check reads them)."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: str
     term: str
-    kind: Literal["figure", "condition", "measures"]
+    kind: Literal["figure", "condition", "measures", "classes"]
     table: str
     figure: Expression | None = None
     condition: Condition | ConditionTree | None = None
     # Its figures in order, each `derive` of those before it, the definition's number last.
     measures: list[Measure] = Field(default=[], exclude_if=lambda value: not value)
+    # Its classes in order, each by the condition of its rows: a row is of the first it holds.
+    labels: Labels | None = Field(default=None, exclude_if=lambda value: value is None)
     # The person's words it was minted from (told_parts.reply_of).
     words: str
     whole: bool
@@ -84,6 +95,7 @@ class HeldDefinition(BaseModel):
             (self.kind == "figure") != (self.figure is not None)
             or (self.kind == "condition") != (self.condition is not None)
             or (self.kind == "measures") != bool(self.measures)
+            or (self.kind == "classes") != (self.labels is not None)
         ):
             raise PydanticCustomError("held_kind", "a held definition is the kind it holds")
         session = self.id.startswith(SESSION_PREFIX) and not self.id.startswith(RESERVED_PREFIXES)
@@ -94,14 +106,14 @@ class HeldDefinition(BaseModel):
         return self
 
     def structure(self) -> dict[str, Any]:
-        """Its figure, condition or measures as JSON, its tags left out."""
+        """Its figure, condition, measures or classes as JSON, its tags left out."""
         if self.measures:
             return {
                 "measures": [
                     m.model_dump(mode="json", exclude_defaults=True) for m in self.measures
                 ]
             }
-        found = self.figure if self.figure is not None else self.condition
+        found = self.figure if self.figure is not None else self.condition or self.labels
         assert found is not None
         return found.model_dump(mode="json", exclude_defaults=True)
 

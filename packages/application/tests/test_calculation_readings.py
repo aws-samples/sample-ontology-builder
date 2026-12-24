@@ -27,6 +27,7 @@ from application.knowledge.document_definitions import (
     PENDING,
     _context,
     _keep_pending,
+    computed,
     counted_with,
     with_calculations,
 )
@@ -159,6 +160,56 @@ def test_calculations_are_read_some_at_once_and_each_kept_with_its_own(reader, m
     assert run(reader) == {w: [w] for w in WORDS} and len(asked) == len(WORDS)
 
 
+def said(word: str, says: str = "", **read: Any) -> DocumentDefinition:
+    """A definition of no number: what its structure was read to, whole or in part."""
+    return definition(word, meaning=says).model_copy(update={"kind": "definition", **read})
+
+
+def left(*each: str) -> dict[str, Any]:
+    return {"table": "dw.moves", "left_out": [{"words": "-", "what": what} for what in each]}
+
+
+@pytest.mark.parametrize(
+    ("d", "is_read"),
+    [
+        (definition("Reach"), True),
+        (said("Reach", formula="Reach = distance * 2"), True),
+        # In part: another definition's figure, one of two conditions, one of its classes.
+        (said("Far", partial=left("condition")), True),
+        (said("Far", partial=left("remark", "other_class")), True),
+        (said("Far", partial=left("remark")), False),
+        # What a column's numbers are called, by its words alone.
+        (said("Far", "Below 3 is near, 3 to 6 far.", structure={"column": "distance"}), True),
+        (said("Far", "How far it went.", structure={"column": "distance"}), False),
+        (
+            said("Far", "Far is above 3.", structure={"column": "distance", "conditions": ["-"]}),
+            False,
+        ),
+        (said("Far", "Far is above 3."), False),
+        (said("", partial=left("condition")), False),
+        (said("Key figures", partial=left("condition"), members=[{"word": "Reach"}]), False),
+    ],
+)
+def test_a_calculation_is_read_of_a_number_and_of_rows_no_structure_holds_whole(d, is_read):
+    assert computed(d) is is_read
+
+
+def test_the_figures_are_read_first(reader, monkeypatch):
+    asked = []
+
+    def read(_client, _model, _snapshot, d, _others, _shown, _rules):
+        asked.append(d.word)
+        return ReadCalculation(why="missing", detail=[d.word])
+
+    monkeypatch.setattr(module, "READ_AT_ONCE", 1)
+    monkeypatch.setattr(module.dc, "read", read)
+    given = [said("Far", partial=left("condition")), definition("Reach"), definition("Load")]
+    found = reader(KNOWN, given, InMemoryExpansionRepository())
+    assert asked == ["Reach", "Load", "Far"]
+    assert [d.word for d in found] == ["Far", "Reach", "Load"]
+    assert all(d.calculation.detail == [d.word] for d in found)
+
+
 def test_a_reading_that_fails_leaves_its_definition_s_words_and_is_read_again(reader, monkeypatch):
     failing = {"Load"}
 
@@ -283,6 +334,9 @@ def test_a_word_another_document_was_read_otherwise_of_waits_for_its_owner(reade
         beside = each["memo"].model_copy(update={"calculation": memo})
         [found] = reader(known, [each["guide"]], registered([each["guide"], beside]))
         assert found.calculation is not None and found.calculation.held
+        # A rule of the memo for some rows of the word defines it no other way.
+        rule = beside.model_copy(update={"partial": left("condition") | {"assigns": "Reach"}})
+        assert module.dc.read_otherwise(known, found, found.calculation, [rule]) == []
         assert (module.dc.as_read(known, found, [found, beside]) is not None) is stands
         # Turned down, or withdrawn with its document, it is no longer in the way.
         assert module.dc.as_read(known, found, [found]) is not None

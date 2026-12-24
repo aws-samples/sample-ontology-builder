@@ -171,6 +171,56 @@ def test_a_power_is_the_number_it_is_and_a_root_or_an_index_is_said_by_structure
     assert held(root, figure({"sqrt": col("noise")})).figure.sqrt is not None
 
 
+@pytest.mark.parametrize(
+    ("said", "value"),
+    [
+        ("0.1mm", "0.1"),
+        ("-50dBm", "-50"),
+        ("1,200kg", "1200"),
+        ("50 million", "50000000"),
+        ("1.2M", "1200000"),
+        ("100만원", "1000000"),
+        ("1억 5천만", "150000000"),
+        ("10万円", "100000"),
+    ],
+)
+def test_a_number_with_its_unit_or_its_scale_is_the_number_it_is(said, value):
+    loud = definition("Loud", f"A check is loud when its noise is above {said}.")
+    rows = {"table": "plant.checks", "column": "noise", "op": ">"}
+    wrote = {"kind": "condition", "condition": rows | {"value": value}}
+    assert held(loud, wrote).condition.value == value
+    # Another size of it is one no words write, and theirs is said to be left unread.
+    other = wrote | {"condition": rows | {"value": "7"}}
+    assert faults(loud, other) == ["number_invented", "number_unused"]
+
+
+def test_the_digits_of_a_scale_alone_are_not_its_number():
+    for said, digits in (("100만", "100"), ("50 million", "50"), ("3億", "3")):
+        loud = definition("Loud", f"A check is loud when its noise is above {said}.")
+        rows = {"table": "plant.checks", "column": "noise", "op": ">", "value": digits}
+        assert faults(loud, {"kind": "condition", "condition": rows})[0] == "number_invented"
+
+
+def test_a_place_in_an_order_and_the_number_of_a_columns_name_ask_for_nothing():
+    third = definition("Late heat", "Late heat is the heat a 3rd party measured.")
+    assert held(third, figure(col("heat"))).whole
+    held_in = [column("phq9_score", "double", "measure"), column("kind", "string", "code")]
+    known = snapshot([table("plant.scans", held_in)])
+    mood = definition("Mood", "Mood is the PHQ-9 total of a scan of 20FT.")
+    counted = {
+        "aggregation": "sum",
+        "table": "plant.scans",
+        "column": "phq9_score",
+        "label": "Mood",
+        "filters": [{"table": "plant.scans", "column": "kind", "op": "=", "value": "20FT"}],
+    }
+    found = read_as(mood, {"kind": "measures", "measures": [counted]}, view=known)
+    assert isinstance(found, ReadCalculation) and found.held, found
+    # The number of a name no column read is of is asked for.
+    every = {"kind": "measures", "measures": [counted | {"filters": []}]}
+    assert [f.code for f in read_as(mood, every, view=known)] == ["number_unused"]
+
+
 def test_the_numbers_of_a_sign_taken_off_and_of_a_mark_need_no_words():
     drift = definition("Drift", "Drift is the absolute difference of the heat and the noise.")
     apart = op("-", col("heat"), col("noise"))
@@ -289,6 +339,108 @@ def test_a_figure_is_of_the_rows_each_of_its_columns_is_reached_from():
     assert kept.table == "plant.checks"
 
 
+def rows(column: str, sign: str, value: str | list[str] | None = None, of: str = "plant.checks"):
+    return {"table": of, "column": column, "op": sign, "value": value}
+
+
+def test_the_rows_a_word_means_are_held_by_another_definitions_figure_and_by_either_of_two():
+    wear = definition("Wear", formula="Wear = heat / (noise + 1)")
+    risky = definition("Risky", "A check is risky when its Wear is above 2 or its heat over 90.")
+    worn = past(op("/", col("heat"), op("+", col("noise"), num(1))), ">", 2)
+    either = {"any_of": [worn, rows("heat", ">", "90")]}
+    kept = held(risky, {"kind": "condition", "condition": either}, wear)
+    assert (kept.kind, kept.table) == ("condition", "plant.checks")
+    made = {"plant.checks": [("a", "m", 9.0, 2.0), ("b", "m", 95.0, 99.0), ("c", "m", 5.0, 9.0)]}
+    assert run(PLANT, dc.alone(kept), made) == [(2,)]
+    # Of its rows by one part alone, the other's number is said by nothing.
+    alone = {"kind": "condition", "condition": rows("heat", ">", "90")}
+    assert faults(risky, alone, wear) == ["number_unused"]
+
+
+def test_a_text_that_has_only_to_contain_the_words_is_theirs():
+    logged = definition("Storm line", "A machine of a storm line has a line that contains Storm.")
+    of = "plant.machines"
+    wrote = {"kind": "condition", "condition": rows("line", "like", "%Storm%", of)}
+    assert held(logged, wrote).condition.value == "%Storm%"
+    said = {"kind": "condition", "condition": rows("line", "like", "%Calm%", of)}
+    assert faults(logged, said) == ["value_unsaid"]
+
+
+GRADES = definition(
+    "Wear grade",
+    "Wear grade of a check: heat below 30 is light wear, 30 to 60 is fair wear, and all others "
+    "are heavy wear.",
+)
+LIGHT = ("light wear", rows("heat", "<", "30"))
+FAIR = ("fair wear", rows("heat", "between", ["30", "60"]))
+HEAVY = ("heavy wear", None)
+
+
+def classes(*each: tuple[str, dict | None], **extra) -> dict:
+    return {"kind": "classes", "classes": list(each), **extra}
+
+
+def test_the_classes_the_words_name_are_held_each_by_its_rows():
+    kept = held(GRADES, classes(LIGHT, FAIR, HEAVY))
+    assert (kept.kind, kept.table) == ("classes", "plant.checks")
+    assert kept.labels.otherwise == "heavy wear"
+    heat = [(f"c{i}", "m", h, 1.0) for i, h in enumerate((10.0, 30.0, 60.0, 61.0, 99.0, 200.0))]
+    assert sorted(run(PLANT, dc.alone(kept), {"plant.checks": heat})) == [
+        ("fair wear", 2),
+        ("heavy wear", 3),
+        ("light wear", 1),
+    ]
+
+
+def test_a_class_is_called_what_the_words_call_it():
+    assert faults(GRADES, classes(("small wear", LIGHT[1]), FAIR, HEAVY)) == ["miscalled"]
+    [fault] = read_as(GRADES, classes(("small wear", LIGHT[1]), FAIR, HEAVY))
+    assert "'small wear'" in fault.said and "fair" not in fault.said
+    for name in ("", " ", "wear " * 50):
+        [fault] = read_as(GRADES, classes(LIGHT, FAIR, (name, None)))
+        assert fault.code == "sql" and "called by a few words" in fault.said
+
+
+def test_the_limits_of_classes_are_the_words_own_all_of_them():
+    past_it = ("fair wear", rows("heat", "between", ["30", "70"]))
+    assert faults(GRADES, classes(LIGHT, past_it, HEAVY)) == ["number_invented", "number_unused"]
+    assert faults(GRADES, classes(LIGHT, HEAVY)) == ["number_unused"]
+
+
+def test_the_rest_of_the_rows_are_one_class_and_the_last():
+    for each in ([HEAVY, LIGHT, FAIR], [LIGHT, ("fair wear", None), HEAVY], [HEAVY]):
+        [fault] = read_as(GRADES, classes(*each))
+        assert (fault.code == "sql" and "other rows" in fault.said) or "no row" in fault.said
+    # Written as every row, it is the rest of them as well.
+    record = as_written(classes(LIGHT, FAIR))
+    record["classes"].append({"name": "heavy wear", "condition": " TRUE "})
+    found = dc.held_to_words(PLANT, GRADES, [], record)
+    assert isinstance(found, ReadCalculation) and found.held["labels"]["otherwise"] == "heavy wear"
+
+
+def test_more_classes_than_a_question_groups_by_are_a_calculation_not_computed():
+    many = definition("Step", "Steps: " + ", ".join(f"heat {i} is step {i}" for i in range(20)))
+    each = [(f"step {i}", rows("heat", "=", str(i))) for i in range(20)]
+    found = read_as(many, classes(*each))
+    assert isinstance(found, ReadCalculation) and (found.held, found.why) == (None, "open")
+    assert found.lacks[0].why == "operation"
+
+
+def test_two_readings_of_classes_put_the_same_rows_in_each():
+    above = ("heavy wear", rows("heat", ">", "60"))
+    found = read(Writes(classes(LIGHT, FAIR, HEAVY), classes(LIGHT, FAIR, above)), GRADES)
+    assert found.held is not None and found.held["labels"]["otherwise"] == "heavy wear"
+    # The names the other way round are another reading, whatever rows each has.
+    turned = classes(("fair wear", LIGHT[1]), ("light wear", FAIR[1]), HEAVY)
+    right = classes(LIGHT, FAIR, HEAVY)
+    found = read(Writes(turned, right, classes(LIGHT, FAIR, above)), GRADES)
+    assert HeldDefinition.model_validate(found.held).labels.branches[0].label == "light wear"
+    # As is a limit both bands hold, given to the other.
+    given = classes(("light wear", rows("heat", "<=", "30")), FAIR, HEAVY)
+    found = read(Writes(right, turned, given), GRADES)
+    assert (found.held, found.why) == (None, "readings_apart")
+
+
 def test_what_the_catalog_does_not_compute_is_told_in_the_compilers_words():
     cold = definition("Cold", "Cold is the cold of a check.")
     [fault] = read_as(cold, figure(col("cold")))
@@ -349,7 +501,7 @@ def read(model: Writes, d: DocumentDefinition = STRAIN, *others: DocumentDefinit
     return dc.read(model, "m", PLANT, d, [d, *others], "the catalog")
 
 
-def test_two_readings_that_compute_one_thing_hold_it_and_two_apart_hold_nothing():
+def test_two_readings_of_three_that_compute_one_thing_hold_it():
     # Written another way round, it is the same number.
     other = capped(op("+", op("*", col("noise"), num(0.5)), col("heat")), 90)
     model = Writes(GOOD, figure(other, left_out=GOOD["left_out"]))
@@ -357,9 +509,18 @@ def test_two_readings_that_compute_one_thing_hold_it_and_two_apart_hold_nothing(
     assert found.held is not None and len(model.asked) == 2
     # The second is asked as the first was: it is told nothing of what was written.
     assert model.asked[0] == model.asked[1]
-    apart = op("+", col("noise"), op("*", num(0.5), col("heat")))
-    found = read(Writes(GOOD, figure(capped(apart, 90), left_out=GOOD["left_out"])))
-    assert (found.held, found.why) == (None, "readings_apart")
+    swapped = op("+", col("noise"), op("*", num(0.5), col("heat")))
+    apart = figure(capped(swapped, 90), left_out=GOOD["left_out"])
+    # Two apart, a third made as they were says which: it is one of them, or neither.
+    for last, computed in ((GOOD, GOOD), (apart, apart)):
+        model = Writes(GOOD, apart, last)
+        kept = held(STRAIN, computed)
+        found = HeldDefinition.model_validate(read(model).held)
+        assert dc.alike(PLANT, found, kept) and model.asked[0] == model.asked[2]
+    third = figure(capped(op("+", col("heat"), op("*", num(0.5), col("heat"))), 90))
+    model = Writes(GOOD, apart, third | {"left_out": GOOD["left_out"]})
+    found = read(model)
+    assert (found.held, found.why, len(model.asked)) == (None, "readings_apart", 3)
 
 
 def test_what_does_not_hold_is_told_once_and_what_the_words_leave_open_is_not_told():
@@ -368,16 +529,22 @@ def test_what_does_not_hold_is_told_once_and_what_the_words_leave_open_is_not_to
     assert read(model).held is not None
     [_, sent, again] = [m[-1]["content"][0] for m in model.asked]
     assert "0.6" in sent["toolResult"]["content"][0]["text"] and "text" in again
-    # Wrong again, it is held as not read, with what was said of it.
-    model = Writes(wrong, wrong)
+    # Wrong again, another reading is made, and one more where it holds.
+    assert read(Writes(wrong, wrong, GOOD, GOOD)).held is not None
+    # Two that do not hold are enough: it is held as not read, with what was said of it.
+    model = Writes(wrong, wrong, GOOD, wrong, wrong)
     found = read(model)
-    assert (found.held, found.why, len(model.asked)) == (None, "number_invented", 2)
+    assert (found.held, found.why, len(model.asked)) == (None, "number_invented", 5)
     assert "0.6" in found.detail[0]
     lack = {"name": "a", "why": "no_column", "asks": "Which column holds a?"}
     model = Writes({"kind": "none", "missing": [lack]})
     found = read(model)
     assert (found.held, found.why, len(model.asked)) == (None, "open", 1)
     assert found.lacks == [CalculationLack(**lack)]
+    # Nor is it a reading's to say after another held: what is open is its owner's.
+    model = Writes(GOOD, {"kind": "none", "missing": [lack]})
+    found = read(model)
+    assert (found.held, found.why, len(model.asked)) == (None, "open", 2)
 
 
 def test_a_count_of_every_row_and_of_its_key_is_one_count():
@@ -455,10 +622,10 @@ def test_swapped_scores_retry_once_and_require_independent_agreement():
     assert len(retried.asked) == 3
     assert "different categories" in json.dumps(retried.asked[1])
     assert retried.asked[0] == retried.asked[2]
-    twice = Writes(wrong, wrong)
-    refused = read(twice, graded)
+    always = Writes(wrong, wrong, wrong, wrong)
+    refused = read(always, graded)
     assert refused.why == "value_swapped" and not refused.held
-    assert len(twice.asked) == 2
+    assert len(always.asked) == 4
 
 
 def test_a_scale_is_held_to_the_definition_s_own_words_before_those_it_names():

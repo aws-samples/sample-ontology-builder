@@ -252,6 +252,7 @@ def test_from_document_to_answer_without_manually_constructing_a_scope():
 def test_readings_must_agree_on_grain_and_quote():
     other = record()
     del other["pair"]
+    # Whose weight a repeated one is of is no majority's to say: no third is asked.
     _, d = extracted(record(), other)
     assert d.calculation.held is None and d.calculation.why == "readings_apart"
     for quote in ("Fabricated item location", "Each item once per relocation", "x" * 300):

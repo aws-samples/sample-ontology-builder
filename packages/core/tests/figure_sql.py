@@ -16,17 +16,24 @@ from core.query.spec import (
     Measure,
 )
 
+_ROWS: TypeAdapter[Condition | ConditionTree] = TypeAdapter(Condition | ConditionTree)
+
 
 def as_written(wrote: Mapping[str, Any], names: Mapping[str, str] | None = None) -> dict[str, Any]:
     """A reading as a model writes it (`record_calculation`), from one that holds its figure,
-    its condition or its measures in a spec's structures."""
+    its condition, its classes or its measures in a spec's structures."""
     sql = Written(names or {})
-    said = {k: v for k, v in wrote.items() if k not in ("table", "figure", "condition", "measures")}
+    held = ("table", "figure", "condition", "classes", "measures")
+    said = {k: v for k, v in wrote.items() if k not in held}
     if wrote.get("figure") is not None:
         said["figure"] = sql.number(Expression.model_validate(wrote["figure"]))
     if wrote.get("condition") is not None:
-        rows = TypeAdapter(Condition | ConditionTree).validate_python(wrote["condition"])
-        said["condition"] = sql.rows(rows)
+        said["condition"] = sql.rows(_ROWS.validate_python(wrote["condition"]))
+    if wrote.get("classes") is not None:
+        said["classes"] = [
+            {"name": name, "condition": of and sql.rows(_ROWS.validate_python(of))}
+            for name, of in wrote["classes"]
+        ]
     if wrote.get("measures") is not None:
         each = [Measure.model_validate(m) for m in wrote["measures"]]
         said["measures"] = [{"label": m.label, "sql": sql.measure(m, each)} for m in each]

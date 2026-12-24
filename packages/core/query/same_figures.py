@@ -6,8 +6,8 @@ weight on the wrong column would pass.
 
 The rows (`_Rows`) hold, for each column either calculation reads, the values that tell its
 readings apart: on both sides of every number it is compared with, each value a condition or
-a mapping names and one none does, and numbers spread over sizes; some the same in two columns
-compared with each other. A date is the minutes to it.
+a mapping names and one none does, text on each side of what a pattern says, and numbers spread
+over sizes; some the same in two columns compared with each other. A date is the minutes to it.
 A row holds a value in every column but one a calculation asks of whether it holds any: what a
 figure is where a value is missing the words seldom say, and where neither does it is not
 decided here; where one does, some rows hold none (a rule that a stay of no head count is left
@@ -17,6 +17,7 @@ only as one written the same (core.query.plan.held.canonical).
 
 import math
 import random
+import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,6 +31,7 @@ from core.query.spec import (
     DatePoint,
     Expression,
     FigureFormula,
+    Labels,
     Mapped,
     Measure,
     NumbersCompared,
@@ -53,7 +55,7 @@ _MINUTES = {"minute": 1.0, "hour": 60.0, "day": 1440.0}
 
 
 class Uncomputed(Exception):
-    """A part these rows do not compute (a percentile, a pattern, a figure of groups)."""
+    """A part these rows do not compute (a percentile, a set of codes, a figure of groups)."""
 
 
 def figures_alike(a: Expression, b: Expression) -> bool:
@@ -76,6 +78,54 @@ def measures_alike(a: Sequence[Measure], b: Sequence[Measure]) -> bool:
         return True
     except Uncomputed:
         return [_shape(m) for m in a] == [_shape(m) for m in b]
+
+
+def classes_alike(a: Labels, b: Labels) -> bool:
+    """Two ways of naming a row's class put the same rows together, class for class, each pair
+    called alike: one's name is the other's, or holds it ("good", "good standing"). High and
+    low the other way round are two readings: told by the rows of each, not by its names
+    alone. A class none of the rows made here is of is compared as it is written."""
+    one, other = _by_name(a), _by_name(b)
+    met: set[tuple[str, str]] = set()
+    try:
+        for seed in range(_SETS):
+            met |= {(_class(a, row), _class(b, row)) for row in _Rows([a, b], seed).of("")}
+    except Uncomputed:
+        met = set()
+    met.discard(("", ""))
+    left = [
+        (x, y)
+        for x in one.keys() - {x for x, _ in met}
+        for y in other.keys() - {y for _, y in met}
+        if one[x] == other[y]
+    ]
+    pairs = [*met, *left]
+    return (
+        len(pairs) == len(one) == len(other)
+        and {x for x, _ in pairs} == one.keys()
+        and {y for _, y in pairs} == other.keys()
+        and all(x in y or y in x for x, y in pairs)
+    )
+
+
+def _by_name(labels: Labels) -> dict[str, list[Any]]:
+    """The conditions of each class, by its name; none of the rest of the rows."""
+    found: dict[str, list[Any]] = {}
+    for branch in labels.branches:
+        found.setdefault(_called(branch.label), []).append(canonical(branch.when))
+    if labels.otherwise is not None:
+        found.setdefault(_called(labels.otherwise), []).append(None)
+    return found
+
+
+def _called(name: str | None) -> str:
+    return " ".join((name or "").casefold().split())
+
+
+def _class(labels: Labels, row: Row) -> str:
+    """What a row is called: the first of the classes it is of, "" of none."""
+    found = next((b.label for b in labels.branches if _holds(b.when, row)), labels.otherwise)
+    return _called(found)
 
 
 def _shape(m: Measure) -> Any:
@@ -140,7 +190,9 @@ class _Rows:
         elif isinstance(m, Condition):
             at = self._at(m.table, m.column)
             for v in m.value if isinstance(m.value, list) else [m.value]:
-                if (n := _as_number(v)) is not None and m.op not in ("like", "not like"):
+                if m.op in ("like", "not like"):
+                    at.words |= _around(v)
+                elif (n := _as_number(v)) is not None:
                     at.near |= {n}
                 elif v:
                     at.words |= {v}
@@ -271,11 +323,13 @@ def _condition(c: Condition, held: Value) -> bool:
         return held is None
     if c.op == "is not null":
         return held is not None
-    if c.code_set is not None or c.op in ("like", "not like"):
+    if c.code_set is not None:
         raise Uncomputed(c.op)
     if held is None:  # in no comparison's rows, in a complement's
-        return c.op in ("!=", "not in")
+        return c.op in ("!=", "not in", "not like")
     values = c.value if isinstance(c.value, list) else [c.value]
+    if c.op in ("like", "not like"):
+        return any(_like(v, str(held)) for v in values) == (c.op == "like")
     pairs = [_paired(held, v) for v in values]
     if c.op == "in":
         return any(a == b for a, b in pairs)
@@ -284,6 +338,21 @@ def _condition(c: Condition, held: Value) -> bool:
     if c.op == "between":
         return pairs[0][0] >= pairs[0][1] and pairs[1][0] <= pairs[1][1]
     return _COMPARED[c.op](*pairs[0])
+
+
+def _like(pattern: str, held: str) -> bool:
+    """SQL's LIKE: % any run of characters, _ any one."""
+    each = {"%": ".*", "_": "."}
+    shape = "".join(each.get(c) or re.escape(c) for c in pattern)
+    return re.fullmatch(shape, held, re.DOTALL) is not None
+
+
+def _around(pattern: str) -> set[str]:
+    """Texts that tell a pattern from another: what it says with nothing where any run of
+    characters may stand, with something there, and with something before it and after it."""
+    said = pattern.replace("%", "").replace("_", "o")
+    apart = pattern.replace("%", "o").replace("_", "o")
+    return {x for x in (said, apart, f"o{said}", f"{said}o", f"o{said}o") if x}
 
 
 def _paired(held: Value, value: Value) -> tuple[Any, Any]:

@@ -860,7 +860,9 @@ def _executable(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> HeldDefin
     # A name of a formula may be another definition's word (document_held: composed).
     others = getattr(snapshot, "_document_definitions", None) or []
     by_code = minted(snapshot, d, others).held if one_passage(d.parts) else None
-    return by_code or as_read(snapshot, d, others)
+    found = by_code or as_read(snapshot, d, others)
+    # The classes of a row are no place's of a spec yet: its words are given alone.
+    return found if found is None or found.kind != "classes" else None
 
 
 def _refers(structure: StructuredDefinition, *, earlier: bool = False) -> list[TermRef]:

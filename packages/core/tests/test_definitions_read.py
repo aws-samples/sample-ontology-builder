@@ -456,12 +456,12 @@ def test_a_composition_past_its_limit_is_no_figure_and_no_reading_of_a_case():
     assert unverifiable == {UNVERIFIABLE: "part_limit"}
     for then, now in [(unverifiable, unverifiable), (kept, unverifiable), (unverifiable, {})]:
         assert changes(then, now) == ("definitions_unverifiable", [])
-    # Forty, each twice the next: 81 nodes, no figure, and its reading whole.
-    large = chain(40, names=names)
+    # Sixty-four, each twice the next: 129 nodes, no figure, and its reading whole.
+    large = chain(64, names=names)
     assert figure(large, names[0]) == "figure_too_large"
-    assert reading(large, chain(40, "qty * 2", names=names), question) == (
+    assert reading(large, chain(64, "qty * 2", names=names), question) == (
         "definition_changed",
-        ["doc#c39"],
+        ["doc#c63"],
     )
     # A part two names say is read twice: two words of each level naming both of the next,
     # eight levels down, are 2 + 4 + ... + 256 parts read.

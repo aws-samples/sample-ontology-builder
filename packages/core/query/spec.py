@@ -544,8 +544,10 @@ class Mapped(BaseModel):
         return self
 
 
-# The most nodes one expression holds: a formula a person or a document writes out.
-EXPRESSION_NODES = 64
+# The most nodes one expression holds: a formula a person or a document writes out, each
+# figure it is built of in its place (of 242 readings of a public benchmark's definitions the
+# largest are of 65, 70 and 74: 2026-12-25).
+EXPRESSION_NODES = 128
 
 
 class Expression(BaseModel):

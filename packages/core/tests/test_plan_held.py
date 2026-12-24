@@ -157,6 +157,17 @@ def test_a_definition_holds_the_kind_it_is_and_a_session_id_or_a_document_s():
     d = score()
     with pytest.raises(ValueError, match="held_kind"):
         HeldDefinition.model_validate(d.model_dump() | {"kind": "condition"})
+    # Classes are what a document names rows by: labels, and nothing beside them.
+    when = {"table": "bank.risk", "column": "customer_id", "op": "is null"}
+    labels = {"branches": [{"when": when, "label": "nobody"}], "otherwise": None}
+    named = d.model_dump() | {"id": "doc:x", "kind": "classes", "labels": labels}
+    with pytest.raises(ValueError, match="held_kind"):
+        HeldDefinition.model_validate(named)
+    classes = HeldDefinition.model_validate(named | {"figure": None})
+    assert classes.structure()["branches"][0]["label"] == "nobody"
+    assert "labels" not in d.model_dump() and "labels" not in d.model_dump_json()
+    with pytest.raises(ValueError, match="held_kind"):
+        HeldDefinition.model_validate(classes.model_dump() | {"kind": "condition"})
     for reserved in ("metric:m1", "x1"):
         with pytest.raises(ValueError, match="held_id"):
             HeldDefinition.model_validate(d.model_dump() | {"id": reserved})
@@ -573,7 +584,7 @@ def test_a_cycle_and_a_spec_past_its_size_are_refused():
         placed(spec(measures=[avg_of({"definition": d.id})]), {d.id: looped})
     assert refused.value.code == "held.cycle"
     big = Expression.model_validate(SCORE)
-    for _ in range(3):  # 63 nodes: one fits, two do not
+    for _ in range(4):  # 127 nodes: one fits, two do not
         big = Expression(op="+", left=big, right=big)
     wide = d.model_copy(update={"figure": big})
     with pytest.raises(HeldRefused) as refused:
@@ -645,14 +656,14 @@ def test_a_definition_referring_to_one_not_held_or_of_the_other_kind_is_refused_
 def test_a_spec_past_its_size_is_refused_with_the_size_it_passed():
     d = score()
     big = Expression.model_validate(SCORE)
-    for _ in range(3):  # 63 nodes: one fits, two do not
+    for _ in range(4):  # 127 nodes: one fits, two do not
         big = Expression(op="+", left=big, right=big)
     wide = d.model_copy(update={"figure": big})
     with pytest.raises(HeldRefused) as refused:
         placed(
             spec(measures=[avg_of(plus({"definition": d.id}, {"definition": d.id}))]), {d.id: wide}
         )
-    assert refused.value.params == {"detail": "an expression holds at most 64 nodes"}
+    assert refused.value.params == {"detail": "an expression holds at most 128 nodes"}
 
 
 def test_a_kept_condition_is_taken_out_as_written_and_placed_again_the_same():

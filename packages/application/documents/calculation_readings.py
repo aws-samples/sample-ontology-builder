@@ -33,7 +33,13 @@ from application.documents.document_store import (
 from application.documents.in_time import in_time
 from application.documents.source_knowledge import Blocked, blocked_keys
 from application.documents.statement_bearings import load_bearings, sections_of
-from application.knowledge.document_definitions import computed, listed, pending, set_aside
+from application.knowledge.document_definitions import (
+    computed,
+    figured,
+    listed,
+    pending,
+    set_aside,
+)
 from application.knowledge.expansion_store import ExpansionRepository
 from core.documents.bearings import DocumentBearings, parts_of
 from core.documents.definition_rules import Rule, rules_on, rules_saying
@@ -330,6 +336,9 @@ class CalculationReader:
             except Exception as error:
                 failed += 1
                 log.warning("document.calculation_failed error=%s", type(error).__name__)
+
+        # A figure first: what rows a word means is often its structure's already.
+        to_read.sort(key=lambda one: not any(figured(part) for part in one[0].parts))
 
         def spare() -> float:
             return self.remaining_s() - REGISTER_RESERVE_S
