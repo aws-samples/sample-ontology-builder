@@ -1387,6 +1387,15 @@ def test_a_text_not_looked_at_may_be_there(own, said, answer):
     assert figure(view, asked, "?") == answer
 
 
+def test_no_letter_a_pattern_looks_for_stands_for_another():
+    """A text that begins so and has the word "x" may end otherwise: "size x large"."""
+    of_x, of_size = cond("kind", "like", "%x%"), cond("kind", "like", "size%")
+    own = count("r", of_size, cond("kind", "like", "%x"), of_x)
+    share = definition("87", "비율", own, count("n", of_x))
+    view = with_columns(share, column("kind", "string", "code"), rows=90000)
+    assert told(view, spec(ref(share, filters=[of_size])), "?") == UNSETTLED
+
+
 def test_of_every_value_listed_a_pattern_is_of_these():
     share = definition("39", "타이어비중", count("r", TYRE), count("n"))
     of_tyre = spec(ref(share, filters=[cond("kind", "like", "t_re")]))

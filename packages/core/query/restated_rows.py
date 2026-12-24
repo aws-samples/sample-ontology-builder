@@ -295,9 +295,9 @@ _SCALE = re.compile(r"\(\s*\d+\s*,\s*(\d+)\s*\)")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 _TRUTHS = {"true": Decimal(1), "false": Decimal(0)}
 _COMPARES = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
-# A text no condition calls, after every one of them; what follows a text at once; and a
-# letter where a pattern takes any.
-_OTHER, _NEXT, _ANY = "\U0010ffff", "\x00", "\ue000"
+# A text no condition calls, after every one of them; what follows a text at once; and, that no
+# condition calls either, a sign where a pattern takes any one and a letter of a longer word.
+_OTHER, _NEXT, _ANY, _BESIDE = "\U0010ffff", "\x00", "\ue000", "\u3400"
 
 
 @dataclass(frozen=True)
@@ -380,10 +380,10 @@ class _Values:
             {text for p in patterns if "%" in p and (text := _written(p.split("%")[side]))}
             for side in (0, -1)
         )
-        begins, ends = ({"", "x", *some} if some else {""} for some in (begun, ended))
+        begins, ends = ({"", _BESIDE, *some} if some else {""} for some in (begun, ended))
         # Each as a word of its own, or as where another begins or ends.
-        begins |= {f"{text}x" for text in begun}
-        ends |= {f"x{text}" for text in ended}
+        begins |= {text + _BESIDE for text in begun}
+        ends |= {_BESIDE + text for text in ended}
         words = [w for w in map(contained_term, patterns) if w is not None]
         for begin, some, end in itertools.product(begins, ((), *_together(words)), ends):
             there = bool(some) and not begun and not ended and written.issuperset(some)
@@ -395,7 +395,8 @@ class _Values:
                 yield plain, False
             if plain != pattern:
                 # With other text about it, or in it: one pattern may keep a text another does not.
-                about = (f"x{plain}", f"{plain}x", f"x {plain}", f"{plain} x", f"x {plain} x")
+                x = _BESIDE
+                about = (x + plain, plain + x, f"{x} {plain}", f"{plain} {x}", f"{x} {plain} {x}")
                 yield from ((text, False) for text in (*about, _written(pattern, _ANY)))
         if any(t.op in _COMPARES for t in tests):
             yield from ((text + _NEXT, False) for text in called)
