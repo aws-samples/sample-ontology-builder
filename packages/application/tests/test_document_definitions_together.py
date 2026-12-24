@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 import pytest
 
 from application.artifacts import InMemoryArtifactStore
-from application.knowledge.document_definitions import Comparer, pending, register
+from application.knowledge.document_definitions import Comparer, _taken, pending, register
 from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
 from core.analysis.interpret import Filter
@@ -23,7 +23,14 @@ from core.documents.model import (
     StatementShape,
 )
 from core.knowledge.definition_structure import StructuredDefinition
-from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, MetricKnowledge, TableKnowledge
+from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.model import (
+    ColumnKnowledge,
+    KnowledgeSnapshot,
+    MetricKnowledge,
+    TableKnowledge,
+    TermKnowledge,
+)
 
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
 GUESTS = "stay.guests"
@@ -325,12 +332,12 @@ def test_a_rule_the_document_names_defines_the_name():
     rule = said("rule", "Long stay", LONG)
     asked_as = f"Long stay: {LONG}"
     held, asked = registered(
-        {asked_as: counted(of("nights", "14", ">="), assigns="long one")}, rule
+        {asked_as: counted(of("nights", "14", ">="), assigns="long stays")}, rule
     )
     assert asked == [("", asked_as)]
     assert held["Long stay"].usable and held["Long stay"].meaning == LONG
     # Not read whole, its words are the name's, with what was read of them.
-    parted = counted(assigns="long one") | unread(left(LONG, "condition"))
+    parted = counted(assigns="long stays") | unread(left(LONG, "condition"))
     held, _ = registered({asked_as: parted}, rule)
     assert not held["Long stay"].usable and held["Long stay"].partial["unmapped"] == [LONG]
     # A procedure puts no rows in a class: no definition, whatever it is called.
@@ -371,6 +378,82 @@ def test_a_rules_name_is_no_word_where_it_heads_several_or_is_defined_already():
     assert asked == [("Long stay", LONG)] and held["Long stay"].usable
 
 
+@pytest.mark.parametrize(
+    ("heading", "text", "assigned", "word"),
+    [
+        ("Long stay", "From the 14th night on, a stay is a long one.", "long stays", "Long stay"),
+        ("장기 투숙", "열나흘째 밤부터는 장기 투숙으로 본다.", "장기투숙", "장기 투숙"),
+        ("長期滞在", "十四泊目からは長期滞在とする。", "長期滞在", "長期滞在"),
+        # Narrower than the class, by a word the rule says itself.
+        (
+            "Quiet room standard",
+            "A quiet room meets the room standards from 14 nights.",
+            "Room standards",
+            "Quiet room standard",
+        ),
+        # What the rule is about: a charge, or all of what it takes some of.
+        ("Long stay fee", "From the 14th night a stay is long and pays a fee.", "long stay", ""),
+        ("Stays", "Stays of 14 nights or more are cleaned twice a week.", "long stays", ""),
+        ("투숙 요금", "열나흘째 밤부터는 장기 투숙 요금을 받는다.", "장기 투숙", ""),
+        ("滞在料金", "十四泊目からは長期滞在の料金とする。", "長期滞在", ""),
+        # A word the heading adds and the rule does not say may turn it around.
+        ("Not paid", "A stay of 14 nights with a receipt is paid.", "paid", ""),
+    ],
+)
+def test_a_heading_is_the_word_of_a_rule_only_where_it_is_the_class_assigned(
+    heading, text, assigned, word
+):
+    """2026-12-24: a policy under "Cancellations" was what every question of cancellations was
+    given, and its right answer was sent back for the policy's own columns."""
+    rule, asked_as = said("rule", heading, text), f"{heading}: {text}"
+    whole = counted(of("nights", "14", ">="), assigns=assigned)
+    held, _ = registered({asked_as: whole}, rule)
+    assert set(held) == {word or assigned} and held[word or assigned].usable
+    # Not read whole, a rule of any other heading is no definition: its document says it.
+    parted = counted(assigns=assigned) | unread(left(text, "condition"))
+    held, _ = registered({asked_as: parted}, rule)
+    assert set(held) == ({word} if word else set())
+
+
+def test_a_heading_the_data_has_a_metric_or_a_term_of_is_no_rules_word():
+    """The project's question of its own metric was asked back, or given a policy's words."""
+    text = "From the 14th night a stay is long and pays the long stay fee."
+    rule, asked_as = said("rule", "Long stay fee", text), f"Long stay fee: {text}"
+    fee = MetricKnowledge(
+        id=f"{GUESTS}.fee",
+        name="long_stay_fee",
+        label="Long stay fee",
+        table=GUESTS,
+        aggregation="sum",
+        target_column="points",
+        time_column=None,
+    )
+    term = TermKnowledge(
+        term="Long stay fee",
+        meaning="What the owner charges.",
+        source="person",
+        added_by="alice",
+        added_at=NOW,
+    )
+    parted = counted(assigns="Long stay fee") | unread(left(text, "condition"))
+    assert set(registered({asked_as: parted}, rule)[0]) == {"Long stay fee"}
+    for known in ({"metrics": [fee]}, {"terms": [term]}):
+        held, _ = registered({asked_as: parted}, rule, known=KNOWN.model_copy(update=known))
+        assert held == {}
+    # A term people adopted of this very rule is this rule still.
+    own = term.model_copy(update={"meaning": f"채택, 문서 'Guide.pdf'의 정의: {text}"})
+    kept = KNOWN.model_copy(update={"terms": [own]})
+    assert _taken(kept, [ruled("Long stay fee", text)], []) == set()
+    assert _taken(kept, [ruled("Long stay fee", "Another rule.")], []) == {"Long stay fee"}
+
+
+def ruled(heading, text):
+    """A rule as its document states it under a heading, before it is read."""
+    rule = DocumentDefinition(word="", meaning=text, document_id="guide")
+    rule._ruled = heading
+    return rule
+
+
 def test_a_word_its_document_defines_in_words_is_no_rules_name():
     """Wherever its document says it: two definitions of the word were held, of two passages,
     and a question saying it was given neither."""
@@ -395,9 +478,9 @@ def test_a_rule_saying_what_codes_mean_names_them():
     assert word == "Extras: view: 7" and codes.usable
     assert codes.structure["code_labels"][0]["label"] == "faces the sea"
     assert codes.structure["table"] is None and codes.structure["conditions"] == []
-    # Under the rule's own name, where it has one.
+    # What the rule is called is its subject, no name of the codes.
     held, _ = registered({f"Sea side: {sea}": reading}, said("rule", "Sea side", sea))
-    assert set(held) == {"Sea side"}
+    assert set(held) == {"Extras: view: 7"}
     # One that only counts the codes' weights says no meaning of them.
     weights = "View 7 counts 2 points, view 8 one."
     weighed = labels("extras.view", **{"7": "7", "8": "8"})

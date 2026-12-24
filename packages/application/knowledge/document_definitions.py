@@ -63,6 +63,7 @@ from core.knowledge.definition_structure import (
 )
 from core.knowledge.definitions import WHOLE_ROWS
 from core.knowledge.document_definitions import (
+    Canon,
     DocumentDefinition,
     ReadCalculation,
     canonical,
@@ -77,6 +78,7 @@ from core.knowledge.document_definitions import (
     unread,
     with_document_labels,
 )
+from core.knowledge.document_definitions import named as same_name
 from core.knowledge.edit import TermAdd
 from core.knowledge.figures_named import built_on
 from core.knowledge.forms import basis
@@ -683,17 +685,15 @@ def _of_rule(
 ) -> DocumentDefinition:
     """A rule read for what it assigns: the class or assignee (assigns) of the rows its
     conditions hold, read whole onto the catalog, is a usable definition of that word
-    (구매본부장 승인: total_due >= 50000). One the document calls by a name of its own defines
-    that name, and where it is not read whole its words do, as any definition's; not a name
-    `taken` (_taken), whose rule is read as one of no name. One that assigns nothing but says
-    what codes mean names them (_of_codes). Any other (a procedure, a schedule) stays wordless
-    and is not kept (register)."""
+    (구매본부장 승인: total_due >= 50000). One the document calls by that class's name (_is_named)
+    defines the name, and where it is not read whole its words do, as any definition's; not a
+    name `taken` (_taken), whose rule is read as one of no name. One that assigns nothing but
+    says what codes mean names them (_of_codes). Any other (a procedure, a schedule) stays
+    wordless and is not kept (register)."""
     if comparer is None:
         return definition
     name = definition._ruled
     said = f"{name}: {definition.meaning}" if name else definition.meaning
-    if name in taken:
-        name = ""
     known = {t.id for t in snapshot.tables}
     tables = list(
         dict.fromkeys([*(t for t in context if t in known), *tables_for(snapshot, said)])
@@ -711,7 +711,9 @@ def _of_rule(
         return _of_reads(snapshot, definition, structure)
     assigned = " ".join(structure.assigns.split())
     if not assigned:
-        return _of_codes(snapshot, definition, structure, name)
+        return _of_codes(snapshot, definition, structure)
+    if name in taken or not _is_named(definition, assigned, canonical(snapshot)):
+        name = ""
     word = name or assigned
     if (
         not structure.mapped
@@ -731,18 +733,44 @@ def _of_rule(
     )
 
 
+def _is_named(rule: DocumentDefinition, assigned: str, canon: Canon) -> bool:
+    """Whether what its document calls a rule is the class it puts rows in: that class's name,
+    or one ending in it, narrower by words the rule says itself ("Cabin Habitability Standard",
+    of a cabin that meets "Habitability Standards"). Any other heading is what the rule is
+    about, and no name of the rows it reads: "No-show fee" over what a no-show is charged,
+    "Cancellations" over what the late ones are."""
+    words = rule._ruled.split()
+    return any(
+        same_name(" ".join(words[at:]), assigned, canon)
+        and all(says(rule.meaning, w) for w in words[:at])
+        for at in range(len(words))
+    )
+
+
 def _taken(
     snapshot: KnowledgeSnapshot,
     rules: Sequence[DocumentDefinition],
     defined: Sequence[DocumentDefinition],
 ) -> set[str]:
     """The names of rules that are no one rule's word: a heading over several ("Approval": over
-    50,000 by one, over 100,000 by another), or a word the document itself defines, by
-    whatever reading: what a rule says of it is no other meaning of it."""
+    50,000 by one, over 100,000 by another), a word the document itself defines, by whatever
+    reading, or one the data has already, a metric's name or a term people keep (none adopted
+    of this very rule): what a rule says of it is no other meaning of it."""
     canon = canonical(snapshot)
-    named = Counter(canon(d._ruled) for d in rules if d._ruled)
+    heads = Counter(canon(d._ruled) for d in rules if d._ruled)
     by = defined_by(((d.word, d.document_id) for d in defined), canon)
-    return {d._ruled for d in rules if d._ruled and (named[canon(d._ruled)] > 1 or by(d._ruled))}
+
+    def kept(d: DocumentDefinition) -> bool:
+        terms = terms_named(snapshot, d._ruled, canon)
+        return bool(metrics_named(snapshot, d._ruled, canon)) or any(
+            prose(d.meaning) not in prose(t.meaning) for t in terms
+        )
+
+    return {
+        d._ruled
+        for d in rules
+        if d._ruled and (heads[canon(d._ruled)] > 1 or by(d._ruled) or kept(d))
+    }
 
 
 def _by_code_names(
@@ -804,15 +832,13 @@ def _by_code_names(
 
 
 def _of_codes(
-    snapshot: KnowledgeSnapshot,
-    definition: DocumentDefinition,
-    structure: StructuredDefinition,
-    name: str,
+    snapshot: KnowledgeSnapshot, definition: DocumentDefinition, structure: StructuredDefinition
 ) -> DocumentDefinition:
     """A rule that assigns no class but says what a column's codes mean ("rooms of view 7 face
-    the sea"): those codes' names, as a list of codes' are, under the rule's own `name` or the
-    codes'. One that only names the codes themselves (to weigh each) says no meaning, nor
-    does what a reading calls a condition ("suites must be cleaned twice a day")."""
+    the sea"): those codes' names, as a list of codes' are, under the codes themselves: what
+    the rule is called is its subject. One that only names the codes themselves (to weigh
+    each) says no meaning, nor does what a reading calls a condition ("suites must be cleaned
+    twice a day")."""
     columns = {(t.id, c.name): c for t in with_field_columns(snapshot).tables for c in t.columns}
     said = [
         c
@@ -832,7 +858,7 @@ def _of_codes(
     named = StructuredDefinition(mapped=True, code_labels=said, left_out=structure.left_out)
     return definition.model_copy(
         update={
-            "word": name or called,
+            "word": called,
             "usable": True,
             "structure": named.model_dump(mode="json"),
         }
