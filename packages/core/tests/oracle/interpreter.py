@@ -3441,14 +3441,20 @@ def _calculated(measures: list[dict[str, Any]], held: Mapping[str, Any]) -> list
     return out
 
 
-def substituted(snapshot: KnowledgeSnapshot, spec: QuerySpec, held: Mapping[str, Any]) -> QuerySpec:
+def substituted(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    held: Mapping[str, Any],
+    beside: Mapping[str, Any] | None = None,
+) -> QuerySpec:
     """`spec` with each held definition it refers to (`{"definition": id}`) written in its
     place: a figure's expression where a number stands, a condition where a condition
     stands, one referring to another read through, a calculation over many rows where a
     measure stands (_calculated), on the rows said beside it (said_rows). `held`: id -> a held
-    definition (its `kind`, `figure`, `condition`, `measures`). An id held nowhere, a cycle,
-    or a kind written where the other stands: Undefined (the spec asks what no definition
-    says)."""
+    definition (its `kind`, `figure`, `condition`, `measures`). `beside`: each with the
+    conditions of its figures beside them, what is said of its rows read by these where `held`
+    writes them in a number. An id held nowhere, a cycle, or a kind written where the other
+    stands: Undefined (the spec asks what no definition says)."""
     from oracle.said_rows import said_read, twice_asked
 
     def written(value: Any, seen: frozenset[str]) -> Any:
@@ -3465,7 +3471,7 @@ def substituted(snapshot: KnowledgeSnapshot, spec: QuerySpec, held: Mapping[str,
             return [written(v, seen) for v in value]
         return value
 
-    layer = said_read(snapshot, spec.over or spec, held)
+    layer = said_read(snapshot, spec.over or spec, dict(beside or held))
     spec = spec.model_copy(update={"over": layer}) if spec.over else layer
     dumped = spec.model_dump(mode="json", exclude_defaults=True)
     calculated = False
@@ -3490,13 +3496,15 @@ def interpret(
     readings: frozenset[str] = NO_READINGS,
     shown: bool = True,
     held: Mapping[str, Any] | None = None,
+    beside: Mapping[str, Any] | None = None,
 ) -> Answer:
     """The spec's answer by definition, or Undefined. `readings`: diagnosis only (above).
     A gap over rows of one subject at one moment is read in both orders: either answer.
     `shown`: as the answer shows it (D22's keys in two columns), not as rows read on.
-    `held`: the definitions its references name, substituted first (`substituted`)."""
+    `held`: the definitions its references name, substituted first (`substituted`, by
+    `beside`)."""
     if held:
-        spec = substituted(snapshot, spec, held)
+        spec = substituted(snapshot, spec, held, beside)
     snapshot, rows = _with_json_fields(snapshot, rows)
     if any(
         dimension.membership is not None

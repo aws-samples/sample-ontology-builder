@@ -197,7 +197,9 @@ def differ(
     question's words (said_rows.said_as_named) before."""
     try:
         written = said_as_named(snapshot, spec, dict(held or {}), named) if named else spec
-        expected: Answer | None = interpret(snapshot, written, rows, held=held)
+        expected: Answer | None = interpret(
+            snapshot, written, rows, held=held, beside=named.beside if named else None
+        )
         undefined = None
     except Undefined as error:
         expected, undefined = None, error

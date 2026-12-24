@@ -5198,29 +5198,34 @@ def calculation_example(
 
 def _in_its_number(c: Chooser, w: World, m: Measure) -> Measure | None:
     """A figure counted on conditions of its own, some of them in its number: the sum of 1, or
-    of so many taken off after, where they hold for a count, the value there for any other;
-    None of one that has none, or whose number is no row's."""
+    of so many taken off after, where they hold for a count, the value there for any other, or
+    1 there times the value; None of one that has none, or whose number is no row's."""
     if not m.filters or m.aggregation not in ("count", "sum", "avg", "min", "max"):
         return None
     some, times = c.subset(m.filters, 1, len(m.filters)), c.pick([1, 1, 100])
     counted, only = m.aggregation == "count", some[0]
     column = {"column": {"table": m.table, "column": m.column}}
-    then = {"number": times} if counted else column
-    if not counted and times != 1:
+    flagged = not counted and c.chance(0.5)
+    then = {"number": times} if counted or flagged else column
+    if not (counted or flagged) and times != 1:
         then = {"op": "*", "left": column, "right": {"number": times}}
     number: dict[str, Any] = {}
     other = {"otherwise": {"number": 0}} if m.aggregation in ("count", "sum") else {}
-    if counted and len(some) == 1 and isinstance(only, Condition) and only.op in ("=", "in"):
+    mapped = (counted or flagged) and len(some) == 1 and isinstance(only, Condition)
+    if mapped and only.op in ("=", "in"):
         values = only.value if isinstance(only.value, list) else [only.value]
         known = next(x for x in w.snapshot.table(only.table).columns if x.name == only.column)
         if c.chance(0.5) and {*values} <= {*known.values}:
             read = [{"value": v, "number": times} for v in values]
             number = {"mapped": {"table": only.table, "column": only.column, "numbers": read}}
-            number["mapped"] |= {"otherwise": 0} if c.chance(0.5) else {}
+            number["mapped"] |= {"otherwise": 0} if other and c.chance(0.5) else {}
     if not number:
         when = only if len(some) == 1 else ConditionTree(all_of=some)
         branch = {"when": when.model_dump(mode="json", exclude_defaults=True), "then": then}
         number = {"case": {"branches": [branch]} | (other if c.chance(0.5) else {})}
+    if flagged:
+        left, right = c.pick([(number, column), (column, number)])
+        number = {"op": "*", "left": left, "right": right}
     if times != 1:
         number = {"op": "/", "left": number, "right": {"number": times}}
     return Measure(
@@ -5257,12 +5262,28 @@ def in_its_numbers(c: Chooser, w: World, figures: list[Measure]) -> list[Measure
 
 # A concept people defined, by its word: said in the names of calculations and of figures.
 WORD = "우대"
+# How the calculation is written that one's word is in the name of, and how a question says it.
+NAMED = (
+    "named.of_every_row",  # a figure that counts all there are is called by the word
+    "named.in_its_number",  # its conditions are in what it adds up
+    "named.average",  # a share is the average of one number
+    "named.counted",  # its name is the word and "count" alone
+    "named.outside",  # the word is said outside of the names too
+    "named.beside",  # and is in the label of a figure beside it
+    "named.follow_up",  # the question names no calculation
+)
+
+
+def _own(m: Measure) -> list[Any]:
+    return [*m.filters, *m.rows_in]
 
 
 def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
     """A question that says a concept in the name of a document's calculation, and maybe
-    outside of it, the term said beside the id or of the whole question: the example, the
-    definitions held, what is said by the concept's word, and the question's words."""
+    outside of it, of a figure beside or of all, or one asked after it, naming none; the term
+    said beside the id, of a figure beside or of the whole question: the example, the
+    definitions held, their figures' conditions beside these or in their numbers, what is said
+    by the concept's word, and the question's words."""
     from core.knowledge.model import DefinitionCondition, DefinitionStructure, TermKnowledge
     from oracle.said_rows import Named
 
@@ -5273,23 +5294,48 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
             break
     w = ex.world
     _known_values(c, w)
+    feats = set(ex.features)
+    beside: dict[str, Any] = {}
 
     def called(what: str, p: float) -> str:
         return f"{WORD} {what}" if c.chance(p) else what
 
-    def renamed(d: Any, what: str, p: float) -> Any:
-        labelled = [m.model_copy(update={"label": called(m.label, 0.5)}) for m in d.measures]
-        return d.model_copy(update={"measures": labelled, "term": called(what, p)})
+    def written(d: Any, name: str) -> Any:
+        """The definition by this name, its figures called by the word, by the name or by
+        neither; `beside`: the same, their conditions beside them all."""
+        labels = [name if c.chance(0.3) else called(m.label, 0.5) for m in d.measures]
+        measures = [
+            m.model_copy(update={"label": x}) for m, x in zip(d.measures, labels, strict=True)
+        ]
+        beside[d.id] = d.model_copy(update={"measures": measures, "term": name})
+        parts = [m for m in measures if m.derive is None]
+        every = [m for m in parts if WORD in m.label.replace(name, "") and not _own(m)]
+        if every and any(map(_own, parts)):
+            feats.add("named.of_every_row")
+        if c.chance(0.4) and (made := in_its_numbers(c, w, measures)):
+            feats.add("named.average" if len(made) < len(measures) else "named.in_its_number")
+            measures = made
+        return beside[d.id].model_copy(update={"measures": measures})
 
     [d] = held.values()
-    held = {d.id: renamed(d, "지표", 0.85)}
-    measures = [m.model_copy(update={"label": called(m.label, 0.3)}) for m in ex.spec.measures]
+    counted = f"{WORD} 건수"
+    only = len(d.measures) == 1 and c.chance(0.5)
+    held = {d.id: written(d, counted if only else called("지표", 0.85))}
+    if only:
+        feats.add("named.counted")
+    measures = list(ex.spec.measures)
     if c.chance(0.3):
         other = d.model_copy(
             update={"id": "doc:4e5f6a7b", "measures": _calculation(c, c.pick(kinds))}
         )
-        held[other.id] = renamed(other, "지수", 0.5)
-        measures.append(Measure(definition=other.id, label=called("다른 값", 0.3)))
+        held[other.id] = written(other, called("지수", 0.5))
+        measures.append(Measure(definition=other.id, label="다른 값"))
+    if all(m.definition for m in measures) and c.chance(0.3):
+        measures.append(Measure(table=PAY, aggregation="max", column="price", label="따로"))
+    for i, m in enumerate(measures):
+        name = held[m.definition].term if m.definition and c.chance(0.4) else called(m.label, 0.4)
+        measures[i] = m.model_copy(update={"label": name})
+
     own = [x for m in d.measures for x in m.filters if isinstance(x, Condition)]
     said: list[Condition] = []
     for _ in range(c.pick([1, 1, 2])):
@@ -5299,20 +5345,36 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
             x = _of_column(c, *at)
         said.append(x)
     asked: dict[str, Any] = {}
+    at = next(i for i, m in enumerate(measures) if m.definition == d.id)
     if c.chance(0.4):
-        at = next(i for i, m in enumerate(measures) if m.definition == d.id)
         measures[at] = measures[at].model_copy(update={"used_terms": [WORD]})
     else:
         asked["used_terms"] = [WORD]
+    for i, m in enumerate(measures):  # of the term by its name, or by its conditions
+        if i != at and c.chance(0.4):
+            of = {"used_terms": [WORD]} if c.chance(0.7) else {"filters": [*m.filters, *said]}
+            measures[i] = m.model_copy(update=of)
     if c.chance(0.25):  # its conditions written out too, beside the id or of the whole question
         if c.chance(0.5):
             asked["filters"] = [*ex.spec.filters, *said]
         else:
-            at = next(i for i, m in enumerate(measures) if m.definition == d.id)
             filters = [*measures[at].filters, *said]
             measures[at] = measures[at].model_copy(update={"filters": filters})
-    outside = c.chance(0.3)
-    question = " ".join([*([f"{WORD} 건의"] if outside else []), *(d.term for d in held.values())])
+
+    outside = c.chance(0.4)
+    naming = [] if c.chance(0.25) else [x for x in held.values() if c.chance(0.9)]
+    words = [*([f"{WORD} 건의"] if outside else []), *(x.term for x in naming)]
+    question = " ".join(words if naming else [*words, "그 값은"])
+    if not naming:
+        feats.add("named.follow_up")
+    # One said by its name without the count it ends with: no word beside the names then.
+    short = [x for x in held.values() if x.term == counted and x not in naming]
+    if outside and short:
+        naming, outside = [*naming, *short], False
+    if outside:
+        feats.add("named.outside")
+        if any(WORD in m.label for i, m in enumerate(measures) if i != at and not m.definition):
+            feats.add("named.beside")
     structure = DefinitionStructure(
         table=PAY,
         conditions=[
@@ -5330,7 +5392,8 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
     )
     w.snapshot = w.snapshot.model_copy(update={"terms": [term]})
     spec = ex.spec.model_copy(update={"measures": measures, **asked})
-    return replace(ex, spec=spec), held, Named(WORD, tuple(said), outside), f"{question}?"
+    named = Named(WORD, tuple(said), outside, frozenset(x.id for x in naming), beside)
+    return replace(ex, spec=spec, features=feats), held, named, f"{question}?"
 
 
 _TOLD_BY = [

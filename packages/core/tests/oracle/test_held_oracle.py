@@ -34,6 +34,7 @@ from oracle.generator import (
     CALCULATION_ROWS,
     CALCULATIONS,
     HELD_KINDS,
+    NAMED,
     PAY,
     RandomChooser,
     calculation_example,
@@ -403,10 +404,12 @@ def test_a_condition_in_a_figures_number_is_read_as_one_beside_the_figure():
 
 def test_a_term_said_in_a_calculations_name_is_read_by_the_rows_it_counts():
     """The definition's own where some of what it counts is of the term, kept where all is, and
-    a condition as any where none is, or asked; off the whole question, kept by the figures
-    called by it, or asked (oracle/said_rows.said_as_named)."""
+    where none is, a condition as any if the document calls what it counts so, else asked; off
+    the whole question, kept by the figures called by it, or asked; said outside of the name,
+    of the figure beside that is of it (oracle/said_rows.said_as_named)."""
     kinds: Counter = Counter()
     codes: Counter = Counter()
+    shapes: Counter = Counter()
     wrong = []
     n = max(600, N // 2)
     for i in range(n):
@@ -417,12 +420,16 @@ def test_a_term_said_in_a_calculations_name_is_read_by_the_rows_it_counts():
             continue  # a term and a condition no row is of both of: no number, however it is read
         kinds[out.kind] += 1
         codes[out.undefined] += 1
+        shapes.update((shape, out.kind) for shape in NAMED if shape in ex.features)
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unsupported") or (
             out.kind == "refused_both" and told != out.undefined
         ):
             wrong.append((i, out.kind, out.detail[:200], told, out.undefined))
-    print(dict(kinds), dict(codes))
+    print(dict(kinds), dict(codes), dict(shapes))
     assert not wrong, wrong[:5]
     assert kinds["match"] >= n // 3, dict(kinds)
     for code in (NAME, BESIDE, UNSETTLED, CONSTANT):
         assert codes[code] >= n // 200, dict(codes)
+    for shape in NAMED:  # each answered of some, and sent back of others
+        for kind in ("match", "refused_both"):
+            assert shapes[shape, kind] >= n // 200, dict(shapes)
