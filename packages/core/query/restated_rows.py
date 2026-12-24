@@ -387,7 +387,6 @@ class _Values:
                 about = (f"x{plain}", f"{plain}x", f"x {plain}", f"{plain} x", f"x {plain} x")
                 yield from ((text, False) for text in (*about, _written(pattern, _ANY)))
         if any(t.op in _COMPARES for t in tests):
-            yield "", False
             yield from ((text + _NEXT, False) for text in called)
         yield _OTHER, True
 

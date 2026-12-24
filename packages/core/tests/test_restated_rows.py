@@ -46,6 +46,7 @@ from core.query.path import Path, PathAnswer
 from core.query.plan import PlanRefusal, answer_rows
 from core.query.plan.errors import Unsupported
 from core.query.previous_answer import PreviousAnswer, following
+from core.query.restated_rows import answer_notes
 from core.query.spec import QuerySpec
 from core.query.spec_attempt import read_held
 from core.query.spec_edit import SpecEdit
@@ -1051,6 +1052,12 @@ def test_a_term_of_the_whole_question_goes_where_it_is_said(label, question, rep
     assert row[:2] == (repairs, 0.25)
 
 
+def test_the_terms_left_of_the_whole_questions_are_each_there_once():
+    asked = spec(count("n"), ref(RATE), used_terms=["재작업", "일라인"])
+    read = read_held(world(RATE), asked, ALONE, may_send_back=True)
+    assert read.spec.used_terms == ["일라인"]
+
+
 def test_two_terms_one_figures_label_says_both_go_there():
     asked = spec(count("완료 재작업 건수"), ref(RATE), ref(PER_DONE), used_terms=["재작업", "완료"])
     question = "재작업률과 완료 건당 시간, 그 건수는?"
@@ -1162,6 +1169,11 @@ def test_a_condition_is_not_moved_to_a_figure_that_would_be_another_by_it():
     assert told(view, spec(per, ref(RATE), used_terms=["재작업"]), named)[0][:2] == (4.0, 0.25)
     labelled = spec(per | {"label": "재작업 건당 시간"}, ref(RATE), used_terms=["재작업"])
     assert told(view, labelled, named) == CONSTANT
+    # One that is not moved narrows both; the definition's own beside it is left out all the same.
+    of_line = definition("82", "일라인재작업률", count("r", REWORK), count("n"))
+    asked = spec(per | {"label": "일라인 건당 시간"}, ref(of_line), used_terms=["일라인", "재작업"])
+    found = told(world(of_line, view=per_repair()), asked, "건당 시간과 일라인재작업률은?")
+    assert found[0][:2] == (3.0, 0.4)
 
 
 @pytest.mark.parametrize("op", ["change_rate", "previous", "moving_average"])
@@ -1315,12 +1327,15 @@ def test_a_value_the_conditions_call_may_be_there_listed_or_not(held, known, sai
         (("=", "tyre"), ("like", "t%re"), UNSETTLED),
         (("=", "oil"), ("like", "oi%l"), UNSETTLED),
         (("=", "oil"), ("like", "o_l"), UNSETTLED),
+        (("=", "oil"), ("like", "o%i%l"), UNSETTLED),
         (("=", "tyre"), ("like", "t%"), UNSETTLED),
         (("=", "tyre"), ("like", "tyre%"), UNSETTLED),
         (("=", "tyre"), ("like", "%tyre%"), UNSETTLED),
         (("like", "tyre%"), ("like", "%tyre%"), UNSETTLED),
         (("like", "ty%"), ("like", "t%"), UNSETTLED),
         (("=", "tyre"), ("like", "_il"), CONSTANT),
+        # "oil" is of it too.
+        (("=", "o_l"), ("like", "o_l"), UNSETTLED),
         # One may begin so and end so, or none.
         (("like", "%e"), ("like", "t%"), UNSETTLED),
         # None is of both, and each is there.
@@ -1340,6 +1355,11 @@ def test_of_every_value_listed_a_pattern_is_of_these():
     of_tyre = spec(ref(share, filters=[cond("kind", "like", "t_re")]))
     assert figure(with_columns(share, REPAIR_COLUMNS[3], rows=100), of_tyre, "?") == 0.5
     assert told(with_columns(share, REPAIR_COLUMNS[3]), of_tyre, "?") == UNSETTLED
+    # A value of two lines is one text.
+    worn = definition("84", "마모비중", count("r", cond("kind", "=", "tyre\nworn")), count("n"))
+    kinds = column("kind", "string", "code", values=["tyre\nworn", "oil"])
+    asked = spec(ref(worn, filters=[cond("kind", "like", "ty%rn")]))
+    assert figure(with_columns(worn, kinds, rows=100), asked, "?") == 0.0
 
 
 @pytest.mark.parametrize(
@@ -1571,6 +1591,25 @@ def test_an_id_held_nowhere_is_told_first_and_a_field_of_another_number_with_it(
     assert f"[{CONSTANT}]" in sent and "[held.altered]" in sent
 
 
+def test_a_definition_written_by_hand_is_told_with_what_is_not_read():
+    timed = HeldDefinition(
+        id="d2",
+        term="걸린 시간",
+        kind="figure",
+        table="plant.repairs",
+        figure={"op": "+", "left": HOURS, "right": {"number": 1}},
+        words="?",
+        whole=True,
+    )
+    held = of_document(timed).model_copy(update={"source": SESSION_SOURCES[0]})
+    by_hand = {"op": "+", "left": HOURS, "right": {"number": 2}}
+    total = {"aggregation": "sum", "table": "plant.repairs", "expression": by_hand, "label": "t"}
+    asked = spec(total, ref(RATE, excluded_terms=["재작업"]))
+    view = world(RATE, terms=[*CONCEPTS, held])
+    sent = read_held(view, asked, "?", may_send_back=True).correction
+    assert "[held.hand_written]" in sent and f"[{CONSTANT}]" in sent
+
+
 # A stored spec, read again.
 
 
@@ -1662,6 +1701,7 @@ def test_a_term_said_again_is_answered_on_the_first_reading():
     for question, beside in (
         (ALONE, {"used_terms": ["재작업"]}),
         (OF_THEM, {"used_terms": ["재작업"]}),
+        (ALONE, {"used_terms": ["재작업들"]}),
         (ALONE, {"filters": [REWORK]}),
     ):
         found, readings = answered(view, question, spec(ref(RATE, "재작업률", **beside)))
@@ -1820,6 +1860,13 @@ def test_the_definitions_own_name_says_nothing_of_the_rows(whole):
 
 OF_REWORKS = cond("repair_id", "in", ["r1", "r4"])  # the two of them, and no word of it
 HOURS_SHARE = definition("70", "재작업 시간비율", hours("h", REWORK), hours("t"))
+# The hours of a repair reworked over those of any.
+LONGER = definition(
+    "83",
+    "재작업 시간배수",
+    *(hours(x, *of) | {"aggregation": "avg"} for x, of in (("h", [REWORK]), ("t", []))),
+)
+NO_REPAIR = cond("repair_id", "=", "r9")
 BY_LINE = [{"table": "plant.machines", "column": "line", "label": "line"}]
 
 
@@ -1848,7 +1895,8 @@ BY_LINE = [{"table": "plant.machines", "column": "line", "label": "line"}]
             [],
         ),
         # No repair at all; two that are one less the other; no share.
-        (spec(ref(RATE, filters=[cond("repair_id", "=", "r9")])), [[None, "0", "0"]], []),
+        (spec(ref(RATE, filters=[NO_REPAIR])), [[None, "0", "0"]], []),
+        (spec(ref(LONGER, filters=[NO_REPAIR])), [[None, None, None]], []),
         (spec(ref(NOT_REWORKED, filters=[OF_REWORKS])), [["0", "2", "2"]], []),
         (spec(ref(KWH, filters=[L1])), [["26.0", "130.0", "5"]], []),
         # Of every repair, whatever they are: the definition itself.
@@ -1857,10 +1905,19 @@ BY_LINE = [{"table": "plant.machines", "column": "line", "label": "line"}]
 )
 def test_a_share_of_the_same_rows_on_both_sides_is_said(asked, shown, same):
     """The reworked are all of r1 and r4: a condition the values do not tell from theirs."""
-    view = world(RATE, HOURS_SHARE, NOT_REWORKED, KWH)
+    view = world(RATE, HOURS_SHARE, LONGER, NOT_REWORKED, KWH)
     found, _ = answered(view, "그 수리들의 그 값은?", asked)
     assert sorted(found.rows) == shown
     assert [n.params["measure"] for n in found.notes if n.code == "held.same_rows"] == same
+
+
+def test_columns_that_are_not_the_specs_own_are_not_read_as_its_figures():
+    view = world(RATE)
+    kept = placed_spec(view, spec(ref(RATE, filters=[OF_REWORKS])), "?")
+    said = answer_notes(view, kept, ["x", "r", "n"], [["1.0", "2", "2"]])
+    assert [n.code for n in said] == ["held.narrowed", "held.same_rows"]
+    said = answer_notes(view, kept, ["x", "r", "n", "more"], [["1.0", "2", "2", "2"]])
+    assert [n.code for n in said] == ["held.narrowed"]
 
 
 def test_rows_narrowed_inside_a_query_of_groups_are_said():
