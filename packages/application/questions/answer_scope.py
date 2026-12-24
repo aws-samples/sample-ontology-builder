@@ -807,6 +807,11 @@ SAID_NOTES = frozenset(
         "source.unreachable",  # the error's words
         "join.selected",  # reference and relationship labels read under the earlier scope
         "join.same_rows",
+        # What the analysis read of it, over every row there was that day.
+        "same_rows.on",
+        "same_rows.undated",
+        "same_rows.counted",
+        "same_rows.uncounted",
         "document.route",  # a document's name and the reference read by its rule
         "document.route_conflict",  # the documents' names whose rules disagree
         # The person's cut identifier, and the value of the rows it matched.

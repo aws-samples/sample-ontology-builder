@@ -6,7 +6,7 @@ concepts, an R2RML mapping, metric definitions) for the graph and for Ontop.
 
 import logging
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import (
@@ -554,6 +554,9 @@ class SameRows(Persisted):
     # nothing says it: a later analysis that does not read them again keeps the fact only
     # where they hold the same.
     held: str = Field(default="", exclude_if=lambda v: not v)
+    # The day they were read, which an answer read by one of them says: rows added since were
+    # not. Additive: None of one read before the day was kept.
+    read_on: date | None = Field(default=None, exclude_if=lambda v: v is None)
 
     def of_paths(self, stands: Callable[[list[str]], bool]) -> SameRows | None:
         """The fact as far as those of its paths that stand; None where they are no longer two."""

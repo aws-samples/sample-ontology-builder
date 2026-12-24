@@ -63,7 +63,12 @@ from application.projects.repository import STORED_LANGUAGES
 from application.projects.source_store import Source, SourceRepository, load_catalog
 from application.questions import cost_metrics
 from application.questions.question_store import QuestionRepository
-from application.settings import MOVEMENT_SHARE, PUBLISH_SHARE, SEMANTICS_BUDGET_SHARE
+from application.settings import (
+    MOVEMENT_SHARE,
+    PUBLISH_SHARE,
+    SAME_ROWS_SHARE,
+    SEMANTICS_BUDGET_SHARE,
+)
 from core.analysis.athena import (
     QueryResult,
     every_row,
@@ -1095,12 +1100,13 @@ class Pipeline:
             )
             # Which of the relationships between two tables reach one row from every row:
             # there a question is not asked which it means (same_rows.py), read on the joins
-            # as published.
+            # as published, within a share of their own: a source has as many reads of them as
+            # pairs of tables, and the definition pairs come after.
             with report.phase("scope_coverage"), measures.measuring("same_rows") as time_left:
                 snapshot, compared = measure_same_rows(
                     snapshot,
                     lambda cap: report.query(every_row(query_factory(source, measuring, cap))),
-                    left_to_read,
+                    int(left_to_read * SAME_ROWS_SHARE),
                     source_id=run.source_id,
                     done=measures.same_rows,
                     time_left=time_left,
@@ -1250,6 +1256,7 @@ class Pipeline:
                     "semantics": movements,
                     "scopes": scopes,
                     "row_identities": identities,
+                    "same_rows": compared,
                     "definition_pairs": pairs,
                     "semantics_budget_bytes": semantics_budget,
                     # Tables still sharing a label in what was published: shown apart by

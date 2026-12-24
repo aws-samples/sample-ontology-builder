@@ -26,6 +26,9 @@ MOVEMENT_SHARE = 0.5
 # (the row identities, then the definition pairs, on the knowledge as published), so the
 # stages after them are not starved by the one before.
 PUBLISH_SHARE = 0.5
+# Of what is left when they are read, what reading the relationships that reach one row may
+# spend (a query for each two tables several go between); the definition pairs have the rest.
+SAME_ROWS_SHARE = 0.5
 
 
 # The settings that name a state machine: deployed, each is its name (state_machine_prefix).

@@ -57,6 +57,7 @@ from core.query.plan.bound import (
     BoundOverall,
     BoundPeriod,
     BoundPoint,
+    BoundPredicate,
     BoundRowsIn,
     BoundRule,
     BoundSort,
@@ -66,10 +67,13 @@ from core.query.plan.bound import (
     BoundWindow,
     FigureOperand,
     JoinEvidence,
+    OneOf,
     Shift,
     SpecPath,
     TimedMeasure,
     TimelessMeasure,
+    followed_for,
+    ways,
 )
 from core.query.plan.conditions import (
     columns_written,
@@ -1064,6 +1068,15 @@ def _moved(
     return Period(start=start, end=end, column=spec.period.column)
 
 
+def _followed_for(column: BoundColumn, one_of: OneOf) -> BoundColumn:
+    return replace(column, via=followed_for(column.via, one_of))
+
+
+def _reads_of(column: BoundColumn) -> set[tuple[str, str, tuple[BoundJoin, ...]]]:
+    """The column by each relationship it may be read by (bound.ways)."""
+    return {(column.table.id, column.name, way) for way in ways(column.via)}
+
+
 def _one(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec,
@@ -1073,10 +1086,13 @@ def _one(
     figures: Sequence[Placed] | None = None,
     filter_paths: Sequence[int] | None = None,
     reading: Reading | None = None,
+    followed: Mapping[SpecPath, OneOf] | None = None,
 ) -> BoundSpec:
     """A spec of one table (and one date its figures are bucketed by). `figures`: the
     part's measures with their places in the whole spec (a part of a drill-across);
-    `filter_paths`: each condition's place in it."""
+    `filter_paths`: each condition's place in it; `followed`: by their places, the
+    breakdowns and conditions whose path the part names and the question did not."""
+    followed = followed or {}
     period_asked = spec.period is not None
     if figures is None:
         figures = [
@@ -1110,12 +1126,26 @@ def _one(
         else _dimension(snapshot, spec, base, i, d, reading, question)
         for i, d in enumerate(spec.dimensions)
     )
+    dimensions = tuple(
+        replace(d, column=_followed_for(d.column, of), name=d.name and _followed_for(d.name, of))
+        if (of := followed.get(d.source)) is not None
+        else d
+        for d in dimensions
+    )
     # A name the answer shows as a breakdown of its own (an artifact's name asked beside
     # its id) is shown once, as asked: not again as the key's name.
     broken_down = {
-        d.column for d in dimensions if d.grain is None and not d.bins and d.labels is None
+        read
+        for d in dimensions
+        if d.grain is None and not d.bins and d.labels is None
+        for read in _reads_of(d.column)
     }
-    dimensions = tuple(replace(d, name=None) if d.name in broken_down else d for d in dimensions)
+    dimensions = tuple(
+        replace(d, name=None)
+        if d.name is not None and not broken_down.isdisjoint(_reads_of(d.name))
+        else d
+        for d in dimensions
+    )
     # A condition on the periods' table chooses the periods (definition table during), not the rows.
     kept = [
         (i, w)
@@ -1129,7 +1159,12 @@ def _one(
             snapshot, base, w, "-", f"filters.{i}", f"filters[{i}]"
         )
     ]
-    filters = tuple((path, bound) for path, _, bound in written)
+    filters = tuple(
+        (path, replace(bound, column=_followed_for(bound.column, of)))
+        if (of := followed.get(path)) is not None and isinstance(bound, BoundPredicate)
+        else (path, bound)
+        for path, _, bound in written
+    )
     period = _period(snapshot, spec, counted, today, question)
     presences = tuple(
         rows_in(snapshot, spec, base, r, f"rows_in[{i}]", reading)

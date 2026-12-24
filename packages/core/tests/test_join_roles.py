@@ -192,12 +192,9 @@ def dictionaries(*, status_join=True):
 
 def test_cross_fact_keys_match_the_logical_dictionary_parent_not_just_its_table():
     known = dictionaries()
-    assert _read_as(known, "d.visits", "d.sales", "status") == (
-        "d.codes",
-        "code",
-        None,
-        ("visit-status",),
-    )
+    found = _read_as(known, "d.visits", "d.sales", "status")
+    assert (found.table, found.column, found.via) == ("d.codes", "code", ("visit-status",))
+    assert (found.axis, found.one_of) == (None, None)
     rows = {
         "d.sales": [("A", 10.0), ("B", 100.0)],
         "d.visits": [("A", "B", 3.0), ("A", "A", 4.0), ("B", "A", 9.0)],
@@ -277,12 +274,9 @@ def test_cross_fact_identity_mapping_preserves_each_identifier_along_the_path():
             ],
         )
     ]
-    assert _read_as(known, "d.events", "d.accounts", "region") == (
-        "d.accounts",
-        "region",
-        None,
-        ("by-account", "person-account"),
-    )
+    found = _read_as(known, "d.events", "d.accounts", "region")
+    assert (found.table, found.column) == ("d.accounts", "region")
+    assert found.via == ("by-account", "person-account") and found.one_of is None
     known.concepts = []
     with pytest.raises(PlanRefusal):
         _read_as(known, "d.events", "d.accounts", "region")

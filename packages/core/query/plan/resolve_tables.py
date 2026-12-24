@@ -45,11 +45,13 @@ from core.query.plan.bound import (
     BoundTable,
     DateForm,
     JoinEvidence,
+    OneOf,
     OwnRule,
     ParentRule,
+    followed_for,
 )
 from core.query.plan.errors import ResolveError, Unsupported
-from core.query.plan.same_rows import Chain, standing_for, together
+from core.query.plan.same_rows import Chain, standing_for, together, told_of
 from core.query.spec import (
     Condition,
     QuerySpec,
@@ -534,13 +536,36 @@ def _join_path(
             hint="",
             via_options=json.dumps([[join.id for join in path] for path in found[:8]]),
         )
-    [chain] = found
+    return read_by(snapshot, groups[0], found[0])
+
+
+def read_by(
+    snapshot: KnowledgeSnapshot, group: Sequence[Chain], chain: Chain
+) -> tuple[BoundJoin, ...]:
+    """`chain` as the plan follows it for a group of relationships that reach one row
+    (relationships), said to be followed for them where they are several (OneOf)."""
     joins = tuple(_bound_join(snapshot, j) for j in chain)
-    if len(groups[0]) == 1:
+    if len(group) == 1:
         return joins
-    # Said in the answer: which of the relationships that reach one row it was read by.
-    said = replace(joins[-1].evidence, one_of=route_text(snapshot, start, chain))
-    return (*joins[:-1], replace(joins[-1], evidence=said))
+    facts, met = told_of(snapshot, group)
+    ways = [joins[:met]]
+    for other in group:
+        if other is not chain:
+            try:
+                ways.append(tuple(_bound_join(snapshot, j) for j in other[:met]))
+            except ResolveError:
+                continue  # one no reference can be read by, however it is named
+    compared = bound_table(_table(snapshot, facts[0].table))
+    return followed_for(
+        joins,
+        OneOf(
+            ways=tuple(dict.fromkeys(ways)),
+            relationship=route_text(snapshot, chain[0].child_table, chain[:met]),
+            read_on=min((f.read_on for f in facts if f.read_on), default=None),
+            table=compared.label or compared.name,
+            rows=facts[0].met if len(facts) == 1 else 0,
+        ),
+    )
 
 
 def _table(snapshot: KnowledgeSnapshot, table_id: str) -> TableKnowledge:

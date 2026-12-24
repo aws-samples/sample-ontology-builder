@@ -14424,6 +14424,14 @@
       "title": "Row Identities",
       "default": []
      },
+     "same_rows": {
+      "items": {
+       "$ref": "#/components/schemas/SameRowsRead"
+      },
+      "type": "array",
+      "title": "Same Rows",
+      "default": []
+     },
      "definition_pairs": {
       "items": {
        "$ref": "#/components/schemas/PairRead"
@@ -37518,6 +37526,18 @@
       "type": "string",
       "title": "Held",
       "default": ""
+     },
+     "read_on": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Read On"
      }
     },
     "additionalProperties": false,
@@ -37532,6 +37552,56 @@
     ],
     "title": "SameRows",
     "description": "Relationships from one table to another that reach one row: from every row of `table`,\neach of `paths` (its joins' ids, in order) reaches the same row of `other_table`, or none\nof them reaches one, as read over every row at publish (knowledge/same_rows.py). Which of\nthem a question means changes nothing it counts, so it is read by one of them and not\nasked (query/plan/same_rows.py). Each path is named: a relationship found later is in\nnone of them, and is asked about until it is read beside them."
+   },
+   "SameRowsRead": {
+    "properties": {
+     "table": {
+      "type": "string",
+      "title": "Table"
+     },
+     "other_table": {
+      "type": "string",
+      "title": "Other Table"
+     },
+     "paths": {
+      "type": "integer",
+      "title": "Paths"
+     },
+     "rows": {
+      "type": "integer",
+      "title": "Rows",
+      "default": 0
+     },
+     "scanned_bytes": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scanned Bytes"
+     },
+     "outcome": {
+      "type": "string",
+      "title": "Outcome",
+      "default": "same"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason",
+      "default": ""
+     }
+    },
+    "type": "object",
+    "required": [
+     "table",
+     "other_table",
+     "paths"
+    ],
+    "title": "SameRowsRead",
+    "description": "The relationships from one table to another compared once: how many, over how many\nrows, what it scanned and how it ended."
    },
    "ScanFloorProposal": {
     "properties": {

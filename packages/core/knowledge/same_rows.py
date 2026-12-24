@@ -36,7 +36,8 @@ import hashlib
 import json
 import math
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date
 from itertools import combinations
 
 from pydantic import BaseModel
@@ -50,6 +51,7 @@ from core.query.join_contract import comparison_supported, equalities
 from core.query.plan.bound import BoundJoin
 from core.query.plan.errors import PlanRefusal
 from core.query.plan.lower_values import typed
+from core.query.plan.periods import today
 from core.query.plan.resolve_tables import join_path, nearest, relationships
 from core.query.plan.same_rows import Chain, as_read, in_part, reads, standing_for
 from core.query.scan_estimate import upper_bound
@@ -67,18 +69,11 @@ MOST = 8
 TIME_SPENT = "same_rows.over_time"
 # What a pair not read this publish says when what was published before is kept.
 CARRIED = "carried: as published before, the joins and the tables' files unchanged"
-# How a pair's read ends where another read would say no more: the rest were not read for
-# want of time or of what may be scanned, or because the query failed.
-SETTLED = frozenset(
-    {
-        "same",
-        "apart",
-        "same_rows.few",
-        "same_rows.many",
-        "same_rows.over_bound",
-        "same_rows.refused",
-    }
-)
+# How a pair's read ends where its rows were counted.
+COUNTED = frozenset({"same", "apart", "same_rows.few"})
+# How it ends where another read would say no more: the rest were not read for want of time or
+# of what may be scanned, or because the query failed.
+SETTLED = COUNTED | {"same_rows.many", "same_rows.over_bound", "same_rows.refused"}
 
 # What one read counts: the table's rows; of each relationship, the rows that reach a row and
 # how many rows they reach; of each two of them, the rows they part at.
@@ -109,6 +104,8 @@ def measure_same_rows(
     done: dict[str, tuple[Counts, SameRowsRead]] | None = None,
     time_left: Callable[[], float] = lambda: math.inf,
     previous: KnowledgeSnapshot | None = None,
+    again: bool = False,
+    read_on: date | None = None,
 ) -> tuple[KnowledgeSnapshot, list[SameRowsRead]]:
     """The relationships between `source_id`'s tables that reach one row from every row
     (module docstring), a query for each two tables; another source's stand as they were.
@@ -116,8 +113,11 @@ def measure_same_rows(
     again. `time_left`: what the measurements may still take; at none, a pair not yet read is
     not (TIME_SPENT). `previous`: the knowledge published before; what it holds of a pair
     stands where nothing it was read from has changed (_carried), and is read again only
-    beside a relationship it does not hold."""
+    beside a relationship it does not hold, or `again`: every pair is, and one that cannot be
+    read stands as it did. `read_on`: the day it is read, today unless given."""
     done = {} if done is None else done
+    day = read_on or today()
+    joins = {join.id: join for join in snapshot.joins}
     budget = ReadBudget(
         budget_bytes - sum(r.scanned_bytes or 0 for _, r in done.values()), query_within
     )
@@ -127,8 +127,8 @@ def measure_same_rows(
     for start, goal in _several(snapshot, own):
         if not (asked := _compared(snapshot, facts, start, goal)):
             continue
-        before = _carried(previous, snapshot, start, goal)
-        if before and not _compared(snapshot, facts + before, start, goal):
+        before = _carried(previous, snapshot, joins, start, goal)
+        if before and not again and not _compared(snapshot, facts + before, start, goal):
             facts += before
             made.append(
                 SameRowsRead(
@@ -143,7 +143,10 @@ def measure_same_rows(
         for compared in asked:
             counts, read = _read(snapshot, compared, budget, done, time_left)
             if counts:
-                found = _facts(snapshot, compared, counts)
+                found = [
+                    fact.model_copy(update={"read_on": day})
+                    for fact in _facts(snapshot, compared, counts)
+                ]
                 read = read.model_copy(update={"outcome": _outcome(compared, counts, found)})
             elif found := [f for f in before if f not in facts]:
                 read = read.model_copy(update={"reason": CARRIED})
@@ -388,14 +391,19 @@ def held(snapshot: KnowledgeSnapshot, chains: Sequence[Chain]) -> str:
 
 
 def _carried(
-    previous: KnowledgeSnapshot | None, snapshot: KnowledgeSnapshot, start: str, goal: str
+    previous: KnowledgeSnapshot | None,
+    snapshot: KnowledgeSnapshot,
+    joins: Mapping[str, JoinKnowledge],
+    start: str,
+    goal: str,
 ) -> list[SameRows]:
     """What was published before of two tables and still stands: every join of its paths as it
-    was, and every table on them holding the files it held."""
+    was (`joins`: the snapshot's by their ids), and every table on them holding the files it
+    held."""
     found = []
     for fact in previous.same_rows if previous is not None else []:
         if (fact.table, fact.other_table) == (start, goal) and fact.held:
-            chains = as_read(snapshot, fact)
+            chains = as_read(snapshot, fact, joins)
             if len(chains) == len(fact.paths) and held(snapshot, chains) == fact.held:
                 found.append(fact)
     return found

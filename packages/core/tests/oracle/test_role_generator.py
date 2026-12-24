@@ -5,6 +5,7 @@ from collections import defaultdict
 
 import pytest
 
+from core.query.plan import PlanRefusal, compile_plan
 from oracle.engine import differ
 from oracle.generator import (
     DESTINATION,
@@ -16,6 +17,7 @@ from oracle.generator import (
     SAME_ROWS_KINDS,
     RandomChooser,
     role_example,
+    rostered_role_example,
     same_rows_example,
 )
 
@@ -103,6 +105,25 @@ def told_so(ex, kind, out):
     return out.kind == ("refused_both" if itself else "match")
 
 
+def says_what_it_followed(ex):
+    """Whether the plan says once which of the relationships it followed for all of them where a
+    reference names none, and says nothing of it where each names its own; or makes no plan."""
+    try:
+        planned = compile_plan(ex.world.snapshot, ex.spec)
+    except PlanRefusal:
+        return True
+    unnamed = any(f.endswith(".unnamed") for f in ex.features)
+    return [n.code for n in planned.notes].count("join.same_rows") == unnamed
+
+
+@pytest.mark.parametrize("seed", range(60))
+def test_every_thing_asked_is_shown_whichever_of_them_a_reference_names(seed):
+    ex = rostered_role_example(RandomChooser(seed))
+    out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+    assert out.kind in ("match", "refused_both", "unplanned"), (out.kind, out.detail, out.sql)
+    assert says_what_it_followed(ex)
+
+
 @pytest.mark.parametrize("kind", SAME_ROWS_KINDS)
 def test_relationships_told_to_reach_one_row_are_read_by_any_and_others_asked_about(kind):
     seen = set()
@@ -110,6 +131,7 @@ def test_relationships_told_to_reach_one_row_are_read_by_any_and_others_asked_ab
         ex = same_rows_example(RandomChooser(seed), kind)
         out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         assert told_so(ex, kind, out), (seed, out.kind, out.detail, out.refusal, out.sql)
+        assert says_what_it_followed(ex), (seed, out.sql)
         seen |= {f for f in ex.features if f.startswith("role.")}
     assert len(seen & {f"role.{k}" for k in ("both", "filters", "mixed", "two_hops", "window")}) > 2
 

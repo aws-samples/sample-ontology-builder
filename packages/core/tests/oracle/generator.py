@@ -938,6 +938,121 @@ def same_rows_example(c: Chooser, kind: str | None = None) -> Example:
     return ex
 
 
+def rostered_role_example(c: Chooser) -> Example:
+    """Every one of the things a breakdown is by (definition table roster.every), reached by
+    either of two relationships that are one (path.same_rows): each reference of the question,
+    the breakdowns, those beside them and the conditions, by either of the two or by none
+    named, over the rows or over what an inner query made of them. Places no route goes to and
+    regions of no place are there to be shown."""
+    ex = same_rows_example(c, "one")
+    rows = ex.world.rows
+    rows[LOCATIONS] = [
+        *rows[LOCATIONS],
+        *(
+            (f"d{i}", f"lone {i}", c.pick(["r1", "r2", "r3", None]), date(2026, 7, 6 + i))
+            for i in range(c.int(1, 3))
+        ),
+    ]
+    rows[REGIONS] = [*rows[REGIONS], ("r3", "three"), ("r4", "four")]
+    feats = {"roster.every", "same_rows.one"}
+    written: list[list[str]] = []
+
+    def by_either(ref):
+        if ref.table == ROUTES:
+            return ref
+        onward = [REGION] if ref.table == REGIONS else []
+        written.append(c.pick([[], [ORIGIN, *onward], [DESTINATION, *onward]]))
+        return ref.model_copy(update={"via": written[-1]})
+
+    def by(table: str, column: str) -> Dimension:
+        return Dimension(table=table, column=column, label=f"{table.split('.')[1]} {column}")
+
+    dims = [
+        by_either(d)
+        for d in c.pick(
+            [
+                [by(ROUTES, "origin")],
+                [by(ROUTES, "destination")],
+                [by(LOCATIONS, "id")],
+                [by(LOCATIONS, "name")],
+                [by(LOCATIONS, "region")],
+                [by(REGIONS, "name")],
+                [by(LOCATIONS, "id"), by(LOCATIONS, "name")],
+                [by(LOCATIONS, "name"), by(LOCATIONS, "opens_on")],
+                [by(LOCATIONS, "name"), by(REGIONS, "name")],
+                [by(ROUTES, "origin"), by(LOCATIONS, "name")],
+                # Of the counted rows themselves, or of what a column of theirs holds.
+                [by(ROUTES, "id"), by(LOCATIONS, "name")],
+                [by(ROUTES, "amount"), by(LOCATIONS, "name")],
+            ]
+        )
+    ]
+    filled = c.pick([{0}, {0}, set(range(len(dims)))])
+    dims = [
+        d.model_copy(update={"fill": i in filled and d.column != "opens_on"})
+        for i, d in enumerate(dims)
+    ]
+
+    def place(column: str) -> str:
+        return c.pick(["north", "south", "west"] if column == "name" else ["a", "b", "c"])
+
+    met = {j.id: j.pairs[0][1] for j in ex.world.snapshot.joins}
+    conditions = [
+        Condition(table=LOCATIONS, column="region", op=c.pick(["=", "!="]), value="r1"),
+        Condition(table=LOCATIONS, column="name", op=c.pick(["=", "!="]), value=place("name")),
+        Condition(table=LOCATIONS, column="region", op="is not null"),
+        Condition(table=REGIONS, column="name", op=c.pick(["=", "!="]), value="one"),
+        Condition(table=ROUTES, column="origin", op="!=", value=place("id")),
+        Condition(
+            table=ROUTES, column="destination", op=c.pick(["=", "!="]),
+            value=place(met[DESTINATION]),
+        ),
+        Condition(table=ROUTES, column="amount", op=">", value=str(c.int(1, 20))),
+    ]  # fmt: skip
+    # Two values of one place would be asked of no row (spec.contradiction).
+    filters: list[Any] = [
+        by_either(f.model_copy(update={"op": "!="}) if at and f.op == "=" else f)
+        for at, f in enumerate(c.subset(conditions, 0, 2))
+    ]
+    over = c.chance(0.2)
+    if len(filters) == 2 and not over and c.chance(0.3):
+        filters = [ConditionTree(**{c.pick(["any_of", "all_of", "none_of"]): filters})]
+        feats.add("roster.role.tree")
+    aggregation = c.pick(["sum", "count", "avg"])
+    measures = [
+        Measure(
+            table=ROUTES,
+            aggregation=aggregation,
+            column=None if aggregation == "count" else "amount",
+            label="routes",
+        )
+    ]
+    feats.add(f"roster.role.{'.'.join(f'{d.table}.{d.column}' for d in dims)}")
+    feats.add(f"roster.role.{'named' if all(written) else 'unnamed'}")
+    spec: dict[str, Any] = {}
+    if over:
+        # The figures of each amount first, then over them by the same things.
+        feats.add("roster.role.over")
+        spec["over"] = InnerQuery(
+            measures=measures,
+            dimensions=[
+                *(d.model_copy(update={"fill": False}) for d in dims), by(ROUTES, "amount"),
+            ],
+            filters=filters,
+        )  # fmt: skip
+        dims = [
+            Dimension(table="over", column=f"d{i}", label=d.label, fill=d.fill)
+            for i, d in enumerate(dims)
+        ]
+        measures = [Measure(table="over", aggregation="count", label="n")]
+        filters = []
+    ex.spec = QuerySpec(
+        answerable=True, measures=measures, dimensions=dims, filters=filters, **spec
+    )
+    ex.features = feats
+    return ex
+
+
 def _cond(c: Chooser, table: str, column: str, kind: str) -> Condition:
     """A row condition on a column: its op drawn over the whole §2.3 table."""
     if kind == "number":

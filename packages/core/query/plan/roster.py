@@ -18,6 +18,11 @@ An identifier the counted rows hold is no such list (a server nobody has logged 
 none of them): no table registering it by a single key, the writer is told to break down by
 the table that does (fill.unlisted).
 
+Where several relationships are one (same_rows.py), a reference that names none is of each of
+them (bound.ways): a condition on the customer is about the customers whichever of them the
+breakdown names, and whichever the plan reads it by. One that names another than the breakdown
+names is a condition of the counted rows, as the question says two roles.
+
 Read of the bound spec, so the table is the one the breakdown reads and no other: two tables
 registering one key, a breakdown by something else beside it (a kind of loan by branch: which
 kinds a branch of no loan has is not known), a time bucket, a snapshot of the things, a
@@ -31,6 +36,7 @@ things, and a family read combined, each member of which registers its own.
 import re
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import replace
+from itertools import product
 
 from core.knowledge.labels import table_label
 from core.knowledge.model import KnowledgeSnapshot, TableKnowledge
@@ -45,20 +51,24 @@ from core.query.plan.bound import (
     BoundSpec,
     BoundTree,
     SpecPath,
+    ways,
 )
 from core.query.plan.errors import ResolveError, Unsupported
 from core.query.plan.expression import condition_columns
 from core.query.plan.resolve_tables import (
-    _bound_join,
     _followed,
     _is_time,
     _table,
     bound_column,
+    read_by,
     table_rules,
 )
+from core.query.plan.same_rows import together
 from core.query.spec import QuerySpec
 
 _Written = tuple[SpecPath, BoundCondition]
+# The ways from a counted row to a thing it names (bound.ways).
+_Ways = tuple[tuple[BoundJoin, ...], ...]
 # An inner result's breakdown as the outer question reads it (resolve._over): its column,
 # or the name shown beside it.
 _INNER = re.compile(r"d(\d+)(_name)?")
@@ -95,22 +105,24 @@ def bound_roster(
             raise unplanned
         kept += inner.filters
         tied += inner.rows_in
-    registered = set()
+    registered = []
     for d in asked:
         source = _source(d.column, inner)
         if source is None:
             raise unplanned
-        joins = _registered(snapshot, d, source)
-        registered.add((joins, joins[-1].parent if joins else source.table))
-    if len(registered) != 1:
+        named = _registered(snapshot, d, source)
+        registered.append((named, named[0][-1].parent if named[0] else source.table))
+    (first, table), *others = registered
+    # The things of every breakdown asked so, by a relationship each may be read by.
+    chains = tuple(chain for chain in first if all(chain in named for named, _ in others))
+    if not chains or any(of != table for _, of in others):
         raise unplanned
-    [(chain, table)] = registered
-    if table.partition_keys or any(j.parent_conditions or j.aligned_on for j in chain):
+    if table.partition_keys or any(j.parent_conditions or j.aligned_on for c in chains for j in c):
         raise unplanned
 
     def read(column: BoundColumn) -> BoundColumn | None:
         own = _source(column, inner)
-        return _read_on(snapshot, own, chain) if own is not None else None
+        return _read_on(snapshot, own, chains) if own is not None else None
 
     keys = []
     for d in dimensions:
@@ -121,12 +133,12 @@ def bound_roster(
         keys.append((d.index, column, name))
     # Of the counted table itself, its rows are the counted ones: a thing is a value of the
     # breakdown's columns, which a condition on another of its columns says nothing of.
-    held = {c for _, *shown in keys for c in shown if c is not None}
-    apart = chain or any([c.name] == table.knowledge.key_columns for c in held)
+    held = {way for _, *shown in keys for c in shown if c is not None for way in _reads(c)}
+    apart = chains[0] or any([name] == table.knowledge.key_columns for name, _ in held)
 
     def of_things(column: BoundColumn) -> BoundColumn | None:
         own = read(column)
-        return own if apart or own in held else None
+        return own if own is not None and (apart or not held.isdisjoint(_reads(own))) else None
 
     if any(of_things(c) for p in tied for c in p.mine) or (tied and not apart):
         raise unplanned  # the things another table's rows keep: not said by their own rows
@@ -194,10 +206,13 @@ def _source(
     return d.name if found[2] else d.column
 
 
-def _registered(
-    snapshot: KnowledgeSnapshot, d: BoundDimension, column: BoundColumn
-) -> tuple[BoundJoin, ...]:
-    """The joins from the counted rows to the table that registers what `d` is by, its
+def _reads(column: BoundColumn) -> set[tuple[str, tuple[BoundJoin, ...]]]:
+    """A column of what the things' rows hold, by each way it may be read (bound.ways)."""
+    return {(column.name, way) for way in ways(column.via)}
+
+
+def _registered(snapshot: KnowledgeSnapshot, d: BoundDimension, column: BoundColumn) -> _Ways:
+    """The ways from the counted rows to the table that registers what `d` is by, its
     `column`: the one the column names a row of by a key of its own, else the one the column
     is of. Refused for a column a code list names (the list holds every one, and it is not
     read here), and for one naming rows of a table that is not found by it alone (part of a
@@ -205,7 +220,7 @@ def _registered(
     of them are no register of them all."""
     table = _table(snapshot, column.table.id)
     if table.key_columns == [column.name]:
-        return column.via
+        return ways(column.via)
     named = [
         j
         for j in snapshot.joins
@@ -218,7 +233,10 @@ def _registered(
         tables = ", ".join(sorted({table_label(snapshot, j.parent_table) for j in named}))
         raise ResolveError("fill.which_table", dimension=d.label, tables=tables)
     if named:
-        return (*column.via, _bound_join(snapshot, named[0]))
+        # One column's joins to one table, and those the analysis read as one with the first.
+        group = together(snapshot, [(j,) for j in named])[0]
+        onward = ways(read_by(snapshot, group, group[0]))
+        return tuple((*way, *joins) for way in ways(column.via) for joins in onward)
     known = next(c for c in table.columns if c.name == column.name)
     if known.code_domain:
         raise Unsupported("plan.unplanned", field=f"{d.source}.fill")
@@ -231,7 +249,7 @@ def _registered(
     own = [column.name] in table.unique_sets or (column.via and column.name in table.key_columns)
     if names and not own:
         raise ResolveError("fill.unlisted", dimension=d.label)
-    return column.via
+    return ways(column.via)
 
 
 def _said_too(snapshot: KnowledgeSnapshot, column: BoundColumn, things: TableKnowledge) -> bool:
@@ -252,7 +270,7 @@ def _said_too(snapshot: KnowledgeSnapshot, column: BoundColumn, things: TableKno
         }
 
     if column.via:
-        reached = {j.parent.id for j in column.via}
+        reached = {j.parent.id for way in ways(column.via) for j in way}
         return any(j.child_table == things.id and j.parent_table in reached for j in snapshot.joins)
     mine = next((c for c in column.table.knowledge.columns if c.name == column.name), None)
     if mine is None or _is_time(mine):
@@ -271,18 +289,19 @@ def _said_too(snapshot: KnowledgeSnapshot, column: BoundColumn, things: TableKno
     )
 
 
-def _read_on(
-    snapshot: KnowledgeSnapshot, column: BoundColumn, chain: tuple[BoundJoin, ...]
-) -> BoundColumn | None:
-    """`column` as a row of the table `chain` ends at holds it: its own, one it reaches, or
-    the key the counted row names it by. None: a column of something else."""
-    via, ids = [j.id for j in column.via], [j.id for j in chain]
-    if via[: len(ids)] == ids:
-        return replace(column, via=column.via[len(ids) :])
-    if via == ids[:-1]:
-        key = dict(chain[-1].pairs).get(column.name)
-        if key is not None:
-            return bound_column(_table(snapshot, chain[-1].parent.id), key)
+def _read_on(snapshot: KnowledgeSnapshot, column: BoundColumn, chains: _Ways) -> BoundColumn | None:
+    """`column` as a row of the table `chains` end at holds it: its own, one it reaches, or
+    the key the counted row names it by. None: a column of something else, or one the
+    question reads by another relationship than any of `chains`."""
+    if not chains[0]:
+        return column
+    for via, chain in product(ways(column.via), chains):
+        if via[: len(chain)] == chain:
+            return replace(column, via=via[len(chain) :])
+        if via == chain[:-1]:
+            key = dict(chain[-1].pairs).get(column.name)
+            if key is not None:
+                return bound_column(_table(snapshot, chain[-1].parent.id), key)
     return None
 
 

@@ -17,9 +17,10 @@ columns that hold one customer).
 
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from itertools import combinations
 
+from core.knowledge.labels import name_words
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot, SameRows
 from core.query.join_contract import signature
 
@@ -44,9 +45,14 @@ def in_part(snapshot: KnowledgeSnapshot, chain: Sequence[JoinKnowledge]) -> bool
     )
 
 
-def as_read(snapshot: KnowledgeSnapshot, fact: SameRows) -> list[Chain]:
-    """The chains of `fact` whose joins are as they were when it was read."""
-    joins = {join.id: join for join in snapshot.joins}
+def as_read(
+    snapshot: KnowledgeSnapshot,
+    fact: SameRows,
+    joins: Mapping[str, JoinKnowledge] | None = None,
+) -> list[Chain]:
+    """The chains of `fact` whose joins are as they were when it was read. `joins`: the
+    snapshot's by their ids, given where many facts are asked about."""
+    joins = {join.id: join for join in snapshot.joins} if joins is None else joins
     return [
         chain
         for path, read in zip(fact.paths, fact.read, strict=False)
@@ -56,38 +62,62 @@ def as_read(snapshot: KnowledgeSnapshot, fact: SameRows) -> list[Chain]:
     ]
 
 
-def _told(snapshot: KnowledgeSnapshot, one: Chain, other: Chain) -> bool:
-    """Whether the analysis read these two, between the same two tables, as reaching one row."""
+def _told(snapshot: KnowledgeSnapshot, one: Chain, other: Chain) -> SameRows | None:
+    """What the analysis read these two in, between the same two tables, as reaching one row."""
     ends = (one[0].child_table, one[-1].parent_table)
     for fact in snapshot.same_rows:
         if (fact.table, fact.other_table) == ends:
             read = dict(zip(map(tuple, fact.paths), fact.read, strict=False))
             if all(read.get(tuple(j.id for j in c)) == reads(c) for c in (one, other)):
-                return True
-    return False
+                return fact
+    return None
 
 
-def alike(snapshot: KnowledgeSnapshot, one: Chain, other: Chain) -> bool:
-    """Whether two chains of as many joins between the same two tables reach one row: they
-    were read so, or a stretch of them was, outside which they are one."""
+def alike(snapshot: KnowledgeSnapshot, one: Chain, other: Chain) -> tuple[SameRows, int] | None:
+    """What tells two chains of as many joins between the same two tables to reach one row:
+    what was read of them, or of a stretch of them outside which they are one, and how many
+    joins on they have met by then. None where nothing does."""
     if in_part(snapshot, (*one, *other)):
-        return False
+        return None
     apart = [i for i, (a, b) in enumerate(zip(one, other, strict=True)) if a is not b]
-    return any(
-        _told(snapshot, one[first:after], other[first:after])
-        for first in range(apart[0] + 1)
-        for after in range(apart[-1] + 1, len(one) + 1)
+    return next(
+        (
+            (fact, after)
+            for after in range(apart[-1] + 1, len(one) + 1)
+            for first in range(apart[0] + 1)
+            if (fact := _told(snapshot, one[first:after], other[first:after])) is not None
+        ),
+        None,
     )
+
+
+def _grouped(
+    snapshot: KnowledgeSnapshot, chains: Sequence[Chain]
+) -> tuple[list[int], list[tuple[SameRows, int]]]:
+    """The group of each of the chains between two tables, and what tells those of one to be
+    (alike), as far as it takes to join them."""
+    of = list(range(len(chains)))
+    told = []
+    if snapshot.same_rows:
+        for i, k in combinations(range(len(chains)), 2):
+            if of[i] != of[k] and (found := alike(snapshot, chains[i], chains[k])) is not None:
+                of = [of[i] if group == of[k] else group for group in of]
+                told.append(found)
+    return of, told
+
+
+def told_of(snapshot: KnowledgeSnapshot, group: Sequence[Chain]) -> tuple[list[SameRows], int]:
+    """What tells the chains of a group (together) to be one relationship, and how many joins
+    on they have all met: at a table before the last where they go on from it alike."""
+    _, told = _grouped(snapshot, group)
+    facts = [fact for i, (fact, _) in enumerate(told) if fact not in [f for f, _ in told[:i]]]
+    return facts, max(met for _, met in told)
 
 
 def together(snapshot: KnowledgeSnapshot, chains: Sequence[Chain]) -> list[tuple[Chain, ...]]:
     """The chains between two tables in groups that reach one row, in the order they came:
     each alone where nothing was read of it."""
-    of = list(range(len(chains)))
-    if snapshot.same_rows:
-        for i, k in combinations(range(len(chains)), 2):
-            if of[i] != of[k] and alike(snapshot, chains[i], chains[k]):
-                of = [of[i] if group == of[k] else group for group in of]
+    of, _ = _grouped(snapshot, chains)
     return [
         tuple(c for c, group in zip(chains, of, strict=True) if group == one)
         for one in dict.fromkeys(of)
@@ -95,12 +125,14 @@ def together(snapshot: KnowledgeSnapshot, chains: Sequence[Chain]) -> list[tuple
 
 
 def standing_for(snapshot: KnowledgeSnapshot, group: Sequence[Chain]) -> Chain:
-    """The chain of a group that is followed for all of it: one through each parent's own key
-    before one through another column of it, then by the joins' ids, so that it is the same
-    one every time."""
+    """The chain of a group that is followed for all of it, and named in the answer: one
+    through each parent's own key before one through another column of it; then one whose
+    columns are named as the parent is (_named_after); then by the joins' ids, so that it is
+    the same one every time. They are of as many joins: none goes there more directly."""
 
-    def order(chain: Chain) -> tuple[int, list[str]]:
-        return sum(not _by_key(snapshot, j) for j in chain), [j.id for j in chain]
+    def order(chain: Chain) -> tuple[int, int, list[str]]:
+        by_other = sum(not _by_key(snapshot, j) for j in chain)
+        return by_other, -sum(_named_after(snapshot, j) for j in chain), [j.id for j in chain]
 
     return group[0] if len(group) == 1 else min(group, key=order)
 
@@ -108,3 +140,11 @@ def standing_for(snapshot: KnowledgeSnapshot, group: Sequence[Chain]) -> Chain:
 def _by_key(snapshot: KnowledgeSnapshot, join: JoinKnowledge) -> bool:
     parent = snapshot.table(join.parent_table)
     return {p for _, p in join.pairs} == set(parent.key_columns)
+
+
+def _named_after(snapshot: KnowledgeSnapshot, join: JoinKnowledge) -> int:
+    """How many words the join's child columns share with the parent's name and its key's: a
+    `customer_id` names a customer in more of them than a `payer_id` does."""
+    parent = snapshot.table(join.parent_table)
+    said = {w for name in (parent.name, *parent.key_columns) for w in name_words(name)}
+    return len(said & {w for child, _ in join.pairs for w in name_words(child)})

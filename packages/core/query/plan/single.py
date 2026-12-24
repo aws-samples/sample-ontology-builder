@@ -177,7 +177,8 @@ def _bucket_column(d: BoundDimension, figures: list[BoundMeasure]) -> BoundColum
 
 def _chains(spec: BoundSpec, keys: list[GrainKey]) -> list[tuple[BoundJoin, ...]]:
     """Each chain of joins the plan reads through, and every chain before it, in the
-    order they are first needed."""
+    order they are first needed; one a reference is read by for several (JoinEvidence.
+    one_of) as that reference has it, whichever of those of one chain comes first."""
     columns: list[BoundColumn] = [k.column for k in keys if k.labels is None]
     for k in keys:
         if k.labels is not None:
@@ -218,6 +219,8 @@ def _chains(spec: BoundSpec, keys: list[GrainKey]) -> list[tuple[BoundJoin, ...]
             chain = c.via[:n]
             if chain not in found:
                 found.append(chain)
+            elif chain[-1].evidence.one_of is not None:
+                found[found.index(chain)] = chain
     return found
 
 

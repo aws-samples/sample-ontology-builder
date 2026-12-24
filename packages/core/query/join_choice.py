@@ -56,9 +56,10 @@ def nothing_to_choose(snapshot: KnowledgeSnapshot) -> dict[str, list[str]]:
     if not snapshot.same_rows:
         return {}
     away = nearest(snapshot)
+    joins = {join.id: join for join in snapshot.joins}
     found: dict[str, list[str]] = {}
     for fact in snapshot.same_rows:
-        chains = [chain for chain in as_read(snapshot, fact) if chain]
+        chains = [chain for chain in as_read(snapshot, fact, joins) if chain]
         if away.get(fact.table, {}).get(fact.other_table) == (
             len(chains[0]) if chains else 0,
             len(chains),

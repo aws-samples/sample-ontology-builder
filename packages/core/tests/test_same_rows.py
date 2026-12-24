@@ -27,6 +27,7 @@ from core.query.document_calculation import catalog_text
 from core.query.intent import catalog, fitted_catalog
 from core.query.join_choice import nothing_to_choose
 from core.query.plan import PlanRefusal, compile_plan
+from core.query.plan.bound import ways
 from core.query.plan.combined import combined_view
 from core.query.plan.nodes import JoinN1, walk
 from core.query.plan.render import derive_notes
@@ -185,7 +186,10 @@ def test_relationships_that_take_every_row_to_one_row_are_followed_as_one_and_sa
     assert fact.paths == [[BUYER], [PAYER]]
     planned = compile_plan(known, by())
     [said] = [n for n in planned.notes if n.code == "join.same_rows"]
-    assert said.params == {"table": "customer", "relationship": "invoice → customer(buyer)"}
+    assert (said.params["table"], said.params["relationship"]) == (
+        "customer",
+        "invoice → customer(buyer)",
+    )
     db = filled(known, rows)
     answers = [_ran(db, compile_plan(known, by(via=[one])).sql) for one in (BUYER, PAYER)]
     assert sorted(_ran(db, planned.sql)) == sorted(answers[0]) == sorted(answers[1])
@@ -272,7 +276,11 @@ def test_a_longer_way_that_parts_only_where_they_are_one_is_one_unread():
     assert refused(known, by(REGION)) == "path.ambiguous"
     planned = compile_plan(out, by(REGION))
     [said] = [n for n in planned.notes if n.code == "join.same_rows"]
-    assert said.params["relationship"] == "invoice → customer(buyer) → region(region)"
+    # It is the customer both reach the same row of: from there one relationship leads on.
+    assert (said.params["table"], said.params["relationship"]) == (
+        "customer",
+        "invoice → customer(buyer)",
+    )
     db = filled(out, rows)
     for one in (BUYER, PAYER):
         same = compile_plan(out, by(REGION, via=[one, "region"])).sql
@@ -704,6 +712,26 @@ def test_a_source_is_said_to_be_read_where_nothing_of_it_is_left_unread():
     assert (never_read(one), measured(one, rows).same_rows_read) == ({}, {})
 
 
+def test_asked_to_read_again_every_pair_is_and_one_that_cannot_be_stands():
+    known, rows = world()
+    known = held_by_files(known)
+    before, sent = measured(known, rows), []
+    out, made = measure_same_rows(
+        known, asked(known, rows, sent), 10**9, source_id="s", previous=before, again=True
+    )
+    assert (len(sent), out.same_rows, made[0].reason) == (1, before.same_rows, "")
+    # Nothing left to read it with: what was read of the files it holds stands, said so.
+    out, made = measure_same_rows(
+        known, asked(known, rows), 0, source_id="s", previous=before, again=True
+    )
+    assert out.same_rows == before.same_rows
+    assert [(r.outcome, r.reason) for r in made] == [("same_rows.over_budget", CARRIED)]
+    # Read again and found to part, it stands no longer.
+    _only_the_payer_differs(rows)
+    out = measured(known, rows, previous=before, again=True)
+    assert out.same_rows == []
+
+
 def test_what_is_not_known_to_be_held_is_not_carried():
     known, rows = world()
     before = measured(known, rows)
@@ -808,6 +836,12 @@ def test_a_condition_reads_the_other_table_by_the_one_relationship_and_says_so_o
     assert [n.code for n in planned.notes].count("join.same_rows") == 1
 
 
+def carried(known):
+    """The relationship that carries the invoice's own identifier of the customer, if one does."""
+    path = _identity_path(known, INVOICE, CUSTOMER)
+    return path and [join.id for join in path]
+
+
 def test_an_identifier_carried_by_one_of_them_is_carried():
     """The identifier of a customer held on the invoice: the relationship by its key carries it,
     the one by the code does not, and they are one."""
@@ -822,9 +856,8 @@ def test_an_identifier_carried_by_one_of_them_is_carried():
         ],
     )
     known = known.model_copy(update={"concepts": [concept]})
-    unread = _identity_path(known, INVOICE, CUSTOMER)
-    assert _identity_path(measured(known, rows), INVOICE, CUSTOMER) == (BUYER,)
-    assert unread == (BUYER,)
+    assert carried(known) == [BUYER]
+    assert carried(measured(known, rows)) == [BUYER]
     # Two that carry it are two unless they are one.
     known, rows = world()
     concept = concept.model_copy(
@@ -836,15 +869,15 @@ def test_an_identifier_carried_by_one_of_them_is_carried():
         }
     )
     known = known.model_copy(update={"concepts": [concept]})
-    assert _identity_path(known, INVOICE, CUSTOMER) is None
+    assert carried(known) is None
     known = measured(known, rows)
-    assert _identity_path(known, INVOICE, CUSTOMER) == (BUYER,)
+    assert carried(known) == [BUYER]
     # An identifier of another numbering is none of these, however the tables are joined.
     [held, target, also] = concept.bindings
     elsewhere = target.model_copy(update={"identity_scope": "elsewhere"})
     concept = concept.model_copy(update={"bindings": [held, elsewhere, also]})
     known = known.model_copy(update={"concepts": [concept]})
-    assert _identity_path(known, INVOICE, CUSTOMER) is None
+    assert carried(known) is None
 
 
 def test_members_read_together_are_asked_about_together():
@@ -909,6 +942,29 @@ def test_the_catalog_says_between_which_tables_there_is_nothing_to_choose():
     )
     assert "joins_reach_same_row" not in catalog(since)
     assert "joins_reach_same_row" not in catalog(changed(known, PAYER, pairs=[("payer", "code")]))
+
+
+def test_the_joins_are_looked_through_once_however_many_were_read():
+    """A large source's catalog is made for every question: the joins are not gone through
+    again for each two tables of it."""
+    known, rows = parcels()
+    known = measured(known, rows)
+    [fact] = known.same_rows
+
+    class Joins(list):
+        times = 0
+
+        def __iter__(self):
+            type(self).times += 1
+            return super().__iter__()
+
+    def looked_through(facts):
+        Joins.times = 0
+        held = known.model_copy(update={"same_rows": facts, "joins": Joins(known.joins)})
+        assert nothing_to_choose(held) == {PARCEL: [CUSTOMER] * len(facts)}
+        return Joins.times
+
+    assert looked_through([fact]) == looked_through([fact] * 20)
 
 
 def test_ways_through_other_tables_are_said_by_the_tables_they_lead_between():
@@ -1025,7 +1081,10 @@ def test_a_stored_fact_reads_back_and_an_older_knowledge_holds_none():
 def test_the_path_a_person_named_is_followed_as_they_named_it():
     known, rows = world()
     known = measured(known, rows)
-    [step] = join_path(known, INVOICE, CUSTOMER, via=[PAYER])
-    assert (step.id, step.evidence.one_of) == (PAYER, "")
+    [named] = join_path(known, INVOICE, CUSTOMER, via=[PAYER])
+    assert (named.id, named.evidence.one_of) == (PAYER, None)
     [step] = join_path(known, INVOICE, CUSTOMER)
-    assert (step.id, step.evidence.one_of) == (BUYER, "invoice → customer(buyer)")
+    assert (step.id, step.evidence.one_of.relationship) == (BUYER, "invoice → customer(buyer)")
+    # The one followed is of each of them, the one named of itself alone.
+    assert ways((step,)) == ((step,), (named,))
+    assert ways((named,)) == ((named,),)

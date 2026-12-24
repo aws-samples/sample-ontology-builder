@@ -35,17 +35,19 @@ from core.query.plan.bound import (
     BoundSquareRoot,
     BoundTable,
     BoundTree,
+    ways,
 )
 from core.query.plan.expression import moment_columns
 
 CODE = "figure.parent_over_child_rows"
 
 # A table as a figure's rows reach it: its id and the joins from the counted table.
-Position = tuple[str, tuple[str, ...]]
+Position = tuple[str, tuple[BoundJoin, ...]]
 
 
-def _position(column: BoundColumn) -> Position:
-    return column.table.id, tuple(j.id for j in column.via)
+def _positions(column: BoundColumn) -> list[Position]:
+    """Where a column is read, by each relationship it may be read by (bound.ways)."""
+    return [(column.table.id, way) for way in ways(column.via)]
 
 
 def _columns(node: object) -> Iterator[BoundColumn]:
@@ -96,20 +98,31 @@ def _parent_read(spec: BoundSpec, measure: BoundMeasure) -> BoundTable | None:
     if any(shaped) or measure.rows_in or measure.divided_by is not None:
         return None
     read = [*([measure.target] if measure.target else []), *_columns(measure.expression)]
-    if not read or len({_position(c) for c in read}) != 1:
+    if not read:
         return None
-    chain: tuple[BoundJoin, ...] = read[0].via
+    first, *others = map(_positions, read)
+    # One parent's, by a relationship every one of them may be read by.
+    chains = [chain for table, chain in first if all((table, chain) in at for at in others)]
+    parents = [_over_children(spec, measure.table, chain) for chain in chains]
+    return parents[0] if parents and all(parents) else None
+
+
+def _over_children(
+    spec: BoundSpec, counted: BoundTable, chain: tuple[BoundJoin, ...]
+) -> BoundTable | None:
+    """The parent `chain` ends at where its columns are read over the counted table's rows
+    (_parent_read)."""
     if not chain or not any(j.evidence.cardinality == "N:1" for j in chain):
         return None
-    tables = [measure.table, *(j.parent for j in chain)]
-    ids = tuple(j.id for j in chain)
-    along: list[Position] = [(t.id, ids[:k]) for k, t in enumerate(tables)]
+    tables = [counted, *(j.parent for j in chain)]
+    along: list[Position] = [(t.id, chain[:k]) for k, t in enumerate(tables)]
     # joining[k]: the columns of tables[k] that join it to tables[k + 1].
     joining = [frozenset(child for child, _ in j.pairs) for j in chain]
     grouped: dict[Position, set[str]] = {}
     for d in spec.dimensions:
         if _plain(d):
-            grouped.setdefault(_position(d.column), set()).add(d.column.name)
+            for at in _positions(d.column):
+                grouped.setdefault(at, set()).add(d.column.name)
 
     def held(k: int, columns: frozenset[str]) -> bool:
         return bool(columns) and columns <= grouped.get(along[k], set())
@@ -124,8 +137,10 @@ def _parent_read(spec: BoundSpec, measure: BoundMeasure) -> BoundTable | None:
     def parents(d: BoundDimension) -> bool:
         """A breakdown of the parents: a column along the joins, or the counted table's
         own columns that join it to them."""
-        at = _position(d.column)
-        return at in along[1:] or (at == along[0] and _plain(d) and d.column.name in joining[0])
+        at = _positions(d.column)
+        return not set(at).isdisjoint(along[1:]) or (
+            along[0] in at and _plain(d) and d.column.name in joining[0]
+        )
 
     if one_parent and not all(parents(d) for d in spec.dimensions):
         return None  # one parent row beside the counted table's own breakdown

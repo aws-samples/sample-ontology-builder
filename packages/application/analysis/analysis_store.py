@@ -15,6 +15,7 @@ from core.analysis.profile import TableProfile
 from core.knowledge.definitions import PairRead
 from core.knowledge.discriminator import ScopeRead
 from core.knowledge.row_identity import RowIdentityRead
+from core.knowledge.same_rows import SameRowsRead
 from core.knowledge.semantics import MovementRead
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
@@ -90,8 +91,12 @@ class AnalysisRun(BaseModel):
     # Each query that measured who a table's rows are where an identifier is empty by
     # group (knowledge/row_identity.py), from what the scope values left.
     row_identities: list[RowIdentityRead] = []
+    # Each two tables whose several relationships were followed row by row, to tell those that
+    # reach one row (knowledge/same_rows.py), or why they were not: from a share of what the
+    # row identities left (SAME_ROWS_SHARE).
+    same_rows: list[SameRowsRead] = []
     # Each query that measured two metrics counting one entity on two tables by day
-    # (knowledge/definitions.py), from what the row identities left.
+    # (knowledge/definitions.py), from what they left.
     definition_pairs: list[PairRead] = []
     # What that measurement may scan (semantics_budget_share of budget_bytes); what it
     # scanned is scanned_by_stage["semantics"].
@@ -119,6 +124,7 @@ PER_SOURCE_FIELDS = (
     "semantics",
     "scopes",
     "row_identities",
+    "same_rows",
     "definition_pairs",
     "label_collisions",
     "label_notes",

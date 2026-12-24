@@ -62,6 +62,12 @@ export default {
     max: '{{column}} 최댓값',
   },
   periods: { day: '{{n}}일', week: '{{n}}주', month: '{{n}}달', year: '{{n}}년' },
+  same_rows: {
+    on: '{{day}} 분석에서',
+    undated: '분석한 데이터에서',
+    counted: '연결된 {{table}} {{n}}행이 각각',
+    uncounted: '읽은 행이 각각',
+  },
   during: {
     each: '{{column}}이(가) {{whose}}{{periods}} 기간({{start}}~{{end}}) 안에 든 행만 셌습니다. 기간이 겹치면 기간마다 한 번씩 셉니다.',
     once: '{{column}}이(가) {{whose}}{{periods}} 기간({{start}}~{{end}}) 안에 든 행만 셌습니다. 여러 기간에 든 행도 한 번만 셉니다.',
@@ -173,7 +179,7 @@ export default {
   join: {
     selected: '{{reference}}: {{relationship}} 관계로 계산했습니다.',
     same_rows:
-      '{{table}}에 이르는 관계가 여럿이지만 분석한 데이터의 모든 행에서 {{table}}의 같은 행에 닿아, {{relationship}} 관계로 읽었습니다.',
+      '{{table}}에 이르는 관계가 여럿이지만, {{when}} {{seen}} 어느 관계로 읽어도 같은 {{table}}에 연결되어 {{relationship}} 관계로 읽었습니다. 그 뒤에 들어온 행은 확인하지 않았습니다.',
     newest_day: '{{table}}의 조건·기준은 최신일({{day}}) 기준의 상태로 읽었습니다.',
     parent_repeats:
       '{{table}}에는 같은 키의 행이 둘인 키가 {{keys}}개 있어, 그 키를 가리키는 행은 두 번 셌을 수 있습니다.',

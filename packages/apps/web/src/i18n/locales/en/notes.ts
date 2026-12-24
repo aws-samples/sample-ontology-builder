@@ -52,6 +52,12 @@ export default {
     max: 'the highest {{column}}',
   },
   periods: { day: '{{n}} days', week: '{{n}} weeks', month: '{{n}} months', year: '{{n}} years' },
+  same_rows: {
+    on: 'in the analysis of {{day}}',
+    undated: 'in the analyzed data',
+    counted: 'each of the {{n}} linked rows of {{table}}',
+    uncounted: 'each row read',
+  },
   during: {
     each: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in overlapping periods counts once for each.',
     once: 'Counted only rows whose {{column}} falls within a {{whose}}{{periods}} period ({{start}}–{{end}}). A row in several periods counts once.',
@@ -167,7 +173,7 @@ export default {
   join: {
     selected: '{{reference}}: calculated using the {{relationship}} relationship.',
     same_rows:
-      'Several relationships lead to {{table}}, but every row of the analyzed data reaches the same row of {{table}} by each of them: it was read through {{relationship}}.',
+      'Several relationships lead to {{table}}, but {{when}} {{seen}} reached the same {{table}} whichever was followed, so it was read through {{relationship}}. Rows added since then were not checked.',
     newest_day:
       'Conditions and breakdowns on {{table}} were read as it stood on its newest day ({{day}}).',
     parent_repeats:

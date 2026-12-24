@@ -4,7 +4,7 @@ What resolve makes and plan reads. Everything is frozen; a knowledge model is ca
 beside the bound values for reading, never compared or hashed.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from typing import Literal
@@ -83,6 +83,21 @@ class BoundTable:
 
 
 @dataclass(frozen=True)
+class OneOf:
+    """What a relationship is followed for where several lead to one table, the same row of it
+    from every row the analysis read, and the question named none of them (same_rows.py)."""
+
+    # Each of them from the counted table to that one, the one followed first.
+    ways: tuple[tuple[BoundJoin, ...], ...]
+    relationship: str  # the one followed, as a person reads it
+    # What the analysis read: the day it did, and how many rows of `table` reach a row there.
+    # No day where it is not known, 0 where it is not one count, or not theirs to be told.
+    read_on: date | None
+    table: str
+    rows: int
+
+
+@dataclass(frozen=True)
 class JoinEvidence:
     """Why a join is followed: what the analysis measured, and the chains it beat."""
 
@@ -93,10 +108,9 @@ class JoinEvidence:
     beaten: tuple[str, ...] = ()
     # Of a near-unique parent (JoinKnowledge.parent_repeats): its keys held by two rows.
     parent_repeats: int = 0
-    # Of a parent several relationships reach, the same row of it from every row
-    # (same_rows.py): the one followed for them, as a person reads it. Said of a read, no
-    # part of which rows it reads.
-    one_of: str = field(default="", compare=False)
+    # Of the parent that several relationships reach, this one followed for them: said of a
+    # read, no part of which rows it reads.
+    one_of: OneOf | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -120,6 +134,24 @@ class BoundJoin:
         """Definition table join.snapshot_day: a daily snapshot reached by a join not aligned
         by day, read on its newest day (D4) whatever the child row's day."""
         return self.parent.day_key is not None and self.aligned_on is None
+
+
+def ways(via: tuple[BoundJoin, ...]) -> tuple[tuple[BoundJoin, ...], ...]:
+    """The chains a reference is of, the one it is read by first: itself alone where the
+    question named it, or nothing else leads there; each of those it is followed for (OneOf)
+    where it named none. Two references are of one relationship where they share one: what
+    tells them apart is what the question says, never which of the ways is followed."""
+    for at, join in enumerate(via):
+        if join.evidence.one_of is not None:
+            return tuple((*way, *via[at + 1 :]) for way in join.evidence.one_of.ways)
+    return (via,)
+
+
+def followed_for(via: tuple[BoundJoin, ...], one_of: OneOf) -> tuple[BoundJoin, ...]:
+    """`via`, said to be followed for `one_of`'s ways, at the table they all reach."""
+    at = len(one_of.ways[0]) - 1
+    said = replace(via[at], evidence=replace(via[at].evidence, one_of=one_of))
+    return (*via[:at], said, *via[at + 1 :])
 
 
 @dataclass(frozen=True)

@@ -8,13 +8,17 @@ replayed on their knowledge, the 14 read so were all wrong, none of the 200 righ
 
 import sys
 from datetime import date
+from itertools import product
 from pathlib import Path
 
+import pytest
+
 from core.analysis.athena import QueryResult
-from core.knowledge.model import JoinKnowledge
+from core.knowledge.model import JoinKnowledge, SameRows
 from core.query.answer import answer
 from core.query.parent_figures import CODE, parent_over_child
 from core.query.plan import compile_plan
+from core.query.plan.same_rows import reads
 from core.query.refusals import to_person
 from core.query.spec import QuerySpec, Repeats
 
@@ -154,6 +158,56 @@ def test_how_long_it_is_between_a_parent_s_own_moments_is_its_own():
         for expression in (took, {"op": "/", "left": took, "right": {"number": 7}}):
             read = _refused(_spec([region], expression=expression), known)
             assert (read is not None) == refused, end
+
+
+RELAY = join("dw.signals", "dw.observatories", ["relay", "station"]).model_copy(
+    update={"id": "relay"}
+)
+
+
+def _relayed(*joins):
+    """Each signal names the observatory it was relayed by too, so far the one it is of."""
+    signals = SIGNALS.model_copy(
+        update={"columns": [*SIGNALS.columns, column("relay", "string", "identifier")]}
+    )
+    known = snapshot([signals, OBSERVATORIES], joins)
+    fact = SameRows(
+        table=SIGNALS.id, other_table=OBSERVATORIES.id, paths=[[j.id] for j in joins],
+        read=[reads([j]) for j in joins], rows=60, met=60,
+    )  # fmt: skip
+    return known.model_copy(update={"same_rows": [fact] if len(joins) > 1 else []})
+
+
+@pytest.mark.parametrize("shown", [["station"], ["region"], ["station", "band"], ["band"]])
+def test_relationships_that_are_one_are_one_parent_s_whichever_a_reference_names(shown):
+    """The average is refused, or kept, as over the one relationship alone, whether the
+    figure's columns and the breakdown name it or leave it unnamed."""
+    told, alone = _relayed(TO_STATION, RELAY), _relayed(TO_STATION)
+    for figure, beside in product(([], VIA), repeat=2):
+        for one, other in ((figure, figure), (figure, beside)):
+            times = {
+                "op": "*",
+                "left": _of(OBSERVATORIES.id, "glare", one),
+                "right": _of(OBSERVATORIES.id, "haze", other),
+            }
+            dimensions = [
+                _by(SIGNALS.id, name) if name == "band" else _by(OBSERVATORIES.id, name, beside)
+                for name in shown
+            ]
+            spec = _spec(dimensions, expression=times)
+            assert _refused(spec, told) == _refused(spec, alone), (shown, one, other, beside)
+
+
+def test_a_figure_and_a_breakdown_that_name_two_roles_are_of_two_parents():
+    told = _relayed(TO_STATION, RELAY)
+    beside = _by(OBSERVATORIES.id, "station", ["relay"])
+    # One observatory a group and another's own column: it is no breakdown of the first.
+    assert _refused(_spec([beside]), told) is not None
+    both = _spec([_by(OBSERVATORIES.id, "station", VIA), beside])
+    assert _refused(both, told) is None
+    # Named by neither, it is of the one the other names: each observatory a group.
+    alike = _spec([_by(OBSERVATORIES.id, "station", VIA), _by(OBSERVATORIES.id, "region")])
+    assert _refused(alike, told) is not None
 
 
 def test_an_average_a_person_said_how_to_weigh_is_kept_as_they_said():

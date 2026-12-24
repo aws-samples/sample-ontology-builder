@@ -69,6 +69,7 @@ from oracle.generator import (
     ratio_draws,
     role_example,
     rostered_example,
+    rostered_role_example,
     row_pick_example,
     same_rows_example,
     sense_example,
@@ -81,7 +82,7 @@ from oracle.generator import (
 from oracle.interpreter import Undefined, interpret
 from oracle.known import known
 from oracle.plan_survey import survey_subset
-from oracle.test_role_generator import told_so
+from oracle.test_role_generator import says_what_it_followed, told_so
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
 N = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "1000"))
@@ -191,9 +192,32 @@ def test_relationships_told_to_reach_one_row_answer_as_the_interpreter_follows_a
         kinds[f"{kind}: {said}"] += 1
         if not told_so(ex, kind, out):
             wrong.append((i, kind, out.kind, out.refusal, out.detail[:200]))
+        elif not says_what_it_followed(ex):
+            wrong.append((i, kind, "not said", "", ""))
     print("same rows:", dict(sorted(kinds.items())))
     assert not wrong, wrong[:5]
     assert kinds["one: match"] >= n * 2 // 5
+
+
+def test_every_thing_reached_by_two_relationships_that_are_one_answers_as_the_interpreter_counts():
+    """Definition tables roster.every and path.same_rows: the things a breakdown asks every
+    one of, each reference by either of two relationships that are one or by none named. A
+    condition by none is about the things shown; one that names the other than the breakdown
+    does is about the rows counted."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(300, N // 3)
+    for i in range(n):
+        ex = rostered_role_example(RandomChooser(SEED * 1_000_003 + i))
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash"):
+            wrong.append((i, out.kind, out.detail[:200]))
+        elif not says_what_it_followed(ex):
+            wrong.append((i, "not said", ""))
+    print("every thing by either:", dict(kinds))
+    assert not wrong, wrong[:5]
+    assert kinds["match"] >= n * 2 // 5
 
 
 def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():

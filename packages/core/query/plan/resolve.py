@@ -13,7 +13,7 @@ The shapes the plan does not compute yet are refused here, before anything is bo
 
 import re
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
@@ -30,9 +30,11 @@ from core.query.over_columns import as_inner_columns, direct_dimensions
 from core.query.plan.bound import (
     Additivity,
     BoundDimension,
+    BoundJoin,
     BoundMeasure,
     BoundSpec,
     BoundStep,
+    OneOf,
     Shift,
     SpecPath,
 )
@@ -74,6 +76,7 @@ from core.query.plan.resolve_tables import (
     candidate_paths,
     held_on,
     join_path,
+    read_by,
     relationships,
     route_text,
     table_rules,
@@ -808,19 +811,39 @@ def _placed(
     return parts
 
 
+@dataclass(frozen=True)
+class _Found:
+    """Where a part's table finds a column (_read_as)."""
+
+    table: str
+    column: str
+    via: tuple[str, ...] = ()
+    # The two columns of the shared axis it is read by, as a note names them, and how many
+    # values they share.
+    axis: tuple[str, str, int] | None = None
+    # What `via` is followed for, where the question named no relationship and several are
+    # one: a part names the path it is read by, which would say the question did.
+    one_of: OneOf | None = field(default=None, compare=False)
+
+
+def _by_path(table: str, column: str, path: Sequence[BoundJoin]) -> _Found:
+    followed = next((j.evidence.one_of for j in path if j.evidence.one_of is not None), None)
+    return _Found(table, column, tuple(j.id for j in path), one_of=followed)
+
+
 def _read_as(
     snapshot: KnowledgeSnapshot,
     part: str,
     table: str,
     column: str,
     via: Sequence[str] = (),
-) -> tuple[str, str, tuple[str, str, int] | None, tuple[str, ...]] | None:
+) -> _Found | None:
     """Where a part's table finds `table`.`column`: itself through its N:1 joins; a key
     of a parent the part reaches (a row's game is the game); or the other column of a
     shared axis the analysis measured, said so. None: nowhere."""
     if via:
         join_path(snapshot, part, table, via=via)
-        return table, column, None, tuple(via)
+        return _Found(table, column, tuple(via))
     try:
         reached = _reaches(snapshot, part, table)
     except ResolveError as error:
@@ -829,9 +852,9 @@ def _read_as(
         preserved = _identity_path(snapshot, part, table)
         if preserved is None:
             raise
-        return table, column, None, preserved
+        return _by_path(table, column, preserved)
     if reached:
-        return table, column, None, ()
+        return _Found(table, column)
     mapped = []
     for join in snapshot.joins:
         pairs = dict(join.pairs)
@@ -851,7 +874,7 @@ def _read_as(
             path = join_path(
                 snapshot, part, join.parent_table, parent_conditions=join.parent_conditions
             )
-            reading = (join.parent_table, pairs[column], None, tuple(j.id for j in path))
+            reading = _by_path(join.parent_table, pairs[column], path)
             if reading not in mapped:
                 mapped.append(reading)
     if len(mapped) == 1:
@@ -864,9 +887,9 @@ def _read_as(
             goal=table,
             start_label=table_label(snapshot, part),
             goal_label=table_label(snapshot, table),
-            chains=", ".join(" → ".join(reading[3]) for reading in mapped),
+            chains=", ".join(" → ".join(reading.via) for reading in mapped),
             routes=", ".join(
-                route_text(snapshot, part, [joins[i] for i in reading[3] if i in joins])
+                route_text(snapshot, part, [joins[i] for i in reading.via if i in joins])
                 for reading in mapped
             ),
             hint="",
@@ -880,10 +903,12 @@ def _read_as(
         return None
     axis, other = max(found, key=lambda f: (f[1][1] == column, f[0].overlap, f[0].shared))
     named = (_axis_named(snapshot, table, column), _axis_named(snapshot, *other))
-    return other[0], other[1], (*named, axis.shared), ()
+    return _Found(*other, axis=(*named, axis.shared))
 
 
-def _identity_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> tuple[str, ...] | None:
+def _identity_path(
+    snapshot: KnowledgeSnapshot, start: str, goal: str
+) -> tuple[BoundJoin, ...] | None:
     """A cross-fact reference can retain an explicitly bound concept identity.
 
     Each equality must carry the source's bound identifier to the target's identity
@@ -918,8 +943,8 @@ def _identity_path(snapshot: KnowledgeSnapshot, start: str, goal: str) -> tuple[
                         preserved.setdefault(at, []).extend(kept)
     if len(preserved) != 1:
         return None
-    [paths] = preserved.values()
-    return tuple(join.id for join in standing_for(snapshot, paths))
+    [(at, paths)] = preserved.items()
+    return read_by(snapshot, groups[at], standing_for(snapshot, paths))
 
 
 def _carries(path: Chain, source: ConceptBinding, target: ConceptBinding) -> bool:
@@ -987,16 +1012,19 @@ def _part_spec(
     axis: Dimension | None,
     axes: list[tuple[str, str, int]],
     moved: Period | None = None,
-) -> tuple[QuerySpec, list[int]]:
+) -> tuple[QuerySpec, list[int], dict[SpecPath, OneOf]]:
     """A part as a spec of its own: its measures, the breakdown read on its table (the
     trend along its own date), the conditions its rows reach, the period (named on
-    another table's date: read on its own); what is made after the parts meet left out."""
+    another table's date: read on its own); what is made after the parts meet left out.
+    With each condition's place in the whole spec, and by their places the breakdowns and
+    conditions read by a relationship followed for several (_Found.one_of)."""
     table, along, _ = part
     counted = _counted(snapshot, spec)
     own_dated = any(
         _metric(snapshot, f.measure.metric).time_column for f in figures if f.measure.metric
     )
     dimensions = []
+    followed: dict[SpecPath, OneOf] = {}
     for d in spec.dimensions:
         if d.rows_in is not None:
             dimensions.append(d)  # each part ties its own rows to the subject
@@ -1019,10 +1047,14 @@ def _part_spec(
                 table=table,
                 table_label=snapshot.table(table).label or table,
             )
-        if found[2]:
-            axes.append(found[2])
+        if found.axis:
+            axes.append(found.axis)
+        if found.one_of is not None:
+            followed[f"dimensions[{len(dimensions)}]"] = found.one_of
         dimensions.append(
-            d.model_copy(update={"table": found[0], "column": found[1], "via": list(found[3])})
+            d.model_copy(
+                update={"table": found.table, "column": found.column, "via": list(found.via)}
+            )
         )
     filters: list[Condition | ConditionTree] = []
     paths = []
@@ -1039,10 +1071,14 @@ def _part_spec(
                 table=table,
                 table_label=snapshot.table(table).label or table,
             )
-        if found[2]:
-            axes.append(found[2])
+        if found.axis:
+            axes.append(found.axis)
+        if found.one_of is not None:
+            followed[f"filters[{i}]"] = found.one_of
         filters.append(
-            c.model_copy(update={"table": found[0], "column": found[1], "via": list(found[3])})
+            c.model_copy(
+                update={"table": found.table, "column": found.column, "via": list(found.via)}
+            )
         )
         paths.append(i)
     period: Period | RelativePeriod | None = moved or spec.period
@@ -1061,7 +1097,7 @@ def _part_spec(
             "compare": [],
         }
     )
-    return asked, paths
+    return asked, paths, followed
 
 
 def _met(
@@ -1085,7 +1121,7 @@ def _met(
         shift = key[2]
         moved = _moved(snapshot, spec, tables, today, shift) if shift else None
         try:
-            asked, paths = _part_spec(snapshot, spec, key, figures, axis, axes, moved)
+            asked, paths, followed = _part_spec(snapshot, spec, key, figures, axis, axes, moved)
             found = _one(
                 # The part's paths avoid the joins of the scope it holds, not another's.
                 with_scope_orphans(snapshot, asked.defaulted, held_on(snapshot, asked)),
@@ -1096,6 +1132,7 @@ def _met(
                 figures,
                 paths,
                 reading,
+                followed,
             )
         except ResolveError as error:
             if error.code not in DATA_UNMET:

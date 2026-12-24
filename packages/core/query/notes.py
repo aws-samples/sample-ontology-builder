@@ -47,6 +47,10 @@ KO = {
     "having.avg": "{column} 평균",
     "having.min": "{column} 최솟값",
     "having.max": "{column} 최댓값",
+    "same_rows.on": "{day} 분석에서",
+    "same_rows.undated": "분석한 데이터에서",
+    "same_rows.counted": "연결된 {table} {n}행이 각각",
+    "same_rows.uncounted": "읽은 행이 각각",
     "periods.day": "{n}일",
     "periods.week": "{n}주",
     "periods.month": "{n}달",
@@ -201,8 +205,8 @@ KO = {
     ),
     "join.selected": "{reference}: {relationship} 관계로 계산했습니다.",
     "join.same_rows": (
-        "{table}에 이르는 관계가 여럿이지만 분석한 데이터의 모든 행에서 {table}의 같은 행에 "
-        "닿아, {relationship} 관계로 읽었습니다."
+        "{table}에 이르는 관계가 여럿이지만, {when} {seen} 어느 관계로 읽어도 같은 {table}에 "
+        "연결되어 {relationship} 관계로 읽었습니다. 그 뒤에 들어온 행은 확인하지 않았습니다."
     ),
     "join.parent_repeats": (
         "{table}에는 같은 키의 행이 둘인 키가 {keys}개 있어, 그 키를 가리키는 행은 두 번 "

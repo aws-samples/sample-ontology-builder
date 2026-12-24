@@ -41,6 +41,7 @@ from core.query.plan.bound import (
     BoundTopShare,
     BoundTree,
     FigureOperand,
+    OneOf,
     OwnRule,
     ParentRule,
 )
@@ -247,6 +248,19 @@ def _unmeasured(said: Said, node: Part, column: BoundColumn) -> None:
         # How the date was read, not how the number reads: the basis's. The knowledge
         # lacks the form; the analysis says so (knowledge.sql.date_form).
         said.add(node, note("date.form_unmeasured", column=_column_label(column)), basis=True)
+
+
+def _followed_note(parent: str, one_of: OneOf) -> Note:
+    """Which relationship was followed for several that reach one row of `parent`, and what
+    says they do: the rows the analysis read, on its day. Rows added since are none of them."""
+    when, seen = note("same_rows.undated"), note("same_rows.uncounted")
+    if one_of.read_on is not None:
+        when = note("same_rows.on", day=str(one_of.read_on))
+    if one_of.rows:
+        seen = note("same_rows.counted", table=one_of.table, n=one_of.rows)
+    return note(
+        "join.same_rows", table=parent, relationship=one_of.relationship, when=when, seen=seen
+    )
 
 
 def _later(s: SemiJoin) -> Note | str:
@@ -1028,10 +1042,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
         elif isinstance(n, JoinN1):
             parent = n.via[-1].parent
             named = parent.label or parent.name
-            if n.via[-1].evidence.one_of:
+            if (one_of := n.via[-1].evidence.one_of) is not None:
                 # Several relationships reach the parent, the same row of it: said, not asked.
-                relationship = n.via[-1].evidence.one_of
-                said.add(n, note("join.same_rows", table=named, relationship=relationship))
+                said.add(n, _followed_note(named, one_of))
             if n.via[-1].evidence.parent_repeats:
                 # A near-unique parent: rows naming a repeated key are read twice, as counted.
                 keys = n.via[-1].evidence.parent_repeats

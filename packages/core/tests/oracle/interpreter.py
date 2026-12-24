@@ -363,9 +363,13 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # that names rows of another table (an identifier, part of a relation's key) and tells no
 # row of its own: those there are is in no list it holds (refused). Of that table are
 # kept the rows its rules keep and each question condition about them holds on: one on its
-# columns, reached as the breakdown reaches it, or on the column of the referring rows that
-# names it; of the counted rows' own table without a key of it, only one on the breakdown's
-# own columns. The period, a figure's own conditions and those of the counted rows say
+# columns or on those of a row it refers to in turn, reached as the breakdown reaches it, or
+# on the column of the referring rows that names it; of the counted rows' own table without a
+# key of it, only one on the breakdown's own columns. Two references are reached alike where
+# some chain is one either may be read by: the one it names, and for one that names none each
+# of those that are one relationship (D50); so two that each name another are not, whatever
+# rows they reach. Several breakdowns asked for every one are by the things all of them may
+# be read to be of. The period, a figure's own conditions and those of the counted rows say
 # nothing of which things there are. Every other breakdown is read on the same row. A thing
 # no counted row is of holds what a group of no row of a figure does (D6); a row of the
 # table of no value in any breakdown is no thing, and a group of no registered thing stays.
@@ -423,7 +427,9 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # table is a dictionary, whose condition names the group of codes. A question that names no
 # relationship is read by any of the shortest where they are all one: here by the last found,
 # by the plan as it chooses, so a fact that is not true of the rows makes the two differ. Else
-# it is ambiguous, whatever the rows hold.
+# it is ambiguous, whatever the rows hold. What it is read by never says which was meant, so
+# where a definition asks whether two references follow one relationship (D45), one that names
+# none follows each of them.
 JOIN_CONTRACT = "raw-equality-v1"  # how the values of two columns meet, said in the digest
 
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
@@ -3446,6 +3452,10 @@ def _registers(data: Data, table_id: str, column: str, referred: bool) -> list[J
     return named[:1]
 
 
+# D45: a column a thing's row holds, or reaches by the joins named.
+Own = tuple[str, str, tuple[str, ...]]
+
+
 def registered(
     data: Data,
     dims: list[DimRead],
@@ -3458,38 +3468,57 @@ def registered(
     subjects the question asks to have rows elsewhere, or none (D8)."""
     if any(dr.kind != "plain" for dr in dims):
         raise uncovered("fill.beside")
-    found = set()
+    pairs = {j.id: dict(j.pairs) for j in data.joins}
+
+    def ways(start: str, table: str, via: Iterable[str]) -> list[tuple[str, ...]]:
+        """The chains a reference may be read by from a counted row: the one it names, else
+        each of those that are one relationship (D50)."""
+        read = data.path(start, table, via)
+        if via or not read:
+            return [] if read is None else [tuple(via)]
+        return [tuple(j.id for j in chain) for chain in data.shortest(start, table)]
+
+    # The things each breakdown asked for every one is by, and how each counted table's row
+    # may be read to name one of them.
+    by: list[tuple[str, dict[str, set]]] = []
     for d in (dr.dim for dr in dims if dr.dim.fill):
         joins = _registers(data, d.table, d.column, d.table not in counted)
-        found.add((d.table, tuple(d.via), joins[0].id if joins else None))
-    if len(found) > 1:
+        named = tuple(j.id for j in joins)
+        reached = {t: {(*way, *named) for way in ways(t, d.table, d.via)} for t in counted}
+        by.append((joins[0].parent_table if joins else d.table, reached))
+    naming = {t: set.intersection(*(reached[t] for _, reached in by)) for t in counted}
+    if len({table for table, _ in by}) > 1 or not any(naming.values()):
         raise uncovered("fill.beside")
-    [(at, via, join_id)] = found
-    join = next((j for j in data.joins if j.id == join_id), None)
-    things = join.parent_table if join else at
-    # The rows naming a thing: each counted one's own, or a parent's on the way to it.
-    ways = [data.path(t, at, via) or [] for t in sorted(counted)]
-    naming = [[*way, join] if join else way for way in ways]
-    refers = {(w[-1].child_table, c): p for w in naming if w for c, p in w[-1].pairs}
+    things = by[0][0]
 
-    def of_thing(table: str, column: str, path: tuple[str, ...]) -> str | None:
-        """The things' own column a written one is, None: of something else."""
-        if table == things and path in (via, (*via, join_id), ()):
-            return column
-        return refers.get((table, column)) if path in (via, via[:-1]) else None
+    def of_thing(ref: Dimension | Condition) -> list[Own]:
+        """A written column as a thing's row holds it, by each way it may be read, with the
+        joins it is then reached by; none: of something else."""
+        found: list[Own] = []
+        for t in sorted(counted):
+            for name, way in itertools.product(sorted(naming[t]), ways(t, ref.table, ref.via)):
+                if way[: len(name)] == name:
+                    found.append((ref.table, ref.column, way[len(name) :]))
+                elif way == name[:-1] and ref.column in pairs[name[-1]]:
+                    found.append((things, pairs[name[-1]][ref.column], ()))
+        return found
 
-    shown = [of_thing(dr.dim.table, dr.dim.column, tuple(dr.dim.via)) for dr in dims]
-    if None in shown:
+    shown = [of_thing(dr.dim) for dr in dims]
+    if not all(shown):
         raise uncovered("fill.beside")
     if data.table(things).temporal_partition_keys:
         raise uncovered("fill.snapshot")
     if things in tied:
         raise uncovered("fill.tied")
-    apart = things not in counted or data.table(things).key_columns in [[c] for c in shown]
+    key_columns = data.table(things).key_columns
+    held = {own for by_ways in shown for own in by_ways}
+    apart = things not in counted or any(
+        not rest and key_columns == [column] for _, column, rest in held
+    )
 
-    def about(c: Condition) -> str | None:
-        own = of_thing(c.table, c.column, tuple(c.via))
-        return own if apart or own in shown else None
+    def about(c: Condition) -> Own | None:
+        own = of_thing(c)
+        return own[0] if own and (apart or not held.isdisjoint(own)) else None
 
     of_them = []
     for c in filters:
@@ -3500,10 +3529,10 @@ def registered(
         if None in read and (any(read) or not apart):
             raise uncovered("fill.condition")
         if any(read):
-            of_them.append(_on_things(c, things, about))
+            of_them.append(_on_things(c, about))
     keys = set()
     for row in data.rows[things]:
-        key = tuple(row.get(c) for c in shown)
+        key = tuple(data.value(things, row, *by_ways[0]) for by_ways in shown)
         if all(v is None for v in key) or not kept_by_rules(data, things, row):
             continue
         if all(condition_holds(data, things, row, c) for c in of_them):
@@ -3545,12 +3574,13 @@ def _inner_things(data: Data, over: contract.InnerQuery, spec: QuerySpec) -> set
     return registered(data, dims, filters, counted)
 
 
-def _on_things(c: Written, things: str, about: Callable[[Condition], str | None]) -> Written:
+def _on_things(c: Written, about: Callable[[Condition], Own | None]) -> Written:
     """A condition about the things as one on their own rows."""
     if isinstance(c, Condition):
-        return c.model_copy(update={"table": things, "column": about(c), "via": []})
+        table, column, rest = about(c) or (c.table, c.column, ())
+        return c.model_copy(update={"table": table, "column": column, "via": list(rest)})
     field_ = next(n for n in ("all_of", "any_of", "none_of") if getattr(c, n))
-    items = [_on_things(x, things, about) for x in getattr(c, field_)]
+    items = [_on_things(x, about) for x in getattr(c, field_)]
     return c.model_copy(update={field_: items})
 
 

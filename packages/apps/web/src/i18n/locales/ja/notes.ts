@@ -52,6 +52,12 @@ export default {
     max: '{{column}}の最大値',
   },
   periods: { day: '{{n}}日', week: '{{n}}週', month: '{{n}}か月', year: '{{n}}年' },
+  same_rows: {
+    on: '{{day}}の分析では、',
+    undated: '分析したデータでは、',
+    counted: 'つながりのある{{table}}の{{n}}行はそれぞれ、',
+    uncounted: '読んだ行はそれぞれ、',
+  },
   during: {
     each: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。期間が重なると期間ごとに1回ずつ数えます。',
     once: '{{column}}が{{whose}}{{periods}}の期間（{{start}}〜{{end}}）に入る行だけを数えました。複数の期間に入る行も1回だけ数えます。',
@@ -165,7 +171,7 @@ export default {
   join: {
     selected: '{{reference}}: {{relationship}} の関係で計算しました。',
     same_rows:
-      '{{table}}に至る関係は複数ありますが、分析したデータのすべての行で{{table}}の同じ行に届くため、{{relationship}}の関係で読みました。',
+      '{{table}}に至る関係は複数ありますが、{{when}}{{seen}}どの関係をたどっても同じ{{table}}につながったため、{{relationship}}の関係で読みました。その後に追加された行は確認していません。',
     newest_day: '{{table}}の条件・基準は最新日({{day}})時点の状態で読みました。',
     parent_repeats:
       '{{table}}には同じキーの行が2つあるキーが{{keys}}個あり、そのキーを指す行は2回数えられた可能性があります。',

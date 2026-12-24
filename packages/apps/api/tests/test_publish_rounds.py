@@ -358,6 +358,7 @@ def test_scope_coverage_is_measured_first_and_each_measurement_within_its_own_ti
     # The pairs, measured first, once spent the one time both shared and the
     # coverage, which decides which joins an answer may take, never ran.
     from application.analysis import analysis, publish_measures
+    from application.settings import SAME_ROWS_SHARE
     from core.knowledge.same_rows import SameRowsRead
     from core.knowledge.scope_coverage import ScopeCoverageRead
 
@@ -388,9 +389,14 @@ def test_scope_coverage_is_measured_first_and_each_measurement_within_its_own_ti
 
     assert [name for name, _ in order] == ["scope_coverage", "same_rows", "definition_pairs"]
     assert 0 < order[0][1] <= 50 < order[1][1] <= 100 < order[2][1] <= 200
-    # One budget in bytes: each has what those before it left.
-    assert [left[0] - b for b in left] == [0, 30, 37]
+    # One budget in bytes: each has what those before it left, but that the relationships,
+    # as many reads as there are pairs of tables, leave the definition pairs their share.
+    assert (left[1], left[2]) == (int((left[0] - 30) * SAME_ROWS_SHARE), left[0] - 37)
     assert run.status == "succeeded"
+    # What each two tables' read came to, and what it scanned, is on the run's record.
+    [read] = run.same_rows
+    assert (read.table, read.other_table, read.paths) == ("a", "b", 2)
+    assert (read.outcome, read.scanned_bytes) == ("same", 7)
 
 
 def test_a_round_with_too_little_left_for_the_last_work_stops_before_it_unless_it_is_the_last(

@@ -4142,6 +4142,11 @@ export interface components {
              */
             row_identities: components["schemas"]["RowIdentityRead"][];
             /**
+             * Same Rows
+             * @default []
+             */
+            same_rows: components["schemas"]["SameRowsRead"][];
+            /**
              * Definition Pairs
              * @default []
              */
@@ -14709,6 +14714,38 @@ export interface components {
              * @default
              */
             held: string;
+            /** Read On */
+            read_on?: string | null;
+        };
+        /**
+         * SameRowsRead
+         * @description The relationships from one table to another compared once: how many, over how many
+         *     rows, what it scanned and how it ended.
+         */
+        SameRowsRead: {
+            /** Table */
+            table: string;
+            /** Other Table */
+            other_table: string;
+            /** Paths */
+            paths: number;
+            /**
+             * Rows
+             * @default 0
+             */
+            rows: number;
+            /** Scanned Bytes */
+            scanned_bytes?: number | null;
+            /**
+             * Outcome
+             * @default same
+             */
+            outcome: string;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
         };
         /**
          * ScanFloorProposal
