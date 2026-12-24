@@ -5544,7 +5544,10 @@ def _so_many_times(share: Measure) -> list[Measure]:
 WORD = "우대"
 # How the calculation is written that one's word is in the name of, and how a question says it.
 NAMED = (
-    "named.of_every_row",  # a figure that counts all there are is called by the word
+    "named.of_every_row",  # a count of all there are is called by the word
+    "named.spoken_of",  # or a label of one only speaks of it
+    "named.conceived",  # the knowledge calls by the word what the person's are some of
+    "named.of_others",  # or what they are not
     "named.each_of_some",  # every figure is, each on a condition of its own or of them all
     "named.alone",  # one counted on a condition is called by the word and "count" alone
     "named.in_its_number",  # its conditions are in what it adds up
@@ -5566,7 +5569,13 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
     said beside the id, of a figure beside or of the whole question: the example, the
     definitions held, their figures' conditions beside these or in their numbers, what is said
     by the concept's word, and the question's words."""
-    from core.knowledge.model import DefinitionCondition, DefinitionStructure, TermKnowledge
+    from core.knowledge.model import (
+        Concept,
+        ConceptBinding,
+        DefinitionCondition,
+        DefinitionStructure,
+        TermKnowledge,
+    )
     from oracle.said_rows import Named
 
     kinds = [k for k in CALCULATIONS if k != "apart"]
@@ -5583,6 +5592,12 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
     def called(what: str, p: float) -> str:
         return f"{WORD} {what}" if c.chance(p) else what
 
+    def label_of(m: Measure, name: str) -> str:
+        """What a document calls a figure: by the word and "count" alone, or after a word more,
+        or by a word more before what it is; by a bracket that speaks of it; by the name."""
+        ways = [counted, f"전체 {WORD}", f"{m.label}({WORD} 포함)", called(m.label, 0.5), name]
+        return c.pick([*ways, *ways[3:], *ways[3:]])
+
     def written(d: Any, name: str) -> Any:
         """The definition by this name, its figures called by the word, by the word and "count"
         alone, by the name or by none, and maybe the amount for each payer of the same rows;
@@ -5592,14 +5607,15 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
             same = {"filters": [_of_a_row(c)]}
         measures = []
         for m in d.measures:
-            label = counted if c.chance(0.15) else called(m.label, 0.5)
-            label = name if c.chance(0.3) else label
-            measures.append(m.model_copy(update={"label": label} | (same if not m.derive else {})))
+            label = {"label": label_of(m, name)}
+            measures.append(m.model_copy(update=label | (same if not m.derive else {})))
         beside[d.id] = d.model_copy(update={"measures": measures, "term": name})
         parts = [m for m in measures if m.derive is None]
         by_word = [m for m in parts if WORD in m.label.replace(name, "")]
-        if any(map(_own, parts)) and not all(map(_own, by_word)):
-            feats.add("named.of_every_row")
+        for m in by_word:
+            if not _own(m) and m.aggregation.startswith("count"):
+                spoken = m.label.endswith(")")
+                feats.add("named.spoken_of" if spoken else "named.of_every_row")
         if len(parts) > 1 and by_word == parts and all(map(_own, parts)):
             feats.add("named.each_of_some")
         if len(parts) > 1 and any(m.label == counted for m in parts if _own(m)):
@@ -5666,8 +5682,9 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
         feats.add("named.outside")
         if any(WORD in m.label for i, m in enumerate(measures) if i != at and not m.definition):
             feats.add("named.beside")
+    of = PLAYERS if all(x.table == PLAYERS for x in said) and c.chance(0.7) else PAY
     structure = DefinitionStructure(
-        table=PAY,
+        table=of,
         conditions=[
             DefinitionCondition(table=x.table, column=x.column, op=x.op, value=x.value)
             for x in said
@@ -5681,9 +5698,21 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
         added_at=datetime(2026, 7, 1, tzinfo=UTC),
         structure=structure,
     )
-    w.snapshot = w.snapshot.model_copy(update={"terms": [term]})
+    # What the knowledge calls by the word: a purchase, or a player, and a purchase's player.
+    rows, keys, concepts = set(), set(), []
+    if c.chance(0.5):
+        table, key = c.pick([(of, None), (PAY, "pay_id"), (PLAYERS, None)])
+        rows, key = {table}, key or ("pay_id" if table == PAY else "player_id")
+        keys = {(PAY, "player_id")} if table == PLAYERS and c.chance(0.7) else set()
+        bindings = [ConceptBinding(table=table, columns=[key], identity=True)]
+        bindings += [ConceptBinding(table=t, columns=[x]) for t, x in keys]
+        concepts = [Concept(name="favoured", label=WORD, bindings=bindings)]
+        feats.add("named.conceived" if of in rows else "named.of_others")
+    w.snapshot = w.snapshot.model_copy(update={"terms": [term], "concepts": concepts})
     spec = ex.spec.model_copy(update={"measures": measures, **asked})
-    named = Named(WORD, tuple(said), outside, frozenset(x.id for x in naming), beside)
+    asks = frozenset(x.id for x in naming)
+    called_so = {"rows": frozenset(rows), "keys": frozenset(keys)}
+    named = Named(WORD, of, tuple(said), outside, asks, beside, **called_so)
     return replace(ex, spec=spec, features=feats), held, named, f"{question}?"
 
 

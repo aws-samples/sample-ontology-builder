@@ -1,10 +1,12 @@
 """The words of a calculation's name in a question (core/query/restated_rows.py, 1). A term
 that is one of them is the definition's own only where its calculation counts by it: what the
-calculation does not hold still narrows it where the rows it counts are called so, or is asked
-where it may be what the document says by another column. Taken off the whole question, it is
-not lost of the figures beside, nor is what is said of these said of the definition."""
+calculation does not hold still narrows it where the knowledge or the document calls what it
+counts over so, and is asked where nothing does: it may be what the document says by another
+column. Taken off the whole question, it is not lost of the figures beside, nor is what is said
+of these said of the definition."""
 
 import pytest
+from test_query_semantics import join
 from test_restated_numbers import n, of, single, where
 from test_restated_rows import (
     ALONE,
@@ -14,6 +16,7 @@ from test_restated_rows import (
     L1,
     OIL,
     PER_DONE,
+    PER_REPAIR,
     PER_REWORK,
     RATE,
     REPAIR_COLUMNS,
@@ -127,12 +130,32 @@ def test_a_term_that_says_more_than_the_calculation_narrows_it():
     assert row[:2] == (1, 1.0)
 
 
-def test_figures_of_the_same_rows_are_all_of_the_term():
-    """The hours per repair, a repair one that is done: 17 over 6, not 32 over 8."""
-    per = definition("a3", "수리 건당 시간", hours("h"), count("n"))
+def of_concept(view, *names, table="plant.repairs", columns=("repair_id",), identity=True):
+    """`view`, a row of the table, or a value of a column of it, an instance of a concept."""
+    binding = {"table": table, "columns": [*columns], "identity": identity}
+    label, *synonyms = names
+    concept_ = Concept(name="thing", label=label, synonyms=synonyms, bindings=[binding])
+    return view.model_copy(update={"concepts": [concept_]})
+
+
+@pytest.mark.parametrize(
+    ("label", "names", "answer"),
+    [
+        # Whether the hours are of every repair, or of those the person calls so, is not said.
+        ("n", [], NAME),
+        ("n", ["작업", "정비"], NAME),
+        ("n", ["정비", "수리"], 17 / 6),
+        ("수리 건수", [], 17 / 6),
+    ],
+)
+def test_what_a_calculation_of_no_condition_counts_over_is_said(label, names, answer):
+    """The hours per repair, a repair one that is done: 17 over 6, not 32 over 8, where a row of
+    the table is a repair to the knowledge, or the document calls what it counts so."""
+    per = definition("a3", "수리 건당 시간", hours("h"), count(label))
     view = world(per, terms=of_term(DONE, name="수리"))
+    view = of_concept(view, *names) if names else view
     for asked in (spec(ref(per), used_terms=["수리"]), spec(ref(per, used_terms=["수리"]))):
-        assert figure(view, asked, "수리 건당 시간은?") == 17 / 6
+        assert figure(view, asked, "수리 건당 시간은?") == answer
 
 
 @pytest.mark.parametrize(
@@ -142,17 +165,25 @@ def test_figures_of_the_same_rows_are_all_of_the_term():
         # of 6 are reworks.
         ("재작업한 수리", "전체 수리", 1 / 3),
         ("재작업", "전체 수리", 1 / 3),
+        ("재작업", "전체 수리 건수(취소 포함)", 1 / 3),
         # One of some of them is, or none: the document may call a repair what it counts by
         # another column.
         ("수리 중 재작업", "전체", NAME),
         ("a", "b", NAME),
+        # Nor where the label only speaks of repairs, or is a word they are the end of.
+        ("재작업", "전체 건수(수리 포함)", NAME),
+        ("재작업", "수리를 포함한 전체 건수", NAME),
+        ("재작업", "수리 여부와 상관없는 모든 건수", NAME),
         # Nor is a figure called so by the definition's own name.
         ("수리 재작업률의 분자", "수리 재작업률의 분모", NAME),
+        # Nor where the document counts by its own condition what it calls a repair and no more.
+        ("수리", "전체 수리", NAME),
+        ("수리 건수", "전체 수리", NAME),
     ],
 )
 def test_figures_of_other_rows_are_of_the_term_where_the_rows_are_called_so(over, under, answer):
     rate = definition("a4", "수리 재작업률", count(over, REWORK), count(under))
-    view = world(rate, terms=of_term(DONE, name="수리"))
+    view = world(rate, terms=of_term(DONE, name="수리", synonyms=["정비"]))
     question, said = "수리 재작업률은?", {"used_terms": ["수리"]}
     assert figure(view, spec(ref(rate), **said), question) == answer
     assert figure(view, spec(ref(rate, **said)), question) == answer
@@ -160,8 +191,14 @@ def test_figures_of_other_rows_are_of_the_term_where_the_rows_are_called_so(over
         [row] = told(view, spec(count("n"), ref(rate), **said), "그 건수와 수리 재작업률은?")
         assert row[:2] == (6, pytest.approx(answer, abs=5e-4))
         assert noted(view, spec(ref(rate), **said), question) == []
-    # Said outside of the name too, it is a condition as any.
-    assert figure(view, spec(ref(rate), **said), "수리 중 수리 재작업률은?") == 1 / 3
+    # Said outside of the name too, or after it in a question that does not name it.
+    for again in (
+        "수리 중 수리 재작업률은?",
+        "수리 재작업률은? 수리가 늘었는지 보려고 해.",
+        "수리만 보면?",
+    ):
+        assert figure(view, spec(ref(rate), **said), again) == answer
+        assert figure(view, spec(ref(rate, **said)), again) == answer
 
 
 def test_a_label_that_is_the_name_of_another_definition_asked_says_the_term():
@@ -238,21 +275,27 @@ def test_a_condition_every_figure_has_may_be_what_the_document_calls_so(over, un
 
 
 @pytest.mark.parametrize(
-    ("under", "answer"),
+    ("a_row", "under", "answer"),
     [
-        # The count the document calls repairs is of those of oil, not the person's, the done.
-        (count("수리 건수", OIL), NAME),
-        # What more it says may be what it is counted by, and a condition of the person's own
-        # column says no other rows than theirs: 8 hours over 3, and 6 of those done.
-        (count("오일 수리 건수", OIL), 8 / 3),
-        (count("수리 건수", cond("status", "in", ["done", "open"])), 17 / 6),
-        (count("수리 건수"), 17 / 6),
+        # The count the document calls repairs is of those of oil, not the person's, the done:
+        # whatever a row of the table is to the knowledge.
+        ("기록", count("수리 건수", OIL), NAME),
+        ("수리", count("수리 건수", OIL), NAME),
+        # What more it says may be what it is counted by, or may not: the writer's to read.
+        ("기록", count("오일 수리 건수", OIL), NAME),
+        ("수리", count("오일 수리 건수", OIL), NAME),
+        # Those done are some of the document's, done or open, and of all there are: 17 over 6.
+        ("기록", count("수리 건수", cond("status", "in", ["done", "open"])), 17 / 6),
+        ("기록", count("수리 건수"), 17 / 6),
     ],
 )
-def test_a_figure_of_the_same_rows_called_by_the_term_alone_says_which_they_are(under, answer):
+def test_a_figure_of_the_same_rows_called_by_the_term_alone_says_which_they_are(
+    a_row, under, answer
+):
     """The hours for each repair, both of the same rows."""
     per = definition("a7", "수리당 시간", hours("시간", *under["filters"]), under)
-    view, said = world(per, terms=of_term(DONE, name="수리")), {"used_terms": ["수리"]}
+    view = of_concept(world(per, terms=of_term(DONE, name="수리")), a_row)
+    said = {"used_terms": ["수리"]}
     for asked in (spec(ref(per), **said), spec(ref(per, **said))):
         found = figure(view, asked, "수리당 시간은?")
         assert found == (answer if answer == NAME else pytest.approx(answer))
@@ -302,15 +345,142 @@ def test_one_figure_called_by_the_term_alone_and_counted_by_another_column_is_as
         assert told(view, asked, question) == NAME
         assert told(view, asked, "그 값은?") == NAME
     assert figure(view, spec(ref(WORKS), **SAID, filters=[LONG]), question) == 1
-    # What more a name says may be what the document counts by. Its figure's label is one.
-    for name, label, answer in (
-        ("타이어 재작업 건수", "n", 4),
-        ("재작업 지표", "n", 4),
-        ("재작업 지표", "재작업 건수", NAME),
+    # What more a name says ("all", "monthly", "tyre") tells nothing of what else it counts by,
+    # nor does what the knowledge calls a row of the table.
+    names = ("재작업 건수", "총 재작업 건수", "월 재작업 인원", "타이어 재작업 건수", "재작업 지표")
+    for name in names:
+        tyres = definition("a1", name, count("n", TYRE))
+        view, asked = world(tyres, terms=of_term(LONG)), spec(ref(tyres), **SAID)
+        for of_rows in (view, of_concept(view, "재작업")):
+            assert figure(of_rows, asked, f"{name}는?") == NAME
+
+
+# What it counts over, by the knowledge.
+
+MACHINES = {"table": "plant.machines", "columns": ["machine_id"], "identity": True}
+THEIR_REPAIRS = {"table": "plant.repairs", "columns": ["machine_id"]}
+SITE_A = on_machine("site", "=", "A")
+
+
+def machines(*bindings, conditions=(SITE_A,)):
+    """A machine of the person's: one of site A. One of the knowledge's, by its bindings."""
+    concept_ = Concept(name="machine", label="장비", bindings=[*bindings])
+    terms = [concept("장비", *conditions, on="plant.machines")]
+    return lambda *defs: world(*defs, terms=terms).model_copy(update={"concepts": [concept_]})
+
+
+@pytest.mark.parametrize(
+    ("bindings", "answer"),
+    [
+        # The hours of rework of the machines of site A over how many of them are repaired.
+        ([MACHINES, THEIR_REPAIRS], 1.0),
+        # A repair's machine is not said to be one, nor of which machines the person's are some.
+        ([MACHINES], NAME),
+        ([THEIR_REPAIRS], NAME),
+        ([MACHINES, THEIR_REPAIRS | {"columns": ["repair_id"]}], NAME),
+        ([MACHINES, THEIR_REPAIRS | {"columns": ["machine_id", "repair_id"]}], NAME),
+    ],
+)
+def test_what_is_counted_once_each_is_of_the_concept_the_knowledge_says(bindings, answer):
+    each = count("n") | {"aggregation": "count_distinct", "column": "machine_id"}
+    per = definition("a5", "장비당 재작업 시간", hours("시간", REWORK), each)
+    view = machines(*bindings)(per)
+    for asked in (spec(ref(per), used_terms=["장비"]), spec(ref(per, used_terms=["장비"]))):
+        assert figure(view, asked, "장비당 재작업 시간은?") == answer
+    # Of a machine by its name alone, by no key of it, nothing is said.
+    named_ = each | {"column": "item"}
+    per = definition("a5", "장비당 재작업 시간", hours("시간", REWORK), named_)
+    asked = spec(ref(per), used_terms=["장비"])
+    assert figure(machines(*bindings)(per), asked, "장비당 재작업 시간은?") == NAME
+
+
+@pytest.mark.parametrize(
+    ("counted", "answer"),
+    [
+        # How many machines there are repairs of is called so: of those of site A, as above.
+        ({"aggregation": "count_distinct", "column": "machine_id"}, 1.0),
+        # A repair is no machine, whatever the document calls the count of them.
+        ({}, NAME),
+        ({"aggregation": "count_distinct", "column": "repair_id"}, NAME),
+        ({"aggregation": "count_distinct", "column": "item"}, NAME),
+    ],
+)
+def test_what_the_document_calls_so_is_of_the_table_the_persons_are_some_of(counted, answer):
+    under = count("전체 장비 수") | counted
+    per, all_ = (
+        definition("a5", "장비당 재작업 시간", hours("시간", REWORK), under),
+        definition("a6", "전체 장비 수", under),
+    )
+    view = machines(MACHINES)(per, all_)
+    for asked in (spec(ref(per), used_terms=["장비"]), spec(ref(per, used_terms=["장비"]))):
+        assert figure(view, asked, "장비당 재작업 시간은?") == answer
+    # Of the one number there is, how many of site A there are repairs of.
+    asked = spec(ref(all_), used_terms=["장비"])
+    assert figure(view, asked, "전체 장비 수는?") == (answer if answer == NAME else 2)
+
+
+@pytest.mark.parametrize(
+    ("pairs", "column", "names_one"),
+    [
+        ([("machine_id", "machine_id")], "machine_id", True),
+        ([("kind", "machine_id")], "kind", True),
+        ([("kind", "machine_id")], "machine_id", False),
+        # One of the two columns that name a machine together names none.
+        ([("machine_id", "machine_id"), ("kind", "line")], "machine_id", False),
+    ],
+)
+def test_a_column_names_what_it_alone_is_joined_to(pairs, column, names_one):
+    under = count("전체 장비 수") | {"aggregation": "count_distinct", "column": column}
+    per = definition("a5", "장비당 재작업 시간", hours("시간", REWORK), under)
+    view = machines()(per)
+    view = view.model_copy(update={"joins": [join("plant.repairs", "plant.machines", *pairs)]})
+    asked = spec(ref(per, used_terms=["장비"]))
+    refused = read_held(view, asked, "장비당 재작업 시간은?", may_send_back=False).refused
+    assert (refused is None) == names_one and (refused is None or refused[0] == NAME)
+    # Of the machines, it is no count of repairs, whatever the document calls it.
+    under["label"] = "수리 수"
+    per = definition("a5", "수리당 재작업 시간", hours("시간", REWORK), under)
+    view = world(per, terms=of_term(DONE, name="수리"))
+    assert told(view, spec(ref(per, used_terms=["수리"])), "수리당 재작업 시간은?") == NAME
+
+
+@pytest.mark.parametrize(
+    "bindings",
+    [
+        # The knowledge calls a repair a machine, and the person's are rows of the machines.
+        [{"table": "plant.repairs", "columns": ["repair_id"], "identity": True}],
+        [
+            {"table": "plant.repairs", "columns": ["repair_id"], "identity": True},
+            {"table": "plant.machines", "columns": ["machine_id"]},
+        ],
+    ],
+)
+def test_the_concept_is_of_the_table_whose_rows_the_persons_are_some_of(bindings):
+    """Nor is the calculation's own name what it calls the figure it counts over."""
+    for name in ("장비당 재작업 시간", "재작업 시간당 장비"):
+        per = definition("a5", name, hours("시간", REWORK), count("n"))
+        view = machines(*bindings)(per)
+        assert told(view, spec(ref(per), used_terms=["장비"]), f"{name}는?") == NAME
+    each = count("n") | {"aggregation": "count_distinct", "column": "machine_id"}
+    per = definition("a5", "재작업 시간당 장비", hours("시간", REWORK), each)
+    view = machines()(per)
+    assert told(view, spec(ref(per), used_terms=["장비"]), "재작업 시간당 장비는?") == NAME
+
+
+def test_a_ratio_counts_over_what_it_is_divided_by():
+    """The hours of rework per machine are of machines; the machines per hour of it are not
+    counted over them, nor is what one number less another is, where one is not."""
+    each = count("n") | {"aggregation": "count_distinct", "column": "machine_id"}
+    of_rework = hours("시간", REWORK)
+    view = machines(MACHINES, THEIR_REPAIRS)
+    for figures, op, answer in (
+        ((of_rework, each), "ratio", 1.0),
+        ((each, of_rework), "ratio", NAME),
+        ((of_rework, each), "difference", NAME),
     ):
-        tyres = definition("a1", name, count(label, TYRE))
-        view = world(tyres, terms=of_term(LONG))
-        assert figure(view, spec(ref(tyres), **SAID), f"{name}는?") == answer
+        number = definition("a5", "장비 지표", *figures, op=op)
+        asked = spec(ref(number), used_terms=["장비"])
+        assert figure(view(number), asked, "장비 지표는?") == answer
 
 
 @pytest.mark.parametrize(
@@ -319,16 +489,26 @@ def test_one_figure_called_by_the_term_alone_and_counted_by_another_column_is_as
         # All there are, or those with a value in a column: the person's word says which.
         (count("n"), 7),
         (count("n") | {"column": "hours"}, 7),
-        # By the same column: of 4 hours or less, those of 2 or more.
-        (count("n", cond("hours", "<=", "4")), 4),
+        # Those of an hour or more, which the person's of 2 or more are some of.
+        (count("n", cond("hours", ">=", "1")), 7),
+        # Of 4 hours or less, not all the person's are: 4 is the number of neither.
+        (count("n", cond("hours", "<=", "4")), NAME),
         # 3 for a tyre and 1 for any other is a choice of rows as well.
         (of("sum", where(TYRE, n(3), n(1))), NAME),
+        # How many machines there are repairs of, and the person's alone: 3.
+        (count("n") | {"aggregation": "count_distinct", "column": "machine_id"}, 3),
+        # What the hours of all there are, their average, the most and the last are of is not said.
+        (hours("h"), NAME),
+        (AVERAGE, NAME),
+        (hours("h") | {"aggregation": "max"}, NAME),
+        (hours("h") | {"aggregation": "last", "by": "day"}, NAME),
     ],
 )
-def test_one_figure_called_by_the_term_alone_is_of_it_where_no_other_column_says_so(works, answer):
-    works = definition("a1", "재작업 합계", works)
-    view = world(works, terms=of_term(LONG))
-    assert figure(view, spec(ref(works), **SAID), "재작업 합계는?") == answer
+def test_one_figure_is_of_the_term_where_the_persons_are_some_of_what_it_counts(works, answer):
+    for name in ("재작업 합계", "재작업 지표"):
+        one = definition("a1", name, works)
+        view = world(one, terms=of_term(LONG))
+        assert figure(view, spec(ref(one), **SAID), f"{name}는?") == answer
 
 
 @pytest.mark.parametrize("own", [(LONG,), (REWORK, OIL), (cond("rework", "=", "N"),)])
@@ -354,6 +534,12 @@ def test_a_term_whose_condition_is_written_too_is_not_asked_of():
     assert figure(view, spec(ref(RATE), **SAID, **upto), ALONE) == 1 / 3
     for other in (cond("hours", ">=", "1"), L1):
         assert told(view, spec(ref(RATE), **SAID, filters=[other]), ALONE) == NAME
+    # Of those of oil or reworked, those of tyres or reworked are the reworked; of all, not.
+    rate = definition(
+        "a4", "재작업 지표", count("a", {"any_of": [REWORK, OIL]}), count("b"), op="difference"
+    )
+    asked = spec(ref(rate, **SAID, filters=[{"any_of": [REWORK, TYRE]}]))
+    assert told(world(rate), asked, "재작업 지표는?") == NAME
 
 
 def test_asked_which_the_writer_leaves_the_term_out_or_writes_its_condition():
@@ -488,9 +674,46 @@ def test_of_a_question_that_does_not_say_the_name_it_is_a_word_of_the_name_all_t
             spec(ref(by_name, **SAID), count("전체 건수")),
         ):
             assert figure(view, asked, question) == answer
-    # Said of the rows of the one figure there is, it is a condition as any.
+    # Nor is what it does not say read as a condition where the rows are said to be of it.
     view = world(RATE, terms=of_term(LONG))
-    assert figure(view, spec(ref(RATE), **SAID), "재작업만 보면?") == pytest.approx(1 / 7, abs=5e-4)
+    assert figure(view, spec(ref(RATE), **SAID), "재작업만 보면?") == NAME
+
+
+@pytest.mark.parametrize(
+    "question", ["라인별 재작업 비중은?", "재작업이 몇 퍼센트인지 라인별로 보여줘"]
+)
+def test_asked_after_it_by_other_words_what_it_counts_by_is_its_own(question):
+    """The document's reworks are some of the person's: of each line's repairs the document's
+    rate (0.4 and 0), as where its name is said, and what the term says of a figure beside."""
+    view = world(RATE, terms=of_term(WIDER))
+    for asked in (spec(ref(RATE), **SAID), spec(ref(RATE, **SAID))):
+        by_line = asked.model_copy(
+            update={"dimensions": spec(count("n"), dimensions=LINES).dimensions}
+        )
+        assert [row[:2] for row in told(view, by_line, question)] == [("L1", 0.4), ("L2", 0.0)]
+    [row] = told(view, spec(ref(RATE), count("재작업 건수"), **SAID), question)
+    assert row[:2] == (0.25, 2)
+    assert told(view, spec(ref(RATE), count("건수"), **SAID), question) == BESIDE
+
+
+def test_a_term_is_the_definitions_own_by_where_the_question_says_it():
+    """2 less 8, where the term is said in the name alone, or beside it of a figure that is of
+    it, or the question says it and no name. Of the rows it would be 2 less 2: it is asked,
+    where they are said to be, and where the question says no such thing."""
+    less = definition("b3", "재작업 차이", count("a", REWORK), count("b"), op="difference")
+    # A name that no text is of says nothing.
+    view = world(less, terms=[concept("재작업", REWORK, synonyms=["(%)"])])
+    beside = [hours("재작업 시간"), AVERAGE]
+    for question, others, answer in (
+        ("재작업 차이는?", [], -6),
+        ("재작업 건의 재작업 차이는?", [], UNSETTLED),
+        ("재작업 차이와 재작업 건의 시간과 평균 시간은?", beside, -6),
+        ("재작업 건의 재작업 차이와 평균 시간은?", beside[1:], UNSETTLED),
+        ("재작업이 얼마나 다른지?", [], -6),
+        ("그 값은?", [], UNSETTLED),
+    ):
+        found = told(view, spec(ref(less, **SAID), *others), question)
+        assert (found if answer == UNSETTLED else found[0][0]) == answer, question
 
 
 def test_one_figure_of_several_not_known_is_enough_to_ask():
@@ -552,12 +775,18 @@ def test_another_definition_beside_is_a_figure_beside():
     assert told(view, spec(ref(RATE), ref(TYRES, "타이어비중"), **SAID), question) == BESIDE
     [row] = told(view, spec(ref(RATE), ref(TYRES, "재작업 중 타이어비중"), **SAID), question)
     assert row[:2] == (0.25, 0.5)
-    # Its own name says the term, and its calculation does not hold it.
-    per = definition("a5", "재작업 건당 시간", hours("h"), count("n"))
-    [row] = told(
-        world(RATE, per), spec(ref(RATE), ref(per, "y"), **SAID), "재작업률과 재작업 건당 시간은?"
+    # Its own name says the term, and its calculation does not hold it: the hours of a rework
+    # where it calls what it counts so, else it is asked.
+    asked, question = (
+        spec(ref(RATE), ref(PER_REPAIR, "y"), **SAID),
+        "재작업률과 재작업 건당 시간은?",
     )
-    assert row[:2] == (0.25, 1.5)
+    for label, answer in (("n", NAME), ("재작업 건수", (0.25, 1.5))):
+        per = definition("67", "재작업 건당 시간", hours("h"), count(label))
+        found = told(world(RATE, per), asked, question)
+        assert (found if answer == NAME else found[0][:2]) == answer
+    # Asked by no name, whether it is said of the rows of the second is not known.
+    assert told(world(RATE, per), asked, "재작업만 보면?") == BESIDE
     # Both hold it: each is as the document counts it.
     [row] = told(
         world(RATE, PER_REWORK),

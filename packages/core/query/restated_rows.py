@@ -20,19 +20,29 @@ average of 1 where reworked, else 0, is the count of the reworked over the count
    read by what the calculation counts of its rows (`_Reader.part`). Where a figure counts rows
    of the term alone, and another does not, it is the definition's own: the name says what the
    document defined, not a second condition. Where every figure does, it takes nothing away,
-   and stays. Where none does, the calculation does not say what the person defined: it may be
-   what the document counts by another column ("신규 고객 비율", by the day they joined), and it
-   is sent back, unless a condition written beside it holds them to its rows. It narrows, as
-   any condition does, where the figures count no rows apart, or one that counts all there are
-   is called by it, outside of the definition's name ("고객", no test account, of "고객당
-   반품액" over the "고객 수"): a condition it had might be what the document means by the word.
-   But where a figure is called by the term alone and counted by other columns ("신규 고객 수",
-   by the day they joined), both conditions would give the number of neither.
-   All by the names a definition and a term go by, in any language, and no other words. Said
-   outside of the name too, a term is of the figure beside that is called by it, or held to it
-   ("the rework rate, and the hours of a rework"), and the definition reads it by its name
-   still. Where no figure is, or the question names no definition (a follow-up), it is read as
-   any condition is, but one the calculation does not say is sent back here too.
+   and stays. Where none does, the document and the person may mean two things by one word
+   ("신규 고객 비율", by the day they joined and by a flag), and both conditions together would
+   give the number of neither. It narrows, as any condition does, only where these are the
+   person's own number (the rows the document counts are all of one condition, and the person's
+   some of them: "신규 고객 수" with the test accounts, and without), or where what the
+   calculation counts over (of a ratio, what it is divided by; of any other number, each of its
+   figures) is all there are, by no condition, of what the term calls:
+   - by the knowledge: a row of the table, or what is counted once each, is an instance of the
+     concept that goes by the term, as the rows the person's are some of are ("고객", no test
+     account, of "고객 이탈률" over the rows of the customers, and of "고객당 반품액");
+   - by the document: a count of the rows the person's are some of, or of their keys, is called
+     so ("전체 고객 수"). One whose label only speaks of it is not ("전체 건수(신규 고객
+     포함)"), nor is a sum.
+   Else it is sent back, unless a condition written beside it holds the figures to its rows. A
+   condition the document counts over by may be what it means by the word ("총 고객 수", of
+   those who bought), or may not ("VIP 고객 수"): that is the writer's to read. So it is where
+   any figure so chosen is called by the term alone.
+   All by the names a definition, a concept and a term go by, in any language, and no other
+   words. Said outside of the name too, a term is of the figure beside that is called by it, or
+   held to it ("the rework rate, and the hours of a rework"), and the definition reads it by
+   its name still. Where no figure is, it is read as any condition is, but one the calculation
+   does not say is sent back here too; and one it counts by already is its own in a question
+   that names no definition (a follow-up: "and the share of reworks by line?").
 2. A condition that reads a column the figures are told apart by is compared by the kinds of
    rows the knowledge says there may be (`_Reader.always`): each value of each column the
    conditions tell apart. Where the definition is a share (the ratio of one count, or sum, on
@@ -77,9 +87,10 @@ from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
 from typing import Any, Literal, get_args
 
 from core.analysis.interpret import Aggregation
-from core.knowledge.document_definitions import called, concept_names, named, said_at
+from core.knowledge.document_definitions import called, concept_names, named, said_at, stem
 from core.knowledge.labels import labelled, note_names
 from core.knowledge.model import (
+    Concept,
     DefinitionCondition,
     KnowledgeSnapshot,
     TableKnowledge,
@@ -207,8 +218,9 @@ _TOLD = {
     ),
     NAME: (
         f"[{NAME}] 자료가 정한 계산의 이름에 든 용어를 그 계산에 걸었는데, 정의의 계산에는 이 "
-        "조건이 없고 다른 조건으로 행을 고릅니다. 정의의 이름일 뿐인지, 그 조건인 행만 세라는 "
-        "것인지 정할 수 없습니다:\n{said}\n정의 그대로의 수를 묻는 질문이면 그 용어를 빼세요. "
+        "조건이 없고, 세는 대상이 그 용어라는 근거도 없습니다. 정의의 이름일 뿐인지, 그 조건인 "
+        "행만 세라는 것인지 정할 수 없습니다:\n{said}\n정의 그대로의 수를 묻는 질문이면 그 용어를 "
+        "빼세요. "
         "질문 전체에 쓴 용어이면 거기서 빼고, 그 용어의 행만 세는 옆 수치의 used_terms에 쓰세요. "
         "그 조건인 행만 세는 질문이면 용어를 그대로 두고 그 조건을 filters에도 쓰세요. 질문이 "
         "어느 쪽인지 말하지 않으면 clarify로 물어보세요."
@@ -588,15 +600,17 @@ class _Figure:
     them, the conditions it counts them on, and how many times each (`times`, of the first
     rows it is of; None: by a number of its own). `every`: whether that is all there are, by
     no condition. `apart`: those of its conditions not every figure of the definition has.
-    `label`: what the definition calls it, a figure of its own."""
+    `label`: what the definition calls it, a figure of its own. `thing`: the column whose values
+    it counts once each (None: those of an expression)."""
 
     start: str
-    counts: Hashable
+    counts: tuple[Hashable, str]
     own: tuple[Rows, ...]
     times: tuple[tuple[Rows, Decimal | None], ...]
     every: bool = False
     apart: tuple[Rows, ...] = ()
     label: str = ""
+    thing: tuple[str, str | None] | None = None
 
 
 @dataclass(frozen=True, eq=False)
@@ -684,6 +698,23 @@ def _figures(number: _Number | _Figure) -> list[_Figure]:
     if isinstance(number, _Figure):
         return [number]
     return list(dict.fromkeys(f for x in number.of for f in _figures(x)))
+
+
+def _above(number: _Number | _Figure) -> list[_Figure]:
+    """The figures above the line of a number."""
+    if isinstance(number, _Figure):
+        return [number]
+    of = number.of[:1] if number.op == "ratio" else number.of
+    return [f for x in of for f in _above(x)]
+
+
+def _over(number: _Number | _Figure) -> list[_Figure]:
+    """The figures a number is counted over: those a ratio is divided by, every one of a number
+    divided by none ("the hours of rework, less those of repair")."""
+    if isinstance(number, _Figure):
+        return [number]
+    below = [f for x in number.of[1:] for f in _above(x)] if number.op == "ratio" else []
+    return below or [f for x in number.of for f in _over(x)]
 
 
 def _counted(f: _Figure, kind: Kind) -> Decimal | None:
@@ -960,6 +991,8 @@ class _Reader:
                 return of_column
         text = "" if e is None else e.model_dump_json(exclude_none=True)
         as_written = figure((m.aggregation, text, m.denominator_scope))
+        if m.aggregation == "count_distinct":
+            as_written.thing = (start, m.column)
         if e is None or m.aggregation not in _OF_NUMBERS:
             return as_written
 
@@ -1013,11 +1046,6 @@ class _Reader:
         """Whether `said` reads a column the figures are told apart by."""
         return any(_meet(_columns(self.every([said], f.start)), _columns(f.apart)) for f in figures)
 
-    def _read_with(self, said: _Said, f: _Figure) -> bool:
-        """Whether `said` reads a column a figure's rows are chosen by."""
-        by = _columns([*f.own, *(rows for rows, _ in f.times)])
-        return _meet(_columns(self.every([said], f.start)), by)
-
     def counted_already(self, said: _Said, own: Sequence[Rows], start: str) -> bool:
         """Whether every row counted on `own` is of `said`."""
         rows = self.every([said], start)
@@ -1060,18 +1088,64 @@ class _Reader:
         within = self._within(said, figures)
         if any(within):
             return "all" if all(within) else "some"
-        # Rows chosen by other columns and called by the concept alone are what the document
-        # calls so, and the person does not. All there are, called so, are of the person's; any
-        # condition else of a figure called so might be what the document means by the word.
-        its = not any(
-            names.is_of(f.label, term, d if len(figures) == 1 else None)
-            and not (f.every or self._read_with(said, f))
-            for f in figures
-        ) and (
-            not any(f.apart for f in figures)
-            or any(f.every and names.labelled(f.label, term, d) for f in figures)
+        if all(self._within(said, figures, beside)):
+            return "none"
+        # The table whose rows the person's are some of.
+        its = whole_of(self.snapshot, term).table
+        # Of the rows of it the document counts, all by one condition, those the person means
+        # alone are the person's number.
+        if not any(f.apart for f in figures) and all(
+            f.start == its and self._narrower(said, f) for f in figures
+        ):
+            return "none"
+        # Rows it chooses and calls by the concept alone are what the document means by it.
+        another = any(not f.every and names.is_of(f.label, term) for f in figures)
+        return "none" if not another and self._counted_over(d, term, its, names) else "either"
+
+    def _narrower(self, said: _Said, f: _Figure) -> bool:
+        """Whether every row of `said` is one the figure counts, each as many times, by a
+        condition of its own; or by none, of a count: what a sum, or an average, of all there
+        are is of, it does not say."""
+        if len(f.times) > 1 or (f.every and f.counts[0] != _ROWS and f.thing is None):
+            return False
+        rows = self.every([said], f.start)
+        return bool(
+            self.always(
+                lambda kind: not _keep_all(rows, kind) or _keep_all(f.own, kind), f.own, rows
+            )
         )
-        return "none" if its or all(self._within(said, figures, beside)) else "either"
+
+    def _counted_over(
+        self, d: HeldDefinition, term: TermKnowledge, its: str | None, names: NamesSaid
+    ) -> bool:
+        """Whether the knowledge, or the document, says that what the calculation counts over
+        is all there are of what the term, some of the rows of `its`, calls (module doc, 1)."""
+        number = self.number(d)
+        whole = isinstance(number, _Figure)
+        bindings = [
+            b
+            for c in names.concepts(term)
+            if any(b.identity and b.table == its for b in c.bindings)
+            for b in c.bindings
+        ]
+        instances = {b.table for b in bindings if b.identity}
+        named = {(b.table, b.columns[0]) for b in bindings if len(b.columns) == 1}
+        keys = {
+            (j.child_table, j.pairs[0][0])
+            for j in self.snapshot.joins
+            if j.parent_table == its and len(j.pairs) == 1
+        }
+
+        def called(f: _Figure) -> bool:
+            """Whether a figure is of all there are, by no condition, of what the term calls."""
+            counted = f.start == its if f.counts[0] == _ROWS else f.thing in keys
+            return f.every and (
+                f.start in instances
+                or f.thing in named
+                or (counted and names.calls(f.label, term, d, whole))
+            )
+
+        return all(map(called, _over(number)))
 
     # In words.
 
@@ -1360,14 +1434,16 @@ def _beside(reader: _Reader, d: HeldDefinition, beside: list[_Said], wide: list[
 # The definitions' names in the question.
 
 
-def _says(text: str, words: Iterable[str]) -> bool:
-    """Whether `text` holds one of `words`, spaces and hyphens aside: one of Latin letters
-    where a word of the text begins ("rework" in "reworked", "CR" not in "increase"), any
-    other anywhere (a name follows any word in a language written without spaces)."""
+def _says(text: str, words: Iterable[str], *, last: bool = False) -> bool:
+    """Whether `text` holds one of `words` (`last`: ends with it), spaces and hyphens aside: one
+    of Latin letters where a word of the text begins ("rework" in "reworked", "CR" not in
+    "increase"), any other anywhere (a name follows any word in a language written without
+    spaces)."""
     said = _norm(text)
     for word in words:
         letters = r"[\s\-]*".join(re.escape(c) for c in _norm(word) if c.isalnum())
-        if letters and re.search(f"(?<![a-z0-9]){letters}" if word.isascii() else letters, said):
+        pattern = (r"(?<![a-z0-9])" if word.isascii() else "") + letters
+        if letters and re.search(pattern + (r"\s*$" if last else ""), said):
             return True
     return False
 
@@ -1442,23 +1518,39 @@ class NamesSaid:
         """Whether the question says `term` outside of the definitions' names."""
         return any(_says(piece, _words(term)) for piece in self._rest)
 
+    def says(self, d: HeldDefinition) -> bool:
+        """Whether the question says a name of `d`."""
+        return d.id in self._named
+
+    def concepts(self, term: TermKnowledge) -> list[Concept]:
+        """The concepts of the knowledge that go by `term`, by a name no other one has."""
+        return [
+            c
+            for c in self._snapshot.concepts
+            if any(named(word, name) for word in _words(term) for name in self._concepts[c.name])
+        ]
+
     def holds(self, d: HeldDefinition, term: TermKnowledge) -> bool:
         """Whether a name of `d` says `term`, said by the question or not."""
         names = [*self._names[d.id], *self._named.get(d.id, ())]
         return any(_says(name, _words(term)) for name in names)
 
-    def is_of(self, label: str, term: TermKnowledge, d: HeldDefinition | None) -> bool:
-        """Whether a figure's label, or a name of the definition it is all of (`d`), is `term`
-        itself, with no more than a count's ending."""
-        names = [label, *(self._names[d.id] if d is not None else ())]
-        forms = [form for name in names for form in word_forms(name)]
-        return any(named(word, form) for word in _words(term) for form in forms)
+    def is_of(self, label: str, term: TermKnowledge) -> bool:
+        """Whether a figure's label is `term` itself, with no more than a count's ending."""
+        return any(named(word, form) for word in _words(term) for form in word_forms(label))
 
-    def labelled(self, label: str, term: TermKnowledge, d: HeldDefinition | None = None) -> bool:
-        """Whether a figure's label says `term`, outside of the definitions' names: of a figure
-        of `d`, of its names."""
-        names = self._names if d is None else {d.id: self._names[d.id]}
-        _, rest = self._cut(names, [label], exact=True)
+    def calls(self, label: str, term: TermKnowledge, d: HeldDefinition, whole: bool) -> bool:
+        """Whether a figure of `d` is called by `term` or by a word more before it: its label
+        ends with the term, or with it and a count's ending ("전체 고객 수"). What a bracket adds
+        is not what it is called, nor is the definition's name, but of its one figure (`whole`)."""
+        _, rest = self._cut({d.id: self._names[d.id]}, [label], exact=True)
+        texts = [_norm(x).partition("(")[0] for x in (*rest, *(self._names[d.id] if whole else ()))]
+        return any(_says(x, _words(term), last=True) for t in texts for x in (t, stem(t.strip())))
+
+    def labelled(self, label: str, term: TermKnowledge) -> bool:
+        """Whether the label of a figure of the spec says `term`, outside of the definitions'
+        names."""
+        _, rest = self._cut(self._names, [label], exact=True)
         return any(_says(piece, _words(term)) for piece in rest)
 
 
@@ -1570,14 +1662,15 @@ def rows_read(
         """What a term is of the calculation it is a word of the name of; None where it is
         read as any condition is."""
         d, term = asked[i], reader.term(x)
-        near = [layer.measures[j] for j in others if j != i]
-        if term is None or not names.holds(d, term) or (names.beside(term) and not near):
+        if term is None or not names.holds(d, term):
             return None
-        part = reader.part(d, term, names, written(i))
-        if part == "either":
+        part, outside = reader.part(d, term, names, written(i)), names.beside(term)
+        # Asked of by no name, what the definition counts by already is what it is asked by.
+        if part == "either" or (part == "some" and outside and not names.says(d)):
             return part
         # Said beside the name too, it is said of a figure beside that is of it.
-        alone = not names.beside(term) or any(
+        near = [layer.measures[j] for j in others if j != i]
+        alone = not outside or any(
             names.labelled(m.label, term) or reader.of_already(m, x) for m in near
         )
         return part if alone and names.within(term, d) else None

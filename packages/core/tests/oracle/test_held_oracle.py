@@ -417,10 +417,11 @@ def test_a_condition_in_a_figures_number_is_read_as_one_beside_the_figure():
 
 
 def test_a_term_said_in_a_calculations_name_is_read_by_the_rows_it_counts():
-    """The definition's own where some of what it counts is of the term, kept where all is, and
-    where none is, a condition as any if the document calls what it counts so, else asked; off
-    the whole question, kept by the figures called by it, or asked; said outside of the name,
-    of the figure beside that is of it (oracle/said_rows.said_as_named)."""
+    """The definition's own where some of what it counts is of the term, kept where all is. Where
+    none is, a condition as any if the person's rows are some of those of one condition it
+    counts, or if what it counts over is all there are of what the knowledge or the document
+    calls so, else asked. Off the whole question, kept by the figures called by it, or asked;
+    said outside of the name, of the figure beside that is of it (said_rows.said_as_named)."""
     kinds: Counter = Counter()
     codes: Counter = Counter()
     shapes: Counter = Counter()

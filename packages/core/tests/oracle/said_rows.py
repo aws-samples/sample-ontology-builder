@@ -372,7 +372,11 @@ class Calculation:
         self.op = _made_by(d.measures[-1].derive)
         self._asked = [Rows(snapshot, m.table, [], said) for m in counted]
         self._kept = [list(map(of.kept, said)) for of in self._asked]
-        self._of_one = [self._one_of(snapshot, m, said) for m in counted]
+        # Held to one number by its own conditions, it is not what is said that makes it one.
+        self._of_one = [
+            self._one_of(snapshot, m, said) if self._one_of(snapshot, m, x) is None else None
+            for m, x in zip(counted, own, strict=True)
+        ]
         rows_of = [m.model_copy(update={"aggregation": "count", "column": None}) for m in counted]
         self._rows_of = [
             str(m.model_dump(exclude={"label", "filters", "rows_in"})) for m in rows_of
@@ -613,15 +617,25 @@ def said_read[Q: (QuerySpec, InnerQuery)](
 
 @dataclass(frozen=True)
 class Named:
-    """A concept people defined, by its word and the rows it is of; whether the question says it
-    outside of the names of the calculations it asks, and which of these it names; and each of
-    them with the conditions of its figures beside them (`beside`), wherever it writes them."""
+    """A concept people defined, by its word, the table `of` whose rows it is some of, and
+    which; whether the question says it outside of the names of the calculations it asks, and
+    which of these it names; each of them with the conditions of its figures beside them
+    (`beside`), wherever it writes them; and what the knowledge calls by the word: the tables a
+    row of which is one, and the columns that name one (`rows`, `keys`)."""
 
     word: str
+    of: str
     said: tuple[Condition, ...]
     outside: bool
     asked: frozenset[str]
     beside: Mapping[str, HeldDefinition]
+    rows: frozenset[str] = frozenset()
+    keys: frozenset[tuple[str, str]] = frozenset()
+
+
+def _counted(label: str) -> str:
+    """A label without the count it ends with."""
+    return label.strip().removesuffix("건수").strip()
 
 
 def said_as_named(
@@ -653,29 +667,48 @@ def said_as_named(
         within = [not f.left(f.own) & ~f.said[0].rows for f in it.figures]
         if any(within):
             return "all" if all(within) else "some"
-        # What the document calls each figure, or all of them where they are one. One number of
-        # two sets of rows calls neither.
-        labels = [{m.label} for m in d.measures if m.derive is None]
+        if all(not f.left([*f.own, *f.said[1:]]) & ~f.said[0].rows for f in it.figures):
+            return "no"
+        parts = [m for m in named.beside[d.id].measures if m.derive is None]
+        # The person's own number: a count, or what is counted by a condition, of that table's
+        # rows, all on one, where the term's are some of them.
+        if not any(f.apart for f in it.figures) and all(
+            m.table == named.of
+            and (f.own or m.aggregation in ("count", "count_distinct"))
+            and not f.said[0].rows & ~f.left(f.own)
+            for f, m in zip(it.figures, parts, strict=True)
+        ):
+            return "no"
+        # What the document calls each figure; one number of two sets of rows calls neither.
+        labels = [m.label for m in d.measures if m.derive is None]
         if len(labels) != len(it.figures):
-            labels = [set() for _ in it.figures]
-        elif len(labels) == 1:
-            labels[0].add(d.term)
-        # Never the term's where the word itself is counted by columns no condition of it reads.
-        told = not any(
-            f.own
-            and named.word in {x.removesuffix("건수").strip() for x in names}
-            and not _read_with(f.said[:1], f.own)
-            for f, names in zip(it.figures, labels, strict=True)
-        )
-        if any(f.apart for f in it.figures):
-            # Of rows told apart, where all there are, none of them chosen, are called so (the
-            # customers of "a customer's refunds").
-            told = told and any(
-                not f.own and any(says(x, d.term) for x in names)
-                for f, names in zip(it.figures, labels, strict=True)
+            labels = [""] * len(it.figures)
+        if any(
+            f.own and _counted(x) == named.word for f, x in zip(it.figures, labels, strict=True)
+        ):
+            return "which"
+        names_ = [d.term] if len(it.figures) == 1 else []
+
+        def all_there_are(f: _Figure, m: Measure, label: str) -> bool:
+            """Whether a figure is of all there are, by no condition, of what the word calls."""
+            if f.own:
+                return False
+            once = m.aggregation == "count_distinct"
+            if named.of in named.rows and (
+                m.table in named.rows or (once and (m.table, m.column) in named.keys)
+            ):
+                return True
+            leads = any(
+                (j.child_table, j.pairs[0][0], j.parent_table) == (m.table, m.column, named.of)
+                for j in snapshot.joins
             )
-        held_to = [not f.left([*f.own, *f.said[1:]]) & ~f.said[0].rows for f in it.figures]
-        return "no" if told or all(held_to) else "which"
+            if not ((once and leads) or (m.aggregation == "count" and m.table == named.of)):
+                return False
+            pieces = [*label.replace(d.term, "|").split("|"), *names_]
+            return any(_counted(x.partition("(")[0]).endswith(named.word) for x in pieces)
+
+        over = [*zip(it.figures, parts, labels, strict=True)][1 if it.op == "ratio" else 0 :]
+        return "no" if all(all_there_are(*x) for x in over) else "which"
 
     def of_it(i: int, whole: Sequence[Said] = ()) -> bool:
         """Whether a figure's rows are the term's by what is written of them, and of the whole
@@ -695,13 +728,15 @@ def said_as_named(
         """What the word is of the calculation as a word of its name; "" where it is said of
         the rows as any condition is."""
         others = [j for j, m in enumerate(measures) if j != i and m.derive is None]
-        if named.word not in calculated[i].term or (named.outside and not others):
+        if named.word not in calculated[i].term:
             return ""
-        found = rows_of(i)
-        # Said outside of the name of a figure beside that is of it, it is said of that one.
+        found, by_name = rows_of(i), calculated[i].id in named.asked
+        # Said outside of the name, it is what the calculation counts by where nothing names it.
+        if found == "which" or (found == "some" and named.outside and not by_name):
+            return found
+        # Said so of a figure beside that is of it, it is said of that one.
         of_another = any(says(measures[j].label, *names) or of_it(j) for j in others)
-        by_name = calculated[i].id in named.asked and (not named.outside or of_another)
-        return found if by_name or found == "which" else ""
+        return found if by_name and (not named.outside or of_another) else ""
 
     alone = {i: found for i in calculated if (found := part(i))}
 

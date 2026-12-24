@@ -20,6 +20,7 @@ from test_restated_rows import (
     TYRE,
     UNSETTLED,
     answered,
+    concept,
     cond,
     count,
     figure,
@@ -31,6 +32,8 @@ from test_restated_rows import (
 )
 
 from core.query.held import HeldDefinition
+
+NAME = "held.name_unsettled"
 
 
 def by(op, left, right):
@@ -46,9 +49,17 @@ A, B, C, D = ({"measure": i} for i in range(4))
 SHARE = by("/", A, B)
 
 
+def first_read(formula):
+    if "measure" in formula:
+        return formula["measure"]
+    places = (first_read(formula[x]) for x in ("left", "right") if x in formula)
+    return next((x for x in places if x is not None), None)
+
+
 def computed(name, word, formula, *figures):
-    """A document's calculation: a formula of its figures, the first it reads the first."""
-    own = {"derive": {"op": "formula", "of": 0, "formula": formula}, "label": word}
+    """A document's calculation: a formula of its figures."""
+    derive = {"op": "formula", "of": first_read(formula), "formula": formula}
+    own = {"derive": derive, "label": word}
     return HeldDefinition(
         id=f"doc:{name:0>8}",
         term=word,
@@ -108,6 +119,33 @@ def test_a_rate_times_100_is_read_as_the_rate_is(formula):
 
 
 # Of the 8 repairs 2 are reworks, 3 take 5 hours or more; 18 hours are of tyres, 14 of oil.
+@pytest.mark.parametrize(
+    ("formula", "answer"),
+    [
+        # What a number is counted over is what it is divided by, times 100 or not, of 1 less it
+        # and of what is added to it: all the repairs, of which the person's 6 are done.
+        (SHARE, 2 / 6),
+        (by("*", SHARE, 100), 200 / 6),
+        (by("-", 1, SHARE), 4 / 6),
+        (by("/", A, by("+", 1, B)), 2 / 7),
+        (by("/", A, by("/", B, A)), 4 / 6),
+        (by("+", SHARE, by("/", 1, B)), 3 / 6),
+        # The repairs per rework, and one figure less the other, are over the reworks too.
+        (by("/", B, A), NAME),
+        (by("/", 1, SHARE), NAME),
+        (by("-", B, A), NAME),
+        (by("+", SHARE, A), NAME),
+        (by("/", A, by("/", 1, B)), NAME),
+    ],
+)
+def test_a_term_the_calculation_does_not_say_is_read_by_what_it_is_counted_over(formula, answer):
+    held = computed("e", "수리 지표", formula, count("재작업", REWORK), count("전체 수리 건수"))
+    view = world(held, terms=[concept("수리", DONE)])
+    for asked in (spec(ref(held), used_terms=["수리"]), spec(ref(held, used_terms=["수리"]))):
+        found = figure(view, asked, "수리 지표는?")
+        assert found == (answer if answer == NAME else pytest.approx(answer, abs=1e-3))
+
+
 KEPT = percent(by("-", 1, SHARE), "정상률")
 OVER = percent(by("/", 1, SHARE), "건당재작업의역수")
 MEAN = computed(

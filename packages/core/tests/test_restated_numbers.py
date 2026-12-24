@@ -36,6 +36,7 @@ from test_restated_rows import (
 from core.query.held import HeldDefinition
 from core.query.spec import Measure
 
+NAME = "held.name_unsettled"
 T = "plant.repairs"
 HOURS = {"column": {"table": T, "column": "hours"}}
 
@@ -403,15 +404,15 @@ def test_a_column_of_0_and_1_is_counted_by_its_1(held, rows):
 )
 def test_a_column_no_value_is_known_of_is_one_number_where_it_is_held_to_one(held, known, rows):
     """It may be a flag, 1 where late, and that the calculation's own condition: held to it, it
-    is 1 whatever the data hold."""
+    is 1 whatever the data hold. The term is no more known to be of what it counts over."""
     unknown = LATE.model_copy(update={"values": [], **known})
     view = with_late(held, unknown, rows, concept("지각", cond("late", "=", "1")))
     for given in ([cond("late", "=", "1")], [L1, cond("late", "=", "1")]):
         for asked in (spec(ref(held, filters=given)), spec(ref(held), filters=given)):
             assert figure(view, asked, "지각률은?", LATES) == CONSTANT
     for asked in (spec(ref(held, used_terms=["지각"])), spec(ref(held), used_terms=["지각"])):
-        assert figure(view, asked, "지각률은?", LATES) == CONSTANT
-        assert figure(view, asked, "그 값은?", LATES) == CONSTANT
+        assert figure(view, asked, "지각률은?", LATES) == NAME
+        assert figure(view, asked, "그 값은?", LATES) == NAME
     # Of more than one number of it, what is left is as the data hold.
     some = spec(ref(held, filters=[cond("late", "in", ["1", "2"]), L1]))
     assert figure(view, some, "지각률은?", LATES) == 1
