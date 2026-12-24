@@ -54,7 +54,11 @@ def grounded_options(
 
 
 def term_from_assumption(
-    assumed: AssumedTerm, snapshot: KnowledgeSnapshot, *, source: str, added_by: str
+    assumed: AssumedTerm,
+    snapshot: KnowledgeSnapshot,
+    *,
+    source: str,
+    added_by: str,
 ) -> TermKnowledge:
     return TermKnowledge(
         term=assumed.term,
@@ -85,6 +89,7 @@ def term_from_option(
             else None
         ),
         held=_picked_held(option, clarification.term, source),
+        documents=option.documents,
     )
 
 
@@ -292,4 +297,6 @@ def term_from_text(
         added_at=datetime.now(UTC),
         assumption=Assumption(offered=shown, agreed=agreed) if agreed or shown else None,
         held=held.model_dump(mode="json") if held is not None else None,
+        # Read with what was asked: a reply of "yes" is read as the sentence it says yes to.
+        documents=clarification.documents_shown(),
     )

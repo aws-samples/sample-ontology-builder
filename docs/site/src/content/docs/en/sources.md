@@ -241,6 +241,7 @@ Analysis runs with the confirmed descriptions
 - A specification (the group of declarations in the documentation that describes one dataset) is chosen for a file automatically only on name evidence and only when it leads every other candidate by 0.25 on a 0 to 2 score. Matching fields alone only propose.
 - While a review is pending for a new source, its first automatic analysis waits. The run pins the documentation revision (the documentation as it was confirmed) and the catalog it was confirmed against.
 - Confirmed descriptions and value labels are added to the copy of the catalog that the analysis interprets. The captured catalog is not changed. A key that the documentation declares is a join candidate that is still measured.
+- What is applied describes the source, so it is shown to everyone who may read the table, also to a member who was [not granted the document](./security.md#documents-are-granted-apart-from-the-data). Leave out in the review what those members should not read.
 - An unconfirmed declaration never becomes executable SQL or an access rule. For a source that is already in the knowledge, the analysis publishes a candidate version for review instead of replacing the active version (the one questions are answered on).
 
 ---

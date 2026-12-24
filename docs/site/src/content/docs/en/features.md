@@ -37,6 +37,7 @@ A project is the unit everything belongs to: its data sources, its documents, it
 - A project is created with a name, a description and its knowledge languages (the languages the names and descriptions of its knowledge are written in). The person who creates it is its owner
 - There are three roles, viewer, editor and owner, and they are per project. A viewer reads, asks questions and proposes knowledge changes. An editor also changes sources and knowledge, applies changes and runs evaluations. An owner also deletes the project or a source, lists the members and sets a viewer's data scope
 - An owner can keep a viewer to part of the data, and that part is the viewer's data scope: some tables, without some columns, or only some rows. The scope cuts the knowledge the model is shown and is checked on every SQL statement. Except for sources read through an Athena connector and S3 Tables, the AWS session that runs the query is also held to those tables by an STS session policy
+- Documents are granted apart from the data. A viewer kept to part of the data reads no document until an owner grants it. What the project's knowledge holds in that document's words (definitions, formulas, names) is left out of what the viewer sees and of what the model is given for the viewer's question
 - This release has no screen or API that adds another member to a project, so the only member the product records is the owner who created the project
 
 > Details: [Security](./security.md)
@@ -228,7 +229,7 @@ Knoria has a Model Context Protocol (MCP) server, so an agent outside the web ap
 - 21 tools (18 read-only tools, plus `ask`, `reply` and `cancel_question`) and 11 resource templates under `knoria://`
 - The remote endpoint is Streamable HTTP at `/api/mcp`, with an access token that Knoria issues after browser sign-in and consent
 - No tool runs SQL that an agent wrote, and no tool publishes knowledge, uploads files or changes memberships
-- Every call runs as the signed-in person. Project membership, role and data scope apply as they do in the web app
+- Every call runs as the signed-in person. Project membership, role, data scope and document access apply as they do in the web app
 
 > Details: [MCP](./mcp.md)
 

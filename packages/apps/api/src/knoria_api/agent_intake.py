@@ -3,7 +3,7 @@
 Not mounted on the public API. Remote MCP keeps its original routes and schemas.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -36,15 +36,20 @@ class TurnScoped:
     of that call (each page of a paged read, an ask, its polls) is answered within that one,
     so what the model is given was read within the scope the turn says it read within. A
     scope changed meanwhile is the next check's: narrowed, it stops the turn before the
-    model reads the result; widened, it is the one read within from there."""
+    model reads the result; widened, it is the one read within from there. Of a collection
+    granted, the turn records its name: which documents it holds is read as it is now."""
 
     def __init__(self, projects: ProjectRepository, turn: AgentTurn) -> None:
         self._projects, self._turn = projects, turn
 
     def scope_of(self, project_id: str, sub: str) -> DataScope:
-        if (project_id, sub) == (self._turn.project_id, self._turn.user):
-            return self._turn.scope.as_scope()
-        return self._projects.scope_of(project_id, sub)
+        if (project_id, sub) != (self._turn.project_id, self._turn.user):
+            return self._projects.scope_of(project_id, sub)
+        scope = self._turn.scope.as_scope()
+        if any(target.startswith("collection:") for target in scope.documents):
+            held = self._projects.scope_of(project_id, sub).collected
+            scope = replace(scope, collected=held)
+        return scope
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._projects, name)

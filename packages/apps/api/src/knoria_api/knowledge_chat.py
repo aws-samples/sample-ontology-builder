@@ -21,6 +21,8 @@ from application.knowledge.chat_store import (
 )
 from application.knowledge.impact_reading import impact_token
 from application.projects.access import Role, require, require_whole_data
+from application.projects.repository import ProjectRepository
+from application.questions.answer_scope import said_to
 from core.knowledge.proposal_identity import fingerprint
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.evaluation_review import ApplyReading, checked_evaluation
@@ -62,9 +64,16 @@ Chats = Annotated[ChatRepository, Depends(_chats)]
 Changes = Annotated[ChangeRepository, Depends(_changes)]
 
 
-def _mine(chats: ChatRepository, project_id: str, chat_id: str, user: str) -> KnowledgeChat:
+def _mine(
+    projects: ProjectRepository, chats: ChatRepository, project_id: str, chat_id: str, user: str
+) -> KnowledgeChat:
+    """The person's own conversation, while they may read all it was answered with."""
     chat = chats.get(project_id, chat_id)
-    if chat is None or chat.started_by != user:
+    if (
+        chat is None
+        or chat.started_by != user
+        or not said_to(chat.answered_within, projects.scope_of(project_id, user))
+    ):
         raise HTTPException(404, "대화를 찾을 수 없습니다.")
     return chat
 
@@ -74,7 +83,9 @@ def list_chats(
     project_id: str, principal: CurrentPrincipal, projects: ProjectRepo, chats: Chats
 ) -> ChatList:
     require(projects, project_id, principal.sub, Role.VIEWER)
-    return ChatList(chats=chats.list(project_id, principal.sub))
+    scope = projects.scope_of(project_id, principal.sub)
+    mine = chats.list(project_id, principal.sub)
+    return ChatList(chats=[chat for chat in mine if said_to(chat.answered_within, scope)])
 
 
 @router.get("/{chat_id}")
@@ -82,7 +93,7 @@ def get_chat(
     project_id: str, chat_id: str, principal: CurrentPrincipal, projects: ProjectRepo, chats: Chats
 ) -> KnowledgeChat:
     require(projects, project_id, principal.sub, Role.VIEWER)
-    return _mine(chats, project_id, chat_id, principal.sub)
+    return _mine(projects, chats, project_id, chat_id, principal.sub)
 
 
 def _proposal(chat: KnowledgeChat, index: int) -> tuple[ChatMessage, ChatProposal]:
@@ -123,7 +134,12 @@ def _new_set(
         author=user,
         base_version=chat.knowledge_version or 0,
         origin=f"chat:{chat.id}",
-    ).model_copy(update={"id": "chat-" + fingerprint([chat.project_id, chat.id, index])[:24]})
+    ).model_copy(
+        update={
+            "id": "chat-" + fingerprint([chat.project_id, chat.id, index])[:24],
+            "read_with": chat.read_with(index),
+        }
+    )
 
 
 def _recorded(
@@ -154,7 +170,7 @@ def accept_proposal(
     """Send the proposal for review: its new changes become a pending change set, the
     ones it replaces are withdrawn, and the ones it applies keep waiting."""
     _, role = require(projects, project_id, principal.sub, Role.VIEWER)
-    chat = _mine(chats, project_id, chat_id, principal.sub)
+    chat = _mine(projects, chats, project_id, chat_id, principal.sub)
     _, proposal = _proposal(chat, index)
     if proposal.decided:
         return chat
@@ -179,6 +195,7 @@ def accept_proposal(
             principal.sub,
             str(index),
             legacy=bool(proposal.applies or proposal.replaces),
+            read_with=change.read_with,
         )
     with decided(changes, withdrawn) as claims:
         for made in withdrawn:
@@ -213,7 +230,7 @@ def apply_proposal(
     """An editor applies the proposal as one new version: the waiting change sets it
     names, then its own changes; the ones it replaces are withdrawn."""
     _, role = require(projects, project_id, principal.sub, Role.EDITOR)
-    chat = _mine(chats, project_id, chat_id, principal.sub)
+    chat = _mine(projects, chats, project_id, chat_id, principal.sub)
     _, proposal = _proposal(chat, index)
     if proposal.decided:
         return chat

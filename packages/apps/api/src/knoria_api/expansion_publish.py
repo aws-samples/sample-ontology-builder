@@ -58,7 +58,7 @@ def publish(
     after = after.model_copy(
         update={"version": next_version(knowledge, project), "created_at": now}
     )
-    ledger = review.ledger(active, before) if active else evidence.carry(None, before)
+    ledger = review.kept(active, before) if active else evidence.carry(None, before)
     version = publish_version(
         request.app.state.artifacts,
         knowledge,
@@ -66,7 +66,7 @@ def publish(
         origin=",".join(f"change:{change.id}" for change in sets),
         applied="approved",
         replaces=active.version if active else None,
-        evidence=evidence.apply(ledger, before, effective, user),
+        evidence=evidence.apply(ledger, before, effective, user, lambda: review.waiting(project)),
         source_revision=source_revision,
     )
     request.app.state.published(project, version.version)

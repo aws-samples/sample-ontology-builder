@@ -62,7 +62,7 @@ from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cached_property, wraps
 from threading import Event, Lock
@@ -210,15 +210,23 @@ def reads_known(sql: str, now: KnowledgeSnapshot) -> bool:
     return reads_within(sql, relations(now), {t.id for t in now.tables})
 
 
+# A version of the knowledge as a person of a scope sees it (application.knowledge.views.
+# view_of, over the project's artifacts).
+View = Callable[[KnowledgeSnapshot, DataScope], KnowledgeSnapshot]
+
+
 def kept_case(
     question: Question,
     confirmed_by: str,
     confirmed_at: datetime,
     then: KnowledgeSnapshot | None,
     names: Relations,
+    view: View = visible,
+    collected: Mapping[str, str] | None = None,
 ) -> VerifiedQuery:
     """The case of a confirmed answer (module doc). `then`: the knowledge it was answered
-    on, whole; None (gone): an SQL example alone."""
+    on, whole; None (gone): an SQL example alone. `collected`: which documents the
+    collections granted its asker hold (DataScope.collected)."""
     found = question.answer
     assert found is not None and found.sql
     rev = answer_rev(question)
@@ -251,7 +259,9 @@ def kept_case(
     if then is None or not spec_kept(question):
         return case
     assert found.spec is not None
-    sql, _, error = compiled(_within(then, case), found.spec, request, day)
+    sql, _, error = compiled(
+        view(then, _answered_in(case, collected or {})), found.spec, request, day
+    )
     if error or not sql:
         log.info("verified_examples.uncompiled case=%s error=%s", case.id, error[:200])
         return case
@@ -261,18 +271,20 @@ def kept_case(
     return with_spec if len(stored_json(with_spec)) <= STORED_MOST else case
 
 
-def _of_everything(case: VerifiedQuery) -> bool:
-    """Whether the case was answered for a reader of all of the data (one kept before its
-    scope was is shown to such a reader alone: answer_scope.case_readable)."""
-    return case.answered_within is None or case.answered_within.as_scope() == EVERYTHING
+def _answered_in(case: VerifiedQuery, collected: Mapping[str, str]) -> DataScope:
+    """The scope the case was answered in, what its asker saw the knowledge within: all of
+    the data for one kept before its scope was, shown to a reader of all of it alone
+    (answer_scope.case_readable). A collection granted its asker is kept by its name: which
+    documents it holds is what `collected` says, those it does not are read by none."""
+    if case.answered_within is None:
+        return EVERYTHING
+    return replace(case.answered_within.as_scope(), collected=collected)
 
 
-def _within(snapshot: KnowledgeSnapshot, case: VerifiedQuery) -> KnowledgeSnapshot:
-    """The knowledge as the case's asker saw it: within the scope it was answered in."""
-    if _of_everything(case):
-        return snapshot
-    assert case.answered_within is not None
-    return visible(snapshot, case.answered_within.as_scope())
+def _of_collections(scope: DataScope) -> frozenset[str]:
+    """The documents a scope reads for the collections granted in it, as they hold them now:
+    what tells one check of a case kept from another."""
+    return frozenset(d for d, target in scope.collected.items() if target in scope.documents)
 
 
 # ---- its words, in each language
@@ -723,10 +735,14 @@ class Current:
     """The project as a case is checked on: its whole knowledge as it is now, and its
     documents' definitions as the registry holds them, read on it (document_definitions.
     read_unread), as QuestionRunner.snapshot reads a question with them. `definitions`
-    None: the registry could not be read, and no case holds."""
+    None: the registry could not be read, and no case holds. `view`: how a person of a
+    scope sees it, and `collected`: the documents of the collections the asker was granted
+    (DataScope.collected): what a case answered in a scope is checked within."""
 
     knowledge: KnowledgeSnapshot
     definitions: Sequence[DocumentDefinition] | None
+    view: View = visible
+    collected: Mapping[str, str] = field(default_factory=dict)
 
     @cached_property
     def definitions_digest(self) -> str:
@@ -740,9 +756,10 @@ class Current:
 # Whether a case's question and SQL are read with the documents' definitions they were
 # (definitions_changed: by its project, id, answer, the knowledge's version and every
 # definition held), and whether its spec compiles alike on a knowledge version (holds: by
-# the version): the same for every question of the process, read once.
-_READ: dict[tuple[str, str, str, int, str], tuple[str, tuple[str, ...]]] = {}
-_HELD: dict[tuple[str, str, str, int], str] = {}
+# the version), each by the documents of the collections its scope names: the same for
+# every question of the process, read once.
+_READ: dict[tuple[str, str, str, int, frozenset[str], str], tuple[str, tuple[str, ...]]] = {}
+_HELD: dict[tuple[str, str, str, int, frozenset[str]], str] = {}
 _HELD_MOST = 20_000
 _HELD_LOCK = Lock()
 
@@ -761,13 +778,17 @@ def definitions_changed(case: VerifiedQuery, now: Current) -> tuple[str, tuple[s
         return "definitions_unrecorded", ()
     if UNVERIFIABLE in case.document_definitions:
         return "definitions_unverifiable", ()
+    scope = _answered_in(case, now.collected)
     key = (case.project_id, case.id, case.answer_rev, now.knowledge.version)
-    keyed = (*key, now.definitions_digest)
+    keyed = (*key, _of_collections(scope), now.definitions_digest)
     with _HELD_LOCK:
         if keyed in _READ:
             return _READ[keyed]
     view, held = held_in_view(
-        _within(now.knowledge, case), now.definitions, whole=_of_everything(case)
+        now.view(now.knowledge, scope),
+        now.definitions,
+        whole=scope == EVERYTHING,
+        reads=scope.reads_document,
     )
     read = read_with(view, held, case.question, case.sql, case.spec)
     why, keys = changes(case.document_definitions, read)
@@ -790,7 +811,9 @@ def holds(case: VerifiedQuery, now: Current) -> str:
     if why:
         return why
     knowledge = now.knowledge
-    key = (case.project_id, case.id, case.answer_rev, knowledge.version)
+    scope = _answered_in(case, now.collected)
+    documents = _of_collections(scope)
+    key = (case.project_id, case.id, case.answer_rev, knowledge.version, documents)
     with _HELD_LOCK:
         if key in _HELD:
             return _HELD[key]
@@ -800,7 +823,7 @@ def holds(case: VerifiedQuery, now: Current) -> str:
         why = ""
     else:
         day = case.reference_day or case.confirmed_at.date()
-        sql, _, error = compiled(_within(knowledge, case), case.spec, case.question, day)
+        sql, _, error = compiled(now.view(knowledge, scope), case.spec, case.question, day)
         same = bool(sql) and not error and sql == case.compiled_sql
         why = "" if same else "suspended" if error or not sql else "needs_review"
     with _HELD_LOCK:

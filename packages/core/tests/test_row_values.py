@@ -4,6 +4,7 @@ the names of their rows; no definition, term or named thing that counts one of t
 nor a document's words on such a thing that name one."""
 
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -11,11 +12,8 @@ import pytest
 from test_query_semantics import column, join, snapshot, table
 
 from core.analysis.json_text import JsonField
-from core.knowledge.document_definitions import (
-    DocumentDefinition,
-    scoped,
-    with_document_labels,
-)
+from core.knowledge import document_definitions
+from core.knowledge.document_definitions import DocumentDefinition, with_document_labels
 from core.knowledge.model import (
     CodeDomain,
     CodeSet,
@@ -45,6 +43,11 @@ from core.query.row_scope import RowScope
 
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
 STORES = "2 is the Harbour store, 1 the Hill store"
+
+
+def scoped(view, held):
+    """Of a person granted every document: what is read of them here is what the rows leave."""
+    return document_definitions.scoped(view, held, reads=lambda _document: True)
 
 
 def form(said: str) -> TextForm:
@@ -265,14 +268,14 @@ def _with_metrics(*metrics: MetricKnowledge, **more: Any) -> KnowledgeSnapshot:
 def test_a_metric_of_the_others_is_none_of_theirs_nor_one_over_it():
     of_2 = ("shop_id", "=", "2")
     kept = [
-        _metric("sales"),
-        _metric("own", ("shop_id", "=", "1")),
+        _metric("sales", synonyms=["sold"]),
+        _metric("own", ("shop_id", "=", "1"), synonyms=["sold"]),
         _metric("own_part", divide_by="d.sale.own"),
         _metric("won", ("stage", "=", "W")),
         _metric("returned", ("note", "is not null", "")),
     ]
     left = [
-        _metric("special", of_2),
+        _metric("special", of_2, synonyms=["sold"]),
         _metric("rest", ("shop_id", "not in", ["2"])),
         _metric("bobs", ("clerk_id", "=", "C2")),
         _metric("part", divide_by="d.sale.special"),
@@ -520,8 +523,11 @@ def test_a_term_adopted_from_a_definition_naming_the_others_leaves_their_view():
         for word, meaning in (("quay stock", "Stock of the Quay store"), ("stock", "What is left"))
     ]
     whole = WHOLE.model_copy(update={"terms": taken})
-    view, _ = scoped(visible(whole, HILL), [CLOSING])
+    granted = replace(HILL, documents=frozenset({"document:plan"}))
+    view, _ = scoped(visible(whole, granted), [CLOSING])
     assert [t.term for t in view.terms] == ["stock"]
+    # Not granted the document it was adopted from: neither is theirs.
+    assert scoped(visible(whole, HILL), [CLOSING])[0].terms == []
 
 
 def test_no_name_a_document_gives_another_store_is_shown_beside_a_code():

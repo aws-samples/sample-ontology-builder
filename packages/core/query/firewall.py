@@ -5,8 +5,9 @@ if it is one query reading tables the knowledge holds, all of one source, none t
 person is kept from, and no column the person is kept from. A refusal names why.
 """
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 import sqlglot
 from pydantic import BaseModel
@@ -18,16 +19,23 @@ from sqlglot.optimizer.scope import Scope, traverse_scope
 from sqlglot.tokens import TokenType
 
 from core.analysis.athena import QueryFailed
+from core.knowledge.concept_roles import roles_as_seen
+from core.knowledge.concepts import relations_as_seen
 from core.knowledge.days import clock_column
+from core.knowledge.document_definitions import documents_in
 from core.knowledge.identifiers import binding_key
 from core.knowledge.json_columns import field_name, own_columns
 from core.knowledge.model import (
     DefinitionStructure,
     KnowledgeSnapshot,
+    Meaning,
     TableKnowledge,
     TermKnowledge,
 )
+from core.knowledge.name_collisions import figure_names
 from core.knowledge.sql import Inherited, TableRules, entity_rules, row_rules, with_row_rules
+from core.knowledge.term_labels import labelled_as_seen
+from core.knowledge.wording import Words, target_of, unread, without
 from core.query.recursive_with import named_by_list
 from core.query.row_scope import RowScope, row_view
 from core.query.row_values import individual_kept, knowing, metric_kept, rows_kept, terms_kept
@@ -61,9 +69,46 @@ class DataScope:
     no_star: frozenset[str] = field(default_factory=frozenset)
     # The rows they may read (core.query.row_scope): none, every row of what they read.
     rows: tuple[RowScope, ...] = ()
+    # The documents they may read, granted beside their tables and apart from them
+    # (application.projects.document_access): document:<id>, collection:<id>. Never set for a
+    # person of all of the data, who reads every document. None granted is what a scope says
+    # until it is told: a path that does not ask leaves the documents out.
+    documents: frozenset[str] = field(default_factory=frozenset)
+    # The collection each document of those granted is of, as it holds them now: what
+    # `documents` means, no part of what was granted.
+    collected: Mapping[str, str] = field(default_factory=dict, compare=False)
 
     def allows(self, table: str) -> bool:
         return self.tables is None or table in self.tables
+
+    def reads_document(self, document_id: str) -> bool:
+        """Whether they may read the document: reading the tables it is about is no leave to."""
+        return (
+            self == EVERYTHING
+            or f"document:{document_id}" in self.documents
+            or self.collected.get(document_id, "") in self.documents
+        )
+
+    def reads_source(self, source: str) -> bool:
+        """Whether knowledge taken from `source` (where an item of the knowledge says it was
+        first defined) is theirs to read: a document's or a collection's, where they may read
+        it; what several documents say together (document-links), which names none of them,
+        never; anything else, no document's, always."""
+        if self == EVERYTHING:
+            return True
+        kind, _, named = source.partition(":")
+        if kind == "document":
+            return self.reads_document(named.partition("#")[0])
+        if kind == "collection":
+            return f"collection:{named.partition(':')[0]}" in self.documents
+        return source != DOCUMENT_LINKS
+
+    def documents_read(self) -> list[Any]:
+        """What tells the documents one person reads from another's, for a key of what is
+        made for them and kept: nothing for a person of all of the data."""
+        if self == EVERYTHING:
+            return []
+        return [["documents", sorted(self.documents), sorted(self.collected)]]
 
     def denied_in(self, table: str) -> set[str]:
         prefix = f"{table}."
@@ -94,6 +139,9 @@ class DataScope:
 
 
 EVERYTHING = DataScope()
+# Where a term several documents name together says it comes from (application.knowledge.
+# link_clusters): its meaning is one of the documents' words, and it names none of them.
+DOCUMENT_LINKS = "document-links"
 
 
 def _parse(sql: str) -> exp.Query:
@@ -561,12 +609,17 @@ def _defined_seen(
     terms: list[TermKnowledge],
     ok: Callable[..., bool],
     every: set[str],
-    concepts: tuple[set[str], set[str]] = (set(), set()),
+    unseen: Mapping[str, Collection[str]] | None = None,
+    untold: Collection[str] = (),
 ) -> list[TermKnowledge]:
     """The concepts people defined a person may see: only those whose definition reads
     nothing kept from them, the concepts they are made of followed (a definition of a hidden
     one is hidden too). Never one shown in part: a definition with a part left out would be
-    counted, and read, as another (core.query.defined_concepts)."""
+    counted, and read, as another (core.query.defined_concepts). `unseen`: the names kept from
+    them of each kind of thing a definition relates to (a relation's target_kind; "relation":
+    the relations themselves). `untold`: the concepts shown to them without the rule they are
+    defined by, which one made of them reads."""
+    hidden = unseen or {}
 
     def reads_seen(structure: DefinitionStructure) -> bool:
         conditions = [
@@ -575,14 +628,14 @@ def _defined_seen(
             # A relation's target said by conditions on its table (defined_near).
             *(c for r in structure.relations for c in r.conditions),
         ]
-        seen_concepts, every_concept = concepts
         return (
             (structure.table is None or ok(structure.table))
-            # Related to a concept kept from them (review E10): its name is theirs not to read.
-            and all(
-                r.target in seen_concepts or r.target not in every_concept
+            # Related to a concept kept from them (review E10), or to a thing or by a relation
+            # a document they may not read introduced: its name is theirs not to read.
+            and not any(
+                r.target in hidden.get(r.target_kind, ())
+                or r.relation in hidden.get("relation", ())
                 for r in structure.relations
-                if r.target_kind == "concept"
             )
             and all(ok(c.table, c.column) for c in conditions)
             and all(
@@ -595,7 +648,7 @@ def _defined_seen(
     # too), so one made of a hidden one is told from one made of a concept never defined.
     kept = [t for t in terms if t.structure is None or reads_seen(t.structure)]
     while True:
-        names = {t.term for t in kept}
+        names = {t.term for t in kept if t.term not in untold}
         # Made of one kept from them: hidden too. One no definition says is the definition's
         # own (refused when asked, defined_concepts), not a hidden one's.
         held = [
@@ -609,18 +662,67 @@ def _defined_seen(
         kept = held
 
 
-def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
+def visible(
+    snapshot: KnowledgeSnapshot,
+    scope: DataScope,
+    *,
+    words: Words | None = None,
+    own: Collection[str] = (),
+) -> KnowledgeSnapshot:
     """The knowledge as one person may see it: without the tables and columns their
     scope keeps them from, and everything built on them (joins, metrics and what was
     proposed or declined for them, dictionaries, names beside keys, shared breakdowns
     and subjects, concept bindings and the relations between what is left, what terms
-    point at). Every field is decided here, none passed through: the log of edits,
-    which describes any table in words of its own, is not shown. What they are asked
-    is planned on this, so no answer is written over what they cannot read; guard_sql
-    still checks the SQL."""
+    point at); and without what a document says that they may not read, whatever tables
+    it is about: the words it defined, the figures defined as it says, the kinds of
+    thing it introduced. Every field is decided here, none passed through: the log of
+    edits, which describes any table in words of its own, is not shown. What they are
+    asked is planned on this, so no answer is written over what they cannot read;
+    guard_sql still checks the SQL.
+
+    Whose what it says is, the version's evidence tells (application.knowledge.evidence).
+    `words`: which documents each text a document put in an item is of (core.knowledge.
+    wording), whoever the item is by: those of documents they may not read are left out of
+    it, and the item with them where they are what it is (a term's meaning, a part of what a
+    figure computes). A name a program made of others (a relation's of its columns', a role's,
+    a code's of a term) is made again of those they see. `own`: the items a person has defined
+    since, by their names there: the document one was first taken from, which it still names
+    as its source, keeps it from nobody. `words` None: nothing tells whose they are, and any
+    item not of `own` is its source's."""
     scope = scope.translated(snapshot.table_aliases)
     if scope == EVERYTHING:
         return snapshot
+
+    def readable(kind: str, id_: str, source: str) -> bool:
+        """Whether the item is theirs to read by where it was first defined."""
+        return scope.reads_source(source) or target_of(kind, id_) in own
+
+    def worded(kind: str, id_: str, item: Any) -> Any:
+        """The item in the words that are theirs to read; None where it is no more than words
+        that are not."""
+        return without(kind, item, unread(words or {}, target_of(kind, id_), scope.reads_source))
+
+    def told(term: TermKnowledge) -> TermKnowledge | None:
+        """The term as far as documents go. Whose its meaning is, `words` say; without them,
+        where it was first defined does, and each document it was kept from. A document they
+        may not read is not named beside a meaning that is theirs."""
+        if term.assumption is not None or term.held is not None:
+            # A conversation's alone, and never of the knowledge (TermKnowledge.assumption).
+            term = term.model_copy(update={"assumption": None, "held": None})
+        source = scope.reads_source(term.source)
+        documents = all(map(scope.reads_source, documents_in(term)))
+        if words is None and target_of("term", term.term) not in own and not (source and documents):
+            return None
+        theirs: TermKnowledge | None = worded("term", term.term, term)
+        if theirs is None or (source and documents):
+            return theirs
+        return theirs.model_copy(
+            update={
+                "source": term.source if source else "",
+                **({} if documents else {"documents": [], "document_definition": None}),
+            }
+        )
+
     # A table whose partition key is denied is kept out whole: its newest data is found
     # by that key (a scope is refused this when set; one set before is read so).
     shown = {
@@ -660,7 +762,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         ):
             hidden_clocks.add(table.id)
         columns = [
-            c.model_copy(
+            worded("column", f"{table.id}.{c.name}", c).model_copy(
                 update={
                     "code_domain": c.code_domain if c.code_domain in domain_ids else None,
                     # A denied physical name can also spell a JSON path. Dropping the
@@ -673,7 +775,11 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                                     member
                                     for member in decision.members
                                     if "." in member and ok(*member.rsplit(".", 1))
-                                ]
+                                ],
+                                # Shown where it is what the data's source says of it.
+                                "evidence": decision.evidence
+                                if decision.evidence == c.source_description
+                                else "",
                             }
                         )
                         for decision in c.value_decisions
@@ -685,7 +791,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         ]
         keyed = not denied & set(table.key_columns)
         tables.append(
-            table.model_copy(
+            worded("table", table.id, table).model_copy(
                 update={
                     "columns": columns,
                     "proposed_row_identities": [
@@ -729,7 +835,11 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     def computes(m) -> bool:
         return ok(m.table, m.target_column, m.time_column, *(f.column for f in m.filters))
 
-    metrics = [m for m in snapshot.metrics if computes(m)]
+    metrics = [
+        theirs
+        for m in snapshot.metrics
+        if computes(m) and (theirs := worded("metric", m.id, m)) is not None
+    ]
     if held is not None:
         metrics = [theirs for m in metrics if (theirs := metric_kept(held.names, m))]
     metric_ids = {m.id for m in metrics}
@@ -770,18 +880,37 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         if not concept.bindings and concept.role_bindings and not roles:
             continue
         # What was found wrong with it is said of every binding it had.
-        concepts.append(
-            concept.model_copy(
-                update={"bindings": bindings, "role_bindings": roles, "problems": []}
-            )
-        )
+        kept: dict[str, Any] = {"bindings": bindings, "role_bindings": roles, "problems": []}
+        if not readable("concept", concept.name, concept.source):
+            if not bindings and not roles:
+                continue
+            # Introduced by a document they may not read, and found in their tables too: the
+            # columns that hold it are theirs, the document's words for it are not (`worded`:
+            # what a person calls it since is), nor what it says it is a kind of.
+            kept |= {"broader": [], "source": ""}
+            if words is None:
+                kept |= {
+                    "label": concept.name,
+                    "description": "",
+                    "synonyms": [],
+                    "i18n": {},
+                    "unknown_forms": {},
+                }
+        concepts.append(worded("concept", concept.name, concept).model_copy(update=kept))
     names = {c.name for c in concepts}
+    # A kind of a concept kept from them is a kind of what is left alone: never its name.
+    concepts = [
+        c.model_copy(update={"broader": [b for b in c.broader if b in names]}) if c.broader else c
+        for c in concepts
+    ]
     relations = [
-        r
+        worded("relation", r.id, r)
         for r in snapshot.concept_relations
         if ok(r.table, *r.columns) and r.subject in names and r.object in names
     ]
     terms = []
+    # The terms shown without the rule a document gives them, or a part of it.
+    untold = set()
     for term in snapshot.terms:
         if term.source.startswith("source-context:") and (
             not term.refers
@@ -793,18 +922,31 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
         refers = [r for r in term.refers if ok(r.table, r.column)]
         if term.refers and not refers:
             continue
-        terms.append(term.model_copy(update={"refers": refers}))
+        if (theirs := told(term)) is not None:
+            if (theirs.refers, theirs.structure) != (term.refers, term.structure):
+                untold.add(term.term)
+            refers = [r for r in refers if r in theirs.refers]
+            terms.append(theirs.model_copy(update={"refers": refers}))
+    # What a definition can be related to or by, that is not theirs to read the name of.
+    unseen = {
+        "concept": {c.name for c in snapshot.concepts} - names,
+        "individual": {i.name for i in snapshot.individuals if not scope.reads_source(i.source)},
+        "relation": {
+            r.name
+            for r in snapshot.relation_types
+            if not readable("relation_type", r.name, r.source)
+        },
+    }
 
     def made_of_seen(some: list[TermKnowledge]) -> list[TermKnowledge]:
-        every = {t.term for t in snapshot.terms}
-        return _defined_seen(some, ok, every, (names, {c.name for c in snapshot.concepts}))
+        return _defined_seen(some, ok, {t.term for t in snapshot.terms}, unseen, untold)
 
     if held is None:
         terms = made_of_seen(terms)
     else:
-        told = knowing(held.names, tables, metrics)
-        terms, told = terms_kept(told, terms, made_of_seen)
-        held = replace(held, names=told)
+        beside = knowing(held.names, tables, metrics)
+        terms, beside = terms_kept(beside, terms, made_of_seen)
+        held = replace(held, names=beside)
     # A named thing said one of a concept or a concept defined kept from them is said one of
     # none to them (review E10): the thing is theirs, the hidden one's name is not.
     hidden = ({c.name for c in snapshot.concepts} - names) | (
@@ -812,11 +954,20 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     )
     individuals = [
         i.model_copy(update={"kind_of": None}) if i.kind_of in hidden else i
-        for i in snapshot.individuals
-        if held is None or individual_kept(held.names, i)
+        for i in (worded("individual", i.name, i) for i in snapshot.individuals)
+        if scope.reads_source(i.source) and (held is None or individual_kept(held.names, i))
     ]
+    # What each figure is called in the words they see: a word is a choice between those it
+    # names to them.
+    by_id = {t.id: t for t in tables}
+    called = {m.id: figure_names(m, by_id) for m in metrics} if snapshot.name_collisions else {}
     # A business meaning is theirs by an item of it they see, never by its name alone.
     linked = {x.meaning_id for x in (*metrics, *terms, *concepts) if x.meaning_id}
+    members = {
+        *(f"metric:{m.id}" for m in metrics),
+        *(f"term:{t.term}" for t in terms),
+        *(f"concept:{c.name}" for c in concepts),
+    }
 
     def both(axis) -> bool:
         return ok(axis.table, axis.column) and ok(axis.other_table, axis.other_column)
@@ -842,7 +993,7 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             # An end not said ("") is any concept (edit.py RelationTypeAdd).
             "relation_types": [
                 # Realized between tables they read, each of coordinates they read.
-                r.model_copy(
+                worded("relation_type", r.name, r).model_copy(
                     update={
                         "realizations": [
                             z for z in r.realizations if {z.domain_table, z.range_table} <= located
@@ -850,7 +1001,9 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
                     }
                 )
                 for r in snapshot.relation_types
-                if r.domain in {*names, ""} and r.range in {*names, ""}
+                if r.domain in {*names, ""}
+                and r.range in {*names, ""}
+                and readable("relation_type", r.name, r.source)
             ],
             "metrics": metrics,
             # A pair one of whose metrics this person may not see is no pair to them.
@@ -862,13 +1015,11 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             "name_collisions": [
                 c.model_copy(update={"metrics": kept})
                 for c in snapshot.name_collisions
-                if len(kept := [i for i in c.metrics if i in {m.id for m in metrics}]) > 1
+                if len(kept := [i for i in c.metrics if i in called and c.word in called[i]]) > 1
             ],
             "terms": terms,
             "meanings": [
-                m
-                if m.broader is None or m.broader in linked
-                else m.model_copy(update={"broader": None})
+                _meaning_seen(worded("meaning", m.id, m), scope, linked, members)
                 for m in snapshot.meanings
                 if m.id in linked
             ],
@@ -897,6 +1048,9 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
             },
         }
     )
+    # What publishing wrote on other items of a name: a code's of a term, the service a role's
+    # column is of and what the role is called, a relation's of its columns.
+    seen = relations_as_seen(roles_as_seen(labelled_as_seen(seen)))
     # A field a newer release wrote is kept for those who read everything; here it is
     # not decided, so it is not shown.
     seen = _known_only(seen)
@@ -910,6 +1064,28 @@ def visible(snapshot: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
     # One person's view: nothing measured on it is shared (value_probe's kept answers).
     seen._scoped = True
     return seen
+
+
+def _meaning_seen(
+    meaning: Meaning, scope: DataScope, linked: Collection[str], members: Collection[str]
+) -> Meaning:
+    """The meaning without the broader one they see no item of, without the items of it that
+    are not among `members`, and without where a document they may not read says what it was
+    decided on (document:<id>#...). Decided on such a document, beside anything else, its words
+    may be the document's: it links their items still, in none of them."""
+    decided_on = meaning.decision.evidence
+    evidence = [e for e in decided_on if scope.reads_source(e)]
+    decided = {k: v for k, v in meaning.decision.definitions.items() if k in members}
+    words = {"labels": {}, "alt_labels": {}, "definition": "", "scope_note": "", "services": []}
+    return meaning.model_copy(
+        update={
+            **({} if len(evidence) == len(decided_on) else words),
+            "broader": meaning.broader if meaning.broader in linked else None,
+            "decision": meaning.decision.model_copy(
+                update={"evidence": evidence, "definitions": decided}
+            ),
+        }
+    )
 
 
 def _known_only(value):

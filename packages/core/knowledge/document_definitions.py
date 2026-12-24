@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field, PrivateAttr
 from core.knowledge.model import KnowledgeSnapshot, MetricKnowledge, TermKnowledge, TextForm
 from core.knowledge.name_collisions import names_of
 from core.knowledge.semantics import _norm, label_language
+from core.knowledge.wording import as_read
 from core.knowledge.written_formula import numbers_of, read_formula
 
 # The endings a word may have beyond a name and still name its figure: a plural, or a
@@ -552,6 +553,38 @@ def adopted(snapshot: KnowledgeSnapshot | None) -> list[DocumentDefinition]:
 FORMULA_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 
 
+# Whose a definition is, as every sentence written of one says it (of_document).
+_OF_A_DOCUMENT = re.compile(r"문서 '.+?'의 ")
+
+
+def of_document(d: DocumentDefinition) -> str:
+    """Whose the definition is, in the words of every sentence written of it."""
+    return f"문서 '{d.document_name or d.document_id}'의"
+
+
+def documents_in(term: TermKnowledge) -> list[str]:
+    """What of the documents a term's meaning is in the words of, or may be (document:<id>,
+    collection:<id>:<import>), all of which its reader reads: what it was kept from
+    (TermKnowledge.documents), and the one whose definition it was adopted as. A document's
+    sentence kept of a conversation before that was recorded says it is one and not which: a
+    document nobody can name, which nobody kept to part of the data reads."""
+    known = list(term.documents)
+    if term.document_definition is not None:
+        known.append(str(term.document_definition.get("document_id", "")))
+    if not known and not term.source.startswith("document:"):
+        known += [""] if _OF_A_DOCUMENT.search(term.meaning) else []
+    return [d if d.startswith("collection:") else f"document:{d}" for d in dict.fromkeys(known)]
+
+
+def written_with(term: TermKnowledge, read: Iterable[str]) -> TermKnowledge:
+    """`term` written by a model that had read `read` of the documents (as `documents_in` names
+    them): its meaning may be in their words, said otherwise or in another language."""
+    sources = as_read([*documents_in(term), *read])
+    return term.model_copy(
+        update={"documents": [source.removeprefix("document:") for source in sources]}
+    )
+
+
 def unread(d: DocumentDefinition) -> bool:
     """Whether nothing has read `d`: no structure, no metric or term of the data, no figures
     it lists, not the document's words (one defining no word is none to read). Its document
@@ -751,13 +784,16 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
 
 
 def scoped(
-    snapshot: KnowledgeSnapshot, held: Sequence[DocumentDefinition]
+    snapshot: KnowledgeSnapshot,
+    held: Sequence[DocumentDefinition],
+    reads: Callable[[str], bool],
 ) -> tuple[KnowledgeSnapshot, list[DocumentDefinition]]:
-    """A person's view and the documents' definitions they are read with (for_questions),
-    of what the view holds only (within_view) and, for one kept to some rows, naming none of
-    the others (row_values.definition_kept: "2 is the Jeju store, closing in March"); the
-    terms adopted from one not theirs are taken out of the view too, their words naming what
-    it reads."""
+    """A person's view and the documents' definitions they are read with (for_questions):
+    of the documents they may read (`reads`, by id: firewall.DataScope.reads_document),
+    whatever tables a definition is about; of what the view holds only (within_view),
+    whatever document says it; and, for one kept to some rows, naming none of the others
+    (row_values.definition_kept: "2 is the Jeju store, closing in March"). The terms adopted
+    from one not theirs are taken out of the view too, their words naming what it reads."""
     from core.query.row_values import definitions_kept, with_documents_names
 
     asked = for_questions(snapshot, held)
@@ -766,9 +802,13 @@ def scoped(
         for i, t in enumerate(snapshot.terms)
         if t.document_definition is not None
     }
-    read = [d for d in (*asked, *adopted.values()) if within_view(snapshot, d)]
+    read = [
+        d for d in (*asked, *adopted.values()) if reads(d.document_id) and within_view(snapshot, d)
+    ]
     if (view := snapshot._row_view) is not None:
         written = [t for i, t in enumerate(snapshot.terms) if i not in adopted]
+        # The rows not theirs are named by every document, one they may not read too: a
+        # name left out here would be shown as nobody's.
         read = definitions_kept(with_documents_names(view.names, held), read, written)
     theirs = {id(d) for d in read}
     kept = [d for d in asked if id(d) in theirs]
@@ -781,15 +821,20 @@ def scoped(
 
 
 def held_in_view(
-    view: KnowledgeSnapshot, held: Sequence[DocumentDefinition], *, whole: bool
+    view: KnowledgeSnapshot,
+    held: Sequence[DocumentDefinition],
+    *,
+    whole: bool,
+    reads: Callable[[str], bool],
 ) -> tuple[KnowledgeSnapshot, list[DocumentDefinition]]:
     """A person's view and the documents' definitions a question asked in it is read
     with, of `held` (read_unread on the whole knowledge): for a person of all of the data
-    (`whole`), those still held as the knowledge now holds their metrics and those adopted
-    as terms, whose code labels and route rules still read (for_questions); for a person
-    of a scope, those of what their view holds alone (scoped): one reading a table or
-    column kept from them is no definition of theirs."""
-    return (view, for_questions(view, held)) if whole else scoped(view, held)
+    (`whole`), who reads every document, those still held as the knowledge now holds their
+    metrics and those adopted as terms, whose code labels and route rules still read
+    (for_questions); for a person of a scope, those of the documents they may read
+    (`reads`) that read what their view holds alone (scoped): one of a document kept from
+    them, or reading a table or column kept from them, is no definition of theirs."""
+    return (view, for_questions(view, held)) if whole else scoped(view, held, reads)
 
 
 def _language_of(labels: Iterable[str]) -> str | None:

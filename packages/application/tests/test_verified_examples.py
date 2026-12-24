@@ -636,6 +636,83 @@ def test_a_case_s_definitions_are_read_as_its_scope_read_them_never_as_its_reade
     assert holds(whole, on(definitions=[])) == "definition_deleted"
 
 
+VISITS = frozenset({"dw.visits"})
+# A document's words naming the column they are about: read by whoever may read both.
+REGULAR = DocumentDefinition(
+    word="단골",
+    meaning="uid가 있는 방문",
+    document_id="doc-1",
+    candidate_id="cand-9",
+    named=[("dw.visits", "uid")],
+    read_as_words=True,
+)
+REGULAR_ASKED = "단골의 재방문율"
+
+
+def asked_within(documents: frozenset[str], read: list[DocumentDefinition], **given):
+    """The case of an answer a person of the visits, granted `documents`, was given."""
+    scope = AnsweredScope.of(DataScope(tables=VISITS, documents=documents))
+    return kept(answered(text=REGULAR_ASKED, within=scope, documents=read, **given))
+
+
+def test_a_case_is_checked_with_the_documents_its_asker_read_and_no_other():
+    """What its asker was not granted is no definition its question was read with, then or
+    now: holding it now changes nothing for the case. What they were granted is."""
+    theirs = asked_within(frozenset({"document:doc-1"}), [REGULAR])
+    assert set(theirs.document_definitions) == {"doc-1#cand-9"}
+    assert holds(theirs, on(definitions=[REGULAR])) == ""
+    assert holds(theirs, on(definitions=[])) == "definition_deleted"
+    without = asked_within(frozenset(), [], question_id="question-2")
+    assert without.document_definitions == {}
+    assert holds(without, on(definitions=[REGULAR])) == ""
+    # The same words asked by one granted the document since would be read with it: the case
+    # of an answer read without it is still checked as it was read.
+    other = asked_within(frozenset({"document:doc-2"}), [], question_id="question-3")
+    assert holds(other, on(definitions=[REGULAR])) == ""
+
+
+def test_a_case_of_a_collection_is_checked_with_the_documents_it_holds_now():
+    """The scope kept says the collection granted, never which documents it held: those are
+    what the project holds now. Unknown, none of them is read, and the case does not hold."""
+    case = asked_within(frozenset({"collection:manuals"}), [REGULAR])
+    held = {"doc-1": "collection:manuals"}
+
+    def now(collected: dict[str, str]) -> Current:
+        return Current(snapshot(), [REGULAR], collected=collected)
+
+    assert holds(case, now(held)) == ""
+    # Moved out of the collection, or of another that its asker was not granted.
+    assert holds(case, now({})) == "definition_deleted"
+    assert holds(case, now({"doc-1": "collection:others"})) == "definition_deleted"
+    assert holds(case, now(held)) == ""
+
+
+def test_a_case_is_compiled_on_the_knowledge_as_its_asker_sees_it():
+    """`view` (views.view_of, from the runner): a figure its asker may not read now is none
+    of theirs, whatever the version holds, and the case that computed it is shown no more."""
+    case = asked_within(frozenset(), [])
+    assert case.spec is not None
+    read: list[DataScope] = []
+
+    def without_the_figure(whole: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
+        read.append(scope)
+        return whole.model_copy(update={"metrics": whole.metrics[1:]})
+
+    later = snapshot(version=2)
+    assert holds(case, Current(later, [])) == ""
+    verified_examples._HELD.clear()
+    verified_examples._READ.clear()
+    assert holds(case, Current(later, [], without_the_figure)) == "suspended"
+    assert {s.tables for s in read} == {VISITS}
+    # Confirmed by its asker's view too: a spec that does not compile on it is not kept.
+    asked = answered(
+        text=REGULAR_ASKED, within=AnsweredScope.of(DataScope(tables=VISITS)), documents=[]
+    )
+    names = relations(snapshot())
+    assert kept_case(asked, "bob", WHEN, snapshot(), names).spec is not None
+    assert kept_case(asked, "bob", WHEN, snapshot(), names, without_the_figure).spec is None
+
+
 # ---- the definitions a question reads, as their source holds them now (question_runner)
 
 
@@ -1657,3 +1734,21 @@ def test_picking_uses_one_repository_read_for_all_distinct_hits(monkeypatch):
     monkeypatch.setattr(cases, "get", lambda *_: pytest.fail("duplicate single-case read"))
     assert len(shown_for(cases, index, "고객 재방문율")) == 3
     assert reads == [("p", set(ids.values()))]
+
+
+def test_a_confirmed_answer_is_compiled_with_what_its_askers_collections_hold():
+    """Which documents a collection granted holds is the project's to say, as it is now: not
+    told, none of them is read, and what was approved from one is no part of the compile."""
+    read: list[bool] = []
+
+    def view(whole: KnowledgeSnapshot, scope: DataScope) -> KnowledgeSnapshot:
+        read.append(scope.reads_document("doc-1"))
+        return whole
+
+    granted = DataScope(tables=VISITS, documents=frozenset({"collection:manuals"}))
+    asked = answered(text=REGULAR_ASKED, within=AnsweredScope.of(granted), documents=[])
+    names = relations(snapshot())
+    held = {"doc-1": "collection:manuals", "doc-2": "collection:others"}
+    assert kept_case(asked, "bob", WHEN, snapshot(), names, view, held).spec is not None
+    kept_case(asked, "bob", WHEN, snapshot(), names, view)
+    assert read == [True, False]

@@ -3,14 +3,25 @@ application.projects.repository."""
 
 import time
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 from uuid import uuid4
 
 import boto3
 from boto3.dynamodb.conditions import Key
 
+from adapters.persistence.document_collections import DynamoCollectionReader
+from adapters.persistence.document_store import DynamoDocumentReader
+from adapters.persistence.expansion_store import DynamoExpansionReader
 from application.projects.access import Role
-from application.projects.repository import STORED_LANGUAGES, Member, Project, ScopeChange
+from application.projects.document_access import granted
+from application.projects.repository import (
+    STORED_LANGUAGES,
+    Member,
+    Project,
+    ScopeChange,
+    with_documents,
+)
 from application.refusals import Refused
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.row_scope import rows_read, rows_stored
@@ -99,6 +110,11 @@ class DynamoProjectRepository:
         self._resource = boto3.resource("dynamodb")
         self._table = self._resource.Table(table_name)
         self._client = self._table.meta.client
+        # Who may read which documents (scope_of): in the same table, read by whoever reads
+        # a member's scope, so that none reads it without them.
+        self._records = DynamoExpansionReader(table_name, self._table)
+        self._collections = DynamoCollectionReader(table_name, self._table)
+        self._documents = DynamoDocumentReader(table_name, self._table)
 
     def create(self, project: Project, owner_sub: str) -> None:
         name = self._table.name
@@ -266,7 +282,12 @@ class DynamoProjectRepository:
         )
         if not item:
             raise Refused(404, "프로젝트를 찾을 수 없습니다.")
-        return _to_scope(item)
+        return with_documents(
+            _to_scope(item),
+            project_id,
+            sub,
+            partial(granted, self._records, self._collections, self._documents),
+        )
 
     def set_scope(
         self,

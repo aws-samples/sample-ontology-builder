@@ -19,7 +19,7 @@ What it deliberately does not offer:
 - No tool publishes knowledge, uploads files or changes memberships.
 - No tool hands a model a whole dataset. Tool results are sized for a model, and complete data is read as paged resources.
 
-Every call runs as the signed-in person. Project membership, role and data scope apply as they do in the web app (see [Security](./security.md#member-scopes-and-the-two-walls)).
+Every call runs as the signed-in person. Project membership, role, data scope and document access apply as they do in the web app (see [Security](./security.md#member-scopes-and-the-two-walls)).
 
 ---
 

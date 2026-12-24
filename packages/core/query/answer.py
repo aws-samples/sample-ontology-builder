@@ -2586,7 +2586,7 @@ def _asked_back(
         asking.term.strip()
         and not asks_service(asking)
         and not any(option.join_path for option in asking.options)
-        and not any("문서 '" in option.meaning for option in asking.options)
+        and not any(option.documents for option in asking.options)
     ):
         from core.query.definition_choice import document_options
 

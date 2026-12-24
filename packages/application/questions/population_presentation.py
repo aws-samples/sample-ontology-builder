@@ -5,10 +5,11 @@ from collections.abc import Callable, Sequence
 
 from application.artifacts import ArtifactStore
 from application.knowledge.knowledge_store import KnowledgeRepository, find_version, load_snapshot
+from application.knowledge.views import view_of
 from application.projects.source_context_objects import load_revisions
 from application.questions.question_store import Question, as_served
 from core.knowledge.model import KnowledgeSnapshot
-from core.query.firewall import EVERYTHING, DataScope, visible
+from core.query.firewall import EVERYTHING, DataScope
 from core.query.money_display import currency_evidence, usd_columns, with_usd
 from core.query.read import read_population
 from core.source_context.project import runtime_view
@@ -34,7 +35,7 @@ def population_snapshot(
     snapshot = load_snapshot(artifacts, version)
     if (snapshot.project_id, snapshot.version) != (project, number):
         raise LookupError("The historical knowledge identity does not match")
-    snapshot = visible(snapshot, scope)
+    snapshot = view_of(artifacts, snapshot, scope)
     if snapshot.source_context:
         snapshot._source_context = runtime_view(
             snapshot, load_revisions(artifacts, snapshot), whole=scope == EVERYTHING

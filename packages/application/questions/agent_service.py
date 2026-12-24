@@ -25,7 +25,7 @@ from application.questions.agent_store import (
     supersede_stalled,
     unstarted,
 )
-from application.questions.answer_scope import Relations, within_scope
+from application.questions.answer_scope import NARROWED, Relations, within_scope
 from application.questions.question_intake import conversation_or_404
 from application.questions.question_models import claude_only, picked
 from application.questions.question_store import (
@@ -146,6 +146,20 @@ class AgentService:
     def readable(
         self, turn: AgentTurn, scope: DataScope | None = None, *, check_evidence: bool = True
     ) -> bool:
+        return not self._withheld(turn, scope) and (
+            not check_evidence
+            or (
+                (turn.source_scope is None or self.source_readable(turn))
+                and (not turn.published_sections or self.sections_readable(turn))
+            )
+        )
+
+    def unread(self, turn: AgentTurn, scope: DataScope | None = None) -> str:
+        """Why a turn its reader may not see now (readable) is kept from them: for a document
+        it was read with, where it is that alone, else for their data (answer_scope)."""
+        return self._withheld(turn, scope) or NARROWED
+
+    def _withheld(self, turn: AgentTurn, scope: DataScope | None) -> str:
         # Even a running turn has read context; check a message against the scope its
         # reads were made within, through the same filter that serves every question.
         probe = turn.display().model_copy(
@@ -160,13 +174,7 @@ class AgentService:
             }
         )
         now = self.projects.scope_of(turn.project_id, turn.user) if scope is None else scope
-        return not within_scope(probe, now, self.relations(turn.project_id)).withheld and (
-            not check_evidence
-            or (
-                (turn.source_scope is None or self.source_readable(turn))
-                and (not turn.published_sections or self.sections_readable(turn))
-            )
-        )
+        return within_scope(probe, now, self.relations(turn.project_id)).withheld
 
     def passages_readable(self, turn: AgentTurn) -> set[str]:
         """The documents of the turn's kept passages its reader may see now."""
@@ -419,16 +427,11 @@ class AgentService:
         if term is None:
             return
         if not turn.reply or not turn.reply.remember or self.changes is None:
-            turn.applied_answer = KnowledgeAdded(
-                term=term.term, meaning=term.meaning, held=term.held
-            )
+            turn.applied_answer = KnowledgeAdded.of(term)
             return
         suffix = hashlib.sha256(f"{turn.project_id}:{turn.id}".encode()).hexdigest()[:6]
-        turn.knowledge_added = KnowledgeAdded(
-            term=term.term,
-            meaning=term.meaning,
-            change_id=f"change-{turn.created_at:%Y%m%d%H%M%S%f}-{suffix}",
-            held=term.held,
+        turn.knowledge_added = KnowledgeAdded.of(
+            term, change_id=f"change-{turn.created_at:%Y%m%d%H%M%S%f}-{suffix}"
         )
 
     def keep(self, turn: AgentTurn) -> None:

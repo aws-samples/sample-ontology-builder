@@ -33,6 +33,7 @@ from core.knowledge.document_definitions import (
     canonical,
     concept_names,
     named,
+    of_document,
     said_at,
 )
 from core.knowledge.json_columns import field_columns, field_of
@@ -94,7 +95,8 @@ def _document_option(definition: DocumentDefinition, same: list[MetricKnowledge]
         description=(
             definition.meaning + (asked("same_definition", options="", word=alike) if alike else "")
         )[:300],
-        meaning=f"'{definition.word}'은(는) 문서 '{name}'의 정의: {definition.meaning}",
+        meaning=f"'{definition.word}'은(는) {of_document(definition)} 정의: {definition.meaning}",
+        documents=[definition.document_id],
     )
 
 
@@ -359,10 +361,9 @@ def _listing_term(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> TermKno
     """A list of figures as a question's term: each figure the metric it names, or the
     document's own definition of it read onto the catalog (_listing_read)."""
     read, refers = _listing_read(snapshot, d)
-    name = d.document_name or d.document_id
     return TermKnowledge(
         term=d.word,
-        meaning=f"자료 기준(미승인), 문서 '{name}'의 정의: {d.meaning} {read}",
+        meaning=f"자료 기준(미승인), {of_document(d)} 정의: {d.meaning} {read}",
         refers=refers,
         source=f"document:{d.document_id}",
         added_by="document",
@@ -370,15 +371,31 @@ def _listing_term(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> TermKno
     )
 
 
-def _listing_read(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> tuple[str, list[TermRef]]:
-    """What a list of figures reads (each figure the metric it names, or the document's own
-    definition of it read onto the catalog), and the tables and columns it refers to."""
-    metrics = {m.id: m for m in snapshot.metrics}
-    own = {
+def _figures_defined(snapshot: KnowledgeSnapshot) -> dict[str, DocumentDefinition]:
+    """The documents' definitions a list of figures may name, by their word (canonical)."""
+    return {
         canonical(snapshot)(x.word): x
         for x in snapshot._document_definitions
         if x.usable and x.structure
     }
+
+
+def _listed(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> list[DocumentDefinition]:
+    """The definitions whose words a list of figures is read with (_listing_read)."""
+    metrics, own = {m.id for m in snapshot.metrics}, _figures_defined(snapshot)
+    of = (
+        own.get(canonical(snapshot)(member.get("definition", "")))
+        for member in d.members
+        if member.get("metric", "") not in metrics
+    )
+    return [x for x in of if x is not None]
+
+
+def _listing_read(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> tuple[str, list[TermRef]]:
+    """What a list of figures reads (each figure the metric it names, or the document's own
+    definition of it read onto the catalog), and the tables and columns it refers to."""
+    metrics = {m.id: m for m in snapshot.metrics}
+    own = _figures_defined(snapshot)
     said, refers = [], []
     for member in d.members:
         if (m := metrics.get(member.get("metric", ""))) is not None:
@@ -612,12 +629,11 @@ def _structured_term(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> Term
 
 
 def _formula_term(d: DocumentDefinition) -> TermKnowledge:
-    name = d.document_name or d.document_id
     said = "문서가 정한 규칙 전체(원문)" if d.rules else "정의(식)"
     return TermKnowledge(
         term=d.word,
         synonyms=[f for f in word_forms(d.word) if f != d.word],
-        meaning=f"자료 기준(미승인), 문서 '{name}'의 {said}: {formula_words(d)}",
+        meaning=f"자료 기준(미승인), {of_document(d)} {said}: {formula_words(d)}",
         refers=[TermRef(table=t, column=c) for t, c in d.named],
         source=f"document:{d.document_id}",
         added_by="document",
@@ -740,12 +756,11 @@ def document_term(
     the paths count by), its refers that structure's columns. `said`: how it stands (자료
     기준(미승인) while a candidate, 채택 once adopted). One of no rows counted (a code list,
     a route rule) refers to nothing: its labels and reads are applied from the definition."""
-    name = d.document_name or d.document_id
     structure = StructuredDefinition.model_validate(d.structure) if d.structure else None
     if structure is None or structure.table is None:
         return TermKnowledge(
             term=d.word,
-            meaning=f"{said}, 문서 '{name}'의 정의: {d.meaning}",
+            meaning=f"{said}, {of_document(d)} 정의: {d.meaning}",
             source=f"document:{d.document_id}",
             added_by=added_by,
             added_at=at,
@@ -756,7 +771,7 @@ def document_term(
     return TermKnowledge(
         term=d.word,
         meaning=(
-            f"{said}, 문서 '{name}'의 정의: {d.meaning} "
+            f"{said}, {of_document(d)} 정의: {d.meaning} "
             f"[카탈로그로: {described(snapshot, structure)}]"
         ),
         refers=[TermRef(table=structure.table, column=c) for c in sorted(columns)]
@@ -1208,7 +1223,7 @@ def definition_option(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> Opt
     name = d.document_name or d.document_id
     label = asked("document_term_option", options="", word=d.word, document=name)[:120]
     description = d.meaning[:300]
-    said = f"자료 기준(미승인), 문서 '{name}'의 '{d.word}' 정의"
+    said = f"자료 기준(미승인), {of_document(d)} '{d.word}' 정의"
     if d.usable and d.structure and not _no_reading(d.structure):
         structure = StructuredDefinition.model_validate(d.structure)
         columns = {c.column for c in structure.conditions} | {
@@ -1222,11 +1237,19 @@ def definition_option(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> Opt
             refers=[TermRef(table=structure.table, column=c) for c in sorted(columns)]
             or [TermRef(table=structure.table)],
             held=read_as.model_dump(mode="json") if read_as is not None else None,
+            documents=[d.document_id],
         )
     if d.usable:
         read, refers = _listing_read(snapshot, d)
-        meaning = f"{said}: {d.meaning} {read}"
-        return Option(label=label, description=description, meaning=meaning, refers=refers)
+        return Option(
+            label=label,
+            description=description,
+            meaning=f"{said}: {d.meaning} {read}",
+            refers=refers,
+            documents=list(
+                dict.fromkeys([d.document_id, *(x.document_id for x in _listed(snapshot, d))])
+            ),
+        )
     held = _executable(snapshot, d)
     return Option(
         label=label,
@@ -1234,4 +1257,5 @@ def definition_option(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> Opt
         meaning=f"{said}(식): {formula_words(d)}",
         refers=[TermRef(table=t, column=c) for t, c in d.named],
         held=held.model_dump(mode="json") if held is not None else None,
+        documents=[d.document_id],
     )

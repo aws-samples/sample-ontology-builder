@@ -10,11 +10,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from application.analysis.analysis_store import AnalysisRun
 from application.artifacts import ArtifactStore
 from application.knowledge.knowledge_store import KnowledgeRepository, find_version, load_snapshot
+from application.knowledge.views import view_of
 from application.projects.access import Role, require, require_whole_data
 from application.projects.source_context import ContextService
 from application.projects.source_context_objects import load_revisions
 from application.projects.source_context_store import ContextChanged, ContextDraft, Phase
-from core.query.firewall import EVERYTHING, visible
+from core.query.firewall import EVERYTHING
 from core.source_context.bind import open_conflicts
 from core.source_context.model import (
     Binding,
@@ -518,7 +519,7 @@ def effective(
     if not found:
         raise HTTPException(404, "그 버전의 지식이 없습니다.")
     scope = projects.scope_of(project_id, principal.sub)
-    seen = visible(load_snapshot(artifacts, found), scope)
+    seen = view_of(artifacts, load_snapshot(artifacts, found), scope)
     return {
         "version": found.version,
         **runtime_view(seen, load_revisions(artifacts, seen), whole=scope == EVERYTHING),

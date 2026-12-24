@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from application.projects.access import Role
@@ -54,7 +56,7 @@ def test_sections_have_server_bases_and_scoped_source_answers_keep_a_legacy_guar
     stored = app.state.agent_service.turns.get(connected, turn.id)
     assert stored.status == "completed", str(stored.messages)
     assert stored.answer_sections[0]["kinds"] == ["source"]
-    assert stored.source_scope.as_scope() == scope
+    assert stored.source_scope.as_scope() == replace(scope, documents=frozenset({"document:guide"}))
     assert stored.scope.as_scope() == EVERYTHING
     ordinary = app.state.questions.get(connected, turn.id)
     assert within_scope(ordinary, scope, app.state.question_runner.relations(connected)).withheld

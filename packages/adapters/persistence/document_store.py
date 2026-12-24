@@ -20,7 +20,15 @@ from core.documents.model import Document
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py).
 RUNS_AS = {
-    "DynamoDocumentReader": ("answerer", "api", "evaluator", "steward", "worker", "mcp"),
+    "DynamoDocumentReader": (
+        "answerer",
+        "api",
+        "evaluator",
+        "steward",
+        "worker",
+        "mcp",
+        "mcp_auth",
+    ),
     "DynamoDocumentRepository": ("answerer", "api", "steward", "worker", "mcp"),
     "S3DocumentFiles": ("api", "evaluator", "steward", "worker", "mcp"),
     "S3CollectionFiles": ("worker",),
@@ -30,9 +38,9 @@ RUNS_AS = {
 class DynamoDocumentReader:
     """Metadata for current project documents, without write or batch permissions."""
 
-    def __init__(self, table_name: str) -> None:
-        self._dynamo = boto3.resource("dynamodb")
-        self._table = self._dynamo.Table(table_name)
+    def __init__(self, table_name: str, table: Any = None) -> None:
+        """`table`: the table of that name its caller holds open already."""
+        self._table = table or boto3.resource("dynamodb").Table(table_name)
 
     def _key(self, project_id: str, document_id: str) -> dict[str, str]:
         prefix = "COLLECTION_DOCUMENT" if document_id.startswith("bundle-document-") else "DOCUMENT"
@@ -266,7 +274,7 @@ class DynamoDocumentRepository(DynamoDocumentReader):
                 }
             }
             for attempt in range(8):
-                page = self._dynamo.batch_get_item(RequestItems=pending)
+                page = self._table.meta.client.batch_get_item(RequestItems=pending)
                 for item in page.get("Responses", {}).get(self._table.name, []):
                     if not item.get("withdrawn"):
                         document = self._read(item)

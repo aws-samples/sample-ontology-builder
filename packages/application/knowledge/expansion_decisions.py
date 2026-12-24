@@ -35,6 +35,7 @@ from core.knowledge.edit import (
 from core.knowledge.identifier_references import current_change
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
+from core.knowledge.wording import as_read
 
 
 @dataclass
@@ -51,10 +52,15 @@ class ExpansionDecisions:
             raise ExpansionConflict("Decision belongs to another project")
         return found
 
-    def _references(self, project: str, candidate: Candidate, revision: int) -> list[str]:
+    def _references(
+        self, project: str, candidate: Candidate, revision: int
+    ) -> tuple[list[str], list[str]]:
+        """Where the documents say the definition, and what of them an assistant that wrote it
+        in a conversation had read (ChangeSet.read_with)."""
         if revision < 1 or revision > candidate.support_revision:
             raise ExpansionConflict("The selected support revision does not exist")
         references = []
+        read_with: list[str] = []
         document_derived = False
         after = ""
         while True:
@@ -66,12 +72,22 @@ class ExpansionDecisions:
                     if support.source_kind == "document" and not found:
                         raise ValueError("A document observation must retain its source references")
                     references.extend(found)
+                    if support.source_kind == "conversation":
+                        read_with += self._written_with(project, support.observation_id)
             if following is None:
                 break
             after = following
         if document_derived and not any(ref.startswith("document:") for ref in references):
             raise ValueError("A document-derived candidate needs positive document evidence")
-        return list(dict.fromkeys(references))
+        return list(dict.fromkeys(references)), read_with
+
+    def _written_with(self, project: str, observation: str) -> list[str]:
+        row = self.registry.records.get(project, "OBSERVATION#" + observation)
+        assert row is not None  # put with its support
+        original = self.registry.artifacts.get_json(row.data["observation"]["original_key"])
+        # Not said by a release before it was kept: a document nobody can name.
+        found: list[str] = json.loads(original).get("read_with", ["document:"])
+        return found
 
     def prepare(
         self,
@@ -245,6 +261,7 @@ class ExpansionDecisions:
         changesets: list[ChangeSet] = []
         if action == "adopt":
             chosen = []
+            read: dict[str, list[str]] = {}
             for candidate, choice in candidates:
                 change = definitions[candidate.id]
                 if support_only and isinstance(change, TermAdd):
@@ -307,7 +324,9 @@ class ExpansionDecisions:
                             clear_time=definition.time_column is None,
                             clear_divide_by=definition.divide_by is None,
                         )
-                refs = self._references(project, candidate, choice.support_revision)
+                refs, read[candidate.canonical_key] = self._references(
+                    project, candidate, choice.support_revision
+                )
                 chosen.append((change, refs, candidate.canonical_key))
             for index, unit in enumerate(units(chosen)):
                 refs = [reference for _, references, _ in unit for reference in references]
@@ -322,7 +341,12 @@ class ExpansionDecisions:
                     base_version=snapshot.version,
                     origin=f"{origin}#review:{decision_id}" if origin else f"review:{decision_id}",
                     evidence_by_change={i: references for i, (_, references, _) in enumerate(unit)},
-                ).model_copy(update={"id": f"review-change-{decision_id}-{index}"})
+                ).model_copy(
+                    update={
+                        "id": f"review-change-{decision_id}-{index}",
+                        "read_with": as_read(s for _, _, key in unit for s in read[key]),
+                    }
+                )
                 changesets.append(save_evidence(self.registry.artifacts, made))
         prepared_key = self.registry.artifact(project, [body(change) for change in changesets])
         decision = DecisionRecord(

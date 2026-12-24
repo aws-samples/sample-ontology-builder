@@ -167,11 +167,15 @@ class ModelTools:
         *,
         poll_seconds: float = 0.5,
         same: Callable[[AgentTurn, int | None], Awaitable[bool]] | None = None,
+        read: Callable[[AgentTurn], Awaitable[list[str]]] | None = None,
     ) -> None:
         self.client, self.bind, self.check, self.checkpoint = client, bind, check, checkpoint
         # Whether a version a result was read from is the turn's knowledge (a
         # translation of it); None: only the turn's own version is.
         self.same = same
+        # What its model has read of the documents (agent_run.read_in_turn), whose words its
+        # question back may be in; None: not known.
+        self.read = read
         self.poll_seconds = poll_seconds
         self._specs: dict[str, dict[str, Any]] = {}
 
@@ -310,7 +314,8 @@ class ModelTools:
             }
         if call.name == "clarify":
             # Each option must stand for an id this turn's tool results gave.
-            asked = asked_back(args, turn.messages)
+            given = await self.read(turn) if self.read is not None else ["document:"]
+            asked = asked_back(args, turn.messages, given)
             if isinstance(asked, str):
                 return {"tool_error": True, "message": asked}
             turn.clarification, turn.choices = asked

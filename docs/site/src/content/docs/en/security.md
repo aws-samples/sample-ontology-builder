@@ -148,18 +148,98 @@ The role that wall 2 narrows depends on the kind of source, and some sources hav
 
 ---
 
+## Documents Are Granted Apart from the Data
+
+What a member may read of the data and what a member may read of the documents are two permissions, and neither gives the other. A member who reads all of the data reads every document of the project. A member kept to part of the data reads no document until an owner grants it, whatever tables the document is about.
+
+An owner grants one document, or one collection (a folder or a website imported as one set of documents), with `PUT /projects/{project_id}/knowledge/project-graph/document-access`. This release has no screen for it.
+
+| Field | Meaning |
+|---|---|
+| `target_kind`, `target_id` | `document` or `collection`, and its ID |
+| `readers` | The members who may read it. The list replaces the one before it, so an empty list takes the grant back |
+| `reason` | Why, kept with who decided and when |
+| `revision` | The revision of the grant being replaced. A grant that changed since is refused, not overwritten |
+
+Knowledge repeats what documents say: an approved term holds a policy's definition, and a metric holds its formula. So a member is held to the documents wherever knowledge is shown or sent to a model, not only on the **Documents** screen. This covers the app, the API, MCP, the graph, search, the knowledge that a model is given for the member's question, the knowledge chat, and the answers stored from it. For a document the member was not granted:
+
+| What a document says | What the member gets |
+|---|---|
+| The document: its title, text, outline and summary | Nothing |
+| A term whose meaning is in the document's words, before and after an editor approves it | Nothing, even when the member may read every table it is about |
+| A metric whose calculation, or any part of it, the document gave | Nothing, for the same reason |
+| A relation type or named thing that the document introduced | Nothing |
+| A name, synonym, description or translation that the document gave to something the data or a person defined | The item without those words |
+| A concept that the document introduced for a table the member may read | The concept under its identifier, without the document's label, description or synonyms |
+| A rule that joins tables or leaves rows out, once an editor approved it | The rule, when the member may read its tables: it is how the project counts them |
+| A definition that several documents state | The definition, when the member may read one of them. Words put together from several documents need all of them |
+| A definition that a person wrote, with which a document agrees | The definition |
+
+Some of what a document says is kept for members who read all of the data, whatever is granted: the quotes shown beside an answer, the rules that documents state about the tables of a question, the names of codes that a document's field dictionary gives, what the analysis of a document lists (its summary, findings and statements) when the analysis was made after the project had knowledge, and the list, contents and report of a collection. A link of the graph that a model judged is shown to a member kept to part of the data without the reason that the model gave for it.
+
+Nothing tells the member that something was left out. A question that names a term the member may not see is read as if the project did not define it.
+
+### Whose Words a Text Is
+
+Each version of the knowledge records which documents put each text into it: a name, a sentence, a value that a term points at, a part of a calculation. The approval of an editor does not change whose words they are.
+
+| What happens to a document's text | Whose it is after that |
+|---|---|
+| A word of it is corrected, a clause is added, or another field of the same item is changed | The document's. A sentence that a person adds to a document's definition stays with it, also after the document's own sentence is taken out |
+| A person writes the definition anew in its place | The person's. Translations written from the earlier text stay the document's, also after a word of one is corrected |
+| On another item, a person writes a sentence that the knowledge says in a document's words or that waits for review, or one much like it | The document's. A sentence that the knowledge no longer says is known again only when it is written letter for letter |
+| On another item, a person quotes such a sentence within a longer text of their own | The document's, the whole text. Once the quote is taken out, the rest is the person's and is shown |
+| A person gives another item the name that a document gave | The person's |
+| A question asks back with a document's definition as one of the choices, and a person picks it and keeps it as their own word | That document's |
+| It is copied, or a translation of it is: a concept is merged into another, a term's name is written on a column's value, an earlier version is restored | The document's |
+| A model wrote the text | All of the documents that the model may have read, whatever the text is about. See [What a Model Writes](#what-a-model-writes) |
+| An editor chooses **Personally confirm this definition** in the evidence review, which offers it once the document is deleted, excluded or no longer found | The project's own, shown to everyone who may read its tables |
+
+Of what a person writes, Knoria compares the letters and never the meaning. A sentence that stands by itself is found again with a word or two changed, in Korean, English and Japanese. What letters do not tell is the person's: the same thing said in other words, a small part of a sentence, a sentence quoted within a longer one with a word changed, or a quote of less than about 24 letters (8 characters in Korean or Japanese). So is a sentence of a document that a person copies by hand while neither the knowledge nor a change that waits for review says it. A person's own sentence that happens to be written like a document's is closed with it, and shown once it is worded otherwise.
+
+A page or file that is imported again with new text is a new document. A grant of its collection covers both editions. A grant of one document covers that document alone.
+
+A version published before Knoria recorded this is read again from the changes it keeps, when an editor's changes are published next, when an earlier version is restored, when an owner saves a member's limits, or when an operator runs `knoria_ops.py document-words --apply` after the upgrade. Until then, and for what those changes do not tell, everything that a change wrote stays closed to members kept to part of the data.
+
+### What a Model Writes
+
+A model can say what it read in other words or in another language, and letters do not tell that. So a text that a model wrote is shown only to members who may read every document the model may have read.
+
+| What a model wrote | What it may have read |
+|---|---|
+| A change that the knowledge chat proposes | Every document whose words the knowledge is in, and each document that the chat looked up |
+| A question back in the model's own words, and what is kept from it: the choice a person picks, what the model takes a reply in words to mean, an assumption | Every document whose words the knowledge is in, and each document of the project that the person who asked may read |
+| The draft of a fix to an answer, also after an editor changes it before sending it | The same |
+
+An editor's approval does not change this. It closes more than the documents' words: nothing tells a sentence that has to do with a document from one that has not, so both are closed. A member who was granted one of several documents does not see them either, and where the knowledge holds words put together from several documents, or the model may have read more than 64 of them (a collection counts as one), no member kept to part of the data does. To show such a definition to everyone who may read its tables, an editor writes it on the item in words of their own.
+
+### What This Does Not Do
+
+- A term in a hidden document's words is not applied to the member's questions, even when it is a default filter of the project. Their figure can then differ from the figure of a member who reads the document.
+- What an editor says in other words after reading a document is the editor's, and so is a calculation that an editor enters on another metric.
+- The documentation of a source is not held to its document. Once an editor applies it (see [Source Context](./sources.md#source-context)), the descriptions, terms and value labels taken from it describe the source, and everyone who may read a table is shown those of that table. The document itself, its name included, is shown only to those it was granted to.
+- An owner cannot keep a document from a member who reads all of the data.
+- A member who proposes a change that does not fit something they may not see is told only that it does not fit the current knowledge. A new item that takes a name already in use is refused, so the name alone can be guessed.
+
+---
+
 ## Stored Answers after a Scope Narrows
 
-An answer stored before a member's scope narrowed may hold data the member may no longer see. So on every read of a stored question, the answer is checked against the member's scope as it is now. This covers the question routes, conversation history, the answer stream, the steward's opening and the earlier turns that a follow-up reads.
+An answer stored before a member's scope narrowed may hold data the member may no longer see. The same is true of an answer made with a document that was granted then and is not now: its SQL computes the document's formula. So on every read of a stored question, the answer is checked against the member's scope and documents as they are now. This covers the question routes, conversation history, the answer stream, the steward's opening and the earlier turns that a follow-up reads.
 
 | Stored answer | What the member gets |
 |---|---|
 | Its SQL reads only what the current scope allows, and it was made within a scope that the current one covers | The answer as stored |
 | Its SQL is readable now, but it was made within a wider scope | The computed part only: rows, SQL and computing notes, without the model's words from the wider scope |
 | Its SQL reads a table or column outside the scope, or cannot be parsed | The question alone, with `withheld` set to `access.narrowed`: no rows, SQL, numbers or QuerySpec |
+| It was made with a document's definition the member may not read, or with more documents than the member may read on knowledge that holds what those documents say | The question alone, with `withheld` set to `source.access`: no rows, SQL, numbers or QuerySpec |
+| It shows no rows (a question back, a refusal) and was made with more documents than the member may read | The question alone, with `withheld` set to `source.access` |
+| It was stored by a release before Knoria recorded whose words the knowledge is in, on a version that a change had been made to | The question alone, with `withheld` set to `source.access` |
 | Document evidence | Never shown to a member kept to part of the data |
 
-For a withheld answer the screen shows: "The data you may see changed after this was answered, so its answer is not shown. Ask a project owner if you need it." A redacted copy is never stored. The stored answer is unchanged, so restoring the scope shows it again.
+For an answer withheld for its data the screen shows: "The data you may see changed after this was answered, so its answer is not shown. Ask a project owner if you need it." For one withheld for a document it shows "This answer cannot be shown now.", which does not say that there is a document. A redacted copy is never stored. The stored answer is unchanged, so restoring the scope or the grant shows it again. A member can also ask the question again, and it is answered with what the member may read now.
+
+A conversation with the knowledge chat is sent to the model again with each message. So it is listed, opened and continued only while its person may read all it was answered with. A conversation kept before this was recorded is closed to members kept to part of the data.
 
 :::caution
 Withholding applies to what Knoria serves from then on. It cannot recall rows that a browser or an MCP client already received.

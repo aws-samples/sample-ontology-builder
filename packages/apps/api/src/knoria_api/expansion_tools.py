@@ -437,7 +437,7 @@ def run_automation(
             )
             if not eligible:
                 continue
-            references = decisions._references(project_id, candidate, candidate.support_revision)
+            references, _ = decisions._references(project_id, candidate, candidate.support_revision)
             if not references or any(
                 source.state != "available"
                 for source in evidence_review.sources(project_id, references)

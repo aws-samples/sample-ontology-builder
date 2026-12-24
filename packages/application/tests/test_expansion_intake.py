@@ -646,3 +646,54 @@ def test_an_unread_legacy_metric_gets_no_new_analysis_receipt():
     intake = ExpansionIntake(registry, "review", InMemoryIdentifierRepository(), knowledge)
     assert intake.register_analysis(unread, "partial", "source") == ([], 0)
     assert registry.records.page("p", "OBSERVATION#")[0] == []
+
+
+def test_what_an_assistant_had_read_is_kept_with_its_definition_to_the_decision():
+    """A definition it wrote after reading a document may be in the document's words: the
+    changes of the decision that adopts it name what it had read, beside what others of the
+    same definition, observed without any document, do not. Of one nothing says it of, as an
+    earlier release kept it, no document can be named, and it is not taken to be none."""
+    from application.knowledge.expansion_decisions import ExpansionDecisions
+    from application.knowledge.expansion_models import ReviewedCandidate
+    from application.knowledge.identifier_manifest import empty_snapshot
+    from core.knowledge.edit import TermAdd
+    from core.knowledge.model import TermKnowledge
+
+    def word(name: str) -> TermAdd:
+        return TermAdd(
+            term=TermKnowledge(
+                term=name,
+                meaning=f"What {name} is",
+                source="chat:chat",
+                added_by="alice",
+                added_at=datetime(2026, 12, 24, tzinfo=UTC),
+            )
+        )
+
+    registry = ExpansionRegistry(InMemoryExpansionRepository(), InMemoryArtifactStore())
+    intake, decisions = ExpansionIntake(registry), ExpansionDecisions(registry)
+    read = ["document:guide", "collection:manuals:import-1"]
+    [told] = intake.conversation("p", "chat", [word("Told")], 1, "alice", "m1", read_with=read)
+    [unread] = intake.conversation("p", "chat", [word("Unread")], 1, "alice", "m2", read_with=[])
+    [untold] = intake.conversation("p", "chat", [word("Untold")], 1, "alice", "m3")
+
+    def adopted(id_: str):
+        candidate = registry.candidate("p", id_)
+        decision = decisions.prepare(
+            "p",
+            candidate.case_id,
+            1,
+            [ReviewedCandidate(id=id_, semantic_revision=1, support_revision=1)],
+            "adopt",
+            "Ours",
+            "alice",
+            id_,
+            empty_snapshot("p"),
+            0,
+        )
+        [prepared] = decisions.changes("p", decision.id)
+        return prepared
+
+    assert adopted(told).read_with == sorted(read)
+    assert adopted(unread).read_with == []
+    assert adopted(untold).read_with == ["document:"]

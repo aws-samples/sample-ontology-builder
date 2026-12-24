@@ -282,7 +282,8 @@ Only what the data scope set by an owner allows. A project has three roles: owne
 
 | For a scoped viewer | Behavior |
 |---|---|
-| Knowledge | Shown as the scope allows |
+| Knowledge | Shown as the scope allows, without what is defined by a document the viewer was not granted. Descriptions that an editor applied from a source's documentation are shown |
+| Documents | None until an owner grants them. Reading a table does not give the documents about it |
 | Source catalogs, profiles and pending changes | Refused, because they name, sample and describe every table |
 | Questions | SQL that reads a table or a column outside the scope is refused before it runs. A table under a row rule is read as the rows the rule keeps |
 | A project the person is not a member of | The same "not found" answer as for a project that does not exist |

@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -7,7 +8,12 @@ import pytest
 from moto import mock_aws
 from pydantic import ValidationError
 
+from adapters.persistence.document_collections import DynamoCollectionRepository
+from adapters.persistence.document_store import DynamoDocumentReader, DynamoDocumentRepository
 from adapters.persistence.expansion_store import DynamoExpansionRepository
+from adapters.persistence.repository import DynamoProjectRepository
+from application.documents.collection_store import Collection, InMemoryCollectionRepository
+from application.documents.document_store import InMemoryDocumentRepository
 from application.knowledge.expansion_store import ExpansionConflict, InMemoryExpansionRepository
 from application.projects import document_access
 from application.projects.access import Role
@@ -22,7 +28,7 @@ from application.projects.document_access import (
 from application.projects.repository import InMemoryProjectRepository, Project
 from application.refusals import Refused
 from core.documents.model import Document, DocumentSource
-from core.query.firewall import DataScope
+from core.query.firewall import EVERYTHING, DataScope
 
 
 @pytest.fixture(params=["memory", "dynamo"])
@@ -328,3 +334,210 @@ def test_an_existing_audit_cannot_be_overwritten_and_its_collision_rolls_back_th
 
     assert access.records.page("p", "")[0] == before
     assert access.notifications == ["p"]
+
+
+KEPT = DataScope(tables=frozenset({"dw.sales"}))
+
+
+@pytest.fixture
+def members(records):
+    """The projects as one deployment holds them, with the grants and the collections."""
+    if isinstance(records, InMemoryExpansionRepository):
+        projects, collections = InMemoryProjectRepository(), InMemoryCollectionRepository()
+        documents = InMemoryDocumentRepository()
+        projects.granted_documents = partial(
+            document_access.granted, records, collections, documents
+        )
+    else:
+        projects = DynamoProjectRepository("document-access")
+        collections = DynamoCollectionRepository("document-access")
+        documents = DynamoDocumentRepository("document-access")
+    now = datetime.now(UTC)
+    projects.create(Project("p", "Project", "", now, now), "alice")
+    for user in ("reader", "second", "whole"):
+        projects.add_member("p", user, Role.VIEWER)
+    for user in ("reader", "second"):
+        assert projects.set_scope("p", user, KEPT)
+    return SimpleNamespace(
+        projects=projects,
+        collections=collections,
+        documents=documents,
+        memory=isinstance(records, InMemoryExpansionRepository),
+        records=records,
+        grant=DocumentAccess(projects, records).set_grant,
+    )
+
+
+def test_a_members_scope_says_the_documents_granted_them_as_they_are_now(members):
+    projects, collections = members.projects, members.collections
+    assert projects.scope_of("p", "reader") == KEPT
+    held = collections.put(
+        Collection(
+            id="manuals",
+            project_id="p",
+            name="Manuals",
+            created_by="alice",
+            created_at=datetime.now(UTC),
+            document_ids=["kept"],
+            retained_document_ids=["before"],
+            pending_document_ids=["coming"],
+        ),
+        None,
+    )
+    members.grant("p", "alice", "document:guide", ["reader"], "Approved", None)
+    members.grant("p", "alice", "collection:manuals", ["reader"], "Approved", None)
+    members.grant("p", "alice", "document:payroll", ["second"], "Approved", None)
+
+    given = projects.scope_of("p", "reader")
+    assert given.tables == KEPT.tables
+    assert given.documents == {"document:guide", "collection:manuals"}
+    read = ("guide", "kept", "before", "coming", "later", "payroll")
+    assert [given.reads_document(d) for d in read] == [True, True, True, True, False, False]
+    assert projects.scope_of("p", "second").documents == {"document:payroll"}
+    # What a collection holds is read now: a document added since is theirs, and one of a
+    # collection gone is not.
+    collections.put(held.model_copy(update={"document_ids": ["kept", "later"]}), held.version)
+    assert projects.scope_of("p", "reader").reads_document("later")
+
+    members.grant("p", "alice", "document:guide", [], "Withdrawn", 1)
+    members.grant("p", "alice", "collection:manuals", ["second"], "Withdrawn", 1)
+    assert projects.scope_of("p", "reader") == KEPT
+    assert projects.scope_of("p", "second").reads_document("kept")
+
+
+def test_an_earlier_edition_of_a_page_is_read_as_its_collection_is(members, monkeypatch):
+    """A page imported again with new text is another document, and what was approved from the
+    one before is still of its collection. Asked of the documents once, and only when a
+    document no collection holds is asked for."""
+    projects, collections = members.projects, members.collections
+    now = datetime.now(UTC)
+
+    def page(id_: str, collection: str, before: list[str]) -> Document:
+        return Document(
+            id=id_,
+            project_id="p",
+            name=f"{id_}.md",
+            media_type="text/markdown",
+            uploaded_by="alice",
+            uploaded_at=now,
+            source=DocumentSource(
+                collection_id=collection,
+                import_id="i",
+                path=f"{id_}.md",
+                previous_document_ids=before,
+            ),
+        )
+
+    for name, held in (("manuals", ["third"]), ("payroll", ["pay-2"])):
+        collections.put(
+            Collection(
+                id=name,
+                project_id="p",
+                name=name,
+                created_by="alice",
+                created_at=now,
+                document_ids=held,
+            ),
+            None,
+        )
+    assert members.documents.put_new(page("third", "manuals", ["second", "first"]))
+    assert members.documents.put_new(page("pay-2", "payroll", ["pay-1"]))
+    members.grant("p", "alice", "collection:manuals", ["reader"], "Approved", None)
+    asked: list[str] = []
+    listed = type(members.documents).list
+    reader = InMemoryDocumentRepository if members.memory else DynamoDocumentReader
+
+    def counted(self, project_id, **kw):
+        asked.append(project_id)
+        return listed(self, project_id, **kw)
+
+    monkeypatch.setattr(reader, "list", counted)
+
+    given = projects.scope_of("p", "reader")
+    assert given.reads_document("third") and asked == []
+    assert [given.reads_document(d) for d in ("first", "second", "pay-1", "pay-2", "gone")] == [
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
+    assert asked == ["p"]
+    # What is kept of a scope, and told apart from another's, is what they hold now.
+    assert sorted(given.collected) == ["third"]
+    # A document granted by itself is that one alone.
+    members.grant("p", "alice", "document:pay-2", ["second"], "Approved", None)
+    assert not projects.scope_of("p", "second").reads_document("pay-1")
+
+
+def test_what_was_granted_is_no_part_of_the_scope_kept(members):
+    projects = members.projects
+    members.grant("p", "alice", "document:guide", ["reader"], "Approved", None)
+    # A scope read and given back (a person editing its tables) keeps no grant of its own.
+    given = projects.scope_of("p", "reader")
+    assert given.documents
+    assert projects.set_scope("p", "reader", given)
+    members.grant("p", "alice", "document:guide", [], "Withdrawn", 1)
+    assert projects.scope_of("p", "reader").documents == frozenset()
+    assert {m.sub: m.scope.documents for m in projects.members("p")} == dict.fromkeys(
+        ("alice", "reader", "second", "whole"), frozenset()
+    )
+    for change in projects.scope_changes("p", "reader"):
+        assert change.before.documents == change.after.documents == frozenset()
+
+
+def test_grants_that_cannot_be_read_are_no_leave_to_go_on_without_them(members, monkeypatch):
+    def unread(*_args):
+        raise RuntimeError("the table is not answering")
+
+    monkeypatch.setattr(document_access, "grants_of", unread)
+    with pytest.raises(RuntimeError, match="not answering"):
+        members.projects.scope_of("p", "reader")
+    # A member of all of the data reads every document: nothing is asked of the grants.
+    assert members.projects.scope_of("p", "whole") == EVERYTHING
+
+
+def test_what_a_person_reads_of_the_documents_names_a_collection_they_may_read_once():
+    """As a text of the knowledge names what it is taken from: of a collection not theirs to
+    read whole, each page of it that is."""
+    now = datetime.now(UTC)
+
+    def held(id: str, collection: str = "", imported: str = "") -> Document:
+        source = (
+            DocumentSource(collection_id=collection, import_id=imported, path=f"{id}.md")
+            if collection
+            else None
+        )
+        return Document(
+            id=id,
+            project_id="p",
+            name=f"{id}.md",
+            media_type="text/markdown",
+            uploaded_by="alice",
+            uploaded_at=now,
+            status="analyzed",
+            source=source,
+        )
+
+    documents = [
+        held("alone"),
+        held("page-1", "manuals", "i2"),
+        held("page-2", "manuals", "i2"),
+        held("page-3", "others", "i7"),
+        held("page-4", "others", "i7"),
+    ]
+    assert document_access.sources_of(documents, EVERYTHING) == {
+        "document:alone",
+        "collection:manuals:i2",
+        "collection:others:i7",
+    }
+    limited = DataScope(
+        tables=frozenset({"d.t"}),
+        documents=frozenset({"document:page-3", "collection:manuals", "document:page-1"}),
+    )
+    assert document_access.sources_of(documents, limited) == {
+        "collection:manuals:i2",
+        "document:page-3",
+    }
+    assert document_access.sources_of(documents, DataScope(tables=frozenset({"d.t"}))) == set()
+    assert document_access.sources_of([], EVERYTHING) == set()

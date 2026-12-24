@@ -50,6 +50,7 @@ from application.knowledge.scan_budget import ScanBudget
 from core.analysis.athena import QueryResult
 from core.knowledge.model import STORED, KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
+from core.knowledge.wording import renamed
 
 
 class ReferenceInventory(BaseModel):
@@ -338,7 +339,10 @@ class IdentifierMigrations:
                             and support.meaning == old_meanings.get(target)
                             else support
                             for target, support in prior.definitions.items()
-                        }
+                        },
+                        "words": None
+                        if prior.words is None
+                        else renamed(prior.words, snapshot, transformed),
                     }
                 )
                 source = self.knowledge

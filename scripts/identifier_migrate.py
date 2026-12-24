@@ -153,7 +153,7 @@ def services() -> tuple[Settings, IdentifierMigrations]:
         DynamoCollectionRepository(settings.table_name),
         inventory.files,
     )
-    migrations.read_evidence = review.ledger
+    migrations.read_evidence = review.kept
     return settings, migrations
 
 

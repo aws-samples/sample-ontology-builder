@@ -599,7 +599,9 @@ class ExpansionIntake:
         return len(receipts) - written
 
     @observing
-    def conversation(self, project, chat_id, proposal, version, user, event_id, *, legacy=False):
+    def conversation(
+        self, project, chat_id, proposal, version, user, event_id, *, legacy=False, read_with=None
+    ):
         if legacy or not self.reviewable(proposal):
             self.registry.observe_raw(
                 project,
@@ -633,7 +635,12 @@ class ExpansionIntake:
                 extractor="knowledge-chat",
                 run_id=f"chat:{chat_id}:{event_id}",
                 knowledge_version=version,
-                original={"by": user, "change": proposal[index].model_dump(mode="json")},
+                original={
+                    "by": user,
+                    "change": proposal[index].model_dump(mode="json"),
+                    # What of the documents it was written with (ChangeSet.read_with).
+                    **({"read_with": sorted(read_with)} if read_with is not None else {}),
+                },
                 review_basis=review_basis(change, current) if current is not None else None,
             )
             registered.append(self._registered(candidate, change, current).id)

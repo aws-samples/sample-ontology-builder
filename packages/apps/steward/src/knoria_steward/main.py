@@ -10,7 +10,8 @@ import json
 import logging
 import os
 from collections.abc import AsyncIterator, Callable
-from functools import cache
+from dataclasses import replace
+from functools import cache, partial
 from typing import Any
 
 import boto3
@@ -22,6 +23,7 @@ from adapters.persistence.change_store import DynamoChangeRepository
 from adapters.persistence.chat_store import DynamoChatRepository
 from adapters.persistence.document_collections import DynamoCollectionReader
 from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+from adapters.persistence.expansion_store import DynamoExpansionReader
 from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
 from adapters.persistence.question_store import DynamoQuestionRepository
 from adapters.persistence.repository import DynamoProjectRepository
@@ -30,6 +32,7 @@ from adapters.warehouse.analysis import source_query
 from application.analysis import deadlines
 from application.analysis.deadlines import Overdue
 from application.documents.collection_store import VisibleDocuments
+from application.knowledge.document_definitions import pending, pending_revision
 from application.questions.question_runner import QuestionRunner
 from application.settings import get_settings
 from core.knowledge.steward import Check, MeasureInput
@@ -91,10 +94,14 @@ def services() -> Services:
         deadlines.question,
     )
     projects = DynamoProjectRepository(table)
+    knowledge = DynamoKnowledgeRepository(table)
+    documents = VisibleDocuments(
+        Overdue(DynamoDocumentRepository(table), deadlines.document), DynamoCollectionReader(table)
+    )
     # What each member may read of the data: the snapshot the steward sees is narrowed to it.
     runner = QuestionRunner(
         questions,
-        DynamoKnowledgeRepository(table),
+        knowledge,
         artifacts,
         Overdue(DynamoSourceRepository(table), deadlines.source),
         settings.llm_model_id,
@@ -103,20 +110,27 @@ def services() -> Services:
         membership_writes=settings.membership_writes,
         changes=changes,
         scopes=projects.scope_of,
+        documents=documents.list,
+    )
+    # An answer it is asked about is held to its reader with what the documents define too,
+    # which the knowledge it edits is not read with.
+    expansion = DynamoExpansionReader(table)
+    kept = replace(
+        runner,
+        definitions=partial(pending, expansion, with_decisions=True),
+        definitions_revision=pending_revision(expansion, knowledge),
     )
     return Services(
         projects=projects,
         chats=DynamoChatRepository(table),
         changes=changes,
-        documents=VisibleDocuments(
-            Overdue(DynamoDocumentRepository(table), deadlines.document),
-            DynamoCollectionReader(table),
-        ),
+        documents=documents,
         questions=questions,
         artifacts=artifacts,
         files=S3DocumentFiles(settings.document_bucket),
         snapshot=runner.snapshot,
-        relations=runner.relations,
+        read_by=runner.read_by,
+        relations=kept.relations,
         measurer=_measurer(runner, settings.question_function_name),
         model_id=settings.llm_model_id,
         region=REGION,

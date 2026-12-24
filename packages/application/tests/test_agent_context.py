@@ -81,7 +81,7 @@ def test_a_long_list_keeps_its_head_as_data_and_says_where_it_was_cut():
         "question": "어느 자료인가요?",
         "options": [{"label": d["name"], "description": "자료", "ref": d["id"]} for d in kept[:2]],
     }
-    assert not isinstance(asked_back(clarify, [batch(shown)]), str)
+    assert not isinstance(asked_back(clarify, [batch(shown)], []), str)
 
 
 def test_a_long_text_is_cut_at_its_end_and_a_small_result_is_untouched():
@@ -467,7 +467,7 @@ def test_a_clarify_over_a_shortened_list_is_grounded_and_ends_the_turn():
 
     async def execute(turn, call):
         if call.name == "clarify":
-            asked = asked_back(call.arguments, turn.messages)
+            asked = asked_back(call.arguments, turn.messages, [])
             if isinstance(asked, str):
                 return {"tool_error": True, "message": asked}
             turn.clarification, turn.choices = asked

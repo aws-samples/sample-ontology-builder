@@ -42,7 +42,14 @@ DOCUMENT_FORMULAS = Refresh(
     "each registered document definition holding the formula its segment writes",
     "knoria_ops formulas-backfill --project {project} --apply",
 )
-REFRESHES = (JSON_FIELDS, DOCUMENT_FORMULAS)
+DOCUMENT_WORDS = Refresh(
+    "document-words",
+    "2026-12-24",
+    "the version saying which documents gave each of its texts: until it does, a member kept "
+    "to part of the data is shown no text that a change ever wrote",
+    "knoria_ops document-words --project {project} --apply",
+)
+REFRESHES = (JSON_FIELDS, DOCUMENT_FORMULAS, DOCUMENT_WORDS)
 
 
 def json_lacking(snapshot: KnowledgeSnapshot) -> list[str]:
@@ -56,14 +63,17 @@ def json_lacking(snapshot: KnowledgeSnapshot) -> list[str]:
 
 
 def lacking(
-    snapshot: KnowledgeSnapshot | None, formulas_due: Callable[[], int]
+    snapshot: KnowledgeSnapshot | None, formulas_due: Callable[[], int], says_whose: bool
 ) -> dict[str, list[str]]:
-    """What of a project each refresh finds lacking (none: ready): its JSON columns, and
-    the number of its registered definitions a formula would be carried onto
-    (`formulas_due`: formulas_backfill's count, nothing written)."""
+    """What of a project each refresh finds lacking (none: ready): its JSON columns, the
+    number of its registered definitions a formula would be carried onto (`formulas_due`:
+    formulas_backfill's count, nothing written), and the version itself where it does not say
+    which documents gave its texts (`says_whose`: evidence.says_whose)."""
     found: dict[str, list[str]] = {}
     if snapshot is not None and (columns := json_lacking(snapshot)):
         found[JSON_FIELDS.name] = columns
     if (due := formulas_due()) > 0:
         found[DOCUMENT_FORMULAS.name] = [f"{due} definition row(s)"]
+    if snapshot is not None and not says_whose:
+        found[DOCUMENT_WORDS.name] = [f"v{snapshot.version}"]
     return found

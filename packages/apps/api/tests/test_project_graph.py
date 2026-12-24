@@ -732,7 +732,7 @@ def test_calculation_questions_require_unrestricted_owner(monkeypatch):
     )
     snapshot = SimpleNamespace(metrics=[], terms=[])
     monkeypatch.setattr(knowledge_store, "load_snapshot", lambda *args: snapshot)
-    monkeypatch.setattr("core.query.firewall.visible", lambda *args: snapshot)
+    monkeypatch.setattr("knoria_api.project_graph.view_of", lambda *args: snapshot)
     d = DocumentDefinition(word="Duration", meaning="Days", document_id="d")
     for role, scope, allowed in [
         (Role.OWNER, EVERYTHING, True),

@@ -1,5 +1,6 @@
 """MCP stores, grounded document retrieval and delegated question intake."""
 
+from functools import partial
 from typing import Any, NoReturn
 
 from fastapi import FastAPI, Request
@@ -21,6 +22,7 @@ from adapters.persistence.search_backends import backend as search_backend
 from adapters.persistence.search_backends import marker, search_index
 from application.analysis import deadlines
 from application.documents.document_search import DocumentSearch
+from application.knowledge.document_definitions import pending, pending_revision
 from application.projects.source_store import InMemorySourceRepository
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_starters import QuestionStarter
@@ -98,8 +100,9 @@ def backend(settings: Settings | None = None, *, starter: QuestionStarter | None
 
     attach_project_graph(app, settings, writable=False)
     app.state.question_starter = starter or LambdaQuestionStarter(settings.question_function_name)
-    # The shared intake routes use only the runner's model selection. Every answer is
-    # a durable worker job; accidental local answering must fail before doing work.
+    # The shared intake routes use only the runner's model selection, and an answer kept is
+    # held to its reader by it (relations), the documents' definitions with it. Every answer
+    # is a durable worker job; accidental local answering must fail before doing work.
     app.state.question_runner = QuestionRunner(
         questions=app.state.questions,
         knowledge=app.state.knowledge,
@@ -110,6 +113,9 @@ def backend(settings: Settings | None = None, *, starter: QuestionStarter | None
         membership_writes=settings.membership_writes,
         query_factory=unavailable,
         model_client=unavailable,
+        definitions=partial(pending, app.state.expansion_records, with_decisions=True),
+        definitions_revision=pending_revision(app.state.expansion_records, app.state.knowledge),
+        documents=app.state.document_reads.list,
     )
 
     @app.exception_handler(Refused)

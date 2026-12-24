@@ -25,6 +25,8 @@ labels with it.
 """
 
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from core.knowledge.concept_roles import scope_terms
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TermKnowledge, ValueLabel
@@ -53,35 +55,59 @@ def _named_service(meaning: str, services: list[TermKnowledge]) -> TermKnowledge
     return found[0] if len(found) == 1 else None
 
 
-def _labelled(
-    column: ColumnKnowledge,
-    services: dict[str, TermKnowledge],
-    aliases: dict[str, TermKnowledge],
-    every: list[TermKnowledge],
-) -> ColumnKnowledge:
+@dataclass(frozen=True)
+class _Words:
+    """What the terms call a service: each word of a service, and each term that may say it
+    is a service's other name."""
+
+    every: list[TermKnowledge]
+    services: dict[str, TermKnowledge]
+    aliases: dict[str, TermKnowledge]
+
+    @classmethod
+    def of(cls, snapshot: KnowledgeSnapshot) -> _Words:
+        every = scope_terms(snapshot)
+        services: dict[str, TermKnowledge] = {}
+        for term in every:
+            for word in [term.term, *term.synonyms]:
+                if word.strip():
+                    services.setdefault(word.strip(), term)
+        # A term pointing at nothing, whose meaning may say it is a service's other name.
+        aliases = {
+            t.term.strip(): t
+            for t in snapshot.terms
+            if not t.refers
+            and t.term.strip()
+            and not t.source.startswith("conversation:")
+            and t.term.strip() not in services
+        }
+        return cls(every, services, aliases)
+
+    def label(self, value: str) -> ValueLabel | None:
+        """A value of a list of services: by its service, and one another term says is a
+        name of a service (ADX) by that one."""
+        word = value.strip()
+        if word in self.services:
+            term = shown = self.services[word]
+        elif word in self.aliases and (
+            service := _named_service(self.aliases[word].meaning, self.every)
+        ):
+            term, shown = self.aliases[word], service
+        else:
+            return None
+        return ValueLabel(
+            meaning=term.meaning[:MEANING], display=_shown(shown, other_than=word), term=term.term
+        )
+
+
+def _labelled(column: ColumnKnowledge, words: _Words) -> ColumnKnowledge:
     own = {v: label for v, label in column.value_labels.items() if not label.term}
     derived: dict[str, ValueLabel] = {}
     if column.role in VALUE_ROLES:
         values = [v for v in dict.fromkeys([*column.values, *own]) if v not in own]
-        named = [v for v in values if v.strip() in services]
+        named = [v for v in values if v.strip() in words.services]
         if len(named) >= TERMED_VALUES:
-            # A list of services: each by its service, and a value another term says is a
-            # name of one (ADX) by that one.
-            for value in values:
-                word = value.strip()
-                if word in services:
-                    term = services[word]
-                    derived[value] = ValueLabel(
-                        meaning=term.meaning[:MEANING],
-                        display=_shown(term, other_than=word),
-                        term=term.term,
-                    )
-                elif word in aliases and (service := _named_service(aliases[word].meaning, every)):
-                    derived[value] = ValueLabel(
-                        meaning=aliases[word].meaning[:MEANING],
-                        display=_shown(service, other_than=word),
-                        term=aliases[word].term,
-                    )
+            derived = {v: label for v in values if (label := words.label(v)) is not None}
     labels = {**derived, **own}
     if labels == column.value_labels:
         return column
@@ -91,25 +117,40 @@ def _labelled(
 def with_term_labels(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
     """The snapshot with each column of services' codes labelled by the terms naming them
     (module docstring), the labels derived before taken off first."""
-    every = scope_terms(snapshot)
-    services: dict[str, TermKnowledge] = {}
-    for term in every:
-        for word in [term.term, *term.synonyms]:
-            if word.strip():
-                services.setdefault(word.strip(), term)
-    # A term pointing at nothing, whose meaning may say it is a service's other name.
-    aliases = {
-        t.term.strip(): t
-        for t in snapshot.terms
-        if not t.refers
-        and t.term.strip()
-        and not t.source.startswith("conversation:")
-        and t.term.strip() not in services
-    }
+    words = _Words.of(snapshot)
+    return _with_columns(snapshot, lambda column: _labelled(column, words))
+
+
+def labelled_as_seen(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """One person's view with the labels its columns were given at publish by the terms
+    naming their codes made again of the terms the view holds, as it words them: a label is
+    a term's meaning and another's name, and neither is shown where its term is not. The
+    column was found a list of services on the whole knowledge, and is one still where the
+    view holds one of them alone."""
+    words = _Words.of(snapshot)
+
+    def seen(column: ColumnKnowledge) -> ColumnKnowledge:
+        if not any(label.term for label in column.value_labels.values()):
+            return column
+        labels = {
+            value: made
+            for value, label in column.value_labels.items()
+            if (made := words.label(value) if label.term else label) is not None
+        }
+        if labels == column.value_labels:
+            return column
+        return column.model_copy(update={"value_labels": labels})
+
+    return _with_columns(snapshot, seen)
+
+
+def _with_columns(
+    snapshot: KnowledgeSnapshot, of: Callable[[ColumnKnowledge], ColumnKnowledge]
+) -> KnowledgeSnapshot:
     tables = []
     changed = False
     for table in snapshot.tables:
-        columns = [_labelled(c, services, aliases, every) for c in table.columns]
+        columns = [of(c) for c in table.columns]
         if any(a is not b for a, b in zip(columns, table.columns, strict=True)):
             changed = True
             table = table.model_copy(update={"columns": columns})

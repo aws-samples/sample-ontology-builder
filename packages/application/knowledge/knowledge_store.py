@@ -339,7 +339,7 @@ def same_knowledge(
     return False
 
 
-def _same(a: KnowledgeSnapshot, b: KnowledgeSnapshot) -> bool:
+def unchanged(a: KnowledgeSnapshot, b: KnowledgeSnapshot) -> bool:
     """The same knowledge, whenever and by whichever run it was made."""
     ignored = {"version", "created_at", "analysis_runs"}
     return a.model_dump(exclude=ignored) == b.model_dump(exclude=ignored)
@@ -510,7 +510,7 @@ def publish_version(
         active is not None
         and previous is not None
         and active.version == replaces
-        and _same(previous, snapshot)
+        and unchanged(previous, snapshot)
         and evidence is None
         and snapshot._reference_normalization is None
         # The same knowledge in a mapping of an older form is published again, in this
@@ -557,11 +557,13 @@ def publish_version(
             if evidence is None and replaces is not None
             else evidence
         )
-        manifest = provenance.carry(inherited, snapshot)
+        manifest = provenance.carry(inherited, snapshot, previous, made=evidence is None)
         if inherited is None and replaces is not None:
             # The old version has no manifest. A reader must reconstruct its decision
             # chain; an automatic publish cannot erase that lineage by caching "empty".
             manifest.complete = False
+        elif inherited is None:
+            manifest.words = {}  # the first: no document has put a word in it
         artifacts.put_json(
             provenance.key(snapshot.project_id, snapshot.version), manifest.model_dump_json()
         )

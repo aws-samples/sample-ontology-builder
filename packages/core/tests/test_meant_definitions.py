@@ -180,7 +180,7 @@ def test_the_candidates_are_the_held_definitions_read_as_a_term_the_question_doe
     )
     unrated = [c for c in PANELS.columns if c.name != "rated_w"]
     view = SHOT.model_copy(update={"tables": [PANELS.model_copy(update={"columns": unrated})]})
-    view, kept = scoped(view, [YIELD, LAGGING, kilowatts])
+    view, kept = scoped(view, [YIELD, LAGGING, kilowatts], reads=lambda _document: True)
     view._document_definitions = kept
     assert candidates(view, QUESTION) == [kilowatts]
 

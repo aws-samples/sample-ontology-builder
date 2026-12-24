@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from core.knowledge.edit import Change
 
@@ -60,6 +61,14 @@ class ChangeSet(BaseModel):
     evidence: list[str] = []
     evidence_by_change: dict[int, list[str]] = {}
     evidence_key: str = Field(default="", exclude_if=lambda value: not value)
+    # What the model that wrote these changes had read of the documents (document:<id>,
+    # collection:<id>:<import>), all that the knowledge it was given says of them among it: its
+    # words may be theirs, said otherwise or in another language, and nothing says which are
+    # (evidence.written_in). None: nothing says what it had read, if one wrote them
+    # (`documents_read`).
+    read_with: SkipJsonSchema[list[str] | None] = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
     # A read-time qualification of legacy previews; full source lists are separate.
     evidence_complete: bool = Field(default=True, exclude=True)
     review_scope: str = Field(default="", exclude_if=lambda value: not value)
@@ -69,6 +78,16 @@ class ChangeSet(BaseModel):
     # The stored status stays "discarded", readable by older releases. This is a
     # publication supersession, not a person's rejection of the proposed meaning.
     superseded: dict[str, Any] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    def documents_read(self) -> list[str]:
+        """What a model had read of the documents when it wrote these changes: one nobody can
+        name (core.knowledge.wording.UNKNOWN) where it wrote them, or may have (a word taught
+        in a conversation, a definition approved in the review of one's), before that was
+        kept."""
+        if self.read_with is not None:
+            return self.read_with
+        written_there = self.origin.startswith(("chat:", "conversation:", "review:"))
+        return ["document:"] if written_there else []
 
 
 def new_change_set(

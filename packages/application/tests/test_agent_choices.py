@@ -76,7 +76,9 @@ def test_every_kind_a_tool_result_names_is_a_ground():
 
 def test_an_option_must_stand_for_what_this_turn_read():
     messages = read(METRICS, DEFINITION)
-    asked = asked_back(choice("dw.devices.charge_cycles", "dw.devices.battery_health"), messages)
+    asked = asked_back(
+        choice("dw.devices.charge_cycles", "dw.devices.battery_health"), messages, ["document:d9"]
+    )
     assert not isinstance(asked, str)
     clarification, choices = asked
     assert clarification.kind == "term" and [o.label for o in clarification.options] == [
@@ -85,16 +87,18 @@ def test_an_option_must_stand_for_what_this_turn_read():
     ]
     assert all(not o.refers for o in clarification.options)  # no id reaches the screen
     assert [c.ref for c in choices] == ["dw.devices.charge_cycles", "dw.devices.battery_health"]
-    invented = asked_back(choice("dw.devices.charge_cycles", "dw.devices.usage_days"), messages)
+    invented = asked_back(choice("dw.devices.charge_cycles", "dw.devices.usage_days"), messages, [])
     assert isinstance(invented, str) and "dw.devices.usage_days" in invented
-    assert isinstance(asked_back(choice("dw.devices.charge_cycles"), messages), str)  # one
+    assert isinstance(asked_back(choice("dw.devices.charge_cycles"), messages, []), str)  # one
     same = choice("dw.devices.charge_cycles", "헤비 유저", labels=["같은 말", "같은 말 "])
-    assert isinstance(asked_back(same, messages), str)
-    assert isinstance(asked_back({"question": "?"}, messages), str)
+    assert isinstance(asked_back(same, messages, []), str)
+    assert isinstance(asked_back({"question": "?"}, messages, []), str)
 
 
 def test_only_a_terms_answer_teaches_a_word():
-    asked = asked_back(choice("dw.devices.battery_health", "헤비 유저"), read(METRICS, DEFINITION))
+    asked = asked_back(
+        choice("dw.devices.battery_health", "헤비 유저"), read(METRICS, DEFINITION), []
+    )
     assert not isinstance(asked, str)
     clarification, choices = asked
     picked = taught_term(

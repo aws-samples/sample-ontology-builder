@@ -10,11 +10,14 @@ import json
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from application.artifacts import ArtifactStore
+from application.questions.question_store import AnsweredScope
 from core.knowledge.edit import Change
 from core.knowledge.steward import Check, Question
+from core.knowledge.wording import as_read
 
 # Who runs each AWS call made here (packages/adapters/tests/test_aws_calls.py): worker, api,
 
@@ -43,6 +46,14 @@ class ChatMessage(BaseModel):
     proposal: ChatProposal | None = None
     # What the steward asked the person to decide, answered by their next message.
     questions: list[Question] = []
+    # What its turn read of the documents (document:<id>, collection:<id>:<import>): what it
+    # looked up, and all that the knowledge it was given says of them. What it says and
+    # proposes, and what later turns say of it, may be in their words. None: not said, by a
+    # release before it was kept (or one that wrote the conversation again since), which is not
+    # the same as none.
+    read_with: SkipJsonSchema[list[str] | None] = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class ChatAbout(BaseModel):
@@ -66,6 +77,22 @@ class KnowledgeChat(BaseModel):
     messages: list[ChatMessage] = []
     # The knowledge version the last answered turn read; none before the first.
     knowledge_version: int | None = None
+    # What its person could read when its last turn was answered, and so all its turns were
+    # answered with: it is shown again, and gone on with, while their scope now covers that
+    # (application.questions.answer_scope.said_to). None: before it was kept. Never served
+    # (it names what its reader is kept from): stored beside the chat.
+    answered_within: AnsweredScope | None = Field(default=None, exclude=True)
+
+    def read_with(self, index: int) -> list[str] | None:
+        """What had been read of the documents by its message `index`; None where a turn of
+        its assistant does not say."""
+        found: set[str] = set()
+        for message in self.messages[: index + 1]:
+            if message.role == "assistant":
+                if message.read_with is None:
+                    return None
+                found |= set(message.read_with)
+        return as_read(found)
 
 
 class ChatRepository(Protocol):

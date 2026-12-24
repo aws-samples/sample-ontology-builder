@@ -35,6 +35,7 @@ name most of its services share.
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from typing import Any
 
 from core.knowledge.labels import name_words
 from core.knowledge.model import (
@@ -130,6 +131,34 @@ def service_groups(snapshot: KnowledgeSnapshot) -> dict[str, ServiceGroup]:
         named = terms[min(indexes, key=rank)].term
         groups[key] = ServiceGroup(named, tuple(group), tables)
     return {table: groups[root(held[0])] for table, held in holders.items()}
+
+
+def roles_as_seen(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """One person's view with the service of each role's column named by the terms the view
+    holds, and a role that is a concept of its own called by its columns' names there: found
+    at publish on the whole knowledge, they may be ones they are not shown. The role is theirs
+    still, its columns are."""
+    if not any(c.role_bindings for c in snapshot.concepts):
+        return snapshot
+    groups = service_groups(snapshot)
+
+    def service(table: str) -> str:
+        return groups[table].name if table in groups else ""
+
+    def seen(concept: Concept) -> Concept:
+        bindings = [
+            b.model_copy(update={"service": service(b.table)}) for b in concept.role_bindings
+        ]
+        update: dict[str, Any] = {"role_bindings": bindings}
+        if concept.source == ROLE_SOURCE:
+            label, synonyms = _label(snapshot, [(b.table, b.column) for b in bindings])
+            if (label, synonyms) != (concept.label, concept.synonyms):
+                update |= {"label": label, "synonyms": synonyms, "i18n": {}, "unknown_forms": {}}
+        return concept.model_copy(update=update)
+
+    return snapshot.model_copy(
+        update={"concepts": [seen(c) if c.role_bindings else c for c in snapshot.concepts]}
+    )
 
 
 def _names(column: ColumnKnowledge) -> dict[str, int]:
@@ -268,6 +297,8 @@ def _label(snapshot: KnowledgeSnapshot, members: list[tuple[str, str]]) -> tuple
     """The name most of the role's services say (as written first), and its other names
     two or more services say."""
     services = service_groups(snapshot)
+    # In a person's view the service of a table may be one they are not shown: its own then.
+    held = {table: services[table].name if table in services else table for table, _ in members}
     said: dict[str, set[str]] = defaultdict(set)
     written: dict[str, str] = {}
     for table, name in members:
@@ -276,7 +307,7 @@ def _label(snapshot: KnowledgeSnapshot, members: list[tuple[str, str]]) -> tuple
             words = name_words(text)
             if len(words) >= NAME_WORDS:
                 key = "".join(words)
-                said[key].add(services[table].name)
+                said[key].add(held[table])
                 written.setdefault(key, text.strip())
     ranked = sorted(said, key=lambda k: (-len(said[k]), list(written).index(k)))
     if not ranked:

@@ -122,6 +122,7 @@ def deployed_runner(
             usable=usable_documents(documents, expansion),
         ),
         definitions_revision=pending_revision(expansion, versions),
+        documents=visible_documents.list,
         spec_engine=settings.spec_engine,
         membership_writes=settings.membership_writes,
         split_questions=settings.split_questions,

@@ -157,7 +157,12 @@ def retain_definition(
         )
     if not body.reason.strip():
         raise HTTPException(422, "직접 확정하는 이유를 적어 주세요.")
-    ledger = review.ledger(current)
+    held = load_snapshot(artifacts, current)
+    ledger = review.kept(current, held)
+    # The project's own from now on, in whosever words it was written: every text of it.
+    ledger = ledger.model_copy(
+        update={"words": {t: w for t, w in (ledger.words or {}).items() if t != body.target}}
+    )
     ledger.definitions[body.target] = ledger.definitions[body.target].model_copy(
         update={
             "ownership": "person",
@@ -166,7 +171,7 @@ def retain_definition(
             "reason": body.reason.strip(),
         }
     )
-    snapshot = load_snapshot(artifacts, current).model_copy(
+    snapshot = held.model_copy(
         update={
             "version": next_version(knowledge, project_id),
             "created_at": datetime.now(UTC),

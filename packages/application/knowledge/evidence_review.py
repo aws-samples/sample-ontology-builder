@@ -23,10 +23,17 @@ from application.knowledge.knowledge_store import (
     KnowledgeVersion,
     load_snapshot,
 )
-from core.knowledge.edit import EditError, apply_changes
+from core.knowledge import wording
+from core.knowledge.edit import EditError, ProposalAccept, apply_changes
 from core.knowledge.model import STORED, KnowledgeSnapshot
 
 REFERENCE = re.compile(r"document:([^#]+)(?:#(?:analysis-(\d+)/)?segment-(\d+))?")
+
+
+def _texts(told: tuple[str, wording.Said]) -> tuple[str, frozenset[str]]:
+    """What a change wrote, to be found again by: its item, and the marks of its texts."""
+    target, given = told
+    return target, frozenset(mark for texts in given.values() for mark in texts)
 
 
 class SourceState(BaseModel):
@@ -289,6 +296,88 @@ class EvidenceReview:
                 and all(value.ownership != "unknown" for value in result.definitions.values())
             }
         )
+
+    def kept(
+        self, version: KnowledgeVersion, snapshot: KnowledgeSnapshot
+    ) -> evidence.EvidenceLedger:
+        """A version's evidence with whose each text of its items is, to publish the next
+        version from (`snapshot`: its knowledge, whole): as it keeps it; of one that does not,
+        found again in the changes the knowledge was made by."""
+        ledger = self.ledger(version, snapshot)
+        if ledger.words is not None:
+            return ledger
+        words = evidence.words_of(ledger, snapshot, self._recounted(snapshot))
+        return ledger.model_copy(update={"words": words})
+
+    def keep(self, version: KnowledgeVersion) -> None:
+        """Write what `kept` finds beside a version that does not say it, before the first
+        person kept to part of the data reads it: until it does, each text a change ever wrote
+        is kept from them, a person's too."""
+        if not evidence.says_whose(self.artifacts, version.project_id, version.version):
+            ledger = self.kept(version, load_snapshot(self.artifacts, version))
+            self.artifacts.put_json(
+                evidence.key(version.project_id, version.version), ledger.model_dump_json()
+            )
+
+    def _recounted(self, snapshot: KnowledgeSnapshot) -> wording.Words:
+        """Whose each text of the knowledge is, as the change sets its recorded changes were
+        applied in say (wording.recounted). A change no set of the project is known to have
+        made is a document's nobody can name."""
+        if not snapshot.edits:
+            return {}
+        project = snapshot.project_id
+        ids = [
+            part.removeprefix("change:")
+            for version in self.knowledge.list(project)
+            for part in version.origin.split(",")
+            if part.startswith("change:")
+        ]
+        sets = list(self.changes.get_many(project, ids).values())
+        if (
+            not any(s.origin.startswith(("document:", "collection:")) for s in sets)
+            and not self.documents.list(project)
+            and not self.documents.withdrawn_list(project)
+        ):
+            return {}  # It never had a document: no model that wrote of it had read one.
+        with ThreadPoolExecutor(8) as pool:
+            sets = list(pool.map(lambda s: self.expanded(s) if s.evidence_key else s, sets))
+        whose: dict[object, wording.Ways] = {}
+        accepted: set[str] = set()
+        for change_set in sets:
+            for index, change in enumerate(change_set.changes):
+                if isinstance(change, ProposalAccept):
+                    accepted.add(change.metric)
+                if (told := wording.written(change)) is None:
+                    continue
+                ways = evidence.written_in(change_set, index)
+                # The same words are the same change's, whatever id its item has had since.
+                for named in (_texts(told), _texts(told)[1]):
+                    whose[named] = wording.either(whose.get(named, []), ways)
+
+        def of(edit: object) -> wording.Ways:
+            told = wording.written(edit)
+            if told is None:
+                return []
+            target, texts = _texts(told)
+            if (target, texts) in whose:
+                return whose[target, texts]
+            if target.removeprefix("metric:") in accepted:
+                return []  # An analysis's proposal a person accepted, recorded as it was.
+            return whose.get(texts, wording.UNKNOWN)
+
+        return wording.recounted(snapshot, of, lambda: self.waiting(project))
+
+    def waiting(self, project: str) -> list[tuple[str, wording.Ways]]:
+        """Every sentence that the changes waiting for review say in a document's words, each
+        with whose it is: who would rather word a definition themselves than approve it as the
+        document does writes it by hand."""
+        return [
+            (text, ways)
+            for change_set in self.changes.pending(project)
+            for index, change in enumerate(change_set.changes)
+            if (ways := evidence.written_in(change_set, index))
+            for text in wording.sentences_of(change)
+        ]
 
     def expanded(self, change: ChangeSet) -> ChangeSet:
         """Full source lists live outside DynamoDB's bounded preview record."""

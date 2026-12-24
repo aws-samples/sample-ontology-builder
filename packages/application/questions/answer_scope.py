@@ -17,6 +17,12 @@ definition or table, a word taught from the answer). A comparison, asked after t
 answer, is held to the scope it was asked within: its SPARQL and its message are served
 only while that one is covered too.
 
+The documents a member may read are granted apart from their tables (DataScope.documents),
+and an SQL computes what a document defines as it says it: one whose tables they may read
+says its formula all the same. So an answer read with a document its reader may not open
+(now: a grant taken back, a member of all of the data kept to part of it since) is withheld
+whole (SOURCE), its SQL and its numbers with it (_documents_readable).
+
 Every read of a stored question for a person goes through `within_scope`: the API's
 question routes, the conversation's history, the answerer's stream, the steward's
 opening on a question, the turns a follow-up is read in the light of.
@@ -38,7 +44,7 @@ from core.knowledge.identifiers import column_parts, physical_ids
 from core.knowledge.model import KnowledgeSnapshot
 from core.query.answer import Answer
 from core.query.column_schema import read_schema
-from core.query.definitions_read import field_sources_current
+from core.query.definitions_read import UNVERIFIABLE, field_sources_current
 from core.query.execution_trace import fingerprint
 from core.query.firewall import EVERYTHING, DataScope
 from core.query.notes import Note
@@ -46,6 +52,8 @@ from core.query.row_scope import rows_stored
 
 # Why an answer is not shown: its reader's scope no longer covers what it read.
 NARROWED = "access.narrowed"
+# Or a document it was read with is not theirs to open.
+SOURCE = "source.access"
 
 # A relation an answer's SQL reads (database.table, as written) as the knowledge names the
 # table, by the id a scope names it by; None: the knowledge names no one table so (none,
@@ -55,10 +63,15 @@ Relations = Callable[[str], str | None]
 
 @dataclass(frozen=True)
 class QuestionReads:
-    """A stored SQL answer may also depend on a literal document field declaration."""
+    """What an answer stored in a project is read again by: how the project's knowledge names
+    what its SQL reads; the field declarations of its documents as they are now, which a
+    stored SQL answer may depend on; and whether the knowledge of a version, or a document's
+    definition held now, is in the words of a document the scope does not read (`spoken`;
+    None: nothing tells, and it is taken to be)."""
 
     names: Relations
     field_sources: Callable[[], dict[str, str]]
+    spoken: Callable[[int, DataScope], bool] | None = None
 
     def __call__(self, name: str) -> str | None:
         return self.names(name)
@@ -79,7 +92,7 @@ def batch_reads(names: Relations) -> Relations:
                 current = source()
             return current
 
-    return QuestionReads(names.names, once)
+    return QuestionReads(names.names, once, names.spoken)
 
 
 def field_receipts(recorded: dict[str, str] | None) -> dict[str, str]:
@@ -199,10 +212,27 @@ def _covers(now: DataScope, then: DataScope) -> bool:
     return True
 
 
+def _documents_within(then: AnsweredScope | None, scope: DataScope) -> bool:
+    """Whether each document what was made within `then` may say the words of is one `scope`
+    reads: each granted then is granted now, a collection by its own name. False when they
+    were not kept, or were every document's (its asker read all of the data)."""
+    if scope == EVERYTHING:
+        return True
+    granted = None if then is None else then.documents
+    return granted is not None and all(scope.reads_source(target) for target in granted)
+
+
 def _within(then: AnsweredScope | None, scope: DataScope) -> bool:
-    """Whether what was made within `then` was made within a scope `scope` covers; False
-    when that scope was not kept (made before it was)."""
-    return then is not None and _covers(scope, then.as_scope())
+    """Whether what was made within `then` was made within a scope `scope` covers, its
+    documents as its data; False when that scope was not kept (made before it was)."""
+    return then is not None and _documents_within(then, scope) and _covers(scope, then.as_scope())
+
+
+def said_to(then: AnsweredScope | None, scope: DataScope) -> bool:
+    """Whether what was said to a person who could read `then` may be said again to one held
+    to `scope`: to one of all of the data, always; else while `scope` covers it, and never
+    where it was not kept."""
+    return scope == EVERYTHING or _within(then, scope)
 
 
 def _made_within(question: Question, scope: DataScope) -> bool:
@@ -226,6 +256,45 @@ def _says(question: Question) -> bool:
     return question.answer is not None or question.ontop is not None or bool(question.error)
 
 
+def read_of(answer: Answer | None) -> list[str]:
+    """The documents an answer was read with the definitions of (document:<id>): one whose
+    definitions could not all be recorded, a document nobody can name with them."""
+    recorded = answer.document_definitions if answer else None
+    return sorted(
+        {
+            "document:"
+            if key == UNVERIFIABLE
+            else f"document:{key.removeprefix('document:').partition('#')[0]}"
+            for key in recorded or ()
+        }
+    )
+
+
+def _documents_readable(question: Question, scope: DataScope, names: Relations) -> bool:
+    """Whether no document its reader may not open says any of what the question shows. The
+    documents' definitions its answer was read with are kept with it (document_definitions):
+    one of such a document, and it does. What was approved from a document is written into an
+    SQL and recorded nowhere, so an SQL made with more documents than `scope` reads is shown
+    only where the knowledge it was answered on says nothing of theirs (QuestionReads.
+    spoken); one whose definitions were not all recorded, not at all."""
+    answer, compared = question.answer, question.ontop
+    recorded = answer.document_definitions if answer else None
+    if any(
+        not scope.reads_source(key if key.startswith("document:") else f"document:{key}")
+        for key in recorded or ()
+        if key != UNVERIFIABLE
+    ):
+        return False
+    made = [question.answered_within] if answer and answer.sql else []
+    made += [compared.compared_within] if compared and compared.sql else []
+    if all(_documents_within(then, scope) for then in made):
+        return True
+    if answer is None or recorded is None or UNVERIFIABLE in recorded:
+        return False
+    spoken = names.spoken if isinstance(names, QuestionReads) else None
+    return spoken is not None and not spoken(answer.knowledge_version, scope)
+
+
 def _readable(question: Question, scope: DataScope, names: Relations) -> bool:
     """Whether the question may be shown to a reader held to `scope`: its rows are what
     its SQL read, so every SQL that shows rows (its answer's, its comparison's) reads
@@ -242,6 +311,13 @@ def _readable(question: Question, scope: DataScope, names: Relations) -> bool:
     if said or not _says(question):
         return True
     return _made_within(question, scope)
+
+
+def _documents_alone(question: Question, scope: DataScope) -> bool:
+    """Whether it is by its documents alone that a question that shows no SQL's rows is kept
+    from its reader: they read all of the data it was asked within still."""
+    then = question.answered_within
+    return not _sql_said(question) and then is not None and _covers(scope, then.as_scope())
 
 
 # What a reader is served of an answer made within a scope theirs does not cover, field by
@@ -274,6 +350,9 @@ COMPUTED_ANSWER = frozenset(
         "billed_bytes",
         "read",
         "plan_crash",  # never served at all (question_store.stored_json)
+        # The documents' definitions it was read with, never served at all: what a copy
+        # served once is held to again (_documents_readable).
+        "document_definitions",
         "said",  # never served at all (in-process: claims held to the SQL and rows)
         "spec",  # its computed fields alone, below
         "estimate",  # with the spec it estimates
@@ -292,11 +371,10 @@ SAID_ANSWER = frozenset(
         "evidence",
         "coverage",  # model judgments and source references made within the original scope
         "explored",  # looks at tables its SQL may not read, and what the model made of them
-        # The spec as its writer wrote it, the conversation's definitions in hand and
-        # the documents' it was read with, never served at all (question_store.stored_json).
+        # The spec as its writer wrote it and the conversation's definitions in hand, never
+        # served at all (question_store.stored_json).
         "written",
         "conversation_definitions",
-        "document_definitions",
         "corrected_request",
     }
 )
@@ -864,6 +942,7 @@ def _projected(question: Question, scope: DataScope, update: dict[str, object]) 
             "denied_columns": sorted({c.lower() for c in scope.denied_columns}),
             "no_star": sorted({t.lower() for t in scope.no_star}),
             **({"rows": rows_stored(scope.rows)} if scope.rows else {}),
+            **({"documents": sorted(scope.documents)} if scope.documents else {}),
         }
         update = {**update, "projection_scope": fingerprint(canonical)}
     return as_served(question, update)
@@ -876,21 +955,19 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
     paths passed on) while the scope it was made within is covered by `scope`, else
     without it; what its comparison said (its SPARQL, its message) while the scope that
     was asked within is; the documents' evidence never, for a member kept to part of the
-    data. Withheld whole (NARROWED) when neither holds. `names`: how the project's
-    knowledge names the tables its SQL reads (relations; lazily). A copy served with any of it left
-    out is never stored (question_store.as_served: stored_json refuses it)."""
+    data. Withheld whole (NARROWED) when neither holds, and where a document its reader may
+    not open says any of it (SOURCE). `names`: how the project's knowledge names the tables
+    its SQL reads, and what of it documents say (QuestionReads; lazily). A copy served with
+    any of it left out is never stored (question_store.as_served: stored_json refuses it)."""
+    sourced = {
+        **_cleared(question, SAID_QUESTION),
+        "answer": None,
+        "ontop": None,
+        "parts": [],
+        "withheld": SOURCE,
+    }
     if question.answer and not fields_readable(question.answer.document_definitions, scope, names):
-        return _projected(
-            question,
-            scope,
-            {
-                **_cleared(question, SAID_QUESTION),
-                "answer": None,
-                "ontop": None,
-                "parts": [],
-                "withheld": "source.access",
-            },
-        )
+        return _projected(question, scope, sourced)
     # model_copy/model_construct can bypass field validators. Isolate a damaged
     # metadata envelope at the public boundary without changing the numeric answer.
     for field in ("answer", "ontop"):
@@ -937,9 +1014,13 @@ def within_scope(question: Question, scope: DataScope, names: Relations) -> Ques
         return question
     unsaid = _cleared(question, SAID_QUESTION)
     if not _readable(question, scope, names):
+        if _documents_alone(question, scope):
+            return _projected(question, scope, sourced)
         return _projected(
             question, scope, update={**unsaid, "answer": None, "ontop": None, "withheld": NARROWED}
         )
+    if not _documents_readable(question, scope, names):
+        return _projected(question, scope, sourced)
     if question.answer is not None:
         from application.questions.membership_scope import projected as membership_projected
 

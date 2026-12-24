@@ -308,5 +308,8 @@ def test_active_version_permissions_and_mutable_models_are_not_cached(storage):
     current["version"] = versions[1]
     assert runner.snapshot("p", "alice").version == 2
     assert reads == ["active", "scope"] * 4
-    assert storage.calls[-1]["Key"] == versions[1].snapshot_key
-    assert "IfNoneMatch" not in storage.calls[-1]
+    # A new version's knowledge is read, never one kept; for a person of part of the data,
+    # with what of it is a document's.
+    asked = [call for call in storage.calls if call["Key"] == versions[1].snapshot_key]
+    assert len(asked) == 1 and "IfNoneMatch" not in asked[0]
+    assert storage.calls[-1]["Key"] == "projects/p/knowledge/v0002/evidence.json"

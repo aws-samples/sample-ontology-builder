@@ -6,12 +6,13 @@ import contextvars
 import json
 import logging
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from copy import copy
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from typing import Any
 
 from application.analysis.analysis import QueryFactory, ScopedQuery, Stop
@@ -25,6 +26,8 @@ from application.knowledge.knowledge_store import (
     load_snapshot,
     same_knowledge,
 )
+from application.knowledge.views import spoken_of, view_of, words_in
+from application.projects.document_access import sources_of
 from application.projects.source_context_objects import load_revisions
 from application.projects.source_store import SourceRepository
 from application.questions import answer_metrics, cost_metrics
@@ -33,6 +36,7 @@ from application.questions.answer_scope import (
     Relations,
     field_receipts,
     lazily,
+    read_of,
     within_scope,
 )
 from application.questions.calculation_reuse import CalculationReuse, reusing
@@ -71,7 +75,7 @@ from application.questions.question_store import (
     update,
     with_progress,
 )
-from application.questions.question_terms import TermLearning, answered_words
+from application.questions.question_terms import TermLearning, answered_words, as_offered
 from application.questions.scoped_sql import Billed, later_sql
 from application.questions.verified_examples import (
     Asker,
@@ -97,14 +101,17 @@ from application.questions.verified_store import (
     VerifiedRepository,
 )
 from application.refusals import Refused
+from core.documents.model import Document
 from core.knowledge.document_definitions import (
     DocumentDefinition,
+    documents_in,
     held_in_view,
     read_unread,
 )
 from core.knowledge.edit import TermAdd, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.steward import Check, MeasureInput, measure
+from core.knowledge.wording import Words, as_read, read_in
 from core.query import asked_words, linking
 from core.query.alike_tables import selected_scope
 from core.query.answer import MOST_PARTS, Answer, answer, early_choice, early_missing
@@ -116,7 +123,7 @@ from core.query.direct import answer_directly
 from core.query.engines import DEFAULT_ENGINE, ReplayEngine, SpecEngine, spec_engine
 from core.query.execution_trace import Trace, annotate, fingerprint, mark, span, tracing
 from core.query.explore import Explore, Limits
-from core.query.firewall import EVERYTHING, DataScope, visible
+from core.query.firewall import EVERYTHING, DataScope
 from core.query.lean import Lean
 from core.query.metric_choice import metric_reply
 from core.query.notes import Note
@@ -190,6 +197,8 @@ Watch = Callable[[dict[str, Any]], None]
 
 # How long a question waits for the knowledge search before it is linked without it.
 KNOWLEDGE_SEARCH_S = 3.0
+# What a model had read of the documents, where nothing tells which: one nobody can name.
+UNREAD = frozenset({"document:"})
 _SEARCHES = ThreadPoolExecutor(max_workers=4, thread_name_prefix="knowledge-search")
 
 
@@ -278,6 +287,10 @@ class QuestionRunner(TermLearning, NewestData):
     # (application/knowledge/document_definitions.pending): a whole-data reader's
     # question saying one is asked which it means. None here: none read.
     definitions: Callable[[str], list[DocumentDefinition]] | None = None
+    # The project's documents that may be read now (VisibleDocuments.list): whose words a
+    # question's model may have been given beside the knowledge's (read_by). None: not known
+    # here, and what such a model wrote is taken to be in any document's.
+    documents: Callable[[str], Iterable[Document]] | None = None
     field_dictionaries: (
         Callable[
             [KnowledgeSnapshot, KnowledgeSnapshot, str | None, DataScope],
@@ -900,7 +913,7 @@ class QuestionRunner(TermLearning, NewestData):
                 ),
                 "error": CANCELLED,
                 # Its words are the runner's own, of no data: within any reader's scope.
-                "answered_within": AnsweredScope(tables=[]),
+                "answered_within": AnsweredScope(tables=[], documents=[]),
             }
         except Exception as error:
             # Failed: what it spent so far goes with the failure to _run, which keeps it.
@@ -1045,14 +1058,14 @@ class QuestionRunner(TermLearning, NewestData):
             # An answer to Knoria's proposals is this conversation's assumption: never
             # taught to the knowledge, whatever the reply asked (2026-12-05 ruling).
             if question.term_answer.remember and found.assumption is None:
-                added = self.learn(snapshot, found)
-            else:
-                applied = KnowledgeAdded(
-                    term=found.term,
-                    meaning=found.meaning,
-                    assumption=found.assumption,
-                    held=found.held,
+                read = (
+                    []
+                    if as_offered(question, found, turns)
+                    else self.read_by(question.project_id, turns, scope, [snapshot.version])
                 )
+                added = self.learn(snapshot, found, read)
+            else:
+                applied = KnowledgeAdded.of(found)
         own_words = {t.term for t in answered}
         # Told in a turn before it: read with, never held to its reading as its own replies
         # are (told_parts.spec_unheld).
@@ -1379,15 +1392,35 @@ class QuestionRunner(TermLearning, NewestData):
     def relations(self, project_id: str) -> Relations:
         """How the project's whole knowledge, the version questions are answered on, names
         the tables a stored answer's SQL read (answer_scope.within_scope): read when a
-        relation is first asked, as its reader may see none of it."""
+        relation is first asked, as its reader may see none of it. With it, what of the
+        knowledge an answer was read with is a document's (QuestionReads)."""
         names = lazily(lambda: self._whole(project_id))
-        if self.field_dictionaries is None:
-            return names
+        told: dict[tuple[int, DataScope], bool] = {}
+
+        def spoken(version: int, scope: DataScope) -> bool:
+            """Of the version an answer was made on, and the definitions held now; taken to
+            be a document's where either cannot be read, as by a runner given no definitions
+            to read. Read once a version."""
+            if (version, scope) not in told:
+                try:
+                    whole = self.whole_at(project_id, version)
+                    held = self._definitions_held(project_id) if self.definitions else None
+                    told[version, scope] = (
+                        whole is None
+                        or held is None
+                        or spoken_of(self.artifacts, whole, held, scope)
+                    )
+                except Exception:
+                    log.exception("question.documents_unread project=%s", project_id)
+                    told[version, scope] = True
+            return told[version, scope]
 
         def sources() -> dict[str, str]:
+            if self.field_dictionaries is None:
+                return {}
             try:
                 whole = self._whole(project_id)
-                if whole is None or self.field_dictionaries is None:
+                if whole is None:
                     return {}
                 revisions = load_revisions(self.artifacts, whole) if whole.source_context else []
                 ordinary = self.field_dictionaries(whole, whole, None, EVERYTHING)
@@ -1397,7 +1430,7 @@ class QuestionRunner(TermLearning, NewestData):
                 log.warning("question.field_sources_unavailable type=%s", type(error).__name__)
                 return {}
 
-        return QuestionReads(names, sources)
+        return QuestionReads(names, sources, spoken)
 
     def _whole(self, project_id: str) -> KnowledgeSnapshot | None:
         """The project's whole knowledge, the version questions are answered on."""
@@ -1412,6 +1445,56 @@ class QuestionRunner(TermLearning, NewestData):
         """The project's whole knowledge of `version`; None when it is not kept."""
         found = find_version(self.knowledge, project_id, version)
         return load_snapshot(self.artifacts, found) if found is not None else None
+
+    def words(self, project_id: str, version: int, scope: DataScope) -> Words | None:
+        """Whose each text of `version`'s knowledge is that is a document's, as a person of
+        `scope` reads it (views.words_in); None where the version is not kept."""
+        whole = self.whole_at(project_id, version)
+        return words_in(self.artifacts, whole, scope) if whole is not None else None
+
+    def read_by(
+        self,
+        project_id: str,
+        turns: Iterable[Question],
+        scope: DataScope,
+        versions: Iterable[int] = (),
+    ) -> list[str]:
+        """What the models had read of the documents (document:<id>, collection:<id>:<import>)
+        that answered `turns`, a conversation's as a person of `scope` may see them, or were
+        given the knowledge of `versions`: all that each knowledge says in a document's words,
+        and with a question any document of theirs. What one of them wrote, a choice it asked
+        back with or what it took a word to mean, may be in those words, said otherwise or in
+        another language, and nothing tells which: it is theirs to read who may read them
+        all."""
+        answers = [turn.answer for turn in turns if turn.answer is not None]
+        read = {source for answer in answers for source in read_of(answer)}
+        try:
+            if answers:
+                # Their definitions waiting for review, the rules they state of its tables and
+                # their evidence are given with a question, and nothing keeps whose they were.
+                read |= sources_of(self.documents(project_id), scope) if self.documents else UNREAD
+            for version in sorted({*versions, *(a.knowledge_version for a in answers)} - {0}):
+                words = self.words(project_id, version, scope)
+                read = read_in(words, words, read) if words is not None else read | UNREAD
+        except Exception:
+            log.exception("question.documents_unread project=%s", project_id)
+            read |= UNREAD
+        return as_read(read)
+
+    def conversation_read(
+        self,
+        project_id: str,
+        conversation_id: str,
+        scope: DataScope,
+        versions: Iterable[int] = (),
+    ) -> list[str]:
+        """`read_by` of a conversation, as a person of `scope` may see it now."""
+        names = self.relations(project_id)
+        turns = [
+            within_scope(q, scope, names)
+            for q in self.questions.in_conversation(project_id, conversation_id)
+        ]
+        return self.read_by(project_id, turns, scope, versions)
 
     def cases(
         self,
@@ -1447,7 +1530,8 @@ class QuestionRunner(TermLearning, NewestData):
                     knowledge = snapshot
                 held = self._definitions_held(project_id) if self.definitions is not None else []
                 definitions = None if held is None else read_unread(knowledge, held)
-                whole.append(Current(knowledge, definitions))
+                seen = partial(view_of, self.artifacts)
+                whole.append(Current(knowledge, definitions, seen, scope.collected))
             return whole[0]
 
         found = None if searched is None else frozenset(searched.metrics)
@@ -1494,16 +1578,19 @@ class QuestionRunner(TermLearning, NewestData):
                 "볼 수 있는 행을 정한 규칙이 가리키던 대상을 지금 지식에서 찾을 수 없어 데이터를 "
                 "읽지 않습니다. 프로젝트 소유자에게 데이터 범위를 다시 정해 달라고 해 주세요."
             )
-        snapshot = visible(whole, within)
+        snapshot = view_of(self.artifacts, whole, within)
         if within != EVERYTHING:
             tables, columns = hidden(whole, snapshot)
             snapshot._hidden = (frozenset(tables), frozenset(columns))
         if user is not None:
+            # One in a document's words is theirs while they may read the document.
             taught = [
                 change
                 for pending in reversed(self.changes.pending_by(project_id, user))
+                if all(map(within.reads_source, pending.documents_read()))
                 for change in pending.changes
                 if isinstance(change, TermAdd)
+                and all(map(within.reads_source, documents_in(change.term)))
             ]
             if taught:
                 snapshot = apply_changes(snapshot, taught)
@@ -1512,9 +1599,12 @@ class QuestionRunner(TermLearning, NewestData):
             # before the tables) read on the whole knowledge, as had the tables come first.
             held = read_unread(whole, self._definitions(project_id))
             # Held against the knowledge as it is now (a metric since changed asks nothing),
-            # and those adopted as terms; a person of a scope reads those of what their view
-            # holds alone (held_in_view). A confirmed case is checked on the same reading.
-            snapshot, found = held_in_view(snapshot, held, whole=within == EVERYTHING)
+            # and those adopted as terms; a person of a scope reads those of the documents
+            # they may read and of what their view holds alone (held_in_view). A confirmed
+            # case is checked on the same reading.
+            snapshot, found = held_in_view(
+                snapshot, held, whole=within == EVERYTHING, reads=within.reads_document
+            )
             snapshot._document_definitions = found
         revisions = load_revisions(self.artifacts, snapshot) if snapshot.source_context else []
         ordinary = (
@@ -2096,8 +2186,6 @@ class QuestionRunner(TermLearning, NewestData):
     def _fits(self, question: str = "") -> tuple[Callable[[KnowledgeSnapshot], object], ...]:
         """Each path's catalog as it is fitted to its prompt (trim.fit), for the paths this
         runner asks: a widened retry is sent only as all of them fit (within_budget)."""
-        from functools import partial
-
         from core.query import direct, intent, sparql
 
         return (

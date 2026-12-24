@@ -95,6 +95,9 @@ class FixDraft(BaseModel):
     refused: str = ""
     # The kind Claude says fits instead, when this one has nothing to fix.
     suggested: Kind | None = None
+    # What it had read of the documents (document:<id>, collection:<id>:<import>), whose words
+    # its own may be in: sent back with them (ChangeInput.read_with).
+    read_with: list[str] = []
 
 
 def _tables_of(snapshot: KnowledgeSnapshot, question: Question) -> list[TableKnowledge]:
@@ -377,9 +380,11 @@ def draft_fix(
     now: Any,
     by: str,
     language: str | None = None,
+    read: list[str] | None = None,
 ) -> FixDraft:
     """The form of `kind` filled from the answer; empty changes when Claude chose nothing
-    the knowledge holds (the person fills it)."""
+    the knowledge holds (the person fills it). `read`: what the answer's conversation and the
+    knowledge say of the documents (QuestionRunner.read_by)."""
     found = candidates(snapshot, question, note)
     schema = Fill.model_json_schema()
     schema.pop("title", None)
@@ -425,6 +430,17 @@ def draft_fix(
         apply_changes(snapshot, minted(snapshot, changes, by=by, at=now))
     except EditError as error:
         # Filled as the knowledge cannot take it: the person fills the form, told why.
-        return FixDraft(kind=kind, said=fill.said.strip()[:400], refused=str(error)[:400])
+        return FixDraft(
+            kind=kind,
+            said=fill.said.strip()[:400],
+            refused=str(error)[:400],
+            read_with=read or [],
+        )
     instead = fill.kind_instead if fill.kind_instead != kind and not changes else None
-    return FixDraft(kind=kind, changes=changes, said=fill.said.strip()[:400], suggested=instead)
+    return FixDraft(
+        kind=kind,
+        changes=changes,
+        said=fill.said.strip()[:400],
+        suggested=instead,
+        read_with=read or [],
+    )

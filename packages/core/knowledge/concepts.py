@@ -102,6 +102,19 @@ def _label(table: TableKnowledge, columns: list[str]) -> str:
     return " · ".join(named.get(c, c) for c in columns)
 
 
+def relations_as_seen(snapshot: KnowledgeSnapshot) -> KnowledgeSnapshot:
+    """One person's view with each relation called by its columns' names as the view has them:
+    named at publish on the whole knowledge, it may be by names they are not shown."""
+    tables = {t.id: t for t in snapshot.tables}
+    relations = []
+    for relation in snapshot.concept_relations:
+        label = _label(tables[relation.table], relation.columns)
+        if label != relation.label:
+            relation = relation.model_copy(update={"label": label, "i18n": {}})
+        relations.append(relation)
+    return snapshot.model_copy(update={"concept_relations": relations})
+
+
 def _key_type(value: str) -> str:
     """Types with the same IRI key spelling; never equate numeric and textual keys."""
     value = "".join(value.lower().split())

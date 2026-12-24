@@ -18,6 +18,7 @@ from application.questions.agent_models import ChoiceGround, ClarifyInput
 from application.questions.agent_words import tool_results
 from application.questions.question_intake import ClarificationReply
 from core.knowledge.model import TermKnowledge, TermRef
+from core.knowledge.wording import as_read
 from core.query.spec import Clarification
 
 
@@ -83,10 +84,14 @@ def grounds(messages: Iterable[dict[str, Any]]) -> dict[str, ChoiceGround]:
 
 
 def asked_back(
-    arguments: dict[str, Any], messages: Iterable[dict[str, Any]]
+    arguments: dict[str, Any],
+    messages: Iterable[dict[str, Any]],
+    given: Iterable[str],
 ) -> tuple[Clarification, list[ChoiceGround]] | str:
     """The clarification a `clarify` call asks, with what each option stands for; or why
-    it may not be asked (said to the model, which may call it again)."""
+    it may not be asked (said to the model, which may call it again). `given`: what the agent
+    had read of the documents in its conversation and in the knowledge it reads
+    (QuestionRunner.read_by), beside those its tools' results name."""
     try:
         asked = ClarifyInput.model_validate(arguments)
     except ValidationError:
@@ -101,7 +106,11 @@ def asked_back(
             "선택지의 ref는 이번 턴의 도구 결과가 준 지표·용어·개념·문서 ID여야 합니다. "
             "근거를 찾지 못한 ref: " + ", ".join(unknown[:6])
         )
-    return asked.clarification(), [read[o.ref] for o in asked.options]
+    chosen = [read[o.ref] for o in asked.options]
+    # Its words are the agent's, of all it had read, whatever its options stand for.
+    named = [f"document:{ground.ref}" for ground in read.values() if ground.kind == "document"]
+    documents = [s.removeprefix("document:") for s in as_read([*named, *given])]
+    return asked.clarification().model_copy(update={"documents": documents}), chosen
 
 
 def taught_term(
@@ -137,4 +146,5 @@ def taught_term(
         source=source,
         added_by=added_by,
         added_at=datetime.now(UTC),
+        documents=clarification.documents_shown(),
     )

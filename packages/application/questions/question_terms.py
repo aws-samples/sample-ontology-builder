@@ -2,12 +2,14 @@
 learned as a term the conversation reads, and kept for review as a pending change.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from application.knowledge.change_store import ChangeRepository, new_change_set
 from application.questions.question_store import KnowledgeAdded, Question, QuestionRepository
+from core.knowledge.document_definitions import documents_in, written_with
 from core.knowledge.edit import EditError, TermAdd, apply_changes
+from core.knowledge.likeness import plain
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge
 from core.query.computed_terms import answered_word, formula_asked
 from core.query.definitions_read import field_sources, field_sources_current
@@ -100,6 +102,7 @@ class TermLearning:
             added_at=holder.asked_at,
             assumption=kept.assumption,
             held=kept.held,
+            documents=kept.documents,
         )
 
     def _terms(
@@ -269,9 +272,30 @@ class TermLearning:
         answered = list(terms.values())
         return apply_changes(snapshot, [TermAdd(term=t) for t in answered]), found, answered
 
-    def learn(self, snapshot: KnowledgeSnapshot, term: TermKnowledge) -> KnowledgeAdded:
-        """`term` as a pending change: its teacher uses it now, everyone once it is applied."""
+    def learn(
+        self, snapshot: KnowledgeSnapshot, term: TermKnowledge, read: Iterable[str]
+    ) -> KnowledgeAdded:
+        """`term` as a pending change: its teacher uses it now, everyone once it is applied.
+        `read`: what the models that wrote it had read of the documents
+        (QuestionRunner.read_by)."""
+        term = written_with(term, read)
         return proposed(self.changes, snapshot.project_id, snapshot.version, term)
+
+
+def as_offered(question: Question, term: TermKnowledge, turns: Iterable[Question]) -> bool:
+    """Whether a pick teaches a document's definition as the code offered it
+    (Option.documents), of a word the definition says or the person asked by: no model wrote
+    any of it, and it is that document's alone. A part of a question (parent_id) and a
+    calculation of an agent's (agent_turn_id) are asked in a model's words."""
+    reply = question.term_answer
+    if reply is None or reply.option is None or not term.documents:
+        return False
+    asked = [
+        turn.person_words if turn.agent_turn_id else "" if turn.parent_id else turn.question
+        for turn in (question, *turns)
+    ]
+    word = plain(term.term)
+    return bool(word) and any(word in plain(text) for text in (term.meaning, *asked))
 
 
 def also_answered(clarification: Clarification, said: str, holder: Question) -> list[TermKnowledge]:
@@ -323,6 +347,7 @@ def _add_term(terms: dict[str, TermKnowledge], term: TermKnowledge) -> None:
                 # The newest reply's held definition stands, none if it was minted none: an
                 # older structure is never applied over words that said otherwise since.
                 "held": term.held,
+                "documents": list(dict.fromkeys([*before.documents, *term.documents])),
             }
         )
     terms[term.term] = term
@@ -353,8 +378,8 @@ def proposed(
             author=term.added_by,
             base_version=base_version,
             origin=term.source,
-        )
+        ).model_copy(update={"read_with": documents_in(term)})
         if change_id:
             change = change.model_copy(update={"id": change_id})
         changes.put(change)
-    return KnowledgeAdded(term=term.term, meaning=term.meaning, change_id=change.id, held=term.held)
+    return KnowledgeAdded.of(term, change_id=change.id)

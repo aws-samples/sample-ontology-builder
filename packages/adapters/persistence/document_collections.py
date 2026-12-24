@@ -14,7 +14,15 @@ from application.documents.collection_serialization import pack, unpack
 from application.documents.collection_store import Collection, CollectionChanged, CollectionImport
 
 RUNS_AS = {
-    "DynamoCollectionReader": ("api", "evaluator", "worker", "mcp", "steward", "answerer"),
+    "DynamoCollectionReader": (
+        "answerer",
+        "api",
+        "evaluator",
+        "steward",
+        "worker",
+        "mcp",
+        "mcp_auth",
+    ),
     "DynamoCollectionRepository": ("api", "worker"),
 }
 
@@ -22,8 +30,9 @@ RUNS_AS = {
 class DynamoCollectionReader:
     writable = False
 
-    def __init__(self, table_name: str) -> None:
-        self.table = boto3.resource("dynamodb").Table(table_name)
+    def __init__(self, table_name: str, table: Any = None) -> None:
+        """`table`: the table of that name its caller holds open already."""
+        self.table = table or boto3.resource("dynamodb").Table(table_name)
         self._pages: OrderedDict[tuple[str, str], str] = OrderedDict()
         self._page_lock = RLock()
 

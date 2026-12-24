@@ -16,12 +16,13 @@ RUNS_AS = {
     "S3ArtifactStore": ("answerer", "api", "evaluator", "steward", "worker", "mcp"),
 }
 
-# Published snapshots claim a new version before writing; confirmed source contexts
-# use a content-derived revision. Active pointers, clocks and question rows are never
-# cached here. Even these bodies are checked against S3 on every read, so a replaced
-# or deleted object and a storage-access failure cannot be hidden by a local entry.
+# Published snapshots, and the evidence of what they define, claim a new version before
+# writing; confirmed source contexts use a content-derived revision. Active pointers,
+# clocks and question rows are never cached here. Even these bodies are checked against
+# S3 on every read, so a replaced or deleted object and a storage-access failure cannot
+# be hidden by a local entry.
 _KNOWLEDGE_BODY = re.compile(
-    r"projects/[^/]+/(?:knowledge/v[0-9]{4,}/snapshot\.json|"
+    r"projects/[^/]+/(?:knowledge/v[0-9]{4,}/(?:snapshot|evidence)\.json|"
     r"sources/[^/]+/context/[0-9a-f]{64}/revision\.json)"
 )
 _CACHE_BYTES = 32 * 1024 * 1024

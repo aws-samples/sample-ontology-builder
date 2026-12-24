@@ -510,6 +510,8 @@ export type FixDraft = {
   refused?: string;
   /** The kind that fits instead, when this one has nothing to fix. */
   suggested?: FixKind | null;
+  /** What it had read of the documents: sent back with its words, which may be theirs. */
+  read_with?: string[];
 };
 
 /** The screen's language as the API names languages (ko, en, ja); none for another. */

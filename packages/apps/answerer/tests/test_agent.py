@@ -1242,6 +1242,136 @@ def test_a_tool_reads_within_the_scope_its_turn_records(
     assert turn.scope.as_scope() == KEPT
 
 
+GUIDE = "document:guide"
+
+
+def documented(app, project, target):
+    """The two tables, the open one's figure defined as the document `guide` says it, of the
+    collection "manuals" when the grant is to be one of a collection; and what grants
+    `target` to bob, or takes it back."""
+    from datetime import UTC, datetime
+
+    from application.documents.collection_store import Collection
+    from application.knowledge import evidence
+    from application.knowledge.knowledge_store import load_snapshot
+    from application.projects.document_access import PREFIX
+
+    state = app.state
+    two_tables(app, project)
+    whole = load_snapshot(state.artifacts, state.knowledge.latest(project))
+    ledger = evidence.carry(None, whole)
+    ledger.definitions["metric:dw.open.n"] = evidence.Support(
+        meaning=evidence.meanings(whole)["metric:dw.open.n"],
+        ownership="document",
+        references=[f"{GUIDE}#analysis-1/segment-0"],
+    )
+    state.artifacts.put_json(evidence.key(project, 1), ledger.model_dump_json())
+    if target.startswith("collection:"):
+        state.document_collection_records.put(
+            Collection(
+                id=target.removeprefix("collection:"),
+                project_id=project,
+                name="Manuals",
+                created_at=datetime.now(UTC),
+                created_by="alice",
+                document_ids=["guide"],
+            ),
+            None,
+        )
+
+    def grant(*readers):
+        held = state.document_access.records.get(project, PREFIX + target)
+        revision = held.revision if held else None
+        state.document_access.set_grant(project, "alice", target, readers, "test", revision)
+
+    return grant
+
+
+def while_running(monkeypatch, tool, before, after=lambda: None):
+    """`before` done while `tool` runs (after the turn's check before it), and `after` before
+    it returns (before the turn's check after it)."""
+    from mcp_contract.client import ProjectClient
+
+    original = ProjectClient.call
+    reads = []
+
+    async def call(mcp, name, **arguments):
+        if name != tool:
+            return await original(mcp, name, **arguments)
+        before()
+        try:
+            reads.append(await original(mcp, name, **arguments))
+            return reads[-1]
+        finally:
+            after()
+
+    monkeypatch.setattr(ProjectClient, "call", call)
+    return reads
+
+
+@pytest.mark.parametrize("target", [GUIDE, "collection:manuals"])
+def test_a_tool_reads_the_documents_granted_when_its_turn_was_last_checked(
+    app, client, as_user, project_id, enabled, monkeypatch, target
+):
+    """Bob may read the open table throughout. The figure the document defines on it is
+    read by a turn while the document is granted to him, and by no other."""
+    from application.projects.access import Role
+
+    app.state.projects.add_member(project_id, "bob", Role.VIEWER)
+    grant = documented(app, project_id, target)
+
+    def asked(nonce, before=lambda: None, after=lambda: None):
+        turn_id = member(app, client, as_user, project_id, KEPT, nonce)
+        routing = Model(tool("list_metrics", {}), ModelReply([{"text": "지표를 확인했습니다."}]))
+        with monkeypatch.context() as patched:
+            reads = while_running(patched, "list_metrics", before, after)
+            run(app, routing, project_id, turn_id, user="bob")
+        turn = enabled.get(project_id, turn_id, "bob")
+        assert len(reads) == 1
+        return turn, json.dumps(reads, ensure_ascii=False), json.dumps(routing.requests)
+
+    label = json.dumps(PUBLIC_LABEL)[1:-1]
+    # Never granted; granted while the tool ran and taken back before the next check: what
+    # it read is what the turn's scope says, which is of no document.
+    for nonce, *during in (
+        ("agent-request-00001",),
+        ("agent-request-00002", lambda: grant("bob"), grant),
+    ):
+        turn, read, sent = asked(nonce, *during)
+        assert turn.status == "completed", turn.error
+        assert PUBLIC_LABEL not in read and label not in sent
+        assert turn.scope.documents == []
+    # Granted: the figure is his to read, and the turn says which documents it read with.
+    grant("bob")
+    turn, read, sent = asked("agent-request-00003")
+    assert turn.status == "completed", turn.error
+    assert PUBLIC_LABEL in read and label in sent
+    assert turn.scope.documents == [target]
+    # Taken back while the tool ran: the model is never given what it read. (Which documents
+    # a collection holds is read as it is then, so of one taken back it read none.)
+    stopped, read, sent = asked("agent-request-00004", grant)
+    assert (PUBLIC_LABEL in read) == (target == GUIDE) and label not in sent
+    assert stopped.status == "failed" and "접근 범위" in stopped.error
+
+    # And what the turn before said, having read it, is shown to him while it is granted.
+    def shown():
+        path = f"/projects/{project_id}/chat/turns/{turn.id}"
+        served = client.get(path, headers=as_user("bob")).json()
+        said = "지표를 확인했습니다." in json.dumps(served, ensure_ascii=False)
+        return said, served["question"]["withheld"]
+
+    listed = f"/projects/{project_id}/chat/conversations/{turn.conversation_id}/turns"
+
+    def in_its_conversation():
+        turns = client.get(listed, headers=as_user("bob")).json()["turns"]
+        return [t["withheld"] for t in turns if t["id"] == turn.id]
+
+    # Of a document, and nothing of his data: what he is told says neither.
+    assert shown() == (False, "source.access") and in_its_conversation() == ["source.access"]
+    grant("bob")
+    assert shown() == (True, "") and in_its_conversation() == [""]
+
+
 def test_every_page_of_one_read_is_within_the_one_scope(
     app, client, as_user, project_id, enabled, monkeypatch
 ):

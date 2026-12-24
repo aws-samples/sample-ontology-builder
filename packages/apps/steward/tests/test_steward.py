@@ -14,8 +14,8 @@ from application.documents.document_store import (
 from application.knowledge.change_store import InMemoryChangeRepository, new_change_set
 from application.knowledge.chat_store import InMemoryChatRepository, load_transcript
 from application.projects.repository import InMemoryProjectRepository, Project
-from application.questions.answer_scope import relations
-from application.questions.question_store import InMemoryQuestionRepository
+from application.questions.answer_scope import QuestionReads, relations
+from application.questions.question_store import InMemoryQuestionRepository, Question
 from core.documents.model import Document, DocumentAnalysis
 from core.knowledge.edit import TermAdd
 from core.knowledge.model import (
@@ -25,6 +25,7 @@ from core.knowledge.model import (
     TermKnowledge,
 )
 from core.knowledge.steward import Check
+from core.query.firewall import EVERYTHING
 from knoria_steward.conversation import Services, turn
 
 NOW = datetime(2026, 9, 24, 10, tzinfo=UTC)
@@ -132,7 +133,10 @@ def services():
         artifacts=InMemoryArtifactStore(),
         files=InMemoryDocumentFiles(),
         snapshot=lambda project_id, user: SNAPSHOT,
-        relations=lambda project_id: relations(SNAPSHOT),
+        read_by=lambda project_id, turns, scope, versions: [],
+        relations=lambda project_id: QuestionReads(
+            relations(SNAPSHOT), dict, lambda version, scope: False
+        ),
         measurer=measurer,
         model_id="m",
         region="ap-northeast-2",
@@ -405,6 +409,7 @@ def test_a_conversation_about_an_answer_its_asker_may_no_longer_read_opens_on_th
                 columns=["n"],
                 rows=[["424242"]],
                 knowledge_version=3,
+                document_definitions={},
             ),
         )
     )
@@ -446,3 +451,175 @@ def test_each_steward_turn_uses_selected_language_instead_of_conversation_histor
     )
     assert "selected English as the interface language" in str(services.model.systems[0])
     assert "selected Japanese as the interface language" in str(services.model.systems[1])
+
+
+def _kept_to_part(services, granted: set[str], user: str = "vera") -> None:
+    """`user` a viewer of one table, granted those of the documents that `granted` holds when
+    they are asked for."""
+    from application.projects.access import Role
+    from core.query.firewall import DataScope
+
+    services.projects.add_member("p", user, Role.VIEWER)
+    services.projects.set_scope("p", user, DataScope(tables=frozenset({"dw.sales"})))
+    services.projects.granted_documents = lambda project_id, sub: (frozenset(granted), {})
+
+
+def test_a_conversation_is_not_gone_on_with_by_who_reads_less_than_it_was_answered_with(services):
+    """All of it is sent to the model again with the next message: while its person reads what
+    they did, and no longer."""
+    granted = {"document:d1"}
+    _kept_to_part(services, granted)
+    services.model = Scripted("first", "second", "third")
+    chat = talk(services, {"project_id": "p", "message": "hello"}, user="vera")[-1]["chat"]
+    assert "answered_within" not in chat
+    held = services.chats.get("p", chat["id"])
+    assert held.answered_within.documents == ["document:d1"]
+    again = {"project_id": "p", "message": "and then", "chat_id": chat["id"]}
+    assert talk(services, again, user="vera")[-1]["type"] == "done"
+    granted.clear()
+    [refused] = talk(services, again, user="vera")
+    assert (refused["type"], refused["status"]) == ("error", 404)
+    assert len(services.model.replies) == 1
+    granted.add("document:d1")
+    assert talk(services, again, user="vera")[-1]["type"] == "done"
+    # One kept before what its person could read was, to a person of part of the data.
+    services.chats.put(
+        services.chats.get("p", chat["id"]).model_copy(update={"answered_within": None})
+    )
+    [refused] = talk(services, again, user="vera")
+    assert refused["status"] == 404
+
+
+def test_a_turn_during_which_its_person_was_given_or_lost_a_document_is_nobodys_kept_to_part(
+    services,
+):
+    """Each of its reads was held to the scope of its own moment: which it was answered with
+    is not known."""
+    granted = {"document:d1"}
+    _kept_to_part(services, granted)
+
+    class Losing(Scripted):
+        async def stream(self, *args, **kwargs):
+            granted.clear()
+            async for event in super().stream(*args, **kwargs):
+                yield event
+
+    services.model = Losing("said")
+    chat = talk(services, {"project_id": "p", "message": "hello"}, user="vera")[-1]["chat"]
+    assert services.chats.get("p", chat["id"]).answered_within is None
+    # Its person, of all of the data, goes on with theirs whatever happened meanwhile.
+    services.model = Scripted("one", "two")
+    mine = talk(services, {"project_id": "p", "message": "hello"})[-1]["chat"]
+    services.chats.put(
+        services.chats.get("p", mine["id"]).model_copy(update={"answered_within": None})
+    )
+    again = {"project_id": "p", "message": "and then", "chat_id": mine["id"]}
+    assert talk(services, again)[-1]["type"] == "done"
+
+
+def test_a_reply_keeps_what_its_turn_read_of_the_documents(services):
+    """Shown by a list, looked at, named by a change that waits, or what the conversation is
+    about: what it says and proposes after may be in their words."""
+    waiting = new_change_set(
+        "p",
+        [term("결제건")],
+        title="문서",
+        author="bob",
+        base_version=3,
+        evidence_by_change={0: ["document:d2#analysis-1/segment-0"]},
+    )
+    services.changes.put(waiting.model_copy(update={"origin": "collection:manuals:import-1"}))
+    said = "말했습니다."
+    for replies, about, read in (
+        ((said,), None, []),
+        ((("find_documents", {}, "t1"), said), None, ["document:d1"]),
+        ((said,), {"kind": "document", "id": "d1"}, ["document:d1"]),
+        ((("pending_changes", {}, "t1"), said), None, ["document:d2"]),
+    ):
+        services.model = Scripted(*replies)
+        payload = {"project_id": "p", "message": "보여 줘"} | ({"about": about} if about else {})
+        chat = talk(services, payload)[-1]["chat"]
+        kept = services.chats.get("p", chat["id"])
+        assert kept.messages[-1].read_with == read, replies
+        # What a later turn says of it is said after reading them too.
+        services.model = Scripted(said)
+        talk(services, {"project_id": "p", "message": "더", "chat_id": chat["id"]})
+        kept = services.chats.get("p", chat["id"])
+        assert kept.messages[-1].read_with == [] and kept.read_with(3) == read
+
+
+def test_a_turn_had_read_all_that_the_knowledge_says_of_the_documents(services):
+    """Its model is given the whole of it, looked up or not: what it proposes may be in any of
+    those words, said otherwise or in another language. A word kept of a conversation says
+    itself what it was kept with, and the answer a conversation is about what it was made
+    with."""
+    taught = TermKnowledge(
+        term="우대 거래처",
+        meaning="위원회가 먼저 올린 거래처",
+        source="conversation:c1",
+        added_by="alice",
+        added_at=NOW,
+        documents=["d5"],
+    )
+    snapshot = SNAPSHOT.model_copy(update={"terms": [taught]})
+    services.snapshot = lambda project_id, user: snapshot
+    services.questions.put(
+        Question(
+            id="q1",
+            project_id="p",
+            question="매출은?",
+            asked_by="alice",
+            asked_at=NOW,
+            status="answered",
+        )
+    )
+    asked = []
+
+    def read_by(project_id, turns, scope, versions):
+        asked.append((project_id, [turn.id for turn in turns], scope, list(versions)))
+        return ["document:d2"] if versions else ["document:d7"]
+
+    services.read_by = read_by
+    knowledge = ("p", [], EVERYTHING, [3])
+    for steps, about, read, asked_of in (
+        ([], None, ["document:d2", "document:d5"], [knowledge]),
+        (
+            [("look_up", {"kind": "table", "id": "dw.sales"}, "t1")],
+            None,
+            ["document:d2", "document:d5"],
+            [knowledge],
+        ),
+        (
+            [("find_documents", {}, "t1")],
+            None,
+            ["document:d1", "document:d2", "document:d5"],
+            [knowledge],
+        ),
+        (
+            [],
+            {"kind": "question", "id": "q1"},
+            ["document:d2", "document:d5", "document:d7"],
+            [knowledge, ("p", ["q1"], EVERYTHING, [])],
+        ),
+    ):
+        asked.clear()
+        services.model = Scripted(*steps, "말했습니다.")
+        payload = {"project_id": "p", "message": "정리해 줘"} | ({"about": about} if about else {})
+        chat = talk(services, payload)[-1]["chat"]
+        assert chat["status"] == "idle", chat["error"]
+        assert services.chats.get("p", chat["id"]).messages[-1].read_with == read
+        assert sorted(asked, key=str) == sorted(asked_of, key=str)
+
+
+def test_what_a_turn_wrote_where_nothing_tells_whose_the_words_it_read_are_is_no_readers(services):
+    services.read_by = lambda project_id, turns, scope, versions: ["document:"]
+    services.model = Scripted("말했습니다.")
+    chat = talk(services, {"project_id": "p", "message": "정리해 줘"})[-1]["chat"]
+    assert services.chats.get("p", chat["id"]).messages[-1].read_with == ["document:"]
+    # More documents than are named beside each message are one nobody can name as well.
+    services.read_by = lambda project_id, turns, scope, versions: [
+        f"document:n{number}" for number in range(65)
+    ]
+    services.model = Scripted("말했습니다.")
+    chat = talk(services, {"project_id": "p", "message": "정리해 줘"})[-1]["chat"]
+    assert services.chats.get("p", chat["id"]).messages[-1].read_with == ["document:"]

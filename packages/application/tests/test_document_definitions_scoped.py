@@ -1,11 +1,15 @@
 """A person whose scope keeps tables or columns from them reads the documents' definitions
-of what their view holds, and no other (question_runner.snapshot, core/knowledge/
-document_definitions.scoped). Before, a scoped person read none: no definition, label or
-route of the documents at all. A definition reading a table or column kept from them,
-through any part of it (its table, a condition, a related row, a code label, a route's
-rows, column or relation, a listed metric), is left out whole, and a term adopted from one
-leaves their view too: its words name what it reads. Synthetic tables and wording."""
+of the documents they were granted, of what their view holds, and no other
+(question_runner.snapshot, core/knowledge/document_definitions.scoped). Before, a scoped
+person read none: no definition, label or route of the documents at all. A definition
+reading a table or column kept from them, through any part of it (its table, a condition, a
+related row, a code label, a route's rows, column or relation, a listed metric), is left
+out whole, and a term adopted from one leaves their view too: its words name what it reads.
+A definition of a document they were not granted is left out the same, though they may read
+every table it is about: the two permissions say nothing of one another. Synthetic tables
+and wording."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -31,9 +35,12 @@ NOW = datetime(2026, 12, 2, tzinfo=UTC)
 PAYMENT, MEMBER, STORE = "club.payment", "club.member", "club.store"
 TO_MEMBER = "club.payment->club.member"
 TO_STORE = "club.payment->club.store"
-# The person's scope: the payments and stores, not the members; nor the card's grade.
+# The person's scope: the payments and stores, not the members; nor the card's grade. They
+# were granted the document the definitions are said in.
 SCOPE = DataScope(
-    tables=frozenset({PAYMENT, STORE}), denied_columns=frozenset({f"{PAYMENT}.card_grade"})
+    tables=frozenset({PAYMENT, STORE}),
+    denied_columns=frozenset({f"{PAYMENT}.card_grade"}),
+    documents=frozenset({"document:guide"}),
 )
 
 
@@ -291,3 +298,31 @@ def test_a_definition_kept_with_anothers_formula_is_held_to_a_view_by_its_own():
     assert whole["amount 점수"].formula == "CAS = amount * 3"
     assert whole["amount 점수"].named == [(PAYMENT, "amount")]
     assert words(runner.snapshot("p", scope=SCOPE)) == {"amount 점수"}
+
+
+def test_what_tells_an_answer_is_in_a_documents_words_reads_a_version_once_and_fails_closed():
+    """QuestionRunner.relations: what a stored answer is held to its reader by."""
+    reads = {"evidence": 0}
+    held = [OPEN]
+    given = reading(held)
+    real = given.artifacts.get_json
+
+    def counted(key: str) -> str:
+        reads["evidence"] += key.endswith("evidence.json")
+        return real(key)
+
+    given.artifacts.get_json = counted
+    nobody = replace(SCOPE, documents=frozenset())
+    told = given.relations("p")
+    assert [told.spoken(1, nobody) for _ in range(3)] == [True] * 3
+    assert reads["evidence"] == 1
+    # The knowledge says nothing of a document; the definition held beside it is of one
+    # they may read, or of none.
+    assert not given.relations("p").spoken(1, SCOPE)
+    held.clear()
+    assert not given.relations("p").spoken(1, nobody)
+    # A version gone, evidence that cannot be read, a runner given no definitions to read.
+    assert given.relations("p").spoken(7, nobody)
+    given.artifacts.put_json("projects/p/knowledge/v0001/evidence.json", "{")
+    assert given.relations("p").spoken(1, nobody)
+    assert replace(reading([]), definitions=None).relations("p").spoken(1, nobody)

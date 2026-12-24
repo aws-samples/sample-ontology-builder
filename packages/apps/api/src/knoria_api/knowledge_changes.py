@@ -41,12 +41,15 @@ from application.knowledge.knowledge_store import (
     prepare_snapshot,
     publish_version,
 )
+from application.knowledge.views import view_of
 from application.projects.access import Role, require, require_whole_data
 from application.questions.question_runner import QuestionRunner
 from core.analysis.athena import QueryResult
 from core.knowledge.edit import Change, EditError, JoinAdd, apply_changes, minted, recorded
 from core.knowledge.human_joins import measure
 from core.knowledge.model import KnowledgeSnapshot
+from core.knowledge.wording import as_read
+from core.query.firewall import EVERYTHING
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.edit_verification import Verify, verifying
 from knoria_api.errors import coded
@@ -55,6 +58,10 @@ from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_evidence import service as evidence_service
 from knoria_api.projects import Repository as ProjectRepo
 from knoria_api.sources import Artifacts
+
+# A member kept to part of the knowledge proposed what does not fit the rest of it: that is
+# all they are told of it, never what stands there.
+_UNSEEN = "이 제안은 지금 지식과 맞지 않습니다. 프로젝트 소유자나 편집자에게 알려 주세요."
 
 
 class ChangeInput(EvaluationReceipt):
@@ -66,6 +73,11 @@ class ChangeInput(EvaluationReceipt):
     base_version: int | None = None
     # The token /knowledge/impact returned for these changes; refused if it no longer fits.
     impact_token: str | None = None
+    # What a model that drafted them had read of the documents (FixDraft.read_with); None: the
+    # person wrote them.
+    read_with: list[Annotated[str, StringConstraints(max_length=300)]] | None = Field(
+        default=None, max_length=200
+    )
 
     @model_validator(mode="after")
     def reviewed_apply(self) -> Self:
@@ -239,12 +251,13 @@ def apply_sets(
         replaces=snapshot.version if basis is not None else None,
         evidence=(
             evidence.apply(
-                evidence_review.ledger(basis, snapshot)
+                evidence_review.kept(basis, snapshot)
                 if basis is not None
                 else evidence.carry(None, snapshot),
                 snapshot,
                 sets,
                 user,
+                lambda: evidence_review.waiting(snapshot.project_id),
             )
             if evidence_review is not None
             else None
@@ -324,17 +337,28 @@ def propose(
     snapshot = _active(knowledge, artifacts, project_id)
     source_revision = knowledge.source_revision(project_id)
     _refuse_moved(project_id, body, snapshot.version, source_revision)
+    # An evaluation's impact was measured for the request as asked (its words).
+    asked = body.changes
+    scope, now = projects.scope_of(project_id, principal.sub), datetime.now(UTC)
     try:
-        # A meaning linked: its id minted here, its decider the person asking. An
-        # evaluation's impact was measured for the request as asked (its words).
-        asked = body.changes
-        measured = measured_joins(request, project_id, snapshot, body.changes)
-        body = body.model_copy(
-            update={"changes": minted(snapshot, measured, by=principal.sub, at=datetime.now(UTC))}
-        )
-        proposed = apply_changes(snapshot, body.changes)
+        measured = measured_joins(request, project_id, snapshot, asked)
     except EditError as error:
         raise HTTPException(422, str(error)) from error
+
+    def fits(known: KnowledgeSnapshot, refused: str = "") -> tuple[list[Change], KnowledgeSnapshot]:
+        # A meaning linked: its id minted here, its decider the person asking.
+        try:
+            changes = minted(known, measured, by=principal.sub, at=now)
+            return changes, apply_changes(known, changes)
+        except EditError as error:
+            raise HTTPException(422, refused or str(error)) from error
+
+    if scope != EVERYTHING:
+        # Read against the knowledge as they see it first: why it does not fit that is theirs
+        # to know, and what is kept from them is as if it were not there.
+        fits(view_of(artifacts, snapshot, scope))
+    made, proposed = fits(snapshot, "" if scope == EVERYTHING else _UNSEEN)
+    body = body.model_copy(update={"changes": made})
     prepare_snapshot(proposed, snapshot)  # checked now, so a proposal can apply
     try:
         change = new_change_set(
@@ -346,6 +370,8 @@ def propose(
         )
     except EditError as error:  # a kind not written yet (reader first)
         raise HTTPException(422, str(error)) from error
+    if body.read_with is not None:
+        change = change.model_copy(update={"read_with": as_read(body.read_with)})
     if body.apply:
         checked_evaluation(
             request,

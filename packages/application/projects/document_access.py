@@ -3,16 +3,23 @@
 Existing documents keep the historical whole-data requirement. Explicit per-document
 or collection grants admit scoped members; access to a related DB never grants access
 to a document. Old readers safely remain more restrictive when a grant is present.
+
+What is granted is part of what a member's scope says they read (`granted`, put in it by
+the project repository's scope_of): the knowledge, the questions asked of it and the
+answers read again are held to the documents as they are to the tables.
 """
 
-from collections.abc import Iterable
+import builtins
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Protocol
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository
+from application.documents.collection_store import Collection
+from application.knowledge.expansion_store import ExpansionConflict, ExpansionRepository, every
 from application.projects.access import Role, require
 from application.refusals import Refused
 from core.documents.model import Document
@@ -46,6 +53,96 @@ class DocumentGrantChange(BaseModel):
     after: DocumentGrant
 
 
+class Collections(Protocol):
+    def get(self, project: str, id: str) -> Collection | None: ...
+
+
+class Documents(Protocol):
+    def list(self, project_id: str) -> builtins.list[Document]: ...
+
+
+class Collected(Mapping[str, str]):
+    """The collection each document of those granted is of, by its id (core.query.firewall.
+    DataScope.collected): those they hold now, and the earlier editions of theirs. A page
+    imported again with new text is another document, which names those before it, and what
+    was approved from one of them is still of its collection. `earlier` reads them, once,
+    when a document is asked for that no collection holds now."""
+
+    def __init__(self, held: Mapping[str, str], earlier: Callable[[], Mapping[str, str]]) -> None:
+        self._held, self._earlier = held, earlier
+        self._read: Mapping[str, str] | None = None
+
+    def __getitem__(self, document: str) -> str:
+        if document in self._held or not document or not self._held:
+            return self._held[document]
+        if self._read is None:
+            self._read = self._earlier()
+        return self._read[document]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._held)
+
+    def __len__(self) -> int:
+        return len(self._held)
+
+
+def grants_of(records: ExpansionRepository, project: str) -> dict[str, DocumentGrant]:
+    """Each target granted in the project (document:<id>, collection:<id>), and to whom."""
+    return {
+        row.key.removeprefix(PREFIX): DocumentGrant.model_validate(row.data)
+        for row in every(records, project, PREFIX)
+    }
+
+
+def granted(
+    records: ExpansionRepository,
+    collections: Collections,
+    documents: Documents,
+    project: str,
+    user: str,
+) -> tuple[frozenset[str], Mapping[str, str]]:
+    """What `user`, kept to part of the project's data, was granted of its documents: the
+    targets naming them as a reader (core.query.firewall.DataScope.documents), and the
+    collection each document of those collections is of, by its id (DataScope.collected):
+    knowledge says which document it is from and not which collection. Read now."""
+    targets = frozenset(
+        target for target, grant in grants_of(records, project).items() if user in grant.readers
+    )
+    collected: dict[str, str] = {}
+    for target in sorted(targets):
+        kind, _, id = target.partition(":")
+        held = collections.get(project, id) if kind == "collection" else None
+        if held is not None:
+            for document in (*held.document_ids, *held.retained_document_ids, *held.pending_ids()):
+                collected.setdefault(document, target)
+
+    def earlier() -> dict[str, str]:
+        return {
+            before: target
+            for document in documents.list(project)
+            if document.source
+            and (target := f"collection:{document.source.collection_id}") in targets
+            for before in document.source.previous_document_ids
+        }
+
+    return targets, Collected(collected, earlier)
+
+
+def sources_of(documents: Iterable[Document], scope: DataScope) -> set[str]:
+    """What a person of `scope` reads of a project's documents, as a text of the knowledge
+    names what it is taken from (DataScope.reads_source): a collection they may read, once;
+    of the others, each document."""
+    found: dict[str, str] = {}
+    for document in documents:
+        held = document.source
+        whole = f"collection:{held.collection_id}:{held.import_id}" if held else ""
+        if held and scope.reads_source(whole):
+            found[held.collection_id] = whole
+        elif scope.reads_document(document.id):
+            found[document.id] = f"document:{document.id}"
+    return set(found.values())
+
+
 @dataclass(frozen=True)
 class DocumentPolicy:
     project: str
@@ -72,14 +169,7 @@ class DocumentAccess:
         self.projects, self.records = projects, records
 
     def grants(self, project: str) -> dict[str, DocumentGrant]:
-        after, found = "", {}
-        while True:
-            rows, following = self.records.page(project, PREFIX, 100, after)
-            for row in rows:
-                found[row.key.removeprefix(PREFIX)] = DocumentGrant.model_validate(row.data)
-            if following is None:
-                return found
-            after = following
+        return grants_of(self.records, project)
 
     def changes(
         self, project: str, user: str, target: str | None = None

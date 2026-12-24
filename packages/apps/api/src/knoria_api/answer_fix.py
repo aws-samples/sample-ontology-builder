@@ -14,6 +14,7 @@ from application.projects.access import Role, require_whole_data
 from application.questions.question_runner import QuestionRunner
 from application.questions.question_store import QuestionRepository
 from core.languages import Language
+from core.query.firewall import EVERYTHING
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge import Knowledge
 from knoria_api.projects import Repository as ProjectRepo
@@ -52,6 +53,10 @@ def fix(
     if version is None:
         raise HTTPException(409, "아직 적용된 지식이 없습니다.")
     runner: QuestionRunner = request.app.state.question_runner
+    # The answer is of its conversation, and Claude is given the knowledge's words beside it.
+    read = runner.conversation_read(
+        project_id, question.conversation_id, EVERYTHING, [version.version]
+    )
     return draft_fix(
         load_snapshot(artifacts, version),
         question,
@@ -62,4 +67,5 @@ def fix(
         now=datetime.now(UTC),
         by=principal.sub,
         language=body.language,
+        read=read,
     )

@@ -114,6 +114,7 @@ from application.projects.csv_import import (
     InMemoryUploadRepository,
 )
 from application.projects.csv_warehouse import CsvWarehouse, JsonWarehouse
+from application.projects.document_access import granted
 from application.projects.json_import import JsonPreparation
 from application.projects.project_deletion import InlineEraseStarter, InMemoryRecords, ProjectEraser
 from application.projects.repository import (
@@ -307,6 +308,15 @@ def create_app(
         app.state.verified = DynamoVerifiedRepository(settings.table_name)
     else:
         app.state.projects = project_repository or InMemoryProjectRepository()
+        if isinstance(app.state.projects, InMemoryProjectRepository):
+            # As the deployed repository reads them in its own table (scope_of).
+            app.state.projects.granted_documents = lambda project, user: granted(
+                app.state.expansion_records,
+                app.state.document_collection_records,
+                app.state.documents,
+                project,
+                user,
+            )
         app.state.sources = InMemorySourceRepository()
         app.state.analyses = InMemoryAnalysisRepository()
         app.state.csv_uploads = InMemoryUploadRepository()
@@ -607,6 +617,7 @@ def create_app(
         usable=usable_documents(app.state.documents, app.state.expansion_records),
     )
     runner.definitions_revision = pending_revision(app.state.expansion_records, app.state.knowledge)
+    runner.documents = lambda project_id: app.state.document_reads.list(project_id)
     # The API learns a confirmed term itself; questions are answered in the worker.
     from application.questions.answer_wording import AnswerTranslator
 

@@ -14953,6 +14953,20 @@
       "type": "array",
       "title": "Rows",
       "default": []
+     },
+     "documents": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Documents"
      }
     },
     "type": "object",
@@ -16356,6 +16370,22 @@
        }
       ],
       "title": "Impact Token"
+     },
+     "read_with": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string",
+         "maxLength": 300
+        },
+        "type": "array",
+        "maxItems": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Read With"
      }
     },
     "additionalProperties": false,
@@ -25705,6 +25735,14 @@
        }
       ],
       "title": "Suggested"
+     },
+     "read_with": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Read With",
+      "default": []
      }
     },
     "type": "object",

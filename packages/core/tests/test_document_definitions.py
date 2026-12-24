@@ -517,6 +517,12 @@ def test_a_question_back_about_a_term_offers_the_document_definition_it_is_about
     held = asking.model_copy(update={"options": [offered.model_copy(update={"label": "x"})]})
     again, _ = _asked_back(result, data, held)
     assert [o.label for o in again.clarification.options] == ["x"]
+    # Told by whose words an option is in, never by what it says of a document.
+    named = asking.model_copy(
+        update={"options": [Option(label="기준", meaning="문서 '회의록.md'의 메모를 옮긴 기준")]}
+    )
+    both, _ = _asked_back(result, data, named)
+    assert [o.label for o in both.clarification.options] == [offered.label, "기준"]
 
 
 def test_a_documents_definition_is_read_without_a_cache_write_a_persons_with_one():

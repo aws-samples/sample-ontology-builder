@@ -276,7 +276,7 @@ async def read_source_frame(
                 reason = (
                     "source.access"
                     if turn.source_scope is not None or turn.published_sections
-                    else "access.narrowed"
+                    else agent.unread(turn, scope)
                 )
                 shown = withheld_source(question, reason)
             elif question.source_access_guard:

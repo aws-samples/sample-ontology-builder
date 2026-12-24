@@ -3,8 +3,8 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import type { Question } from '../../lib/questions';
-import { AnswerFix, changesOf, fieldsOf } from './AnswerFix';
+import type { FixDraft, Question } from '../../lib/questions';
+import { AnswerFix, changesOf, fieldsOf, readWith } from './AnswerFix';
 import { waitUntil } from '../../test-wait';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -68,6 +68,7 @@ function served(sent: { url: string; body: unknown }[]) {
           kind: 'rule',
           changes: [refundsOut],
           said: '환불된 결제를 뺐습니다',
+          read_with: ['document:doc-1'],
         });
       if (url.endsWith('/knowledge/impact'))
         return Response.json({
@@ -150,7 +151,20 @@ test('a fix is chosen, filled by Claude, previewed on its own question and appli
     apply: true,
     base_version: 4,
     impact_token: 'fix-read',
+    // Claude's words: kept to those who may read what it had read.
+    read_with: ['document:doc-1'],
   });
+});
+
+test("what Claude had read is sent with its words, and not with the person's own", () => {
+  const read_with = ['document:doc-1'];
+  const filled: FixDraft = { kind: 'rule', changes: [refundsOut as never], said: '', read_with };
+  const unfilled: FixDraft = { kind: 'term', changes: [], said: '두 매출은 같습니다', read_with };
+  expect(readWith(null, 'term')).toBeUndefined();
+  expect(readWith(filled, 'rule')).toEqual(read_with);
+  expect(readWith(unfilled, 'term')).toBeUndefined();
+  // What it said without filling the form is given as a link's evidence.
+  expect(readWith(unfilled, 'meaning')).toEqual(read_with);
 });
 
 test('a form filled by hand means the same changes, and says nothing until it says enough', () => {

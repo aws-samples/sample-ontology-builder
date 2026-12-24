@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 import pytest
 
 from application.questions import answer_scope
-from application.questions.answer_scope import NARROWED, relations
+from application.questions.answer_scope import NARROWED, QuestionReads, Relations, relations
 from application.questions.conversation_state import history_of
 from application.questions.question_store import (
     AnsweredScope,
@@ -46,9 +46,14 @@ def knowledge(*tables: TableKnowledge, scoped: bool = False) -> KnowledgeSnapsho
     )
 
 
+def undocumented(names: Relations) -> QuestionReads:
+    """`names` in a project whose knowledge no document said any of."""
+    return QuestionReads(names, dict, lambda version, scope: False)
+
+
 # Legacy knowledge names a table by its physical name: the cases below, written before
 # scoped identifiers, read it so.
-LEGACY = relations(knowledge())
+LEGACY = undocumented(relations(knowledge()))
 
 
 def within_scope(question: Question, scope: DataScope) -> Question:
@@ -71,7 +76,7 @@ def answered(sql: str, **fields) -> Question:
             columns=["n"],
             rows=[["4242"]],
             knowledge_version=1,
-            **fields,
+            **{"document_definitions": {}, **fields},
         ),
     )
 
@@ -295,7 +300,7 @@ def test_what_an_answer_says_beside_its_rows_is_dropped_where_its_scope_is_not_c
 
 def test_a_reply_that_reads_no_data_is_within_every_scope():
     greeting = said_without_sql(None).model_copy(
-        update={"status": "chat", "answered_within": AnsweredScope(tables=[])}
+        update={"status": "chat", "answered_within": AnsweredScope.of(kept_to())}
     )
     assert within_scope(greeting, kept_to()).withheld == ""
     assert within_scope(greeting, kept_to(SALES, denied=(f"{SALES}.n",))).withheld == ""
@@ -665,14 +670,16 @@ def table(id: str, name: str, source: str = "s", *columns: str) -> TableKnowledg
     )
 
 
-SCOPED = relations(
-    knowledge(
-        table(SALES_ID, "sales", "s", "amount", "qty", "payload.id"),
-        table(SECRET_ID, "secret"),
-        # Two sources hold a table of one name: the SQL names neither once.
-        table(TWINS[0], "twin", "s"),
-        table(TWINS[1], "twin", "t"),
-        scoped=True,
+SCOPED = undocumented(
+    relations(
+        knowledge(
+            table(SALES_ID, "sales", "s", "amount", "qty", "payload.id"),
+            table(SECRET_ID, "secret"),
+            # Two sources hold a table of one name: the SQL names neither once.
+            table(TWINS[0], "twin", "s"),
+            table(TWINS[1], "twin", "t"),
+            scoped=True,
+        )
     )
 )
 
@@ -735,7 +742,9 @@ def test_a_question_with_no_sql_reads_no_knowledge():
     def never():
         raise AssertionError("no relation to name")
 
-    greeting = answered("").model_copy(update={"answered_within": AnsweredScope(tables=[SALES_ID])})
+    greeting = answered("").model_copy(
+        update={"answered_within": AnsweredScope.of(kept_to(SALES_ID))}
+    )
     assert (
         answer_scope.within_scope(greeting, kept_to(SALES_ID), answer_scope.lazily(never)).withheld
         == ""
@@ -748,7 +757,7 @@ def test_a_scoped_column_denied_since_is_of_its_table_however_many_dots_it_holds
         update={
             "answer": None,
             "error": "실패",
-            "answered_within": AnsweredScope(tables=[SALES_ID]),
+            "answered_within": AnsweredScope.of(kept_to(SALES_ID)),
         }
     )
     denied = kept_to(SALES_ID, denied=(f"{SALES_ID}.payload.id",))
@@ -794,3 +803,96 @@ def test_parallel_relation_lookups_load_one_catalog_without_sharing_authorizatio
         release.set()
         assert [future.result(timeout=2) for future in futures] == [None] * 8
     assert calls == [True]
+
+
+GUIDE = "document:guide"
+WITHIN = {
+    "every document": AnsweredScope.of(EVERYTHING),
+    "the guide": AnsweredScope(tables=[SALES], documents=[GUIDE]),
+    "no document": AnsweredScope(tables=[SALES], documents=[]),
+    # Kept before the documents were part of a scope.
+    "not kept": AnsweredScope(tables=[SALES]),
+}
+SPOKEN = QuestionReads(LEGACY.names, dict, lambda version, scope: True)
+
+
+@pytest.mark.parametrize(
+    ("within", "recorded", "reads", "shown"),
+    [
+        # Asked with the documents they read now, or fewer: theirs, whatever documents say.
+        ("the guide", {}, SPOKEN, {GUIDE}),
+        ("no document", {}, SPOKEN, {GUIDE, ""}),
+        # With more: only where nothing they read of the knowledge is a document's.
+        ("every document", {}, SPOKEN, set()),
+        ("not kept", {}, SPOKEN, set()),
+        ("every document", {}, LEGACY, {GUIDE, ""}),
+        ("not kept", {}, LEGACY, {GUIDE, ""}),
+        ("the guide", {}, LEGACY, {GUIDE, ""}),
+        # What it was read with is not known: it may be a definition withdrawn since.
+        ("every document", None, LEGACY, set()),
+        ("every document", {"unverifiable": "too deep"}, LEGACY, set()),
+        ("the guide", None, SPOKEN, {GUIDE}),
+        # A definition of a document it was read with is said by its SQL, whoever asked.
+        ("no document", {"payroll#word-1": "d"}, LEGACY, set()),
+        ("every document", {"guide#word-1": "d"}, LEGACY, {GUIDE}),
+        # Nothing tells what the knowledge says: it is not shown.
+        ("every document", {}, LEGACY.names, set()),
+        ("no document", {}, LEGACY.names, {GUIDE, ""}),
+    ],
+)
+def test_an_answer_is_shown_while_its_reader_may_read_the_documents_it_was_read_with(
+    within, recorded, reads, shown
+):
+    question = answered(
+        f"SELECT sum(amount) AS n FROM {SALES}", document_definitions=recorded
+    ).model_copy(update={"answered_within": WITHIN[within]})
+    for granted in ("", GUIDE):
+        scope = DataScope(
+            tables=frozenset({SALES}), documents=frozenset({granted} if granted else ())
+        )
+        served = answer_scope.within_scope(question, scope, reads)
+        if granted in shown:
+            assert served.withheld == "" and served.answer.sql, granted
+            # A copy served once and held to its reader again (get_question) is served alike.
+            again = answer_scope.within_scope(served, scope, reads)
+            assert again.withheld == "" and again.answer.sql == served.answer.sql
+        else:
+            assert served.withheld == answer_scope.SOURCE and served.answer is None, granted
+    # A reader of all of the data reads every document.
+    assert answer_scope.within_scope(question, EVERYTHING, reads) is question
+
+
+def test_a_comparison_made_with_more_documents_than_its_reader_reads_withholds_the_question():
+    sql = f"SELECT sum(amount) AS n FROM {SALES}"
+    question = answered(sql).model_copy(
+        update={
+            "answered_within": WITHIN["no document"],
+            "ontop": OntopRun(
+                status="answered",
+                started_at=ASKED,
+                sql=sql,
+                compared_within=WITHIN["every document"],
+            ),
+        }
+    )
+    scope = DataScope(tables=frozenset({SALES}))
+    assert answer_scope.within_scope(question, scope, SPOKEN).withheld == answer_scope.SOURCE
+    assert answer_scope.within_scope(question, scope, LEGACY).ontop.sql == sql
+
+
+def test_a_scope_kept_says_the_documents_granted_and_never_what_a_collection_held():
+    scope = DataScope(
+        tables=frozenset({SALES}),
+        documents=frozenset({GUIDE, "collection:manuals"}),
+        collected={"safety": "collection:manuals"},
+    )
+    kept = AnsweredScope.of(scope)
+    assert kept.documents == ["collection:manuals", GUIDE]
+    assert "safety" not in kept.model_dump_json()
+    read = AnsweredScope.model_validate_json(kept.model_dump_json()).as_scope()
+    # The same grant; its documents are found again before any of them is read.
+    assert read == scope and not read.reads_document("safety")
+    # Of all of the data, and of a record from before: nothing is written of the documents.
+    for whole in (AnsweredScope.of(EVERYTHING), WITHIN["not kept"]):
+        assert whole.documents is None and "documents" not in whole.model_dump_json()
+    assert AnsweredScope.of(EVERYTHING).as_scope() == EVERYTHING

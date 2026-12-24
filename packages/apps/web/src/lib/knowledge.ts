@@ -1032,6 +1032,8 @@ export const knowledgeApi = {
       evaluation_id?: string | null;
       evaluation_revision?: number | null;
       acknowledge_unverified?: boolean;
+      /** What Claude had read of the documents when it drafted them; none: a person's own. */
+      read_with?: string[];
     },
   ) =>
     request<ChangeSet>(`${project(projectId)}/knowledge/changes`, {

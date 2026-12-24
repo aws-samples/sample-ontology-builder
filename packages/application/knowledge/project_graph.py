@@ -17,6 +17,7 @@ from application.documents.source_knowledge import usable_claim_documents
 from application.knowledge.knowledge_store import load_snapshot
 from application.knowledge.project_graph_mapping import validated
 from application.knowledge.project_graph_store import GraphChanged
+from application.knowledge.views import view_of
 from application.projects.access import Role, reads_within, require
 from application.projects.source_context_objects import load_revisions, material_key, missing
 from core.documents.resolve import normalized
@@ -27,7 +28,7 @@ from core.project_graph.connection_index import connection_fragments, owned_ids,
 from core.project_graph.connection_index import decode as decode_connections
 from core.project_graph.connection_index import encode as encode_connections
 from core.project_graph.connection_index import keys as connection_keys
-from core.project_graph.connections import connections
+from core.project_graph.connections import JUDGED, connections
 from core.project_graph.document_links import (
     document_connections,
     documents_about,
@@ -67,7 +68,7 @@ from core.project_graph.namesakes import (
 from core.project_graph.projection import document_unit, snapshot_projection, source_projection
 from core.project_graph.structure import structured
 from core.project_graph.view import authorized, neighbors, ranked, search
-from core.query.firewall import EVERYTHING, visible
+from core.query.firewall import EVERYTHING
 from core.query.row_scope import rows_stored
 from core.source_context.model import Material
 from core.source_context.project import located_context
@@ -869,6 +870,7 @@ class ProjectGraph:
                 sorted(scope.no_star),
                 *([rows_stored(scope.rows)] if scope.rows else []),
                 sorted(key for key, grant in grants.items() if user in grant.readers),
+                *scope.documents_read(),
             ]
         )
 
@@ -1315,7 +1317,7 @@ class ProjectGraph:
             if version is None:
                 raise LookupError("Graph knowledge version is no longer available")
             scope = scope.translated(snapshot.table_aliases)
-            permitted_snapshot = visible(snapshot, scope)
+            permitted_snapshot = view_of(self.artifacts, snapshot, scope)
             allowed_tables = {t.id for t in permitted_snapshot.tables}
             # Preserve dependencies of the original concept's label. Generating
             # from a scope-trimmed concept would incorrectly relabel mixed facts as
@@ -1327,21 +1329,26 @@ class ProjectGraph:
                 projected = snapshot_projection(snapshot)
             if scope != EVERYTHING:
                 permitted = snapshot_projection(permitted_snapshot)
-                permitted_ids = {n.id for n in permitted.nodes}
-                permitted_links = {e.id for e in permitted.links}
+                permitted_nodes = {n.id: n for n in permitted.nodes}
+                # And a relation is called what theirs calls it.
+                permitted_links = {e.id: e.label for e in permitted.links}
                 sanitized = []
                 for item in projected.nodes:
-                    if item.id not in permitted_ids:
+                    if item.id not in permitted_nodes:
                         continue
+                    # Its words are those of their view: a kind of thing a document they
+                    # may not read introduced is called there by its own name alone.
+                    theirs = permitted_nodes[item.id]
                     # A reader kept to part of the data is shown names, not descriptions:
                     # in any language, and a table's or column's its raw name alone.
                     hidden = ("description@",) + (
                         ("label@",) if item.kind in {"table", "column"} else ()
                     )
                     updates = {
+                        "label": theirs.label,
                         "description": "",
                         "properties": {
-                            k: v for k, v in item.properties.items() if not k.startswith(hidden)
+                            k: v for k, v in theirs.properties.items() if not k.startswith(hidden)
                         },
                     }
                     if item.kind == "table":
@@ -1358,7 +1365,11 @@ class ProjectGraph:
                 projected = projected.model_copy(
                     update={
                         "nodes": tuple(sanitized),
-                        "links": tuple(e for e in projected.links if e.id in permitted_links),
+                        "links": tuple(
+                            e.model_copy(update={"label": permitted_links[e.id]})
+                            for e in projected.links
+                            if e.id in permitted_links
+                        ),
                     }
                 )
             fragments.append(projected)
@@ -1419,7 +1430,13 @@ class ProjectGraph:
                                 or not any(p.kind == "source" for p in n.provenance)
                             )
                         ),
-                        "links": tuple(e for e in fragment.links if not e.requires_whole_data),
+                        # Why a judge linked them is in the words of all it read of the
+                        # knowledge, whoever's they are (core.documents.links).
+                        "links": tuple(
+                            e.model_copy(update={"label": ""}) if e.basis.startswith(JUDGED) else e
+                            for e in fragment.links
+                            if not e.requires_whole_data
+                        ),
                     }
                 )
                 for fragment in fragments

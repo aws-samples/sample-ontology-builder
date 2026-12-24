@@ -224,11 +224,17 @@ def to_confirm(
         question = f"{sentence} {continuation} {asking.question}"
         if any(term.reads_as == "computed" for term in asking.also):
             question += " " + asked("formula_inputs", options="")
-        return asking.model_copy(update={"question": question})
+        return asking.model_copy(update={"question": question, "documents": [d.document_id]})
     question = f"{sentence} {asked('meant_otherwise', options='', question=asking.question)}"
     option = definition_option(snapshot, d)
     others = [o for o in asking.options if o.meaning != option.meaning]
-    return asking.model_copy(update={"question": question, "options": [option, *others]})
+    return asking.model_copy(
+        update={
+            "question": question,
+            "options": [option, *others],
+            "documents": [d.document_id],
+        }
+    )
 
 
 def meant_asked(

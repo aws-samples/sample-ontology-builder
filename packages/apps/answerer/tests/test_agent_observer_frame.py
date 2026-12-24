@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from application.projects.access import Role
 from application.questions.agent_models import ENDED, AgentTurn, PublishedSection, view
 from application.questions.agent_service import AgentService
+from application.questions.answer_scope import QuestionReads
 from application.questions.question_store import AnsweredScope, KnowledgeAdded
 from application.refusals import Refused
 from core.query.firewall import EVERYTHING, DataScope
@@ -53,6 +54,7 @@ class Harness:
         self.scope = DataScope(tables=frozenset({"allowed"}))
         self.source_allowed = True
         self.pins_current = True
+        self.spoken = None
         self.after_question = None
         self.during_source = None
         now = datetime(2026, 10, 31, tzinfo=UTC)
@@ -141,7 +143,7 @@ class Harness:
 
     def relations(self, *_):
         self.counts["relations"] += 1
-        return lambda name: name
+        return QuestionReads(lambda name: name, dict, self.spoken)
 
     def get_turn(self, *_):
         self.counts["turn"] += 1

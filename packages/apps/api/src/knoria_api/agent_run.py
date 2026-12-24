@@ -229,6 +229,25 @@ def earlier_context(
     return list(reversed(result))
 
 
+def read_in_turn(state: Any, turn: AgentTurn) -> list[str]:
+    """What the model of `turn` has read of the documents (document:<id>,
+    collection:<id>:<import>): those its own tools read, in this turn and in those before it,
+    all that the knowledge it reads says of them, and what its conversation's questions were
+    answered with (QuestionRunner.read_by)."""
+    project = turn.project_id
+    read = state.question_runner.conversation_read(
+        project,
+        turn.conversation_id,
+        state.projects.scope_of(project, turn.user),
+        [turn.knowledge_version or 0],
+    )
+    return [
+        *read,
+        *(f"document:{id}" for id in turn.source_revisions),
+        *(f"collection:{id}:{held}" for id, held in turn.collection_revisions.items()),
+    ]
+
+
 async def run_turn(
     api: FastAPI,
     agent: AgentService,
@@ -294,7 +313,12 @@ async def run_turn(
                 same_knowledge, api.state.knowledge, t.project_id, t.knowledge_version, version
             )
 
-        tools = ModelTools(client, bind, check, checkpoint, poll_seconds=poll_seconds, same=same)
+        async def read(t: AgentTurn) -> list[str]:
+            return await asyncio.to_thread(read_in_turn, api.state, t)
+
+        tools = ModelTools(
+            client, bind, check, checkpoint, poll_seconds=poll_seconds, same=same, read=read
+        )
 
         async def sources(t: AgentTurn) -> None:
             await asyncio.to_thread(validate_sources, api.state, t)

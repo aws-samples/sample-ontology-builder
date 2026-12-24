@@ -1,7 +1,7 @@
 """The deployed stack itself: the environment a local API runs in over its data, what
 questions cost, the CSP reports browsers sent, and the once-only migrations around a
 deploy (index-pending, hold-conversations, search-backfill, texts-backfill,
-graph-refresh): counted, written with --apply;
+document-words, graph-refresh): counted, written with --apply;
 and the check of the search collection after a deploy (search-smoke)."""
 
 import argparse
@@ -90,6 +90,13 @@ def add(commands: Commands) -> None:
     formula.add_argument("--apply", action="store_true", help="write; without, only count")
     formula.add_argument("--project", help="one project; every project without it")
     formula.set_defaults(handler=formulas_backfill)
+    whose = commands.add_parser(
+        "document-words",
+        help="say which documents gave each text of the knowledge projects are on",
+    )
+    whose.add_argument("--apply", action="store_true", help="write; without, only count")
+    whose.add_argument("--project", help="one project; every project without it")
+    whose.set_defaults(handler=document_words)
     ready = commands.add_parser(
         "knowledge-readiness",
         help="read only: what each project's knowledge lacks that the deployed code expects",
@@ -1056,8 +1063,9 @@ def insights(group: str, query: str, hours: float) -> list[dict[str, str]]:
 def knowledge_readiness(args: argparse.Namespace) -> None:
     """Read only: per project, what its active knowledge lacks that the deployed code
     expects (application.knowledge.readiness: a JSON column never read beyond keys, a
-    registered definition without the formula its document writes), and the step that
-    brings each. Nothing is asked of a model, nothing written."""
+    registered definition without the formula its document writes, a version that does not
+    say which documents gave its texts), and the step that brings each. Nothing is asked of a
+    model, nothing written."""
     from boto3.dynamodb.conditions import Attr as MetaAttr
     from knoria_ops import deployed_settings, scan_all
 
@@ -1066,6 +1074,7 @@ def knowledge_readiness(args: argparse.Namespace) -> None:
     from adapters.persistence.expansion_store import DynamoExpansionRepository
     from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from application.documents.formulas_backfill import backfill
+    from application.knowledge.evidence import says_whose
     from application.knowledge.knowledge_store import load_snapshot
     from application.knowledge.readiness import REFRESHES, lacking
 
@@ -1095,7 +1104,8 @@ def knowledge_readiness(args: argparse.Namespace) -> None:
             )  # fmt: skip
             return int(counts[project]["due"])
 
-        found = lacking(snapshot, due)
+        said = active is not None and says_whose(artifacts, project, active.version)
+        found = lacking(snapshot, due, said)
         version = f"v{snapshot.version}" if snapshot is not None else "no knowledge"
         print(f"{project} {version}: {'ready' if not found else ''}")
         for name, what in found.items():
@@ -1149,6 +1159,54 @@ def formulas_backfill(args: argparse.Namespace) -> None:
         for name, n in counts.items():
             totals[name] = totals.get(name, 0) + n
     print(json.dumps(totals), "" if args.apply else "(dry run)")
+
+
+def document_words(args: argparse.Namespace) -> None:
+    """Once, after the deploy that keeps which documents gave each text of the knowledge
+    (evidence.EvidenceLedger.words): found again, for the version each project is on, in the
+    changes it was made by. Until then a member kept to part of the data is shown no text a
+    change ever wrote, a person's included. The next version published says it too, and so
+    does an owner who saves a member's limits. No model is asked; again is free."""
+    from boto3.dynamodb.conditions import Attr as MetaAttr
+    from knoria_ops import deployed_settings, scan_all
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.change_store import DynamoChangeRepository
+    from adapters.persistence.document_collections import DynamoCollectionRepository
+    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.evidence import says_whose
+    from application.knowledge.evidence_review import EvidenceReview
+
+    settings = deployed_settings()
+    if args.project:
+        projects = [args.project]
+    else:
+        table = boto3.resource("dynamodb").Table(settings.table_name)
+        metas = scan_all(
+            table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
+        )
+        projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
+    versions = DynamoKnowledgeRepository(settings.table_name)
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    review = EvidenceReview(
+        versions,
+        artifacts,
+        DynamoChangeRepository(settings.table_name),
+        DynamoDocumentRepository(settings.table_name),
+        DynamoCollectionRepository(settings.table_name),
+        S3DocumentFiles(settings.document_bucket),
+    )
+    lacking = 0
+    for project in projects:
+        active = versions.active(project)
+        if active is None or says_whose(artifacts, project, active.version):
+            continue
+        lacking += 1
+        if args.apply:
+            review.keep(active)
+        print(f"{project} v{active.version}:", "said now" if args.apply else "does not say")
+    print(f"{lacking} of {len(projects)} project(s)", "" if args.apply else "(dry run)")
 
 
 def texts_backfill(args: argparse.Namespace) -> None:

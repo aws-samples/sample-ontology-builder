@@ -20,7 +20,7 @@ from application.projects.repository import (
 )
 from core.knowledge.identifiers import column_parts
 from core.knowledge.model import Language
-from core.query.firewall import DataScope
+from core.query.firewall import EVERYTHING, DataScope
 from core.query.row_scope import RowScope, rows_stored, unheld
 from knoria_api.auth import CurrentPrincipal
 
@@ -386,6 +386,22 @@ def _checked_rows(snapshot: Any, asked: list[RowScopeInput]) -> tuple[RowScope, 
     return tuple(found)
 
 
+def _tell_documents_apart(request: Request, project_id: str) -> None:
+    """The knowledge says which of its words are a document's before the first member kept
+    to part of the data reads it (EvidenceReview.keep): knowledge published before that was
+    kept with it. Not told, what people wrote is kept from them with what documents say,
+    until its next version: closed, and no reason to refuse the owner."""
+    from knoria_api.knowledge_evidence import service
+
+    active = request.app.state.knowledge.active(project_id)
+    if active is None:
+        return
+    try:
+        service(request).keep(active)
+    except Exception:
+        log.exception("knowledge.words_not_kept", extra={"project": project_id})
+
+
 @router.put("/{project_id}/members/{sub}/scope")
 def set_member_scope(
     project_id: str,
@@ -405,6 +421,8 @@ def set_member_scope(
             400, "데이터 범위는 뷰어에게만 정합니다. 편집자와 소유자는 모든 데이터를 봅니다."
         )
     scope = _checked_scope(request, project_id, body)
+    if scope != EVERYTHING:
+        _tell_documents_apart(request, project_id)
     if not repo.set_scope(project_id, sub, scope, actor=principal.sub, at=datetime.now(UTC)):
         raise HTTPException(404, "멤버를 찾을 수 없습니다.")
     log.info(

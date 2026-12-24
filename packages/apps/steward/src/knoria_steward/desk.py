@@ -13,6 +13,7 @@ from typing import Any
 from application.artifacts import ArtifactStore
 from application.documents.document_store import DocumentRepository, load_analysis
 from application.knowledge.change_store import ChangeRepository, ChangeSet
+from application.knowledge.evidence import sources_in
 from core.documents.model import DocumentAnalysis
 from core.knowledge.edit import EditError, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
@@ -106,6 +107,9 @@ class Desk:
     checks: list[Check] = field(default_factory=list)
     proposal: Proposal | None = None
     questions: list[Question] = field(default_factory=list)
+    # What it was shown of the documents this turn (ChatMessage.read_with): all that the
+    # knowledge it starts from says of them, and what it looks up beside that.
+    read: set[str] = field(default_factory=set)
 
     def pending(self) -> dict[str, ChangeSet]:
         """Every change set waiting for review, oldest first; none for a member kept to
@@ -122,8 +126,12 @@ class Desk:
             change = self.pending().get(request.id)
             if change is None:
                 return {"error": f"기다리는 변경 {request.id}가 없습니다."}
-            return _waiting(change)
+            return self._waiting(change)
         return look_up(self.snapshot, request)
+
+    def _waiting(self, change: ChangeSet) -> dict[str, Any]:
+        self.read |= sources_in(change)
+        return _waiting(change)
 
     def _document(self, document_id: str) -> dict[str, Any]:
         if not self.whole:
@@ -131,6 +139,7 @@ class Desk:
         document = self.documents.get(self.project_id, document_id)
         if document is None:
             return {"error": f"없는 문서 {document_id}"}
+        self.read.add(f"document:{document.id}")
         found: dict[str, Any] = {
             "id": document.id,
             "name": document.name,
@@ -163,6 +172,7 @@ class Desk:
         )
         words = query.strip().lower()
         matching = [d for d in documents if not words or words in f"{d.name} {d.summary}".lower()]
+        self.read |= {f"document:{d.id}" for d in matching[:MAX_DOCUMENTS]}
         return {
             "documents": [
                 {
@@ -183,7 +193,7 @@ class Desk:
     def pending_changes(self, origin: str = "") -> dict[str, Any]:
         """What waits for review, from one origin (`document:{id}`, `chat:{id}`) or all."""
         waiting = [c for c in self.pending().values() if not origin or c.origin == origin]
-        return {"pending": [_waiting(c) for c in waiting]}
+        return {"pending": [self._waiting(c) for c in waiting]}
 
     def measure(self, request: MeasureInput) -> Check:
         check = self.measurer(request)

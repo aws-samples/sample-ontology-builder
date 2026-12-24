@@ -41,15 +41,17 @@ from application.knowledge.knowledge_store import (
     next_version,
     promote_version,
     publish_version,
+    unchanged,
 )
 from application.knowledge.translation import TranslationRecord, last_record
+from application.knowledge.views import view_of
 from application.projects.access import Role, require, require_whole_data
 from core.knowledge.forms import counts
 from core.knowledge.impact import Reached, reached
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.proposal_identity import fingerprint
 from core.knowledge.value_semantics import annotated
-from core.query.firewall import EVERYTHING, DataScope, visible
+from core.query.firewall import EVERYTHING, DataScope
 from core.query.row_scope import rows_stored
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.errors import coded
@@ -92,7 +94,7 @@ def _as_seen(version: KnowledgeVersion, seen: KnowledgeSnapshot) -> KnowledgeVer
 def _seen(
     artifacts: ArtifactStore, version: KnowledgeVersion, scope: DataScope
 ) -> tuple[KnowledgeVersion, KnowledgeSnapshot]:
-    seen = annotated(visible(load_snapshot(artifacts, version), scope))
+    seen = annotated(view_of(artifacts, load_snapshot(artifacts, version), scope))
     return (version if scope == EVERYTHING else _as_seen(version, seen)), seen
 
 
@@ -196,6 +198,7 @@ def knowledge_pages(
             sorted(scope.denied_columns),
             sorted(scope.no_star),
             *([rows_stored(scope.rows)] if scope.rows else []),
+            *scope.documents_read(),
         ]
     )
 
@@ -311,9 +314,9 @@ def version_changes(
         if version.base_version is not None
         else None
     ) or (max(earlier, key=lambda v: v.version) if earlier else None)
-    after = visible(load_snapshot(artifacts, version), scope)
+    after = view_of(artifacts, load_snapshot(artifacts, version), scope)
     before = (
-        visible(load_snapshot(artifacts, previous), scope)
+        view_of(artifacts, load_snapshot(artifacts, previous), scope)
         if previous
         else after.model_copy(
             update={
@@ -359,6 +362,8 @@ def restore_version(
 ) -> KnowledgeVersion:
     """Go back to an earlier version: published again as the newest, so going back is a
     version too, and going forward again is one more."""
+    from knoria_api.knowledge_evidence import service as evidence_service
+
     require_whole_data(projects, project_id, principal.sub, Role.EDITOR)
     active = knowledge.active(project_id)
     if active is None:
@@ -369,7 +374,8 @@ def restore_version(
     if earlier.status != "published":
         # A candidate is applied or discarded (promote, discard below), not gone back to.
         raise HTTPException(409, "적용된 적 없는 후보 버전은 되돌릴 대상이 아닙니다.")
-    restored = load_snapshot(artifacts, earlier).model_copy(
+    before = load_snapshot(artifacts, earlier)
+    restored = before.model_copy(
         update={"version": next_version(knowledge, project_id), "created_at": datetime.now(UTC)}
     )
     # A version naming a source since deleted would bring its tables back with nothing
@@ -381,6 +387,9 @@ def restore_version(
             "그 버전에는 삭제한 소스의 테이블이 있어 되돌릴 수 없습니다. "
             "소스를 다시 연결해 분석하거나 더 최근 버전을 고르세요.",
         )
+    # Its words come back with whose they were then, not with what the version gone back
+    # from says of them. One the same as it brings nothing back, and makes no version.
+    changed = not unchanged(load_snapshot(artifacts, active), restored)
     version = publish_version(
         artifacts,
         knowledge,
@@ -388,6 +397,7 @@ def restore_version(
         origin=f"restore:{number}",
         applied="approved",
         replaces=active.version,
+        evidence=evidence_service(request).kept(earlier, before) if changed else None,
     )
     if version.version != active.version:
         request.app.state.published(project_id, version.version)
@@ -586,14 +596,15 @@ def recent_knowledge(
             sorted(scope.denied_columns),
             sorted(scope.no_star),
             *([rows_stored(scope.rows)] if scope.rows else []),
+            *scope.documents_read(),
         ]
     )
     cache: KnowledgeReadCache = request.app.state.knowledge_read_cache
 
     def build() -> bytes:
         found = reached(
-            visible(load_snapshot(artifacts, base), scope),
-            visible(load_snapshot(artifacts, active), scope),
+            view_of(artifacts, load_snapshot(artifacts, base), scope),
+            view_of(artifacts, load_snapshot(artifacts, active), scope),
         )
         shown = {"concept", "relation", "relation_type", "metric", "term"}
         return (

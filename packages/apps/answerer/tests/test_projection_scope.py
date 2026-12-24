@@ -27,6 +27,7 @@ def test_partial_scope_marker_survives_the_real_get_and_answer_stream(
             reason_shown="private planning commentary",
             message="private planning message",
             knowledge_version=1,
+            document_definitions={},
         )
         app.state.questions.put(
             question.model_copy(
@@ -84,6 +85,7 @@ def test_agent_source_frame_carries_partial_scope_marker_without_hiding_rows():
     from packages.apps.answerer.tests.test_agent_observer_frame import Harness
 
     harness = Harness(source=False)
+    harness.spoken = lambda version, scope: False
     harness.scope = DataScope(tables=frozenset({"dw.allowed"}))
     harness.turn.scope = AnsweredScope.of(harness.scope)
     harness.question = harness.question.model_copy(
@@ -98,6 +100,7 @@ def test_agent_source_frame_carries_partial_scope_marker_without_hiding_rows():
                 rows=[["7"]],
                 knowledge_version=1,
                 reason_shown="private prior-scope reason",
+                document_definitions={},
             ),
         }
     )

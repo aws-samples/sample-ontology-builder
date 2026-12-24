@@ -1,5 +1,6 @@
 """Project storage. One interface; in-memory for local runs and tests, DynamoDB when deployed."""
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
@@ -63,6 +64,23 @@ class ScopeChange:
     after: DataScope
 
 
+# The documents a member was granted, and the collection each of those in one is of
+# (application.projects.document_access.granted), by the project and the member.
+GrantedDocuments = Callable[[str, str], tuple[frozenset[str], Mapping[str, str]]]
+
+
+def with_documents(
+    scope: DataScope, project_id: str, sub: str, granted: GrantedDocuments | None
+) -> DataScope:
+    """A member's stored scope with the documents they may read: those granted them, read
+    now (none, where nothing says which). A member of all of the data reads every document,
+    and is asked of none. A read that fails is no leave to go on without it."""
+    if scope == EVERYTHING or granted is None:
+        return scope
+    documents, collected = granted(project_id, sub)
+    return replace(scope, documents=documents, collected=collected)
+
+
 class ProjectRepository(Protocol):
     def create(self, project: Project, owner_sub: str) -> None:
         """Store the project together with its owner membership, atomically."""
@@ -103,11 +121,14 @@ class ProjectRepository(Protocol):
     def list_for(self, sub: str) -> list[tuple[Project, Role]]:
         """Projects the user is a member of, with their role in each."""
 
-    def members(self, project_id: str) -> list[Member]: ...
+    def members(self, project_id: str) -> list[Member]:
+        """Each member, with the scope stored of the data: not the documents granted them,
+        which are the grants' to say (scope_of)."""
 
     def scope_of(self, project_id: str, sub: str) -> DataScope:
         """The member's scope; Refused(404) when there is no membership. A membership
-        without scope restrictions reads EVERYTHING."""
+        without scope restrictions reads EVERYTHING; one with them, the documents it was
+        granted beside the data (with_documents)."""
 
     def set_scope(
         self,
@@ -128,6 +149,8 @@ class InMemoryProjectRepository:
     """Contents are lost on restart."""
 
     def __init__(self) -> None:
+        # Who grants the documents (knoria_api.app): none of them is anyone's until it says.
+        self.granted_documents: GrantedDocuments | None = None
         self._projects: dict[str, Project] = {}
         self._roles: dict[tuple[str, str], Role] = {}
         self._scopes: dict[tuple[str, str], DataScope] = {}
@@ -209,7 +232,7 @@ class InMemoryProjectRepository:
 
     def members(self, project_id: str) -> list[Member]:
         return [
-            Member(sub, role, self.scope_of(project_id, sub))
+            Member(sub, role, self._scopes.get((project_id, sub), EVERYTHING))
             for (project, sub), role in sorted(self._roles.items())
             if project == project_id
         ]
@@ -221,7 +244,7 @@ class InMemoryProjectRepository:
         scope = self._scopes.get(key, EVERYTHING)
         if key not in self._roles:
             raise Refused(404, "프로젝트를 찾을 수 없습니다.")
-        return scope
+        return with_documents(scope, project_id, sub, self.granted_documents)
 
     def set_scope(
         self,
@@ -234,6 +257,8 @@ class InMemoryProjectRepository:
     ) -> bool:
         if (project_id, sub) not in self._roles:
             return False
+        # A scope read (scope_of) and given back holds the documents granted then.
+        scope = replace(scope, documents=frozenset(), collected={})
         change = ScopeChange(
             id=uuid4().hex,
             project_id=project_id,

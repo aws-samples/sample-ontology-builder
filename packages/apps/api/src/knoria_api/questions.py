@@ -10,9 +10,10 @@ version by an editor.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from functools import partial
 from typing import Annotated
 from uuid import uuid4
 
@@ -23,6 +24,7 @@ from application.analysis.deadlines import START_FAILED
 from application.knowledge.evaluation_models import ReferenceCase
 from application.knowledge.evaluation_store import EvaluationConflict
 from application.knowledge.evaluation_validation import validate_reference
+from application.knowledge.views import view_of
 from application.projects.access import Role, require, require_whole_data
 from application.projects.repository import ProjectRepository
 from application.questions.answer_grounding import presented_source_question
@@ -161,6 +163,15 @@ def _seen(
         projects.scope_of(question.project_id, user),
         relations(question.project_id),
     )
+
+
+def _collected(projects: ProjectRepository, question: Question) -> Mapping[str, str]:
+    """Which documents the collections granted the question's asker hold (DataScope.
+    collected): none of one who is a member no more."""
+    try:
+        return projects.scope_of(question.project_id, question.asked_by).collected
+    except Refused:
+        return {}
 
 
 def _whole(
@@ -478,7 +489,9 @@ def remember(
         source=f"conversation:{question.conversation_id}",
         added_by=principal.sub,
     )
-    learned = runner.learn(snapshot, term)  # once: it proposes the term for review
+    scope = projects.scope_of(project_id, principal.sub)
+    read = runner.conversation_read(project_id, question.conversation_id, scope)
+    learned = runner.learn(snapshot, term, read)  # once: it proposes the term for review
     remembered = update(
         questions,
         project_id,
@@ -638,6 +651,8 @@ def verify(
         datetime.now(UTC),
         then,
         relations(then) if then is not None else runner.relations(project_id),
+        partial(view_of, runner.artifacts),
+        _collected(projects, question),
     )
     kept = runner.verified.create(case)
     prepare = getattr(request.app.state, "prepare_case", None)

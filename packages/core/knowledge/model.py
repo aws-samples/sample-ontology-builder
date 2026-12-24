@@ -1043,6 +1043,13 @@ class TermKnowledge(Persisted):
     held: SkipJsonSchema[dict[str, Any] | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # The documents (by id; an import of a collection as collection:<id>:<import>) whose words
+    # its meaning is in or may be, where its source is a person's conversation: a definition a
+    # question back offered from a document, picked and kept, or a sentence a model wrote that
+    # had read them (document_definitions.written_with). It is shown to those who may read
+    # every one of them (core.query.firewall.visible), as the document's own definition is.
+    # Additive: a release that does not know it keeps it.
+    documents: SkipJsonSchema[list[str]] = Field(default=[], exclude_if=lambda v: not v)
 
 
 class MeaningDecision(Persisted):

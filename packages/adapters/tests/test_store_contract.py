@@ -17,11 +17,16 @@ from adapters.persistence.source_store import DynamoSourceRepository
 from adapters.persistence.verified_store import DynamoVerifiedRepository
 from application.documents.document_store import InMemoryDocumentRepository
 from application.knowledge.change_store import ChangeSet, InMemoryChangeRepository
-from application.knowledge.chat_store import InMemoryChatRepository, KnowledgeChat
+from application.knowledge.chat_store import (
+    ChatMessage,
+    InMemoryChatRepository,
+    KnowledgeChat,
+)
 from application.projects.csv_import import InMemoryUploadRepository
 from application.projects.csv_warehouse import Upload
 from application.projects.source_store import InMemorySourceRepository, Source
 from application.questions.question_store import (
+    AnsweredScope,
     Conversation,
     InMemoryConversationRepository,
     InMemoryQuestionRepository,
@@ -30,6 +35,7 @@ from application.questions.question_store import (
 )
 from application.questions.verified_store import InMemoryVerifiedRepository, VerifiedQuery
 from core.documents.model import Document
+from core.query.firewall import DataScope
 from core.sources.athena_glue import AthenaGlueConfig
 
 TABLE = "knoria-contract"
@@ -583,6 +589,38 @@ def test_chats_read_back_by_their_user_newest_first(kind):
 
     assert chats.get("p", "chat-2").title == "t2"
     assert [c.id for c in chats.list("p", "alice")] == ["chat-2", "chat-1"]
+
+
+def test_a_chat_keeps_what_its_person_could_read_and_never_says_it(kind):
+    """What a chat was answered with decides who it is shown to again: read back wherever the
+    chat is, never in what is served of it, and gone once a release that does not know it
+    writes the chat again (it is then nobody's who reads part of the data)."""
+    chats = store(kind, InMemoryChatRepository, DynamoChatRepository)
+    within = AnsweredScope.of(
+        DataScope(tables=frozenset({"dw.sales"}), documents=frozenset({"document:guide"}))
+    )
+    chat = KnowledgeChat(
+        id="chat-1",
+        project_id="p",
+        started_by="alice",
+        started_at=later(1),
+        updated_at=later(1),
+        title="t",
+        messages=[
+            ChatMessage(role="user", text="hi", at=later(1)),
+            ChatMessage(role="assistant", text="ok", at=later(1), read_with=["document:guide"]),
+            ChatMessage(role="assistant", text="as a release before said it", at=later(2)),
+        ],
+        answered_within=within,
+    )
+    chats.put(chat)
+    for kept in (chats.get("p", "chat-1"), *chats.list("p", "alice")):
+        assert kept.answered_within == within
+        # A turn of its assistant that does not say what it read is not one that read nothing.
+        assert [kept.read_with(i) for i in range(3)] == [[], ["document:guide"], None]
+        assert "answered_within" not in kept.model_dump_json()
+    chats.put(KnowledgeChat.model_validate_json(chat.model_dump_json()))
+    assert chats.get("p", "chat-1").answered_within is None
 
 
 def test_uploads_read_back_by_project(kind):

@@ -929,7 +929,7 @@ def agent_clarify_input(response: dict[str, Any]) -> str:
     tool = next(b["toolUse"] for b in blocks if "toolUse" in b)
     if tool["name"] != "clarify":
         return f"asked back with {tool['name']}, not clarify"
-    asked = asked_back(tool["input"], au_read())
+    asked = asked_back(tool["input"], au_read(), [])
     return asked if isinstance(asked, str) else ""
 
 

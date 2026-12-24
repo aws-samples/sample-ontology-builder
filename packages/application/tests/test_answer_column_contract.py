@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from application.questions.agent_context import compacted, model_result
-from application.questions.answer_scope import within_scope
+from application.questions.answer_scope import QuestionReads, within_scope
 from application.questions.calculation_preview import publish
 from application.questions.question_store import (
     InMemoryQuestionRepository,
@@ -117,7 +117,9 @@ def test_invalid_stored_metadata_does_not_break_or_change_the_answer(broken):
 def test_current_scope_keeps_roles_but_removes_diagnostic_spec_on_fallback():
     stored = question()
     stored.answer = stored.answer.model_copy(update={"engine": "ontop", "column_schema": SCHEMA})
-    served = within_scope(stored, DataScope(tables=frozenset({"dw.sales"})), lambda name: name)
+    stored.answer.document_definitions = {}
+    undocumented = QuestionReads(lambda name: name, dict, lambda version, scope: False)
+    served = within_scope(stored, DataScope(tables=frozenset({"dw.sales"})), undocumented)
     assert served.answer.spec is None and served.ontop.sparql == ""
     assert served.answer.column_schema == served.ontop.column_schema == SCHEMA
     assert "Private diagnostic" not in served.model_dump_json()

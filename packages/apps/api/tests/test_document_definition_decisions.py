@@ -22,7 +22,7 @@ from test_document_definitions import (
 from application.knowledge.expansion_intake import ExpansionIntake
 from application.knowledge.knowledge_store import publish_version
 from application.projects.access import Role
-from core.query.firewall import DataScope
+from core.query.firewall import EVERYTHING, DataScope
 from knoria_api.auth import Principal
 from knoria_api.mcp_bridge import project_client
 
@@ -705,7 +705,7 @@ def test_owner_weight_round_trip_guards_project_scope_and_replays(app, client, a
             proofs = pending(
                 registry.records, project, with_decisions=True, usable=lambda *_: False
             )
-        visible, defs = held_in_view(modified, proofs, whole=True)
+        visible, defs = held_in_view(modified, proofs, whole=True, reads=EVERYTHING.reads_document)
         assert any(t.term == d.word for t in visible.terms), change
         [found] = [item for item in defs if item.word == d.word]
         assert bool(found._weight) == (change == "inactive"), change

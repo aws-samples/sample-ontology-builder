@@ -13,6 +13,7 @@ from adapters.warehouse.source_access import own_region
 from application.analysis.analysis import start_run
 from application.artifacts import ArtifactStore
 from application.knowledge.knowledge_store import load_snapshot
+from application.knowledge.views import view_of
 from application.projects import current_account
 from application.projects.access import Role, require, require_whole_data
 from application.projects.repository import ProjectRepository
@@ -30,7 +31,7 @@ from application.projects.source_store import (
 )
 from application.projects.table_samples import SampleQuery, TableSample, sample_sql
 from core.analysis.athena import QueryFailed
-from core.query.firewall import EVERYTHING, DataScope, visible
+from core.query.firewall import EVERYTHING, DataScope
 from core.source_context.model import digest
 from core.sources import athena_glue
 from core.sources.athena_glue import AthenaGlueAccess, AthenaGlueConfig, SourceUnreachable
@@ -359,7 +360,8 @@ def _seen_tables(request: Request, project_id: str, scope: DataScope) -> set[str
     version = request.app.state.knowledge.active(project_id)
     if version is None:
         return set()
-    snapshot = visible(load_snapshot(request.app.state.artifacts, version), scope)
+    artifacts = request.app.state.artifacts
+    snapshot = view_of(artifacts, load_snapshot(artifacts, version), scope)
     return {f"{t.source_id}/{t.database}.{t.name}" for t in snapshot.tables}
 
 

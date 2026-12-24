@@ -22,10 +22,10 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from core.knowledge.model import Assumption
+from core.knowledge.model import Assumption, TermKnowledge
 from core.query.answer import Answer
 from core.query.column_schema import ColumnSchema, read_schema
-from core.query.firewall import DataScope
+from core.query.firewall import EVERYTHING, DataScope
 from core.query.notes import Note
 from core.query.path import parallel_types
 from core.query.row_scope import rows_read, rows_stored
@@ -119,6 +119,20 @@ class KnowledgeAdded(BaseModel):
     # the conversation's later questions apply it as it was minted, with no model call.
     # Never served (it is the code's, not the reader's): stored as stored_json writes it.
     held: SkipJsonSchema[dict[str, Any] | None] = Field(default=None, exclude=True)
+    # The documents whose words its meaning is in (core.knowledge.model.TermKnowledge.documents).
+    documents: SkipJsonSchema[builtins.list[str]] = Field(default=[], exclude_if=lambda v: not v)
+
+    @classmethod
+    def of(cls, term: TermKnowledge, change_id: str | None = None) -> Self:
+        """What a question keeps of the word it taught, or that was applied to it."""
+        return cls(
+            term=term.term,
+            meaning=term.meaning,
+            change_id=change_id,
+            assumption=term.assumption,
+            held=term.held,
+            documents=term.documents,
+        )
 
 
 class AnsweredScope(BaseModel):
@@ -133,6 +147,10 @@ class AnsweredScope(BaseModel):
     no_star: builtins.list[str] = []
     # The rows it could read (core.query.row_scope.rows_stored); none: every row.
     rows: builtins.list[dict[str, Any]] = Field(default=[], exclude_if=lambda v: not v)
+    # The documents it could be read with beside the data, as they were granted
+    # (DataScope.documents: a document, a collection by its own name, not what it held).
+    # None: every document (a reader of all of the data), or made before they were kept.
+    documents: builtins.list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
 
     @classmethod
     def of(cls, scope: DataScope) -> Self:
@@ -141,14 +159,18 @@ class AnsweredScope(BaseModel):
             denied_columns=sorted(scope.denied_columns),
             no_star=sorted(scope.no_star),
             rows=rows_stored(scope.rows),
+            documents=None if scope == EVERYTHING else sorted(scope.documents),
         )
 
     def as_scope(self) -> DataScope:
+        """The scope kept. The documents a collection granted holds are not kept with it
+        (DataScope.collected): its reader reads none of them until they are found again."""
         return DataScope(
             tables=None if self.tables is None else frozenset(self.tables),
             denied_columns=frozenset(self.denied_columns),
             no_star=frozenset(self.no_star),
             rows=rows_read(self.rows),
+            documents=frozenset(self.documents or ()),
         )
 
 

@@ -4398,6 +4398,8 @@ export interface components {
             rows: {
                 [key: string]: unknown;
             }[];
+            /** Documents */
+            documents?: string[] | null;
         };
         /** Application */
         Application: {
@@ -5009,6 +5011,8 @@ export interface components {
             base_version?: number | null;
             /** Impact Token */
             impact_token?: string | null;
+            /** Read With */
+            read_with?: string[] | null;
         };
         /** ChangeList */
         ChangeList: {
@@ -9246,6 +9250,11 @@ export interface components {
             refused: string;
             /** Suggested */
             suggested?: ("term" | "synonym" | "metric" | "rule" | "meaning") | null;
+            /**
+             * Read With
+             * @default []
+             */
+            read_with: string[];
         };
         /** FixInput */
         FixInput: {

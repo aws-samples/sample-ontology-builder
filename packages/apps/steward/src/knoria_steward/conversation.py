@@ -9,7 +9,7 @@ model's side of the exchange in S3. Accepting or applying a proposal goes throug
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
@@ -33,14 +33,16 @@ from application.knowledge.chat_store import (
 from application.projects.access import Role, require
 from application.projects.repository import ProjectRepository
 from application.questions import cost_metrics
-from application.questions.answer_scope import Relations, within_scope
+from application.questions.answer_scope import Relations, said_to, within_scope
 from application.questions.local_time import LOCAL_ZONE
-from application.questions.question_store import Question, QuestionRepository
+from application.questions.question_store import AnsweredScope, Question, QuestionRepository
 from application.refusals import Refused
 from core.bedrock import tokens_of
+from core.knowledge.document_definitions import documents_in
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.steward import Check, MeasureInput
-from core.query.firewall import EVERYTHING
+from core.knowledge.wording import as_read
+from core.query.firewall import EVERYTHING, DataScope
 from core.query.notes import texts
 from core.response_language import ResponseLanguage
 from knoria_api.streaming import HEARTBEAT, beating
@@ -78,6 +80,9 @@ class Services:
     artifacts: ArtifactStore
     files: ArtifactStore
     snapshot: Callable[[str, str], KnowledgeSnapshot]
+    # What the models had read of a project's documents that answered some questions, or were
+    # given versions of its knowledge, for a person of a scope (QuestionRunner.read_by).
+    read_by: Callable[[str, Iterable[Question], DataScope, Iterable[int]], list[str]]
     # How each project's whole knowledge names the tables a question's SQL read
     # (QuestionRunner.relations): a question is held to its reader by it.
     relations: Callable[[str], Relations]
@@ -107,7 +112,9 @@ def _question_context(question: Question) -> str:
     return "\n".join(parts)
 
 
-def _about(services: Services, project_id: str, user: str, about: TurnAbout) -> ChatAbout:
+def _about(
+    services: Services, project_id: str, user: str, about: TurnAbout, scope: DataScope
+) -> ChatAbout:
     if about.kind == "question":
         question = services.questions.get(project_id, about.id)
         if question is None or question.asked_by != user:
@@ -121,7 +128,7 @@ def _about(services: Services, project_id: str, user: str, about: TurnAbout) -> 
         return ChatAbout(kind="concept", id=concept.name, title=concept.label)
     # Documents describe every table: a member kept to part of the data is not shown
     # one, nor its name, as the API refuses them (require_whole_data).
-    if services.projects.scope_of(project_id, user) != EVERYTHING:
+    if scope != EVERYTHING:
         raise HTTPException(403, "데이터 일부만 볼 수 있는 멤버는 문서를 볼 수 없습니다.")
     document = services.documents.get(project_id, about.id)
     if document is None:
@@ -129,44 +136,58 @@ def _about(services: Services, project_id: str, user: str, about: TurnAbout) -> 
     return ChatAbout(kind="document", id=document.id, title=document.name)
 
 
-def _opening(services: Services, chat: KnowledgeChat) -> str:
-    """What the steward is told the conversation is about, before its first turn."""
+def _opening(services: Services, chat: KnowledgeChat, scope: DataScope) -> tuple[str, list[str]]:
+    """What the steward is told the conversation is about, before its first turn, and what
+    of the documents that says (ChatMessage.read_with)."""
     about = chat.about
     if about is None:
-        return ""
+        return "", []
     if about.kind == "question":
         question = services.questions.get(chat.project_id, about.id)
         if question is None:
-            return f"질문: {about.title}"
+            return f"질문: {about.title}", []
         # As its asker may see it now: an answer that read data their scope no longer
         # covers is the question alone (answer_scope), its rows never in the prompt.
-        scope = services.projects.scope_of(chat.project_id, chat.started_by)
-        return _question_context(within_scope(question, scope, services.relations(chat.project_id)))
+        seen = within_scope(question, scope, services.relations(chat.project_id))
+        return _question_context(seen), services.read_by(chat.project_id, [seen], scope, [])
     if about.kind == "concept":
         return (
             f"이 대화는 개념 '{about.title}'({about.id})에서 시작했습니다. 사람은 이 개념을 넓히려 "
             "합니다. look_up concept로 지금 아는 것(어디에 묶였는지, 관계)을 읽고, 문서와 대기 "
             "변경에서 이 개념에 대해 말한 것을 찾아, 더할 수 있는 관계·용어·지표를 근거와 함께 "
             "제안하세요."
-        )
+        ), []
     return (
         f"이 대화는 문서 '{about.title}'(id {about.id})에서 시작했습니다. 사람은 이 문서의 "
         "분석과 이 문서에서 온 대기 변경을 검토하려 합니다. 먼저 look_up document로 "
         "읽고, pending_changes로 이 문서와 다른 곳에서 기다리는 것을 함께 보세요."
-    )
+    ), [f"document:{about.id}"]
 
 
-def _chat(services: Services, request: TurnInput, user: str, now: datetime) -> KnowledgeChat:
+def _chat(
+    services: Services, request: TurnInput, user: str, now: datetime, scope: DataScope
+) -> KnowledgeChat:
     said = ChatMessage(role="user", text=request.message, at=now)
+    within = AnsweredScope.of(scope)
     if request.chat_id:
         chat = services.chats.get(request.project_id, request.chat_id)
-        if chat is None or chat.started_by != user:
+        # One answered with more than its person reads now is not gone on with: all of it is
+        # read again with the next message.
+        if chat is None or chat.started_by != user or not said_to(chat.answered_within, scope):
             raise HTTPException(404, "대화를 찾을 수 없습니다.")
         # A turn that ended without recording itself (the runtime stopped) holds no longer.
         if chat.status == "thinking" and now - chat.updated_at < STALE:
             raise HTTPException(409, "앞의 말에 아직 답하는 중입니다.")
-        return chat.model_copy(update={"messages": [*chat.messages, said], "updated_at": now})
-    about = _about(services, request.project_id, user, request.about) if request.about else None
+        return chat.model_copy(
+            update={
+                "messages": [*chat.messages, said],
+                "updated_at": now,
+                "answered_within": within,
+            }
+        )
+    about = (
+        _about(services, request.project_id, user, request.about, scope) if request.about else None
+    )
     return KnowledgeChat(
         id=f"chat-{now:%Y%m%d%H%M%S%f}-{uuid.uuid4().hex[:6]}",
         project_id=request.project_id,
@@ -176,6 +197,7 @@ def _chat(services: Services, request: TurnInput, user: str, now: datetime) -> K
         title=(about.title if about else request.message)[:80],
         about=about,
         messages=[said],
+        answered_within=within,
     )
 
 
@@ -195,7 +217,8 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
         request = TurnInput.model_validate(payload)
         require(services.projects, request.project_id, user, Role.VIEWER)
         now = datetime.now(UTC)
-        chat = _chat(services, request, user, now)
+        scope = services.projects.scope_of(request.project_id, user)
+        chat = _chat(services, request, user, now, scope)
     except ValidationError as error:
         yield {"type": "error", "message": str(error)[:500]}
         return
@@ -209,6 +232,10 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
     try:
         # The words its person taught and still waits for review count here too.
         snapshot = services.snapshot(chat.project_id, user)
+        # All of that knowledge is in what the model is given (steward.context_of), looked up
+        # or not: whatever it writes, it had read what the knowledge says of the documents.
+        given = services.read_by(chat.project_id, [], scope, [snapshot.version])
+        taught = (source for term in snapshot.terms for source in documents_in(term))
         desk = Desk(
             project_id=chat.project_id,
             user=user,
@@ -218,12 +245,16 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
             artifacts=services.artifacts,
             files=services.files,
             measurer=services.measurer(chat.project_id, user),
-            whole=services.projects.scope_of(chat.project_id, user) == EVERYTHING,
+            whole=scope == EVERYTHING,
+            read={*given, *taught},
         )
         transcript = load_transcript(services.artifacts, chat)
         message = request.message
-        if not transcript and (opening := _opening(services, chat)):
-            message = f"{opening}\n\n사용자: {message}"
+        if not transcript:
+            opening, read = _opening(services, chat, scope)
+            desk.read |= set(read)
+            if opening:
+                message = f"{opening}\n\n사용자: {message}"
         agent = steward_agent(
             desk,
             model_id=services.model_id,
@@ -265,13 +296,18 @@ async def turn(services: Services, user: str, payload: dict[str, Any]) -> AsyncI
             checks=desk.checks,
             proposal=ChatProposal(**proposal.model_dump()) if proposal else None,
             questions=desk.questions,
+            read_with=as_read(desk.read),
         )
+        # Its person's scope changed while it was answered: which it was read with is not
+        # known (each of its reads is held to the scope of its own moment).
+        unmoved = services.projects.scope_of(chat.project_id, user) == scope
         answered = chat.model_copy(
             update={
                 "status": "idle",
                 "messages": [*chat.messages, reply],
                 "knowledge_version": snapshot.version,
                 "updated_at": datetime.now(UTC),
+                "answered_within": chat.answered_within if unmoved else None,
             }
         )
     except MaxTokensReachedException:

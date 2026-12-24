@@ -68,7 +68,7 @@ def _turn_response(
     question = get_question(
         turn.project_id, turn.id, principal, projects, questions, runner, agent.presented
     )
-    withheld = question.withheld or ("" if agent.readable(turn) else "access.narrowed")
+    withheld = question.withheld or ("" if agent.readable(turn) else agent.unread(turn))
     return TurnResponse(
         turn=view(turn, withheld=withheld, readable_documents=agent.passages_readable(turn)),
         question=question,
@@ -123,7 +123,7 @@ def list_turns(
     def presented(turn: AgentTurn) -> TurnView:
         return view(
             turn,
-            withheld="" if agent.readable(turn) else "access.narrowed",
+            withheld="" if agent.readable(turn) else agent.unread(turn),
             readable_documents=agent.passages_readable(turn),
         )
 

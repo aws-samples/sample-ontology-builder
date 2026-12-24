@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from application.knowledge.project_graph_store import GraphChanged
+from application.knowledge.views import view_of
 from application.projects.access import Role, require, require_whole_data
 from core.languages import Language
 from knoria_api.auth import CurrentPrincipal
@@ -157,7 +158,6 @@ def data_connections(
     from application.knowledge.knowledge_store import load_snapshot
     from core.knowledge.document_definitions import name_stems, names_metric
     from core.project_graph.model import graph_id
-    from core.query.firewall import visible
 
     response.headers["Cache-Control"] = "no-store"
     require(projects, project_id, principal.sub, Role.VIEWER)
@@ -167,9 +167,10 @@ def data_connections(
     active = state.knowledge.active(project_id)
     if active is None:
         raise HTTPException(404, "지식 또는 자료를 찾을 수 없습니다.")
-    snapshot = visible(
-        # The scope the request is read in (an agent's turn's, as it recorded it).
+    snapshot = view_of(
+        state.artifacts,
         load_snapshot(state.artifacts, active),
+        # The scope the request is read in (an agent's turn's, as it recorded it).
         projects.scope_of(project_id, principal.sub),
     )
     if table:
@@ -301,14 +302,14 @@ def definitions_compared(
     out (its verdict with it)."""
     from application.knowledge.document_definitions import compared_in
     from application.knowledge.knowledge_store import load_snapshot
-    from core.query.firewall import EVERYTHING, visible
+    from core.query.firewall import EVERYTHING
 
     active = state.knowledge.active(document.project_id)
     if active is None:
         return [], []
     scope = projects.scope_of(document.project_id, user)
     owner = scope == EVERYTHING and projects.role_of(document.project_id, user) == Role.OWNER
-    snapshot = visible(load_snapshot(state.artifacts, active), scope)
+    snapshot = view_of(state.artifacts, load_snapshot(state.artifacts, active), scope)
     found = compared_in(state.expansion_registry, document, review=snapshot if owner else None)
     review = []
     metrics = {m.id: m for m in snapshot.metrics}

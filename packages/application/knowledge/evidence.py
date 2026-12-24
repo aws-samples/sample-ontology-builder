@@ -7,15 +7,18 @@ An editor approving a document proposal is not its author.
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Literal
 
 from pydantic import BaseModel, Field
 
 from application.artifacts import ArtifactNotFound, ArtifactStore
 from application.knowledge.change_store import ChangeSet
+from core.knowledge import wording
+from core.knowledge.document_definitions import documents_in
 from core.knowledge.edit import Change, apply_changes
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.firewall import DOCUMENT_LINKS
 
 
 class Support(BaseModel):
@@ -34,6 +37,11 @@ class EvidenceLedger(BaseModel):
     definitions: dict[str, Support] = Field(default_factory=dict)
     # Missing old records must not turn into an assertion of personal authorship.
     complete: bool = True
+    # Whose each text of the version's items is that a document put there, whoever defined
+    # the item (core.knowledge.wording). None: not kept, by a release before it was (or one
+    # that wrote the ledger again since): which texts are a document's is then not known,
+    # and is not the same as none being (words_of, evidence_review.EvidenceReview.kept).
+    words: wording.Words | None = None
 
 
 def digest(value: object) -> str:
@@ -93,8 +101,90 @@ def read(artifacts: ArtifactStore, project: str, version: int) -> EvidenceLedger
     return ledger
 
 
-def carry(previous: EvidenceLedger | None, snapshot: KnowledgeSnapshot) -> EvidenceLedger:
+def says_whose(artifacts: ArtifactStore, project: str, version: int) -> bool:
+    """Whether a version says which documents gave each of its texts: one that a release
+    before this published does not."""
+    ledger = read(artifacts, project, version)
+    return ledger is not None and ledger.words is not None
+
+
+def persons(ledger: EvidenceLedger | None) -> frozenset[str]:
+    """The items a person has defined, whatever source they were first taken from and still
+    name (core.query.firewall.visible: whose the words in them are says the rest)."""
+    definitions = ledger.definitions if ledger is not None else {}
+    return frozenset(t for t, support in definitions.items() if support.ownership == "person")
+
+
+def _taken_from(source: str) -> bool:
+    """Whether where an item says it was first defined is a document, or several together."""
+    return source.startswith(("document:", "collection:")) or source == DOCUMENT_LINKS
+
+
+def words_of(
+    ledger: EvidenceLedger | None,
+    snapshot: KnowledgeSnapshot,
+    recounted: wording.Words | None = None,
+) -> wording.Words:
+    """Whose the texts of a version's items are (EvidenceLedger.words). Of one that keeps
+    none, what its changes say (`recounted`; not read: each text one wrote is a document's
+    nobody can name), and what the items and the ledger say of themselves: a definition said
+    to be a document's is in that document's words, and in nobody's to read where none is
+    named."""
+    if ledger is not None and ledger.words is not None:
+        return ledger.words
+    found = dict(recounted if recounted is not None else wording.unrecorded(snapshot))
+    definitions = ledger.definitions if ledger is not None else {}
+    stated: dict[str, wording.Ways] = {}
+    for kind, items in (
+        ("term", snapshot.terms),
+        ("concept", snapshot.concepts),
+        ("relation_type", snapshot.relation_types),
+        ("individual", snapshot.individuals),
+    ):
+        for item in items:
+            target = wording.target_of(kind, item.term if kind == "term" else item.name)
+            defined = definitions.get(target)
+            if _taken_from(item.source) and (defined is None or defined.ownership != "person"):
+                stated[target] = [[item.source.partition("#")[0]]]
+    for term in snapshot.terms:
+        if documents := documents_in(term):
+            stated[wording.target_of("term", term.term)] = [documents]
+    for target, support in definitions.items():
+        if support.ownership != "person":
+            named = [
+                [reference.partition("#")[0]]
+                for reference in support.references
+                if reference.startswith(("document:", "collection:"))
+            ]
+            stated[target] = wording.either(named, []) or wording.UNKNOWN
+    for target, kind, item in wording.items(snapshot) if stated else ():
+        if target not in stated:
+            continue
+        texts = dict(found.get(target, {}))
+        for field, said in wording.said(kind, item).items():
+            for text in said:
+                # Another text of the item may be another document's, as its change says.
+                if text not in texts or field in wording.DEFINING.get(kind, ()):
+                    texts[text] = stated[target]
+        found[target] = texts
+    return found
+
+
+def carry(
+    previous: EvidenceLedger | None,
+    snapshot: KnowledgeSnapshot,
+    before: KnowledgeSnapshot | None = None,
+    *,
+    made: bool = False,
+) -> EvidenceLedger:
+    """The evidence as it is of `snapshot`. `previous` None: there is none, and nothing tells
+    whose its words are. `before`: the knowledge `snapshot` was made from, where it may say a
+    document's words on another item than it did, `made` by programs alone or by the changes
+    of `previous` (wording.followed)."""
     values = meanings(snapshot)
+    words = previous.words if previous else None
+    if words and before is not None:
+        words = wording.followed(words, wording.standing(before), snapshot, made=made)
     definitions = {
         target: value.model_copy(deep=True)
         for target, value in (previous.definitions.items() if previous else ())
@@ -120,6 +210,7 @@ def carry(previous: EvidenceLedger | None, snapshot: KnowledgeSnapshot) -> Evide
         definitions=definitions,
         complete=(previous.complete if previous else True)
         and all(value.ownership != "unknown" for value in definitions.values()),
+        words=words,
     )
 
 
@@ -248,17 +339,75 @@ def references(change_set: ChangeSet, index: int) -> list[str]:
     return list(dict.fromkeys(refs))
 
 
+def written_in(change_set: ChangeSet, index: int) -> wording.Ways:
+    """The documents a change may be written in the words of, as the ways to have read it
+    (wording.Ways); none of one a person wrote. Any of those stating it is enough; of those
+    its words were put together from (a word kept of a question asked back, what several
+    documents name together, an assistant that had read them), all."""
+    change = change_set.changes[index]
+    source = (
+        change.relation.source
+        if change.kind == "relation_type.add"
+        else change.individual.source
+        if change.kind == "individual.add"
+        else change.term.source
+        if change.kind == "term.add"
+        else getattr(change, "source", "")
+    )
+    taken = [text.partition("#")[0] for text in (source, change_set.origin)]
+    ways = wording.either([[r.partition("#")[0]] for r in references(change_set, index)], [])
+    if DOCUMENT_LINKS in taken:
+        ways = [sorted({named for way in ways for named in way})] if ways else [[DOCUMENT_LINKS]]
+    elif not ways:
+        for text in taken:
+            kind, _, named = text.partition(":")
+            if kind == "source-mapping":  # a document's node bound to the data
+                ways = [[f"document:{named.partition(':')[0]}"]]
+            elif kind in ("document", "collection"):
+                ways = [[text]]
+            if ways:
+                break
+    if not ways and change.kind == "term.add" and (kept := documents_in(change.term)):
+        ways = [kept]
+    if not ways and any(
+        said.startswith("document-kind:") for said in change_set.evidence_by_change.get(index, [])
+    ):
+        ways = wording.UNKNOWN  # of the kinds every document speaks of (core.knowledge.hierarchy)
+    if not ways and (read := change_set.documents_read()):
+        ways = [sorted(set(read))]
+    return ways
+
+
+def sources_in(change_set: ChangeSet) -> set[str]:
+    """Every document (or collection) any of a change set's words may be of."""
+    return {
+        source
+        for index in range(len(change_set.changes))
+        for way in written_in(change_set, index)
+        for source in way
+    }
+
+
 def apply(
-    ledger: EvidenceLedger, before: KnowledgeSnapshot, sets: Iterable[ChangeSet], user: str
+    ledger: EvidenceLedger,
+    before: KnowledgeSnapshot,
+    sets: Iterable[ChangeSet],
+    user: str,
+    waiting: Callable[[], wording.Stated] = list,
 ) -> EvidenceLedger:
+    """The evidence once `sets` are made to `before`. `waiting`: what the changes that wait
+    for review say in a document's words (evidence_review.EvidenceReview.waiting), read where
+    a person's change writes a sentence that may be one of theirs."""
     current = before
     result = carry(ledger, before)
+    made: list[tuple[Change, wording.Ways]] = []
     for change_set in sets:
         document_derived = change_set.origin.startswith(("document:", "collection:"))
         for index, change in enumerate(change_set.changes):
             from core.knowledge.identifier_references import current_change
 
             change = current_change(current, change)
+            made.append((change, written_in(change_set, index)))
             after = apply_changes(current, [change])
             old_values, values = meanings(current), meanings(after)
             result = carry(result, after)
@@ -300,4 +449,11 @@ def apply(
                         reason=prior.reason if personal and document_derived and prior else "",
                     )
             current = after
+    words = words_of(ledger, before)
+    result.words = wording.heard(
+        words,
+        wording.standing(before),
+        made,
+        lambda: wording.said_by_documents(words, before, waiting()),
+    )
     return result

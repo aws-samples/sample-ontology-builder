@@ -16,7 +16,15 @@ from application.knowledge.expansion_store import ExpansionConflict, Row, valida
 
 RUNS_AS = {
     "DynamoExpansionRepository": ("api", "worker"),
-    "DynamoExpansionReader": ("api", "evaluator", "worker"),
+    "DynamoExpansionReader": (
+        "answerer",
+        "api",
+        "evaluator",
+        "steward",
+        "worker",
+        "mcp",
+        "mcp_auth",
+    ),
     "moved": ("api", "worker"),
 }
 
@@ -65,8 +73,9 @@ def moved(table: Any, project: str) -> None:
 
 
 class DynamoExpansionReader:
-    def __init__(self, table_name: str) -> None:
-        self._table = boto3.resource("dynamodb").Table(table_name)
+    def __init__(self, table_name: str, table: Any = None) -> None:
+        """`table`: the table of that name its caller holds open already."""
+        self._table = table or boto3.resource("dynamodb").Table(table_name)
 
     @staticmethod
     def _key(project: str, key: str) -> dict[str, str]:

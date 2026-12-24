@@ -156,6 +156,15 @@ export function fieldsOf(change: Change | undefined, said: string): Fields {
   }
 }
 
+/** What Claude had read of the documents, when its words are in the form: what it filled, or
+ * what it said, given as a link's evidence. They are kept to those who may read it all; none:
+ * the form is the person's own. */
+export function readWith(draft: FixDraft | null, kind: FixKind | null): string[] | undefined {
+  if (!draft) return undefined;
+  const said = kind === 'meaning' && !!draft.said;
+  return draft.changes.length || said ? (draft.read_with ?? []) : undefined;
+}
+
 /** The changes the fields mean for `kind`; none until the form says enough. */
 export function changesOf(kind: FixKind, f: Fields, snapshot: KnowledgeSnapshot): Change[] {
   const metric = snapshot.metrics.find((m) => m.id === f.metric);
@@ -644,6 +653,7 @@ export function AnswerFix({
         title: t('fix.title', { question: question.question.slice(0, 60) }),
         changes,
         apply,
+        read_with: readWith(draft, kind),
         ...(apply && reading ? reviewReading(reading) : {}),
       }),
     onSuccess: () => {

@@ -306,6 +306,8 @@ def _looked_up(found: EntityLink, project: str, concept: Concept) -> bool:
     return any(found.iri.startswith(p) and "/" not in found.iri[len(p) :] for p in prefixes)
 
 
+# The basis of a link a model judged, whose label says why.
+JUDGED = "judged-"
 # A judged link as the project graph says it: the item a document entity is the same as
 # or a kind of corresponds to it; one it is about, the entity explains.
 _JUDGED_KIND: dict[str, RelationKind] = {
@@ -395,7 +397,7 @@ def _judged(
                 target,
                 _JUDGED_KIND[item.relation],
                 evidence,
-                basis=f"judged-{item.relation}:{item.confidence:.2f}:{judged.prompt_version}",
+                basis=f"{JUDGED}{item.relation}:{item.confidence:.2f}:{judged.prompt_version}",
                 scope=original.scope,
                 label=item.why[:200],
                 judgment="confirmed" if taken else "candidate",

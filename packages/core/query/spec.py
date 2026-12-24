@@ -1168,6 +1168,9 @@ class Option(BaseModel):
     held: SkipJsonSchema[dict[str, Any] | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # The documents (by id) whose words it is written in: the code's, carried so that what a
+    # pick teaches stays theirs who may read them (TermKnowledge.documents).
+    documents: SkipJsonSchema[list[str]] = Field(default=[], exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _server_join_choice(self, info: ValidationInfo) -> Self:
@@ -1177,6 +1180,8 @@ class Option(BaseModel):
             raise PydanticCustomError("year_server_only", "year is server-issued")
         if self.held is not None and (info.context or {}).get("model"):
             raise PydanticCustomError("held_server_only", "held is server-issued")
+        if self.documents and (info.context or {}).get("model"):
+            raise PydanticCustomError("documents_server_only", "documents is server-issued")
         return self
 
 
@@ -1244,12 +1249,23 @@ class Clarification(BaseModel):
     # A question back of rows outside a default (OutsideAsk): the code's, never the
     # model's (its schema leaves it out, and a model's is refused).
     outside: SkipJsonSchema[OutsideAsk | None] = Field(default=None, exclude_if=lambda v: v is None)
+    # The documents (by id) its question says the words of, beside those of its options
+    # (Option.documents): the code's, as `outside` is.
+    documents: SkipJsonSchema[list[str]] = Field(default=[], exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def _server_outside(self, info: ValidationInfo) -> Self:
         if self.outside is not None and (info.context or {}).get("model"):
             raise PydanticCustomError("outside_server_only", "outside is server-issued")
+        if self.documents and (info.context or {}).get("model"):
+            raise PydanticCustomError("documents_server_only", "documents is server-issued")
         return self
+
+    def documents_shown(self) -> list[str]:
+        """The documents whose words it shows: its question's, and its options'."""
+        return list(
+            dict.fromkeys([*self.documents, *(d for o in self.options for d in o.documents)])
+        )
 
 
 class AssumedTerm(BaseModel):

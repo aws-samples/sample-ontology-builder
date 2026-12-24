@@ -10,6 +10,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from application.knowledge.knowledge_search import KnowledgeSearch, hidden
+from application.knowledge.views import view_of
 from application.projects.access import Role, require
 from application.projects.repository import knowledge_languages
 from core.knowledge.concept_definitions import Draft, InferenceSaid, Search, draft, said
@@ -19,7 +20,6 @@ from core.knowledge.definitions_owl import definitions_graph, shapes_graph
 from core.knowledge.model import KnowledgeSnapshot, TermKnowledge, structure_problems
 from core.knowledge.quality_shapes import quality_shapes
 from core.knowledge.rdf import ontology_graph
-from core.query.firewall import visible
 from knoria_api.auth import CurrentPrincipal
 from knoria_api.knowledge import Knowledge
 from knoria_api.knowledge_changes import _active
@@ -50,7 +50,7 @@ def draft_definition(
     question applies of it, and what it is a kind of."""
     require(projects, project_id, principal.sub, Role.VIEWER)
     whole = _active(knowledge, artifacts, project_id)
-    snapshot = visible(whole, projects.scope_of(project_id, principal.sub))
+    snapshot = view_of(artifacts, whole, projects.scope_of(project_id, principal.sub))
     runner = request.app.state.question_runner
     # Each word looked for in the knowledge (exact, then words and meaning) before it is
     # made new: within what the asker may read, every hit checked against their view.
@@ -109,8 +109,10 @@ def definition_inferences(
     drafted = [
         t for t in body.drafted if t.structure is None or not structure_problems(t.structure)
     ]
-    snapshot = visible(
-        _active(knowledge, artifacts, project_id), projects.scope_of(project_id, principal.sub)
+    snapshot = view_of(
+        artifacts,
+        _active(knowledge, artifacts, project_id),
+        projects.scope_of(project_id, principal.sub),
     )
     # Defined again under another name for now ("?" while it is written): read in the place
     # of the one it replaces, under that one's name, so the concepts made of it are made of
@@ -155,8 +157,10 @@ def definitions_export(
     ontology tool (ontology); or the SHACL shapes the project's graph is checked against
     each time it is loaded (core.knowledge.quality_shapes) (quality)."""
     require(projects, project_id, principal.sub, Role.VIEWER)
-    snapshot = visible(
-        _active(knowledge, artifacts, project_id), projects.scope_of(project_id, principal.sub)
+    snapshot = view_of(
+        artifacts,
+        _active(knowledge, artifacts, project_id),
+        projects.scope_of(project_id, principal.sub),
     )
     if form == "ontology":
         graph = ontology_graph(snapshot)

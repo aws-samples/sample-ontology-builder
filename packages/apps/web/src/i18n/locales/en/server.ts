@@ -699,6 +699,8 @@ export default {
   '지식 버전이 바뀌었습니다. 현재 지식에서 다시 평가하세요.':
     'The knowledge version changed. Evaluate again using the current knowledge.',
   '지식에 없는 이름입니다: {{value0}}': 'These names are not in the knowledge: {{value0}}',
+  '이 제안은 지금 지식과 맞지 않습니다. 프로젝트 소유자나 편집자에게 알려 주세요.':
+    'This proposal does not fit the knowledge as it is now. Tell the project owner or an editor.',
   '지식을 바로 적용하려면 편집 권한이 필요합니다. 제안으로 보내세요.':
     'Editing permission is required to apply knowledge directly. Submit it as a proposal instead.',
   '지식이 바뀌었습니다. 확인할 항목을 다시 불러와 주세요.':
