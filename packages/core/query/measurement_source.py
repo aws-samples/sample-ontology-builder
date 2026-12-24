@@ -180,7 +180,9 @@ def review(
         or base.windows
         or base.rows_in
         or spec.period_relative
-        or any(d.via or d.membership or d.rows_in or d.labels for d in base.dimensions)
+        or any(
+            d.via or d.membership or d.rows_in or d.labels or d.definition for d in base.dimensions
+        )
     ):
         return ()
     operands = [(i, m, o) for i, m in enumerate(base.measures) if (o := _operand(m))]

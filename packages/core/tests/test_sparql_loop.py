@@ -230,7 +230,11 @@ def test_the_sparql_writer_answers_the_part_held_and_the_queryspec_writer_writes
         # Repinned 2026-12-24: that word in another language, spelling or form is that word.
         # Of the 7 asked back, two were answered right by the spec that was not run: "end of
         # May" of a guide's month-end, "utilisation" of one written in Korean.
-        == "efcfa162f53fbacb4948d10ff02da106403c33f70c3b19ccd0c696403570abe1"
+        # Repinned 2026-12-25: a term whose definition puts each row in one of the classes a
+        # document names divides an answer by its id, and one class's own id keeps its rows
+        # (query/intent/held-classes); sent only where one is held, so no request without
+        # one changed.
+        == "40a7d32d1747bf0824d5c5b2717fa047037c67a4766ba54ed314347b5eba76f3"
     )
 
 

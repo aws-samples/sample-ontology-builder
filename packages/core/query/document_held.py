@@ -50,7 +50,7 @@ from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.json_columns import field_columns
 from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot
 from core.knowledge.written_formula import Node, arithmetic_of, checked, evaluate, numbers_of
-from core.query.held import DOCUMENT_PREFIX, HeldDefinition
+from core.query.held import DOCUMENT_PREFIX, HeldDefinition, definition_of
 from core.query.spec import EXPRESSION_NODES, ColumnRef, Expression
 
 Reason = str
@@ -97,12 +97,13 @@ class Composed:
 
 
 def document_ids(spec: BaseModel | None) -> set[str]:
-    """The documents' definitions a spec computes by id, expanded or not."""
+    """The documents' definitions a spec computes by id, expanded or not; of the rows of one
+    class, the definition naming it."""
     from core.query.plan.held import referenced
 
     if spec is None:
         return set()
-    return {i for i in referenced(spec) if i.startswith(DOCUMENT_PREFIX)}
+    return {definition_of(i) for i in referenced(spec) if i.startswith(DOCUMENT_PREFIX)}
 
 
 def document_id(document: str, word: str) -> str:

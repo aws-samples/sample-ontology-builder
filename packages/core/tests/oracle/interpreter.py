@@ -18,7 +18,10 @@ M0 reads QuerySpec + KnowledgeSnapshot; M1 moves it onto BoundSpec (the rules st
 A definition the person gave in the conversation, held (core.query.held), is read by this
 module's own substitution (`substituted`), not by plan/held: each `{"definition": id}` is
 the figure or the condition it names, written in its place, before anything is counted; a
-document's calculation over many rows its measures, on the rows its reference says.
+document's calculation over many rows its measures, on the rows its reference says. The
+classes a document puts rows in are the labels of a breakdown; the rows of one of them are
+those the labels, read in their order, call by its name, whatever the condition it is held by
+(core.query.class_rows) says.
 """
 
 import itertools
@@ -3460,22 +3463,43 @@ def substituted(
     """`spec` with each held definition it refers to (`{"definition": id}`) written in its
     place: a figure's expression where a number stands, a condition where a condition
     stands, one referring to another read through, a calculation over many rows where a
-    measure stands (_calculated), on the rows said beside it (said_rows). `held`: id -> a held
-    definition (its `kind`, `figure`, `condition`, `measures`). `beside`: each with the
-    conditions of its figures beside them, what is said of its rows read by these where `held`
-    writes them in a number. An id held nowhere, a cycle, or a kind written where the other
-    stands: Undefined (the spec asks what no definition says)."""
+    measure stands (_calculated), on the rows said beside it (said_rows), the labels of the
+    classes it names where a breakdown does. `held`: id -> a held definition (its `kind`,
+    `figure`, `condition`, `measures`, `labels`). `beside`: each with the conditions of its
+    figures beside them, what is said of its rows read by these where `held` writes them in a
+    number. An id held nowhere, a cycle, or a kind written where the other stands: Undefined
+    (the spec asks what no definition says)."""
     from oracle.said_rows import said_read, twice_asked
+
+    def plain(model: BaseModel) -> dict[str, Any]:
+        return model.model_dump(mode="json", exclude_defaults=True)
+
+    def called_so(found: Any) -> dict[str, Any] | None:
+        """The rows of one class (its id is its definition's, a "/" and its own): 1 on those
+        the labels, read in their order, call by its name and 0 on every other, being 1."""
+        of = held.get(found.id.rpartition("/")[0])
+        if of is None or of.labels is None:
+            return None
+        name = found.term.removeprefix(f"{of.term}: ").casefold()
+
+        def said(label: str | None) -> dict[str, Any]:
+            return {"number": float(label is not None and label.casefold() == name)}
+
+        branches = [{"when": plain(b.when), "then": said(b.label)} for b in of.labels.branches]
+        case = {"branches": branches, "otherwise": said(of.labels.otherwise)}
+        return {"compared": {"expression": {"case": case}, "op": "=", "value": 1}}
 
     def written(value: Any, seen: frozenset[str]) -> Any:
         if isinstance(value, dict):
+            found = held.get(value.get("definition", ""))
+            if "definition" in value and (found is None or found.id in seen):
+                raise Undefined("held.unknown", str(value["definition"]))
+            if found is not None and found.kind == "classes" and "label" in value:
+                kept = {k: v for k, v in value.items() if k != "definition"}
+                return kept | {"labels": plain(found.labels)}
             if set(value) == {"definition"}:
-                found = held.get(value["definition"])
-                if found is None or found.id in seen:
-                    raise Undefined("held.unknown", str(value["definition"]))
                 inner = found.figure if found.kind == "figure" else found.condition
-                dumped = inner.model_dump(mode="json", exclude_defaults=True)
-                return written(dumped, seen | {found.id})
+                return written(called_so(found) or plain(inner), seen | {found.id})
             return {k: written(v, seen) for k, v in value.items()}
         if isinstance(value, list):
             return [written(v, seen) for v in value]

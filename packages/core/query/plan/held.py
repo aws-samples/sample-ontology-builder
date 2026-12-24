@@ -13,14 +13,16 @@ wrote by hand in their place.
   no measure the spec names by its place moves (`_with_calculations`), each of them counted
   on the rows the reference says beside its id (`_ROWS`, what of them is the definition's
   own left out before: query/restated_rows.py); a field beside it that computes
-  another number than the definition's is sent back (`altered`), never left out; then
-  each `{"definition": id}` expanded into the definition as it is now, tagged
-  `id@digest`; a node tagged before taken out and placed again first (`collapsed`), so a
-  kept spec is held to the definition as it is now (a corrected one: `held.changed`). An id
-  no definition holds is sent back; a tag whose definition is gone is refused
-  (`held.gone`), unless the snapshot holds no definition at all: a replayed spec, compiled
-  as it was stored. Expansion follows references from one definition to another, refusing
-  a cycle, and is bounded by the spec's own sizes (EXPRESSION_NODES, CONDITION_NODES).
+  another number than the definition's is sent back (`altered`), never left out; the classes
+  a definition names (kind classes) written where a breakdown stands, as its labels
+  (`_with_classes`); then each `{"definition": id}` expanded into the definition as it is
+  now, tagged `id@digest`; a node tagged before taken out and placed again first
+  (`collapsed`), so a kept spec is held to the definition as it is now (a corrected one:
+  `held.changed`). An id no definition holds is sent back; a tag whose definition is gone is
+  refused (`held.gone`), unless the snapshot holds no definition at all: a replayed spec,
+  compiled as it was stored. Expansion follows references from one definition to another,
+  refusing a cycle, and is bounded by the spec's own sizes (EXPRESSION_NODES,
+  CONDITION_NODES).
 - `hand_written`: a figure or a condition the model wrote where a definition is held,
   compared by structure (`canonical`): equal, it is that definition (placed, said);
   different, it is sent back once, then applied over when the pairing is one definition
@@ -46,7 +48,7 @@ import math
 import re
 import sys
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, cast, get_args
 
@@ -58,7 +60,9 @@ from core.query.held import (
     DOCUMENT_PREFIX,
     HeldDefinition,
     HeldPart,
+    definition_of,
     held_id,
+    names_classes,
     over_many_rows,
     split_tag,
     tag_of,
@@ -73,6 +77,7 @@ from core.query.spec import (
     CompareOp,
     Condition,
     ConditionTree,
+    Dimension,
     Expression,
     InnerQuery,
     LabelBranch,
@@ -84,6 +89,7 @@ from core.query.spec import (
     PlanSpec,
     QuerySpec,
     column_leaves,
+    condition_columns,
 )
 
 type Node = Expression | ConditionTree | Condition
@@ -134,19 +140,25 @@ class Altered:
 class Placed:
     """A spec with its held definitions placed, the notes saying each, and what is sent
     back: ids no definition holds, ids written where the other kind stands (a figure's as a
-    condition), and references written with another number's fields."""
+    condition), those of classes written in one breakdown with another (`shared`, a month's),
+    and references written with another number's fields."""
 
     spec: QuerySpec
     notes: tuple[Note, ...] = ()
     unknown: tuple[str, ...] = ()
     misplaced: tuple[str, ...] = ()
+    shared: tuple[str, ...] = ()
     altered: tuple[Altered, ...] = ()
+
+    def sent_back(self) -> tuple[str, ...]:
+        """The ids it was not placed for where they stand, each told by `repair`."""
+        return (*self.unknown, *self.misplaced, *self.shared)
 
     def repair(self, held: Mapping[str, HeldDefinition]) -> str:
         """What the writer is told of the references it wrote that are not placed."""
         return "\n".join(
             [
-                *([self._unheld(held)] if self.unknown or self.misplaced else []),
+                *([self._unheld(held)] if self.sent_back() else []),
                 *([_altered_said(self.altered)] if self.altered else []),
             ]
         )
@@ -161,6 +173,11 @@ class Placed:
                 f'- {{"definition": "{i}"}}: 다른 종류(figure·condition)의 자리에 썼습니다'
                 for i in self.misplaced
             ),
+            *(
+                f'- {{"definition": "{i}"}}: 다른 기준과 한 자리에 함께 썼습니다. 그 기준은 '
+                "dimensions에 따로 쓰세요"
+                for i in self.shared
+            ),
         ]
         return (
             "[held.unknown] 스펙이 쓴 정의 id가 대화의 정의와 맞지 않습니다:\n"
@@ -168,6 +185,7 @@ class Placed:
             + f"\n이 대화의 정의: {listed}. figure는 식(expression)의 자리에, condition은 "
             "조건의 자리에 그 id를 그대로 쓰세요."
             + (_MEASURES_STAND if over_many_rows(held.values()) else "")
+            + (_CLASSES_STAND if names_classes(held.values()) else "")
         )
 
 
@@ -184,6 +202,11 @@ _OWN = frozenset({"definition", "label", "decimals", "when_missing", "stated"})
 _MEASURES_STAND = (
     " measures는 측정값(measures)의 자리에 그 id와 label을 쓰고, 그 계산이 셀 행을 좁힐 때만 "
     f"{'·'.join(_ROWS)}를 함께 쓰세요."
+)
+# And where the classes a definition names are.
+_CLASSES_STAND = (
+    " classes는 기준(dimensions)의 자리에 그 id와 table·label만 쓰고, 등급 하나의 행은 그 "
+    "등급의 id를 조건의 자리에 쓰세요."
 )
 
 
@@ -256,12 +279,16 @@ def _reference(node: Node, definition: str) -> Expression | ConditionTree:
     return ConditionTree(definition=definition)
 
 
+# Where a held definition stands in a spec, by its id, and what the code expands it into.
+_Placed = Expression | ConditionTree | Measure | Dimension
+
+
 def tagged(spec: BaseModel) -> list[str]:
     """The tags of the nodes the code expanded from held definitions, in order."""
     return [
         tag
         for _, m in _walk(spec)
-        if isinstance(m, Expression | ConditionTree | Measure)
+        if isinstance(m, _Placed)
         and (tag := tag_of(m) if isinstance(m, Measure) else m.held) is not None
         and _FIGURE_OF not in tag
     ]
@@ -271,7 +298,7 @@ def referenced(spec: BaseModel) -> list[str]:
     """The held definitions a spec refers to, expanded or not, each once, in order."""
     found: list[str] = []
     for _, m in _walk(collapsed(spec)):
-        if isinstance(m, Expression | ConditionTree | Measure) and m.definition is not None:
+        if isinstance(m, _Placed) and m.definition is not None:
             found.append(m.definition)
     return list(dict.fromkeys(found))
 
@@ -285,17 +312,14 @@ def collapsed[T: BaseModel](spec: T) -> T:
             return None
         return _reference(node, split_tag(node.held)[0])
 
-    return cast(T, _rewritten(_measures_rewritten(spec, _without_calculations), f))
+    spec = _parts_rewritten(spec, "measures", _without_calculations)
+    return cast(T, _rewritten(_parts_rewritten(spec, "dimensions", _without_classes), f))
 
 
 def unplaced(spec: BaseModel) -> list[str]:
     """Where a spec refers to a held definition it was not placed with (the compiler's
     guard: definition.unplaced)."""
-    return [
-        at
-        for at, m in _walk(spec)
-        if isinstance(m, Expression | ConditionTree | Measure) and m.definition is not None
-    ]
+    return [at for at, m in _walk(spec) if isinstance(m, _Placed) and m.definition is not None]
 
 
 # A calculation over many rows: a measure's reference and the measures it stands for.
@@ -304,15 +328,17 @@ def unplaced(spec: BaseModel) -> list[str]:
 _FIGURE_OF = "#"
 
 
-def _measures_rewritten[T: BaseModel](spec: T, f: Callable[[list[Measure]], list[Measure]]) -> T:
-    """`spec` with `f` of its measures, and of its inner query's; the same object where
-    neither changed."""
+def _parts_rewritten[T: BaseModel, P: BaseModel](
+    spec: T, name: Literal["measures", "dimensions"], f: Callable[[list[P]], list[P]]
+) -> T:
+    """`spec` with `f` of its measures or of its breakdowns (`name`), and of its inner
+    query's; the same object where neither changed."""
     update: dict[str, Any] = {}
-    measures = getattr(spec, "measures", None)
-    if measures and (new := f(measures)) is not measures:
-        update["measures"] = new
+    parts = getattr(spec, name, None)
+    if parts and (new := f(parts)) is not parts:
+        update[name] = new
     over = getattr(spec, "over", None)
-    if isinstance(over, InnerQuery) and (inner := _measures_rewritten(over, f)) is not over:
+    if isinstance(over, InnerQuery) and (inner := _parts_rewritten(over, name, f)) is not over:
         update["over"] = inner
     return spec.model_copy(update=update) if update else spec
 
@@ -460,6 +486,52 @@ def _with_calculations(
     return out
 
 
+# The classes a definition names: a breakdown's reference and the labels it stands for.
+
+
+def _without_classes(dimensions: list[Dimension]) -> list[Dimension]:
+    """`dimensions` with each breakdown by a definition's classes its reference again."""
+    if not any(d.held for d in dimensions):
+        return dimensions
+    return [
+        d
+        if d.held is None
+        else Dimension(table=d.table, label=d.label, definition=split_tag(d.held)[0])
+        for d in dimensions
+    ]
+
+
+def _with_classes(
+    dimensions: list[Dimension], held: Mapping[str, HeldDefinition], found: _Expanding
+) -> list[Dimension]:
+    """`dimensions` with each reference to a definition's classes the labels it names, shown
+    as the reference says. A column the classes are told by, written with it, says no more
+    than they do; another breakdown written in the same place (a month's) is sent back,
+    never left out."""
+    if not any(d.definition for d in dimensions):
+        return dimensions
+    out = list(dimensions)
+    for i, d in enumerate(dimensions):
+        if d.definition is None:
+            continue
+        named = held.get(d.definition)
+        if named is None:
+            found.unknown.append(d.definition)
+            continue
+        if named.labels is None:
+            found.misplaced.append(d.definition)
+            continue
+        told_by = {c for b in named.labels.branches for c in condition_columns(b.when)}
+        own = {"column": "", "via": []} if (d.table, d.column) in told_by else {}
+        alone = Dimension(table=d.table, label=d.label, definition=d.definition)
+        if d.model_copy(update=own) != alone:
+            found.shared.append(d.definition)
+            continue
+        found.used.append(named.id)
+        out[i] = Dimension(table=d.table, label=d.label, labels=named.labels, held=named.tag())
+    return out
+
+
 # Expansion.
 
 
@@ -481,10 +553,11 @@ def _expansion(
 
 @dataclass
 class _Expanding:
-    unknown: list[str]
-    misplaced: list[str]
-    used: list[str]
-    altered: list[Altered]
+    unknown: list[str] = field(default_factory=list)
+    misplaced: list[str] = field(default_factory=list)
+    shared: list[str] = field(default_factory=list)
+    altered: list[Altered] = field(default_factory=list)
+    used: list[str] = field(default_factory=list)
 
 
 def _expanded(
@@ -550,7 +623,7 @@ def placed(
     others said beside it."""
     changed: list[str] = []
     gone: list[str] = []
-    found = _Expanding([], [], [], [])
+    found = _Expanding()
 
     def taken_out(at: str, node: Node, tree: bool) -> Node | None:
         if isinstance(node, Condition) or node.held is None:
@@ -565,20 +638,31 @@ def placed(
             changed.append(found)
         return _reference(node, found)
 
-    def calculations_out(measures: list[Measure]) -> list[Measure]:
-        tags = [split_tag(t) for m in measures if (t := tag_of(m)) and _FIGURE_OF not in t]
+    def told(tags: Iterable[str | None]) -> tuple[list[str], bool]:
+        """The definitions the parts so tagged were expanded from, and whether one of them is
+        another since."""
+        named = [split_tag(t) for t in tags if t and _FIGURE_OF not in t]
         if held:
-            gone.extend(i for i, _ in tags if i not in held)
-        since = [i for i, digest in tags if i in held and digest != held[i].digest()]
+            gone.extend(i for i, _ in named if i not in held)
+        since = [i for i, digest in named if i in held and digest != held[i].digest()]
         changed.extend(since)
+        return [i for i, _ in named], bool(since)
+
+    def calculations_out(measures: list[Measure]) -> list[Measure]:
+        named, since = told(tag_of(m) for m in measures)
         if held and not since and any(m.narrowed for m in measures):
             # The definitions as they were placed: a relationship the person picked for a
             # condition said beside one is each figure's own, and stays (join_choice.apply).
-            found.used.extend(i for i, _ in tags)
+            found.used.extend(named)
             return measures
         return _without_calculations(measures) if held else measures
 
-    spec = _measures_rewritten(spec, calculations_out)
+    def classes_out(dimensions: list[Dimension]) -> list[Dimension]:
+        told(d.held for d in dimensions)
+        return _without_classes(dimensions) if held else dimensions
+
+    spec = _parts_rewritten(spec, "measures", calculations_out)
+    spec = _parts_rewritten(spec, "dimensions", classes_out)
     spec = cast(QuerySpec, _rewritten(spec, taken_out))
     if gone:
         raise HeldRefused("held.gone", definition=gone[0])
@@ -595,13 +679,17 @@ def placed(
                 measures = anchored
         return _with_calculations(measures, held, found, at)
 
-    out = _measures_rewritten(spec, bind)
+    def divided(dimensions: list[Dimension]) -> list[Dimension]:
+        return _with_classes(dimensions, held, found)
+
+    out = _parts_rewritten(_parts_rewritten(spec, "measures", bind), "dimensions", divided)
     out = cast(QuerySpec, _expanded(out, held, (), found))
-    if found.unknown or found.misplaced or found.altered:
+    if found.unknown or found.misplaced or found.shared or found.altered:
         return Placed(
             spec,
             unknown=tuple(dict.fromkeys(found.unknown)),
             misplaced=tuple(dict.fromkeys(found.misplaced)),
+            shared=tuple(dict.fromkeys(found.shared)),
             altered=tuple(found.altered),
         )
     if out is spec and not found.used:
@@ -1081,7 +1169,9 @@ class _Held:
 def _held_shapes(held: Mapping[str, HeldDefinition]) -> list[_Held]:
     found = []
     for d in held.values():
-        if not d.whole or d.kind == "measures":
+        # A calculation over many rows, and classes with the rows of each, are no figure or
+        # condition a question writes for them: it may well divide its own way.
+        if not d.whole or d.kind in ("measures", "classes") or d.id != definition_of(d.id):
             continue
         try:
             whole = expanded(d, held)

@@ -260,10 +260,11 @@ def read_held(
         return HeldReading(spec, refused=(refused.code, refused.params))
     except Unsupported as error:
         return HeldReading(spec, unplanned=error)
-    if found.unknown or found.misplaced or found.altered or beside.unsettled:
+    not_placed = found.sent_back()
+    if not_placed or found.altered or beside.unsettled:
         if not may_send_back:
-            if first := (*found.unknown, *found.misplaced):
-                return HeldReading(spec, refused=("held.unknown", {"definition": first[0]}))
+            if not_placed:
+                return HeldReading(spec, refused=("held.unknown", {"definition": not_placed[0]}))
             if beside.unsettled:
                 return HeldReading(spec, refused=beside.refused())
             # A document's number computed another way than it says: no figure of a spec, which

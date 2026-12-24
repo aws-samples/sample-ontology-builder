@@ -44,7 +44,7 @@ from oracle.generator import (
     in_its_numbers,
     named_example,
 )
-from oracle.interpreter import Answer, interpret
+from oracle.interpreter import Answer, Undefined, interpret
 from oracle.said_rows import asks_all
 
 NAME, BESIDE = "held.name_unsettled", "held.beside_unsettled"
@@ -82,16 +82,30 @@ def test_a_spec_referring_to_held_definitions_answers_as_the_interpreter_substit
 
 @pytest.mark.parametrize("kind", HELD_KINDS)
 def test_tagging_changes_no_rows_and_a_placed_spec_collapsed_is_the_one_written(kind):
-    for i in range(max(50, N // 20)):
+    n, deep = max(50, N // 20), 0
+    for i in range(n):
         ex, held = held_example(RandomChooser(SEED * 1_000_003 + i), kind)
         put = placed(ex.spec, held).spec
-        # The expanded, tagged nodes read as their definitions: the same answer.
-        assert compare(
-            interpret(ex.world.snapshot, ex.spec, ex.world.rows, held=held),
-            _rows(interpret(ex.world.snapshot, put, ex.world.rows)),
-        ) in (None,), i
         assert referenced(collapsed(put)) == referenced(ex.spec), i
         assert collapsed(put) == ex.spec, i
+        asked = interpret(ex.world.snapshot, ex.spec, ex.world.rows, held=held)
+        try:
+            read = interpret(ex.world.snapshot, put, ex.world.rows)
+        except Undefined as refused:
+            # The rows of a class written out within the question's own groups are more than
+            # a spec holds: the compiler refuses them too, and counts no others.
+            assert (kind, refused.code) == ("class_rows", "condition.too_deep"), i
+            with pytest.raises(Refused):
+                execute(ex.world.snapshot, put, ex.world.rows)
+            deep += 1
+            continue
+        # The expanded, tagged nodes read as their definitions: the same answer. The rows of
+        # a breakdown by labels are in no order here (the SQL's are: `compare`).
+        if read.order == asked.order == "labels":
+            assert Counter(map(repr, _rows(asked))) == Counter(map(repr, _rows(read))), i
+        else:
+            assert compare(asked, _rows(read)) is None, i
+    assert deep <= n // 10, deep
 
 
 # Data of distinct values: each purchase's amount below 50, its count from 100, so two

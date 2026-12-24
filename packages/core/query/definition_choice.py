@@ -860,9 +860,7 @@ def _executable(snapshot: KnowledgeSnapshot, d: DocumentDefinition) -> HeldDefin
     # A name of a formula may be another definition's word (document_held: composed).
     others = getattr(snapshot, "_document_definitions", None) or []
     by_code = minted(snapshot, d, others).held if one_passage(d.parts) else None
-    found = by_code or as_read(snapshot, d, others)
-    # The classes of a row are no place's of a spec yet: its words are given alone.
-    return found if found is None or found.kind != "classes" else None
+    return by_code or as_read(snapshot, d, others)
 
 
 def _refers(structure: StructuredDefinition, *, earlier: bool = False) -> list[TermRef]:
@@ -987,8 +985,7 @@ def uncomputed_formulas(
     saying it read them. One the spec refers to by id (with_document_held) is computed by
     the code as it is held, whatever else its words name (the column its rows are grouped
     by, a table)."""
-    from core.query.document_held import document_id
-    from core.query.plan.held import referenced
+    from core.query.document_held import document_id, document_ids
     from core.query.told_parts import spec_lacks
 
     said, built_on = _formula_reading(snapshot, formula_question(snapshot, question, spec))
@@ -1006,7 +1003,7 @@ def uncomputed_formulas(
     names = _catalog_names(snapshot)
     read = _computing_reads(snapshot, spec)
     used = _used_terms(spec)
-    placed = set(referenced(spec))
+    placed = document_ids(spec)
     found = []
     for d in said:
         if _describes(d, names) or document_id(d.document_id, d.word) in placed:

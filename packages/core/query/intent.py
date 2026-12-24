@@ -27,8 +27,10 @@ from core.query.grounding import catalog_context
 from core.query.group_evidence import group_hint
 from core.query.held import (
     held_answered,
+    held_in,
     is_document,
     is_session,
+    names_classes,
     over_many_rows,
     with_references,
 )
@@ -66,6 +68,7 @@ def system() -> str:
         "query/intent/defined-terms",
         "query/intent/held-definitions",
         "query/intent/held-measures",
+        "query/intent/held-classes",
         "query/intent/concepts",
         *DOCUMENT_RULES,
     )
@@ -83,6 +86,7 @@ def system_for(snapshot: KnowledgeSnapshot) -> str:
         *([] if any(t.structure for t in snapshot.terms) else ["query/intent/defined-terms"]),
         *([] if (held := shown_held(snapshot)) else ["query/intent/held-definitions"]),
         *([] if over_many_rows(held.values()) else ["query/intent/held-measures"]),
+        *([] if names_classes(held.values()) else ["query/intent/held-classes"]),
         *([] if concept_columns(snapshot) else ["query/intent/concepts"]),
         *([] if snapshot._document_rules else DOCUMENT_RULES),
     ]
@@ -221,6 +225,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
     ]
     codes = {d.id: d.values for d in snapshot.code_domains if d.values}
     held = shown_held(snapshot)
+    every = held_in(snapshot) if names_classes(held.values()) else held
     terms = [
         # A concept a person defined is applied by the code as defined (defined_concepts):
         # named here with the table of its things, never its conditions, which the model
@@ -236,7 +241,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
         else {
             "term": t.term,
             **({"synonyms": t.synonyms} if t.synonyms else {}),
-            **held_reference(held[key]),
+            **held_reference(held[key], every),
         }
         if (key := t.term.strip().casefold()) in held and is_session(t)
         # A document's formula held for this question (core.query.document_held): its words
@@ -245,7 +250,7 @@ def catalog(snapshot: KnowledgeSnapshot, *, alike_grouped: bool = True) -> dict[
             "term": t.term,
             "meaning": t.meaning,
             **({"synonyms": t.synonyms} if t.synonyms else {}),
-            **held_reference(held[key]),
+            **held_reference(held[key], every),
             **group_hint(snapshot, held[key]),
         }
         if key in held and is_document(t)
@@ -536,7 +541,11 @@ def tool_spec(
         # A definition held in this conversation is written by its id: the reference is the
         # schema's only while one is (a request without one is as before), for either
         # writer, as the catalog and the rules name it by its id alone for either.
-        schema = with_references(schema, measures=over_many_rows(held.values()))
+        schema = with_references(
+            schema,
+            measures=over_many_rows(held.values()),
+            classes=names_classes(held.values()),
+        )
     if snapshot and snapshot.identifier_format == "scoped-v1":
         for model in [schema, *schema.get("$defs", {}).values()]:
             field = model.get("properties", {}).get("table")

@@ -469,6 +469,15 @@ def test_what_a_calculation_reads_is_theirs_or_the_definition_is_not():
     def ref(table_: str, column: str) -> dict:
         return {"column": {"table": table_, "column": column}}
 
+    def classes(*each: tuple[str, dict | None]) -> dict:
+        """Its rows by name, and those of none of these: what it is called by reads nothing."""
+        rows = [{"label": name, "when": when} for name, when in each if when]
+        rest = next((name for name, when in each if when is None), None)
+        return {"kind": "classes", "labels": {"branches": rows, "otherwise": rest}}
+
+    def over(column: str, value: str) -> dict:
+        return {"table": PAYMENT, "column": column, "op": ">", "value": value}
+
     grade = condition(PAYMENT, "card_grade", "VIP")
     kept = [
         calculated("합", total("amount")),
@@ -476,8 +485,11 @@ def test_what_a_calculation_reads_is_theirs_or_the_definition_is_not():
                                                 "right": ref(STORE, "region")}),
         calculated("건수", {"aggregation": "count_distinct", "table": PAYMENT,
                             "column": "payment_id"}),
+        calculated("금액대", **classes(("큰", over("amount", "100")), ("작은", None))),
     ]  # fmt: skip
     left = [
+        calculated("등급대", **classes(("좋은", grade), ("나머지", None))),
+        calculated("섞인 구간", **classes(("큰", over("amount", "100")), ("좋은", grade))),
         calculated("등급 합", total("card_grade")),
         calculated("VIP 합", total("amount", filters=[{"all": [grade]}])),
         calculated("등급 곱", kind="figure", figure={"op": "*", "left": ref(PAYMENT, "amount"),

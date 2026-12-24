@@ -1,0 +1,242 @@
+"""A question of the classes a document puts rows in, from its sentence to the answer: read
+once at analysis (core.query.document_calculation), given to a question saying the word by
+an id for the whole of them and one for each, and computed by the code wherever the spec
+writes one, in the project's languages. Synthetic tables and wording."""
+
+import pytest
+from test_calculation_reading import Writes as Reads
+from test_held_answer import NoModel, Writes
+from test_held_classes import ROWS, SHOT, SITE, VISIT, of
+from test_query_semantics import TODAY, on_duck
+
+from core.knowledge.document_definitions import DocumentDefinition, for_questions, formulas
+from core.knowledge.edit import TermAdd, apply_changes
+from core.knowledge.model import KnowledgeSnapshot
+from core.query import intent
+from core.query.answer import answer
+from core.query.definition_choice import (
+    document_terms,
+    uncomputed_formulas,
+    used_definition_notes,
+    with_document_held,
+)
+from core.query.document_calculation import read
+from core.query.document_held import document_id, document_ids
+from core.query.held import class_id, held_in
+from core.query.spec import QuerySpec
+
+# The word, its document's sentence, its three classes and the words of the last one, and a
+# question by it and of one of them.
+SAID = {
+    "en": (
+        "Risk level",
+        "The risk level of a site is read from its score: below 3 is High risk, below 6 is "
+        "Watch, and all the others are Stable.",
+        ("High risk", "Watch", "Stable"),
+        "all the others are Stable",
+        "How many sites are there by risk level?",
+        "How many sites are at the risk level Watch?",
+    ),
+    "ko": (
+        "위험 등급",
+        "지점의 위험 등급은 score로 정한다. 3 미만은 고위험, 6 미만은 주의, 나머지는 모두 "
+        "안정이다.",
+        ("고위험", "주의", "안정"),
+        "나머지는 모두 안정",
+        "위험 등급별 지점 수는?",
+        "위험 등급이 주의인 지점은 몇 곳?",
+    ),
+    "ja": (
+        "危険度",
+        "拠点の危険度はscoreで決まる。3未満は高危険、6未満は要注意、それ以外はすべて安定とする。",
+        ("高危険", "要注意", "安定"),
+        "それ以外はすべて安定",
+        "危険度別の拠点数は?",
+        "危険度が要注意の拠点は何か所?",
+    ),
+}
+LANGUAGES = pytest.mark.parametrize("language", sorted(SAID))
+
+
+def defined(language: str) -> DocumentDefinition:
+    """The document's definition as its analysis stores it, its sentence read by a model."""
+    word, sentence, (high, watch, stable), rest, *_ = SAID[language]
+    d = formulas(
+        SHOT,
+        DocumentDefinition(
+            word=word,
+            meaning=sentence,
+            document_id="guide",
+            document_name="guide",
+            quotes=[sentence],
+        ),
+    )
+    record = {
+        "kind": "classes",
+        "classes": [
+            (high, of("score", "<", "3")),
+            (watch, of("score", "<", "6")),
+            (stable, None, rest),
+        ],
+    }
+    d.calculation = read(Reads(record, record), "m", SHOT, d, [d], "the catalog")
+    assert d.calculation.held is not None, d.calculation
+    # Stored and read back with the document, as every analysis's is.
+    return DocumentDefinition.model_validate_json(d.model_dump_json())
+
+
+def asked_of(d: DocumentDefinition, question: str) -> KnowledgeSnapshot:
+    """The knowledge a question is answered on: the document's word a term of it where it
+    says it, with what the code computes for it."""
+    shot = SHOT.model_copy()
+    shot._document_definitions = for_questions(shot, [d])
+    kept = apply_changes(shot, [TermAdd(term=t) for t in document_terms(shot, question)])
+    kept._document_definitions = shot._document_definitions
+    return with_document_held(kept, question)
+
+
+def answered(view: KnowledgeSnapshot, question: str, spec: QuerySpec):
+    engine = Writes([spec.model_dump()])
+    result = answer(
+        question,
+        view,
+        client=NoModel(),
+        model_id="m",
+        engine=engine,
+        run_sql=on_duck(view, ROWS),
+        today=TODAY,
+        answered=[],
+        later=(),
+        check=False,
+    )
+    assert result.status == "answered", result.message
+    return result, engine
+
+
+def spec_of(*filters: dict, **extra) -> QuerySpec:
+    count = {"aggregation": "count", "table": SITE, "label": "n"}
+    return QuerySpec.model_validate(
+        {"answerable": True, "measures": [count], "filters": list(filters), **extra}
+    )
+
+
+def schema(view: KnowledgeSnapshot) -> dict:
+    return intent.tool_spec(snapshot=view)["toolSpec"]["inputSchema"]["json"]["$defs"]
+
+
+def by(id_: str, table: str = SITE) -> list[dict]:
+    return [{"table": table, "label": "level", "definition": id_}]
+
+
+@LANGUAGES
+def test_a_question_saying_the_word_is_given_the_classes_by_id_and_one_that_does_not_is_as_before(
+    language,
+):
+    d = defined(language)
+    word, sentence, names, _, question, _ = SAID[language]
+    view, whole = asked_of(d, question), document_id("guide", word)
+    assert set(held_in(view)) == {whole, *(class_id(whole, n) for n in names)}
+    [said] = [t for t in intent.catalog(view)["terms"] if t["term"] == word]
+    assert (said["definition"], said["reads"], said["table"]) == (whole, "classes", SITE)
+    assert said["classes"] == [{"class": n, "definition": class_id(whole, n)} for n in names]
+    assert sentence in said["meaning"]
+    rule = "classes a document names"
+    assert rule in intent.system_for(view) and rule not in intent.system()
+    shown = schema(view)
+    assert "definition" in shown["Dimension"]["properties"]
+    # Of another question nothing of it is sent: not the id, the rule or the schema.
+    other = asked_of(d, "how many sites?")
+    assert held_in(other) == {} and rule not in intent.system_for(other)
+    plain = schema(other)
+    assert "definition" not in plain["Dimension"]["properties"]
+
+
+@LANGUAGES
+def test_the_answer_is_by_the_documents_classes_and_says_whose_they_are_once(language):
+    d = defined(language)
+    word, _, (high, watch, stable), _, by_level, of_watch = SAID[language]
+    whole = document_id("guide", word)
+    # Below 3 is one site, from 3 to 6 two, the others three: one of them of no score.
+    view = asked_of(d, by_level)
+    result, engine = answered(view, by_level, spec_of(dimensions=by(whole)))
+    assert len(engine.asked) == 1 and result.engine == "queryspec"
+    assert [(r[0], int(r[1])) for r in result.rows] == [(high, 1), (watch, 2), (stable, 3)]
+    said = [n for n in result.notes if n.code == "figure.document_definition_used"]
+    assert [n.params["word"] for n in said] == [word]
+    # The rows of one of them, as a condition of the question.
+    view = asked_of(d, of_watch)
+    kept = spec_of({"definition": class_id(whole, watch)})
+    assert document_ids(kept) == {whole}
+    result, engine = answered(view, of_watch, kept)
+    assert len(engine.asked) == 1 and [int(r[0]) for r in result.rows] == [2]
+    said = [n for n in result.notes if n.code == "figure.document_definition_used"]
+    assert [n.params["word"] for n in said] == [word]
+
+
+@LANGUAGES
+def test_the_word_said_is_computed_by_either_id_and_never_by_neither(language):
+    """The gate that sends a spec back for a definition it does not compute reads both as
+    the definition's; a spec of neither, counting every site, is still sent back."""
+    d = defined(language)
+    word, _, names, _, by_level, _ = SAID[language]
+    view, whole = asked_of(d, by_level), document_id("guide", word)
+    for spec in (
+        spec_of(dimensions=by(whole)),
+        *(spec_of({"definition": class_id(whole, n)}) for n in names),
+        spec_of({"any_of": [{"definition": class_id(whole, n)} for n in names[:2]]}),
+    ):
+        assert uncomputed_formulas(view, by_level, spec) == []
+    bare = spec_of()
+    assert [u.definition.word for u in uncomputed_formulas(view, by_level, bare)] == [word]
+
+
+def test_a_later_question_changing_the_answer_still_says_whose_the_classes_are():
+    """Of a question that says no word of it, the classes the spec refers to are said once,
+    by the definition that names them."""
+    d = defined("en")
+    word, _, names, *_ = SAID["en"]
+    whole = document_id("guide", word)
+    view = asked_of(d, SAID["en"][4])
+    spec = spec_of({"definition": class_id(whole, names[0])}, dimensions=by(whole))
+    notes = used_definition_notes(view, "only the late ones", spec)
+    assert [(n.code, n.params["word"]) for n in notes] == [
+        ("figure.document_definition_used", word)
+    ]
+
+
+def test_the_rows_of_another_table_are_divided_by_the_class_of_the_row_they_are_of():
+    d = defined("en")
+    word, _, (high, watch, stable), *_ = SAID["en"]
+    whole, question = document_id("guide", word), "How many visits by risk level?"
+    count = {"aggregation": "count", "table": VISIT, "label": "n"}
+    spec = QuerySpec.model_validate(
+        {"answerable": True, "measures": [count], "dimensions": by(whole, VISIT)}
+    )
+    result, engine = answered(asked_of(d, question), question, spec)
+    assert len(engine.asked) == 1
+    assert [(r[0], int(r[1])) for r in result.rows] == [(high, 1), (watch, 2), (stable, 2)]
+
+
+def test_an_id_of_no_class_is_sent_back_once_and_never_counted():
+    d = defined("en")
+    word, _, (_, watch, _), *_, question = SAID["en"]
+    whole = document_id("guide", word)
+    wrong, right = class_id(whole, "Severe"), class_id(whole, watch)
+    view = asked_of(d, question)
+    engine = Writes(
+        [spec_of({"definition": wrong}).model_dump(), spec_of({"definition": right}).model_dump()]
+    )
+    result = answer(
+        question,
+        view,
+        client=NoModel(),
+        model_id="m",
+        engine=engine,
+        run_sql=on_duck(view, ROWS),
+        today=TODAY,
+        answered=[],
+        later=(),
+        check=False,
+    )
+    assert result.status == "answered" and [int(r[0]) for r in result.rows] == [2]
+    assert len(engine.asked) == 2

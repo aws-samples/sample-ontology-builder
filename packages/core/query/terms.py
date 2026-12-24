@@ -12,7 +12,7 @@ from core.knowledge.model import MODEL, Assumption, KnowledgeSnapshot, TermKnowl
 from core.prompts import text
 from core.query.context import converse_within
 from core.query.execution_trace import start_span
-from core.query.held import HeldDefinition, held_id, held_in, with_references
+from core.query.held import HeldDefinition, definition_of, held_id, held_in, with_references
 from core.query.intent import fitted_catalog
 from core.query.plan.held import minted
 from core.query.proposals import offered, proposes
@@ -235,7 +235,14 @@ def term_from_text(
         **({"offered": offered(clarification)} if offered(clarification) else {}),
         "answer": text,
         **(
-            {"held": [{"id": d.id, "term": d.term, "kind": d.kind} for d in others.values()]}
+            {
+                "held": [
+                    {"id": d.id, "term": d.term, "kind": d.kind}
+                    for d in others.values()
+                    # Its classes and the rows of each are a question's to write, not a word's.
+                    if d.kind != "classes" and d.id == definition_of(d.id)
+                ]
+            }
             if structured and others
             else {}
         ),

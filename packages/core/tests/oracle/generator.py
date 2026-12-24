@@ -4987,24 +4987,61 @@ def formula_example(c: Chooser, kind: str | None = None) -> Example:
 
 # The kinds drawn: a weighted figure, a case, a column's values read as numbers, a threshold
 # on a column (every CompareOp), a threshold on a held figure (a condition referring to a
-# figure), and a held condition under a none_of of the question's own.
-HELD_KINDS = ("weights", "case", "mapped", "threshold", "on_figure", "complement")
+# figure), a held condition under a none_of of the question's own, a breakdown by the classes
+# a document names and the rows of one or two of them (core.query.class_rows).
+HELD_KINDS = (
+    "weights",
+    "case",
+    "mapped",
+    "threshold",
+    "on_figure",
+    "complement",
+    "classes",
+    "class_rows",
+)
 HELD_SOURCE = "conversation:oracle"
 
 
-def held_definition(term: str, *, figure=None, condition=None) -> Any:
+def held_definition(term: str, *, figure=None, condition=None, labels=None) -> Any:
     """A definition held whole of `term`, built as the mint holds one (no words read)."""
     from core.query.held import HeldDefinition, held_id
 
+    kind = "figure" if figure is not None else "condition" if labels is None else "classes"
     return HeldDefinition(
         id=held_id(HELD_SOURCE, term),
         term=term,
-        kind="figure" if figure is not None else "condition",
+        kind=kind,
         table=PAY,
         figure=figure,
         condition=condition,
+        labels=labels,
         words=term,
         whole=True,
+    )
+
+
+def _classes(c: Chooser, w: World) -> Labels:
+    """The classes a document puts a purchase in: bands of one number of it, in any order,
+    open or closed, maybe over one another; or rows of any conditions. One name maybe of two
+    of them, and what is left maybe unnamed."""
+    on = c.pick(["amt", "qty", "price"])
+
+    def band() -> Condition | ConditionTree:
+        cuts = ["-1", "0", "1", "1.25", "3", "5"]
+        low, high = sorted((c.pick(cuts), c.pick(cuts)), key=Decimal)
+        above = Condition(table=PAY, column=on, op=c.pick([">", ">="]), value=low)
+        below = Condition(table=PAY, column=on, op=c.pick(["<", "<="]), value=high)
+        both = Condition(table=PAY, column=on, op="between", value=[low, high])
+        return c.pick([above, below, both, ConditionTree(all_of=[above, below])])
+
+    def rows() -> Condition | ConditionTree:
+        return c.pick([_leaf(c, w), _across(c, w), _compared(c)])
+
+    when = band if c.chance(0.6) else rows
+    names = ["높음", "보통", "Low", "LOW"]
+    return Labels(
+        branches=[LabelBranch(when=when(), label=c.pick(names)) for _ in range(c.int(1, 4))],
+        otherwise=c.pick([None, "그 밖", "보통"]),
     )
 
 
@@ -5036,6 +5073,8 @@ def held_example(c: Chooser, kind: str | None = None) -> tuple[Example, dict[str
 
     figure: Expression | None = None
     filters: list[Condition | ConditionTree] = []
+    measures: list[Measure] = []
+    by_class: list[Dimension] = []
     if kind == "weights":
         figure = _weights(c)
     elif kind == "case":
@@ -5055,11 +5094,25 @@ def held_example(c: Chooser, kind: str | None = None) -> tuple[Example, dict[str
         )
     elif kind == "on_figure":
         figure = _weights(c)
+    elif kind in ("classes", "class_rows"):
+        from core.query.class_rows import each_class, number_places
+
+        of = held_definition("level", labels=_classes(c, w))
+        each = each_class(of, number_places(w.snapshot))
+        held |= {d.id: d for d in [of, *each]}
+        if kind == "classes" or not each:
+            by_class.append(Dimension(table=PAY, label="등급", definition=of.id))
+        else:
+            one, other = (ConditionTree(definition=c.pick(each).id) for _ in range(2))
+            rows = c.pick([one, ConditionTree(none_of=[one]), ConditionTree(any_of=[one, other])])
+            if c.chance(0.4):
+                measures.append(Measure(table=PAY, aggregation="count", label="n", filters=[rows]))
+            else:
+                filters.append(rows)
     else:  # complement
         filters.append(
             ConditionTree(none_of=[hold(held_definition("kept", condition=_across(c, w)))])
         )
-    measures: list[Measure] = []
     if figure is not None:
         reference = hold(held_definition("score", figure=figure))
         assert isinstance(reference, Expression)
@@ -5088,7 +5141,8 @@ def held_example(c: Chooser, kind: str | None = None) -> tuple[Example, dict[str
     spec: dict[str, Any] = {"measures": measures, "filters": filters}
     if c.chance(0.5):
         by = c.pick([(PAY, "platform"), (PLAYERS, "country"), (PAY, "player_id"), (PAY, "tier")])
-        spec["dimensions"] = [Dimension(table=by[0], column=by[1], label="기준")]
+        by_class.append(Dimension(table=by[0], column=by[1], label="기준"))
+    spec["dimensions"] = by_class
     if c.chance(0.3):
         spec["sort"] = Sort(measure=0, lowest=c.chance(0.5))
     return Example(w, QuerySpec(answerable=True, **spec), feats), held

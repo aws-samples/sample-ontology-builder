@@ -358,7 +358,7 @@ def _asks_group(
     return any(
         named(d)
         for d in rows.dimensions
-        if not (d.bins or d.labels or d.rows_in or d.membership or d.time_grain)
+        if not (d.bins or d.labels or d.definition or d.rows_in or d.membership or d.time_grain)
     ) or any(named(c) for c in (*rows.filters, *m.filters) if one(c) and isinstance(c, Condition))
 
 
@@ -524,7 +524,9 @@ def paired_request(
     rows = rows.model_copy(update={"measures": measures})
     found = _paths(rows, lambda node: _path(view, average, node, refused), averages)
     dimensions = [
-        d.model_copy(update={"table": average.link}) if d.labels and d.table == subjects else d
+        d.model_copy(update={"table": average.link})
+        if (d.labels or d.definition) and d.table == subjects
+        else d
         for d in found.dimensions
     ]
     found = found.model_copy(update={"dimensions": dimensions})

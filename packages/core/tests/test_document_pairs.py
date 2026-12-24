@@ -10,7 +10,7 @@ from core.query.document_pairs import average_over_links, computes
 from core.query.held import HeldDefinition
 from core.query.join_contract import JoinVerification, signature
 from core.query.plan.held import placed
-from core.query.spec import Dimension, Measure, QuerySpec
+from core.query.spec import Condition, Dimension, Measure, QuerySpec
 
 
 def example():
@@ -313,6 +313,51 @@ def test_pair_replay_and_other_requests():
         assert again.measures[0].repeats is None
         with pytest.raises(PlanRefusal):
             compile_plan(view, again)
+
+
+def test_an_average_once_a_group_beside_a_documents_classes_is_never_counted_another_way():
+    """Divided by the classes of its subjects as well, two aggregations do not tell it: read
+    as a breakdown by labels is, whether it is written by the labels or by their id."""
+    from test_held_answer import TODAY
+
+    from core.knowledge.model import TermKnowledge
+    from core.query.plan import PlanRefusal, compile_plan
+    from core.query.spec import LabelBranch, Labels
+    from core.query.spec_attempt import read_held
+
+    view, spec = linked()
+    dear = Condition(table="shop.items", column="value", op=">", value="5")
+    band = HeldDefinition(
+        id=document_id("guide", "Price band"),
+        term="Price band",
+        kind="classes",
+        table="shop.items",
+        labels=Labels(branches=[LabelBranch(label="dear", when=dear)], otherwise="cheap"),
+        words="Above 5 is dear, all else cheap.",
+        whole=True,
+    )
+    view.terms = [
+        *view.terms,
+        TermKnowledge(
+            term=band.term,
+            meaning=band.words,
+            source="document:guide",
+            added_by="owner",
+            added_at=TODAY,
+            held=band.model_dump(mode="json"),
+        ),
+    ]
+    by_id = Dimension(table="shop.items", label="Band", definition=band.id)
+    by_hand = Dimension(table="shop.items", label="Band", labels=band.labels)
+    for by in (by_id, by_hand):
+        asked = spec.model_copy(update={"dimensions": [*spec.dimensions, by]})
+        found = read_held(view, asked, "Average item value by location", may_send_back=False)
+        assert found.spec.measures[0].repeats.count == "once"
+        [dear_ones] = found.spec.dimensions[1].labels.branches
+        assert (dear_ones.label, dear_ones.when.value) == ("dear", "5")
+        with pytest.raises(PlanRefusal) as refused:
+            compile_plan(view, found.spec)
+        assert refused.value.code == "plan.unplanned"
 
 
 def test_a_kept_answer_is_never_counted_as_nothing_settled_it():

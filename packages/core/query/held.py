@@ -8,7 +8,9 @@ A document's calculation over many rows (a maximum, a total, a rate of two) is h
 measures it is (`kind` measures: its figures in order, the definition's own number last),
 read from the document's words at its analysis (core.query.document_calculation) and referred
 to where a measure stands. The classes it puts the rows in by name ("below 3 is poor, 3 to 6
-fair") are held as the labels a breakdown is made of (`kind` classes).
+fair") are held as the labels a breakdown is made of (`kind` classes) and referred to where
+one stands; the rows of each class alone are a condition with an id of its own
+(query/class_rows.py), "how many are poor" asking of one.
 
 A definition is the conversation's alone: it is held by a session term (a conversation's or
 an evaluation's, TermKnowledge.held) and by what a question taught (KnowledgeAdded.held),
@@ -20,10 +22,17 @@ reserved for the project's own (a metric's formula, a document's), none minted h
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    ValidationError,
+    model_validator,
+)
 from pydantic_core import PydanticCustomError
 
 from core.knowledge.edit import SESSION_SOURCES
@@ -45,6 +54,8 @@ SESSION_PREFIX = "d"
 # word, source-based and not approved).
 RESERVED_PREFIXES = ("metric:", "doc:")
 DOCUMENT_PREFIX = "doc:"
+# Between a definition's id and that of one class it names (class_id).
+_CLASS_OF = "/"
 
 Role = Literal["weight", "addend", "divisor", "threshold", "mapped"]
 
@@ -88,6 +99,8 @@ class HeldDefinition(BaseModel):
     words: str
     whole: bool
     parts: list[HeldPart] = []
+    # Of the rows of one class (class_rows), the digest of the definition naming it.
+    _named_by: str | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def _one_kind(self) -> Self:
@@ -118,7 +131,10 @@ class HeldDefinition(BaseModel):
         return found.model_dump(mode="json", exclude_defaults=True)
 
     def digest(self) -> str:
-        """Of its structure: a definition corrected keeps its id, not its digest."""
+        """Of its structure: a definition corrected keeps its id, not its digest. One class of
+        a definition is told by the whole of it."""
+        if self._named_by is not None:
+            return self._named_by
         canonical = json.dumps(self.structure(), sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode()).hexdigest()[:12]
 
@@ -131,6 +147,18 @@ def held_id(source: str, term: str) -> str:
     """The id of a conversation's definition of `term`: the same for every reply to it."""
     key = f"{source}|{term.strip().casefold()}"
     return SESSION_PREFIX + hashlib.sha256(key.encode()).hexdigest()[:8]
+
+
+def class_id(definition: str, name: str) -> str:
+    """The id of the rows of the class `name` that a definition puts the rows in: the same
+    whatever the limits of the class, and whichever of the classes it is."""
+    key = " ".join(name.casefold().split())
+    return f"{definition}{_CLASS_OF}{hashlib.sha256(key.encode()).hexdigest()[:6]}"
+
+
+def definition_of(held_id: str) -> str:
+    """The definition an id is of: its own, or of one class it names (class_id)."""
+    return held_id.partition(_CLASS_OF)[0]
 
 
 def split_tag(tag: str) -> tuple[str, str]:
@@ -168,20 +196,30 @@ def held_of(term: TermKnowledge) -> HeldDefinition | None:
 
 
 def held_in(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
-    """The definitions this conversation holds, by id."""
+    """The definitions this conversation holds, by id, and the rows of each class they name
+    (class_rows.each_class), by its own."""
     found = {}
     for term in snapshot.terms:
         if (held := held_of(term)) is not None:
             found[held.id] = held
+    if any(d.labels is not None for d in found.values()):
+        from core.query.class_rows import each_class, number_places
+
+        numbers = number_places(snapshot)
+        for d in list(found.values()):
+            found |= {c.id: c for c in each_class(d, numbers)}
     return found
 
 
 def shown(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
     """The definitions the writer refers to by id: those held whole, by their word
     (casefolded), a person's over a document's of the same word. One held in parts is
-    shown in its words, and its parts checked."""
+    shown in its words, and its parts checked; the rows of a class with the definition that
+    names it (reference)."""
     found: dict[str, HeldDefinition] = {}
     for h in held_in(snapshot).values():
+        if h.id != definition_of(h.id):
+            continue
         key = h.term.strip().casefold()
         # A person's definition of the word is theirs: a document's of it is not held over it.
         if h.whole and (key not in found or found[key].id.startswith(DOCUMENT_PREFIX)):
@@ -189,27 +227,39 @@ def shown(snapshot: KnowledgeSnapshot) -> dict[str, HeldDefinition]:
     return found
 
 
-def reference(held: HeldDefinition) -> dict[str, str]:
-    """What the writer is shown of a definition it refers to by id, in place of its words."""
-    return {"definition": held.id, "reads": held.kind, "table": held.table}
+def reference(
+    held: HeldDefinition, every: Mapping[str, HeldDefinition] | None = None
+) -> dict[str, Any]:
+    """What the writer is shown of a definition it refers to by id, in place of its words;
+    of one that names classes, the id of the rows of each too (`every`: held_in)."""
+    shown: dict[str, Any] = {"definition": held.id, "reads": held.kind, "table": held.table}
+    if held.labels is None:
+        return shown
+    called: dict[str, str] = {}
+    for name in [*(b.label for b in held.labels.branches), held.labels.otherwise]:
+        if name is not None:
+            called.setdefault(class_id(held.id, name), name)
+    classes = [{"class": name, "definition": i} for i, name in called.items() if i in (every or {})]
+    return {**shown, **({"classes": classes} if classes else {})}
 
 
 def held_answered(
     snapshot: KnowledgeSnapshot, answered: list[dict[str, str]]
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """The person's answers as the writer reads them: one held whole named by its id in
     place of its meaning. Their words stay the told checks' (told_parts.told_with reads the
     answers as given, not this)."""
     held = shown(snapshot)
     if not held:
         return answered
-    found = []
+    every = held_in(snapshot)
+    found: list[dict[str, Any]] = []
     for given in answered:
         d = held.get(str(given.get("term", "")).strip().casefold())
         found.append(
             given
             if d is None
-            else {k: v for k, v in given.items() if k != "meaning"} | reference(d)
+            else {k: v for k, v in given.items() if k != "meaning"} | reference(d, every)
         )
     return found
 
@@ -228,16 +278,32 @@ _MEASURE_REFERENCE = {
 }
 
 
+# And where a breakdown stands, while one that names classes is.
+_CLASSES_REFERENCE = {
+    "Dimension": "자료가 정한 등급(reads classes)의 id: 나눌 컬럼과 조건 대신 이것과 table·label만 "
+    "쓴다",
+}
+
+
 def over_many_rows(shown: Iterable[HeldDefinition]) -> bool:
     """Whether a definition shown is referred to where a measure stands."""
     return any(d.kind == "measures" for d in shown)
 
 
-def with_references(schema: dict[str, Any], measures: bool = False) -> dict[str, Any]:
+def names_classes(shown: Iterable[HeldDefinition]) -> bool:
+    """Whether a definition shown is referred to where a breakdown stands."""
+    return any(d.kind == "classes" for d in shown)
+
+
+def with_references(
+    schema: dict[str, Any], measures: bool = False, classes: bool = False
+) -> dict[str, Any]:
     """`schema` with the reference to a held definition added where a figure (Expression)
     and a condition tree (ConditionTree) stand; where a measure does too (`measures`), while
-    one shown is a calculation over many rows (over_many_rows)."""
-    for name, description in (_REFERENCE | (_MEASURE_REFERENCE if measures else {})).items():
+    one shown is a calculation over many rows (over_many_rows), and where a breakdown does
+    (`classes`), while one names classes of the rows (names_classes)."""
+    places = _REFERENCE | (_MEASURE_REFERENCE if measures else {})
+    for name, description in (places | (_CLASSES_REFERENCE if classes else {})).items():
         found = schema.get("$defs", {}).get(name)
         if found is not None:
             found.setdefault("properties", {})["definition"] = {

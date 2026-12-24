@@ -1149,6 +1149,13 @@ class Dimension(BaseModel):
         description="행마다 조건으로 고르는 이름표로 나누거나 보일 때(구간·등급의 이름): "
         "branches의 when은 행의 조건. 이때 column은 비우고 table은 세는 테이블",
     )
+    # The classes a document puts the rows in by name, by the id of its definition
+    # (query/held.py, kind classes): expanded by the code into its labels before anything
+    # reads the spec (plan/held.placed), never compiled as written. Its schema is the model's
+    # only while one is shown (intent.tool_spec), so a request without one is as before.
+    definition: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
+    # "<id>@<digest>" on a breakdown the code expanded from one. Never the model's.
+    held: SkipJsonSchema[str | None] = Field(default=None, exclude_if=_unset)
 
 
 RelativeKind = Literal[
