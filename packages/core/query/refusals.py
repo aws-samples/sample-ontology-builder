@@ -578,6 +578,10 @@ SPEC = {
     ),
     # A definition the person gave in this conversation, held (core.query.held): placed by
     # the code (plan/held.py), never left to the model's writing.
+    "held.beside_unsettled": (
+        "'{said}'은(는) '{term}'의 정의에 이미 든 말이라, 함께 물은 {measures}도 '{said}'인 것만 "
+        "세는지 정하지 못했습니다. {measures}을(를) 전체로 셀지, '{said}'인 것만 셀지 알려 주세요."
+    ),
     "held.cycle": "'{term}'의 정의가 자기 자신을 가리켜 계산할 수 없습니다.",
     "held.gone": (
         "이 대화에서 앞서 정한 정의가 더는 없어, 그 정의로 계산한 답을 다시 셀 수 없습니다. "
@@ -586,10 +590,6 @@ SPEC = {
     # What is said beside a document's calculation that asks for either of two numbers, or
     # for one that is the same whatever the data hold; or of the whole question, and may be
     # the calculation's alone (query/restated_rows.py).
-    "held.beside_unsettled": (
-        "'{said}'은(는) '{term}'의 정의에 이미 든 말이라, 함께 물은 {measures}도 '{said}'인 것만 "
-        "세는지 정하지 못했습니다. {measures}을(를) 전체로 셀지, '{said}'인 것만 셀지 알려 주세요."
-    ),
     "held.name_unsettled": (
         "'{said}'은(는) '{term}'의 이름에 든 말이지만 그 정의의 계산에는 '{said}'의 조건이 없어, "
         "무엇을 셀지 정하지 못했습니다. 정의 그대로 셀지, '{said}'의 조건에 맞는 것만 셀지 알려 "
