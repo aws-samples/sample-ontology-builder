@@ -5265,9 +5265,11 @@ WORD = "우대"
 # How the calculation is written that one's word is in the name of, and how a question says it.
 NAMED = (
     "named.of_every_row",  # a figure that counts all there are is called by the word
+    "named.each_of_some",  # every figure is, each on a condition of its own or of them all
+    "named.alone",  # one counted on a condition is called by the word and "count" alone
     "named.in_its_number",  # its conditions are in what it adds up
     "named.average",  # a share is the average of one number
-    "named.counted",  # its name is the word and "count" alone
+    "named.counted",  # its name is these alone, and it is one figure
     "named.outside",  # the word is said outside of the names too
     "named.beside",  # and is in the label of a figure beside it
     "named.follow_up",  # the question names no calculation
@@ -5296,29 +5298,38 @@ def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
     _known_values(c, w)
     feats = set(ex.features)
     beside: dict[str, Any] = {}
+    counted = f"{WORD} 건수"
 
     def called(what: str, p: float) -> str:
         return f"{WORD} {what}" if c.chance(p) else what
 
     def written(d: Any, name: str) -> Any:
-        """The definition by this name, its figures called by the word, by the name or by
-        neither; `beside`: the same, their conditions beside them all."""
-        labels = [name if c.chance(0.3) else called(m.label, 0.5) for m in d.measures]
-        measures = [
-            m.model_copy(update={"label": x}) for m, x in zip(d.measures, labels, strict=True)
-        ]
+        """The definition by this name, its figures called by the word, by the word and "count"
+        alone, by the name or by none, and maybe the amount for each payer of the same rows;
+        `beside`: the same, their conditions beside them all."""
+        same = {}
+        if "인원" in [m.label for m in d.measures] and c.chance(0.4):
+            same = {"filters": [_of_a_row(c)]}
+        measures = []
+        for m in d.measures:
+            label = counted if c.chance(0.15) else called(m.label, 0.5)
+            label = name if c.chance(0.3) else label
+            measures.append(m.model_copy(update={"label": label} | (same if not m.derive else {})))
         beside[d.id] = d.model_copy(update={"measures": measures, "term": name})
         parts = [m for m in measures if m.derive is None]
-        every = [m for m in parts if WORD in m.label.replace(name, "") and not _own(m)]
-        if every and any(map(_own, parts)):
+        by_word = [m for m in parts if WORD in m.label.replace(name, "")]
+        if any(map(_own, parts)) and not all(map(_own, by_word)):
             feats.add("named.of_every_row")
+        if len(parts) > 1 and by_word == parts and all(map(_own, parts)):
+            feats.add("named.each_of_some")
+        if len(parts) > 1 and any(m.label == counted for m in parts if _own(m)):
+            feats.add("named.alone")
         if c.chance(0.4) and (made := in_its_numbers(c, w, measures)):
             feats.add("named.average" if len(made) < len(measures) else "named.in_its_number")
             measures = made
         return beside[d.id].model_copy(update={"measures": measures})
 
     [d] = held.values()
-    counted = f"{WORD} 건수"
     only = len(d.measures) == 1 and c.chance(0.5)
     held = {d.id: written(d, counted if only else called("지표", 0.85))}
     if only:

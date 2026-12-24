@@ -556,19 +556,27 @@ def said_as_named(
         within = [not f.left(f.own) & ~f.said[0].rows for f in it.figures]
         if any(within):
             return "all" if all(within) else "some"
+        # What the document calls each figure, or all of them where they are one. One number of
+        # two sets of rows calls neither.
+        labels = [{m.label} for m in d.measures if m.derive is None]
+        if len(labels) != len(it.figures):
+            labels = [set() for _ in it.figures]
+        elif len(labels) == 1:
+            labels[0].add(d.term)
+        # Never the term's where the word itself is counted by columns no condition of it reads.
+        told = not any(
+            f.own
+            and named.word in {x.removesuffix("건수").strip() for x in names}
+            and not _read_with(f.said[:1], f.own)
+            for f, names in zip(it.figures, labels, strict=True)
+        )
         if any(f.apart for f in it.figures):
-            # The term's where each figure is called so, or one that counts all there are (the
-            # customers of "a customer's refunds"). One number of two sets of rows calls neither.
-            labels = [m.label for m in d.measures if m.derive is None]
-            called = [len(labels) == len(it.figures) and says(x, d.term) for x in labels]
-            told = all(called) or any(
-                says_it and not f.own for says_it, f in zip(called, it.figures, strict=False)
+            # Of rows told apart, where all there are, none of them chosen, are called so (the
+            # customers of "a customer's refunds").
+            told = told and any(
+                not f.own and any(says(x, d.term) for x in names)
+                for f, names in zip(it.figures, labels, strict=True)
             )
-        else:
-            # Not of the word itself counted, by columns no condition of the term reads.
-            own = [x for f in it.figures for x in f.own]
-            counted = d.term.removesuffix("건수").strip() == named.word
-            told = not (own and counted) or _read_with([f.said[0] for f in it.figures], own)
         held_to = [not f.left([*f.own, *f.said[1:]]) & ~f.said[0].rows for f in it.figures]
         return "no" if told or all(held_to) else "which"
 
