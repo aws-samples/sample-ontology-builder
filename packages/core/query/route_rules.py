@@ -109,20 +109,24 @@ def settled(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], tuple[str, ...
     if not rules:
         return {}
     own = {
-        (c.name, b.table, tuple(b.columns))
+        (c.name, b.table, b.columns[0])
         for c in snapshot.concepts
         for b in c.bindings
-        if b.identity and b.aligned
+        if b.identity and b.aligned and len(b.columns) == 1
     }
+    # The joins by one column alone, by the column they go by.
+    on: dict[tuple[str, str], list[tuple[JoinKnowledge, str]]] = defaultdict(list)
+    for j in snapshot.joins:
+        if len(j.pairs) == 1:
+            [(child, parent)] = j.pairs
+            on[j.child_table, child].append((j, parent))
     said: dict[tuple[str, str], set[tuple[str, ...]]] = defaultdict(set)
     whole = set()
     for r in rules:
         ways = [(r.table, r.via)] + [
             (j.parent_table, (*r.via, j.id))
-            for j in snapshot.joins
-            if j.child_table == r.table
-            and [child for child, _ in j.pairs] == [r.column]
-            and (r.concept, j.parent_table, tuple(parent for _, parent in j.pairs)) in own
+            for j, parent in on[r.table, r.column]
+            if (r.concept, j.parent_table, parent) in own
         ]
         for table, way in ways:
             said[r.rows, table].add(way)
