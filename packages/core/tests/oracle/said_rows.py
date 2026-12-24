@@ -14,11 +14,21 @@ import itertools
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from fractions import Fraction
 from typing import Any
 
 from core.knowledge.model import ColumnKnowledge, KnowledgeSnapshot, TableKnowledge
 from core.query.held import HeldDefinition
-from core.query.spec import Condition, ConditionTree, InnerQuery, Measure, QuerySpec, RowsIn
+from core.query.spec import (
+    Condition,
+    ConditionTree,
+    Derived,
+    FigureFormula,
+    InnerQuery,
+    Measure,
+    QuerySpec,
+    RowsIn,
+)
 from core.query.value_probe import SAMPLE_ROWS
 
 type Said = Condition | ConditionTree | RowsIn
@@ -307,6 +317,32 @@ def _parts(of: Sequence[Any]) -> Iterator[tuple[Any, ...]]:
     )
 
 
+def formula_of(f: FigureFormula, of: Sequence[Fraction]) -> Fraction:
+    """The number a formula gives where its figures are these."""
+    if f.measure is not None:
+        return of[f.measure]
+    if f.number is not None:
+        return Fraction(str(f.number))
+    a, b = (formula_of(x, of) for x in (f.left, f.right) if x is not None)
+    return a + b if f.op == "+" else a - b if f.op == "-" else a * b if f.op == "*" else a / b
+
+
+def _made_by(derive: Derived | None) -> str:
+    """What a calculation's number is of its figures: the operation it says; of a formula, the
+    one whose number it gives so many times over, tried on a few pairs of numbers: none, of
+    one figure's own."""
+    if derive is None or derive.formula is None:
+        return derive.op if derive else ""
+    tried = [(Fraction(a), Fraction(b)) for a, b in ((7, 3), (2, 5), (11, 13), (1, 4))]
+    as_one = {"": lambda a, b: a, "ratio": lambda a, b: a / b, "difference": lambda a, b: a - b}
+    for op, made in as_one.items():
+        if len({formula_of(derive.formula, of) / made(*of) for of in tried}) == 1:
+            return op
+    from oracle.interpreter import uncovered
+
+    raise uncovered("measures.formula", "no one operation of two figures")
+
+
 class Calculation:
     """A document's calculation and what is said beside it, by place in `said`."""
 
@@ -333,7 +369,7 @@ class Calculation:
                     for g, others in zip(self.figures, own, strict=True)
                 )
             ]
-        self.op = d.measures[-1].derive.op if d.measures[-1].derive else ""
+        self.op = _made_by(d.measures[-1].derive)
         self._asked = [Rows(snapshot, m.table, [], said) for m in counted]
         self._kept = [list(map(of.kept, said)) for of in self._asked]
         self._of_one = [self._one_of(snapshot, m, said) for m in counted]

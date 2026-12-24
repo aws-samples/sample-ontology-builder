@@ -41,13 +41,13 @@ from core.query.answer import answer
 from core.query.defined_concepts import with_definitions
 from core.query.document_held import document_id
 from core.query.engines import Authored, SpecRequest
-from core.query.held import HeldDefinition
+from core.query.held import HeldDefinition, class_id
 from core.query.path import Path, PathAnswer
 from core.query.plan import PlanRefusal, answer_rows
 from core.query.plan.errors import Unsupported
 from core.query.previous_answer import PreviousAnswer, following
 from core.query.restated_rows import answer_notes
-from core.query.spec import QuerySpec
+from core.query.spec import Labels, QuerySpec
 from core.query.spec_attempt import read_held
 from core.query.spec_edit import SpecEdit
 
@@ -2093,3 +2093,51 @@ def test_rows_narrowed_inside_a_query_of_groups_are_said():
     assert float(found.rows[0][0]) == pytest.approx((1 / 3 + 1 / 2) / 2, abs=1e-5)
     [told] = [n for n in found.notes if n.code == "held.narrowed"]
     assert told.params == {"measure": "재작업률", "conditions": "line = L1"}
+
+
+# A document's classes of the repairs by their hours: the first is the rows of LONG's numerator.
+BY_HOURS = HeldDefinition(
+    id="doc:000000ff",
+    term="시간등급",
+    kind="classes",
+    table="plant.repairs",
+    labels=Labels.model_validate(
+        {
+            "branches": [
+                {"when": LONG_ENOUGH, "label": "장시간"},
+                {"when": cond("hours", ">=", "3"), "label": "보통"},
+            ],
+            "otherwise": "단시간",
+        }
+    ),
+    words="시간등급",
+    whole=True,
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "written", "answers"),
+    [
+        ("장시간", [LONG_ENOUGH], [(0.0, 0, 3), (0.375, 3, 8), (pytest.approx(20 / 3), 20, 3)]),
+        (
+            "보통",
+            [cond("hours", ">=", "3"), cond("hours", "<", "5")],
+            [(0.0, 0, 2), CONSTANT, (3.5, 7, 2)],
+        ),
+        (
+            "단시간",
+            [cond("hours", "<", "3")],
+            [(pytest.approx(2 / 3), 2, 3), CONSTANT, (pytest.approx(5 / 3), 5, 3)],
+        ),
+    ],
+)
+def test_a_class_of_a_documents_is_read_as_its_conditions_are(name, written, answers):
+    """ "The rework rate of the long repairs", the class said by its id: read by the rows it
+    keeps, and the share of the long ones said again of themselves."""
+    view = world(RATE, LONG, PER_REPAIR, BY_HOURS)
+    of = [{"definition": class_id(BY_HOURS.id, name)}]
+    for held, one in zip((RATE, LONG, PER_REPAIR), answers, strict=True):
+        found = one if isinstance(one, str) else [one]
+        for conditions in (of, written):
+            assert told(view, spec(ref(held, filters=conditions)), "?") == found
+            assert told(view, spec(ref(held), filters=conditions), "?") == found

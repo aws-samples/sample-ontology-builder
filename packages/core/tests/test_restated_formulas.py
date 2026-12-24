@@ -1,0 +1,200 @@
+"""What a question says beside a document's calculation that a formula of its figures computes
+(derive.formula: a rate times 100, two rates and their weights): read by the rows of every
+figure the formula reads, as a rate is by its two (core/query/restated_rows.py).
+"""
+
+import pytest
+from test_restated_rows import (
+    ALONE,
+    BY_LINE,
+    CONSTANT,
+    DONE,
+    L1,
+    LONG_ENOUGH,
+    NO_REPAIR,
+    OF_REWORKS,
+    OF_THEM,
+    OIL,
+    RATE,
+    REWORK,
+    TYRE,
+    UNSETTLED,
+    answered,
+    cond,
+    count,
+    figure,
+    hours,
+    ref,
+    spec,
+    told,
+    world,
+)
+
+from core.query.held import HeldDefinition
+
+
+def by(op, left, right):
+    """Two figures by their places, numbers, or formulas of them."""
+
+    def node(x):
+        return x if isinstance(x, dict) else {"number": x}
+
+    return {"op": op, "left": node(left), "right": node(right)}
+
+
+A, B, C, D = ({"measure": i} for i in range(4))
+SHARE = by("/", A, B)
+
+
+def computed(name, word, formula, *figures):
+    """A document's calculation: a formula of its figures, the first it reads the first."""
+    own = {"derive": {"op": "formula", "of": 0, "formula": formula}, "label": word}
+    return HeldDefinition(
+        id=f"doc:{name:0>8}",
+        term=word,
+        kind="measures",
+        table="plant.repairs",
+        measures=[*figures, own],
+        words=word,
+        whole=True,
+    )
+
+
+def percent(formula, word="재작업률"):
+    return computed("a", word, formula, count("rework", REWORK), count("repairs"))
+
+
+TIMES_100 = [
+    by("*", SHARE, 100),
+    by("/", by("*", A, 100), B),
+    by("/", A, by("/", B, 100)),
+    by("*", by("/", 1, 0.01), SHARE),
+    by("+", by("*", 100, SHARE), 0),
+    by("+", 0, by("*", 100, SHARE)),
+    by("-", by("*", 100, SHARE), by("-", 2, 2)),
+    by("-", 0, by("*", SHARE, -100)),
+    by("*", SHARE, by("+", 60, 40)),
+]
+SAID = [
+    {},
+    {"filters": [REWORK]},
+    {"filters": [cond("rework", "in", ["Y"])]},
+    {"used_terms": ["재작업"]},
+    {"filters": [TYRE]},
+    {"filters": [REWORK, TYRE]},
+    {"used_terms": ["타이어"]},
+    {"filters": [L1]},
+    {"filters": [DONE]},
+    {"filters": [cond("rework", "!=", "N")]},
+    {"filters": [cond("rework", "=", "N")]},
+    {"used_terms": ["완료재작업"]},
+    {"excluded_terms": ["재작업"]},
+]
+
+
+@pytest.mark.parametrize("formula", TIMES_100)
+def test_a_rate_times_100_is_read_as_the_rate_is(formula):
+    """ "The rework rate" of a document that writes it times 100: with its own word beside it,
+    the rate of every repair (25), never of the reworks alone (100)."""
+    held = percent(formula)
+    for said in SAID:
+        for question in (ALONE, OF_THEM, "그건?"):
+            rate = told(world(RATE), spec(ref(RATE, **said)), question)
+            found = told(world(held), spec(ref(held, **said)), question)
+            if not isinstance(rate, str):
+                [(value, *counted)] = rate
+                rate = [(pytest.approx(100 * value, abs=1e-3), *counted)]
+            assert found == rate, (said, question)
+
+
+# Of the 8 repairs 2 are reworks, 3 take 5 hours or more; 18 hours are of tyres, 14 of oil.
+KEPT = percent(by("-", 1, SHARE), "정상률")
+OVER = percent(by("/", 1, SHARE), "건당재작업의역수")
+MEAN = computed(
+    "b",
+    "평균비율",
+    by("+", by("*", 0.5, SHARE), by("*", 0.5, by("/", C, B))),
+    count("rework", REWORK),
+    count("repairs"),
+    count("long", LONG_ENOUGH),
+)
+SQUARE = computed("c", "제곱", by("*", A, A), count("repairs"))
+HALF_DONE = computed(  # the hours of tyres, and those of oil done with, by repair
+    "d",
+    "건당합",
+    by("/", by("+", A, C), B),
+    hours("tyre", TYRE),
+    count("repairs"),
+    hours("oil", OIL, DONE),
+)
+
+
+@pytest.mark.parametrize(
+    ("held", "said", "answer"),
+    [
+        (KEPT, {}, 0.75),
+        (KEPT, {"filters": [L1]}, 0.6),
+        (KEPT, {"filters": [REWORK]}, UNSETTLED),
+        (KEPT, {"filters": [cond("rework", "=", "N")]}, CONSTANT),
+        (OVER, {}, 4.0),
+        (OVER, {"filters": [L1]}, 2.5),
+        (OVER, {"filters": [REWORK]}, UNSETTLED),
+        (MEAN, {}, 0.5 * 2 / 8 + 0.5 * 3 / 8),
+        (MEAN, {"filters": [L1]}, 0.5 * 2 / 5 + 0.5 * 1 / 5),
+        # The rows of the first rate, or of the second: not the document's number, nor told.
+        (MEAN, {"filters": [REWORK]}, UNSETTLED),
+        (MEAN, {"filters": [LONG_ENOUGH]}, UNSETTLED),
+        # Twice one count is no ratio of the two.
+        (SQUARE, {}, 64.0),
+        (SQUARE, {"filters": [TYRE]}, 16.0),
+        (HALF_DONE, {}, (18 + 8) / 8),
+        (HALF_DONE, {"filters": [L1]}, (6 + 3) / 5),
+        # No oil done with is left: the hours of tyres alone, inside of the ratio.
+        (HALF_DONE, {"filters": [cond("status", "=", "open")]}, UNSETTLED),
+    ],
+)
+def test_a_formula_of_several_figures_is_read_by_every_one_of_them(held, said, answer):
+    assert figure(world(held), spec(ref(held, **said)), "그 값은?") == answer
+
+
+@pytest.mark.parametrize("formula", TIMES_100[:3])
+def test_a_rate_times_100_of_the_same_rows_on_both_sides_is_said(formula):
+    held = percent(formula, "비율")
+    view = world(held, terms=[])
+    for asked, shown, same in (
+        (spec(ref(held, filters=[OF_REWORKS])), [["100.0", "2", "2"]], ["x"]),
+        (
+            spec(ref(held, filters=[OF_REWORKS]), dimensions=BY_LINE),
+            [["L1", "100.0", "2", "2"], ["L2", None, "0", "0"]],
+            ["x"],
+        ),
+        (spec(ref(held, filters=[NO_REPAIR])), [[None, "0", "0"]], []),
+        (spec(ref(held)), [["25.0", "2", "8"]], []),
+    ):
+        found, _ = answered(view, "그 수리들의 그 값은?", asked)
+        assert sorted(found.rows) == shown
+        assert [n.params["measure"] for n in found.notes if n.code == "held.same_rows"] == same
+
+
+@pytest.mark.parametrize(
+    ("formula", "shown", "same"),
+    [
+        (by("*", A, 100), "100.0", ["x"]),  # an average of 1 and 0, times 100
+        (by("/", A, 0.01), "100.0", ["x"]),
+        (by("*", A, 50), "50.0", []),  # half of each is no whole
+        (by("+", A, 99), "100.0", []),  # no share of rows
+    ],
+)
+def test_an_average_times_100_of_reworks_alone_is_said(formula, shown, same):
+    case = {"branches": [{"when": REWORK, "then": {"number": 1}}], "otherwise": {"number": 0}}
+    average = {
+        "aggregation": "avg",
+        "table": "plant.repairs",
+        "label": "rework",
+        "expression": {"case": case},
+    }
+    held = computed("e", "비율", formula, average)
+    asked = spec(ref(held, filters=[OF_REWORKS]))
+    found, _ = answered(world(held, terms=[]), "그 수리들의 그 값은?", asked)
+    assert [row[0] for row in found.rows] == [shown]
+    assert [n.params["measure"] for n in found.notes if n.code == "held.same_rows"] == same

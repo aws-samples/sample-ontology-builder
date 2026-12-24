@@ -106,7 +106,9 @@ from core.query.spec import (
     ColumnRef,
     Condition,
     ConditionTree,
+    Derived,
     Expression,
+    FigureFormula,
     InnerQuery,
     Measure,
     QuerySpec,
@@ -601,10 +603,80 @@ class _Figure:
 class _Number:
     """A number made of figures, or of numbers so made: by a derive's `op`; or the greatest,
     the least or a middle one of constants (`op` that aggregation), one whatever the data hold
-    where the average of the constants is."""
+    where the average of the constants is. One written in a formula is made of none (_WRITTEN)."""
 
     op: str
     of: tuple[_Number | _Figure, ...]
+
+
+# What a formula of figures makes of two of them, by a derive's operation, or their product;
+# and a number written in one, but where it only scales what is beside it.
+_BY_FORMULA = {"+": "sum", "-": "difference", "*": "product", "/": "ratio"}
+_WRITTEN = "number"
+
+
+def _computed(formula: FigureFormula, made: Sequence[_Number | _Figure]) -> _Number | _Figure:
+    """A formula of the figures `made`. A rate times 100 is of the rows the rate is: a number
+    that multiplies or divides what is beside it, or adds nothing to it, says nothing of them."""
+    if formula.measure is not None:
+        return made[formula.measure]
+    if formula.left is None or formula.right is None or formula.op is None:
+        return _Number(_WRITTEN, ())
+    left, right = (_computed(x, made) for x in (formula.left, formula.right))
+    one, other = _constant(formula.left), _constant(formula.right)
+    if other is not None and (other != 0) == (formula.op in ("*", "/")):
+        return left
+    if one is not None and formula.op != "/" and (one != 0) == (formula.op == "*"):
+        return right
+    return _Number(_BY_FORMULA[formula.op], (left, right))
+
+
+def _constant(formula: FigureFormula) -> Decimal | None:
+    """The number a formula reading no figure is; None of any other, or of one over 0."""
+    if formula.number is not None:
+        return Decimal(str(formula.number))
+    if formula.left is None or formula.right is None:
+        return None
+    left, right = _constant(formula.left), _constant(formula.right)
+    if left is None or right is None or (formula.op == "/" and not right):
+        return None
+    match formula.op:
+        case "+":
+            return left + right
+        case "-":
+            return left - right
+        case "*":
+            return left * right
+    return left / right
+
+
+def _rate(derive: Derived) -> tuple[int, int | None, Decimal] | None:
+    """The places of the two figures a derived one is the ratio of, and what it is times; of
+    one figure times a number, that one alone. None of any other."""
+    if derive.formula is None:
+        ratio = derive.op == "ratio" and derive.other is not None
+        return (derive.of, derive.other, ONE) if ratio else None
+    if (read := _product(derive.formula)) is None:
+        return None
+    of, by, times = read
+    return (of[0], by[0] if by else None, times) if len(of) == 1 and len(by) < 2 else None
+
+
+def _product(formula: FigureFormula) -> tuple[list[int], list[int], Decimal] | None:
+    """A formula that multiplies and divides alone, as the figures above its line, those below
+    and the number it is times. None of any other."""
+    if formula.measure is not None:
+        return [formula.measure], [], ONE
+    if (number := _constant(formula)) is not None:
+        return [], [], number
+    if formula.left is None or formula.right is None or formula.op not in ("*", "/"):
+        return None
+    left, right = _product(formula.left), _product(formula.right)
+    if left is None or right is None or (formula.op == "/" and not right[2]):
+        return None
+    if formula.op == "/":
+        return left[0] + right[1], left[1] + right[0], left[2] / right[2]
+    return left[0] + right[0], left[1] + right[1], left[2] * right[2]
 
 
 def _figures(number: _Number | _Figure) -> list[_Figure]:
@@ -811,7 +883,11 @@ class _Reader:
             for m in d.measures:
                 if m.derive is not None:
                     of = (m.derive.of, m.derive.other)
-                    made.append(_Number(m.derive.op, tuple(made[i] for i in of if i is not None)))
+                    made.append(
+                        _computed(m.derive.formula, made)
+                        if m.derive.formula is not None
+                        else _Number(m.derive.op, tuple(made[i] for i in of if i is not None))
+                    )
                     continue
                 one = self.made(m, m.table or d.table, flags)
                 if isinstance(one, _Figure):
@@ -1201,14 +1277,18 @@ def _left(reader: _Reader, number: _Number | _Figure, said: list[_Said]) -> tupl
         if isinstance(x, _Figure):
             return empty(x)
         rates: Iterable[tuple[Decimal, Decimal]] = ()
-        if (two := _alike(x)) is not None and x.op != "sum":
+        if (two := _alike(x)) is not None and x.op not in ("sum", "product"):
             each = ([times for _, times in f.times if times] for f in two)
             rates = [(ONE, ONE)] if x.op == "difference" else itertools.product(*each)
         same = [found(two, _in(two, *rate)) for rate in dict.fromkeys(rates)] if two else []
-        return _any([empty(x), *same, _all([one(y) for y in x.of])])
+        return _any([empty(x), *same, _all([one(y) for y in x.of if _figures(y)])])
 
-    parts = (number,) if isinstance(number, _Figure) else number.of
-    return one(number), _any([one(x) for x in parts])
+    def parts(x: _Number | _Figure) -> Iterator[_Number | _Figure]:
+        for y in () if isinstance(x, _Figure) else x.of:
+            yield y
+            yield from parts(y)
+
+    return one(number), _any([one(x) for x in [*parts(number)] or [number]])
 
 
 def _in(two: tuple[_Figure, _Figure], times: Decimal, by: Decimal) -> Callable[[Kind], bool]:
@@ -1615,24 +1695,28 @@ def _all_of_both(
     """Whether every row a share counted is of both its figures, in each row of the answer
     (`rows`: its figures alone): by the numbers of the two; or, of a rate written as one
     average, by its own, the one a row of the numerator has, where it is not shown rounded."""
-    m, number = spec.measures[i], spec.measures[i].derive
+    derive = spec.measures[i].derive
+    read = (i, None, ONE) if derive is None else _rate(derive)
+    if read is None:
+        return False
+    of, over, scale = read
+    m = spec.measures[of]
+    made = reader.made(m, m.table or "")
     counted: list[tuple[str | None, str | None]]
-    if number is None:
-        share = _share(reader.made(m, m.table or ""))
+    if over is None:
+        share = _share(made)
         if m.decimals is not None or (share is not None and {*share[0].own} == {*share[1].own}):
             return False
-        counted = [(row[i], "1") for row in rows if row[i] is not None]
-    elif number.op == "ratio" and number.other is not None:
-        of = [spec.measures[k] for k in (number.of, number.other)]
-        share = _share(_Number("ratio", tuple(reader.made(x, x.table or "") for x in of)))
-        counted = [(row[number.of], row[number.other]) for row in rows]
+        counted = [(row[of], "1") for row in rows if row[of] is not None]
     else:
-        return False
+        other = spec.measures[over]
+        share = _share(_Number("ratio", (made, reader.made(other, other.table or ""))))
+        counted = [(row[of], row[over]) for row in rows]
     if share is None:
         return False
     times, by = (f.times[0][1] or ZERO for f in share)
     return (
-        times in (by, 100 * by)
+        times * scale in (by, 100 * by)
         and all(Decimal(a or 0) * by == Decimal(b or 0) * times for a, b in counted)
         and any(Decimal(b or 0) for _, b in counted)  # a group may have no such row
     )

@@ -3415,6 +3415,12 @@ def _calculated(measures: list[dict[str, Any]], held: Mapping[str, Any]) -> list
     def counts(m: dict[str, Any]) -> dict[str, Any]:
         return {k: v for k, v in m.items() if k not in ("label", "decimals", "stated") and v}
 
+    def moved(node: Any, places: Sequence[int], at: str = "") -> Any:
+        """What a figure is made of, each measure it reads by the place it now stands at."""
+        if isinstance(node, dict):
+            return {k: moved(v, places, k) for k, v in node.items()}
+        return places[node] if at in ("of", "other", "measure") else node
+
     out = [dict(m) for m in measures]
     for at, m in enumerate(measures):
         if "definition" not in m:
@@ -3430,7 +3436,7 @@ def _calculated(measures: list[dict[str, Any]], held: Mapping[str, Any]) -> list
         places: list[int] = []
         for f in figures:
             if made := f.get("derive"):
-                f["derive"] = made | {k: places[made[k]] for k in ("of", "other") if k in made}
+                f["derive"] = moved(made, places)
             else:
                 for name, value in rows.items():
                     if isinstance(value, list):

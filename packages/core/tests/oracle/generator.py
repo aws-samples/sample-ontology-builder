@@ -16,6 +16,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from fractions import Fraction
 from itertools import product
 from typing import Any, TypeVar
 
@@ -5326,7 +5327,31 @@ def _calculation(c: Chooser, kind: str) -> list[Measure]:
         logins = Measure(table=LOGINS, aggregation="count", label="접속")
         parts = [amount.model_copy(update=on(0.4)), logins]
     op = "difference" if kind == "difference" else "ratio"
-    return [*parts, Measure(label="값", derive=Derived(op=op, of=0, other=1))]
+    derive = _times_a_number(c, op) if c.chance(0.4) else Derived(op=op, of=0, other=1)
+    return [*parts, Measure(label="값", derive=derive)]
+
+
+def _times_a_number(c: Chooser, op: str) -> Derived:
+    """The ratio or the difference of two figures as a document may write it: a formula of
+    them, so many times over (a rate times 100), the number anywhere it scales the whole."""
+    one, other = FigureFormula(measure=0), FigureFormula(measure=1)
+
+    def by(sign: str, left: FigureFormula, right: FigureFormula) -> FigureFormula:
+        return FigureFormula(op=sign, left=left, right=right)
+
+    def number(value: float) -> FigureFormula:
+        return FigureFormula(number=value)
+
+    n = c.pick([100, 0.5, -1, 1])
+    if op == "ratio":
+        plain = by("/", one, other)
+        ways = [by("/", by("*", one, number(n)), other), by("/", one, by("/", other, number(n)))]
+    else:
+        plain = by("-", one, other)
+        ways = [by("-", by("*", one, number(n)), by("*", number(n), other))]
+    ways += [by("*", plain, number(n)), by("*", number(n), plain), by("/", plain, number(n))]
+    made = c.pick([*ways, by("+", ways[-1], number(0)), by("-", number(0), ways[-1])])
+    return Derived(op="formula", of=made.reads()[0], formula=made)
 
 
 def calculation_example(
@@ -5491,14 +5516,28 @@ def in_its_numbers(c: Chooser, w: World, figures: list[Measure]) -> list[Measure
             branch = {"when": when.model_dump(mode="json", exclude_defaults=True)}
             number = {"branches": [branch | {"then": {"number": 1}}], "otherwise": {"number": 0}}
             rate = Measure(table=PAY, aggregation="avg", label=figures[-1].label, filters=every)
-            return [
-                rate.model_copy(update={"expression": Expression.model_validate({"case": number})})
-            ]
+            rate = rate.model_copy(
+                update={"expression": Expression.model_validate({"case": number})}
+            )
+            return [rate, *_so_many_times(figures[-1])]
     written = [_in_its_number(c, w, m) for m in parts]
     if not any(written):
         return None
     made = [x or m for x, m in zip(written, parts, strict=True)]
     return [*made, *(m for m in figures if m.derive is not None)]
+
+
+def _so_many_times(share: Measure) -> list[Measure]:
+    """What a share is times, where it is a formula of its two figures: of the one figure that
+    is the share itself."""
+    from oracle.said_rows import formula_of
+
+    if share.derive is None or share.derive.formula is None:
+        return []
+    times = formula_of(share.derive.formula, (Fraction(1), Fraction(1)))
+    of = {"left": FigureFormula(measure=0), "right": FigureFormula(number=float(times))}
+    made = Derived(op="formula", of=0, formula=FigureFormula(op="*", **of))
+    return [Measure(label=share.label, derive=made)]
 
 
 # A concept people defined, by its word: said in the names of calculations and of figures.

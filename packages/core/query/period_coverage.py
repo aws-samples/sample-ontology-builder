@@ -222,10 +222,10 @@ def unheld(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec) -
         if place in kept:
             return whole.hold(quote, beside) or kept[place].hold(quote, beside)
         derive = measures[place].derive if 0 <= place < len(measures) else None
-        read = {derive.of, derive.other} - {None} - seen if derive is not None else set()
-        return derive is None or any(
-            held(n, quote, beside, seen | {place}) for n in read if n is not None
-        )
+        if derive is None:
+            return True
+        read = set(derive.reads()) - seen
+        return any(held(n, quote, beside, seen | {place}) for n in read)
 
     def lost(place: int, figure: Measure) -> bool:
         # The figures a definition is computed of are named by it, not by what is asked of it.

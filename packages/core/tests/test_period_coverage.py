@@ -1516,6 +1516,12 @@ def test_a_figure_made_of_others_holds_a_period_one_of_them_does():
     assert named(grade_g, every, RATE, made("rank", 2, None)) == ("3월 rank",)
     assert named(grade_g, every, RATE, made("rank", 3, None)) == ("3월 rank",)
     assert not named(grade_g, march, RATE, made("rank", 2, None))
+    # A number a formula makes of three, the last of them it reads March's.
+    a, b, c = ({"measure": i} for i in range(3))
+    formula = {"op": "+", "left": a, "right": {"op": "/", "left": b, "right": c}}
+    index = {"label": "3월 지수", "derive": {"op": "formula", "of": 0, "formula": formula}}
+    assert not named(grade_g, every, march, index)
+    assert named(grade_g, every, every, index) == ("3월 지수",)
 
 
 def test_a_period_held_some_other_way_than_by_dates_compared_is_held():
