@@ -1168,16 +1168,22 @@ _COLUMN_ALONE = Fault(
 
 def _column_alone(d: DocumentDefinition, reading: Reading) -> bool:
     """Whether a number is only the column its words are about, of a definition that says none
-    is computed: what they say of it (its sizes, its rows) is not in it."""
+    is computed: what they say of it (its sizes, its rows) is not in it. An aggregate is so
+    where the reading leaves some of the words out ("0 to 90, above 40 is worn", all of it
+    added up): "the average price of a stay" is one, whatever kind of statement it was kept
+    as, and so are words that say how often each one counts (`pair`)."""
     if any(figured(p) or (p.partial or {}).get("aggregation") for p in d.parts):
         return False
     if reading.figure is not None:
         return reading.figure.column is not None
-    if len(reading.measures) != 1:
+    own = own_words(d)
+    if len(reading.measures) != 1 or not any(
+        c.why != "part_of_a_name" and c.quote in own for c in reading.record.left_out
+    ):
         return False
     (only,) = reading.measures
     values = only.column is not None and only.aggregation not in ("count", "count_distinct")
-    return values and not only.filters
+    return values and not only.filters and reading.record.pair is None
 
 
 _FORMULA_APART = Fault(

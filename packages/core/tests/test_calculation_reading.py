@@ -362,6 +362,14 @@ def test_a_column_as_it_stands_is_no_figure_of_words_that_compute_none():
     some = total | {"filters": [rows("noise", ">", "2")]}
     said = definition("Heat", "Heat of the loud (above 2).")
     assert held(said, {"kind": "measures", "measures": [some]}).kind == "measures"
+    # An average the words name is one, whatever kind of statement it was kept as: nothing
+    # they say is left out of it, but a number of its name or a clause of a rule beside it.
+    mean = {"kind": "measures", "measures": [total | {"aggregation": "avg"}]}
+    assert held(definition("Usual heat", "The average heat of a check."), mean).kind == "measures"
+    named = mean | {"left_out": [left_out("Heat-2", "part_of_a_name")]}
+    assert (
+        held(definition("Usual heat", "The average Heat-2 of a check."), named).kind == "measures"
+    )
     # Words that say a number is computed may say it is one column's.
     for d in (
         definition("Heat", words, kind="metric"),

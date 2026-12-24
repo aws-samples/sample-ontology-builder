@@ -50,6 +50,7 @@ def example():
     d = DocumentDefinition(
         word=word,
         meaning=held.words,
+        kind="metric",
         document_id="guide",
         calculation=ReadCalculation(held=held.model_dump(mode="json")),
     )
@@ -260,6 +261,32 @@ def test_readings_must_agree_on_grain_and_quote():
             record(quote), quote=quote if not quote.startswith("Fabricated") else QUOTE
         )
         assert d.calculation.held is None and d.calculation.why == "pair_unverified"
+
+
+def test_an_average_counted_once_a_group_is_read_of_words_kept_as_no_figure():
+    """A reading of a document keeps some figures as definitions: what they say of how often
+    each one counts is of an average, never one column as it stands."""
+    from test_calculation_reading import Writes
+
+    from core.query.document_calculation import read
+
+    view, original, _ = example()
+    d = original.model_copy(
+        update={"calculation": None, "quotes": [QUOTE], "kind": "definition", "formula": ""}
+    )
+    asks = Writes(record(), record() | {"repeat_weight": "unchanged"})
+    found = read(asks, "m", view, d, [], "catalog")
+    assert found.held is not None and found.pair is not None
+    # What is said of its sizes beside that is read past, and makes it no column alone.
+    d = d.model_copy(update={"quotes": [QUOTE, "Above 40 is dear."]})
+    dear = record() | {"left_out": [{"quote": "Above 40 is dear.", "why": "note"}]}
+    asks = Writes(dear, dear | {"repeat_weight": "unchanged"})
+    found = read(asks, "m", view, d, [], "catalog")
+    assert found.held is not None and found.pair is not None
+    # An average of a column those words are left out of is that column as it stands.
+    alone = {k: v for k, v in dear.items() if k != "pair"}
+    found = read(Writes(*[alone] * 4), "m", view, d, [], "catalog")
+    assert found.held is None and found.why == "column"
 
 
 def test_pair_replay_and_other_requests():
