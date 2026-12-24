@@ -329,10 +329,6 @@ NAMING = [
     saying("뜻", meaning="상태가 paid인 결제. CARD_GRADE와는 상관없다"),
     saying("식", formula="식 = sum(amount) * card_grade"),
     saying("card_grade 결제"),
-    saying(
-        "번역",
-        i18n={"en": TextForm(description="Paid, of any card_grade", origin="generated", basis="b")},
-    ),
 ]
 
 
@@ -351,8 +347,59 @@ def test_one_whose_words_name_a_column_kept_from_them_is_left_out_whatever_it_wa
     assert reading([], taken).snapshot("p", scope=SCOPE).terms == []
 
 
+def translated(word: str, said: str) -> DocumentDefinition:
+    form = TextForm(label=said, description=said, origin="generated", basis="b")
+    return saying(word, i18n={"en": form})
+
+
+@pytest.mark.parametrize(
+    "theirs, held",
+    [
+        # A word of a sentence, and a column of the members' alone.
+        (True, saying("등급 말", meaning="상태가 paid인 결제. 한 단계(tier)씩 센다")),
+        (True, saying("TIER 결제", meaning="Paid, whatever the Tier. A tier is 5%")),
+        (True, translated("번역", "Paid, of any card_grade")),
+        # No word of a sentence: by the catalog's spelling, by the text's, with its table.
+        (False, saying("포인트 말", meaning="상태가 paid인 결제. POINTSUM은 보지 않는다")),
+        (False, saying("합 말", meaning="상태가 paid인 결제. netTotal은 보지 않는다")),
+        (False, saying("표와 함께", meaning="Paid, whatever club.member.tier says")),
+        # The payments' own column is what a word said of them is, whatever word it is.
+        (False, saying("비고 말", meaning="상태가 paid인 결제. note는 보지 않는다")),
+        # What no structure says: the words beside it, a formula's names, words alone.
+        (False, beside("곁말", "mostly of a low tier")),
+        (False, saying("식", formula="식 = amount * tier")),
+        (False, saying("말뿐", structure=None, read_as_words=True, named=[(PAYMENT, "amount")],
+                       meaning="amount를 tier로 나눈 것")),
+    ],
+    ids=lambda x: getattr(x, "word", None),
+)  # fmt: skip
+def test_a_word_of_a_sentence_is_no_column_of_a_table_its_structure_does_not_read(theirs, held):
+    """2026-12-25: "불합격 수량(Rejected Quantity)이 발주 수량의 5%를 넘는", read whole to the
+    order lines, left a buyer whose view held no stock: `quantity` is the stock's."""
+    whole = knowledge()
+    whole.tables[0].columns.append(ColumnKnowledge(name="note", type="string"))
+    whole.tables[1].columns += [
+        ColumnKnowledge(name=name, type="string") for name in ("PointSum", "nettotal")
+    ]
+    scope = replace(SCOPE, denied_columns=SCOPE.denied_columns | {f"{PAYMENT}.note"})
+    assert words(reading([held], whole).snapshot("p", scope=scope)) == (
+        {held.word} if theirs else set()
+    )
+    assert words(reading([held], whole).snapshot("p", scope=EVERYTHING)) == {held.word}
+
+
+def test_a_view_that_does_not_say_what_it_leaves_out_holds_no_definition(runner):
+    view = runner.snapshot("p", scope=SCOPE)
+    assert within_view(view, OPEN)
+    view._columns_kept = None
+    assert not within_view(view, OPEN)
+    # The whole knowledge leaves nothing out.
+    assert within_view(knowledge(), OPEN)
+
+
 def test_a_field_of_a_column_kept_from_them_is_named_where_a_formula_is_written_of_it():
-    """A field's key is as often a word of any sentence: "the total of the day", "Status"."""
+    """A field's key is as often a word of any sentence: "the total of the day", "Status". It
+    is one too in the words beside a structure."""
     fields = [JsonField(path=[key], kind="number", seen=1) for key in ("total", "pts")]
     whole = knowledge()
     whole.tables[0].columns.append(ColumnKnowledge(name="card", type="string", json_fields=fields))
@@ -364,9 +411,10 @@ def test_a_field_of_a_column_kept_from_them_is_named_where_a_formula_is_written_
         saying("점수", formula="점수 = amount * pts"),
         saying("합", formula="합 = 0.5 * (amount + total)"),
         saying("카드", meaning="As the card says"),
+        beside("보류", "usually with pts above 500"),
     ]
     assert words(reading(held, whole).snapshot("p", scope=scope)) == {"평균"}
-    assert len(words(reading(held, whole).snapshot("p", scope=EVERYTHING))) == 4
+    assert len(words(reading(held, whole).snapshot("p", scope=EVERYTHING))) == 5
 
 
 def counting(word: str, column: str, **more) -> DocumentDefinition:

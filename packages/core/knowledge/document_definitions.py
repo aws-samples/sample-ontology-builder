@@ -919,8 +919,11 @@ def _rules_told(
 class ColumnsKept(NamedTuple):
     """The columns a person's view leaves out, as a document may speak of them."""
 
-    # What they are called (casefolded), and none of those the person sees is.
-    names: frozenset[str]
+    # What they are called (casefolded), and none of those the person sees is: the tables
+    # that have each, by id, with their own names.
+    names: Mapping[str, Mapping[str, str]]
+    # Of those, the ones the catalog writes as no word of a sentence is (_CODED).
+    coded: frozenset[str]
     # The fields of those of JSON, by their own keys: a name where a formula is written of
     # it, for a sentence says such words too (total, status, communication).
     fields: frozenset[str]
@@ -935,12 +938,14 @@ def columns_kept(whole: KnowledgeSnapshot, seen: KnowledgeSnapshot) -> ColumnsKe
     theirs = _columns(seen).keys() | _field_keys(seen).keys()
     places = {(t.id, c.name) for t in seen.tables for c in t.columns}
 
-    def none_of_theirs(called: Mapping[str, Sequence[tuple[str, str]]]) -> frozenset[str]:
-        return frozenset(n for n, at in called.items() if len(at) <= 3 and n not in theirs)
+    def none_of_theirs(called: Mapping[str, Sequence[tuple[str, str]]]) -> list[str]:
+        return [n for n, at in called.items() if len(at) <= 3 and n not in theirs]
 
+    names, tables = none_of_theirs(columns), {t.id: t.name.casefold() for t in whole.tables}
     return ColumnsKept(
-        none_of_theirs(columns),
-        none_of_theirs(fields),
+        {n: {table: tables[table] for table, _ in columns[n]} for n in names},
+        frozenset(n for n in names if any(_CODED.search(c) for _, c in columns[n])),
+        frozenset(none_of_theirs(fields)),
         frozenset(
             (t.id, c.name)
             for t in whole.tables
@@ -962,18 +967,46 @@ def _field_keys(snapshot: KnowledgeSnapshot) -> dict[str, list[tuple[str, str]]]
     return found
 
 
+# A name as no word of a sentence is written: fee_amt, st2, EntropyVal. STATUS is one too.
+_CODED = re.compile(r"_|\d|[a-z][A-Z]")
+# A column written with its table (visits.site), a name before each dot and after it.
+_WITH_ITS_TABLE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\.(?=([A-Za-z_][A-Za-z0-9_]{2,}))")
+
+
 def _names_kept(kept: ColumnsKept, d: DocumentDefinition) -> bool:
     """Whether the words a person given `d` reads of it name a column kept from them: its
-    word, its meaning, its formula, and what stands beside its structure."""
+    word, its meaning, its formula, and what stands beside its structure. Its translations
+    are given to no question.
+
+    A structure says what the words mean, but for its formula's names and the words beside it
+    (left_out): each of those may be any column's name, or a JSON field's. Of the rest a word
+    is a column's name where the structure reads the table that has it, or where it can be
+    nothing else (_CODED, visits.site): "a rejected quantity over 5% of that ordered" says
+    nothing of the `quantity` of the stock (2026-12-25). In words no structure says, any
+    column's name may be what they are read of."""
+    stated = "\n".join([d.word, d.meaning, d.formula])
+    written = {n.casefold() for node in read_formula(d.formula) for n in node.names()}
     beside = [str(p.get("words") or "") for p in (d.structure or {}).get("left_out") or []]
-    forms = [x for f in d.i18n.values() for x in (f.label, f.description)]
-    said = FORMULA_NAME.findall("\n".join([d.word, d.meaning, d.formula, *beside, *forms]))
-    if not kept.names.isdisjoint(m.casefold() for m in said):
+    unsaid = written | {m.casefold() for w in beside for m in FORMULA_NAME.findall(w)}
+    if not unsaid.isdisjoint(kept.names) or not unsaid.isdisjoint(kept.fields):
         return True
-    if not d.formula or not kept.fields:
-        return False
-    written = (n.casefold() for node in read_formula(d.formula) for n in node.names())
-    return not kept.fields.isdisjoint(written)
+    said = [
+        (m, kept.names[m.casefold()])
+        for m in FORMULA_NAME.findall(stated)
+        if m.casefold() in kept.names
+    ]
+    if not d.structure:
+        return bool(said)
+    read = {table for table, _, _ in _read_by(d.structure)}
+    read |= {str(r.get("rows")) for r in d.structure.get("reads") or []}
+    with_table = {(a.casefold(), b.casefold()) for a, b in _WITH_ITS_TABLE.findall(stated)}
+    return any(
+        _CODED.search(m)
+        or m.casefold() in kept.coded
+        or not read.isdisjoint(tables)
+        or any((name, m.casefold()) in with_table for name in tables.values())
+        for m, tables in said
+    )
 
 
 def _read_by(part: Any, table: str = "") -> Iterator[tuple[str, str | None, bool]]:
@@ -1013,7 +1046,10 @@ def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> 
     structure stand the words that are no part of it ("usually with a fee_amt above 500")."""
     from core.knowledge.json_columns import field_names
 
-    kept: ColumnsKept = snapshot._columns_kept or ColumnsKept(*[frozenset()] * 3)
+    kept: ColumnsKept | None = snapshot._columns_kept
+    if kept is None and snapshot._scoped:
+        return False  # a view that does not say what it leaves out
+    kept = kept or ColumnsKept({}, frozenset(), frozenset(), frozenset())
     if _names_kept(kept, definition):
         return False
     tables = {t.id: t for t in snapshot.tables}
