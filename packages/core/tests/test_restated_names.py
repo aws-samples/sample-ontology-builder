@@ -138,8 +138,8 @@ def test_figures_of_the_same_rows_are_all_of_the_term():
 @pytest.mark.parametrize(
     ("over", "under", "answer"),
     [
-        # Every figure is called a repair, or the one of all there are, which the rest are
-        # counted over: of those done, 2 of 6 are reworks.
+        # All there are, which the rest are counted over, are called repairs: of those done, 2
+        # of 6 are reworks.
         ("재작업한 수리", "전체 수리", 1 / 3),
         ("재작업", "전체 수리", 1 / 3),
         # One of some of them is, or none: the document may call a repair what it counts by
@@ -197,6 +197,56 @@ def test_rows_chosen_by_a_condition_are_not_all_there_are_to_count_over():
         assert figure(view, spec(ref(rate), **asked), question) == answer
 
 
+@pytest.mark.parametrize(
+    ("over", "under"),
+    [("긴 수리", "수리 건수"), ("긴 수리", "전체 수리"), ("긴 것", "수리"), ("a", "b")],
+)
+def test_a_condition_every_figure_has_may_be_what_the_document_calls_so(over, under):
+    """The document's repairs are those of oil, 2 of 4 of them of 5 hours or more, the person's
+    those done, 1 of 6: 1 of 3, of both, is the number of neither, whichever are called so."""
+    long = definition(
+        "a6", "수리 장시간비율", count(over, OIL, cond("hours", ">=", "5")), count(under, OIL)
+    )
+    view, said = world(long, terms=of_term(DONE, name="수리")), {"used_terms": ["수리"]}
+    question = "수리 장시간비율은?"
+    for asked in (spec(ref(long), **said), spec(ref(long, **said))):
+        assert told(view, asked, question) == told(view, asked, "그 값은?") == NAME
+    assert figure(view, spec(ref(long), filters=[DONE], **said), question) == 1 / 3
+    assert figure(view, spec(ref(long)), question) == 0.5
+
+
+@pytest.mark.parametrize(
+    ("under", "answer"),
+    [
+        # The count the document calls repairs is of those of oil, not the person's, the done.
+        (count("수리 건수", OIL), NAME),
+        # What more it says may be what it is counted by, and a condition of the person's own
+        # column says no other rows than theirs: 8 hours over 3, and 6 of those done.
+        (count("오일 수리 건수", OIL), 8 / 3),
+        (count("수리 건수", cond("status", "in", ["done", "open"])), 17 / 6),
+        (count("수리 건수"), 17 / 6),
+    ],
+)
+def test_a_figure_of_the_same_rows_called_by_the_term_alone_says_which_they_are(under, answer):
+    """The hours for each repair, both of the same rows."""
+    per = definition("a7", "수리당 시간", hours("시간", *under["filters"]), under)
+    view, said = world(per, terms=of_term(DONE, name="수리")), {"used_terms": ["수리"]}
+    for asked in (spec(ref(per), **said), spec(ref(per, **said))):
+        found = figure(view, asked, "수리당 시간은?")
+        assert found == (answer if answer == NAME else pytest.approx(answer))
+
+
+def test_rows_called_by_the_term_alone_are_the_documents_among_all_there_are_too():
+    """The document's "수리 건수", those of oil, over the "전체 수리": all are of the person's
+    word, but the first are what the document means by it."""
+    said, question = {"used_terms": ["수리"]}, "수리 비중은?"
+    for over, answer in (("수리 건수", NAME), ("오일 수리 건수", 3 / 6)):
+        share = definition("a6", "수리 비중", count(over, OIL), count("전체 수리"))
+        view = world(share, terms=of_term(DONE, name="수리"))
+        for asked in (spec(ref(share), **said), spec(ref(share, **said))):
+            assert figure(view, asked, question) == answer
+
+
 @pytest.mark.parametrize("label", ["재작업률", "재작업 비중", "비율"])
 @pytest.mark.parametrize("most", [1, 100])
 def test_a_rate_written_as_one_average_says_of_which_rows_the_term_is_by_no_label(label, most):
@@ -230,9 +280,15 @@ def test_one_figure_called_by_the_term_alone_and_counted_by_another_column_is_as
         assert told(view, asked, question) == NAME
         assert told(view, asked, "그 값은?") == NAME
     assert figure(view, spec(ref(WORKS), **SAID, filters=[LONG]), question) == 1
-    # What more a name says may be what the document counts by.
-    tyres = definition("a1", "타이어 재작업 건수", count("n", TYRE))
-    assert figure(world(tyres, terms=of_term(LONG)), spec(ref(tyres), **SAID), question) == 4
+    # What more a name says may be what the document counts by. Its figure's label is one.
+    for name, label, answer in (
+        ("타이어 재작업 건수", "n", 4),
+        ("재작업 지표", "n", 4),
+        ("재작업 지표", "재작업 건수", NAME),
+    ):
+        tyres = definition("a1", name, count(label, TYRE))
+        view = world(tyres, terms=of_term(LONG))
+        assert figure(view, spec(ref(tyres), **SAID), f"{name}는?") == answer
 
 
 @pytest.mark.parametrize(

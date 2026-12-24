@@ -23,12 +23,11 @@ average of 1 where reworked, else 0, is the count of the reworked over the count
    and stays. Where none does, the calculation does not say what the person defined: it may be
    what the document counts by another column ("신규 고객 비율", by the day they joined), and it
    is sent back, unless a condition written beside it holds them to its rows. It narrows, as
-   any condition does,
-   - where the document calls the rows so: by the label of each figure, or of one that counts
-     all there are ("고객", no test account, of "고객당 반품액" over the "고객 수"), and not by
-     the definition's own name in it;
-   - where the figures count no rows apart, unless the one there is goes by the term alone
-     ("신규 고객 수", by the day they joined: both conditions would give neither's number).
+   any condition does, where the figures count no rows apart, or one that counts all there are
+   is called by it, outside of the definition's name ("고객", no test account, of "고객당
+   반품액" over the "고객 수"): a condition it had might be what the document means by the word.
+   But where a figure is called by the term alone and counted by other columns ("신규 고객 수",
+   by the day they joined), both conditions would give the number of neither.
    All by the names a definition and a term go by, in any language, and no other words. Said
    outside of the name too, a term is of the figure beside that is called by it, or held to it
    ("the rework rate, and the hours of a rework"), and the definition reads it by its name
@@ -912,6 +911,11 @@ class _Reader:
         """Whether `said` reads a column the figures are told apart by."""
         return any(_meet(_columns(self.every([said], f.start)), _columns(f.apart)) for f in figures)
 
+    def _read_with(self, said: _Said, f: _Figure) -> bool:
+        """Whether `said` reads a column a figure's rows are chosen by."""
+        by = _columns([*f.own, *(rows for rows, _ in f.times)])
+        return _meet(_columns(self.every([said], f.start)), by)
+
     def counted_already(self, said: _Said, own: Sequence[Rows], start: str) -> bool:
         """Whether every row counted on `own` is of `said`."""
         rows = self.every([said], start)
@@ -954,17 +958,17 @@ class _Reader:
         within = self._within(said, figures)
         if any(within):
             return "all" if all(within) else "some"
-        if any(f.apart for f in figures):
-            # Of what the document calls so: every figure, or all there are to count over.
-            called = [f for f in figures if names.labelled(f.label, term, d)]
-            its = len(called) == len(figures) or any(f.every for f in called)
-        else:
-            # One figure called by the concept and no more, and counted by other columns, is
-            # what the document calls so, and the person does not.
-            [f, *others] = figures
-            by = _columns([*f.own, *(rows for rows, _ in f.times)])
-            its = bool(others) or f.every or not names.is_of(d, term)
-            its = its or _meet(_columns(self.every([said], f.start)), by)
+        # Rows chosen by other columns and called by the concept alone are what the document
+        # calls so, and the person does not. All there are, called so, are of the person's; any
+        # condition else of a figure called so might be what the document means by the word.
+        its = not any(
+            names.is_of(f.label, term, d if len(figures) == 1 else None)
+            and not (f.every or self._read_with(said, f))
+            for f in figures
+        ) and (
+            not any(f.apart for f in figures)
+            or any(f.every and names.labelled(f.label, term, d) for f in figures)
+        )
         return "none" if its or all(self._within(said, figures, beside)) else "either"
 
     # In words.
@@ -1334,9 +1338,11 @@ class NamesSaid:
         names = [*self._names[d.id], *self._named.get(d.id, ())]
         return any(_says(name, _words(term)) for name in names)
 
-    def is_of(self, d: HeldDefinition, term: TermKnowledge) -> bool:
-        """Whether a name of `d` is `term` itself, with no more than a count's ending."""
-        forms = [form for name in self._names[d.id] for form in word_forms(name)]
+    def is_of(self, label: str, term: TermKnowledge, d: HeldDefinition | None) -> bool:
+        """Whether a figure's label, or a name of the definition it is all of (`d`), is `term`
+        itself, with no more than a count's ending."""
+        names = [label, *(self._names[d.id] if d is not None else ())]
+        forms = [form for name in names for form in word_forms(name)]
         return any(named(word, form) for word in _words(term) for form in forms)
 
     def labelled(self, label: str, term: TermKnowledge, d: HeldDefinition | None = None) -> bool:
