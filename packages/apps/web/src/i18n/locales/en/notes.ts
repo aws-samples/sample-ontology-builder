@@ -78,8 +78,7 @@ export default {
     no_time: '{{measure}} has no time to read a period by.',
     own_date: '{{measure}}: counted the rows whose {{column}} falls in the period.',
     dated_by: '{{measure}}: computed from the rows whose {{column}} is {{days}}.',
-    undated:
-      '{{measure}}: computed from the rows of every date, not only those of the period asked.',
+    undated: '{{measure}}: computed with no condition on a date.',
     event_period:
       '{{measure}}: a value of a table of events is counted as what happened over the period only; no metric counts it as {{sense}}.',
     state_newest:
@@ -236,6 +235,8 @@ export default {
     covered_until: 'The data goes up to {{newest}}: these are the values of {{start}}–{{newest}}.',
     unstated:
       'The period could not be read as days the question states. Ask again with the year (July 2026) or as last month, the last 7 days.',
+    unheld:
+      'Not answered as a structured query: it could not be confirmed that only the rows of the period asked ({{words}}) would be counted. Ask again with the date to count by.',
     read_back:
       '{{measures}}: {{start}}–{{end}}, before the period asked, was read to compute it. Only the period asked is shown.',
     snapshot_last: '{{table}} is a daily snapshot: counts are read on the last day of {{each}}.',

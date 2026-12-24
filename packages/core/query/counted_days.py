@@ -39,6 +39,11 @@ def asked_on(day: date | None) -> Iterator[None]:
         _asked_on.reset(token)
 
 
+def asked_day() -> date | None:
+    """The day this question is asked on; None when no one said which it is."""
+    return _asked_on.get()
+
+
 def day_written(value: str) -> date | None:
     """The calendar day a condition's value writes (2026-09-24, 20260924, with a time
     after it or not); None for any other value."""

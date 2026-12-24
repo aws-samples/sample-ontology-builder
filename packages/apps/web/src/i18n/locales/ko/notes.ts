@@ -85,7 +85,7 @@ export default {
     no_time: '{{measure}}에는 기간을 읽을 시간이 없습니다.',
     own_date: '{{measure}}: {{column}}이(가) 기간 안인 행을 셌습니다.',
     dated_by: '{{measure}}: {{column}}이(가) {{days}}인 행으로 계산했습니다.',
-    undated: '{{measure}}: 질문의 기간을 걸지 않고 모든 날짜의 행으로 계산했습니다.',
+    undated: '{{measure}}: 날짜 조건 없이 계산했습니다.',
     event_period:
       '{{measure}}: 일어난 일을 담은 표의 값이라 기간 동안 일어난 것으로만 셉니다. {{sense}} 기준으로 센 지표는 없습니다.',
     state_newest:
@@ -233,6 +233,8 @@ export default {
     covered_until: '데이터가 {{newest}}까지만 있어 {{start}}~{{newest}}의 값입니다.',
     unstated:
       '질문의 기간을 질문이 말한 날짜로 읽지 못했습니다. 연도를 넣은 날짜(2026년 7월)나 지난달·최근 7일처럼 다시 물어 주세요.',
+    unheld:
+      '질문이 말한 기간({{words}})의 행만 세는 계산인지 확인하지 못해, 구조화 질의로는 답하지 않았습니다. 어느 날짜를 기준으로 셀지 함께 물어 주세요.',
     read_back:
       '{{measures}}: 질문 기간 앞의 {{start}}~{{end}}도 읽어 계산했습니다. 보이는 행은 질문 기간의 것뿐입니다.',
     snapshot_last:

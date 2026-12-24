@@ -105,7 +105,7 @@ KO = {
     "sense.current_rows": "{measure}: 날짜로 나뉘지 않는 표라 지금 있는 행으로 셌습니다.",
     "sense.own_date": "{measure}: {column}이(가) 기간 안인 행을 셌습니다.",
     "sense.dated_by": "{measure}: {column}이(가) {days}인 행으로 계산했습니다.",
-    "sense.undated": "{measure}: 질문의 기간을 걸지 않고 모든 날짜의 행으로 계산했습니다.",
+    "sense.undated": "{measure}: 날짜 조건 없이 계산했습니다.",
     "sense.state_newest": (
         "{measure}: 조건이나 기준을 그날 상태로 읽을 표({table})가 행마다 그 행의 날과 이어지지 "
         "않아 최신일의 상태로만 읽힙니다. 그날 상태 기준으로 셀 수 없습니다."
@@ -704,6 +704,10 @@ KO = {
     "period.unstated": (
         "질문의 기간을 질문이 말한 날짜로 읽지 못했습니다. 연도를 넣은 날짜(2026년 7월)나 "
         "지난달·최근 7일처럼 다시 물어 주세요."
+    ),
+    "period.unheld": (
+        "질문이 말한 기간({words})의 행만 세는 계산인지 확인하지 못해, 구조화 질의로는 답하지 "
+        "않았습니다. 어느 날짜를 기준으로 셀지 함께 물어 주세요."
     ),
     "period.covered_until": "데이터가 {newest}까지만 있어 {start}~{newest}의 값입니다.",
     "period.read_back": (

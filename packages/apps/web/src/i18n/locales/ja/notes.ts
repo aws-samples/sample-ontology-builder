@@ -77,7 +77,7 @@ export default {
     no_time: '{{measure}}には期間を読む時間がありません。',
     own_date: '{{measure}}：{{column}}が期間内の行を数えました。',
     dated_by: '{{measure}}：{{column}}が{{days}}の行で計算しました。',
-    undated: '{{measure}}：質問の期間で絞らず、すべての日付の行で計算しました。',
+    undated: '{{measure}}：日付の条件なしで計算しました。',
     event_period:
       '{{measure}}：出来事を持つ表の値なので、期間中に起きたこととしてのみ数えます。{{sense}}の基準で数えた指標はありません。',
     state_newest:
@@ -226,6 +226,8 @@ export default {
     covered_until: 'データは{{newest}}までのため、{{start}}〜{{newest}}の値です。',
     unstated:
       '質問の期間を質問が述べた日付として読めませんでした。年を入れた日付(2026年7月)か、先月・直近7日のように聞き直してください。',
+    unheld:
+      '質問が述べた期間（{{words}}）の行だけを数える計算かどうか確認できなかったため、構造化クエリでは回答しませんでした。どの日付で数えるかも合わせて聞いてください。',
     read_back:
       '{{measures}}：質問期間の前の{{start}}〜{{end}}も読んで計算しました。表示する行は質問期間のものだけです。',
     snapshot_last:

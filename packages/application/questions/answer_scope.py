@@ -690,6 +690,7 @@ COMPUTED_NOTES = frozenset(
         "period.relative",
         "period.data_year",  # the year a period said without one was read in
         "period.unstated",  # names nothing
+        "period.unheld",  # the question's own words of a period
         "period.covered_until",
         "period.read_back",
         "across.axis",
