@@ -51,6 +51,9 @@ def built_on(
     if not lacking and not figures:
         return {}
     said = definitions_said(snapshot, [*lacking, *figures], as_written=True)
+    coded = {
+        (c["table"], c["column"]) for d in found for c in (d.structure or {}).get("code_labels", [])
+    }
     view: KnowledgeSnapshot | None = None
     built: dict[int, list[str]] = {}
     for i, d in enumerate(found):
@@ -61,11 +64,18 @@ def built_on(
         if not names:
             continue
         view = view or with_field_columns(snapshot)
+        # Of codes the documents name, only a number made of parts was put to a column for its
+        # nearness: what else its words name is why such rows are called so.
+        codes = not read.comparisons and {(c.table, c.column) for c in _each(read)} <= coded
         apart = [
             name
             for name in names
             if not _held_by_a_column(view, read, lacking.get(name) or figures[name])
-            and (name in lacking or _over_rows(snapshot, read, figures[name]))
+            and (
+                _over_rows(snapshot, read, figures[name])
+                if name in figures
+                else not codes or any(_made_of_parts(d) for d in lacking[name])
+            )
         ]
         if apart:
             built[i] = apart
@@ -139,6 +149,13 @@ def _not_held(d: DocumentDefinition) -> bool:
         or bool(whats & {"condition", "computation"})
         or bool(read.unmapped and not whats)
     )
+
+
+def _made_of_parts(d: DocumentDefinition) -> bool:
+    """Whether a definition says how a number is made: by its formula, or by what its reading
+    left out as a computation."""
+    read = StructuredDefinition.model_validate(d.structure or d.partial or {"mapped": False})
+    return bool(d.formula) or any(p.what == "computation" for p in read.left_out)
 
 
 def _over_rows(

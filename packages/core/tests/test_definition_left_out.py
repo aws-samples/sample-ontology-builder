@@ -26,6 +26,7 @@ from core.knowledge.definition_structure import (
     tool_spec,
 )
 from core.knowledge.document_definitions import DocumentDefinition
+from core.knowledge.model import ValueLabel
 from core.query.definition_choice import _adopted_calculation, document_term
 
 ROOMS, GUESTS = "stay.rooms", "stay.guests"
@@ -108,6 +109,28 @@ def test_what_the_rows_of_a_value_are_usually_like_is_no_condition_of_the_word_t
     assert not whole("North wing", {**COUNTED, "conditions": [of("view", "No")]} | usual).mapped
     # Beside a list of codes, each is told by its code.
     assert whole("Room views", LISTED | usual).mapped
+
+
+def test_a_words_code_is_named_as_the_catalog_calls_it():
+    """What is said of the rows of a code its word names is what those are usually like."""
+    [rooms, guests] = KNOWN.tables
+    called = [
+        c.model_copy(update={"value_labels": {"High": ValueLabel(meaning="Top floor")}})
+        if c.name == "floor"
+        else c
+        for c in rooms.columns
+    ]
+    known = KNOWN.model_copy(
+        update={"tables": [rooms.model_copy(update={"columns": called}), guests]}
+    )
+    wrote = COUNTED | {
+        "conditions": [of("floor", "High")],
+        "left_out": [left("they are quiet", "usual")],
+    }
+    read = RecordedDefinition.model_validate(wrote)
+    assert settled(known, "Top floors", read).mapped
+    for word, on in (("Top floors", KNOWN), ("Upper rooms", known), ("Stop floor", known)):
+        assert not settled(on, word, read).mapped
 
 
 def test_a_value_the_column_does_not_hold_keeps_the_others_names():
@@ -302,6 +325,42 @@ def test_a_definition_is_read_onto_a_field_of_a_json_column():
     assert read(Reader(king)).mapped
     unknown = read(Reader({**COUNTED, "conditions": [of("extras.bed.colour", "Red")]}))
     assert not unknown.mapped and "extras.bed.colour" in unknown.unmapped[0]
+
+
+def test_a_column_defined_by_its_own_name_holds_whatever_is_said_of_it():
+    """A data dictionary's "score: ..., of a cancelled stay the last one given" tells no rows
+    apart, whatever a reader calls it; said of a word, it may."""
+    said = {"left_out": [left("of a cancelled stay the last one given", "condition")]}
+    held = {"table": ROOMS, "column": "score"}
+    reader = Reader(held | said)
+    assert read(reader, "Score").mapped and len(reader.sent) == 1
+    assert read(reader, "Score").left_out
+    assert not whole("Guest score", held | said).mapped
+    for more in ({"aggregation": "sum"}, {"conditions": [of("floor", "High")]}):
+        assert not whole("score", held | more | said).mapped
+    # The classes its numbers are put in are not what it holds.
+    assert not whole("score", held | {"left_out": [left("below 3 is poor", "other_class")]}).mapped
+
+
+def test_what_a_columns_codes_are_called_is_shown_beside_them():
+    """A person's sentence is read on the catalog as it was shown before."""
+    [rooms, guests] = KNOWN.tables
+    named = [
+        c.model_copy(update={"value_labels": {"Blue": ValueLabel(meaning="Regular guest")}})
+        if c.name == "rank"
+        else c
+        for c in guests.columns
+    ]
+    known = KNOWN.model_copy(
+        update={"tables": [rooms, guests.model_copy(update={"columns": named})]}
+    )
+    reader = Reader(SEA)
+    read(reader, known=known)
+    shown = json.loads(reader.sent[0]["system"][2]["text"])
+    [rank] = [c for t in shown["tables"] for c in t["columns"] if c["name"] == "rank"]
+    assert rank["value_labels"] == {"Blue": "Regular guest"} and rank["values"] == ["Gold", "Blue"]
+    assert sum("value_labels" in c for t in shown["tables"] for c in t["columns"]) == 1
+    assert "value_labels" not in catalog_text(known, [ROOMS, GUESTS])
 
 
 def test_a_persons_sentence_is_read_as_it_was():

@@ -8,7 +8,7 @@ here by code, never by a model.
 """
 
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from core.documents.model import DocumentAnalysis
 from core.knowledge.definition_structure import (
@@ -33,6 +33,11 @@ def of_their_lists(
     holds it. None for one read so already, nor for one the document counts by a limit of its
     own: what the value means is the document's to say."""
     at = {(word(d.word), prose(d.meaning)): i for i, d in enumerate(found) if d.word}
+    # What the documents call each code of a column: two columns' may be called alike.
+    called: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for d in found:
+        for c in (d.structure or {}).get("code_labels", []):
+            called[c["table"], c["column"], word(c["value"])].add(word(c["label"]))
     lists: dict[int, list[DocumentDefinition]] = defaultdict(list)
     read: dict[int, StructuredDefinition] = {}
     for s in analysis.statements:
@@ -44,7 +49,7 @@ def of_their_lists(
         code = _code(next(naming, None), d.word)
         if code is None or i in read or metrics_named(snapshot, d.word):
             pass
-        elif (now := _as_code(d, code)) is not None:
+        elif (now := _as_code(d, code, called)) is not None:
             read[i] = now
         if len(d.items) > 1:
             before.append(d)
@@ -64,9 +69,11 @@ def _code(listed: DocumentDefinition | None, written: str) -> CodeLabel | None:
     return next(iter(codes.values())) if len(codes) == 1 else None
 
 
-def _as_code(d: DocumentDefinition, code: CodeLabel) -> StructuredDefinition | None:
+def _as_code(
+    d: DocumentDefinition, code: CodeLabel, called: Mapping[tuple[str, str, str], set[str]]
+) -> StructuredDefinition | None:
     """The definition of a value read as the rows of its code; None where it is (of_their_lists)
-    or where it is read by more than a value called so."""
+    or where it is read by more than a value called so (`called`: by the documents)."""
     if d.terms or d.formula:
         return None
     if d.structure is None:
@@ -92,7 +99,12 @@ def _as_code(d: DocumentDefinition, code: CodeLabel) -> StructuredDefinition | N
         or read.reads
         or len({(table, column) for table, column, _ in named}) != 1
         or named[0][:2] == (code.table, code.column)
-        or any(value not in (word(code.value), word(code.label)) for *_, value in named)
+        or any(
+            {value, *called.get((table, column, value), ())}.isdisjoint(
+                {word(code.value), word(code.label)}
+            )
+            for table, column, value in named
+        )
     ):
         return None
     place = {"table": code.table, "column": code.column, "value": code.value}

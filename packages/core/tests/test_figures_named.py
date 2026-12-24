@@ -176,3 +176,23 @@ def test_what_a_reading_left_out_is_no_part_of_what_a_question_reads():
     held = told("Loyal guest", "A loyal one.", read_as_words=True, partial=partial)
     assert still_held(KNOWN, [held])[0].partial == partial
     assert for_questions(KNOWN, [held])[0].partial is None
+
+
+def test_codes_the_documents_name_are_no_column_a_name_was_put_near():
+    """ "Regulars come every week, unlike the lapsed" is of a code the document calls so,
+    whatever else its words name; beside a limit on a number, it may be read near a name."""
+    label = {"table": STAYS, "column": "rhythm", "value": "Weekly", "label": "every week"}
+    codes = told("Rhythm", "Weekly is every week.", {"mapped": True, "code_labels": [label]})
+    unsaid = {"words": "came once", "what": "condition", "of": ""}
+    lapsed = told(
+        "Lapsed", "A guest who came once.", partial={"mapped": False, "left_out": [unsaid]}
+    )
+    weekly = of("rhythm", "Weekly", "=")
+    regular = told("Regular", "Every week, so not lapsed.", counted(weekly))
+    assert built_on(KNOWN, [codes, lapsed, regular]) == {}
+    assert built_on(KNOWN, [lapsed, regular]) == {1: ["Lapsed"]}
+    keen = told("Keen", "Every week, not lapsed.", counted(weekly, of("points", "3")))
+    assert built_on(KNOWN, [codes, lapsed, keen]) == {2: ["Lapsed"]}
+    # A number the documents make of parts is no code, however near one is.
+    bonded = told("Bonded", "A guest whose BS is over 0.7.", counted(weekly))
+    assert built_on(KNOWN, [codes, score(), bonded]) == {2: ["Bond Score (BS)"]}

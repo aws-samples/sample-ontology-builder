@@ -56,6 +56,7 @@ from core.knowledge.definition_structure import (
     measured,
     measurement,
     rivals,
+    says,
     structure_key,
     tables_for,
     tables_holding,
@@ -73,6 +74,7 @@ from core.knowledge.document_definitions import (
     terms_against,
     terms_named,
     unread,
+    with_document_labels,
 )
 from core.knowledge.edit import TermAdd
 from core.knowledge.figures_named import built_on
@@ -746,6 +748,64 @@ def _taken(
     }
 
 
+def _by_code_names(
+    snapshot: KnowledgeSnapshot,
+    asked: Sequence[DocumentDefinition],
+    read: Sequence[DocumentDefinition],
+    comparer: Comparer | None,
+) -> list[DocumentDefinition]:
+    """`read` (of `asked`, in their order, then the rules'), each definition that found no
+    column for a condition read once more on the catalog with the names the document gives its
+    codes: "a room is Closed while it is painted" is of no column of N, P and C until the
+    document's own list of them is beside it. Only one read of a table with a column named so,
+    and taken only where it is read to codes so named, one of which its words call by its name
+    or by which it is called: what was read first stands otherwise."""
+    if comparer is None:
+        return list(read)
+    named = snapshot.model_copy()
+    named._document_definitions = [d for d in read if (d.structure or {}).get("code_labels")]
+    known = with_document_labels(named)
+    codes = {
+        (t.id, c.name): {v: {v, x.meaning, x.display} for v, x in c.value_labels.items()}
+        for t in with_field_columns(known).tables
+        for c in t.columns
+        if f"{t.id}.{c.name}" in known._document_labels
+    }
+    tables = {table for table, _ in codes}
+
+    def lacks(d: DocumentDefinition) -> bool:
+        part = d.partial or d.structure
+        if d.usable or part is None or part["mapped"] or part["table"] not in tables:
+            return False
+        return any(p["what"] in ("condition", "absent_value") for p in part.get("left_out", []))
+
+    def by_a_code(d: DocumentDefinition) -> bool:
+        whole = StructuredDefinition.model_validate(d.structure) if d.structure else None
+        if whole is None or not whole.mapped:
+            return False
+        each = [*whole.conditions, *(c for r in whole.related_rows for c in r.conditions)]
+        said = [
+            (c.table, c.column, [c.value] if isinstance(c.value, str) else c.value) for c in each
+        ]
+        said += [(c.table, c.column, [c.value]) for c in whole.code_labels]
+        read_to = [(codes[t, c], values) for t, c, values in said if (t, c) in codes]
+        if not all(set(values) <= held.keys() for held, values in read_to):
+            return False
+        names = {name for held, values in read_to for v in values for name in held[v] if name}
+        text = f"{d.word}\n{d.meaning}"
+        return any(says(text, name) or says(name, d.word) for name in names)
+
+    def again(d: DocumentDefinition, first: DocumentDefinition) -> DocumentDefinition:
+        if not lacks(first):
+            return first
+        second = compared(known, d, comparer)
+        return second if by_a_code(second) else first
+
+    with ThreadPoolExecutor(COMPARED_AT_ONCE) as pool:
+        defined = list(pool.map(again, asked, read))
+    return [*defined, *read[len(asked) :]]
+
+
 def _of_codes(
     snapshot: KnowledgeSnapshot,
     definition: DocumentDefinition,
@@ -1214,6 +1274,7 @@ def register(
             rules = [d for d in found if not d.word]
             taken = _taken(current, rules, read)
             read += pool.map(lambda d: _of_rule(current, d, comparer, own, taken), rules)
+        read = _by_code_names(current, [d for d in found if d.word], read, comparer)
         read = _of_their_lists(current, analysis, read)
         found = one_per_structure(current, read)
         # A definition read by no structure, read by the instances it lists.

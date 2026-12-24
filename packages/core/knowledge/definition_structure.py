@@ -40,6 +40,7 @@ from core.knowledge.written_formula import arithmetic_of
 from core.literals import exact_literal
 from core.prompts import text
 from core.query.context import converse_within
+from core.sources.catalog import labels_shown
 from core.untrusted import BLOCK
 
 # The tables a definition is read against at most: its metrics' and those joined to them.
@@ -211,6 +212,7 @@ class Comparison(BaseModel):
 
 
 def _columns(table: TableKnowledge, described: bool = False) -> list[dict[str, Any]]:
+    """`described`: with what the catalog says each holds, and what its codes are called."""
     return [
         {
             "name": c.name,
@@ -219,6 +221,11 @@ def _columns(table: TableKnowledge, described: bool = False) -> list[dict[str, A
             **({"description": c.description} if described and c.description else {}),
             **({"role": c.role} if c.role else {}),
             **({"values": c.values[:MOST_VALUES]} if c.values else {}),
+            **(
+                {"value_labels": labels_shown({**c.value_labels})}
+                if described and c.value_labels
+                else {}
+            ),
         }
         for c in table.columns
     ]
@@ -594,6 +601,8 @@ def read_definition(
     first = once()
     if first is None or not first.mapped or not first.left_out or codes_alone(first):
         return first
+    if _says_a_column(word, first):
+        return first
     second = once()
     if second is not None and second.mapped and same_rows(view, first, second):
         return first
@@ -687,15 +696,31 @@ def codes_alone(d: StructuredDefinition) -> bool:
     return bool(d.code_labels) and not (d.table and d.aggregation)
 
 
+def _says_a_column(word: str, read: StructuredDefinition) -> bool:
+    """Whether the word defined is a column's own name in the source and what is read is that
+    column: a condition said of it ("of a cancelled stay, the last one given") is of what it
+    holds, and tells no rows apart."""
+    held = read.conditions or read.comparisons or read.related_rows or read.reads
+    return (
+        read.column is not None
+        and read.aggregation is None
+        and not held
+        and word.strip().casefold() == read.column.casefold()
+    )
+
+
 def _tells_apart(
     snapshot: KnowledgeSnapshot, word: str, read: RecordedDefinition, part: LeftOut
 ) -> bool:
     """Whether rows that meet all that is written may still not be what the definition
-    means, for the part left out. A condition, another class or a computation: always. The
-    rest only where what is written bears out what the model says the part is."""
+    means, for the part left out. Another class or a computation: always; a condition but of
+    a column defined by its own name. The rest only where what is written bears out what the
+    model says the part is."""
     codes = codes_alone(read)
     if part.what == "remark":
         return False
+    if part.what == "condition":
+        return not _says_a_column(word, read)
     if part.what == "absent_value":
         # Of a list of codes, the others mean what they mean; of a condition, a row of the
         # value the column does not hold is one the definition asks for.
@@ -703,7 +728,7 @@ def _tells_apart(
     if part.what == "usual":
         # What the rows of a value are usually like, where the value is the condition: said
         # of any others, it is what the definition has for a condition.
-        return not codes and not _names_a_value(f"{word} {read.assigns}", read)
+        return not codes and not _names_a_value(f"{word} {read.assigns}", read, snapshot)
     if part.what == "counted_period":
         return not _counts(snapshot, read, part.of)
     if part.what == "each_of":
@@ -711,21 +736,35 @@ def _tells_apart(
     return True
 
 
-def _names_a_value(word: str, read: StructuredDefinition) -> bool:
+def _names_a_value(
+    word: str, read: StructuredDefinition, snapshot: KnowledgeSnapshot | None = None
+) -> bool:
     """Whether the word names a value that a condition of the structure is ("Sky: Clear":
-    sky = Clear)."""
+    sky = Clear), as the column holds it or as `snapshot` calls it (sky = C, C being Clear)."""
     values = [
-        [c.value] if isinstance(c.value, str) else c.value
+        (c.table, c.column, [c.value] if isinstance(c.value, str) else c.value)
         for c in read.conditions
         if c.op in ("=", "in")
     ]
-    # A value inside another Latin word is not said ("No" of "Nominal").
-    return any(
-        re.search(
-            rf"(?<![0-9a-z]){re.escape(of[0].strip().casefold())}(?![0-9a-z])", word.casefold()
-        )
-        for of in values
-        if len(of) == 1 and of[0].strip()
+    labels = {
+        (t.id, c.name): c.value_labels
+        for t in (snapshot.tables if snapshot else ())
+        for c in t.columns
+    }
+    names = []
+    for table, column, of in values:
+        if len(of) == 1:
+            label = labels.get((table, column), {}).get(of[0])
+            names += [of[0], *((label.meaning, label.display) if label else ())]
+    return any(says(word, name) for name in names)
+
+
+def says(text: str, name: str) -> bool:
+    """Whether `text` says `name`: not as a part of another Latin word ("No" of "Nominal"),
+    but as a plural of it."""
+    said = re.escape(name.strip().casefold())
+    return bool(said) and bool(
+        re.search(rf"(?<![0-9a-z]){said}(?:e?s)?(?![0-9a-z])", text.casefold())
     )
 
 

@@ -103,12 +103,14 @@ def said(kind, term, text, segment=1, items=(), formula=""):
 
 def registered(readings, *statements, known=KNOWN):
     """The definitions of a document stating `statements`, by word, each read as `readings`
-    has it: by its word, a rule by its words as it is asked."""
+    has it: by its word, a rule by its words as it is asked; one a function of the knowledge
+    it is read on, as that finds it."""
     asked = []
 
-    def structure(_snapshot, _tables, word, meaning):
+    def structure(snapshot, _tables, word, meaning):
         asked.append((word, meaning))
         found = readings.get(word or meaning)
+        found = found(snapshot) if callable(found) else found
         return StructuredDefinition.model_validate(found) if found is not None else None
 
     document = Document(
@@ -373,3 +375,133 @@ def test_a_class_held_against_a_metric_of_its_name_is_pending_where_it_is_not_wh
     assert "Loyal guest" not in alone or alone["Loyal guest"].equivalent == [guests.id]
     held, _ = registered(readings, SCORE, LOYAL, known=known)
     assert held["Loyal guest"].pending == [guests.id] and not held["Loyal guest"].equivalent
+
+
+STATES = ["N", "P", "C"]
+CODED = KNOWN.model_copy(
+    update={
+        "tables": [
+            KNOWN.tables[0].model_copy(
+                update={
+                    "columns": [
+                        *KNOWN.tables[0].columns,
+                        column("state", "Guest state", values=STATES),
+                    ]
+                }
+            )
+        ]
+    }
+)
+NAMES = said("definition", "Guest state", "N new, P paused, C closed.", items=STATES)
+NAMED = labels("state", N="New", P="Paused", C="Closed")
+PAUSED = said("definition", "Paused guest", "A guest who asked us to stop writing.")
+UNSAID = counted(mapped=False, left_out=[left("asked us to stop writing", "condition")])
+
+
+def by_the_names(then, shown):
+    """A reading that finds no column until the codes of `state` are named, then `then`."""
+
+    def read(snapshot):
+        [guests] = snapshot.tables
+        named = next(c for c in guests.columns if c.name == "state").value_labels
+        shown.append({code: label.meaning for code, label in named.items()})
+        return then if named else UNSAID
+
+    return read
+
+
+def test_a_condition_of_no_column_is_read_again_by_the_names_the_document_gives_the_codes():
+    """A column of N, P and C says nothing of what each is: the document's own list does."""
+    shown = []
+    whole = counted(of("state", "P"), left_out=[left("asked us to stop writing", "usual")])
+    readings = {"Guest state": NAMED, "Paused guest": by_the_names(whole, shown)}
+    found, asked = registered(readings, NAMES, PAUSED, known=CODED)
+    assert shown == [{}, {"N": "New", "P": "Paused", "C": "Closed"}]
+    paused = found["Paused guest"]
+    assert paused.usable and paused.partial is None
+    assert [(c["column"], c["value"]) for c in paused.structure["conditions"]] == [("state", "P")]
+    # The list itself is read once.
+    assert [w for w, _ in asked].count("Guest state") == 1
+
+
+@pytest.mark.parametrize(
+    "then",
+    [
+        counted(left_out=[left("asked us to stop writing", "remark")]),
+        counted(of("country", "P")),
+        counted(of("state", "X")),
+        counted(of("state", "P"), mapped=False),
+    ],
+)
+def test_a_reading_by_the_names_that_says_no_code_of_them_leaves_the_first(then):
+    shown = []
+    readings = {"Guest state": NAMED, "Paused guest": by_the_names(then, shown)}
+    found, _ = registered(readings, NAMES, PAUSED, known=CODED)
+    assert len(shown) == 2 and not found["Paused guest"].usable
+    assert found["Paused guest"].partial["left_out"] == UNSAID["left_out"]
+
+
+def test_a_code_is_a_definitions_only_where_its_words_call_it_so():
+    """A code read by its nearness is a guess: "writes to nobody" is not said to be Paused."""
+    whole = counted(of("state", "P"))
+    for word, meaning, usable in (
+        ("Quiet guest", "A guest who writes to nobody.", False),
+        ("Quiet guest", "A guest who is paused.", True),
+        ("Paused guests", "Those who write to nobody.", True),
+        ("Repaused guest", "One who writes to nobody.", False),
+    ):
+        readings = {"Guest state": NAMED, word: by_the_names(whole, [])}
+        statements = NAMES, said("definition", word, meaning)
+        found, _ = registered(readings, *statements, known=CODED)
+        assert found[word].usable is usable
+    # What the document calls a code at length holds the word it defines.
+    longer = labels("state", N="New", P="Paused (asked us to stop)", C="Closed")
+    readings = {"Guest state": longer, "Paused": by_the_names(whole, [])}
+    paused = said("definition", "Paused", "Those we do not write to.")
+    found, _ = registered(readings, NAMES, paused, known=CODED)
+    assert found["Paused"].usable
+
+
+def test_a_list_read_by_the_names_puts_each_of_its_values_on_its_column():
+    """Two columns call a code Paused: the one defined after a list is the list's."""
+    told = CODED.tables[0].model_copy(
+        update={
+            "columns": [
+                *CODED.tables[0].columns,
+                column("mail", "Mail state", values=["X", "Y"]),
+            ]
+        }
+    )
+    known = CODED.model_copy(update={"tables": [told]})
+    mail = said("definition", "Mail state", "X paused, Y sent.", items=["X", "Y"], segment=2)
+    states = said(
+        "definition", "States", "New, Paused or Closed.", items=["New", "Paused", "Closed"]
+    )
+    paused = said("definition", "Paused", "We do not write to them.")
+    readings = {
+        "Guest state": NAMED,
+        "Mail state": labels("mail", X="Paused", Y="Sent"),
+        "States": by_the_names(NAMED, []),
+        "Paused": by_the_names(counted(of("mail", "X")), []),
+    }
+    codes = said("definition", "Guest state", "N new, P paused, C closed.", items=STATES, segment=2)
+    found, _ = registered(readings, codes, mail, states, paused, known=known)
+    assert found["States"].usable
+    [held] = found["Paused"].structure["conditions"]
+    assert (held["column"], held["value"]) == ("state", "P")
+
+
+def test_what_no_name_of_a_code_could_say_is_read_once():
+    """Of a table whose codes the document does not name, of a number no column holds, or whole
+    as it was."""
+    computed = counted(mapped=False, left_out=[left("half of the points", "computation")])
+    for reading, statements in (
+        (UNSAID, [PAUSED]),
+        (computed, [NAMES, PAUSED]),
+        (counted(of("country", "KR")), [NAMES, PAUSED]),
+        ({"mapped": False, "left_out": UNSAID["left_out"]}, [NAMES, PAUSED]),
+    ):
+        _, asked = registered(
+            {"Guest state": NAMED, "Paused guest": reading}, *statements, known=CODED
+        )
+        assert [w for w, _ in asked].count("Paused guest") == 1
