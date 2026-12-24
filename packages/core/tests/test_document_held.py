@@ -241,6 +241,23 @@ def test_a_composed_formula_not_minted_says_why(others, why):
     assert found.held is None and found.why == why
 
 
+def test_a_name_another_documents_rule_also_has_is_its_definitions():
+    """What a rule of the handbook says of the depth is no second definition of it."""
+    rule = _doc("Total Book Depth (TBD)", "").model_copy(
+        update={
+            "document_id": "handbook",
+            "meaning": "Total Book Depth is reported to the desk every hour.",
+            "partial": {"mapped": False, "assigns": "Total Book Depth"},
+        }
+    )
+    shot = KNOWN.model_copy()
+    held = [formulas(shot, d) for d in (SKEW, rule, DEPTH)]
+    read = for_questions(shot, held)
+    assert minted(shot, read[0], read).held == minted(KNOWN, SKEW, [SKEW, DEPTH]).held
+    # Where no other defines the name, nobody can tell what it computes by.
+    assert minted(shot, SKEW, for_questions(shot, held[:2])).why == "part_no_formula"
+
+
 def test_a_column_of_the_name_is_read_before_a_definition_of_it():
     # "biddepth" is a column: a definition of that word does not stand in for it.
     shadow = _doc("biddepth", "biddepth = askdepth * 2")

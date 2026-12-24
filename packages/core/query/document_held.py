@@ -318,7 +318,7 @@ def _tree(
     for name in node.names():
         if name.casefold() in walk.by_name:
             continue
-        said = [o for o in walk.others if o.word != d.word and _says(o, name)]
+        said = [o for o in walk.others if o.word != d.word and not o.of_another and _says(o, name)]
         walk.seen.update((id(o), o) for o in said)
         if not said:
             continue

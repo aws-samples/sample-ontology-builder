@@ -142,7 +142,8 @@ def _held_by_word(
     snapshot: KnowledgeSnapshot, question: str
 ) -> list[tuple[str, list[DocumentDefinition]]]:
     """The documents' definitions of each word the question says (as the knowledge names
-    it), none a person's term defines (defined_words)."""
+    it), none a person's term defines (defined_words), nor what a rule says of a word another
+    document defines (DocumentDefinition.of_another)."""
     definitions: list[DocumentDefinition] = snapshot._document_definitions
     if not definitions or not question:
         return []
@@ -151,7 +152,8 @@ def _held_by_word(
     valid = {m.id: m for m in snapshot.metrics if m.status == "valid"}
     by_word: dict[str, list[DocumentDefinition]] = defaultdict(list)
     for d in definitions:
-        by_word[canon(d.word)].append(d)
+        if not d.of_another:
+            by_word[canon(d.word)].append(d)
     classify = re.search(r"\b(?:categorizing|classifying|categorize|classify)\b", question, re.I)
     names = concept_names(snapshot)  # once for every word, not once for each
     spans = []
@@ -466,7 +468,7 @@ def _formula_reading(
             found.append(stated)
             words.add(word)
     said = len(found)
-    every = [d for d in held if _read_in_words(d)] if found else []
+    every = [d for d in held if _read_in_words(d) and not d.of_another] if found else []
     if not every:
         return found, []
     canon, names = canonical(snapshot), concept_names(snapshot)
@@ -533,7 +535,7 @@ def as_stated(
         return first
     if len({d.document_id for d in defined}) > 1:
         return None
-    own = [d for d in defined if not (d.structure or {}).get("assigns")]
+    own = [d for d in defined if not d.by_rule]
     as_one = not own or one_passage(own) or _read_as_one(defined, every)
     return together(defined) if as_one else None
 

@@ -99,7 +99,7 @@ def candidates(snapshot: KnowledgeSnapshot, question: str) -> list[DocumentDefin
     defined = defined_words(snapshot)
     found: dict[tuple[str, str, str], DocumentDefinition] = {}
     for d in held:
-        if not d.word.strip() or not d.meaning.strip() or not read_as_term(d):
+        if not d.word.strip() or not d.meaning.strip() or not read_as_term(d) or d.of_another:
             continue
         if canon(d.word) in defined:
             continue

@@ -371,6 +371,22 @@ def test_a_rules_name_is_no_word_where_it_heads_several_or_is_defined_already():
     assert asked == [("Long stay", LONG)] and held["Long stay"].usable
 
 
+def test_a_word_its_document_defines_in_words_is_no_rules_name():
+    """Wherever its document says it: two definitions of the word were held, of two passages,
+    and a question saying it was given neither."""
+    defined = said("definition", "Long stay", "A stay the desk has agreed to extend.")
+    words = unread(left("the desk has agreed to extend", "condition"))
+    rule = said("rule", "Long stays", LONG, segment=7)
+    asked_as = f"Long stays: {LONG}"
+    parted = counted(assigns="long stay") | unread(left(LONG, "condition"))
+    held, _ = registered({"Long stay": words, asked_as: parted}, defined, rule)
+    assert set(held) == {"Long stay"} and held["Long stay"].meaning == defined[2]
+    # Read whole, it is what it assigns.
+    whole = counted(of("nights", "14", ">="), assigns="Extended stay")
+    held, _ = registered({"Long stay": words, asked_as: whole}, defined, rule)
+    assert set(held) == {"Long stay", "Extended stay"} and held["Extended stay"].usable
+
+
 def test_a_rule_saying_what_codes_mean_names_them():
     sea = "Rooms of view 7 face the sea."
     reading = labels("extras.view", **{"7": "faces the sea"})

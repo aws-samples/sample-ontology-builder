@@ -165,6 +165,10 @@ class DocumentDefinition(BaseModel):
     # Of a rule, read for the class it puts rows in before it is a definition of any word:
     # what its document calls it. Never stored.
     _ruled: str = PrivateAttr(default="")
+    # Of what a rule says of the word it puts rows in the class of (its reading `assigns`),
+    # where a question is read with it (for_questions): `own` where its document defines the
+    # word, or none does; `another` where another document alone defines it. Never stored.
+    _by_rule: Literal["", "own", "another"] = PrivateAttr(default="")
     word: str = Field(description="The word as the document writes it")
     meaning: str = Field(description="What the document says it means, its own words")
     kind: Literal["definition", "metric"] = "definition"
@@ -250,6 +254,21 @@ class DocumentDefinition(BaseModel):
     def parts(self) -> list[DocumentDefinition]:
         """The statements it is: itself, where its document says its word in one."""
         return self._parts or [self]
+
+    @property
+    def by_rule(self) -> bool:
+        """Whether a rule says it, for the rows it puts in the word's class: a definition's
+        own reading assigns none (definition_structure.StructuredDefinition.assigns)."""
+        read = self.structure or self.partial or {}
+        return bool(self._by_rule or read.get("assigns"))
+
+    @property
+    def of_another(self) -> bool:
+        """Whether it is what a rule says of a word another document defines: what the
+        handbook charges a no-show is no second meaning of the glossary's no-show, and
+        neither hides the other (definition_choice: a word two documents define apart is
+        read with neither). A rule of the document that defines the word is said with it."""
+        return self._by_rule == "another"
 
 
 def together(stated: Sequence[DocumentDefinition]) -> DocumentDefinition:
@@ -375,6 +394,34 @@ def named(word: str, name: str, canon: Canon = _compact) -> bool:
     short, long = (a, b) if len(a) <= len(b) else (b, a)
     # Only an ending after it: a word before it ("활성" of "활성 거래처 수") is another name.
     return long.startswith(short) and long[len(short) :] in _ENDINGS
+
+
+def defined_by[By](words: Iterable[tuple[str, By]], canon: Canon) -> Callable[[str], set[By]]:
+    """Who defines a word, of the `words` each defines: one said as another's whole word or as
+    a form a text says it by ("No-show" and "No-show (NS)"), as the knowledge's concepts name
+    it, its spacing, hyphens and a plural's or a count's ending either way. Two words of one
+    short form are not one for it."""
+    from core.query.definition_choice import word_forms
+
+    def spelt(written: str) -> set[str]:
+        key = _JOINT.sub("", canon(written))
+        return {key, stem(key)} - {""}
+
+    whole: dict[str, set[By]] = defaultdict(set)
+    forms: dict[str, set[By]] = defaultdict(set)
+    for word, by in words:
+        for key in spelt(word):
+            whole[key].add(by)
+        for key in {k for form in word_forms(word) for k in spelt(form)}:
+            forms[key].add(by)
+
+    def found(word: str) -> set[By]:
+        said = {k for form in word_forms(word) for k in spelt(form)}
+        return set().union(
+            *(forms.get(k, ()) for k in spelt(word)), *(whole.get(k, ()) for k in said)
+        )
+
+    return found
 
 
 # What may follow a word in a question and leave it the word: a particle, a count's or
@@ -806,15 +853,39 @@ def for_questions(
     of now (its document says something else, its tables are not in this view) is read as
     one never decided."""
     decided = {(d.document_id, _norm(d.word)): d._decided for d in held if d._decided}
-    read = newest_readings([d for d in held if d._decided is None])
+    theirs = adopted(snapshot)
+    read = _rules_told(snapshot, newest_readings([d for d in held if d._decided is None]), theirs)
     # What a reading left out is its owner's to see: it names columns a reader may not have.
     kept = [d.model_copy(update={"partial": None}) for d in still_held(snapshot, read)]
-    found = [*kept, *adopted(snapshot)]
+    found = [*kept, *theirs]
     if snapshot is None or not decided:
         return found
     from core.query.calculation_review import weighed
 
     return [weighed(snapshot, d, decided.get((d.document_id, _norm(d.word)))) for d in found]
+
+
+def _rules_told(
+    snapshot: KnowledgeSnapshot | None,
+    read: Sequence[DocumentDefinition],
+    adopted: Sequence[DocumentDefinition],
+) -> list[DocumentDefinition]:
+    """`read`, what a rule says of a word told from what a definition does, and whether another
+    document's definition is what the word means (DocumentDefinition._by_rule): before what a
+    reading left out is taken off, the mark of a rule read in part with it."""
+    if not any(d.by_rule for d in read):
+        return list(read)
+    canon = canonical(snapshot) if snapshot is not None else _compact
+    defines = [*(d for d in read if not d.by_rule), *adopted]
+    by = defined_by(((d.word, d.document_id) for d in defines), canon)
+    told = []
+    for d in read:
+        if d.by_rule:
+            theirs = by(d.word)
+            d = d.model_copy()
+            d._by_rule = "another" if theirs and d.document_id not in theirs else "own"
+        told.append(d)
+    return told
 
 
 def within_view(snapshot: KnowledgeSnapshot, definition: DocumentDefinition) -> bool:

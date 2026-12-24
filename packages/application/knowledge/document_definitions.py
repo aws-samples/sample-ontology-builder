@@ -66,6 +66,7 @@ from core.knowledge.document_definitions import (
     DocumentDefinition,
     ReadCalculation,
     canonical,
+    defined_by,
     formulas,
     metrics_named,
     rebased,
@@ -736,16 +737,12 @@ def _taken(
     defined: Sequence[DocumentDefinition],
 ) -> set[str]:
     """The names of rules that are no one rule's word: a heading over several ("Approval": over
-    50,000 by one, over 100,000 by another), or a word the document's own definition of it is
-    read whole of."""
+    50,000 by one, over 100,000 by another), or a word the document itself defines, by
+    whatever reading: what a rule says of it is no other meaning of it."""
     canon = canonical(snapshot)
     named = Counter(canon(d._ruled) for d in rules if d._ruled)
-    whole = {canon(d.word) for d in defined if d.usable or d.equivalent or d.metrics}
-    return {
-        d._ruled
-        for d in rules
-        if d._ruled and (named[canon(d._ruled)] > 1 or canon(d._ruled) in whole)
-    }
+    by = defined_by(((d.word, d.document_id) for d in defined), canon)
+    return {d._ruled for d in rules if d._ruled and (named[canon(d._ruled)] > 1 or by(d._ruled))}
 
 
 def _by_code_names(

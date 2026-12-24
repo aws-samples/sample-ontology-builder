@@ -28,6 +28,8 @@ from core.knowledge.definition_structure import (
 from core.knowledge.document_definitions import (
     DocumentDefinition,
     canonical,
+    defined_by,
+    for_questions,
     named,
     still_held,
 )
@@ -765,6 +767,89 @@ def test_a_rule_that_puts_more_rows_in_a_words_class_is_said_with_its_definition
     [term] = document_terms(with_held(snapshot([STAYS]), none, said), HOW_MANY)
     # In the document's order, whichever is held first.
     assert f"{said.meaning} {none.meaning}" in term.meaning
+
+
+def _in_words(d: DocumentDefinition) -> DocumentDefinition:
+    """A definition not read whole: its document's words, what was read of them beside."""
+    part = {**d.structure, "mapped": False, "unmapped": ["정오"]}
+    update = {"structure": None, "partial": part, "usable": False, "read_as_words": True}
+    return d.model_copy(update=update)
+
+
+def _terms(*held: DocumentDefinition) -> list:
+    """What a question saying the word is given of the definitions held (for_questions)."""
+    from core.query.definition_choice import document_terms
+
+    known = snapshot([STAYS])
+    return document_terms(with_held(known, *for_questions(known, held)), HOW_MANY)
+
+
+# What another document says is charged for the word, put to a class of its own.
+CHARGED = _stay(
+    "handbook",
+    meaning="늦은 숙박은 반나절 요금을 더 받는다. 문이 닫혀 있던 날은 뺀다.",
+    aggregation="count",
+    conditions=[cond("inn.stay", "view", "Sea")],
+    assigns="추가 요금을 내는 숙박",
+)
+
+
+@pytest.mark.parametrize("rule", [CHARGED, _in_words(CHARGED)], ids=["whole", "in_part"])
+@pytest.mark.parametrize("whole", [True, False], ids=["read_whole", "in_words"])
+def test_what_another_documents_rule_says_of_a_word_is_no_second_meaning_of_it(rule, whole):
+    """2026-12-24: beside a glossary that defines the word, a rule of that name in the
+    handbook hid it: the question was given neither, or what is charged alone."""
+    said = _stay(aggregation="count", conditions=LATE)
+    said = said if whole else _in_words(said)
+    for held in ((said, rule), (rule, said)):
+        [term] = _terms(*held)
+        assert term.source == "document:desk" and said.meaning in term.meaning
+        assert rule.meaning not in term.meaning
+        assert ("out_cd = L" in term.meaning) is whole
+
+
+def test_a_rule_is_what_a_word_means_where_no_document_defines_it():
+    [term] = _terms(CHARGED)
+    assert CHARGED.meaning in term.meaning and "view = Sea" in term.meaning
+
+
+def test_a_rule_read_in_part_is_said_with_the_definition_of_its_own_document():
+    """What it left out is taken off before a question is read, its mark is not."""
+    said = _in_words(_stay(aggregation="count", conditions=LATE))
+    none = _in_words(
+        _stay(
+            segment=8,
+            meaning="나간 시각이 비어 있으면 늦은 숙박으로 본다.",
+            aggregation="count",
+            assigns="늦은 숙박",
+        )
+    )
+    [term] = _terms(none, said)
+    assert f"{said.meaning} {none.meaning}" in term.meaning
+    # Two definitions of two passages still mean two things.
+    other = none.model_copy(update={"partial": {**none.partial, "assigns": ""}})
+    assert _terms(other, said) == []
+
+
+@pytest.mark.parametrize(
+    ("defined", "said", "alike"),
+    [
+        ("No-show", "no-show", True),
+        ("No-show (NS)", "No-show", True),
+        ("No-show", "No-show (NS)", True),
+        ("No-show", "No shows", True),
+        ("노쇼 예약", "노쇼예약 건수", True),
+        ("当日取消", "当日取消", True),
+        # A shorter or a longer name, and another word of the same short form, are others.
+        ("No-show", "No-show fee", False),
+        ("No-show (NS)", "Net sales (NS)", False),
+        ("当日取消", "当日取消料", False),
+    ],
+)
+def test_who_defines_a_word_is_told_by_its_forms_and_endings(defined, said, alike):
+    by = defined_by([(defined, "guide"), ("Another", "other")], canonical(snapshot([STAYS])))
+    assert by(said) == ({"guide"} if alike else set())
+    assert by("") == set()
 
 
 def test_a_list_that_calls_its_codes_by_themselves_says_which_column_the_word_is():
