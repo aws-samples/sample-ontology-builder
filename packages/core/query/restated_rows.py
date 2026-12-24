@@ -740,13 +740,20 @@ class _Reader:
         if (n := c.compared) is not None:
             to = self._number_words(n.other) if n.other is not None else f"{n.value:g}"
             return f"{self._number_words(n.expression)} {_SIGNS.get(n.op, n.op)} {to}"
-        return ", ".join(self._label(t, name) for t, name in condition_columns(c))
+        return c.definition or ""  # one held no more
 
-    def _number_words(self, e: Expression) -> str:
-        """A number computed on a row: its definition's word, else the columns it is of."""
+    def _number_words(self, e: Expression, inside: bool = False) -> str:
+        """A number computed on a row, as it is made: a definition and a column by its name."""
         if (d := self.held.get(e.definition or "")) is not None:
             return d.term
-        return f"({', '.join(dict.fromkeys(self._label(t, name) for t, name in e.columns()))})"
+        if e.number is not None:
+            return f"{e.number:g}"
+        if e.left is not None and e.right is not None:
+            left, right = (self._number_words(x, inside=True) for x in (e.left, e.right))
+            return f"({left} {e.op} {right})" if inside else f"{left} {e.op} {right}"
+        if e.sqrt is not None:
+            return f"√({self._number_words(e.sqrt)})"
+        return ", ".join(dict.fromkeys(self._label(t, name) for t, name in e.columns()))
 
     def _label(self, table: str, column: str) -> str:
         return labelled(self.snapshot, table, column) if table in self._tables else column
@@ -1227,8 +1234,8 @@ def answer_notes(
         if (
             (over.table, reader.counts(over)) == (under.table, reader.counts(under))
             and any(map(reader.of_rows, [*narrowed(m), *_said_by(spec)]))
-            and counted
-            and all(a == b and float(a or 0) for a, b in counted)
+            and all(a == b for a, b in counted)
+            and any(float(b or 0) for _, b in counted)  # a group may have no such row
         ):
             notes.append(note("held.same_rows", measure=m.label))
     return notes
