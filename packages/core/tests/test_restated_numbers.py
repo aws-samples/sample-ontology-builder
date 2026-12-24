@@ -428,6 +428,30 @@ def test_a_sum_of_a_column_no_value_is_known_of_is_counted_on_the_rows_said():
         assert figure(with_late(held, unknown, None), said, "그 값은?", LATES) == answer
 
 
+@pytest.mark.parametrize("held", LATE_RATES)
+def test_a_rate_of_a_column_of_0_and_1_that_is_1_is_said_to_be_of_the_same_rows(held):
+    """r1, r4 and r6 are all of the late, and the late all of these; r2 is not."""
+    view = with_late(held, LATE, None)
+    for these, shown, same in ((["r1", "r4", "r6"], "1.0", True), (["r1", "r2"], "0.5", False)):
+        asked = spec(ref(held, filters=[cond("repair_id", "in", these)]))
+        found, _ = answered(view, "그 수리들의 그 값은?", asked, data=LATES)
+        assert found.rows[0][0] == shown
+        assert ("held.same_rows" in [note.code for note in found.notes]) == same
+
+
+def test_a_group_of_nothing_to_add_is_of_the_same_rows_too():
+    """The one repair asked of line L2 has no hours kept: all there are, of L1, are of reworks."""
+    share = per(of("sum", where(REWORK, HOURS)), of("sum", HOURS))
+    lines = [{"table": "plant.machines", "column": "line", "label": "line"}]
+    asked = spec(
+        ref(share), dimensions=lines, filters=[cond("repair_id", "in", ["r1", "r4", "r5"])]
+    )
+    data = {**ROWS, T: [(*r[:5], None if r[0] == "r5" else r[5], r[6]) for r in ROWS[T]]}
+    found, _ = answered(world(share), "라인별로 그 수리들의 그 값은?", asked, data=data)
+    assert sorted(found.rows) == [["L1", "1.0", "3.0", "3.0"], ["L2", None, None, None]]
+    assert "held.same_rows" in [note.code for note in found.notes]
+
+
 def test_the_writer_is_not_asked_again_and_the_answer_says_what_was_left_out():
     rate = RATES["average of 1 or 0"]
     found, readings = answered(world(rate), OF_THEM, spec(ref(rate, "재작업률", filters=[REWORK])))

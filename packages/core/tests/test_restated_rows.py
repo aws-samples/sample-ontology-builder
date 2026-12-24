@@ -2002,6 +2002,12 @@ OF_THESE_ALONE = averaged("88", 1, None)  # 1, whatever is said of them
 IN_HUNDREDTHS = definition(
     "89", "재작업률", count("h") | {"aggregation": "sum"} | of_so_many(100), count("n")
 )
+OVER_TWOS = definition(
+    "90",
+    "재작업률",
+    count("h") | {"aggregation": "sum"} | of_so_many(200),
+    count("n") | {"aggregation": "sum", "expression": {"number": 2}},
+)
 READINGS = definition(
     "84",
     "재작업당 검침 수",
@@ -2048,6 +2054,7 @@ BY_LINE = [{"table": "plant.machines", "column": "line", "label": "line"}]
         (spec(ref(OF_1, filters=[OF_REWORKS])), [["1.0"]], ["x"]),
         (spec(ref(OF_100), filters=[OF_REWORKS]), [["100.0"]], ["x"]),
         (spec(ref(IN_HUNDREDTHS), filters=[OF_REWORKS]), [["100.0", "200", "2"]], ["x"]),
+        (spec(ref(OVER_TWOS), filters=[OF_REWORKS]), [["100.0", "400", "4"]], ["x"]),
         (
             spec(count("n"), ref(OF_1, filters=[OF_REWORKS]), dimensions=BY_LINE),
             [["L1", "5", "1.0"], ["L2", "3", None]],
@@ -2064,7 +2071,7 @@ BY_LINE = [{"table": "plant.machines", "column": "line", "label": "line"}]
 )
 def test_a_share_of_the_same_rows_on_both_sides_is_said(asked, shown, same):
     """The reworked are all of r1 and r4: a condition the values do not tell from theirs."""
-    averages = (OF_1, OF_100, OF_HALF, OF_THESE_ALONE, IN_HUNDREDTHS)
+    averages = (OF_1, OF_100, OF_HALF, OF_THESE_ALONE, IN_HUNDREDTHS, OVER_TWOS)
     view = world(RATE, HOURS_SHARE, LONGER, NOT_REWORKED, KWH, READINGS, *averages)
     found, _ = answered(view, "그 수리들의 그 값은?", asked)
     assert sorted(found.rows) == shown

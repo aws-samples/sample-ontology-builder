@@ -40,7 +40,7 @@ from test_restated_rows import (
 )
 
 from core.knowledge.document_definitions import DocumentDefinition
-from core.knowledge.model import TextForm
+from core.knowledge.model import Concept, TextForm
 from core.query.document_held import document_id
 from core.query.spec_attempt import read_held
 
@@ -162,6 +162,28 @@ def test_figures_of_other_rows_are_of_the_term_where_the_rows_are_called_so(over
         assert noted(view, spec(ref(rate), **said), question) == []
     # Said outside of the name too, it is a condition as any.
     assert figure(view, spec(ref(rate), **said), "수리 중 수리 재작업률은?") == 1 / 3
+
+
+def test_a_label_that_is_the_name_of_another_definition_asked_says_the_term():
+    """Of the 6 repairs done 2 are reworks: the rate is over the "수리 건수", asked beside it."""
+    rate = definition("a4", "수리 재작업률", count("재작업", REWORK), count("수리 건수"))
+    repairs = definition("a8", "수리 건수", count("n"))
+    view, said = world(rate, repairs, terms=of_term(DONE, name="수리")), {"used_terms": ["수리"]}
+    for asked in (
+        spec(ref(rate), ref(repairs, "y"), **said),
+        spec(ref(rate, **said), ref(repairs, "y", **said)),
+    ):
+        [row] = told(view, asked, "수리 재작업률과 수리 건수는?")
+        assert row[:2] == (pytest.approx(1 / 3), 6)
+
+
+def test_a_name_the_question_says_by_another_word_of_its_concept_says_the_term():
+    """The guide writes "수리", the person "정비", and they are one concept's names."""
+    rate = definition("a4", "수리 재작업률", count("재작업", REWORK), count("전체"))
+    repair = Concept(name="repair", label="수리", synonyms=["정비"])
+    view = world(rate, terms=of_term(DONE, name="정비")).model_copy(update={"concepts": [repair]})
+    for asked in (spec(ref(rate), used_terms=["정비"]), spec(ref(rate, used_terms=["정비"]))):
+        assert told(view, asked, "정비 재작업률은?") == NAME
 
 
 def test_what_is_counted_over_is_of_the_term_it_is_called_by():
