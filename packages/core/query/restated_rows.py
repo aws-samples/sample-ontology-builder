@@ -43,10 +43,9 @@ average of 1 where reworked, else 0, is the count of the reworked over the count
    difference), the same words ask for either number: it is sent back.
 3. Any other narrows. Not to nothing: where no row of a figure could be left, or both
    figures of a share would count the same rows, or one number of several is left to average,
-   the number is one whatever the data hold (always 0, always 1), and it is sent back. A
-   column no value is listed of, held to one number ("= 1"), is read as a flag of it: its
-   average is that number then, whatever else it may hold, and where it is a flag this is the
-   definition's own condition. Only by the name is that known, and a term of it left out.
+   the number is one whatever the data hold (always 0, always 1), and it is sent back. So it is
+   of the average of a column no value is listed of, held to one number ("= 1"): where it is a
+   flag, that is the definition's own condition.
 
 What the values do not tell is not guessed: "!= N" keeps the rows of no value and of a value
 not listed, which "= Y" does not, and "like Y%" those of a text beginning so, and the knowledge
@@ -823,8 +822,8 @@ class _Reader:
         return self._numbers[d.id, flags]
 
     def flags(self, d: HeldDefinition, said: Iterable[_Said]) -> frozenset[_Flag]:
-        """The columns no number is listed of (but 0) that `said` holds to one each. What it
-        leaves of a number made of one is what it leaves of a flag's, and it may be a flag."""
+        """The columns no number is listed of (but 0) that `said` holds to one each: of the rows
+        it leaves, a number made of one is as a flag's is."""
         tests = [
             test
             for start in dict.fromkeys(f.start for f in _figures(self.number(d)))
@@ -981,8 +980,7 @@ class _Reader:
     ) -> _Part:
         """What a concept the definition's name says is of its calculation, held to what else
         is said `beside` it."""
-        said = _Said("used_terms", term.term)
-        figures = _figures(self.number(d, self.flags(d, [said])))
+        said, figures = _Said("used_terms", term.term), _figures(self.number(d))
         within = self._within(said, figures)
         if any(within):
             return "all" if all(within) else "some"
@@ -1228,20 +1226,7 @@ def _beside(reader: _Reader, d: HeldDefinition, beside: list[_Said], wide: list[
     against the definition (module doc, 2 and 3)."""
     if not beside and not wide:
         return _Read()
-    read = _against(reader, reader.number(d), beside, wide)
-    if not (flags := reader.flags(d, [*beside, *wide])):
-        return read
-    as_flags = _against(reader, reader.number(d, flags), beside, wide)
-    if as_flags.again and not read.again:
-        # Of a flag said again. Of any other, held to it, one whatever the data hold.
-        return _Read(unsettled=as_flags.again, constant=True)
-    return as_flags if as_flags.unsettled else read
-
-
-def _against(
-    reader: _Reader, number: _Number | _Figure, beside: list[_Said], wide: list[_Said]
-) -> _Read:
-    """What is said, read against the definition's number."""
+    number = reader.number(d)
     figures = _figures(number)
     for start in dict.fromkeys(f.start for f in figures):
         rows = reader.every([*wide, *beside], start)
@@ -1274,6 +1259,9 @@ def _against(
         return _Read(unsettled=alone) if any(x in alone for x in own) else None
 
     why = not_narrowing([], []) or not_narrowing(apart, [x for x in apart if x in beside])
+    if why is None and (flags := reader.flags(d, [*beside, *wide])):
+        (one, by), _ = _left(reader, reader.number(d, flags), [*beside, *wide])
+        return _Read(unsettled=by, constant=True) if one else _Read()
     share = _share(number)
     if why is None or share is None or len(apart) > _MOST_CONDITIONS:
         return why or _Read()

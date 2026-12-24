@@ -397,25 +397,20 @@ def test_a_column_of_0_and_1_is_counted_by_its_1(held, rows):
 @pytest.mark.parametrize("rows", [None, 8])
 @pytest.mark.parametrize("known", [{"role": "measure"}, {"role": "code"}, {"values": ["0"]}])
 @pytest.mark.parametrize(
-    ("held", "answer"),
-    [
-        *((held, 3 / 8) for held in LATE_RATES),
-        # The hours of the late, 2 + 1 + 5, of the 32.
-        (definition("94", "지각률", of("sum", by(OF_LATE, HOURS)), hours("h")), 0.25),
-    ],
+    "held",
+    # The late of all, and the hours of the late of all.
+    [*LATE_RATES, definition("94", "지각률", of("sum", by(OF_LATE, HOURS)), hours("h"))],
 )
-def test_a_column_no_value_is_known_of_is_one_number_where_it_is_held_to_one(
-    held, answer, known, rows
-):
-    """It may be a flag, 1 where late: said again, or 1 of 1. A word of the name said in the
-    question is its own."""
+def test_a_column_no_value_is_known_of_is_one_number_where_it_is_held_to_one(held, known, rows):
+    """It may be a flag, 1 where late, and that the calculation's own condition: held to it, it
+    is 1 whatever the data hold."""
     unknown = LATE.model_copy(update={"values": [], **known})
     view = with_late(held, unknown, rows, concept("지각", cond("late", "=", "1")))
     for given in ([cond("late", "=", "1")], [L1, cond("late", "=", "1")]):
         for asked in (spec(ref(held, filters=given)), spec(ref(held), filters=given)):
             assert figure(view, asked, "지각률은?", LATES) == CONSTANT
     for asked in (spec(ref(held, used_terms=["지각"])), spec(ref(held), used_terms=["지각"])):
-        assert figure(view, asked, "지각률은?", LATES) == pytest.approx(answer)
+        assert figure(view, asked, "지각률은?", LATES) == CONSTANT
         assert figure(view, asked, "그 값은?", LATES) == CONSTANT
     # Of more than one number of it, what is left is as the data hold.
     some = spec(ref(held, filters=[cond("late", "in", ["1", "2"]), L1]))
@@ -423,16 +418,14 @@ def test_a_column_no_value_is_known_of_is_one_number_where_it_is_held_to_one(
 
 
 def test_a_sum_of_a_column_no_value_is_known_of_is_counted_on_the_rows_said():
-    """3 late, and 3 on 2 machines: as many are, of those the late are on, by the one reading
-    and the 3 there are by the other."""
-    late = {**hours("l"), "column": "late"}
+    """3 late, all of them done: 3 for each status there is of them, not 3 for the two there
+    are of all. A number that moves with the data."""
+    late, unknown = {**hours("l"), "column": "late"}, LATE.model_copy(update={"values": []})
     alone = single(late, "지각 건수")
-    each = definition("95", "대당 지각", late, distinct("machine_id"))
-    unknown = LATE.model_copy(update={"values": []})
-    said = spec(ref(alone, filters=[cond("late", "=", "1")]))
-    assert figure(with_late(alone, unknown, None), said, "지각 건수는?", LATES) == 3
-    said = spec(ref(each, filters=[cond("late", "=", "1")]))
-    assert figure(with_late(each, unknown, None), said, "대당 지각은?", LATES) == UNSETTLED
+    each = definition("95", "상태당 지각", late, distinct("status"))
+    for held, answer in ((alone, 3), (each, 3)):
+        said = spec(ref(held, filters=[cond("late", "=", "1")]))
+        assert figure(with_late(held, unknown, None), said, "그 값은?", LATES) == answer
 
 
 def test_the_writer_is_not_asked_again_and_the_answer_says_what_was_left_out():
