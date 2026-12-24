@@ -11,6 +11,7 @@ from core.query.spec import Expression
 T = "plant.repairs"
 LATE = {"table": T, "column": "rework", "op": "=", "value": "Y"}
 OLD = {"table": "plant.machines", "column": "line", "op": "=", "value": "L1"}
+VIA = ["plant.repairs->plant.machines"]
 HOURS = {"column": {"table": T, "column": "hours"}}
 
 
@@ -34,6 +35,10 @@ def mapped(otherwise=None, **values):
         "numbers": [{"value": k, "number": v} for k, v in values.items()],
     }
     return {"mapped": of | ({} if otherwise is None else {"otherwise": otherwise})}
+
+
+def times(e, by):
+    return {"op": "*", "left": e, "right": n(by)}
 
 
 def read(e, listed=()):
@@ -84,6 +89,12 @@ def read(e, listed=()):
         # So many times it.
         ({"op": "*", "left": n(100), "right": HOURS}, [("", ("100", "hours"))]),
         ({"op": "/", "left": HOURS, "right": n(4)}, [("", ("0.25", "hours"))]),
+        ({"op": "*", "left": times(HOURS, 2), "right": n(3)}, [("", ("6", "hours"))]),
+        ({"op": "*", "left": n(2), "right": n(3)}, [("", ("6", ""))]),
+        (
+            case((LATE, n(1)), otherwise=HOURS),
+            [("rework Y", ("1", "")), ("≠ rework Y", ("1", "hours"))],
+        ),
         ({"op": "/", "left": HOURS, "right": n(0)}, [("", None)]),
         ({"op": "-", "left": n(1), "right": n(3)}, [("", ("-2", ""))]),
         ({"op": "*", "left": n(0), "right": n(3)}, [("", ("0", ""))]),
@@ -128,10 +139,26 @@ def test_a_flag_is_read_by_its_one_number(listed, parts):
     assert read(HOURS, listed) == parts
 
 
+def test_a_value_is_of_its_column_by_the_relationship_named():
+    line = {"table": "plant.machines", "column": "line", "via": VIA}
+    read_as = {"mapped": line | {"numbers": [{"value": "L1", "number": 1}]}}
+    for e, listed in ((read_as, ()), ({"column": line}, (Decimal(1),))):
+        parts = numbers(of(**e), lambda c, listed=listed: listed)
+        ways = [c.via for met, _ in parts for c, _ in met]
+        assert ways and ways == [VIA] * len(ways)
+        assert parts[0][1] == Number(Decimal(1))
+
+
 def test_past_so_many_parts_it_is_one_number_of_the_rows_own():
     scores = {f"k{i}": i for i in range(12)}
     one = {"op": "+", "left": mapped(**scores), "right": case((LATE, n(1)), otherwise=n(0))}
     assert len(numbers(of(**one), lambda c: ())) == 26
+    many = {f"k{i}": i for i in range(63)}
+    most = {"op": "+", "left": mapped(**many), "right": case((LATE, n(1)), otherwise=n(0))}
+    assert len(numbers(of(**most), lambda c: ())) == 128
+    over = case((LATE, most), otherwise=n(0))
+    [(met, number)] = numbers(of(**over), lambda c: ())
+    assert met == () and number == Number(Decimal(1), of(**over).model_dump_json(exclude_none=True))
     two = {"op": "+", "left": mapped(**scores), "right": mapped(**scores)}
     [(met, number)] = numbers(of(**two), lambda c: ())
     assert met == () and number == Number(Decimal(1), of(**two).model_dump_json(exclude_none=True))

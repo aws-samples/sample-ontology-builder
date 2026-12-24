@@ -1287,6 +1287,31 @@ def test_what_is_known_of_the_values_tells_the_two_apart(knowledge, filters, ans
     assert figure(with_rework(**knowledge), spec(ref(RATE, filters=filters)), OF_THEM) == answer
 
 
+@pytest.mark.parametrize(
+    ("knowledge", "filters", "answer"),
+    [
+        # Nothing is known of any value: held to what is said, as it is written.
+        ({}, [cond("rework", "in", ["Y", "P"])], 1.0),
+        ({}, [cond("rework", "in", ["Y", "N"])], 0.25),
+        ({}, [cond("rework", "!=", "N"), WITH_A_VALUE], 1.0),
+        ({}, [REWORK], 0.25),
+        # A value of it is known to be there: what others may be is asked, as beside the id.
+        ({"values": ["Y", "N"]}, [cond("rework", "in", ["Y", "P"])], UNSETTLED),
+        ({"values": ["Y", "N"], "rows": 100}, [cond("rework", "!=", "N")], UNSETTLED),
+        ({"values": ["Y", "N", "P"]}, [cond("rework", "in", ["Y", "P"])], 1.0),
+        # One that is of what is said, that is: of another it is as if none were known.
+        ({"values": ["N"]}, [cond("rework", "in", ["Y", "P"])], 1.0),
+    ],
+)
+def test_what_the_whole_question_says_of_values_not_known_is_as_it_is_written(
+    knowledge, filters, answer
+):
+    view, beside = with_rework(**knowledge), spec(ref(RATE, filters=filters))
+    assert figure(view, spec(ref(RATE), filters=filters), OF_THEM) == answer
+    if not knowledge and filters != [REWORK]:
+        assert told(view, beside, OF_THEM) == UNSETTLED
+
+
 NOT_N = definition("31", "정상아닌비율", count("r", cond("rework", "not in", ["N"])), count("n"))
 OF_P = definition("32", "보류비율", count("r", cond("rework", "like", "P%")), count("n"))
 TO_GAS = definition(
@@ -1470,6 +1495,43 @@ def test_days_by_how_they_are_kept(type_, written, answers):
         (("<=", "2026-07-04"), ("<=", "2026-07-06"), ("<", "2026-07-05")), answers, strict=True
     ):
         asked = spec(ref(first, filters=[cond("since", op, day)]))
+        assert figure(view, asked, "?", {**ROWS, "plant.repairs": rows}) == answer_
+
+
+@pytest.mark.parametrize("values", [[], ["20260701", "20260708"]])
+@pytest.mark.parametrize("form", ["%Y%m%d", "%Y-%m-%d"])
+def test_a_day_written_with_no_sign_between_is_that_day_too(values, form):
+    """Beside a half that ends on the 4th, however each of the two writes it. Of two days
+    listed, none is known to be between."""
+    kept = "%Y%m%d" if values else form
+    since = column("since", "string", "time", values=values)
+    repairs = REPAIRS.model_copy(update={"columns": [*REPAIR_COLUMNS, since], "rows": 90000})
+    rows = [(*r, r[-1].strftime(kept)) for r in ROWS["plant.repairs"]]
+
+    def day(op, of):
+        return cond("since", op, date(2026, 7, of).strftime(form))
+
+    first = definition("30", "전반비율", count("f", cond("since", "<=", "2026-07-04")), count("n"))
+    view = world(first, view=snapshot([MACHINES, repairs, POWER], JOINS))
+    upto_6 = UNSETTLED if values else 4 / 6
+    for said, share in ((day("<=", 4), 0.5), (day("<", 5), 0.5), (day("<=", 6), upto_6)):
+        for asked in (spec(ref(first, filters=[said])), spec(ref(first), filters=[said])):
+            assert figure(view, asked, "?", {**ROWS, "plant.repairs": rows}) == share
+
+
+def test_a_month_written_as_text_is_the_same_only_written_the_same():
+    month = column("month", "string", "time")
+    known = {"columns": [*REPAIR_COLUMNS, month], "latest_partition": {"month": "2026-07"}}
+    repairs = REPAIRS.model_copy(update=known | {"rows": 90000})
+    rows = [(*r, "2026-07" if r[-1].day <= 4 else "2026-06") for r in ROWS["plant.repairs"]]
+    july = definition("85", "칠월비중", count("j", cond("month", "=", "2026-07")), count("n"))
+    view = world(july, view=snapshot([MACHINES, repairs, POWER], JOINS))
+    for said, answer_ in (
+        (cond("month", "=", "2026-07"), 0.5),
+        (cond("month", "in", ["2026-07"]), UNSETTLED),
+        (L1, 4 / 5),
+    ):
+        asked = spec(ref(july, filters=[said]))
         assert figure(view, asked, "?", {**ROWS, "plant.repairs": rows}) == answer_
 
 
@@ -1920,6 +1982,12 @@ LONGER = definition(
     *(hours(x, *of) | {"aggregation": "avg"} for x, of in (("h", [REWORK]), ("t", []))),
 )
 NO_REPAIR = cond("repair_id", "=", "r9")
+READINGS = definition(
+    "84",
+    "재작업당 검침 수",
+    {"aggregation": "count", "table": "plant.power", "label": "p"},
+    count("r", REWORK),
+)
 BY_LINE = [{"table": "plant.machines", "column": "line", "label": "line"}]
 
 
@@ -1952,13 +2020,15 @@ BY_LINE = [{"table": "plant.machines", "column": "line", "label": "line"}]
         (spec(ref(LONGER, filters=[NO_REPAIR])), [[None, None, None]], []),
         (spec(ref(NOT_REWORKED, filters=[OF_REWORKS])), [["0", "2", "2"]], []),
         (spec(ref(KWH, filters=[L1])), [["26.0", "130.0", "5"]], []),
+        # One reading and one rework are as many, of no same rows.
+        (spec(ref(READINGS, filters=[on_machine("site", "=", "B")])), [["1.0", "1", "1"]], []),
         # Of every repair, whatever they are: the definition itself.
         (spec(ref(RATE)), [["0.25", "2", "8"]], []),
     ],
 )
 def test_a_share_of_the_same_rows_on_both_sides_is_said(asked, shown, same):
     """The reworked are all of r1 and r4: a condition the values do not tell from theirs."""
-    view = world(RATE, HOURS_SHARE, LONGER, NOT_REWORKED, KWH)
+    view = world(RATE, HOURS_SHARE, LONGER, NOT_REWORKED, KWH, READINGS)
     found, _ = answered(view, "그 수리들의 그 값은?", asked)
     assert sorted(found.rows) == shown
     assert [n.params["measure"] for n in found.notes if n.code == "held.same_rows"] == same

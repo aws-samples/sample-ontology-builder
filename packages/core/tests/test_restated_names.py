@@ -8,13 +8,16 @@ from test_restated_rows import (
     ALONE,
     CONSTANT,
     DONE,
+    DONE_RATE,
     L1,
     OIL,
     PER_DONE,
     PER_REWORK,
     RATE,
+    REPAIR_COLUMNS,
     REWORK,
     TYRE,
+    UNSETTLED,
     answered,
     codes,
     concept,
@@ -24,11 +27,15 @@ from test_restated_rows import (
     figure,
     hours,
     noted,
+    per_repair,
     ref,
     spec,
     told,
+    urgent,
     world,
 )
+
+from core.query.spec_attempt import read_held
 
 NAME, BESIDE = "held.name_unsettled", "held.beside_unsettled"
 AVERAGE = hours("평균 시간") | {"aggregation": "avg"}
@@ -37,6 +44,7 @@ TYRES = definition("a2", "타이어비중", count("t", TYRE), count("n"))  # 4/8
 LINES = [{"table": "plant.machines", "column": "line", "label": "line"}]
 SAID = {"used_terms": ["재작업"]}
 LONG = cond("hours", ">=", "2")  # 7 repairs, 1 of them a rework
+WIDER = cond("rework", "in", ["Y", "R"])  # what the document counts, and what it does not
 
 
 def of_term(*conditions, name="재작업", **more):
@@ -62,10 +70,39 @@ def test_a_term_all_it_counts_is_of_stays_with_every_figure(question):
 
 
 def test_a_term_wider_than_the_figure_it_counts_is_its_own():
-    """The document counts one of the two kinds the person's term names."""
-    view = world(RATE, terms=of_term(cond("rework", "in", ["Y", "R"])))
+    """The document counts one of the two kinds the person's term names: of all, and of the
+    done, whichever of the name's two terms is said first."""
+    view = world(RATE, DONE_RATE, terms=[*of_term(WIDER), concept("완료", DONE)])
     for asked in (spec(ref(RATE), **SAID), spec(ref(RATE, **SAID))):
         assert figure(view, asked, ALONE) == 0.25
+    for said in (["완료", "재작업"], ["재작업", "완료"]):
+        for asked in (
+            spec(ref(DONE_RATE), used_terms=said),
+            spec(ref(DONE_RATE, used_terms=said)),
+        ):
+            assert figure(view, asked, "완료재작업률은?") == 1 / 3
+
+
+def test_nor_does_it_narrow_the_rate_where_a_figure_beside_takes_no_condition():
+    """Of the hours per repair it is not known, and left to both it would be 2 of the 2."""
+    rework = REPAIR_COLUMNS[2].model_copy(update={"values": ["Y", "N", "R"]})
+    view = per_repair()
+    repairs = view.table("plant.repairs")
+    known = [rework if c.name == "rework" else c for c in repairs.columns]
+    tables = [
+        t.model_copy(update={"columns": known}) if t.id == repairs.id else t for t in view.tables
+    ]
+    view = world(RATE, terms=of_term(WIDER), view=view.model_copy(update={"tables": tables}))
+    per = {"metric": "plant.repairs.per", "label": "건당 시간"}
+    assert told(view, spec(per, ref(RATE), **SAID), "건당 시간과 재작업률은?") == UNSETTLED
+    # Of two such terms, both are told.
+    of_both = definition("b2", "완료재작업비율", count("r", REWORK, DONE), count("n"))
+    terms = [*of_term(WIDER), concept("완료", cond("status", "in", ["done", "open"]))]
+    view = world(of_both, terms=terms, view=view)
+    asked = spec(per, ref(of_both), used_terms=["재작업", "완료"])
+    question = "건당 시간과 완료재작업비율은?"
+    refused = read_held(view, asked, question, may_send_back=False).refused
+    assert refused == (UNSETTLED, {"term": "완료재작업비율", "conditions": "재작업, 완료"})
 
 
 # What it does not hold.
@@ -158,7 +195,12 @@ def test_asked_which_the_writer_leaves_the_term_out_or_writes_its_condition():
 
 
 def test_a_term_the_calculation_does_not_hold_is_said_to_be_left_out():
-    """Left out of the spec: a word of the name the calculation counts by needs no word."""
+    """Left out of the spec: a word of the name the calculation counts by needs no word,
+    counted by it as it is written or by the id of a condition held."""
+    by_id = definition("a8", "재작업률", count("r", {"definition": "d1"}), count("n"))
+    view = world(by_id, terms=[*of_term(REWORK), urgent(REWORK)])
+    found, _ = answered(view, ALONE, spec(ref(by_id, "재작업률")))
+    assert (found.rows, "defined.unlisted" in codes(found)) == ([["0.25", "2", "8"]], False)
     for own, unlisted in ((REWORK, False), (LONG, True)):
         found, _ = answered(world(RATE, terms=of_term(own)), ALONE, spec(ref(RATE, "재작업률")))
         assert (found.rows, "defined.unlisted" in codes(found)) == (
@@ -217,6 +259,26 @@ def test_one_figure_of_several_not_known_is_enough_to_ask():
     assert found.refusal.params == {"term": "재작업률", "said": "재작업", "measures": "'평균 시간'"}
 
 
+def test_all_that_is_asked_of_two_terms_is_told_at_once():
+    def asked_of(view, asked, question):
+        sent = read_held(view, asked, question, may_send_back=True).correction
+        return [line for line in sent.splitlines() if line.startswith("- ")]
+
+    share = definition("a9", "완료비중", count("d", DONE), count("n"))
+    asked = spec(ref(RATE), ref(share, "y"), count("건수"), used_terms=["재작업", "완료"])
+    assert asked_of(world(RATE, share), asked, "재작업률과 완료비중, 그 건수는?") == [
+        "- '재작업': 정의 '재작업률'(measures[0]), 옆 수치 'y', '건수'",
+        "- '완료': 정의 '완료비중'(measures[1]), 옆 수치 'x', '건수'",
+    ]
+    view = world(DONE_RATE, terms=[*of_term(LONG), concept("완료", OIL)])
+    both = spec(ref(DONE_RATE), used_terms=["완료", "재작업"])
+    refers = f'{{"definition": "{DONE_RATE.id}"}} (\'완료재작업률\')'
+    assert asked_of(view, both, "완료재작업률은?") == [
+        f"- measures[0]: {refers}와 완료",
+        f"- measures[0]: {refers}와 재작업",
+    ]
+
+
 def test_a_figure_that_says_the_rows_itself_is_not_asked_of():
     for own in ({"filters": [REWORK]}, {"filters": [REWORK, L1]}, SAID):
         asked = spec(ref(RATE), count("건수") | own, **SAID)
@@ -233,6 +295,9 @@ def test_figures_beside_are_not_asked_of_where_the_whole_question_writes_the_con
         [row] = told(view, asked.model_copy(update={"used_terms": [], **more}), question)
         assert row[:2] == (0.25, 2)
     assert told(view, spec(ref(RATE), count("n"), filters=[OIL], **SAID), question) == BESIDE
+    asked = spec(ref(RATE), ref(TYRES, "y"), filters=[REWORK], **SAID)
+    [row] = told(world(RATE, TYRES), asked, "재작업률과 타이어비중은?")
+    assert row[:2] == (0.25, 0.5)
 
 
 def test_another_definition_beside_is_a_figure_beside():
@@ -261,6 +326,10 @@ def test_another_definition_beside_is_a_figure_beside():
     assert (
         told(both, spec(ref(RATE), ref(other, "불량률"), **SAID), "재작업률과 불량률은?") == BESIDE
     )
+    # Called by it, it is said of what that one counts by already: 2 of 8, not of 2.
+    asked = spec(ref(RATE), ref(other, "재작업 불량률"), **SAID)
+    [row] = told(both, asked, "재작업률과 불량률은?")
+    assert row[:2] == (0.25, 0.25)
 
 
 @pytest.mark.parametrize(

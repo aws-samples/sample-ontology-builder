@@ -2,6 +2,8 @@
 where reworked, else 0"), read beside a question's conditions as one that says it of its rows
 (core/query/restated_rows.py, core/query/row_numbers.py)."""
 
+from datetime import date
+
 import pytest
 from test_query_semantics import column
 from test_restated_rows import (
@@ -141,6 +143,7 @@ BRANCHES = {
     }
 }
 NET = {"case": {"branches": [{"when": TYRE, "then": n(1)}, {"when": OIL, "then": n(-1)}]}}
+PASSED = {"case": {"branches": [{"when": TYRE, "then": n(1)}, {"when": OIL, "then": n(0)}]}}
 
 
 @pytest.mark.parametrize(
@@ -157,6 +160,8 @@ NET = {"case": {"branches": [{"when": TYRE, "then": n(1)}, {"when": OIL, "then":
         (single(of("avg", BRANCHES)), [TYRE, L1], CONSTANT),
         (single(of("avg", NET)), [OIL], CONSTANT),
         (single(of("avg", NET)), [DONE], 0.0),
+        # A kind with no number is none of the average: of the others, these are the tyres.
+        (single(of("avg", PASSED)), [cond("kind", "in", ["tyre", "gas"])], 0.5),
         *((single(of(op, SCORE)), [OIL], CONSTANT) for op in ("max", "min", "median", "p90")),
         (single(of("max", SCORE)), [DONE], 3.0),
         (single(of("max", SCORE)), [cond("hours", "=", "1")], 1.0),
@@ -167,6 +172,11 @@ NET = {"case": {"branches": [{"when": TYRE, "then": n(1)}, {"when": OIL, "then":
         (per(of("sum", SCORE), op="difference"), [OIL], CONSTANT),
         (per(of("sum", SCORE), op="difference"), [TYRE], 8.0),
         (per(of("sum", SCORE), of("sum", times(SCORE, 2))), [L1], 0.5),
+        (per(count("n"), of("sum", SCORE)), [], 0.5),
+        (per(count("n"), of("sum", SCORE)), [TYRE], CONSTANT),
+        # The reworked are no share of the repairs by their scores: 4 of 8, or 4 of 2.
+        (per(of("sum", SCORE, "s", REWORK)), [], 0.5),
+        (per(of("sum", SCORE, "s", REWORK)), [REWORK], UNSETTLED),
         # A total of a score left alone is so many of it: a number of the data's.
         (single(of("sum", SCORE)), [TYRE], 12.0),
         (single(of("sum", SCORE)), [cond("kind", "=", "gas")], None),
@@ -181,6 +191,21 @@ def test_a_score_is_one_number_only_where_one_is_left(held, filters, answer):
         else told(world(held), spec(ref(held, filters=filters)), "그 값은?")
     )
     assert found == answer if answer is not None else found in (CONSTANT, [(None,)])
+
+
+TWO_HOURS, FOUR_HOURS, FIVE_HOURS = (cond("hours", ">=", h) for h in "245")
+NOT_P = cond("rework", "!=", "P")  # every repair, as far as is known
+HOURS_OR_TYRE = {  # 3 hours of reworks, and 1 for each of 3 other tyres
+    "case": {
+        "branches": [{"when": REWORK, "then": HOURS}, {"when": TYRE, "then": n(1)}],
+        "otherwise": n(0),
+    }
+}
+TWICE_OF_OIL = {
+    "case": {
+        "branches": [{"when": TYRE, "then": HOURS}, {"when": OIL, "then": times(HOURS, 2)}],
+    }
+}
 
 
 @pytest.mark.parametrize(
@@ -213,13 +238,80 @@ def test_a_score_is_one_number_only_where_one_is_left(held, filters, answer):
         # Each of its two is the reworked's, or neither.
         (per(of("sum", where(REWORK, HOURS)), count("r", REWORK)), [REWORK], 1.5),
         (per(of("sum", where(REWORK, HOURS)), count("r", REWORK)), [L1], 1.5),
-        # Whether the hours were recorded: a count of a column is of the rows that have it.
-        (per(count("r") | {"column": "hours"}), [cond("hours", "is not null", "")], 1.0),
         (per(count("r", REWORK) | {"column": "hours"}), [L1], 0.4),
+        # The average hours of the reworked over those of all, 1.5 of 4, and of the done.
+        (per(of("avg", where(REWORK, HOURS)), of("avg", HOURS, "all")), [REWORK], 0.375),
+        (per(of("avg", where(REWORK, HOURS)), of("avg", HOURS, "all")), [DONE], 1.5 / (17 / 6)),
+        (per(of("avg", where(REWORK, HOURS)), of("max", HOURS, "all")), [REWORK], UNSETTLED),
+        # One condition beside is of both that choose the number: 2 of 8, or 2 of 2.
+        (
+            single(of("avg", where({"all_of": [REWORK, DONE]}, otherwise=n(0)))),
+            [REWORK],
+            UNSETTLED,
+        ),
+        # Hours for some and 1 for others are a number of the data's; twice the hours are twice.
+        (per(of("sum", where(REWORK, HOURS, n(1)))), [REWORK], 1.5),
+        (per(of("sum", HOURS_OR_TYRE)), [], 0.75),
+        (per(of("sum", HOURS_OR_TYRE)), [REWORK], 1.5),
+        (per(of("sum", TWICE_OF_OIL), hours("all")), [], 46 / 32),
+        (per(of("sum", TWICE_OF_OIL), hours("all")), [OIL], CONSTANT),
+        # A number every row has is no condition of the figure's own.
+        (per(of("sum", where(REWORK, otherwise=n(1))), hours("all")), [NOT_P], 0.25),
+        (per(hours("h"), of("avg", where(REWORK, HOURS, HOURS))), [NOT_P], 8.0),
+        # Nor is what a row holds counted as the row is: it may be no value.
+        (single(of("avg", where(REWORK, HOURS, n(1)))), [cond("rework", "=", "N")], 1.0),
+        # Of the same rows, twice as many less as many are as many: 3 of them, 20/3 on average.
+        (per(of("sum", where(TWO_HOURS, n(2))), op="difference"), [FIVE_HOURS], 3.0),
+        (
+            per(
+                of("avg", where(TWO_HOURS, times(HOURS, 2))), of("avg", HOURS, "all"), "difference"
+            ),
+            [FIVE_HOURS],
+            20 / 3,
+        ),
+        (per(count("a", TWO_HOURS), count("b", FOUR_HOURS), "sum"), [FIVE_HOURS], 6.0),
+        # A total not known where an hour is missing is no share of one that is.
+        (per(hours("h", REWORK) | {"when_missing": "unknown"}, hours("a")), [REWORK], UNSETTLED),
     ],
 )
 def test_a_number_added_where_a_condition_holds_is_of_those_rows(held, filters, answer):
     assert figure(world(held), spec(ref(held, filters=filters)), "그 값은?") == answer
+
+
+FIRST = date(2026, 7, 1)
+BETWEEN = of("avg", None) | {"gap": {"by": "day", "per": "machine_id"}}
+
+
+def distinct(name, *filters, **more):
+    return count(name, *filters, **more) | {"aggregation": "count_distinct", "column": name}
+
+
+@pytest.mark.parametrize(
+    ("held", "filters", "answer"),
+    [
+        # The hours recorded, of 9 repairs, one with none: 8 of 9, whatever is said of them.
+        (per(count("r") | {"column": "hours"}), [], 8 / 9),
+        (per(count("r") | {"column": "hours"}), [cond("hours", "is not null", "")], 8 / 9),
+        (per(count("r") | {"column": "hours"}), [L1], 5 / 6),
+        # Machines are not counted as repairs are, nor as kinds.
+        (per(count("n"), distinct("machine_id")), [L1], 3.0),
+        (per(count("n"), distinct("machine_id")), [cond("machine_id", "=", "m1")], 4.0),
+        (per(distinct("machine_id", REWORK), distinct("kind")), [REWORK], UNSETTLED),
+        (per(distinct("machine_id", REWORK), distinct("machine_id")), [REWORK], 2 / 3),
+        # The days from a machine's repair to its next, of all and of the done.
+        (single(BETWEEN), [], 11 / 6),
+        (single(BETWEEN), [DONE], 8 / 3),
+        # The last day there was a repair is a day, though one alone is listed.
+        (single(of("max", None) | {"column": "day"}), [cond("day", "=", "2026-07-01")], FIRST),
+    ],
+)
+def test_what_is_counted_of_a_column(held, filters, answer):
+    ninth = ("r9", "m1", "N", "tyre", "open", None, date(2026, 7, 9))
+    data = {**ROWS, T: [*ROWS[T], ninth]}
+    view = with_columns(held, column("day", "date", "time", values=["2026-07-01"]))
+    found = told(view, spec(ref(held, filters=filters)), "그 값은?", data)
+    found = found if isinstance(found, str) else found[0][0]
+    assert found == (pytest.approx(answer) if isinstance(answer, float) else answer)
 
 
 LATE = column("late", "int", "measure", values=["0", "1"])
