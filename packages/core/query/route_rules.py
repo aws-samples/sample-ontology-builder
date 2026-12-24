@@ -18,6 +18,11 @@ to reach one row (plan/same_rows.py): the rows may part tomorrow, and are counte
 document says. So is what the plan follows for them, wherever a reference names none (settled).
 One that names another relation is left as it names it.
 
+A question that reads the concept of those rows by two things (the staff's store and the
+copy's) tells them apart itself: the rule makes neither the other, and each is read as
+written. One that reads it by one other thing alone is read as the rule says, whatever its
+words mean by it ("the rentals of the customers who belong to store 1"): they are not read here.
+
 A rule the document says of some of its rows ("온라인 대여의 지점은 …"), or with a part no
 column says, is applied to none (Route.partial): which of a question's rows it is of is not
 told here (2026-12-25: the counter's rentals were counted by the online ones' store).
@@ -30,13 +35,18 @@ rows with one of some of them that reads those differently.
 """
 
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
-from core.knowledge.model import KnowledgeSnapshot
+from pydantic import BaseModel
+
+from core.knowledge.model import JoinKnowledge, KnowledgeSnapshot
+from core.query.join_choice import Reference, references
 from core.query.notes import Note, note
 from core.query.plan.resolve_tables import relationships
-from core.query.spec import Condition, Dimension, QuerySpec, with_leaves
+from core.query.spec import ColumnRef, Condition, Dimension, QuerySpec, with_leaves
 
 
 @dataclass(frozen=True)
@@ -81,9 +91,14 @@ def routes(snapshot: KnowledgeSnapshot) -> list[Route]:
     return found
 
 
-def _counted(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> set[str]:
-    metrics = {m.id: m.table for m in snapshot.metrics}
-    return {m.table or metrics.get(m.metric or "", "") for m in spec.measures} - {""}
+def _counted(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> list[tuple[str, str]]:
+    """The table whose rows each measure counts and the column of theirs it does it by, in
+    their order: "" where it names none."""
+    metrics = {m.id: (m.table, m.target_column or "") for m in snapshot.metrics}
+    return [
+        (m.table, m.column or "") if m.table else metrics.get(m.metric or "", ("", ""))
+        for m in spec.measures
+    ]
 
 
 def settled(snapshot: KnowledgeSnapshot) -> dict[tuple[str, str], tuple[str, ...]]:
@@ -124,21 +139,74 @@ def _one_of_several(snapshot: KnowledgeSnapshot, rule: Route) -> bool:
     return len(ways) > 1 and rule.via in ways
 
 
+# The table and column that hold a value some rows are read by, and the relation to it.
+type Held = tuple[str, str, tuple[str, ...]]
+
+
+def _held(joins: Mapping[str, JoinKnowledge], table: str, column: str, via: Sequence[str]) -> Held:
+    """Where a column read through `via` is held: a table's key by the column that leads to
+    it (the store's, through the staff: the staff's own store_id)."""
+    path = tuple(via)
+    while path and (join := joins.get(path[-1])) is not None and join.parent_table == table:
+        if [parent for _, parent in join.pairs] != [column]:
+            break
+        [(column, _)] = join.pairs
+        table, path = join.child_table, path[:-1]
+    return table, column, path
+
+
+def _read_from(
+    snapshot: KnowledgeSnapshot, joins: Mapping[str, JoinKnowledge], rows: str, ref: Reference
+) -> Held | None:
+    """Where a reference reads the value of `rows` from; None where it names no relation and
+    several lead to its table from them."""
+    if ref.via:
+        return _held(joins, ref.table, ref.column, ref.via)
+    ways = [chain for group in relationships(snapshot, rows, ref.table) for chain in group]
+    if len(ways) > 1:
+        return None
+    return _held(joins, ref.table, ref.column, [j.id for j in ways[0]] if ways else [])
+
+
 def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, list[Note]]:
     """`spec` with each condition and breakdown on another column of a rule's concept, of
     rows the rule is of, read through the rule's column and relation; and what was so."""
     rules = routes(snapshot)
     if not rules or not spec.answerable:
         return spec, []
-    counted = _counted(snapshot, spec)
+    measured = _counted(snapshot, spec)
+    counted = {table for table, _ in measured} - {""}
     bound = {
         (b.table, b.columns[0]): c.name
         for c in snapshot.concepts
         for b in c.bindings
         if b.aligned and len(b.columns) == 1
     }
+    joins = {j.id: j for j in snapshot.joins}
     notes: list[Note] = []
     said: set[tuple[str, str]] = set()
+
+    @cache
+    def told_apart(rule: Route) -> bool:
+        """Whether the question reads the rule's concept of its rows by two things: by two
+        columns that hold it (_held), the rule's where a reference names none of several
+        relations. One that names another than the rule's to its own column is a thing apart
+        of itself: it is kept, so what else reads the same is."""
+        own = _held(joins, rule.table, rule.column, rule.via)
+        parts: list[BaseModel] = [*spec.filters, *spec.dimensions]
+        refs: list[Reference] = []
+        for m, (rows, column) in zip(spec.measures, measured, strict=True):
+            if rows == rule.rows:
+                parts.append(m)
+                refs.append(ColumnRef(table=rows, column=column))
+        refs += [ref for part in parts for _, ref in references(part)]
+        things = set()
+        for ref in refs:
+            if bound.get((ref.table, ref.column)) == rule.concept:
+                held = _read_from(snapshot, joins, rule.rows, ref) or own
+                named = (ref.table, ref.column) == (rule.table, rule.column) and held != own
+                things.add((held, named))
+        return len(things) > 1
 
     def read(ref: Condition | Dimension) -> Condition | Dimension:
         if not ref.table or not ref.column:
@@ -169,11 +237,11 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
         rule, *_ = whole = [r for r in same if not r.partial]
         document = ", ".join(sorted({r.document for r in whole}))
         if (table, column) == (ref.table, ref.column):
-            own = tuple(ref.via or ())
+            written = tuple(ref.via or ())
             # The rule's relation is one of its rows': of figures of other tables beside
             # them, each part reads the column its own way (plan/resolve._read_as).
-            if own != via and (
-                own or counted != {rule.rows} or not _one_of_several(snapshot, rule)
+            if written != via and (
+                written or counted != {rule.rows} or not _one_of_several(snapshot, rule)
             ):
                 return ref
             # Written as the rule reads it already: still the document's rule that it is
@@ -183,6 +251,9 @@ def routed(snapshot: KnowledgeSnapshot, spec: QuerySpec) -> tuple[QuerySpec, lis
                 said.add((concept or "", reference))
                 notes.append(note("document.route", reference=reference, document=document))
             return ref.model_copy(update={"via": list(via)})
+        own = _held(joins, table, column, via)
+        if _read_from(snapshot, joins, rule.rows, ref) != own and told_apart(rule):
+            return ref
         notes.append(note("document.route", reference=reference, document=document))
         return ref.model_copy(update={"table": table, "column": column, "via": list(via)})
 

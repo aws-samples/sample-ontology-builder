@@ -14,7 +14,18 @@ from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan.resolve_tables import relationships
 from core.query.plan.same_rows import reads, standing_for
 from core.query.route_rules import routed, settled
-from core.query.spec import Condition, Dimension, InnerQuery, Measure, QuerySpec, RecordSource
+from core.query.spec import (
+    ColumnRef,
+    ColumnsCompared,
+    Condition,
+    ConditionTree,
+    Dimension,
+    Expression,
+    InnerQuery,
+    Measure,
+    QuerySpec,
+    RecordSource,
+)
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _ran, column, join, snapshot, table
@@ -581,6 +592,126 @@ def test_a_question_that_names_no_relation_counts_as_the_document_says_once_the_
     # The next analysis finds them two, and it is asked which is meant.
     with pytest.raises(PlanRefusal, match=r"path\.ambiguous"):
         of(ruled(parted, BY_THE_STAFF[rule]))
+
+
+# ---- two things of one concept, asked at once ---------------------------------------------
+
+OF_COPY = {"table": "dw.inventory", "column": "store_id"}
+OF_STAFF = {"table": "dw.staff", "column": "store_id"}
+BY_STAFF, BY_THE_COPY = (Dimension(**ref, label=ref["table"]) for ref in (OF_STAFF, OF_COPY))
+BY_STAFFS_STORE, BY_COPYS_STORE = by_the_store(*TO_STORE), by_the_store(*BY_COPY)
+
+
+def of(ref, *stores):
+    return Condition(**ref, op="in", value=[str(store) for store in stores])
+
+
+OF_STORE_1 = [of(OF_STAFF, 1)]
+OF_THE_COPYS_1 = COUNT.model_copy(update={"filters": [of(OF_COPY, 1)]})
+OF_THE_STAFFS_1 = COUNT.model_copy(update={"filters": OF_STORE_1})
+APART = ColumnsCompared(column=ColumnRef(**OF_COPY), op="!=", other=ColumnRef(**OF_STAFF))
+STAFF_1_COPIES = [(1, 1, 10), (1, 2, 50)]
+# What each asks by the staff's store and by the copy's, and its answer after the rows part.
+TWO_THINGS = {
+    "by both": (by_store(dimensions=[BY_STAFF, BY_THE_COPY], filters=OF_STORE_1), STAFF_1_COPIES),
+    "by both, the staff's through the store": (
+        by_store(dimensions=[BY_STAFFS_STORE, BY_THE_COPY], filters=OF_STORE_1),
+        STAFF_1_COPIES,
+    ),
+    "by both, the copy's through the store": (
+        by_store(dimensions=[BY_STAFF, BY_COPYS_STORE], filters=OF_STORE_1),
+        STAFF_1_COPIES,
+    ),
+    "one within the other": (by_store(filters=[*OF_STORE_1, of(OF_COPY, 2)]), [(50,)]),
+    "either": (
+        by_store(filters=[ConditionTree(any_of=[of(OF_STAFF, 2), of(OF_COPY, 2)])]),
+        [(60,)],
+    ),
+    "a figure of each": (
+        by_store(filters=[], measures=[OF_THE_STAFFS_1, OF_THE_COPYS_1]),
+        [(60, 10)],
+    ),
+    "where they differ": (
+        by_store(filters=[ConditionTree(columns=APART)], dimensions=[BY_THE_COPY]),
+        [(2, 50)],
+    ),
+}
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+@pytest.mark.parametrize("asked", TWO_THINGS)
+def test_two_things_a_question_tells_apart_are_never_made_one_by_the_rule(asked, rule):
+    """2026-12-25: "by the staff's store and by the copy's" was answered by the staff's twice
+    (1, 1, 60), and was before relations were read as one."""
+    told, parted, tables = rented()
+    spec, expected = TWO_THINGS[asked]
+    for known in (told, parted):
+        rows, said = answered(ruled(known, BY_THE_STAFF[rule]), tables, spec)
+        assert rows == expected and said <= {"document.route"}
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+def test_a_store_of_no_relation_named_beside_the_copys_is_asked_about_until_they_are_one(rule):
+    """ "By store, and by the copy's store": two things still, and of the first nothing says
+    which it is but the document."""
+    told, parted, tables = rented()
+    spec = by_store(dimensions=[by_the_store(), BY_THE_COPY], filters=OF_STORE_1)
+    rows, said = answered(ruled(told, BY_THE_STAFF[rule]), tables, spec)
+    assert rows == STAFF_1_COPIES and said and said <= {"document.route", "join.same_rows"}
+    with pytest.raises(PlanRefusal, match=r"path\.ambiguous"):
+        answered(ruled(parted, BY_THE_STAFF[rule]), tables, spec)
+
+
+@pytest.mark.parametrize("rule", BY_THE_STAFF)
+def test_one_thing_written_by_two_of_its_columns_is_read_by_the_rule_as_one_is(rule):
+    """The staff's store and the store reached through the staff are one; a store named by no
+    relation is the rule's to say."""
+    _, parted, tables = rented()
+    known = ruled(parted, BY_THE_STAFF[rule])
+    spec = by_store(dimensions=[BY_STAFFS_STORE], filters=[of(OF_STAFF, 1, 2)])
+    assert answered(known, tables, spec) == ([(1, 60), (2, 10)], {"document.route"})
+    # The copy's own store, and the store through the copy.
+    spec = by_store(dimensions=[BY_COPYS_STORE], filters=[of(OF_COPY, 1, 2)])
+    by_copy = ([(1, 10), (2, 60)], set())
+    if rule == "the staff's":
+        assert answered(known, tables, spec) == ([(1, 60), (2, 10)], {"document.route"})
+        spec = by_store(dimensions=[by_the_store()], filters=[of(OF_STAFF, 1, 2)])
+        assert answered(known, tables, spec) == ([(1, 60), (2, 10)], {"document.route"})
+    else:
+        # The relation named to the rule's own column is the question's own, for both.
+        assert answered(known, tables, spec) == by_copy
+    # With no rule each is as written.
+    spec = by_store(dimensions=[BY_COPYS_STORE], filters=[of(OF_COPY, 1, 2)])
+    assert answered(ruled(parted), tables, spec) == by_copy
+
+
+def test_what_counts_as_read_of_the_rows_is_what_they_are_counted_by():
+    """The rows' own store is one more thing of them, as a figure names it or a metric does;
+    what a figure of other rows is counted by is not."""
+    known = knowledge()
+    bound = ConceptBinding(table="dw.rental", columns=["rented_at"])
+    [concept] = known.concepts
+    known.concepts = [concept.model_copy(update={"bindings": [*concept.bindings, bound]})]
+    own = MetricKnowledge(
+        id="stores", name="stores", label="대여 지점 수", table="dw.rental",
+        aggregation="count_distinct", target_column="rented_at", time_column=None,
+    )  # fmt: skip
+    known.metrics = [*known.metrics, own]
+    written = Measure(
+        table="dw.rental", aggregation="count_distinct", column="rented_at", label="대여 지점 수"
+    )
+    computed = Measure(
+        table="dw.rental", aggregation="max", label="높은 지점 번호",
+        expression=Expression(column=ColumnRef(**OF_STAFF)),
+    )  # fmt: skip
+    for measure in (Measure(metric="stores", label="대여 지점 수"), written, computed):
+        asked = by_store(measures=[measure], filters=[], dimensions=[BY_THE_COPY])
+        assert routed(known, asked) == (asked, [])
+    held = Measure(
+        table="dw.staff", aggregation="count_distinct", column="store_id", label="직원 지점 수"
+    )
+    asked = by_store(measures=[COUNT, held], filters=[], dimensions=[BY_THE_COPY])
+    assert [n.code for n in routed(known, asked)[1]] == ["document.route"]
 
 
 def followed(known, start, goal):
