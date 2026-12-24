@@ -3,7 +3,8 @@ same code as the API: a metric's proposal accepted, edits from a file; and what 
 measured on the active knowledge for a person to decide, never applied here (partitions:
 whether a family's members are one population in parts, proposed for review; json-fields:
 the fields of its JSON columns profiled as an analysis now profiles them, a candidate
-version to promote)."""
+version to promote; same-rows: which relationships between two tables reach one row, a
+version of its own with --apply)."""
 
 import argparse
 import json
@@ -75,6 +76,20 @@ def add(commands: Commands) -> None:
         help="make the measured knowledge a candidate version (not active: promote it)",
     )
     fields.set_defaults(handler=refresh_json_fields)
+    same = commands.add_parser(
+        "same-rows",
+        help="read which of the relationships between two tables reach one row from every row, "
+        "where a question then asks nothing back (a dry run unless --apply)",
+    )
+    same.add_argument("project_id")
+    same.add_argument(
+        "--budget-gib", type=float, default=2.0, help="what all the reads may scan together"
+    )
+    same.add_argument(
+        "--apply", action="store_true", help="make the knowledge so read the active version"
+    )
+    same.add_argument("--by", default="ops")
+    same.set_defaults(handler=read_same_rows)
 
 
 def published(settings: Any) -> Any:
@@ -505,6 +520,70 @@ def refresh_json_fields(args: argparse.Namespace) -> None:
     candidate = prepare(artifacts, knowledge, refresh)
     print(f"candidate v{candidate.version} made from v{snapshot.version}, not active")
     print(f"to apply it: {promote.format(candidate.version)}")
+
+
+def read_same_rows(args: argparse.Namespace) -> None:
+    """Which of the relationships between two tables of the active knowledge reach one row
+    from every row (application/knowledge/same_rows_refresh.py: knowledge from before they
+    were read), read without a re-analysis: a query for each two tables run by the deployed
+    worker's source_query, each stopped past what --budget-gib has left. Prints how each
+    ended. With --apply, the knowledge so read is made a candidate version and promoted as
+    knoria_ops promote does it, refused where it would change a confirmed answer; a candidate
+    already made from the active version is promoted, and nothing is read."""
+    from knoria_ops import deployed_function, deployed_settings, invoke
+
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.json_field_refresh import digest_of, waiting
+    from application.knowledge.knowledge_store import load_snapshot
+    from application.knowledge.same_rows_refresh import ORIGIN, measure, prepare
+    from ops.versions import decide_version
+
+    settings = deployed_settings()
+    knowledge = DynamoKnowledgeRepository(settings.table_name)
+    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    active = knowledge.active(args.project_id)
+    if active is None:
+        sys.exit(f"{args.project_id} has no active knowledge version")
+    snapshot = load_snapshot(artifacts, active)
+    revision = knowledge.source_revision(args.project_id)
+    found = waiting(
+        knowledge, args.project_id, snapshot.version, digest_of(snapshot), revision, ORIGIN
+    )
+    if found is None:
+        worker = deployed_function("OperatorWorker")
+        read, made = measure(
+            snapshot,
+            lambda cap: _source_query(invoke, worker, snapshot, args.project_id, cap, whole=True),
+            int(args.budget_gib * 1024**3),
+        )
+        for r in made:
+            said = f"{r.rows} rows" + (f"; {r.reason}" if r.reason else "")
+            print(f"  {r.table} -> {r.other_table}: {r.paths} relationships, {r.outcome} ({said})")
+        scanned = sum(r.scanned_bytes or 0 for r in made) / 1024**3
+        print(f"v{snapshot.version}: {len(made)} pair(s) of tables, {scanned:.3f} GiB scanned")
+        if (read.same_rows, read.same_rows_read) == (snapshot.same_rows, snapshot.same_rows_read):
+            print("as the version already knows them: nothing to apply")
+            return
+        if not args.apply:
+            print("dry run: nothing written (--apply makes it the active version)")
+            return
+        found = prepare(artifacts, knowledge, snapshot, read, revision)
+        print(f"candidate v{found.version} made from v{snapshot.version}")
+    else:
+        print(f"candidate v{found.version} made from v{snapshot.version} waits; nothing read")
+        if not args.apply:
+            return
+    decide_version(
+        argparse.Namespace(
+            command="promote",
+            project_id=args.project_id,
+            version=found.version,
+            reason="the relationships that reach one row read, nothing else changed",
+            by=args.by,
+            evaluation=[],
+        )
+    )
 
 
 def _source_query(

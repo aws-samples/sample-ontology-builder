@@ -59,10 +59,16 @@ def without_source(
         update={"concept_relations": [r for r in merged.concept_relations if r.table not in gone]}
     )
     if tables is None:
-        # The source itself is gone: so is what its explanation materials said.
+        # The source itself is gone: so is what its explanation materials said, and that its
+        # relationships were read.
         merged = merged.model_copy(
             update={
-                "source_context": {k: v for k, v in merged.source_context.items() if k != source_id}
+                "source_context": {
+                    k: v for k, v in merged.source_context.items() if k != source_id
+                },
+                "same_rows_read": {
+                    k: v for k, v in merged.same_rows_read.items() if k != source_id
+                },
             }
         )
     return replay(merged)

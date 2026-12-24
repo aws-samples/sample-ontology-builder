@@ -995,6 +995,7 @@ def visible(
             "tables": tables,
             "joins": joins,
             "same_rows": same_rows,
+            "same_rows_read": {},
             "shared_axes": [a for a in snapshot.shared_axes if both(a)],
             "shared_domains": [a for a in snapshot.shared_domains if both(a)],
             "unconfirmed_pairs": [a for a in snapshot.unconfirmed_pairs if both(a)],

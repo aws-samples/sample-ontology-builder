@@ -482,6 +482,7 @@ def merge_source(
                 for f in active.same_rows
                 if keeps(f.table) and (fact := f.of_paths(known.issuperset)) is not None
             ],
+            "same_rows_read": active.same_rows_read,
             "shared_axes": [
                 a for a in active.shared_axes if keeps(a.table) and keeps(a.other_table)
             ]

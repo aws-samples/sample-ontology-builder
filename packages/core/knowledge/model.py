@@ -1162,6 +1162,10 @@ class KnowledgeSnapshot(Persisted):
     # Relationships between two tables found to reach one row from every row (SameRows).
     # Additive: a release that does not know it keeps it and asks which is meant, as before.
     same_rows: list[SameRows] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # The sources whose tables' relationships were all read for it, each by the way they were
+    # read (knowledge/same_rows.VERSION): of one not here, that two are not in `same_rows` may
+    # say only that they were never compared (same_rows.never_read). Additive.
+    same_rows_read: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # The row rules of each table as worked out on the whole knowledge, kept on the
     # knowledge one person sees (firewall.visible): figures leave those rows out even
     # where the rule reads what the person may not see. Never stored or sent.

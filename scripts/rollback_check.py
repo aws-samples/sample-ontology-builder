@@ -210,6 +210,11 @@ def _snapshot() -> Any:
             **more,
         )
 
+    def known(model: Any, **fields: Any) -> dict[str, Any]:
+        """Those of the fields its model has: the release that reads builds this one too
+        (square_root_question)."""
+        return {name: value for name, value in fields.items() if name in model.model_fields}
+
     from core.knowledge.forms import basis
     from core.knowledge.model import TextForm
 
@@ -276,9 +281,11 @@ def _snapshot() -> Any:
                 key_columns=["user_id"],
                 key_verified=True,
                 unique_sets=[["user_id"]],
-                # Known to a newer tree only: a set counted not one value a row.
+                # Known to a newer tree only: a set counted not one value a row, and what
+                # its files hold.
                 counted_not_unique=[["joined_at"]],
                 rows=1000,
+                **known(TableKnowledge, files_digest="3" * 64),
             ),
             table(
                 "payments",
@@ -393,7 +400,37 @@ def _snapshot() -> Any:
                 coverage=1.0,
                 parent_unique=True,
             ),
+            *(
+                JoinKnowledge(
+                    id=f"users_countries_{by}",
+                    child_table="game.users",
+                    parent_table="game.countries",
+                    pairs=[(by, "code")],
+                    cardinality="N:1",
+                    inner_safe=True,
+                    coverage=1.0,
+                    parent_unique=True,
+                )
+                for by in ("country", "channel")
+            ),
         ],
+        # Known to a newer tree only: the two of them read to reach one row from every row,
+        # and of which source all were read. One that does not know it asks which is meant.
+        **known(
+            KnowledgeSnapshot,
+            same_rows=[
+                {
+                    "table": "game.users",
+                    "other_table": "game.countries",
+                    "paths": [["users_countries_country"], ["users_countries_channel"]],
+                    "read": ["0" * 16, "1" * 16],
+                    "rows": 1000,
+                    "met": 1000,
+                    "held": "2" * 16,
+                }
+            ],
+            same_rows_read={SOURCE: "same-rows-v1"},
+        ),
         shared_axes=[
             SharedAxis(
                 id="payments.channel~users.channel",

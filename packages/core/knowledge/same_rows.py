@@ -25,7 +25,9 @@ relationships, asked about as before. So are those not read:
 
 Tables further apart are read only where what was read of closer ones does not say it already:
 two chains that part and meet between two tables read as one are one. So the closest are read
-first, which are also those most questions join by.
+first, which are also those most questions join by. Those published before, of joins and files
+that have not changed since, are not read again: a source of more of them than one publish has
+time for is read in full over the next ones.
 """
 
 import hashlib
@@ -52,7 +54,9 @@ from core.query.scan_estimate import upper_bound
 from core.sqltree import aliased, all_of, any_of, column, fragment, render, select, subquery
 from core.sqltree import table as table_ref
 
-# How a read's counts are laid out, for those kept across a publish's rounds (`done`).
+# How relationships are read: of a read's counts kept across a publish's rounds (`done`), of a
+# fact kept from the version before (`held`), and of a source read (KnowledgeSnapshot.
+# same_rows_read). Raised, all are read again.
 VERSION = "same-rows-v1"
 # The most relationships compared at once: as many as a question offers to choose between.
 MOST = 8
@@ -61,6 +65,18 @@ MOST = 8
 TIME_SPENT = "same_rows.over_time"
 # What a pair not read this publish says when what was published before is kept.
 CARRIED = "carried: as published before, the joins and the tables' files unchanged"
+# How a pair's read ends where another read would say no more: the rest were not read for
+# want of time or of what may be scanned, or because the query failed.
+SETTLED = frozenset(
+    {
+        "same",
+        "apart",
+        "same_rows.few",
+        "same_rows.many",
+        "same_rows.over_bound",
+        "same_rows.refused",
+    }
+)
 
 # What one read counts: the table's rows; of each relationship, the rows that reach a row and
 # how many rows they reach; of each two of them, the rows they part at.
@@ -77,7 +93,7 @@ class SameRowsRead(BaseModel):
     rows: int = 0
     scanned_bytes: int | None = None
     # same | apart (one at least reaches other rows than the rest) | same_rows.few | .many |
-    # .over_bound | .over_budget | .over_time | .failed
+    # .over_bound | .refused | .over_budget | .over_time | .failed
     outcome: str = "same"
     reason: str = ""
 
@@ -96,8 +112,9 @@ def measure_same_rows(
     (module docstring), a query for each two tables; another source's stand as they were.
     `done`: what an earlier try or round of this publish counted, by its query, not asked
     again. `time_left`: what the measurements may still take; at none, a pair not yet read is
-    not (TIME_SPENT). `previous`: the knowledge published before; what it holds of a pair not
-    read this time stands where nothing it was read from has changed (_carried)."""
+    not (TIME_SPENT). `previous`: the knowledge published before; what it holds of a pair
+    stands where nothing it was read from has changed (_carried), and is read again only
+    beside a relationship it does not hold."""
     done = {} if done is None else done
     budget = ReadBudget(
         budget_bytes - sum(r.scanned_bytes or 0 for _, r in done.values()), query_within
@@ -106,17 +123,49 @@ def measure_same_rows(
     facts = [f for f in snapshot.same_rows if f.table not in own]
     made: list[SameRowsRead] = []
     for start, goal in _several(snapshot, own):
-        groups = relationships(snapshot.model_copy(update={"same_rows": facts}), start, goal)
-        for compared in _comparable(snapshot, groups):
+        if not (asked := _compared(snapshot, facts, start, goal)):
+            continue
+        before = _carried(previous, snapshot, start, goal)
+        if before and not _compared(snapshot, facts + before, start, goal):
+            facts += before
+            made.append(
+                SameRowsRead(
+                    table=start,
+                    other_table=goal,
+                    paths=sum(len(f.paths) for f in before),
+                    rows=before[0].rows,
+                    reason=CARRIED,
+                )
+            )
+            continue
+        for compared in asked:
             counts, read = _read(snapshot, compared, budget, done, time_left)
             if counts:
                 found = _facts(snapshot, compared, counts)
                 read = read.model_copy(update={"outcome": _outcome(compared, counts, found)})
-            elif found := _carried(previous, snapshot, start, goal):
+            elif found := [f for f in before if f not in facts]:
                 read = read.model_copy(update={"reason": CARRIED})
             facts += found
             made.append(read)
-    return snapshot.model_copy(update={"same_rows": facts}), made
+    known = {s: v for s, v in snapshot.same_rows_read.items() if s != source_id}
+    if made and all(r.reason == CARRIED or r.outcome in SETTLED for r in made):
+        known[source_id] = VERSION
+    return snapshot.model_copy(update={"same_rows": facts, "same_rows_read": known}), made
+
+
+def never_read(snapshot: KnowledgeSnapshot) -> dict[str, int]:
+    """By source, how many pairs of its tables several relationships go between that no read
+    has compared: knowledge from before they were read (application/knowledge/readiness.py),
+    or a source one publish had no time to read whole."""
+    source = {t.id: t.source_id for t in snapshot.tables}
+    return dict(
+        Counter(
+            source[start]
+            for start, goal in _several(snapshot, set(source))
+            if snapshot.same_rows_read.get(source[start]) != VERSION
+            and _compared(snapshot, snapshot.same_rows, start, goal)
+        )
+    )
 
 
 def _several(snapshot: KnowledgeSnapshot, own: set[str]) -> list[tuple[str, str]]:
@@ -131,14 +180,15 @@ def _several(snapshot: KnowledgeSnapshot, own: set[str]) -> list[tuple[str, str]
     return [(start, goal) for _, start, goal in sorted(found)]
 
 
-def _comparable(
-    snapshot: KnowledgeSnapshot, groups: Sequence[tuple[Chain, ...]]
+def _compared(
+    snapshot: KnowledgeSnapshot, facts: list[SameRows], start: str, goal: str
 ) -> list[list[tuple[Chain, ...]]]:
-    """The relationships that can be compared, two or more together: whose joins' columns
-    alone settle the row met, and which meet the other table's rows under one condition."""
+    """The relationships between two tables that `facts` do not say are one and that can be
+    compared, two or more together: whose joins' columns alone settle the row met, and which
+    meet the other table's rows under one condition."""
     named = Counter(join.id for join in snapshot.joins)
     under: dict[tuple[tuple[str, str], ...], list[tuple[Chain, ...]]] = {}
-    for group in groups:
+    for group in relationships(snapshot.model_copy(update={"same_rows": facts}), start, goal):
         chain = standing_for(snapshot, group)
         # Two joins under one id are not told apart by a path, which names its joins by it.
         if all(named[join.id] == 1 and _settled(snapshot, join) for join in chain):
@@ -179,7 +229,7 @@ def _read(
         bound = [join_path(snapshot, start, goal, via=[j.id for j in c]) for c in chains]
     except PlanRefusal as refused:
         # One of them the plan itself would not follow (measured under an earlier contract).
-        return [], read.model_copy(update={"outcome": "same_rows.failed", "reason": refused.code})
+        return [], read.model_copy(update={"outcome": "same_rows.refused", "reason": refused.code})
     sql = counts_query(snapshot, bound)
     key = hashlib.sha256(f"{VERSION}|{sql}".encode()).hexdigest()
     if key in done:
@@ -322,13 +372,15 @@ def _outcome(compared: Sequence[tuple[Chain, ...]], counts: Counts, found: list[
 
 
 def held(snapshot: KnowledgeSnapshot, chains: Sequence[Chain]) -> str:
-    """What the tables on the chains hold, by their files (TableKnowledge.files_digest); ""
-    where one's are not known."""
-    tables = sorted({t for c in chains for j in c for t in (j.child_table, j.parent_table)})
-    files = [snapshot.table(t).files_digest for t in tables]
-    if not all(files):
+    """What the tables on the chains hold: their files (TableKnowledge.files_digest), read as
+    the types their columns are given now, by this way of reading them; "" where one's files
+    are not known."""
+    ids = sorted({t for c in chains for j in c for t in (j.child_table, j.parent_table)})
+    tables = [snapshot.table(t) for t in ids]
+    if not all(t.files_digest for t in tables):
         return ""
-    return hashlib.sha256(json.dumps(files).encode()).hexdigest()[:16]
+    said = [[t.files_digest, sorted((c.name, c.type) for c in t.columns)] for t in tables]
+    return hashlib.sha256(json.dumps([VERSION, said]).encode()).hexdigest()[:16]
 
 
 def _carried(

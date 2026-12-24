@@ -23,6 +23,7 @@ from core.knowledge.identifier_references import remap_references
 from core.knowledge.merge import merge_source
 from core.knowledge.model import SameRows
 from core.knowledge.publication import requires_review
+from core.knowledge.same_rows import VERSION
 from core.knowledge.source_removal import without_source
 from core.query.firewall import DataScope, visible
 from core.query.linking import restricted
@@ -49,9 +50,11 @@ def test_an_analysis_of_the_source_reads_them_again_and_another_source_s_stand()
     fresh, _ = world()
     # `e.a` is no table of the source analysed, nor of the knowledge: its joins are gone.
     assert merge_source(known, fresh, "s").snapshot.same_rows == []
-    # Another source is analysed: these stand, as far as their relationships do.
+    # Another source is analysed: these stand, as far as their relationships do, and so does
+    # that they were read.
     nothing = fresh.model_copy(update={"tables": [], "joins": []})
-    assert merge_source(known, nothing, "o").snapshot.same_rows == known.same_rows[:1]
+    merged = merge_source(known, nothing, "o").snapshot
+    assert (merged.same_rows, merged.same_rows_read) == (known.same_rows[:1], {"s": VERSION})
 
 
 def test_a_table_removed_takes_what_was_read_through_it():
@@ -63,8 +66,10 @@ def test_a_table_removed_takes_what_was_read_through_it():
     assert ways(without_booking, PARCEL) == 1  # by the invoice alone
     without_region, _ = without_source(known, "s", frozenset({REGION}))
     assert without_region.same_rows == known.same_rows
+    # What is left of the source was read; of a source that is gone nothing is said.
+    assert without_region.same_rows_read == {"s": VERSION}
     gone, _ = without_source(known, "s")
-    assert gone.same_rows == []
+    assert (gone.same_rows, gone.same_rows_read) == ([], {})
 
 
 def test_the_ids_of_tables_and_joins_renamed_are_renamed_in_it():
@@ -90,8 +95,10 @@ def test_one_who_may_not_read_a_relationship_is_told_nothing_of_it():
     assert fact.paths == [[BUYER], [CODE], [PAYER]]
     every = frozenset({INVOICE, CUSTOMER, REGION})
     # What is counted of rows, and what the files hold, is not theirs to see.
-    [seen] = visible(known, DataScope(tables=every)).same_rows
+    view = visible(known, DataScope(tables=every))
+    [seen] = view.same_rows
     assert (seen.paths, seen.rows, seen.met, seen.held) == (fact.paths, 0, 0, "")
+    assert view.same_rows_read == {}
     kept = visible(known, DataScope(every, frozenset({f"{INVOICE}.payer"})))
     assert [f.paths for f in kept.same_rows] == [[[BUYER], [CODE]]]
     assert ways(kept) == 1
@@ -146,7 +153,7 @@ def test_the_tables_a_question_is_of_carry_what_was_read_between_them():
 def test_a_publication_waits_for_no_one_over_what_was_counted():
     before, _ = world()
     after = read(joins=(BUYER, PAYER))
-    assert after.same_rows and after.table(INVOICE).files_digest
+    assert after.same_rows and after.same_rows_read and after.table(INVOICE).files_digest
     assert not requires_review(before, after)
     assert not requires_review(after, before)
     # The relationships themselves are a person's to see.

@@ -276,7 +276,7 @@ Round n + 1
 | One analysis query | Stopped after 240 seconds |
 | Reserve before a query | 330 seconds: the 240-second query limit plus 90 seconds |
 | Reserve before the final work of Publish | 300 seconds of the invocation left, and memory use below 70% of the function's memory |
-| Optional measurements | Scope coverage (of the rows inside a default filter, the scope applied when a question names none, the share that finds a partner along each join) may take 600 seconds over all rounds, metric definition pairs (pairs of metrics that may be two definitions of one figure, counted and compared) 1,200 seconds. Neither is needed to publish, and neither measures anything new in the last round |
+| Optional measurements | Scope coverage (of the rows inside a default filter, the scope applied when a question names none, the share that finds a partner along each join) may take 600 seconds over all rounds, relationships that reach one row (described below) 600 seconds, metric definition pairs (pairs of metrics that may be two definitions of one figure, counted and compared) 1,200 seconds. None is needed to publish, and none measures anything new in the last round |
 | Steps after the version is saved (such as writing in the project's other languages) | Each needs 120 seconds left, and none of them fails the run |
 | One worker invocation | 15 minutes |
 | The state machine | 2 hours |
@@ -292,8 +292,10 @@ The scan budget is a reference line for how much data one analysis scans. Every 
 | Per-source budget | 10 GiB to 10 TiB, set by an owner in **Source settings** under **Analysis budget** |
 | Stages counted | `profile`, `link`, `publish`, `semantics`, shown together as **Scanned / budget** |
 | Profile, Link and the publish checks | Counted, never stopped. A run past its budget shows the amount with the note "the analysis still reads everything" |
-| Semantics measurements | Capped at 50% of the budget in all: time semantics, scope values (which code value's data each of several tables of the same structure holds), row identities (whether rows whose identifier column is empty can be told by another identifier of the same concept), scope coverage and metric definition pairs, among others. Each query gets a byte cap. The cap is counted apart from the other stages, so a run can scan more than its budget |
+| Semantics measurements | Capped at 50% of the budget in all: time semantics, scope values (which code value's data each of several tables of the same structure holds), row identities (whether rows whose identifier column is empty can be told by another identifier of the same concept), scope coverage, relationships that reach one row and metric definition pairs, among others. Each query gets a byte cap. The cap is counted apart from the other stages, so a run can scan more than its budget |
 | Inside that cap | Time-semantics queries may use half of it. A quarter of it is held back from the scope-value queries for the measurements made later on the merged knowledge |
+
+Where two tables have several relationships of the same number of joins, publishing follows every row of the first table along each of them, by the comparisons a question joins by. Those that reach the same row from every row, or none, are kept as one relationship: a question that names none of them is answered by one, says so, and asks nothing back. One row on which they part, a key that repeats, or too few rows reached to tell leaves them apart, and a question is asked which one it means. The closest tables are read first. What was read before is not read again while the relationships and the files of its tables stay as they were. For knowledge that an older version published, `uv run python scripts/knoria_ops.py same-rows <project_id>` reads them without an analysis, and `--apply` makes the result the active version.
 
 ---
 

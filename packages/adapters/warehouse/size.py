@@ -151,28 +151,30 @@ def _files(s3: Any, location: str) -> list[tuple[str, str, int]]:
 
 
 def files_digest(session: boto3.Session, table: Table) -> str:
-    """What a table of no partitions holds, as one digest: each file the engine reads of it by
-    its name, size and ETag (S3 gives other content another), so two alike hold the same rows.
-    "" where that is not told: a table of partitions, one of no files, one of more files than
-    one listing gives, or files the role may not list."""
+    """What a table of no partitions holds, as one digest: every object kept under its
+    location by its name, size and ETag (S3 gives other content another), so two alike hold
+    the same rows. Those the engine does not read as rows are in it too: a table format's log
+    says which of the files are the table's, and may change while no file does. "" where that
+    is not told: a table of partitions, one of no files, one of more objects than one listing
+    gives, one whose files are elsewhere (a list of them kept here), or files the role may
+    not list."""
     url = urlparse(table.location or "")
     if table.partition_keys or url.scheme not in _SCHEMES or not url.netloc:
         return ""
     prefix = url.path.lstrip("/")
     prefix = prefix if not prefix or prefix.endswith("/") else prefix + "/"
     try:
+        raw = session.client("glue").get_table(DatabaseName=table.database, Name=table.name)
         page = session.client("s3").list_objects_v2(Bucket=url.netloc, Prefix=prefix)
     except Exception as error:
         log.warning("files of %s not listed (%s)", table.qualified_name, _kind(error))
         return ""
-    files = [
-        [o["Key"], o["Size"], o["ETag"]]
-        for o in page.get("Contents", [])
-        if _read(o["Key"].removeprefix(prefix))
-    ]
-    if page.get("IsTruncated") or not files:
+    if "symlink" in raw["Table"].get("StorageDescriptor", {}).get("InputFormat", "").lower():
         return ""
-    return hashlib.sha256(json.dumps([url.netloc, sorted(files)]).encode()).hexdigest()
+    objects = [[o["Key"], o["Size"], o["ETag"]] for o in page.get("Contents", [])]
+    if page.get("IsTruncated") or not any(_read(o[0].removeprefix(prefix)) for o in objects):
+        return ""
+    return hashlib.sha256(json.dumps([url.netloc, sorted(objects)]).encode()).hexdigest()
 
 
 def _parquet_footer(

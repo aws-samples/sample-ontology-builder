@@ -37,7 +37,7 @@ def aws(monkeypatch):
         yield boto3.Session()
 
 
-def catalogued(name, keys=(), location="", parameters=None):
+def catalogued(name, keys=(), location="", parameters=None, **storage):
     """A table in Glue, and as the captured catalog declares it."""
     boto3.client("glue").create_table(
         DatabaseName="db",
@@ -46,6 +46,7 @@ def catalogued(name, keys=(), location="", parameters=None):
             "StorageDescriptor": {
                 "Columns": [{"Name": "amount", "Type": "double"}],
                 "Location": location,
+                **storage,
             },
             "PartitionKeys": [{"Name": k, "Type": "string"} for k in keys],
             "Parameters": parameters or {},
@@ -167,9 +168,7 @@ def test_the_files_of_a_table_of_no_partitions_are_known_by_what_they_hold(aws):
     stored("held/1.parquet", 250)
     known = files_digest(aws, table)
     assert known and files_digest(aws, table) == known
-    # What the engine does not read is no part of it, nor what is beside the table.
-    stored("held/_SUCCESS", 7)
-    stored("held/_temporary/0/2.parquet", 9)
+    # What is beside the table is no part of it.
     stored("held_too/0.parquet", 9)
     assert files_digest(aws, table) == known
     # The same file written again holds what it held; another of its size does not.
@@ -179,7 +178,12 @@ def test_the_files_of_a_table_of_no_partitions_are_known_by_what_they_hold(aws):
     rewritten = files_digest(aws, table)
     assert rewritten not in ("", known)
     stored("held/2.parquet", 1)
-    assert files_digest(aws, table) not in ("", known, rewritten)
+    more = files_digest(aws, table)
+    assert more not in ("", known, rewritten)
+    # A table format's log says which of the files are the table's: a row taken out by it alone
+    # leaves every file of rows as it was.
+    stored("held/_delta_log/00000000000000000001.json", 40)
+    assert files_digest(aws, table) not in ("", known, rewritten, more)
 
 
 def test_where_a_table_s_files_do_not_tell_what_it_holds_nothing_is_said(aws, caplog):
@@ -187,6 +191,16 @@ def test_where_a_table_s_files_do_not_tell_what_it_holds_nothing_is_said(aws, ca
     dated = catalogued("dated", ["part_day"], location=f"s3://{BUCKET}/dated/")
     assert files_digest(aws, dated) == ""
     assert files_digest(aws, catalogued("view")) == ""  # no location
+    # A log and a marker alone are no files of rows.
+    stored("bare/_delta_log/0.json", 5)
+    assert files_digest(aws, catalogued("bare", location=f"s3://{BUCKET}/bare/")) == ""
+    # A list of files kept elsewhere: they may change while the list does not.
+    stored("listed/manifest", 5)
+    elsewhere = catalogued(
+        "listed", location=f"s3://{BUCKET}/listed/",
+        InputFormat="org.apache.hadoop.hive.ql.io.SymlinkTextInputFormat",
+    )  # fmt: skip
+    assert files_digest(aws, elsewhere) == ""
     # More than one listing gives: a digest of the first of them would miss the others.
     for n in range(1001):
         stored(f"many/{n:04}.parquet", 1)

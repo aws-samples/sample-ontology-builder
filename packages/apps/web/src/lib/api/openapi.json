@@ -28191,6 +28191,13 @@
       "type": "array",
       "title": "Same Rows"
      },
+     "same_rows_read": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Same Rows Read"
+     },
      "shared_axes": {
       "items": {
        "$ref": "#/components/schemas/SharedAxis"

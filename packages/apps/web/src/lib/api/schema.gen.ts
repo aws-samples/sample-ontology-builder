@@ -10264,6 +10264,10 @@ export interface components {
             joins: components["schemas"]["JoinKnowledge"][];
             /** Same Rows */
             same_rows?: components["schemas"]["SameRows"][];
+            /** Same Rows Read */
+            same_rows_read?: {
+                [key: string]: string;
+            };
             /**
              * Shared Axes
              * @default []

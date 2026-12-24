@@ -270,14 +270,16 @@ def waiting(
     base_version: int,
     digest: str,
     source_revision: int,
+    origin: str = ORIGIN,
 ) -> KnowledgeVersion | None:
     """The candidate already made from this active version (`digest`: digest_of) and its
-    sources as they are: a run again takes it, rather than read and make another."""
+    sources as they are: a run again takes it, rather than read and make another. `origin`:
+    what it was made by."""
     for version in knowledge.list(project_id):
         if (
             version.status == "candidate"
             and version.base_version == base_version
-            and version.origin == ORIGIN + digest
+            and version.origin == origin + digest
             and version.source_revision == source_revision
         ):
             return version
@@ -303,19 +305,38 @@ def prepare(
     )
     if found is not None:
         return found
-    snapshot = refresh.snapshot.model_copy(
-        update={
-            "version": next_version(knowledge, refresh.project_id),
-            "created_at": datetime.now(UTC),
-        }
+    return candidate(
+        artifacts,
+        knowledge,
+        refresh.snapshot,
+        origin=ORIGIN + refresh.digest,
+        base_version=refresh.base_version,
+        source_revision=refresh.source_revision,
     )
+
+
+def candidate(
+    artifacts: ArtifactStore,
+    knowledge: KnowledgeRepository,
+    snapshot: KnowledgeSnapshot,
+    *,
+    origin: str,
+    base_version: int,
+    source_revision: int,
+) -> KnowledgeVersion:
+    """`snapshot` written as a new version made from `base_version`, not made active."""
     return publish_version(
         artifacts,
         knowledge,
-        snapshot,
-        origin=ORIGIN + refresh.digest,
+        snapshot.model_copy(
+            update={
+                "version": next_version(knowledge, snapshot.project_id),
+                "created_at": datetime.now(UTC),
+            }
+        ),
+        origin=origin,
         applied="approved",
-        replaces=refresh.base_version,
-        source_revision=refresh.source_revision,
+        replaces=base_version,
+        source_revision=source_revision,
         candidate=True,
     )

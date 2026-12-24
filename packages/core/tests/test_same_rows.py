@@ -21,7 +21,7 @@ from core.knowledge.model import (
     KnowledgeSnapshot,
     SameRows,
 )
-from core.knowledge.same_rows import CARRIED, TIME_SPENT, measure_same_rows
+from core.knowledge.same_rows import CARRIED, TIME_SPENT, VERSION, measure_same_rows, never_read
 from core.query.document_calculation import catalog_text
 from core.query.intent import catalog, fitted_catalog
 from core.query.join_choice import nothing_to_choose
@@ -116,6 +116,18 @@ def filled(known, rows):
     return db
 
 
+def told(db, sql):
+    """The query's columns and its rows, each value as the engine writes it."""
+    result = db.execute(to_duckdb(sql))
+    rows = [[None if v is None else str(v) for v in row] for row in result.fetchall()]
+    return [c[0] for c in result.description], rows
+
+
+def rows_of(known, rows, sql):
+    """One query over the tables with their rows."""
+    return told(filled(known, rows), sql)
+
+
 def asked(known, rows, sent=None, scanned=100):
     """The warehouse as the publish asks it, each query's SQL kept in `sent`."""
     db = filled(known, rows)
@@ -124,12 +136,7 @@ def asked(known, rows, sent=None, scanned=100):
         def query(sql):
             if sent is not None:
                 sent.append(sql)
-            result = db.execute(to_duckdb(sql))
-            return QueryResult(
-                [c[0] for c in result.description],
-                [[None if v is None else str(v) for v in row] for row in result.fetchall()],
-                scanned,
-            )
+            return QueryResult(*told(db, sql), scanned)
 
         return query
 
@@ -572,16 +579,94 @@ def test_what_was_published_before_stands_unread_only_where_nothing_changed(now,
     )
     assert out.same_rows == (before.same_rows if stands else [])
     if made:
-        assert made[0].outcome == TIME_SPENT
-        assert made[0].reason == (CARRIED if stands else "")
+        said = [(r.outcome, r.reason) for r in made]
+        assert said[0] == (("same", CARRIED) if stands else (TIME_SPENT, ""))
 
 
-def test_what_was_published_before_never_stands_over_what_was_read_now():
+def test_what_stands_is_not_read_again_and_leaves_the_time_to_what_never_was():
+    known, rows = world()
+    known = held_by_files(known)
+    before, sent = measured(known, rows), []
+    out, made = measure_same_rows(
+        known, asked(known, rows, sent), 10**9, source_id="s", previous=before
+    )
+    assert (sent, out.same_rows) == ([], before.same_rows)
+    assert [(r.paths, r.rows, r.reason) for r in made] == [(2, 60, CARRIED)]
+    # Its table's files changed: read again, and what is read now is what is known.
+    _only_the_payer_differs(rows)
+    now = held_by_files(known, INVOICE)
+    out, _ = measure_same_rows(now, asked(now, rows, sent), 10**9, source_id="s", previous=before)
+    assert (len(sent), out.same_rows) == (2, [])
+    assert refused(out, by()) == "path.ambiguous"
+
+
+def test_a_relationship_found_since_is_read_beside_those_that_stand():
+    known, rows = world(joins=(BUYER, PAYER, CODE))
+    known, sent = held_by_files(known), []
+    fewer = known.model_copy(update={"joins": [j for j in known.joins if j.id != CODE]})
+    before = measured(fewer, rows)
+    out, _ = measure_same_rows(
+        known, asked(known, rows, sent), 10**9, source_id="s", previous=before
+    )
+    assert len(sent) == 1
+    assert [sorted(f.paths) for f in out.same_rows] == [[[BUYER], [CODE], [PAYER]]]
+    # Not read for want of time, those that stood still do, and the one found since is asked about.
+    out, made = measure_same_rows(
+        known, asked(known, rows), 10**9, source_id="s", previous=before, time_left=lambda: 0
+    )
+    assert out.same_rows == before.same_rows
+    assert (made[0].outcome, made[0].reason) == (TIME_SPENT, CARRIED)
+    assert refused(out, by()) == "path.ambiguous"
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        # The same files read as other types are other values.
+        lambda k: retabled(
+            k, CUSTOMER,
+            columns=[c.model_copy(update={"type": "bigint"}) if c.name == "name" else c
+                     for c in k.table(CUSTOMER).columns],
+        ),
+        # So is a way of reading them that has changed since.
+        lambda k: k,
+    ],
+)  # fmt: skip
+def test_files_read_another_way_are_read_again(now, monkeypatch):
     known, rows = world()
     known = held_by_files(known)
     before = measured(known, rows)
+    if now(known) is known:
+        monkeypatch.setattr("core.knowledge.same_rows.VERSION", "same-rows-v2")
+    out, made = measure_same_rows(
+        now(known), asked(known, rows), 10**9, source_id="s", previous=before, time_left=lambda: 0
+    )
+    assert (made[0].outcome, out.same_rows) == (TIME_SPENT, [])
+
+
+def test_a_source_is_said_to_be_read_where_nothing_of_it_is_left_unread():
+    known, rows = world()
+    pairs = {"s": 2}  # an invoice's customer, and that customer's region
+    assert never_read(known) == pairs
+    out = measured(known, rows)
+    assert (out.same_rows_read, never_read(out)) == ({"s": VERSION}, {})
+    # Read and found to part is read: another read would say the same.
     _only_the_payer_differs(rows)
-    assert not measured(known, rows, previous=before).same_rows
+    apart = measured(known, rows)
+    assert (apart.same_rows, never_read(apart)) == ([], {})
+    # Not read in time, within the budget or by the engine is not.
+    late = measured(out, rows, time_left=lambda: 0)
+    assert (late.same_rows_read, never_read(late)) == ({}, pairs)
+    over, _ = measure_same_rows(out, asked(known, rows), 0, source_id="s")
+    assert never_read(over) == pairs
+    # Of one read another way since, nothing is said, and of another source nothing is lost.
+    earlier = out.model_copy(update={"same_rows_read": {"s": "same-rows-v0", "o": VERSION}})
+    assert never_read(earlier) == {}  # what was found then still tells them to be one
+    assert measured(earlier, rows).same_rows_read == {"s": VERSION, "o": VERSION}
+    assert never_read(earlier.model_copy(update={"same_rows": []})) == pairs
+    # One relationship between two tables is nothing to read.
+    one, rows = world(joins=(BUYER,))
+    assert (never_read(one), measured(one, rows).same_rows_read) == ({}, {})
 
 
 def test_what_is_not_known_to_be_held_is_not_carried():

@@ -109,7 +109,7 @@ NOT_FOLLOWED = {
     "parent_partition child_types parent_types aligned_days",
     "JsonField": "path values",
     "KnowledgeSnapshot": "identity_scopes identifier_manifest table_aliases project_id "
-    "base_language analysis_runs source_context edits",
+    "base_language analysis_runs same_rows_read source_context edits",
     "Meaning": "id broader",
     "MeaningDecision": "decided_by evidence definitions",
     "MetricComputation": "target_column time_column divide_by",

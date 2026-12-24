@@ -18,7 +18,7 @@ The QuerySpec compiler is the code that turns a **QuerySpec**, the model's readi
 The split has three consequences:
 
 - **One spec, one SQL.** Compiling is deterministic: the same spec (the QuerySpec the model filled) always compiles to the same SQL. Aliases are issued in the order of the plan (the query plan the compiler builds from the spec), so they do not vary either. A spec has a stable identity, `spec_hash`: the first 16 hex digits of the SHA-256 of its canonical JSON.
-- **No guess.** What the knowledge does not bind to one thing is refused with a code from a closed set. Two join chains between the same tables are `path.ambiguous`, not a choice the compiler makes.
+- **No guess.** What the knowledge does not bind to one thing is refused with a code from a closed set. Two join chains between the same tables are `path.ambiguous`, not a choice the compiler makes, unless an analysis read that they take every row to the same row.
 - **No value becomes SQL text.** Every name and value enters a sqlglot expression tree as a node (sqlglot is a library that handles SQL as a tree), and the tree is rendered to text only once, at the end. So a quote in a value or a keyword in a name cannot change what the query means.
 
 ![An answer's details: how the question was read, the query criteria and the SQL](../assets/answer.png)
@@ -137,7 +137,7 @@ The question is "How many rentals were there each month this year, by film ratin
 
 - The model writes only the kind `this_year`. Code finds its days (January 1 to today) before the spec is compiled.
 - `rental` has several date columns. The figure is counted by `rental_date`, because that is the column the spec's time bucket (by month) is on.
-- `film.rating` is reached from `rental` through `inventory`: the compiler uses that chain when the knowledge holds exactly one shortest chain of N:1 joins between the two tables. With two shortest chains the spec is refused as `path.ambiguous` and the answer asks which relationship to use. A spec can also name the chain itself, as join ids in `via`.
+- `film.rating` is reached from `rental` through `inventory`: the compiler uses that chain when the knowledge holds exactly one shortest chain of N:1 joins between the two tables. With two shortest chains the spec is refused as `path.ambiguous` and the answer asks which relationship to use, except where they are one relationship: an analysis followed every row of `rental` along both and each reached the same row of `film`, or none. The compiler then follows one of them and the answer says so. One row on which they part leaves them two. A spec can also name the chain itself, as join ids in `via`.
 - Because the answer has a time bucket, the plan lays a calendar of months and shows only the months each rating has rows in. With `fill` set on the dimension, the months with no rows are shown too, filled with 0.
 
 ---
