@@ -124,14 +124,34 @@ def test_a_term_the_calculation_holds_a_part_of_or_none_is_asked(own):
         assert told(view, asked, ALONE) == NAME
 
 
+def test_a_term_whose_condition_is_written_too_is_not_asked_of():
+    """Of the repairs of 2 hours or more 1 of 7 is a rework, wherever the term and its condition
+    are said, and of those of 2 or 3 one of 3; by another condition it is still to be asked."""
+    view, long = world(RATE, terms=of_term(LONG)), {"filters": [LONG]}
+    for asked in (
+        spec(ref(RATE), **SAID, **long),
+        spec(ref(RATE, **SAID), **long),
+        spec(ref(RATE, **long), **SAID),
+        spec(ref(RATE, **SAID, **long)),
+    ):
+        assert figure(view, asked, ALONE) == 1 / 7
+    upto = {"filters": [cond("hours", "between", ["2", "3"])]}
+    assert figure(view, spec(ref(RATE), **SAID, **upto), ALONE) == 1 / 3
+    for other in (cond("hours", ">=", "1"), L1):
+        assert told(view, spec(ref(RATE), **SAID, filters=[other]), ALONE) == NAME
+
+
 def test_asked_which_the_writer_leaves_the_term_out_or_writes_its_condition():
     view = world(RATE, terms=of_term(LONG))
     first = spec(ref(RATE, "재작업률"), **SAID)
     found, readings = answered(view, ALONE, first, spec(ref(RATE, "재작업률")))
     assert (found.rows, readings) == ([["0.25", "2", "8"]], 2)
     assert "defined.unlisted" in codes(found)  # the term's condition is not in the answer
-    found, readings = answered(view, ALONE, first, spec(ref(RATE, "재작업률"), filters=[LONG]))
-    assert (found.rows, readings) == ([["0.142857", "1", "7"]], 2)
+    for kept, said in (({}, "defined.unlisted"), (SAID, "defined.conditions")):
+        again = spec(ref(RATE, "재작업률"), filters=[LONG], **kept)
+        found, readings = answered(view, ALONE, first, again)
+        assert (found.rows, readings) == ([["0.142857", "1", "7"]], 2)
+        assert said in codes(found)  # left in, the term is said to be what was counted
     found, readings = answered(view, ALONE, first)
     assert (found.status, found.refusal.code, readings) == ("not_answerable", NAME, 2)
     assert found.refusal.params == {"term": "재작업률", "said": "재작업"}
@@ -202,6 +222,17 @@ def test_a_figure_that_says_the_rows_itself_is_not_asked_of():
         asked = spec(ref(RATE), count("건수") | own, **SAID)
         [row] = told(world(RATE), asked, "재작업률과 그 건수는?")
         assert row[:2] == (0.25, 2)
+
+
+def test_figures_beside_are_not_asked_of_where_the_whole_question_writes_the_condition():
+    """The reworks written out of the whole question are of the repairs beside too: 2, as with
+    no term said; of oil alone, it is not known."""
+    view, question = world(RATE), "재작업률과 수리 건수는?"
+    asked = spec(ref(RATE), count("n"), filters=[REWORK])
+    for more in ({}, SAID):
+        [row] = told(view, asked.model_copy(update={"used_terms": [], **more}), question)
+        assert row[:2] == (0.25, 2)
+    assert told(view, spec(ref(RATE), count("n"), filters=[OIL], **SAID), question) == BESIDE
 
 
 def test_another_definition_beside_is_a_figure_beside():

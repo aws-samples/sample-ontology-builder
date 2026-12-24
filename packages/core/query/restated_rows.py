@@ -24,9 +24,10 @@ average of 1 where reworked, else 0, is the count of the reworked over the count
    defined, and it narrows as any condition does ("고객", no test account, of "고객 이탈률"),
    but where the figures count rows apart and not each is called by it: it may be what the
    document counts by another column ("신규 고객 비율", by the day they joined), and it is sent
-   back. Found by the names a definition and a term go by, in any language, and no other words;
-   where the question names no definition (a follow-up), or says the term outside of the name
-   too, it is read as any condition is.
+   back, unless a condition written beside it holds them to its rows. Found by the names a
+   definition and a term go by, in any language, and no other words; where the question names
+   no definition (a follow-up), or says the term outside of the name too, it is read as any
+   condition is.
 2. A condition that reads a column the figures are told apart by is compared by the kinds of
    rows the knowledge says there may be (`_Reader.always`): each value of each column the
    conditions tell apart. Where the definition is a share (the ratio of one count, or sum, on
@@ -199,8 +200,8 @@ _TOLD = {
         f"[{NAME}] 질문이 자료가 정한 계산의 이름 안에서만 말한 용어를 그 계산에 걸었는데, 정의의 "
         "계산에는 이 조건이 없고 수마다 세는 행이 다릅니다. 정의의 이름일 뿐인지, 그 조건인 행만 "
         "세라는 것인지 정할 수 없습니다:\n{said}\n정의 그대로의 수를 묻는 질문이면 그 용어를 "
-        "빼세요. 그 조건인 행만 세는 질문이면 용어를 빼고 그 조건을 filters에 쓰세요. 질문이 어느 "
-        "쪽인지 말하지 않으면 clarify로 물어보세요."
+        "빼세요. 그 조건인 행만 세는 질문이면 용어를 그대로 두고 그 조건을 filters에도 쓰세요. "
+        "질문이 어느 쪽인지 말하지 않으면 clarify로 물어보세요."
     ),
     BESIDE: (
         f"[{BESIDE}] 질문 전체에 쓴 용어 가운데, 자료가 정한 계산이 이미 셈에 넣은 말이 있습니다. "
@@ -908,29 +909,40 @@ class _Reader:
             self.always(lambda kind: not _keep_all(own, kind) or _keep_all(rows, kind), own, rows)
         )
 
-    def of_already(self, m: Measure, said: _Said) -> bool:
-        """Whether a figure of the spec counts rows of `said` alone, by its definition or by
-        what it says itself."""
-        d = self.held.get(m.definition or "")
-        if d is not None and d.kind == "measures":
-            return self.part(d, said) == "all"
-        own = self.every(_said_by(m), m.table) if m.table is not None else []
-        return m.table is not None and self.counted_already(said, own, m.table)
-
-    def part(self, d: HeldDefinition, said: _Said) -> _Part:
-        """What a concept the definition's name says is of its calculation."""
-        figures = _figures(self.number(d))
-        within = [
-            self.counted_already(said, [*f.own, rows], f.start)
+    def _within(
+        self, said: _Said, figures: Iterable[_Figure], beside: Collection[_Said] = ()
+    ) -> list[bool]:
+        """Of the rows each figure counts, held to what is said `beside` it, whether all are
+        of `said`."""
+        return [
+            self.counted_already(said, [*f.own, rows, *self.every(beside, f.start)], f.start)
             for f in figures
             for rows, times in f.times
             if times != ZERO
         ]
+
+    def of_already(self, m: Measure, said: _Said, beside: Collection[_Said]) -> bool:
+        """Whether a figure of the spec counts rows of `said` alone, held to what is said
+        `beside` it."""
+        d = self.held.get(m.definition or "")
+        if d is not None and d.kind == "measures":
+            return all(self._within(said, _figures(self.number(d)), beside))
+        if m.table is None:
+            return False
+        return all(self._within(said, _figures(self.made(m, m.table)), beside))
+
+    def part(self, d: HeldDefinition, said: _Said, beside: Collection[_Said] = ()) -> _Part:
+        """What a concept the definition's name says is of its calculation, held to what else
+        is said `beside` it."""
+        figures = _figures(self.number(d))
+        within = self._within(said, figures)
         if any(within):
             return "all" if all(within) else "some"
         words = self._words_of(said)
-        if any(f.apart for f in figures) and not all(
-            _says(m.label, words) for m in d.measures if m.derive is None
+        if (
+            any(f.apart for f in figures)
+            and not all(_says(m.label, words) for m in d.measures if m.derive is None)
+            and not all(self._within(said, figures, beside))
         ):
             return "either"
         return "none"
@@ -1402,13 +1414,18 @@ def rows_read(
         at = f"{'over.' if spec.over else ''}measures[{i}]"
         unsettled.append(Unsettled(asked[i], at, reader.words(said), code, by))
 
+    def written(i: int) -> list[_Said]:
+        """The conditions a figure is held to as they are written, its own and those of the
+        whole question."""
+        return [x for x in (*wide, *_said_by(layer.measures[i])) if not _is_term(x)]
+
     # 1. A term said in the definitions' names alone.
     def in_name(term: TermKnowledge | None, d: HeldDefinition) -> bool:
         return term is not None and names.within(term, d) and not names.beside(term)
 
     for i, d in asked.items():
         for x in [x for x in beside[i] if in_name(reader.term(x), d)]:
-            part = reader.part(d, x)
+            part = reader.part(d, x, written(i))
             if part == "some":
                 left_out(d, [x])
             elif part == "either":
@@ -1422,7 +1439,7 @@ def rows_read(
     for x in wide:
         if (term := reader.term(x)) is None:
             continue
-        parts = {i: reader.part(d, x) for i, d in asked.items() if in_name(term, d)}
+        parts = {i: reader.part(d, x, written(i)) for i, d in asked.items() if in_name(term, d)}
         if untold := [i for i, part in parts.items() if part == "either"]:
             kept.remove(x)
             for i in untold:
@@ -1435,7 +1452,11 @@ def rows_read(
         # of it already; of any other it is not known.
         rest = [i for i in others if i not in owners]
         its = [i for i in rest if parts.get(i) == "none" or names.labelled(layer.measures[i], term)]
-        unknown = [i for i in rest if i not in its and not reader.of_already(layer.measures[i], x)]
+        unknown = [
+            i
+            for i in rest
+            if i not in its and not reader.of_already(layer.measures[i], x, written(i))
+        ]
         if (its or unknown) and not moves:
             for i in owners:
                 fixed[i].append(x)
