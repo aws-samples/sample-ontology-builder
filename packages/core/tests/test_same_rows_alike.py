@@ -229,6 +229,89 @@ def test_a_name_asked_beside_its_key_is_shown_once_whichever_names_a_relationshi
     assert {len(r) for spec in (asked, named, one) for r in answered(known, rows, spec)} == {3}
 
 
+# ---- the name shown beside a column that names one ----------------------------------------
+
+
+def called(known, *others):
+    """The customers called by their name, shown beside each column that names one."""
+    for table_ in (CUSTOMER, *others):
+        known = retabled(known, table_, names={"id": "name"})
+    return known
+
+
+def of_names(*via):
+    return Condition(
+        table=CUSTOMER, column="name", op="in", value=["name 1", "name 26"], via=list(via)
+    )
+
+
+def beside(role, *dimensions, filters=()):
+    own = Dimension(table=INVOICE, column=role, label=role)
+    return by().model_copy(
+        update={"dimensions": [own, *dimensions], "filters": list(filters), "limit": 1000}
+    )
+
+
+@pytest.mark.parametrize("role", [BUYER, PAYER])
+def test_the_name_beside_a_role_is_that_role_s_whichever_the_others_are_read_by(role):
+    """The customers' name beside the payer is the payer's; a condition or a breakdown of the
+    customers by none named is read by the buyer. Read as one path to them, the plan was said
+    to be broken, where the question had been asked back before the analysis read the two."""
+    known, rows = world()
+    known = called(known)
+    region = customer("region")
+    assert refused(known, beside(role, filters=[of_names()])) == "path.ambiguous"
+    known = measured(known, rows)
+    asked = beside(role, filters=[of_names()])
+    assert answered(known, rows, asked) == [("c1", "name 1", 32), ("c26", "name 26", 82)]
+    assert len(said(compile_plan(known, asked))) == 1
+    each = answered(known, rows, beside(role, region))
+    assert sorted(each) == sorted(
+        (f"c{i}", f"name {i}", f"r{i % 25}", 2 * i + 30) for i in range(30)
+    )
+
+
+@pytest.mark.parametrize("role", [BUYER, PAYER])
+def test_every_customer_of_a_role_is_named_too(role):
+    known, rows = listed()
+    own = Dimension(table=INVOICE, column=role, label="customer")
+    got = answered(called(known), rows, every(own, of_region()))
+    assert got == [(c, f"name {c[1:]}", n) for c, n in OF_R1]
+
+
+@pytest.mark.parametrize("read", [False, True])
+def test_two_roles_beside_each_other_are_each_named_by_their_own(read):
+    """By the payer and by the buyer: a breakdown of the two is no question of which."""
+    known, rows = world()
+    rows[INVOICE][7] = ("i7", "c7", "c8" if not read else "c7", "k7", 7)
+    known = called(known)
+    known = measured(known, rows)
+    assert bool(known.same_rows) is read
+    got = answered(known, rows, beside(BUYER, Dimension(table=INVOICE, column=PAYER, label="p")))
+    assert all((r[1], r[3]) == (f"name {r[0][1:]}", f"name {r[2][1:]}") for r in got)
+    assert (("c7", "name 7", "c8", "name 8", 7) in got) is not read
+    assert sum(r[4] for r in got) == sum(range(60))
+
+
+def test_the_name_beside_a_column_of_a_table_reached_is_that_column_s():
+    """Customers of a home region and of a tax region that are one, by the tax region."""
+    known, rows = world(joins=(BUYER,))
+    held = [*known.table(CUSTOMER).columns, ident("tax_region")]
+    known = called(retabled(known, CUSTOMER, columns=held), REGION)
+    tax = joined("tax", CUSTOMER, REGION, ("tax_region", "id"))
+    known = known.model_copy(update={"joins": [*known.joins, tax]})
+    rows[CUSTOMER] = [(*row, row[3]) for row in rows[CUSTOMER]]
+    asked = by().model_copy(
+        update={
+            "dimensions": [customer("tax_region")],
+            "filters": [Condition(table=REGION, column="name", op="=", value="region 1")],
+        }
+    )
+    assert refused(known, asked) == "path.ambiguous"
+    known = measured(known, rows)
+    assert answered(known, rows, asked) == [("r1", "region 1", 114)]
+
+
 # ---- the relationship followed is said ----------------------------------------------------
 
 
@@ -431,8 +514,8 @@ def test_the_parent_s_own_key_goes_before_a_name():
 
 
 def busy():
-    """Invoices with the day each was issued, customers with the day each joined and what
-    each is trusted with, some of no invoice and some of no visit."""
+    """Invoices with the day each was issued, customers called by their name, with the day each
+    joined and what each is trusted with, some of no invoice and some of no visit."""
     known, rows = visited(*world())
     dated = [*known.table(INVOICE).columns, column("issued_on", "date", "time")]
     known = retabled(known, INVOICE, columns=dated)
@@ -445,6 +528,7 @@ def busy():
     rows[CUSTOMER] = [
         (*row, READ_ON + timedelta(days=i * 3 % 40), i % 7) for i, row in enumerate(rows[CUSTOMER])
     ]
+    known = retabled(known, CUSTOMER, names={"id": "name"})
     figures = [
         MetricKnowledge(
             id=name, name=name, label=name, table=of, aggregation=how, target_column=what,
@@ -459,7 +543,7 @@ def busy():
 
 SHAPES = (
     "one", "own_condition", "computed", "two_tables", "ratio", "over", "every", "every_over",
-    "window",
+    "window", "beside",
 )  # fmt: skip
 
 
@@ -467,20 +551,22 @@ def question(draw: random.Random, shape: str) -> tuple[QuerySpec, bool]:
     """A question of the invoices by their customer, each reference by the buyer, by the payer
     or by neither named, and whether one names neither."""
     listed_, across = shape.startswith("every"), shape in ("two_tables", "ratio")
+    # The invoices' own column of one role, the customer's name beside it, and what is by none.
+    of_one = listed_ or shape == "beside"
     role = draw.choice((BUYER, PAYER))
     unnamed = []
 
     def via(target, own=not across):
         # Figures of two tables are read by one reference, which can name neither's own path.
         # Every customer is asked of one role: of two, they are two (the tests above).
-        roles = (None, None, role) if listed_ else (None, None, BUYER, PAYER)
+        roles = (None, None, role) if of_one else (None, None, BUYER, PAYER)
         named = draw.choice(roles) if own else None
         unnamed.append(named is None)
         return [named, *(["region"] if target == REGION else [])] if named else []
 
     def broken_down():
         own = [(INVOICE, "buyer"), (INVOICE, "payer")]
-        if listed_:
+        if of_one:
             own = [(INVOICE, role)]
         options = [(CUSTOMER, "id"), (CUSTOMER, "name"), (CUSTOMER, "region"), (REGION, "name")]
         target, name = draw.choice([*options, *([(VISIT, "customer")] if across else own)])
@@ -502,6 +588,8 @@ def question(draw: random.Random, shape: str) -> tuple[QuerySpec, bool]:
 
     fields = {"measures": [AMOUNT], "limit": 1000}
     fields["dimensions"] = [broken_down()]
+    if shape == "beside":
+        fields["dimensions"].insert(0, Dimension(table=INVOICE, column=role, label="own"))
     fields["filters"] = [kept() for _ in range(draw.randint(0, 2))]
     if shape == "own_condition" or (shape == "two_tables" and draw.random() < 0.4):
         # The figure's own condition, which names a path of the invoices alone.
@@ -556,7 +644,7 @@ def test_a_question_counts_as_by_one_relationship_alone_and_says_once_that_it_fo
         update={"joins": [j for j in known.joins if j.id != PAYER], "same_rows": []}
     )
     draw, seen = random.Random(block), Counter()
-    for at in range(72):
+    for at in range(80):
         shape = SHAPES[at % len(SHAPES)]
         spec, unnamed = question(draw, shape)
         try:

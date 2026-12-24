@@ -99,6 +99,9 @@ class Outcome:
     actual: list[tuple] | None = None
     sql: str = ""
     notes: list[str] = field(default_factory=list)
+    # Each code shown with the name beside it, where the interpreter answers the code alone:
+    # none of `actual`'s columns.
+    named: list[tuple] = field(default_factory=list)
 
 
 # KNORIA_ORACLE_REWRITE=0: the plan compiler's plans as made, no rewrite (§2.5: every
@@ -139,6 +142,13 @@ def execute(snapshot, spec, rows) -> tuple[list[tuple], str, list[str]]:
     (answer_rows), and cut to spec.limit (T3: a series keeps its newest rows). Read, as
     the answer path reads it, over the knowledge whose JSON fields are columns (json_
     columns.with_field_columns); the rows are of the tables' own columns."""
+    got, sql, said, _ = _executed(snapshot, spec, rows)
+    return got, sql, said
+
+
+def _executed(snapshot, spec, rows) -> tuple[list[tuple], str, list[str], dict[int, int]]:
+    """`execute`, and the place of each column that is the name of a code beside it (Plan
+    Compiled.name_columns), with the place of its code."""
     view = with_field_columns(snapshot)
     spec, read = sensed(view, spec)
     try:
@@ -153,7 +163,9 @@ def execute(snapshot, spec, rows) -> tuple[list[tuple], str, list[str]]:
     if len(own) > spec.limit:
         own = own[-spec.limit :] if newest_kept else own[: spec.limit]
     got = [tuple(plain(v) for v in r) for r in own]
-    return got, sql, said_codes
+    roles = planned.column_schema.columns if planned.name_columns else ()
+    names = {i: c.of for i, c in enumerate(roles) if c.role == "dimension_label"}
+    return got, sql, said_codes, names
 
 
 def as_placed(
@@ -210,10 +222,16 @@ def differ(
         undefined = None
     except Undefined as error:
         expected, undefined = None, error
+    named: list[tuple] = []
     try:
         compiled = as_placed(snapshot, spec, held, question, told) if held else spec
-        actual, sql, notes = execute(snapshot, compiled, rows)
+        actual, sql, notes, names = _executed(snapshot, compiled, rows)
         refusal = None
+        # The interpreter answers a code alone, but where it answers its name itself (a
+        # membership's category).
+        if expected is not None and actual and len(actual[0]) > len(expected.labels):
+            named = [(r[code], r[name]) for r in actual for name, code in names.items()]
+            actual = [tuple(v for i, v in enumerate(r) if i not in names) for r in actual]
     except Unplanned as error:
         return Outcome("unplanned", str(error), undefined=undefined.code if undefined else "")
     except Refused as error:
@@ -258,6 +276,7 @@ def differ(
         actual=actual,
         sql=sql,
         notes=notes,
+        named=named,
     )
 
 

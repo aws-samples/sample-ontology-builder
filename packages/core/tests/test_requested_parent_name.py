@@ -1,25 +1,27 @@
 from datetime import UTC, datetime
 
 import pytest
-from test_query_semantics import column, join, snapshot, table
+from test_query_semantics import _ran, column, join, loaded, snapshot, table
 
 from core.query.join_contract import JoinVerification, signature
+from core.query.plan import compile_plan
 from core.query.plan.resolve_fields import _requested_parent_name
 from core.query.plan.resolve_tables import bound_column
 from core.query.requested_entity import entity_reply_words
-from core.query.spec import Dimension
+from core.query.spec import Dimension, Measure, QuerySpec
 
 
-def resolve(words, *, sampled=False, cover=1.0, unique=True, two_names=False, scoped=False):
-    child = table("d.shipments", [column("department_ref", "string", "identifier")])
+def departments(*more):
     label = column("caption", "string", "attribute").model_copy(
         update={"description": "A descriptive name or label for the department."}
     )
     fields = [column("id", "string", "identifier"), label]
-    if two_names:
-        fields.append(label.model_copy(update={"name": "caption_two"}))
-    parent = table("d.departments", fields, key_columns=["id"], key_verified=True)
-    rel = join(child.id, parent.id, ("department_ref", "id"))
+    fields += [label.model_copy(update={"name": name}) for name in more]
+    return table("d.departments", fields, key_columns=["id"], key_verified=True)
+
+
+def measured(child, parent, by, *, sampled=False, cover=1.0, unique=True):
+    rel = join(child.id, parent.id, (by, "id"))
     proof = JoinVerification(
         project_id="p",
         source_id="s",
@@ -28,8 +30,15 @@ def resolve(words, *, sampled=False, cover=1.0, unique=True, two_names=False, sc
         child_sampled=sampled,
         parent_complete=True,
     )
-    rel = rel.model_copy(update={"verification": proof, "coverage": cover, "parent_unique": unique})
-    s = snapshot([child, parent], [rel])
+    return rel.model_copy(
+        update={"id": by, "verification": proof, "coverage": cover, "parent_unique": unique}
+    )
+
+
+def resolve(words, *, two_names=False, scoped=False, **measure):
+    child = table("d.shipments", [column("department_ref", "string", "identifier")])
+    parent = departments(*(["caption_two"] if two_names else []))
+    s = snapshot([child, parent], [measured(child, parent, "department_ref", **measure)])
     s._scoped = scoped
     d = Dimension(table=child.id, column="department_ref", label="Department")
     with entity_reply_words(words, question="List shipments."):
@@ -63,3 +72,24 @@ def test_unrequested_name_is_not_added(words):
 )
 def test_requires_a_unique_measured_parent_and_unambiguous_name(settings):
     assert resolve(["Show the associated department."], **settings) is None
+
+
+def test_the_name_requested_beside_each_of_two_roles_is_that_role_s():
+    """The department that sent a shipment and the one that received it, each by its caption."""
+    child = table(
+        "d.shipments",
+        [column("sent_by", "string", "identifier"), column("received_by", "string", "identifier")],
+    )
+    parent = departments()
+    roles = ["sent_by", "received_by"]
+    s = snapshot([child, parent], [measured(child, parent, role) for role in roles])
+    spec = QuerySpec(
+        answerable=True,
+        measures=[Measure(table=child.id, aggregation="count", label="shipments")],
+        dimensions=[Dimension(table=child.id, column=role, label=role) for role in roles],
+    )
+    with entity_reply_words(["Show the associated department."], question="Shipments."):
+        planned = compile_plan(s, spec, question="Shipments.")
+    rows = {child.id: [("a", "b"), ("a", "b"), ("b", "a")], parent.id: [("a", "Air"), ("b", "Sea")]}
+    got = sorted(_ran(loaded(s, rows), planned.sql))
+    assert got == [("a", "Air", "b", "Sea", 2), ("b", "Sea", "a", "Air", 1)]

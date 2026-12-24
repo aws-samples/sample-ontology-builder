@@ -751,7 +751,8 @@ def role_example(c: Chooser, kind: str | None = None) -> Example:
         [
             _col("id", "string", "identifier"),
             _col("name", "string", "attribute"),
-            _col("region", "string", "identifier"),
+            # The source lists its codes: a condition on one is on a value there is.
+            _col("region", "string", "identifier", value_labels={"r1": {"meaning": "one"}}),
             _col("opens_on", "date", "time"),
         ],
         role="dimension",
@@ -865,7 +866,8 @@ SAME_ROWS_KINDS = ("one", "unread", "changed", "found_since", "in_part")
 
 def same_rows_example(c: Chooser, kind: str | None = None) -> Example:
     """Two roles of one parent (role_example) that take every row to one row of it, each
-    reference of the question by either of them or by none named. `kind`: told so by the
+    reference of the question by either of them or by none named; at times the rows' own
+    columns of the two too, the parent's name beside each. `kind`: told so by the
     knowledge ("one"), at times of the codes of one group of a dictionary; by nothing
     ("unread"); told of one of them that reads other columns now ("changed"); told before a
     third was found ("found_since"); told of two that meet the parent's rows of one condition,
@@ -901,12 +903,17 @@ def same_rows_example(c: Chooser, kind: str | None = None) -> Example:
     fact = SameRows(
         table=ROUTES, other_table=LOCATIONS, paths=told, read=read, rows=len(rows[ROUTES]), met=0
     )
+    # What their rows are called, shown beside each of their keys, and beside a column of
+    # another table's that names one.
+    names = {"names": {"id": "name"}} if c.chance(0.7) else {}
+    shown = {
+        ROUTES: {},
+        LOCATIONS: names | ({"role": "dictionary"} if grouped else {}),
+        REGIONS: names,
+    }
     ex.world.snapshot = snapshot.model_copy(
         update={
-            "tables": [
-                t.model_copy(update={"role": "dictionary"}) if grouped and t.id == LOCATIONS else t
-                for t in snapshot.tables
-            ],
+            "tables": [t.model_copy(update=shown[t.id]) for t in snapshot.tables],
             "joins": c.subset(list(joins.values()), len(joins), len(joins)),
             "same_rows": [] if kind == "unread" else [fact],
         }
@@ -927,14 +934,19 @@ def same_rows_example(c: Chooser, kind: str | None = None) -> Example:
         f.model_copy(update={"op": "!=", "value": "west"} if at else {})
         for at, f in enumerate(ex.spec.filters)
     ]
+    own = [
+        Dimension(table=ROUTES, column=column, label=f"own {column}")
+        for column in c.subset(["origin", "destination"], 0, 2)
+    ]
     ex.spec = ex.spec.model_copy(
         update={
-            "dimensions": [by_either(d) for d in ex.spec.dimensions],
+            "dimensions": [*own, *(by_either(d) for d in ex.spec.dimensions)],
             "filters": [by_either(f) for f in filters],
             "windows": windows,
         }
     )
     ex.features |= {f"same_rows.{kind}", f"same_rows.{'named' if all(written) else 'unnamed'}"}
+    ex.features |= {f"same_rows.own.{d.column}" for d in own}
     return ex
 
 
@@ -971,8 +983,8 @@ def rostered_role_example(c: Chooser) -> Example:
         by_either(d)
         for d in c.pick(
             [
-                [by(ROUTES, "origin")],
-                [by(ROUTES, "destination")],
+                # By what a column of the counted rows holds, its name beside it, most of all.
+                *[[by(ROUTES, "origin")], [by(ROUTES, "destination")]] * 4,
                 [by(LOCATIONS, "id")],
                 [by(LOCATIONS, "name")],
                 [by(LOCATIONS, "region")],
@@ -981,6 +993,9 @@ def rostered_role_example(c: Chooser) -> Example:
                 [by(LOCATIONS, "name"), by(LOCATIONS, "opens_on")],
                 [by(LOCATIONS, "name"), by(REGIONS, "name")],
                 [by(ROUTES, "origin"), by(LOCATIONS, "name")],
+                [by(ROUTES, "destination"), by(LOCATIONS, "name")],
+                [by(ROUTES, "destination"), by(LOCATIONS, "region")],
+                [by(ROUTES, "origin"), by(ROUTES, "destination")],
                 # Of the counted rows themselves, or of what a column of theirs holds.
                 [by(ROUTES, "id"), by(LOCATIONS, "name")],
                 [by(ROUTES, "amount"), by(LOCATIONS, "name")],

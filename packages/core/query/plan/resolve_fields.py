@@ -767,7 +767,7 @@ def _requested_parent_name(
     except PlanRefusal:
         # A presentation-only companion cannot expand an unverified join.
         return None
-    return bound_column(parent, name, (*column.via, proven), via_selected=column.via_selected)
+    return bound_column(parent, name, (*column.via, proven), via_selected=True)
 
 
 def _name_beside(
@@ -788,12 +788,10 @@ def _name_beside(
             continue
         name = parent.names.get(keys[d.column])
         if name:
-            return bound_column(
-                parent,
-                name,
-                (*column.via, _bound_join(snapshot, join)),
-                via_selected=column.via_selected,
-            )
+            # Of the relationship the code's own column is, whichever another reference of the
+            # table is read by (check.check_i6): the payer's name beside the payer.
+            path = (*column.via, _bound_join(snapshot, join))
+            return bound_column(parent, name, path, via_selected=True)
     # A key of the table's rows: its own, or one another table joins to plainly (a join
     # within a group of the table keys a group's rows, not the column alone: no row's
     # name is its group's).

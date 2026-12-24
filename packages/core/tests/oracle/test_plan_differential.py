@@ -82,7 +82,7 @@ from oracle.generator import (
 from oracle.interpreter import Undefined, interpret
 from oracle.known import known
 from oracle.plan_survey import survey_subset
-from oracle.test_role_generator import says_what_it_followed, told_so
+from oracle.test_role_generator import names_each_code, says_what_it_followed, told_so
 
 ON = os.environ.get("KNORIA_ORACLE") == "1"
 N = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "1000"))
@@ -194,9 +194,12 @@ def test_relationships_told_to_reach_one_row_answer_as_the_interpreter_follows_a
             wrong.append((i, kind, out.kind, out.refusal, out.detail[:200]))
         elif not says_what_it_followed(ex):
             wrong.append((i, kind, "not said", "", ""))
+        elif not names_each_code(ex, out):
+            wrong.append((i, kind, "named another's", "", str(out.named)[:200]))
+        kinds[f"{kind}: named"] += bool(out.named)
     print("same rows:", dict(sorted(kinds.items())))
     assert not wrong, wrong[:5]
-    assert kinds["one: match"] >= n * 2 // 5
+    assert kinds["one: match"] >= n * 2 // 5 and kinds["one: named"] >= n // 10
 
 
 def test_every_thing_reached_by_two_relationships_that_are_one_answers_as_the_interpreter_counts():
@@ -215,9 +218,12 @@ def test_every_thing_reached_by_two_relationships_that_are_one_answers_as_the_in
             wrong.append((i, out.kind, out.detail[:200]))
         elif not says_what_it_followed(ex):
             wrong.append((i, "not said", ""))
+        elif not names_each_code(ex, out):
+            wrong.append((i, "named another's", str(out.named)[:200]))
+        kinds["named"] += bool(out.named)
     print("every thing by either:", dict(kinds))
     assert not wrong, wrong[:5]
-    assert kinds["match"] >= n * 2 // 5
+    assert kinds["match"] >= n * 2 // 5 and kinds["named"] >= n // 10
 
 
 def test_rows_in_over_a_range_of_days_answers_as_the_interpreter_counts():

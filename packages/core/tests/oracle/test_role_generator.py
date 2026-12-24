@@ -116,12 +116,21 @@ def says_what_it_followed(ex):
     return [n.code for n in planned.notes].count("join.same_rows") == unnamed
 
 
-@pytest.mark.parametrize("seed", range(60))
+def names_each_code(ex, out):
+    """Whether the name shown beside each code is that of the row the code is of: its own key,
+    or the one a column of the rows counted, or of the places, names."""
+    rows = ex.world.rows
+    called = {key: name for key, name, *_ in [*rows[LOCATIONS], *rows[REGIONS]]}
+    return all(name == called.get(code) for code, name in out.named)
+
+
+@pytest.mark.parametrize("seed", range(80))
 def test_every_thing_asked_is_shown_whichever_of_them_a_reference_names(seed):
     ex = rostered_role_example(RandomChooser(seed))
     out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
     assert out.kind in ("match", "refused_both", "unplanned"), (out.kind, out.detail, out.sql)
     assert says_what_it_followed(ex)
+    assert names_each_code(ex, out), (out.named, out.sql)
 
 
 @pytest.mark.parametrize("kind", SAME_ROWS_KINDS)
@@ -132,6 +141,7 @@ def test_relationships_told_to_reach_one_row_are_read_by_any_and_others_asked_ab
         out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         assert told_so(ex, kind, out), (seed, out.kind, out.detail, out.refusal, out.sql)
         assert says_what_it_followed(ex), (seed, out.sql)
+        assert names_each_code(ex, out), (seed, out.named, out.sql)
         seen |= {f for f in ex.features if f.startswith("role.")}
     assert len(seen & {f"role.{k}" for k in ("both", "filters", "mixed", "two_hops", "window")}) > 2
 
