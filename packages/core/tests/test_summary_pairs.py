@@ -12,7 +12,7 @@ from core.analysis.interpret import Filter
 from core.knowledge.definitions import measure_definition_pairs, summary_pairs
 from core.knowledge.model import DefinitionPair, MetricKnowledge
 from core.query.metric_choice import namesake_choice
-from core.query.spec import Measure, QuerySpec
+from core.query.spec import Condition, ConditionTree, Dimension, Measure, QuerySpec
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
@@ -295,6 +295,123 @@ def test_a_summary_matching_most_groups_is_a_pair_half_is_not():
     assert not summarizes(SummaryMatch(column="c", groups=2, matched=1))
     assert not summarizes(SummaryMatch(column="c", groups=135, matched=30))
     assert not summarizes(SummaryMatch(column="c", groups=0, matched=0))
+
+
+PAIR = DefinitionPair(metrics=(BATCH_RATE.id, GADGET_RATE.id))
+SAID = "배정 기기 중 처리 완료 기기 비율"
+# The batches' rate by a name of its own word, and what a writer calls the gadgets' by it.
+PER_ASSIGNED = BATCH_RATE.model_copy(update={"label": "배정 대비 성공률"})
+SAID_OF_ROWS = "배정 대비 처리 완료율"
+
+
+def on(column_: str, op: str, value: str, of: str = "d.batches") -> Condition:
+    return Condition(table=of, column=column_, op=op, value=value)
+
+
+def by(column_: str, of: str = "d.batches") -> dict:
+    return {"dimensions": [Dimension(table=of, column=column_, label="기준")]}
+
+
+def asks(view, given: QuerySpec, question: str = QUESTION) -> bool:
+    """Whether the question is asked back which of the two it means; where it is not, the
+    spec's own figure is kept."""
+    out, asked, _ = namesake_choice(view, given, question)
+    assert (asked is None) == (out == given)
+    assert asked is None or len(asked.options) == 2
+    return asked is not None
+
+
+def test_a_partner_that_cannot_be_read_as_asked_is_no_reading_to_ask():
+    """A spec counting its rows by a condition of its own table ("customers whose debt ratio
+    is over 0.5", where that ratio is kept) was asked back which table's count of customers it
+    meant (2026-12-24): each other table, one row a customer too, lacks that ratio. One that
+    holds the column still can, and a figure the question names is the person's own choice."""
+    one_each = join("d.gadgets", "d.batches", ("batch_id", "id")).model_copy(
+        update={"cardinality": "1:1"}
+    )
+
+    def view(**pair):
+        paired = [PAIR.model_copy(update=pair)]
+        return data(definition_pairs=paired).model_copy(update={"joins": [one_each]})
+
+    large, one = on("total", ">", "5"), on("id", "=", "b1")
+    asked_of = spec(BATCH_RATE, SAID)
+    whole = asked_of.model_copy(update={"filters": [large]})
+    tree = asked_of.model_copy(update={"filters": [ConditionTree(any_of=[large, one])]})
+    own = asked_of.model_copy(
+        update={"measures": [Measure(metric=BATCH_RATE.id, label=SAID, filters=[large])]}
+    )
+    for kept in (whole, tree, own, asked_of.model_copy(update=by("total"))):
+        assert not asks(view(), kept)
+        # The question names the gadgets' figure, or a person ruled it the one: read on them.
+        for of, question in (
+            (view(), "기기 처리 완료율은?"),
+            (view(decided=GADGET_RATE.id), QUESTION),
+        ):
+            out, asked, _ = namesake_choice(of, kept, question)
+            assert asked is None and out.measures[0].metric == GADGET_RATE.id
+    # Another measure's own condition is none of this one's.
+    beside = [
+        Measure(metric=BATCH_RATE.id, label=SAID),
+        Measure(metric=TOTAL.id, label="배정", filters=[large]),
+    ]
+    assert asks(view(), own.model_copy(update={"measures": beside}))
+    # A key both hold, by whatever name each has it: either may be meant.
+    assert asks(view(), asked_of.model_copy(update={"filters": [one]}))
+
+
+def test_a_summary_s_columns_are_each_of_its_rows_too():
+    """The pair the ask is for: kept or broken down by a column of the summary's, the figure is
+    computed of its rows as well (each has one summary: N:1), and another number than its own."""
+    paired = data(definition_pairs=[PAIR])
+    batches, gadgets = spec(BATCH_RATE, SAID), spec(GADGET_RATE, "배정 기기 대비 처리 성공률")
+    for kept in (
+        {"filters": [on("total", ">", "5")]},
+        {"filters": [ConditionTree(none_of=[on("total", ">", "5")])]},
+        by("total"),
+    ):
+        assert asks(paired, batches.model_copy(update=kept))
+    # Of the rows the summary holds the key they are joined by, and nothing of their own.
+    of_rows = "d.gadgets"
+    named = paired.model_copy(update={"metrics": [TOTAL, PER_ASSIGNED, ALL, GADGET_RATE]})
+    gadgets = spec(GADGET_RATE, SAID_OF_ROWS)
+    one = on("batch_id", "=", "b1", of_rows)
+    assert asks(named, gadgets.model_copy(update={"filters": [one]}))
+    waiting = on("state", "=", "waiting", of_rows)
+    assert not asks(named, gadgets.model_copy(update={"filters": [waiting]}))
+    assert not asks(named, gadgets.model_copy(update=by("state", of_rows)))
+
+
+def test_what_dates_the_rows_dates_a_partner_by_its_own_date():
+    """ "in March" is each table's own date, called one thing on one and another on the other."""
+    batches = BATCHES.model_copy(
+        update={"columns": [*BATCHES.columns, column("opened_on", "date", "time")]}
+    )
+    gadgets = GADGETS.model_copy(
+        update={"columns": [*GADGETS.columns, column("changed_at", "date", "time")]}
+    )
+    dates = {"d.batches": "opened_on", "d.gadgets": "changed_at"}
+
+    def view(**dated):
+        metrics = [
+            m.model_copy(update={"time_column": dated.get(m.table)})
+            for m in (TOTAL, PER_ASSIGNED, ALL, GADGET_RATE)
+        ]
+        return data(definition_pairs=[PAIR]).model_copy(
+            update={"tables": [batches, gadgets], "metrics": metrics}
+        )
+
+    march = [
+        on("changed_at", op, day, "d.gadgets")
+        for op, day in ((">=", "2026-03-01"), ("<", "2026-04-01"))
+    ]
+    asked_of = spec(GADGET_RATE, SAID_OF_ROWS)
+    own = [Measure(metric=GADGET_RATE.id, label=SAID_OF_ROWS, filters=march)]
+    for kept in ({"filters": march}, {"measures": own}, by("changed_at", "d.gadgets")):
+        assert asks(view(**dates), asked_of.model_copy(update=kept))
+        # A summary of no date is of no March.
+        undated = {"d.gadgets": "changed_at"}
+        assert not asks(view(**undated), asked_of.model_copy(update=kept))
 
 
 def test_a_partner_another_measure_reads_beside_it_is_no_reading_to_ask():

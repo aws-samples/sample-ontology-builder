@@ -132,19 +132,60 @@ def _carrying(
     rows by on the chosen one's table (service_choice._carries), the chosen one first."""
     from core.query.service_choice import _carries
 
-    # Each column a tree or a breakdown by labels reads, its numbers' too.
-    conditions = [
-        *spec.filters,
-        *(b.when for d in spec.dimensions if d.labels for b in d.labels.branches),
-    ]
-    columns = {d.column for d in spec.dimensions if d.table == chosen.table and d.column} | {
-        column for f in conditions for t, column in condition_columns(f) if t == chosen.table
-    }
+    columns = _kept_by(spec, chosen)
     return [chosen] + [
         m
         for m in members
         if m.id != chosen.id and all(_carries(snapshot, chosen.table, c, m.table) for c in columns)
     ]
+
+
+def _kept_by(spec: QuerySpec, chosen: MetricKnowledge) -> set[str]:
+    """The columns of the chosen one's table the spec breaks the figure down or keeps its rows
+    by: each one a tree or a breakdown by labels reads, its numbers' too, and those the chosen
+    one's own rows are kept by."""
+    conditions = [
+        *spec.filters,
+        *(f for m in spec.measures if m.metric == chosen.id for f in m.filters),
+        *(b.when for d in spec.dimensions if d.labels for b in d.labels.branches),
+    ]
+    return {d.column for d in spec.dimensions if d.table == chosen.table and d.column} | {
+        column for f in conditions for t, column in condition_columns(f) if t == chosen.table
+    }
+
+
+def _answering(
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    chosen: MetricKnowledge,
+    others: list[MetricKnowledge],
+) -> list[MetricKnowledge]:
+    """Those of `others`, each of another table, that can be read as the spec asks the chosen
+    one: whose table holds what its rows are kept or broken down by (_carrying), or whose rows
+    are many to one of its table's ("the spring batch's rate" is of the batch's gadgets as of
+    the batch: a summary's every column is each of its rows'). A column the two tables are
+    joined by is one, and what dates the chosen one's rows is the date of the other's own,
+    whatever each table calls it."""
+    from core.query.service_choice import _carries
+
+    columns = _kept_by(spec, chosen)
+    shared: dict[str, set[str]] = {o.table: set() for o in others}
+    many: set[str] = set()
+    for j in snapshot.joins:
+        if j.parent_table == chosen.table and j.child_table in shared:
+            shared[j.child_table] |= {parent for _, parent in j.pairs}
+            many |= {j.child_table} if j.cardinality != "1:1" else set()
+        elif j.child_table == chosen.table and j.parent_table in shared:
+            shared[j.parent_table] |= {child for child, _ in j.pairs}
+
+    def holds(o: MetricKnowledge, column: str) -> bool:
+        return (
+            column in shared[o.table]
+            or (column == chosen.time_column and o.time_column is not None)
+            or _carries(snapshot, chosen.table, column, o.table)
+        )
+
+    return [o for o in others if o.table in many or all(holds(o, c) for c in columns)]
 
 
 def _within_picked(
@@ -757,8 +798,10 @@ def _across(
     the measure is no one's choice ("요약 테이블 기준" does not move the answer to the rows by a
     label): when the question names neither and the label says a specific word (few of the catalog's
     metrics are named with it: _word_spread) of another's names and none of the spec's, the question
-    is asked back, never switched, unless a person ruled on the pair (their ruling read). None:
-    nothing tells them apart."""
+    is asked back, never switched, unless a person ruled on the pair (their ruling read). One that
+    cannot be read as the spec asks this one is no other reading of the figure to ask about
+    (_answering): "customers whose debt ratio is over 0.5", counted where that ratio is kept, is
+    none of the other tables' counts of customers. None: nothing tells them apart."""
     others = [
         valid[i]
         for i in dict.fromkeys(
@@ -814,6 +857,10 @@ def _across(
     picked = _decided(snapshot, [chosen, *named])
     if picked is not None:
         return switched(picked)
+    if not saying:
+        named = _answering(snapshot, spec, chosen, named)
+        if not named:
+            return None
     word = measure.label
     options = [metric_option(snapshot, word, m) for m in [chosen, *named]]
     asking = Clarification(
