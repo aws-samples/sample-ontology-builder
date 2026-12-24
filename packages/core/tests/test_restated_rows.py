@@ -1982,6 +1982,26 @@ LONGER = definition(
     *(hours(x, *of) | {"aggregation": "avg"} for x, of in (("h", [REWORK]), ("t", []))),
 )
 NO_REPAIR = cond("repair_id", "=", "r9")
+
+
+def of_so_many(number, otherwise=0):
+    """`number` where reworked, else 0, or none."""
+    branch = {"when": REWORK, "then": {"number": number}}
+    rest = {} if otherwise is None else {"otherwise": {"number": otherwise}}
+    return {"expression": {"case": {"branches": [branch], **rest}}}
+
+
+def averaged(name, number, otherwise=0):
+    """The rework rate written as one average."""
+    average = {"aggregation": "avg", "table": "plant.repairs", "label": "재작업률"}
+    return definition(name, "재작업률", average | of_so_many(number, otherwise))
+
+
+OF_1, OF_100, OF_HALF = averaged("85", 1), averaged("86", 100), averaged("87", 0.5)
+OF_THESE_ALONE = averaged("88", 1, None)  # 1, whatever is said of them
+IN_HUNDREDTHS = definition(
+    "89", "재작업률", count("h") | {"aggregation": "sum"} | of_so_many(100), count("n")
+)
 READINGS = definition(
     "84",
     "재작업당 검침 수",
@@ -2024,11 +2044,28 @@ BY_LINE = [{"table": "plant.machines", "column": "line", "label": "line"}]
         (spec(ref(READINGS, filters=[on_machine("site", "=", "B")])), [["1.0", "1", "1"]], []),
         # Of every repair, whatever they are: the definition itself.
         (spec(ref(RATE)), [["0.25", "2", "8"]], []),
+        # Written as one average it is told by its own number, 1 or 100.
+        (spec(ref(OF_1, filters=[OF_REWORKS])), [["1.0"]], ["x"]),
+        (spec(ref(OF_100), filters=[OF_REWORKS]), [["100.0"]], ["x"]),
+        (spec(ref(IN_HUNDREDTHS), filters=[OF_REWORKS]), [["100.0", "200", "2"]], ["x"]),
+        (
+            spec(count("n"), ref(OF_1, filters=[OF_REWORKS]), dimensions=BY_LINE),
+            [["L1", "5", "1.0"], ["L2", "3", None]],
+            ["x"],
+        ),
+        (spec(ref(OF_1, filters=[DONE]), dimensions=BY_LINE), [["L1", "0.5"], ["L2", "0.0"]], []),
+        (spec(ref(OF_1, filters=[NO_REPAIR])), [[None]], []),
+        (spec(ref(OF_1)), [["0.25"]], []),
+        # Half of each is no whole, nor is one rounded known to be; 1 of nothing else is 1.
+        (spec(ref(OF_HALF, filters=[OF_REWORKS])), [["0.5"]], []),
+        (spec(ref(OF_1, filters=[OF_REWORKS], decimals=1)), [["1.0"]], []),
+        (spec(ref(OF_THESE_ALONE, filters=[L1])), [["1.0"]], []),
     ],
 )
 def test_a_share_of_the_same_rows_on_both_sides_is_said(asked, shown, same):
     """The reworked are all of r1 and r4: a condition the values do not tell from theirs."""
-    view = world(RATE, HOURS_SHARE, LONGER, NOT_REWORKED, KWH, READINGS)
+    averages = (OF_1, OF_100, OF_HALF, OF_THESE_ALONE, IN_HUNDREDTHS)
+    view = world(RATE, HOURS_SHARE, LONGER, NOT_REWORKED, KWH, READINGS, *averages)
     found, _ = answered(view, "그 수리들의 그 값은?", asked)
     assert sorted(found.rows) == shown
     assert [n.params["measure"] for n in found.notes if n.code == "held.same_rows"] == same

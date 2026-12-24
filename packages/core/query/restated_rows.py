@@ -1574,6 +1574,35 @@ def _is_term(said: _Said) -> bool:
     return said.field in ("used_terms", "excluded_terms")
 
 
+def _all_of_both(
+    reader: _Reader, spec: QuerySpec, i: int, rows: Sequence[Sequence[str | None]]
+) -> bool:
+    """Whether every row a share counted is of both its figures, in each row of the answer
+    (`rows`: its figures alone): by the numbers of the two; or, of a rate written as one
+    average, by its own, the one a row of the numerator has, where it is not shown rounded."""
+    m, number = spec.measures[i], spec.measures[i].derive
+    counted: list[tuple[str | None, str | None]]
+    if number is None:
+        share = _share(reader.made(m, m.table or ""))
+        if m.decimals is not None or (share is not None and {*share[0].own} == {*share[1].own}):
+            return False
+        counted = [(row[i], "1") for row in rows if row[i] is not None]
+    elif number.op == "ratio" and number.other is not None:
+        of = [spec.measures[k] for k in (number.of, number.other)]
+        share = _share(_Number("ratio", tuple(reader.made(x, x.table or "") for x in of)))
+        counted = [(row[number.of], row[number.other]) for row in rows]
+    else:
+        return False
+    if share is None:
+        return False
+    times, by = (f.times[0][1] or ZERO for f in share)
+    return (
+        times in (by, 100 * by)
+        and all(Decimal(a or 0) * by == Decimal(b or 0) * times for a, b in counted)
+        and any(Decimal(b or 0) for _, b in counted)  # a group may have no such row
+    )
+
+
 def answer_notes(
     snapshot: KnowledgeSnapshot,
     spec: QuerySpec | None,
@@ -1603,18 +1632,13 @@ def answer_notes(
         if (said := narrowed(m))
     ]
     first = len(columns) - len(spec.measures)
-    for m in spec.measures if first == len(spec.dimensions) else ():
-        number = m.derive
-        if not tag_of(m) or number is None or number.op != "ratio" or number.other is None:
-            continue
-        of = [spec.measures[i] for i in (number.of, number.other)]
-        share = _share(_Number("ratio", tuple(reader.made(x, x.table or "") for x in of)))
-        counted = [(row[first + number.of], row[first + number.other]) for row in rows]
-        if (
-            share is not None
-            and any(map(reader.of_rows, [*narrowed(m), *_said_by(spec)]))
-            and all(a == b for a, b in counted)
-            and any(float(b or 0) for _, b in counted)  # a group may have no such row
-        ):
-            notes.append(note("held.same_rows", measure=m.label))
-    return notes
+    if first != len(spec.dimensions):
+        return notes
+    figures = [row[first:] for row in rows]
+    return notes + [
+        note("held.same_rows", measure=m.label)
+        for i, m in enumerate(spec.measures)
+        if tag_of(m)
+        and any(map(reader.of_rows, [*narrowed(m), *_said_by(spec)]))
+        and _all_of_both(reader, spec, i, figures)
+    ]
