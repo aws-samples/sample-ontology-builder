@@ -366,11 +366,13 @@ class Calculation:
         asked = [f.said[i] for i in some]
         near = _about([*f.own, *g.own, *asked], [f.said[i] for i in beside])
         own, given = [*f.own, *g.own], f.left(near)
+        # A figure of no row there may be is made so by the calculation, not by what is said.
         return any(
             f.rows.nowhere(
                 (f.left([*wide.own, *asked]) ^ f.left(narrow.own)) & given, own, [*asked, *near]
             )
             for narrow, wide in ((f, g), (g, f))
+            if f.left(narrow.own)
         )
 
 

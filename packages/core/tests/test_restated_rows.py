@@ -935,6 +935,38 @@ def test_what_is_known_of_the_values_tells_the_two_apart(knowledge, filters, ans
     assert figure(with_rework(**knowledge), spec(ref(RATE, filters=filters)), OF_THEM) == answer
 
 
+NOT_N = definition("31", "정상아닌비율", count("r", cond("rework", "not in", ["N"])), count("n"))
+OF_P = definition("32", "보류비율", count("r", cond("rework", "like", "P%")), count("n"))
+TO_GAS = definition(
+    "33", "순시간", hours("t", TYRE), hours("g", cond("kind", "=", "gas")), op="difference"
+)
+NONE_OF_N = [cond("rework", "=", "N"), cond("rework", "not like", "N%")]
+NEVER = definition("34", "없는비율", count("r", *NONE_OF_N), count("n", NONE_OF_N[0]))
+
+
+@pytest.mark.parametrize(
+    ("held", "known", "said", "answer"),
+    [
+        # "n" is "N" to a pattern: no value known to be there begins with it and is another.
+        (NOT_N, column("rework", "string", "code"), cond("rework", "like", "N%"), UNSETTLED),
+        (NOT_N, column("rework", "string", "code"), cond("rework", "like", "P%"), CONSTANT),
+        # No value of the whole list is as the calculation says, and one may come: 0 of 8.
+        (OF_P, REPAIR_COLUMNS[2], cond("rework", "like", "P%"), 0.0),
+        (OF_P, REPAIR_COLUMNS[2], cond("rework", "like", "p%"), 0.0),
+        (OF_P, REPAIR_COLUMNS[2], cond("rework", "=", "Y"), CONSTANT),
+        # Neither figure loses a row by it, whether there is one of gas or not.
+        (TO_GAS, REPAIR_COLUMNS[3], cond("kind", "is not null", ""), 18.0),
+        # A calculation of no row at all has no condition to say again.
+        (NEVER, REPAIR_COLUMNS[2], REWORK, UNSETTLED),
+        (NEVER, REPAIR_COLUMNS[2], TYRE, 0.0),
+    ],
+)
+def test_a_value_the_conditions_call_may_be_there_listed_or_not(held, known, said, answer):
+    rows = 100 if known.values else 90000
+    view = with_columns(held, known, rows=rows)
+    assert figure(view, spec(ref(held, filters=[said])), "그 값은?") == answer
+
+
 def test_values_not_known_of_a_column_that_does_not_bear_on_it_change_nothing():
     """The reworked and those of tyres, of the done: no figure's own, whatever a status is."""
     view = with_columns(RATE, column("status", "string", "code"))

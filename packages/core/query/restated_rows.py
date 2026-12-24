@@ -763,6 +763,8 @@ def _said_again(
     rows = reader.every(said, start)
 
     def makes(narrow: _Figure, wide: _Figure) -> bool:
+        if reader.always(lambda kind: not _keep_all(narrow.own, kind), narrow.own):
+            return False  # a calculation of no row at all: nothing said is what makes it so
         given = _bearing([*narrow.own, *wide.own, *rows], reader.every(beside, start))
         same = reader.always(
             lambda kind: (
