@@ -168,7 +168,7 @@ Knowledge repeats what documents say: an approved term holds a policy's definiti
 | The document: its title, text, outline and summary | Nothing |
 | A term whose meaning is in the document's words, before and after an editor approves it | Nothing, even when the member may read every table it is about |
 | A metric whose calculation, or any part of it, the document gave | Nothing, for the same reason |
-| A relation type or named thing that the document introduced | Nothing |
+| A relation type or named thing that the document introduced | Nothing. One that a model wrote after it read the document keeps its name, and so does a concept with no table |
 | A name, synonym, description or translation that the document gave to something the data or a person defined | The item without those words |
 | A concept that the document introduced for a table the member may read | The concept under its identifier, without the document's label, description or synonyms |
 | A rule that joins tables or leaves rows out, once an editor approved it | The rule, when the member may read its tables: it is how the project counts them |
@@ -187,31 +187,36 @@ Each version of the knowledge records which documents put each text into it: a n
 |---|---|
 | A word of it is corrected, a clause is added, or another field of the same item is changed | The document's. A sentence that a person adds to a document's definition stays with it, also after the document's own sentence is taken out |
 | A person writes the definition anew in its place | The person's. Translations written from the earlier text stay the document's, also after a word of one is corrected |
-| On another item, a person writes a sentence that the knowledge says in a document's words or that waits for review, or one much like it | The document's. A sentence that the knowledge no longer says is known again only when it is written letter for letter |
+| On another item, a person writes a sentence that the knowledge, or a change waiting for review, says in a document's words, or one much like it | The document's. A sentence that the knowledge no longer says is known again only when it is written letter for letter |
 | On another item, a person quotes such a sentence within a longer text of their own | The document's, the whole text. Once the quote is taken out, the rest is the person's and is shown |
 | A person gives another item the name that a document gave | The person's |
-| A question asks back with a document's definition as one of the choices, and a person picks it and keeps it as their own word | That document's |
+| A question asks back with a document's definition as one of the choices, and a person picks it and keeps it as their own word | That document's, also when a column that the definition points at has its name from another document |
 | It is copied, or a translation of it is: a concept is merged into another, a term's name is written on a column's value, an earlier version is restored | The document's |
-| A model wrote the text | All of the documents that the model may have read, whatever the text is about. See [What a Model Writes](#what-a-model-writes) |
+| A model wrote the text in a chat, in a question back or in the draft of a fix | All of the documents that the model may have read, whatever the text is about. See [What a Model Writes](#what-a-model-writes) |
 | An editor chooses **Personally confirm this definition** in the evidence review, which offers it once the document is deleted, excluded or no longer found | The project's own, shown to everyone who may read its tables |
 
-Of what a person writes, Knoria compares the letters and never the meaning. A sentence that stands by itself is found again with a word or two changed, in Korean, English and Japanese. What letters do not tell is the person's: the same thing said in other words, a small part of a sentence, a sentence quoted within a longer one with a word changed, or a quote of less than about 24 letters (8 characters in Korean or Japanese). So is a sentence of a document that a person copies by hand while neither the knowledge nor a change that waits for review says it. A person's own sentence that happens to be written like a document's is closed with it, and shown once it is worded otherwise.
+Of what a person writes, Knoria compares the letters and never the meaning. A sentence that stands by itself is found again with a word or two changed, in Korean, English and Japanese. What letters do not tell is the person's: the same thing said in other words, a small part of a sentence, a sentence quoted within a longer one with a word changed, or a quote of less than about 24 letters (8 characters in Korean or Japanese). So is a sentence of a document that a person copies by hand while neither the knowledge nor a change waiting for review says it. A definition that only the **Knowledge review** workspace lists is not such a change yet. A person's own sentence that happens to be written like a document's is closed with it, and shown once it is worded otherwise.
 
 A page or file that is imported again with new text is a new document. A grant of its collection covers both editions. A grant of one document covers that document alone.
 
-A version published before Knoria recorded this is read again from the changes it keeps, when an editor's changes are published next, when an earlier version is restored, when an owner saves a member's limits, or when an operator runs `knoria_ops.py document-words --apply` after the upgrade. Until then, and for what those changes do not tell, everything that a change wrote stays closed to members kept to part of the data.
+A version published before Knoria recorded this is read again from the changes it keeps, when an editor's changes are published next, when an earlier version is restored, when an owner saves a member's limits, or when an operator runs `knoria_ops.py document-words --apply` with the upgrade. Until then, and for what those changes do not tell, everything that a change wrote stays closed to members kept to part of the data. What the knowledge chat and the replies to questions wrote before the upgrade stays closed after it, because nothing kept what the model had read. A fix made from an answer before the upgrade counts as the editor's own.
 
 ### What a Model Writes
 
-A model can say what it read in other words or in another language, and letters do not tell that. So a text that a model wrote is shown only to members who may read every document the model may have read.
+A model can say what it read in other words or in another language, and letters do not tell that. So a text that a model wrote is shown only to members who may read every document the model may have read. This does not cover the definitions that the analysis of a document extracts, which are that document's alone.
 
 | What a model wrote | What it may have read |
 |---|---|
-| A change that the knowledge chat proposes | Every document whose words the knowledge is in, and each document that the chat looked up |
+| A change that the knowledge chat proposes | Every document whose words the knowledge is in, and each document that the chat looked up. In a chat opened from an answer, also each document that the person may read |
 | A question back in the model's own words, and what is kept from it: the choice a person picks, what the model takes a reply in words to mean, an assumption | Every document whose words the knowledge is in, and each document of the project that the person who asked may read |
 | The draft of a fix to an answer, also after an editor changes it before sending it | The same |
 
-An editor's approval does not change this. It closes more than the documents' words: nothing tells a sentence that has to do with a document from one that has not, so both are closed. A member who was granted one of several documents does not see them either, and where the knowledge holds words put together from several documents, or the model may have read more than 64 of them (a collection counts as one), no member kept to part of the data does. To show such a definition to everyone who may read its tables, an editor writes it on the item in words of their own.
+An editor's approval does not change this. It closes more than the documents' words: nothing tells a sentence that has to do with a document from one that has not, so both are closed. A member who was granted one of several documents does not see them either. No member kept to part of the data sees what a model wrote in these cases:
+
+- The model may have read more than 64 documents. Of a collection, each page that gave the knowledge a text counts.
+- The knowledge holds a text whose documents nothing names, such as one that a model wrote before the upgrade. This is also the case in a project that never had a document.
+
+To show the meaning of a term, or a description, to everyone who may read its tables, an editor writes it on the item in words of their own. A calculation does not open this way. **Once an editor changes what a metric computes in a chat or in a fix to an answer, the metric is closed to every member who may not read all of the documents above, whatever the change is about, and the preview does not say so.** To keep the metric for them, enter the calculation on a new metric by hand, or restore the earlier version and make the change by hand.
 
 ### What This Does Not Do
 

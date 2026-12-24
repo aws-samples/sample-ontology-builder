@@ -1162,24 +1162,24 @@ def formulas_backfill(args: argparse.Namespace) -> None:
 
 
 def document_words(args: argparse.Namespace) -> None:
-    """Once, after the deploy that keeps which documents gave each text of the knowledge
-    (evidence.EvidenceLedger.words): found again, for the version each project is on, in the
-    changes it was made by. Until then a member kept to part of the data is shown no text a
-    change ever wrote, a person's included. The next version published says it too, and so
-    does an owner who saves a member's limits. No model is asked; again is free."""
+    """Right before the deploy that keeps which documents gave each text of the knowledge
+    (evidence.EvidenceLedger.words), and once more right after it: found again, for the version
+    each project is on, in the changes it was made by. Until then a member kept to part of the
+    data is shown no text a change ever wrote, a person's included. The next version published
+    says it too, and so does an owner who saves a member's limits. No model is asked; again is
+    free. One project that cannot be read is named, and the rest are done."""
     from boto3.dynamodb.conditions import Attr as MetaAttr
     from knoria_ops import deployed_settings, scan_all
 
-    from adapters.persistence.artifacts import S3ArtifactStore
-    from adapters.persistence.change_store import DynamoChangeRepository
-    from adapters.persistence.document_collections import DynamoCollectionRepository
-    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
-    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
-    from application.knowledge.evidence import says_whose
-    from application.knowledge.evidence_review import EvidenceReview
+    from adapters.persistence.repository import DynamoProjectRepository
+    from application.knowledge.evidence import counted, says_whose
+    from application.knowledge.knowledge_store import load_snapshot
+    from ops.knowledge import evidence_review
 
     settings = deployed_settings()
     if args.project:
+        if DynamoProjectRepository(settings.table_name).get(args.project) is None:
+            sys.exit(f"there is no project {args.project}")
         projects = [args.project]
     else:
         table = boto3.resource("dynamodb").Table(settings.table_name)
@@ -1187,26 +1187,29 @@ def document_words(args: argparse.Namespace) -> None:
             table, FilterExpression=MetaAttr("SK").eq("META"), ProjectionExpression="PK"
         )
         projects = sorted(m["PK"].removeprefix("PROJECT#") for m in metas)
-    versions = DynamoKnowledgeRepository(settings.table_name)
-    artifacts = S3ArtifactStore(settings.artifact_bucket)
-    review = EvidenceReview(
-        versions,
-        artifacts,
-        DynamoChangeRepository(settings.table_name),
-        DynamoDocumentRepository(settings.table_name),
-        DynamoCollectionRepository(settings.table_name),
-        S3DocumentFiles(settings.document_bucket),
-    )
-    lacking = 0
+    review = evidence_review(settings)
+    lacking, failed = 0, []
     for project in projects:
-        active = versions.active(project)
-        if active is None or says_whose(artifacts, project, active.version):
+        try:
+            active = review.knowledge.active(project)
+            if active is None or says_whose(review.artifacts, project, active.version):
+                continue
+            lacking += 1
+            snapshot = load_snapshot(review.artifacts, active)
+            ledger = review.keep(active) if args.apply else review.kept(active, snapshot)
+        except Exception as error:
+            failed.append(project)
+            print(f"{project}: {type(error).__name__}: {error}")
             continue
-        lacking += 1
-        if args.apply:
-            review.keep(active)
-        print(f"{project} v{active.version}:", "said now" if args.apply else "does not say")
+        texts, unnamed = counted(ledger)
+        print(
+            f"{project} v{active.version}:",
+            "said now," if args.apply else "does not say,",
+            f"{texts} text(s) in documents' words, {unnamed} of a document nothing names",
+        )
     print(f"{lacking} of {len(projects)} project(s)", "" if args.apply else "(dry run)")
+    if failed:
+        sys.exit(f"{len(failed)} project(s) could not be read: {', '.join(failed)}")
 
 
 def texts_backfill(args: argparse.Namespace) -> None:

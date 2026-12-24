@@ -309,15 +309,17 @@ class EvidenceReview:
         words = evidence.words_of(ledger, snapshot, self._recounted(snapshot))
         return ledger.model_copy(update={"words": words})
 
-    def keep(self, version: KnowledgeVersion) -> None:
+    def keep(self, version: KnowledgeVersion) -> evidence.EvidenceLedger | None:
         """Write what `kept` finds beside a version that does not say it, before the first
         person kept to part of the data reads it: until it does, each text a change ever wrote
-        is kept from them, a person's too."""
-        if not evidence.says_whose(self.artifacts, version.project_id, version.version):
-            ledger = self.kept(version, load_snapshot(self.artifacts, version))
-            self.artifacts.put_json(
-                evidence.key(version.project_id, version.version), ledger.model_dump_json()
-            )
+        is kept from them, a person's too. What was written; None where it says it already."""
+        if evidence.says_whose(self.artifacts, version.project_id, version.version):
+            return None
+        ledger = self.kept(version, load_snapshot(self.artifacts, version))
+        self.artifacts.put_json(
+            evidence.key(version.project_id, version.version), ledger.model_dump_json()
+        )
+        return ledger
 
     def _recounted(self, snapshot: KnowledgeSnapshot) -> wording.Words:
         """Whose each text of the knowledge is, as the change sets its recorded changes were

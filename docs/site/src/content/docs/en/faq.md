@@ -164,7 +164,7 @@ Because the answer depends on something only you can decide. The clarification n
 | **Unknown word** | The knowledge holds no meaning for a word of the question |
 | **Value left open** | The question leaves a value open, such as which of several candidates is meant |
 
-Pick an option, or answer **In my own words**. For an unknown word, tick **Keep what "…" means in the knowledge** to propose the meaning for everyone: once it is reviewed and applied, everyone's questions use it. Left unticked, only this question does. See [Question Answering](./answering.md).
+Pick an option, or answer **In my own words**. For an unknown word, tick **Keep what "…" means in the knowledge** to propose the meaning for everyone: once it is reviewed and applied, the questions of everyone who may read it use it (see [What a Model Writes](./security.md#what-a-model-writes)). Left unticked, only this question does. See [Question Answering](./answering.md).
 
 ### Why does an answer say "SQL the model wrote"?
 

@@ -22,7 +22,11 @@ def add(commands: Commands) -> None:
     accept.set_defaults(handler=accept_proposal)
     applying = commands.add_parser("apply-edits")
     applying.add_argument("project_id")
-    applying.add_argument("edits", help='JSON: {"changes": [...]} or {"edit": {...}}')
+    applying.add_argument(
+        "edits",
+        help='JSON: {"changes": [...]} or {"edit": {...}}. What is written from a document says '
+        'so in its "source" (document:<id>): without one its words are taken for the operator\'s',
+    )
     applying.add_argument("--title", required=True, help="the change set's title: why")
     applying.add_argument("--by", default="ops")
     applying.add_argument(
@@ -83,14 +87,31 @@ def published(settings: Any) -> Any:
     )
 
 
+def evidence_review(settings: Any) -> Any:
+    """The knowledge and its changes, with the documents either may be in the words of: a
+    version these commands publish says whose its words are, as the API's does."""
+    from adapters.persistence.artifacts import S3ArtifactStore
+    from adapters.persistence.change_store import DynamoChangeRepository
+    from adapters.persistence.document_collections import DynamoCollectionRepository
+    from adapters.persistence.document_store import DynamoDocumentRepository, S3DocumentFiles
+    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
+    from application.knowledge.evidence_review import EvidenceReview
+
+    return EvidenceReview(
+        DynamoKnowledgeRepository(settings.table_name),
+        S3ArtifactStore(settings.artifact_bucket),
+        DynamoChangeRepository(settings.table_name),
+        DynamoDocumentRepository(settings.table_name),
+        DynamoCollectionRepository(settings.table_name),
+        S3DocumentFiles(settings.document_bucket),
+    )
+
+
 def accept_proposal(args: argparse.Namespace) -> None:
     """Take the definition an analysis proposed for a metric, as an editor's change set
     applied through the same code as the API: a new version, loaded into the graph."""
     from knoria_ops import deployed_settings
 
-    from adapters.persistence.artifacts import S3ArtifactStore
-    from adapters.persistence.change_store import DynamoChangeRepository
-    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from application.knowledge.change_store import new_change_set
     from application.knowledge.knowledge_store import load_snapshot
     from core.knowledge.edit import ProposalAccept
@@ -98,9 +119,8 @@ def accept_proposal(args: argparse.Namespace) -> None:
     from knoria_api.knowledge_changes import apply_sets
 
     settings = deployed_settings()
-    knowledge = DynamoKnowledgeRepository(settings.table_name)
-    artifacts = S3ArtifactStore(settings.artifact_bucket)
-    changes = DynamoChangeRepository(settings.table_name)
+    review = evidence_review(settings)
+    knowledge, artifacts, changes = review.knowledge, review.artifacts, review.changes
     active = knowledge.active(args.project_id)
     if active is None:
         sys.exit(f"{args.project_id} has no active knowledge version")
@@ -125,6 +145,7 @@ def accept_proposal(args: argparse.Namespace) -> None:
         args.by,
         # The analysis verified the proposal as it made it: nothing else is applied.
         proposals_verified,
+        evidence_review=review,
     )
     changes.put(applied)
     print(f"{args.metric}: v{snapshot.version} -> v{applied.applied_version} ({applied.id})")
@@ -140,9 +161,6 @@ def apply_edits(args: argparse.Namespace) -> None:
     from knoria_ops import deployed_settings
     from pydantic import TypeAdapter
 
-    from adapters.persistence.artifacts import S3ArtifactStore
-    from adapters.persistence.change_store import DynamoChangeRepository
-    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from application.knowledge.change_store import new_change_set
     from application.knowledge.knowledge_store import load_snapshot
     from core.knowledge.edit import Change, apply_changes
@@ -154,8 +172,8 @@ def apply_edits(args: argparse.Namespace) -> None:
         stamped_edits(given, args.title, args.by, datetime.now(UTC))
     )
     settings = deployed_settings()
-    knowledge = DynamoKnowledgeRepository(settings.table_name)
-    artifacts = S3ArtifactStore(settings.artifact_bucket)
+    review = evidence_review(settings)
+    knowledge, artifacts, changes = review.knowledge, review.artifacts, review.changes
     active = knowledge.active(args.project_id)
     if active is None:
         sys.exit(f"{args.project_id} has no active knowledge version")
@@ -171,7 +189,6 @@ def apply_edits(args: argparse.Namespace) -> None:
     if args.check:
         print(f"{len(edits)} edit(s) apply to v{snapshot.version}; nothing published")
         return
-    changes = DynamoChangeRepository(settings.table_name)
     change = new_change_set(
         args.project_id,
         edits,
@@ -188,6 +205,7 @@ def apply_edits(args: argparse.Namespace) -> None:
         [change],
         args.by,
         no_metrics,
+        evidence_review=review,
     )
     changes.put(applied)
     print(f"v{snapshot.version} -> v{applied.applied_version} ({applied.id})")
@@ -200,18 +218,14 @@ def apply_pending(args: argparse.Namespace) -> None:
     the API's verification: refused here."""
     from knoria_ops import deployed_settings
 
-    from adapters.persistence.artifacts import S3ArtifactStore
-    from adapters.persistence.change_store import DynamoChangeRepository
-    from adapters.persistence.knowledge_store import DynamoKnowledgeRepository
     from application.knowledge.knowledge_store import load_snapshot
     from core.knowledge.edit import apply_changes
     from core.knowledge.verify import edited_metrics
     from knoria_api.knowledge_changes import apply_sets
 
     settings = deployed_settings()
-    knowledge = DynamoKnowledgeRepository(settings.table_name)
-    artifacts = S3ArtifactStore(settings.artifact_bucket)
-    changes = DynamoChangeRepository(settings.table_name)
+    review = evidence_review(settings)
+    knowledge, artifacts, changes = review.knowledge, review.artifacts, review.changes
 
     def no_metrics(before: Any, after: Any) -> Any:
         if edited := edited_metrics(before, after):
@@ -229,7 +243,13 @@ def apply_pending(args: argparse.Namespace) -> None:
         snapshot = load_snapshot(artifacts, active)
         no_metrics(snapshot, apply_changes(snapshot, pending.changes))  # EditError if wrong
         [applied] = apply_sets(
-            published(settings), knowledge, artifacts, [pending], args.by, no_metrics
+            published(settings),
+            knowledge,
+            artifacts,
+            [pending],
+            args.by,
+            no_metrics,
+            evidence_review=review,
         )
         changes.put(applied)
         print(f"{change_id}: v{snapshot.version} -> v{applied.applied_version}")

@@ -205,20 +205,22 @@ def apply_sets(
     sets: list[ChangeSet],
     user: str,
     verify: Verify,
+    *,
+    evidence_review: EvidenceReview,
     expected_base: int | None = None,
-    evidence_review: EvidenceReview | None = None,
     source_revision: int | None = None,
 ) -> list[ChangeSet]:
     """Apply `sets` in order as one new version, followed by `published` (its graph loaded,
     its words in the project's other languages started);
     each is marked applied in it. What they add or redefine is verified first
-    (edit_verification): refused, nothing is applied."""
+    (edit_verification): refused, nothing is applied. The version says which documents gave it
+    the words they write (`evidence_review`): one that did not would show them to a member who
+    was granted none of those."""
     originals = sets
     revision = knowledge.source_revision(sets[0].project_id)
     if source_revision is not None and revision != source_revision:
         raise coded(409, "knowledge.evidence_moved", "원문이 바뀌었습니다. 다시 검토하세요.")
-    if evidence_review is not None:
-        sets = checked_sources(evidence_review, sets)
+    sets = checked_sources(evidence_review, sets)
     snapshot = _active(knowledge, artifacts, sets[0].project_id)
     if expected_base is not None and snapshot.version != expected_base:
         raise coded(409, "knowledge.base_moved", "검토한 뒤 지식이 바뀌었습니다. 다시 확인하세요.")
@@ -249,18 +251,14 @@ def apply_sets(
         origin=",".join(f"change:{c.id}" for c in sets),
         applied="approved",
         replaces=snapshot.version if basis is not None else None,
-        evidence=(
-            evidence.apply(
-                evidence_review.kept(basis, snapshot)
-                if basis is not None
-                else evidence.carry(None, snapshot),
-                snapshot,
-                sets,
-                user,
-                lambda: evidence_review.waiting(snapshot.project_id),
-            )
-            if evidence_review is not None
-            else None
+        evidence=evidence.apply(
+            evidence_review.kept(basis, snapshot)
+            if basis is not None
+            else evidence.carry(None, snapshot),
+            snapshot,
+            sets,
+            user,
+            lambda: evidence_review.waiting(snapshot.project_id),
         ),
         source_revision=revision,
     )
@@ -452,8 +450,9 @@ def applied_once(
     sets: list[ChangeSet],
     user: str,
     verify: Verify,
+    *,
+    evidence_review: EvidenceReview,
     expected_base: int | None = None,
-    evidence_review: EvidenceReview | None = None,
     source_revision: int | None = None,
 ) -> list[ChangeSet]:
     """apply_sets, but a change a version already applied (a decision whose claim ran out
@@ -483,9 +482,9 @@ def applied_once(
             rest,
             user,
             verify,
-            expected_base,
-            evidence_review,
-            source_revision,
+            evidence_review=evidence_review,
+            expected_base=expected_base,
+            source_revision=source_revision,
         )
         if rest
         else []

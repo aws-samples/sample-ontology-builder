@@ -290,7 +290,7 @@ Nothing that changes a published definition is applied without a person. Such a 
 
 A re-analysis replaces what is known about its own source and keeps the rest. A metric of a table that still exists keeps its published definition, and only new metrics are added outright.
 
-A term is taught in two ways: by ticking **Keep what "{term}" means in the knowledge** when replying to a question Knoria asked back (`remember: true` on the reply), or by **Yes, propose as knowledge** on a meaning an answer assumed (`POST .../questions/{question_id}/remember`). Until an editor applies it, the term is used for the questions of the person who taught it. After that, everyone's questions use it.
+A term is taught in two ways: by ticking **Keep what "{term}" means in the knowledge** when replying to a question Knoria asked back (`remember: true` on the reply), or by **Yes, propose as knowledge** on a meaning an answer assumed (`POST .../questions/{question_id}/remember`). Until an editor applies it, the term is used for the questions of the person who taught it. After that, everyone's questions use it, except for members kept to part of the data who may not read every document that the model may have read (see [What a Model Writes](./security.md#what-a-model-writes)).
 
 When an editor discards a document proposal, **Hide this proposal while its premises stay the same** (with a reason) keeps it from being proposed again while the document and the related knowledge stay the same. Hidden proposals can be reopened.
 
