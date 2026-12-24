@@ -252,12 +252,14 @@ def test_another_relation_named_to_the_rules_own_column_is_the_questions_own():
         assert routed(known, own) == (own, [])
 
 
-def test_of_three_relations_two_of_them_one_it_is_asked_about_still():
-    """What is left to ask is asked, whichever of the two the rule names."""
+@pytest.mark.parametrize("third", ["another", "the last"])
+def test_of_three_relations_two_of_them_one_it_is_asked_about_still(third):
+    """What is left to ask is asked, whichever of the two the rule names, and wherever the
+    third comes among them."""
     joins = [
         *knowledge(rule=False).joins,
         join("dw.rental", "dw.staff", ("inventory_id", "staff_id")).model_copy(
-            update={"id": "another"}
+            update={"id": third}
         ),
     ]
     known = one_so_far(ruled_by_the_store(joins=joins))
@@ -265,6 +267,24 @@ def test_of_three_relations_two_of_them_one_it_is_asked_about_still():
     assert routed(known, asked) == (asked, [])
     with pytest.raises(PlanRefusal, match=r"path\.ambiguous"):
         compile_plan(known, asked)
+
+
+def test_the_rules_relation_is_not_read_for_others_no_analysis_read_it_with():
+    """Columns of the rental's own found since the rule was read, one store by both: nothing
+    says the staff's is that one too."""
+    own = [
+        join("dw.rental", "dw.store", (column, "store_id")).model_copy(update={"id": column})
+        for column in ("inventory_id", "rental_id")
+    ]
+    known = ruled_by_the_store(joins=[*knowledge(rule=False).joins, *own])
+    one = SameRows(
+        table="dw.rental", other_table="dw.store", paths=[[j.id] for j in own],
+        read=[reads([j]) for j in own], rows=400, met=400,
+    )  # fmt: skip
+    known = known.model_copy(update={"same_rows": [one]})
+    asked = by_store(filters=[of_the_store()])
+    assert routed(known, asked) == (asked, [])
+    assert "join.same_rows" in {n.code for n in compile_plan(known, asked).notes}
 
 
 # What a structure says of a rule that is of some of its rows ("온라인 대여의 지점은 …"), or
@@ -376,12 +396,17 @@ def test_what_a_rules_column_leads_on_to_is_the_concepts_own_rows_by_that_column
     # Two joins of that column to the store: neither is said.
     twice = [*joins, on.model_copy(update={"id": "again", "parent_conditions": ["store_id > 0"]})]
     assert settled(knowledge(joins=twice)) == to_staff
-    # A table that is not where the concept's rows are: the column says nothing of it.
-    known = knowledge()
-    [concept] = known.concepts
-    unkeyed = [b.model_copy(update={"identity": False}) for b in concept.bindings]
-    known.concepts = [concept.model_copy(update={"bindings": unkeyed})]
-    assert settled(known) == to_staff
+    # A table that is not where the concept's rows are, or whose values are not the concept's,
+    # or that the column is a part of the key of: it says nothing of which of its rows.
+    for not_its_key in ({"identity": False}, {"aligned": False}, {"columns": ["store_id", "no"]}):
+        known = knowledge()
+        [concept] = known.concepts
+        bound = [
+            b.model_copy(update=not_its_key) if b.table == "dw.store" else b
+            for b in concept.bindings
+        ]
+        known.concepts = [concept.model_copy(update={"bindings": bound})]
+        assert settled(known) == to_staff
 
 
 def test_the_rules_own_column_only_the_rules_relation_leads_to_is_left_as_written():
@@ -683,6 +708,50 @@ def test_one_thing_written_by_two_of_its_columns_is_read_by_the_rule_as_one_is(r
     # With no rule each is as written.
     spec = by_store(dimensions=[BY_COPYS_STORE], filters=[of(OF_COPY, 1, 2)])
     assert answered(ruled(parted), tables, spec) == by_copy
+
+
+def held_by(known, *more):
+    """The knowledge with more columns that hold a store: of each its table, column and key."""
+    [concept] = known.concepts
+    bound = [ConceptBinding(table=t, columns=[c], identity=key) for t, c, key in more]
+    known.concepts = [concept.model_copy(update={"bindings": [*concept.bindings, *bound]})]
+    return known
+
+
+def test_the_rules_own_thing_is_read_by_its_column_beside_another():
+    asked = by_store(filters=[], dimensions=[BY_STAFFS_STORE, BY_THE_COPY])
+    spec, notes = routed(knowledge(), asked)
+    assert [(d.table, d.via) for d in spec.dimensions] == [
+        ("dw.staff", [TO_STAFF.id]), ("dw.inventory", [])
+    ]  # fmt: skip
+    assert [n.code for n in notes] == ["document.route"]
+
+
+def test_another_column_of_the_table_reached_holds_another_store():
+    """The store the staff's own answers to is a column of the store's, and not its key."""
+    known = held_by(knowledge(), ("dw.store", "head_id", False))
+    head = Dimension(table="dw.store", column="head_id", label="본점", via=TO_STORE)
+    asked = by_store(filters=[], dimensions=[BY_STAFF, head])
+    assert routed(known, asked) == (asked, [])
+
+
+def test_a_key_that_leads_on_to_a_table_of_the_same_key_holds_one_store_still():
+    signs = join("dw.store", "dw.sign", ("store_id", "store_id"))
+    known = held_by(knowledge(), ("dw.sign", "store_id", False))
+    known.joins = [*known.joins, signs]
+    of_sign = Dimension(table="dw.sign", column="store_id", label="간판", via=[*TO_STORE, signs.id])
+    spec, notes = routed(known, by_store(filters=[], dimensions=[BY_STAFF, of_sign]))
+    assert {(d.table, *d.via) for d in spec.dimensions[1:]} == {("dw.staff", TO_STAFF.id)}
+    assert [n.code for n in notes] == ["document.route"]
+
+
+def test_a_relation_that_does_not_lead_to_its_column_is_not_the_rules_beside_it():
+    """The copy's store written through the staff: refused, never the staff's asked twice."""
+    wrong = BY_THE_COPY.model_copy(update={"via": TO_STORE})
+    spec, _ = routed(knowledge(), by_store(filters=[], dimensions=[BY_STAFF, wrong]))
+    assert spec.dimensions[1] == wrong
+    with pytest.raises(PlanRefusal, match=r"path\.invalid"):
+        compile_plan(knowledge(), spec)
 
 
 def test_what_counts_as_read_of_the_rows_is_what_they_are_counted_by():
