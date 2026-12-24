@@ -69,6 +69,7 @@ from core.knowledge.document_definitions import (
     ReadCalculation,
     canonical,
     defined_by,
+    figured,
     first_passage,
     formulas,
     metrics_named,
@@ -2045,12 +2046,17 @@ def with_calculations(
 
 
 def counted_with(
-    records: ExpansionRepository, document: Document, current: KnowledgeSnapshot
+    records: ExpansionRepository,
+    document: Document,
+    current: KnowledgeSnapshot,
+    place: Callable[[list[DocumentDefinition]], object],
 ) -> list[str]:
     """The other documents whose figures this one may change: each with a definition its
     words compute whose word this one's definitions say, or that names a word they say. Such
     a figure is read with the rules of both (application/documents/calculation_readings),
-    and one read before this document was published no longer is."""
+    and one read before this document was published no longer is. `place`: gives definitions
+    the passages they are read in (application/documents/passages), asked for those whose
+    quotes name none."""
     from core.query.definition_choice import definitions_said
     from core.query.document_calculation import own_words
 
@@ -2062,12 +2068,14 @@ def counted_with(
     said = definitions_said(current, [d.word for d in every])
     told = dict.fromkeys(word for text in ours for word in said(text))
     names = definitions_said(current, told)
-    return list(dict.fromkeys(d.document_id for d in figures if names(f"{d.word}\n{own_words(d)}")))
 
+    def changed(of: list[DocumentDefinition]) -> dict[str, None]:
+        return dict.fromkeys(d.document_id for d in of if names(f"{d.word}\n{own_words(d)}"))
 
-def figured(d: DocumentDefinition) -> bool:
-    """Whether a definition's words say how a number is computed: a figure, or a formula."""
-    return bool(d.word and (d.formula or d.kind == "metric") and not d.members)
+    by_quotes = changed(figures)
+    rest = [d for d in figures if d.document_id not in by_quotes]
+    place(rest)
+    return [*by_quotes, *changed(rest)]
 
 
 def computed(d: DocumentDefinition) -> bool:

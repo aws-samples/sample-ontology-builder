@@ -34,6 +34,7 @@ from core.documents.model import (
     StatementKind,
     StatementShape,
 )
+from core.documents.passages import paragraph
 from core.knowledge.model import KnowledgeSnapshot
 from core.knowledge.written_formula import another_says, titled_formula, written_formula
 from core.languages import LANGUAGE_NAMES
@@ -631,9 +632,6 @@ def formula_in(
     return _own_formula(term, forms, segment.text, evidence, found) or ""
 
 
-_BLANK_LINE = re.compile(r"\r?\n[^\S\r\n]*\r?\n")
-
-
 def _own_formula(
     term: str, forms: list[str], page: str, evidence: Evidence, only: str | None
 ) -> str | None:
@@ -654,20 +652,13 @@ def _own_formula(
     if page.find(quote) != page.rfind(quote):
         # Written in several places, it is found at the first: which is its own is not known.
         return titled
-    before, after = 0, len(page)
-    for blank in _BLANK_LINE.finditer(page):
-        if blank.end() <= start:
-            before = blank.end()
-        elif blank.start() >= end:
-            after = blank.start()
-            break
-        else:  # a quote of two paragraphs
-            return None
-    paragraph = page[before:after]
-    heading = next((" ".join(s.split()) for s in paragraph.splitlines() if s.strip()), "")
+    if (span := paragraph(page, start, end)) is None:  # a quote of two
+        return None
+    around = page[slice(*span)]
+    heading = next((" ".join(s.split()) for s in around.splitlines() if s.strip()), "")
     said = {" ".join(form.split()).casefold() for form in forms if form.strip()}
     headed = {heading.casefold(), heading.partition("(")[0].strip().casefold()} & said
-    written = written_formula(forms, paragraph)
+    written = written_formula(forms, around)
     return written if written and (headed or written == only) else titled
 
 

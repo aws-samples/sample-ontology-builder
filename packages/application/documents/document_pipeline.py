@@ -1569,10 +1569,13 @@ class DocumentPipeline:
     def _changed_by(self, document: Document) -> list[str]:
         """The other documents whose figures this one may change, read again with its rules
         (document_definitions.counted_with)."""
+        from application.documents.passages import Passages
+
         if self.expansion is None or not (self.document_calculations and self.document_bearings):
             return []
+        passages = Passages(self.files, self.documents, document.project_id)
         try:
-            return self.expansion.counted_with(document)
+            return self.expansion.counted_with(document, passages.place)
         except Exception as error:
             log.warning("document.calculations_beside error=%s", type(error).__name__)
             return []

@@ -3,6 +3,7 @@
 import logging
 import math
 from collections import OrderedDict
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 from threading import RLock
@@ -21,6 +22,7 @@ from application.knowledge.identifier_store import IdentifierRepository
 from application.knowledge.knowledge_store import KnowledgeRepository, load_snapshot
 from application.knowledge.metric_readings import MetricReadings, locators
 from core.documents.model import Document, DocumentAnalysis
+from core.knowledge.document_definitions import DocumentDefinition
 from core.knowledge.edit import ConceptAdd, MetricAdd, RelationTypeAdd, TermAdd
 from core.knowledge.held_edits import HeldEdit, held_edits, may_hold
 from core.knowledge.identifier_references import remap_references
@@ -277,7 +279,9 @@ class ExpansionIntake:
             return 0
         return with_calculations(self.registry.records, document, current, calculations)
 
-    def counted_with(self, document: Document) -> list[str]:
+    def counted_with(
+        self, document: Document, place: Callable[[list[DocumentDefinition]], object]
+    ) -> list[str]:
         """The other documents whose figures this one may change
         (document_definitions.counted_with)."""
         from application.knowledge.document_definitions import counted_with
@@ -285,7 +289,7 @@ class ExpansionIntake:
         current = self._stored_snapshot(document)
         if current is None:
             return []
-        return counted_with(self.registry.records, document, current)
+        return counted_with(self.registry.records, document, current, place)
 
     def _stored_snapshot(self, document: Document):
         """The active knowledge as stored (its metric ids those questions read); None

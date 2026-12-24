@@ -172,6 +172,10 @@ class DocumentDefinition(BaseModel):
     # Of one a question is given in its words alone (for_questions): the tables, columns and
     # values a reading made of it, for whose data it is of (read_to). Never stored.
     _read_to: dict[str, Any] | None = PrivateAttr(default=None)
+    # The passage of its document it stands in, where that is of its word alone (core.
+    # documents.passages): what its calculation is read from, its quotes a sentence of it.
+    # Never stored: looked for while one is read (None: not yet).
+    _passage: str | None = PrivateAttr(default=None)
     word: str = Field(description="The word as the document writes it")
     meaning: str = Field(description="What the document says it means, its own words")
     kind: Literal["definition", "metric"] = "definition"
@@ -280,6 +284,11 @@ class DocumentDefinition(BaseModel):
         neither hides the other (definition_choice: a word two documents define apart is
         read with neither). A rule of the document that defines the word is said with it."""
         return self._by_rule == "another"
+
+
+def figured(d: DocumentDefinition) -> bool:
+    """Whether a definition's words say how a number is computed: a figure, or a formula."""
+    return bool(d.word and (d.formula or d.kind == "metric") and not d.members)
 
 
 def together(stated: Sequence[DocumentDefinition]) -> DocumentDefinition:

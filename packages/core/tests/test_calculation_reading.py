@@ -202,11 +202,11 @@ def test_the_digits_of_a_scale_alone_are_not_its_number():
 
 
 def test_a_place_in_an_order_and_the_number_of_a_columns_name_ask_for_nothing():
-    third = definition("Late heat", "Late heat is the heat a 3rd party measured.")
+    third = definition("Late heat", "Late heat is the heat a 3rd party measured.", kind="metric")
     assert held(third, figure(col("heat"))).whole
     held_in = [column("phq9_score", "double", "measure"), column("kind", "string", "code")]
     known = snapshot([table("plant.scans", held_in)])
-    mood = definition("Mood", "Mood is the PHQ-9 total of a scan of 20FT.")
+    mood = definition("Mood", "Mood is the PHQ-9 total of a scan of 20FT.", kind="metric")
     counted = {
         "aggregation": "sum",
         "table": "plant.scans",
@@ -240,16 +240,16 @@ def test_the_numbers_of_a_sign_taken_off_and_of_a_mark_need_no_words():
 
 
 def test_the_number_of_a_name_is_left_out_by_the_name_alone():
-    nine = definition(
-        "Panel 9 noise", "Panel 9 noise is the noise of a check. panel 9 noise is in dB."
-    )
+    said = "Panel 9 noise is the noise of a check. panel 9 noise is in dB."
+    nine = definition("Panel 9 noise", said, kind="metric")
     by_name = left_out("Panel 9 noise", "part_of_a_name")
     assert held(nine, figure(col("noise"), left_out=[by_name])).figure.column.column == "noise"
     # Its own word needs no quoting.
-    plain = definition("Panel 9 noise", "Panel 9 noise is the noise of a check.")
+    plain = definition("Panel 9 noise", "Panel 9 noise is the noise of a check.", kind="metric")
     assert held(plain, figure(col("noise"))).whole
     # The same number said of something else is still to be computed with, or quoted.
-    top = definition("Panel 9 noise", "Panel 9 noise is the noise over the 9 loudest checks.")
+    said = "Panel 9 noise is the noise over the 9 loudest checks."
+    top = definition("Panel 9 noise", said, kind="metric")
     assert faults(top, figure(col("noise"), left_out=[by_name])) == ["number_unused"]
 
 
@@ -339,6 +339,37 @@ def test_a_figure_is_of_the_rows_each_of_its_columns_is_reached_from():
     assert kept.table == "plant.checks"
 
 
+def test_a_column_as_it_stands_is_no_figure_of_words_that_compute_none():
+    """2026-12-25: of "0 to 90 degrees, above 40 is worn" a reading wrote the column alone."""
+    told = [left_out("Heat runs from 0 to 90."), left_out("Above 40 is worn.")]
+    words = "Heat runs from 0 to 90. Above 40 is worn."
+    assert faults(definition("Heat", words), figure(col("heat"), left_out=told)) == ["column"]
+    twice = op("*", num(2), col("heat"))
+    said = "Heat, twice as measured (2)."
+    assert held(definition("Heat", said), figure(twice)).kind == "figure"
+    # Nor is all of it added up, where no words say so.
+    total = {"aggregation": "sum", "table": "plant.checks", "column": "heat", "label": "Heat"}
+    added = {"kind": "measures", "measures": [total], "left_out": told}
+    assert faults(definition("Heat", words), added) == ["column"]
+    summed = {"table": "plant.checks", "column": "heat", "aggregation": "sum"}
+    assert held(definition("Heat", words, partial=summed), added).kind == "measures"
+    for counted in (
+        {"aggregation": "count", "table": "plant.checks", "label": "Heat"},
+        total | {"aggregation": "count_distinct"},
+    ):
+        many = {"kind": "measures", "measures": [counted], "left_out": told}
+        assert held(definition("Heat", words), many).kind == "measures"
+    some = total | {"filters": [rows("noise", ">", "2")]}
+    said = definition("Heat", "Heat of the loud (above 2).")
+    assert held(said, {"kind": "measures", "measures": [some]}).kind == "measures"
+    # Words that say a number is computed may say it is one column's.
+    for d in (
+        definition("Heat", words, kind="metric"),
+        definition("Heat", words, formula="Heat = heat"),
+    ):
+        assert held(d, figure(col("heat"), left_out=told)).figure is not None
+
+
 def rows(column: str, sign: str, value: str | list[str] | None = None, of: str = "plant.checks"):
     return {"table": of, "column": column, "op": sign, "value": value}
 
@@ -373,10 +404,10 @@ GRADES = definition(
 )
 LIGHT = ("light wear", rows("heat", "<", "30"))
 FAIR = ("fair wear", rows("heat", "between", ["30", "60"]))
-HEAVY = ("heavy wear", None)
+HEAVY = ("heavy wear", None, "all others are heavy wear")
 
 
-def classes(*each: tuple[str, dict | None], **extra) -> dict:
+def classes(*each: tuple, **extra) -> dict:
     return {"kind": "classes", "classes": list(each), **extra}
 
 
@@ -413,9 +444,34 @@ def test_the_rest_of_the_rows_are_one_class_and_the_last():
         assert (fault.code == "sql" and "other rows" in fault.said) or "no row" in fault.said
     # Written as every row, it is the rest of them as well.
     record = as_written(classes(LIGHT, FAIR))
-    record["classes"].append({"name": "heavy wear", "condition": " TRUE "})
+    record["classes"].append(
+        {"name": "heavy wear", "condition": " TRUE ", "rest": "All  others are"}
+    )
     found = dc.held_to_words(PLANT, GRADES, [], record)
     assert isinstance(found, ReadCalculation) and found.held["labels"]["otherwise"] == "heavy wear"
+
+
+@pytest.mark.parametrize(
+    ("words", "last", "rest"),
+    [
+        ("Below 30 is light, above 30 is heavy wear.", "above 30 is heavy wear", "All the others."),
+        ("30 미만은 light, 30 초과는 heavy wear이다.", "30 초과는 heavy wear", "나머지는 모두"),
+        ("30未満は light、30超は heavy wear とする。", "30超は heavy wear", "それ以外はすべて"),
+    ],
+)
+def test_a_last_class_the_words_give_a_limit_is_not_every_other_row(words, last, rest):
+    """2026-12-25: of "above 1000 hours" three readings of eight wrote every row left over: a
+    row of no hours was called so."""
+    said = definition("Wear", words)
+    light, above = ("light", rows("heat", "<", "30")), ("heavy wear", rows("heat", ">", "30"))
+    assert held(said, classes(light, above)).labels.otherwise is None
+    for quote in (None, "", " ", last, rest):  # none, words with its limit, words not there
+        assert faults(said, classes(light, ("heavy wear", None, quote))) == ["rest"]
+    [fault] = read_as(said, classes(light, ("heavy wear", None)))
+    assert "'heavy wear'" in fault.said
+    # The words that do make it so.
+    whole = definition("Wear", f"{words} {rest}")
+    assert held(whole, classes(light, ("heavy wear", None, rest))).labels.otherwise == "heavy wear"
 
 
 def test_more_classes_than_a_question_groups_by_are_a_calculation_not_computed():
@@ -454,7 +510,7 @@ def test_what_the_catalog_does_not_compute_is_told_in_the_compilers_words():
 
 def test_a_table_by_its_physical_name_is_the_one_table_of_that_name():
     known = snapshot([CHECKS.model_copy(update={"id": "table_9f3a"})])
-    heat = definition("Warmth", "Warmth is the heat of a check.")
+    heat = definition("Warmth", "Warmth is the heat of a check.", kind="metric")
     found = read_as(heat, figure(col("heat")), view=known)
     assert isinstance(found, ReadCalculation) and found.held["table"] == "table_9f3a"
 
@@ -596,6 +652,38 @@ def test_a_quote_that_is_a_piece_of_the_formula_is_said_by_it_once():
     whole = "Wear = heat / (noise + 1)"
     cut = definition("Wear", "Wear = heat / (noise +", "It is read per check.", formula=whole)
     assert dc.own_words(cut) == f"It is read per check.\n{whole}"
+
+
+def test_a_definition_is_read_in_its_passage_and_told_by_its_quotes():
+    whole = "Strain\nSays how worn a machine is.\nHeat plus half the noise (0.5). Above 40 is worn."
+    d = definition("Strain", "Says how worn a machine is.")
+    assert dc.own_words(d) == "Says how worn a machine is."
+    d._passage = whole
+    assert dc.own_words(d) == whole and dc.quoted_words(d) == "Says how worn a machine is."
+    # A formula the passage writes is not said again; one it does not is.
+    d.formula = "Heat plus half the noise (0.5)"
+    assert dc.own_words(d) == whole
+    d.formula = "Strain = heat + 0.5 noise"
+    assert dc.own_words(d) == f"{whole}\n{d.formula}"
+    d.formula = ""
+    # What is computed is held to all of it; the answer tells it by the short quote.
+    wrote = figure(
+        op("+", col("heat"), op("*", num(0.5), col("noise"))),
+        left_out=[left_out("Above 40 is worn.")],
+    )
+    kept = held(d, wrote)
+    assert kept.kind == "figure" and kept.words == "Says how worn a machine is."
+    assert faults(definition("Strain", "Says how worn a machine is."), wrote) != []
+    # Two statements of one paragraph are the paragraph once.
+    other = definition("Strain", "Above 40 is worn.")
+    other._passage = whole
+    assert dc.own_words(dc.together([d, other])) == whole
+    # Another document's word is found by what is quoted of it, wherever it is read.
+    memo = definition("Wear", "Worn is not counted.").model_copy(update={"document_id": "d2"})
+    memo._passage = "Wear\nWorn is not counted.\nBy the Strain of the day."
+    assert dc.told_by(PLANT, d, [], [memo]) == []
+    memo.quotes = ["By the Strain of the day."]
+    assert dc.told_by(PLANT, d, [], [memo]) == [memo]
 
 
 def test_swapped_scores_retry_once_and_require_independent_agreement():

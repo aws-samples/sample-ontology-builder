@@ -4,6 +4,7 @@ the names of their rows; no definition, term or named thing that counts one of t
 nor a document's words on such a thing that name one."""
 
 import time
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -606,6 +607,15 @@ BESIDE = [
 ]
 
 
+def _computed(
+    word: str, said: str, held: dict[str, Any], left_out: Sequence[str] = ()
+) -> DocumentDefinition:
+    read = ReadCalculation(held=held, left_out=[*left_out])
+    words = {"structure": None, "read_as_words": True, "calculation": read}
+    words["named"] = [("d.sale", "stage")]
+    return _definition(word, f"{word}: {said}").model_copy(update=words)
+
+
 @pytest.mark.parametrize(("word", "any_store", "another_s", "own"), BESIDE)
 def test_the_words_beside_what_a_definition_was_read_to_are_asked_whose_name_they_say(
     word, any_store, another_s, own
@@ -621,10 +631,7 @@ def test_the_words_beside_what_a_definition_was_read_to_are_asked_whose_name_the
 
     def computed(said: str) -> DocumentDefinition:
         held = {"kind": "measures", "table": "d.sale", "measures": [won | {"aggregation": "count"}]}
-        read = ReadCalculation(held=held, left_out=[said])
-        words = {"structure": None, "read_as_words": True, "calculation": read}
-        words["named"] = [("d.sale", "stage")]
-        return _definition(word, f"{word}: {said}").model_copy(update=words)
+        return _computed(word, said, held, [said])
 
     for made in (beside, computed):
         assert _read_with(made(any_store)) == {word}
@@ -633,6 +640,30 @@ def test_the_words_beside_what_a_definition_was_read_to_are_asked_whose_name_the
         assert _read_with(made(another_s), scope=EVERYTHING) >= {word}
     # Of no thing whose rows the rules keep, a name in it is an ordinary word.
     assert _read_with(beside(another_s, concepts=["season"])) == {word}
+
+
+@pytest.mark.parametrize(("word", "any_store", "another_s", "own"), BESIDE)
+def test_one_whose_rows_or_classes_alone_are_computed_is_asked_by_all_its_words(
+    word, any_store, another_s, own
+):
+    won, quays = _is("d.sale.stage", "W"), _is("d.sale.shop_id", "2")
+
+    def rows(said: str, condition: dict[str, Any]) -> DocumentDefinition:
+        held = {"kind": "condition", "table": "d.sale", "condition": condition}
+        return _computed(word, said, held)
+
+    def classes(said: str, condition: dict[str, Any]) -> DocumentDefinition:
+        labels = {"branches": [{"when": condition, "label": "A"}], "otherwise": "B"}
+        return _computed(word, said, {"kind": "classes", "table": "d.sale", "labels": labels})
+
+    for made in (rows, classes):
+        assert _read_with(made(any_store, won)) == {word}
+        assert _read_with(made(f"{any_store}, {own}", won)) == {word}
+        # Nothing of what it says of the rows was left out with it, and it says whose they are.
+        assert _read_with(made(another_s, won)) == set()
+        assert _read_with(made(another_s, won), scope=EVERYTHING) >= {word}
+        # Nor is one theirs that another store's rows are counted by.
+        assert _read_with(made(any_store, quays)) == set()
 
 
 def test_a_term_adopted_from_a_definition_naming_the_others_leaves_their_view():

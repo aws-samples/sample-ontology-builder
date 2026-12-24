@@ -90,6 +90,7 @@ from core.knowledge.document_definitions import (
     PairWords,
     ReadCalculation,
     analysis_of,
+    figured,
     formulas_written,
     together,
 )
@@ -240,7 +241,7 @@ def told_by(
         o
         for o in others
         if o.document_id != d.document_id
-        and (o.word in built_on or said(f"{o.word}\n{own_words(o)}"))
+        and (o.word in built_on or said(f"{o.word}\n{quoted_words(o)}"))
     ]
 
 
@@ -358,8 +359,12 @@ class Class(BaseModel):
     name: str = Field(description="what the words call it, copied exactly")
     condition: str | None = Field(
         default=None,
-        description="its rows, one SQL condition; omitted for the class of all the other rows, "
-        "which stands last",
+        description="its rows, one SQL condition; omitted only for the class the words make all "
+        "the other rows, which stands last",
+    )
+    rest: str | None = Field(
+        default=None,
+        description="of that one alone: the words that make it all the others, copied exactly",
     )
 
 
@@ -631,8 +636,8 @@ def each_as_one(
         for o in of:
             by_document[o.document_id].append(o)
         each = [together(those) for those in by_document.values()]
-        same = len({says(o) for o in each}) == 1 or len({_flat(own_words(o)) for o in each}) == 1
-        if same:
+        same = len({says(o) for o in each}) == 1
+        if same or len({_flat(quoted_words(o)) for o in each}) == 1:
             found.append(together(of))
         else:
             apart.append(word)
@@ -652,18 +657,29 @@ def sentences(d: DocumentDefinition) -> list[DocumentDefinition]:
 
 
 def own_words(d: DocumentDefinition) -> str:
-    """The document's own words of a definition: what is quoted of it and its formula as
-    written; its meaning (the analysis's wording) only where nothing is. A quote that is a
-    piece of that formula is said by it whole: of one cut off within ("x (1 - rate)" left
-    out) a reading said the document writes two formulas, and asked which. Of several
-    statements, those of each in the document's order."""
+    """The document's own words of a definition: the passage it stands in, where that was
+    found (core.documents.passages), else what is quoted of it; and its formula as written;
+    its meaning (the analysis's wording) only where nothing is. Of several statements, those
+    of each in the document's order."""
     if len(d.parts) > 1:
         return "\n".join(own_words(p) for p in sentences(d))
+    return _with_formula([d._passage], d.formula) if d._passage else quoted_words(d)
+
+
+def quoted_words(d: DocumentDefinition) -> str:
+    """What is quoted of a definition and its formula as written. A quote that is a piece of
+    that formula is said by it whole: of one cut off within ("x (1 - rate)" left out) a
+    reading said the document writes two formulas, and asked which."""
+    if len(d.parts) > 1:
+        return "\n".join(quoted_words(p) for p in sentences(d))
     whole = "".join(d.formula.split())
     quoted = [q for q in d.quotes if q.strip() and "".join(q.split()).rstrip(".,;") not in whole]
-    if d.formula and not any(d.formula in q for q in quoted):
-        quoted.append(d.formula)
-    return "\n".join(quoted) or d.meaning
+    return _with_formula(quoted, d.formula) or d.meaning
+
+
+def _with_formula(said: list[str], formula: str) -> str:
+    written = bool(formula) and not any(formula in each for each in said)
+    return "\n".join([*said, formula] if written else said)
 
 
 def _given(
@@ -852,9 +868,11 @@ def held_to_words(
         ),
         *_uncounted(view, "`rules`", [r.words() for r in rules], use, (d, *named), reading),
         *([] if same is not False else [_FORMULA_APART]),
+        *([_COLUMN_ALONE] if _column_alone(d, reading) else []),
         *_numbers(d, named, reading, same is True, rules, done, named_codes, meant),
         *_names(view, d, named, reading, held),
         *_called(reading, whole),
+        *_rest(reading, whole),
         *_values(view, d, named, reading, whole, meant, [r.quote or r.says for r in carried]),
     ]
     if (refused := unbound(view, held)) is not None:
@@ -895,7 +913,7 @@ def _held(
     named: Sequence[DocumentDefinition],
     reading: Reading,
 ) -> HeldDefinition:
-    words = "; ".join([own_words(d), *(o.formula for o in named if o.formula)])
+    words = "; ".join([quoted_words(d), *(o.formula for o in named if o.formula)])
     if reading.measures:
         table = next(m.table for m in reversed(reading.measures) if m.table)
     else:
@@ -1138,6 +1156,29 @@ def _uncounted(
 
 
 # ---- the formula as code reads it ----------------------------------------------------
+
+_COLUMN_ALONE = Fault(
+    "column",
+    "this is one column as it stands, or one aggregate of all of it, which the words do not say "
+    "is computed: words that say which rows are meant are a condition, those that say what a "
+    "column's sizes are called are classes, and what neither can be written from goes to "
+    "`missing`",
+)
+
+
+def _column_alone(d: DocumentDefinition, reading: Reading) -> bool:
+    """Whether a number is only the column its words are about, of a definition that says none
+    is computed: what they say of it (its sizes, its rows) is not in it."""
+    if any(figured(p) or (p.partial or {}).get("aggregation") for p in d.parts):
+        return False
+    if reading.figure is not None:
+        return reading.figure.column is not None
+    if len(reading.measures) != 1:
+        return False
+    (only,) = reading.measures
+    values = only.column is not None and only.aggregation not in ("count", "count_distinct")
+    return values and not only.filters
+
 
 _FORMULA_APART = Fault(
     "formula", "computed on the same values, it gives another number than the written formula"
@@ -1593,6 +1634,24 @@ def _called(reading: Reading, whole: str) -> list[Fault]:
             "miscalled",
             "each class is called what the words call it, copied exactly: "
             + "; ".join(repr(name) for name in unsaid),
+        )
+    ]
+
+
+def _rest(reading: Reading, whole: str) -> list[Fault]:
+    """A last class of every row left over, where the words (`whole`) do not say so: one they
+    give a limit ("above 40") holds no row whose number is missing."""
+    if reading.labels is None or reading.labels.otherwise is None:
+        return []
+    said = reading.record.classes[-1].rest or ""
+    if said.strip() and _written_in(said, _flat(whole)) and not written_numbers(said):
+        return []
+    return [
+        Fault(
+            "rest",
+            f"the class {reading.labels.otherwise!r} has no condition: write its limit where the "
+            "words give it one, and only where they make it all the other rows, quote in `rest` "
+            "the words that do (they hold no number)",
         )
     ]
 

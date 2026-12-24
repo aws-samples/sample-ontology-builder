@@ -28,9 +28,9 @@ from application.documents.document_store import (
     DocumentRepository,
     JsonFiles,
     document_prefix,
-    load_analysis,
 )
 from application.documents.in_time import in_time
+from application.documents.passages import Passages
 from application.documents.source_knowledge import Blocked, blocked_keys
 from application.documents.statement_bearings import load_bearings, sections_of
 from application.knowledge.document_definitions import (
@@ -171,15 +171,17 @@ class CalculationReader:
         labelled._document_definitions = others
         known = with_document_labels(labelled)
 
-        @cache
-        def analysed(document_id: str) -> DocumentAnalysis | None:
-            doc = self.documents.get(project, document_id)
-            if doc is None or doc.analysis_version is None:
-                return None
-            try:
-                return load_analysis(self.files, project, document_id, doc.analysis_version)
-            except ArtifactNotFound:
-                return None
+        passages = Passages(self.files, self.documents, project)
+        analysed = passages.analysis
+        passages.place(stands)
+
+        def named_by(
+            d: DocumentDefinition, related: list[DocumentDefinition]
+        ) -> list[DocumentDefinition]:
+            """The definitions its passage names, and those theirs name in turn."""
+            while passages.place(found := dc.named_in(snapshot, d, related, words_said)):
+                pass
+            return found
 
         @cache
         def stated(document_id: str) -> tuple[DocumentAnalysis, DocumentBearings | None] | None:
@@ -216,6 +218,8 @@ class CalculationReader:
             if (many := len(set(of))) > MOST_TOLD:
                 return ReadCalculation(why="rules_many", detail=[f"{many} documents"])
             said = [dc.own_words(o) for o in [d, *named]]
+            # What the analysis says of one read in its passage is no rule beside it.
+            said += [p.meaning for o in [d, *named] for p in o.parts if p._passage]
             says = definitions_said(snapshot, [d.word, *built_on])
             rules: list[Rule] = []
             read_in: dict[str, int] = {}
@@ -294,7 +298,7 @@ class CalculationReader:
                     )
                 # A reading can only pin one meaning per word. Two documents' own will
                 # never bind at query time, so do not pay for either interpretation.
-                named, apart = dc.each_as_one(dc.named_in(snapshot, d, related, words_said))
+                named, apart = dc.each_as_one(named_by(d, related))
                 if apart:
                     keep(d, ReadCalculation(why="ambiguous_dependency", detail=apart))
                     continue

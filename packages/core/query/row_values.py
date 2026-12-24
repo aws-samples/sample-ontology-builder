@@ -172,14 +172,16 @@ def definition_kept(names: RowNames, definition: Any) -> bool:
     keep the rows of and names another's. A longer word than such a name ("영업일" beside 영업)
     is no saying of it. One given in its words alone is asked both: by the values it was read
     to (DocumentDefinition.read_to), and by whose name they say; so are the words beside a
-    structure or a calculation that are no part of it ("most of them the Harbour store's")."""
+    structure or a calculation that are no part of it ("most of them the Harbour store's"),
+    and all those of one whose calculation is of its rows or classes alone: what else they
+    say of them is not kept with it (ReadCalculation.left_out: a number's clauses)."""
     held = definition.calculation and definition.calculation.held
-    read = [definition.structure, held]
-    counted = [*read, definition.read_to]
+    counted = [definition.structure, held, definition.read_to]
     if not all(values_kept(names, *said) for part in counted for said in _said_values(part)):
         return False
     called = _own(definition.word, definition.i18n)
-    if any(_reads(part) for part in read):
+    figure = held if held and held.get("kind") in ("figure", "measures") else None
+    if any(_reads(part) for part in (definition.structure, figure)):
         left = (definition.structure or {}).get("left_out") or []
         said = [str(part.get("words") or "") for part in left]
         said += definition.calculation.left_out if held else []

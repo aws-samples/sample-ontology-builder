@@ -32,7 +32,8 @@ def as_written(wrote: Mapping[str, Any], names: Mapping[str, str] | None = None)
     if wrote.get("classes") is not None:
         said["classes"] = [
             {"name": name, "condition": of and sql.rows(_ROWS.validate_python(of))}
-            for name, of in wrote["classes"]
+            | ({"rest": rest[0]} if rest else {})
+            for name, of, *rest in wrote["classes"]
         ]
     if wrote.get("measures") is not None:
         each = [Measure.model_validate(m) for m in wrote["measures"]]

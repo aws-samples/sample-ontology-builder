@@ -20,7 +20,9 @@ from application.documents.document_store import (
     InMemoryDocumentRepository,
     load_analysis,
     save_analysis,
+    save_segment,
 )
+from application.documents.passages import Passages
 from application.documents.statement_bearings import bearings_key
 from application.knowledge.document_definitions import (
     CONTEXT,
@@ -37,7 +39,7 @@ from application.knowledge.expansion_store import InMemoryExpansionRepository
 from application.knowledge.identifier_store import InMemoryIdentifierRepository
 from application.knowledge.knowledge_store import InMemoryKnowledgeRepository, publish_version
 from core.documents.bearings import Bearing, DocumentBearings
-from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
+from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence, Segment
 from core.knowledge.document_definitions import DocumentDefinition, ReadCalculation
 from core.knowledge.model import STORED
 
@@ -73,6 +75,10 @@ def published(document: str) -> Document:
         analysis_version=1,
         sha256="a" * 64,
     )
+
+
+def unplaced(_definitions: list[DocumentDefinition]) -> None:
+    """No passage found of any: they are read by what is quoted of them."""
 
 
 @pytest.fixture
@@ -435,10 +441,10 @@ def test_what_is_ruled_of_a_word_is_ruled_of_the_definition_whose_own_word_holds
     named = InMemoryExpansionRepository()
     for n, d in enumerate([fleet, said]):
         _keep_pending(named, "p", d.model_copy(update={"candidate_id": f"d{n}"}))
-    assert counted_with(named, published("memo"), KNOWN) == []
+    assert counted_with(named, published("memo"), KNOWN, unplaced) == []
     reached = definition("Reach", "memo", "Every move.").model_copy(update={"candidate_id": "d9"})
     _keep_pending(named, "p", reached)
-    assert counted_with(named, published("memo"), KNOWN) == ["guide"]
+    assert counted_with(named, published("memo"), KNOWN, unplaced) == ["guide"]
 
 
 def test_the_catalog_is_shown_with_the_names_the_document_gives_its_codes(reader, monkeypatch):
@@ -556,9 +562,13 @@ def test_a_document_may_change_the_figures_that_say_its_words_or_whose_word_it_s
         ]
     ):
         _keep_pending(records, "p", d.model_copy(update={"candidate_id": f"c{n}"}))
-    assert counted_with(records, published("memo"), KNOWN) == ["guide", "manual", "roster"]
-    assert counted_with(records, published("notes"), KNOWN) == []
-    assert counted_with(records, published("nothing"), KNOWN) == []
+    assert counted_with(records, published("memo"), KNOWN, unplaced) == [
+        "guide",
+        "manual",
+        "roster",
+    ]
+    assert counted_with(records, published("notes"), KNOWN, unplaced) == []
+    assert counted_with(records, published("nothing"), KNOWN, unplaced) == []
 
 
 def test_none_is_begun_past_the_time_a_publish_has_and_the_next_registration_goes_on(
@@ -840,3 +850,169 @@ def test_a_word_two_documents_write_the_same_of_is_one_and_otherwise_none(reader
     apart = read_with("Reach is what the clerk says.")
     assert (apart.held, apart.why, apart.detail) == (None, "ambiguous_dependency", ["Reach"])
     assert [(a[0], a[2]) for a in asked] == [("Span", ["Reach"])]
+
+
+# ---- read in the whole passage of the document ----------------------------------------
+
+
+def written(
+    reader: CalculationReader, document: str, pages: list[str], quotes: dict[str, str]
+) -> list[DocumentDefinition]:
+    """A document of these pages, its analysis quoting a sentence of each word (`quotes`):
+    its definitions, each by that sentence and in words of the analysis's own."""
+    statements, found = [], []
+    for word, quote in quotes.items():
+        at = next(n for n, page in enumerate(pages) if quote in page)
+        start = pages[at].index(quote)
+        evidence = Evidence(segment=at, start=start, end=start + len(quote), quote=quote)
+        meaning = f"{word}, in the analysis's words."
+        statements.append(
+            DocumentStatement(id=word, kind="metric", term=word, text=meaning, evidence=evidence)
+        )
+        found.append(definition(word, document, meaning).model_copy(update={"quotes": [quote]}))
+    for n, page in enumerate(pages):
+        save_segment(reader.files, "p", document, Segment(index=n, kind="page", text=page))
+    analysis = DocumentAnalysis(
+        project_id="p",
+        document_id=document,
+        version=1,
+        created_at=NOW,
+        model="synthetic",
+        prompt_version="1",
+        statements=statements,
+    )
+    save_analysis(reader.files, analysis)
+    bearings = DocumentBearings(
+        project_id="p", document_id=document, analysis_version=1, model="synthetic", created_at=NOW
+    )
+    reader.files.put_json(bearings_key("p", document, 1), bearings.model_dump_json())
+    return found
+
+
+REACH = "Reach\nShows how far a truck gets.\nThe Pace of its moves, times 8."
+PACE = "Pace\nShows how fast it is.\nDistance over hours, the Wait left out."
+WAIT = "Wait\nShows what is lost.\nHours at a gate."
+SHOWN = {
+    "Reach": "Shows how far a truck gets.",
+    "Pace": "Shows how fast it is.",
+    "Wait": "Shows what is lost.",
+}
+
+
+def words_given(monkeypatch) -> dict[str, tuple[str, dict[str, str], list[str]]]:
+    """What a model is given of each definition: its words, those of the others, the rules."""
+    given = {}
+
+    def read(_client, _model, _snapshot, d, others, _shown, rules):
+        words = {o.word: module.dc.own_words(o) for o in others}
+        given[d.word] = (module.dc.own_words(d), words, [r.says for r in rules])
+        return ReadCalculation(why="missing", detail=[d.word])
+
+    monkeypatch.setattr(module.dc, "read", read)
+    return given
+
+
+def test_a_definition_is_read_in_its_whole_passage_with_those_the_passage_names(
+    reader, monkeypatch
+):
+    """2026-12-25: a sentence quoted of it said what it is for; how it is computed, and by
+    which other definitions, stood in the next."""
+    given = words_given(monkeypatch)
+    found = written(reader, "guide", [f"{REACH}\n\n{PACE}", WAIT], SHOWN)
+    records = InMemoryExpansionRepository()
+    kept = reader(KNOWN, found, records)
+    # What the analysis says of a word is no rule beside the passage it was read from.
+    assert given == {
+        "Reach": (REACH, {"Pace": PACE, "Wait": WAIT}, []),
+        "Pace": (PACE, {"Wait": WAIT}, []),
+        "Wait": (WAIT, {}, []),
+    }
+    # The passage is not kept with the definition, and another one is read again.
+    assert [d.model_copy(update={"calculation": None}) for d in kept] == found
+    given.clear()
+    reader(KNOWN, written(reader, "guide", [f"{REACH}\n\n{PACE}", WAIT], SHOWN), records)
+    assert given == {}
+    slower = PACE.replace("hours", "days")
+    reader(KNOWN, written(reader, "guide", [f"{REACH}\n\n{slower}", WAIT], SHOWN), records)
+    assert given.keys() == {"Reach", "Pace"}
+
+
+def test_a_passage_that_is_not_the_word_s_leaves_it_its_quotes_and_its_rule(reader, monkeypatch):
+    given = words_given(monkeypatch)
+    page = f"{SHOWN['Reach']} {SHOWN['Pace']}"  # one paragraph of two words
+    found = written(reader, "guide", [page], {w: SHOWN[w] for w in ("Reach", "Pace")})
+    reader(KNOWN, found, InMemoryExpansionRepository())
+    assert given == {
+        w: (SHOWN[w], {}, [f"{w}, in the analysis's words."]) for w in ("Reach", "Pace")
+    }
+
+
+def test_the_passages_of_another_document_s_definition_are_read_only_where_it_is_named(
+    reader, monkeypatch
+):
+    given = words_given(monkeypatch)
+    records = InMemoryExpansionRepository()
+    reader.documents.put_new(published("manual"))
+    pages = [PACE, "Load\nShows how full it is.\nTons over room."]
+    theirs = written(
+        reader, "manual", pages, {"Pace": SHOWN["Pace"], "Load": "Shows how full it is."}
+    )
+    for n, d in enumerate(theirs):
+        _keep_pending(records, "p", d.model_copy(update={"candidate_id": f"c{n}"}))
+        records.transact("p", {f"CANDIDATE#c{n}": None}, {f"CANDIDATE#c{n}": {"status": "open"}})
+    found = written(reader, "guide", [REACH], {"Reach": SHOWN["Reach"]})
+    opened = []
+    get = reader.files.get_json
+    monkeypatch.setattr(reader.files, "get_json", lambda key: opened.append(key) or get(key))
+    reader(KNOWN, found, records)
+    assert given == {"Reach": (REACH, {"Pace": PACE}, [])}
+    pages_read = [key for key in opened if "/segments/" in key]
+    assert len(pages_read) == 2 and sum("manual" in key for key in pages_read) == 1
+
+
+def test_a_document_that_defines_a_word_of_a_passage_starts_its_reading_again(reader):
+    """The figure's quote names nothing; its passage, a word the later document defines."""
+    records = InMemoryExpansionRepository()
+    figure = written(reader, "guide", [REACH], {"Reach": SHOWN["Reach"]})
+    reader.documents.put_new(published("memo"))
+    memo = written(reader, "memo", [PACE], {"Pace": SHOWN["Pace"]})
+    for n, d in enumerate([*figure, *memo]):
+        _keep_pending(records, "p", d.model_copy(update={"candidate_id": f"c{n}"}))
+    place = Passages(reader.files, reader.documents, "p").place
+    assert counted_with(records, published("memo"), KNOWN, place) == ["guide"]
+    assert counted_with(records, published("memo"), KNOWN, unplaced) == []
+    # Of one a quote names already, no passage is looked for.
+    named = definition("Drift", "roster").model_copy(
+        update={"quotes": ["The Pace of a drift."], "candidate_id": "c9"}
+    )
+    _keep_pending(records, "p", named)
+    asked: list[str] = []
+    found = counted_with(
+        records, published("memo"), KNOWN, lambda of: asked.extend(d.word for d in of)
+    )
+    assert found == ["roster"] and asked == ["Reach"]
+
+
+def test_a_definition_whose_document_is_gone_or_unreadable_has_no_passage(reader):
+    (reach,) = written(reader, "guide", [REACH], {"Reach": SHOWN["Reach"]})
+    passages = Passages(reader.files, reader.documents, "p")
+    away = [
+        reach.model_copy(update={"document_id": "gone"}),
+        reach.model_copy(update={"quotes": ["No sentence of it."]}),
+        reach.model_copy(update={"word": "Pace"}),
+        reach.model_copy(update={"quotes": []}),
+    ]
+    for d in (*away, reach):
+        d._passage = None
+    assert passages.place([*away, reach]) and not passages.place([*away, reach])
+    assert [d._passage for d in away] == [""] * 4 and reach._passage == REACH
+    # Its page not kept: its quotes, as before.
+    reader.documents.put_new(published("lost"))
+    lost = written(reader, "lost", [REACH], {"Reach": SHOWN["Reach"]})
+    lost_files = InMemoryDocumentFiles()
+    save_analysis(lost_files, load_analysis(reader.files, "p", "lost", 1))
+    assert Passages(lost_files, reader.documents, "p").place(lost)
+    assert [d._passage for d in lost] == [""]
+    unread = published("unread").model_copy(update={"analysis_version": None})
+    reader.documents.put_new(unread)
+    assert passages.analysis("unread") is None
