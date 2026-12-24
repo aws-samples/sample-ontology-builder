@@ -20,9 +20,9 @@ from core.query.held import HeldDefinition
 from core.query.period_coverage import (
     OneSided,
     Unheld,
-    left_so,
     one_sided,
     rate_repair,
+    read_again,
     repair,
     said,
     still_unheld,
@@ -590,21 +590,114 @@ def test_more_of_the_question_read_when_asked_of_a_share_is_answered():
     assert found.rows == [["1", "5", "0.2"]] and len(given) == 2
 
 
+# Who left in March: u4, who joined in December, and u6, in March of last year.
+LEFT_KNOWN = _known()
+LEFT_KNOWN.tables[0].columns += [
+    column("joined_month", "int", "code"),
+    column("left_on", "date", "time"),
+    column("joined_year", "int", "code"),
+]
+LEFT_ROWS: dict[str, list[tuple]] = {
+    MEMBERS: [
+        (*row, date(2026, 3, 8) if row[0] in ("u4", "u6") else None, row[1].year)
+        for row in MONTHLY_ROWS[MEMBERS]
+    ]
+}
+IN_MARCH, IN_2026 = _on("joined_month", "=", "3"), _on("joined_year", "=", "2026")
+LEFT_IN_MARCH = _on("left_on", "between", MARCH["value"])
+UNTIL_MARCH = _on("signup_on", "<=", "2026-03-31")
+
+
+@pytest.mark.parametrize(
+    ("first", "again", "rows"),
+    [
+        # The next says the days the question asks: the first was of every March there was.
+        ([IN_MARCH], [MARCH], [["2", "6", "0.333333"]]),
+        # The first does, and the next has lost the year of them.
+        ([IN_2026, IN_MARCH], [IN_MARCH], [["2", "6", "0.333333"]]),
+        ([MARCH, IN_MARCH], [IN_MARCH], [["2", "6", "0.333333"]]),
+        # The same days in another form.
+        ([MARCH], [IN_2026, IN_MARCH], [["2", "6", "0.333333"]]),
+        # The start read as the end, and the end as the start; until March, and in March.
+        ([MARCH], [LEFT_IN_MARCH], []),
+        ([LEFT_IN_MARCH], [MARCH], []),
+        ([UNTIL_MARCH], [MARCH], []),
+        ([MARCH], [UNTIL_MARCH], []),
+    ],
+)
+def test_a_period_read_by_other_days_when_asked_of_the_other_figure_is_answered_by_neither(
+    first, again, rows
+):
+    """Asked about the other figure alone, its writer reads the one of the period again too: the
+    same days are answered, and days gone are the first's; of two that say other days, or another
+    date, nothing tells which is a mistake mended, whichever of the two was right."""
+    question = "전체 회원 중 3월에 가입한 회원의 비율은?"
+    readings = (_spec(["3월"], _count("3월", *of), EVERY, RATE) for of in (first, again))
+    found, given = _asked(question, *readings, known=LEFT_KNOWN, rows=LEFT_ROWS)
+    assert found.rows == rows and len(given) == 2 and ASKED_ABOUT in given[1]
+    if not rows:
+        assert [f.kind for f in found.fallthrough] == ["period.unheld"]
+        assert "(3월)" in found.message
+
+
+def test_days_gone_in_a_reading_that_changed_more_are_answered_by_neither():
+    """The two figures the other way round, or the share in another unit: the month of every year is
+    not what was asked, and the first reading is not this one but for it."""
+    question, first = "전체 회원 중 3월 가입자 비율은?", _spec(["3월"], OF_MARCH, EVERY, RATE)
+    turned = _spec([], EVERY, EVERY_MARCH, _of(1, 0))
+    rounded = _spec([], EVERY_MARCH, EVERY, RATE | {"decimals": 1})
+    of_every_row = _spec([], _count("3월"), EVERY, RATE, filters=EVERY_MARCH["filters"])
+    for again in (turned, rounded, of_every_row):
+        found, given = _asked(question, first, again, known=MONTHLY_KNOWN, rows=MONTHLY_ROWS)
+        assert not found.rows and len(given) == 2, again
+        assert [f.kind for f in found.fallthrough] == ["period.unheld"], again
+
+
+def test_the_year_of_the_period_said_of_every_row_is_that_of_the_days_it_was():
+    """The other figure is this year's: its writer says the year of every row, by a number or by a
+    date, and leaves the month to the one of March."""
+    question = "올해 가입자 중 3월 가입자의 비율은?"
+    first = _spec(["올해", "3월"], OF_MARCH, EVERY, RATE)
+    this_year = _on("signup_on", ">=", "2026-01-01")
+    for year, month in ((IN_2026, IN_MARCH), (this_year, IN_MARCH), (this_year, MARCH)):
+        again = _spec(["올해", "3월"], _count("3월", month), EVERY, RATE, filters=[year])
+        found, given = _asked(question, first, again, known=LEFT_KNOWN, rows=LEFT_ROWS)
+        assert found.rows == [["2", "4", "0.5"]] and len(given) == 2, (year, month)
+    # Since two years ago, its March is no longer the one asked; nor is April this year's March.
+    since = _on("signup_on", ">=", "2024-01-01")
+    for kept, month in ((since, IN_MARCH), (this_year, _on("joined_month", "=", "4"))):
+        again = _spec(["올해", "3월"], _count("3월", month), EVERY, RATE, filters=[kept])
+        found, _ = _asked(question, first, again, known=LEFT_KNOWN, rows=LEFT_ROWS)
+        assert not found.rows and [f.kind for f in found.fallthrough] == ["period.unheld"]
+
+
+def _taken(
+    first: QuerySpec, again: QuerySpec, question: str, known: KnowledgeSnapshot = MONTHLY_KNOWN
+) -> str:
+    """What a reading asked about figures made of two is taken for: `same` as the one asked about,
+    the `first` again, of `moved` days, or read as any other."""
+    found = read_again(known, question, first, again)
+    assert not found.moved or not (found.same or found.first)
+    return "moved" if found.moved else "first" if found.first else "same" if found.same else "read"
+
+
 def test_a_reading_is_the_first_again_where_the_one_period_alone_is_said_otherwise():
     first = _spec(["3월"], OF_MARCH, _count("G등급", G), RATE)
     question = "G등급 회원 중 2026년 3월과 4월 가입자 비율은? 등급별로도"
 
-    def so(*figures: dict, of: QuerySpec = first, listed: Sequence[str] = (), **more: Any) -> bool:
-        return left_so(MONTHLY_KNOWN, question, of, _spec(list(listed), *figures, **more))
+    def so(*figures: dict, of: QuerySpec = first, listed: Sequence[str] = (), **more: Any) -> str:
+        return _taken(of, _spec(list(listed), *figures, **more), question)
 
     grade_g = _count("G등급", G)
-    assert so(OF_MARCH, grade_g, RATE) and so(OF_MARCH, grade_g, RATE, listed=["3월"])
-    # Its days otherwise, by the month's number or a word of no number; its names, its table left
-    # out, what it says of itself.
+    assert so(OF_MARCH, grade_g, RATE) == so(OF_MARCH, grade_g, RATE, listed=["3월"]) == "same"
+    # Its days in other words; the month's number or a word of no number in their place; its
+    # names, its table left out, what it says of itself.
     in_days = [_on("signup_on", ">=", "2026-03-01"), _on("signup_on", "<", "2026-04-01")]
-    for kept in (in_days, EVERY_MARCH["filters"], [_on("grade", "=", "March")]):
-        assert so(_count("3월 가입자", *kept), grade_g, RATE), kept
-    assert so(OF_MARCH | {"table": None}, grade_g | {"table": None}, RATE | {"label": "비중"})
+    assert so(_count("3월 가입자", *in_days), grade_g, RATE) == "same"
+    for kept in (EVERY_MARCH["filters"], [_on("grade", "=", "March")]):
+        assert so(_count("3월 가입자", *kept), grade_g, RATE) == "first", kept
+    renamed = OF_MARCH | {"table": None}, grade_g | {"table": None}, RATE | {"label": "비중"}
+    assert so(*renamed) == "same"
     told = {
         "reason": "3월로 읽었습니다.",
         "said": [{"kind": "not_filtered", "value": "S", "quote": "3월로 읽었습니다."}],
@@ -612,12 +705,8 @@ def test_a_reading_is_the_first_again_where_the_one_period_alone_is_said_otherwi
         "outputs": [{"asked": "비율"}],
         "time_sense": "period",
     }
-    assert so(OF_MARCH, grade_g, RATE, **told)
-    # A year and its month by one date.
-    known, numbered = _kept_otherwise(), [_on("joined_year", "=", "2026"), *EVERY_MARCH["filters"]]
-    apart = _spec(["3월"], _count("3월", *numbered), grade_g, RATE)
-    assert left_so(known, question, apart, first)
-    # The other figure of a date, of other rows, or of another thing.
+    assert so(OF_MARCH, grade_g, RATE, **told) == "same"
+    # The other figure of a date, of other rows, or of another thing: read as any reading is.
     for other in (
         _count("G등급", G, MARCH),
         _count("G등급", G, *EVERY_MARCH["filters"]),
@@ -627,42 +716,50 @@ def test_a_reading_is_the_first_again_where_the_one_period_alone_is_said_otherwi
         SALES | {"label": "G등급", "filters": [G]},
         _count("G등급", G, of=ORDERS),
     ):
-        assert not so(OF_MARCH, other, RATE), other
-    # The period of the one left out, or another; more of the question read into it, a date of
-    # another thing too; another thing counted.
+        assert so(OF_MARCH, other, RATE) == "read", other
+    # More of the question read into the one of the period, or another thing counted, its days
+    # as they were; or none of them said at all.
     born = _on("birth_on", ">=", "1990-01-01")
     for of_march in (
-        _count("3월"),
-        _count("3월", APRIL),
         _count("3월", MARCH, G),
         _count("3월", MARCH, born),
         _count("3월", MARCH, _on("grade", "=", "B")),
+        OF_MARCH | {"aggregation": "count_distinct", "column": "member_id"},
+        _count("3월"),
+        _count("3월", G),
+    ):
+        assert so(of_march, grade_g, RATE) == "read", of_march
+    # Another month, or the days gone with more read into it.
+    for of_march in (
+        _count("3월", APRIL),
+        _count("3월", {"any_of": [MARCH, APRIL]}),
         _count("3월", *EVERY_MARCH["filters"], born),
         _count("3월", *EVERY_MARCH["filters"], _on("grade", "=", "B")),
-        _count("3월", G),
-        OF_MARCH | {"aggregation": "count_distinct", "column": "member_id"},
     ):
-        assert not so(of_march, grade_g, RATE), of_march
+        assert so(of_march, grade_g, RATE) == "moved", of_march
     both = _spec(["3월"], _count("3월", MARCH, G), _count("G등급", G), RATE)
-    assert so(_count("3월", *EVERY_MARCH["filters"], G), grade_g, RATE, of=both)
-    assert not so(_count("3월", G), grade_g, RATE, of=both)
-    # What is written again is of no period, or of a column there is not: the first is no answer.
+    assert so(_count("3월", *EVERY_MARCH["filters"], G), grade_g, RATE, of=both) == "first"
+    assert so(_count("3월", G), grade_g, RATE, of=both) == "read"
+    # What is written again is of no period, or of a column there is not: not the first again.
     in_march, no_column = _on("signup_on", "=", "2026-03"), _on("signup", "=", "2026-03")
-    for was, same in (
-        (in_march, True),
-        ({"any_of": [in_march, _on("signup_on", "=", "2025-03")]}, True),
-        (no_column, False),
-        ({"any_of": [in_march, no_column]}, False),
-        (_on("grade", "=", "B"), False),
-        (_on("grad", "=", "S"), False),
+    for was, taken in (
+        (in_march, "same"),
+        (no_column, "read"),
+        ({"any_of": [in_march, no_column]}, "read"),
+        (_on("grade", "=", "B"), "read"),
+        (_on("grad", "=", "S"), "read"),
     ):
         mistaken = _spec(["3월"], _count("3월", MARCH, was), grade_g, RATE)
-        assert so(_count("3월", MARCH, was), grade_g, RATE, of=mistaken), was
+        assert so(_count("3월", MARCH, was), grade_g, RATE, of=mistaken) == "same", was
         again = _count("3월", MARCH, *EVERY_MARCH["filters"])
-        assert so(again, grade_g, RATE, of=mistaken) == same, was
+        assert so(again, grade_g, RATE, of=mistaken) == taken, was
+    # The first by a column there is not alone: none can be answered by it.
+    nowhere = _spec(["3월"], _count("3월", no_column), grade_g, RATE)
+    assert so(OF_MARCH, grade_g, RATE, of=nowhere) == "read"
+    assert so(EVERY_MARCH, grade_g, RATE, of=nowhere) == "moved"
     # Made otherwise, of others, or beside one more.
-    assert not so(OF_MARCH, grade_g, _made("difference")) and not so(grade_g, OF_MARCH, RATE)
-    assert not so(OF_MARCH, grade_g) and not so(OF_MARCH, grade_g, RATE, EVERY)
+    assert so(OF_MARCH, grade_g, _made("difference")) == so(grade_g, OF_MARCH, RATE) == "read"
+    assert so(OF_MARCH, grade_g) == so(OF_MARCH, grade_g, RATE, EVERY) == "read"
     # More said of every row: a period, a condition, groups.
     period = {"start": "2026-03-01", "end": "2026-03-31", "quote": "3월"}
     for more in (
@@ -678,33 +775,39 @@ def test_a_reading_is_the_first_again_where_the_one_period_alone_is_said_otherwi
         {"top": {"measure": 0, "n": 3}},
         {"time_sense": "to_date"},
     ):
-        assert not so(OF_MARCH, grade_g, RATE, **more), more
+        assert so(OF_MARCH, grade_g, RATE, **more) == "read", more
     # Said of every row by the first too, the groups' names aside.
     by_grade = _spec(
         ["3월"], OF_MARCH, grade_g, RATE, dimensions=[GRADE], filters=[{"any_of": [G]}]
     )
-    renamed = {"dimensions": [GRADE | {"label": "회원 등급"}], "filters": [{"any_of": [G]}]}
-    assert so(OF_MARCH, grade_g, RATE, of=by_grade, **renamed)
-    # Nothing was asked of the first.
-    assert not so(OF_MARCH, grade_g, RATE, of=_spec([], OF_MARCH, grade_g, RATE))
+    named = {"dimensions": [GRADE | {"label": "회원 등급"}], "filters": [{"any_of": [G]}]}
+    assert so(OF_MARCH, grade_g, RATE, of=by_grade, **named) == "same"
     # Of two asked about, one mended.
     two = _spec(["3월"], OF_MARCH, grade_g, RATE, EVERY, _of(0, 3))
-    assert so(OF_MARCH, grade_g, RATE, EVERY, _of(0, 3), of=two)
-    assert not so(OF_MARCH, grade_g, RATE, _count("전체", MARCH), _of(0, 3), of=two)
+    assert so(OF_MARCH, grade_g, RATE, EVERY, _of(0, 3), of=two) == "same"
+    assert so(OF_MARCH, grade_g, RATE, _count("전체", MARCH), _of(0, 3), of=two) == "read"
     # Of two periods, the days of both; of two figures so asked about, each of its own.
     of_year = _spec(["2026년", "3월"], OF_MARCH, grade_g, RATE)
-    for day, same in (("2026-03", True), ("2025-03", False)):
-        assert so(_count("3월", _on("signup_on", "=", day)), grade_g, RATE, of=of_year) == same
+    for day, taken in (("2026-03", "same"), ("2025-03", "moved")):
+        assert so(_count("3월", _on("signup_on", "=", day)), grade_g, RATE, of=of_year) == taken
     rates = _of(0, 2), _of(1, 2)
     months = _spec(["3월", "4월"], OF_MARCH, _count("4월", APRIL), EVERY, *rates)
     fourth = _count("4월", _on("joined_month", "=", "4"))
-    assert so(EVERY_MARCH, fourth, EVERY, *rates, of=months)
-    assert not so(EVERY_MARCH, _count("4월"), EVERY, *rates, of=months)
+    assert so(EVERY_MARCH, fourth, EVERY, *rates, of=months) == "first"
+    assert so(EVERY_MARCH, _count("4월", APRIL), EVERY, *rates, of=months) == "first"
+    assert so(EVERY_MARCH, _count("4월"), EVERY, *rates, of=months) == "moved"
+    last_april = _count("4월", _on("signup_on", "=", "2025-04"))
+    assert so(OF_MARCH, last_april, EVERY, *rates, of=months) == "moved"
+    apart = read_again(
+        MONTHLY_KNOWN, question, months, _spec(["3월"], OF_MARCH, last_april, EVERY, *rates)
+    )
+    assert apart.moved == ("4월",)
     # Any figure beside them is as it was too.
     sales = SALES | {"label": "매출"}
     beside = _spec(["3월"], OF_MARCH, grade_g, RATE, sales)
-    assert so(OF_MARCH, grade_g, RATE, sales, of=beside)
-    assert not so(OF_MARCH, grade_g, RATE, sales | {"filters": [G]}, of=beside)
+    assert so(OF_MARCH, grade_g, RATE, sales, of=beside) == "same"
+    assert so(OF_MARCH, grade_g, RATE, sales | {"filters": [G]}, of=beside) == "read"
+    assert so(EVERY_MARCH, grade_g, RATE, sales | {"filters": [G]}, of=beside) == "moved"
     # Counted within the groups of another question, as by themselves.
     rate = AVERAGE | {"column": "m2"}
 
@@ -712,10 +815,77 @@ def test_a_reading_is_the_first_again_where_the_one_period_alone_is_said_otherwi
         return {"measures": list(figures), "dimensions": [GRADE]}
 
     grouped = _spec(["3월"], rate, over=within(OF_MARCH, EVERY, RATE))
-    assert so(rate, of=grouped, over=within(EVERY_MARCH, EVERY, RATE))
-    assert not so(rate, of=grouped, over=within(EVERY_MARCH, _count("전체", MARCH), RATE))
-    refused = QuerySpec(answerable=False, reason="없음")
-    assert not left_so(MONTHLY_KNOWN, question, first, refused)
+    assert so(rate, of=grouped, over=within(EVERY_MARCH, EVERY, RATE)) == "first"
+    mended = _count("전체", MARCH)
+    assert so(rate, of=grouped, over=within(OF_MARCH, mended, RATE)) == "read"
+    assert so(rate, of=grouped, over=within(EVERY_MARCH, mended, RATE)) == "moved"
+    assert _taken(first, QuerySpec(answerable=False, reason="없음"), question) == "read"
+    # Nothing was asked of the first: as it was, or not.
+    unasked = _spec([], OF_MARCH, grade_g, RATE)
+    assert so(OF_MARCH, grade_g, RATE, of=unasked) == "same"
+    assert so(EVERY_MARCH, grade_g, RATE, of=unasked) == "read"
+
+
+def test_the_days_of_two_readings_are_the_same_however_a_table_keeps_them():
+    known, question = _kept_otherwise(), "전체 회원 중 2026년 3월 가입자 비율은?"
+    known.tables[0].columns += [column("signup_at", "timestamp", "time")]
+    known.tables[0].columns += [column("left_on", "date", "time")]
+    year, month = IN_2026, IN_MARCH
+
+    def taken(first: Sequence[dict], again: Sequence[dict], said: str = "3월", day=TODAY) -> str:
+        readings = (_spec([said], _count("그때", *of), EVERY, RATE) for of in (first, again))
+        with asked_on(day):
+            return _taken(*readings, question, known)
+
+    in_text = _on("joined_ym", "=", "202603")
+    for one, other in (
+        ([MARCH], [year, month]),
+        ([MARCH], [in_text]),
+        ([in_text], [year, month]),
+        ([MARCH, year], [MARCH]),
+        ([MARCH, month], [MARCH]),
+        ([in_text, year, month], [in_text]),
+    ):
+        assert taken(one, other) in ("same", "read") and taken(other, one) in ("same", "read")
+    # A year to its end is the year till now; one gone by is not.
+    this_year = _on("signup_on", ">=", "2026-01-01")
+    to_its_end = _on("signup_on", "between", ["2026-01-01", "2026-12-31"])
+    assert taken([this_year], [to_its_end], "2026년") == "same"
+    assert taken([this_year], [to_its_end], "2026년", date(2027, 2, 1)) == "moved"
+    assert taken([this_year], [year], "2026년") == "same"
+    # The hours of a day are of it too, and one column by itself says no other's days.
+    morning = _on("signup_at", ">=", "2026-03-01 09:00")
+    evening, noon = _on("signup_at", ">=", "2026-03-01 18:00"), _on("signup_at", ">", "2026-03-01")
+    assert taken([morning], [morning]) == "same" and taken([morning], [evening]) == "moved"
+    assert taken([morning], [noon]) == "moved"
+    ends = [_on("signup_at", ">=", "2026-03-01 00:00"), _on("signup_at", "<", "2026-04-01 00:00")]
+    whole = _on("signup_at", "between", ["2026-03-01 00:00:00", "2026-03-31 23:59:59"])
+    assert taken(ends, [whole]) == "same"
+    # Another date's column of the same days; two dates kept, and one of them.
+    left = _on("left_on", "between", MARCH["value"])
+    assert taken([MARCH], [left]) == "moved" and taken([MARCH, left], [MARCH]) == "moved"
+    assert taken([MARCH], [MARCH, left]) == "read"
+    # Kept by no day that is read: as it was, or not.
+    since_joined = {
+        "column": {"table": ORDERS, "column": "ordered_on"},
+        "anchor": {"table": MEMBERS, "column": "signup_on"},
+    }
+
+    def soon(days: int, *more: dict) -> QuerySpec:
+        window = {"window": since_joined | {"end_days": days}} if days else {}
+        of_days = _count("30일", *more, of=ORDERS) | window
+        return _spec(["30일"], of_days, _count("주문", of=ORDERS), RATE)
+
+    large = _on("amount", ">=", "10", of=ORDERS)
+    ordered = _on("ordered_on", "between", MARCH["value"], of=ORDERS)
+    for again, what in (
+        (soon(30), "same"),
+        (soon(30, large), "read"),
+        (soon(60), "moved"),
+        (soon(0, ordered), "moved"),
+        (soon(0), "read"),
+    ):
+        assert _taken(soon(30), again, "주문 중 30일 안의 비율은?", known) == what
 
 
 def _of(of: int, other: int) -> dict:

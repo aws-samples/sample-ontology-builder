@@ -1236,6 +1236,12 @@ def _spec_path(
             update={"tokens": result.tokens, "elapsed_ms": result.elapsed_ms}
         ), failure
 
+    def not_of_the_period(words: Sequence[str]) -> tuple[Answer, Fallthrough | None]:
+        if state.doubted:
+            return state.doubted
+        said = note("period.unheld", words=", ".join(words))
+        return result.model_copy(update={"message": said.text}), _fell("period.unheld", said.text)
+
     unsaid_spent = 0
     # The reading spent asking the rest of a question answered whose one figure was asked
     # already and cannot be computed (proposals.asked_again): it takes no other check's turn.
@@ -1339,14 +1345,20 @@ def _spec_path(
                 return _asked_back(result, state.snapshot, grounded)
             if authored.replayed or not state.via_repair.accepts(candidate):
                 return refused_via()
+        moved: tuple[str, ...] = ()
         if sides_asked is not None:
-            # Asked about those figures alone, and left as they were: the reading asked about
-            # is what was asked, however the rest of it was read again (left_so). It is no
-            # reading that left a part of the question out.
-            if period_coverage.left_so(state.snapshot, question, sides_asked.spec, authored.spec):
+            # Asked about those figures alone, its writer was to leave the one of the period
+            # be: held against the reading asked about (read_again). With nothing else new, it
+            # is no reading that left a part of the question out.
+            again_read = period_coverage.read_again(
+                state.snapshot, question, sides_asked.spec, authored.spec
+            )
+            if again_read.first:
                 log.info("spec.first_reading_kept figures=%d", len(sides_told))
-                authored, state = sides_asked, replace(state, failed=None, why="", sent="")
-            sides_asked = None
+                authored = sides_asked
+            if again_read.first or again_read.same:
+                state = replace(state, failed=None, why="", sent="")
+            sides_asked, moved = None, again_read.moved
         if state.kept is not None:
             # Read again to mend one part of a reading whose roles are locked (AttemptState.
             # mend): it runs only if it keeps the relationships that reading selected; a
@@ -1360,6 +1372,11 @@ def _spec_path(
                 return state.doubted or _relationship_unkept(result, state)
             if state.may_leave:
                 state = replace(state, kept=None)  # what it selects now is its own to keep
+        if moved:
+            # The period by other days than the reading asked about: which of the two is right,
+            # neither says, so neither is answered here.
+            log.info("spec.readings_apart figures=%d", len(sides_told))
+            return not_of_the_period(moved)
         # A word read as a computed figure is asked how it is computed (computed_terms).
         # A word read by the writer's own guess, no knowledge or person defining it, is asked
         # back before any answer rests on it (assumed_words); a route a person picked is
@@ -1779,12 +1796,7 @@ def _spec_path(
             # Read again, and still no date holds a period the question states, or a figure
             # made of two is of it on the other side alone: not answered here, for its figures
             # are of other rows, or of all there are.
-            if state.doubted:
-                return state.doubted
-            said = note("period.unheld", words=", ".join(unheld))
-            return result.model_copy(update={"message": said.text}), _fell(
-                "period.unheld", said.text
-            )
+            return not_of_the_period(unheld)
         if not authored.replayed and (
             guessed := calendar_guessed(state.snapshot, spec, answered, question)
         ):

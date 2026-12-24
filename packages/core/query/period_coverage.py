@@ -23,9 +23,12 @@ A figure made of two (a rate, a change, a difference) is of the period only wher
 rows it is asked of: the share of grade G in March's sign-ups, the month left out below, reads as
 March's grade G sign-ups in all members, and only the question says which. One of the two without
 the period the other holds is asked about once, whatever was sent back before (one_sided). Written
-so again, it is what was asked: answered as it was first read (left_so), the other figure said to
-be of every date. Written with the period on the other side alone, it is neither, and not answered
-here.
+so again, it is what was asked, the other figure said to be of every date. Written with the period
+on the other side alone, it is neither, and not answered here. Its writer is told to leave the
+figure of the period be, so the days of that one are held against those it was first read by
+(read_again): the same days are the next reading's to answer, and days gone, the month of every
+year left of them and all else as it was, are the first's. Other days, or those of another date,
+are a mistake mended or one made: neither is answered here.
 
 The days are read however a table keeps them: a date, a year or a month written as one value
 (202603, 2026/03), a year and its months each a number in a column of its own, a year among other
@@ -125,12 +128,30 @@ class OneSided:
         return all(any(_names(q, b) or _names(b, q) for b in before) for q in self.periods)
 
 
+@dataclass(frozen=True)
+class ReadAgain:
+    """What the reading after one asked about figures made of two is (read_again): that one with
+    nothing new but how their period is said, by the same days (`same`) or with its days gone, so
+    that the `first` is what was asked; or one of other days (`moved`, the periods of them)."""
+
+    same: bool = False
+    first: bool = False
+    moved: tuple[str, ...] = ()
+
+
+# A column, by its table and its name. A time, by its first and its last day, each with the hour
+# written of it.
+_Place = tuple[str, str]
+_Time = tuple[date, str, date, str]
+
+
 @dataclass
 class _Dates:
     """What dates keep a figure's rows by: whether any does, the numbers its days are said by, the
     times they are of (the first and the last day, or the one an open end is said by), those that
-    run till now (`since`, their first days), and the days themselves; and the words that keep
-    them by a value of no number ("March"), and those the question names beside its periods."""
+    run till now (`since`, their first days), the days themselves, and the times each column keeps
+    (_times); and the words that keep them by a value of no number ("March"), and those the
+    question names beside its periods."""
 
     dated: bool = False
     numbers: set[int] = field(default_factory=set)
@@ -138,6 +159,7 @@ class _Dates:
     ends: set[date] = field(default_factory=set)
     since: set[date] = field(default_factory=set)
     days: set[date] = field(default_factory=set)
+    times: dict[_Place, frozenset[_Time]] = field(default_factory=dict)
     words: set[str] = field(default_factory=set)
     named: set[str] = field(default_factory=set)
 
@@ -267,47 +289,143 @@ def one_sided(snapshot: KnowledgeSnapshot, question: str | None, spec: QuerySpec
     return found
 
 
-def left_so(
+def read_again(
     snapshot: KnowledgeSnapshot, question: str | None, first: QuerySpec, again: QuerySpec
-) -> bool:
-    """Whether a reading asked about figures made of two (those of the `first`, one_sided) is the
-    first again: all of it as it was, but for how the one figure's period is said ("March", of
-    every year). The first is then what was asked, for nothing but the other figure was to be
-    written again (asked so of a model, 2026-12-25: 12 of 36 right shares of all came back with
-    their March read as every year's, none with it on the other figure)."""
+) -> ReadAgain:
+    """What the reading asked about figures made of two (those of the `first`, one_sided) is. Its
+    writer was told to leave the figure of the period be, so the days of that one, with those that
+    keep every row (a year may be said there now), are held against what they were:
+
+    - the same days, however they are written: the next reading's, whatever else is new;
+    - its days gone, the month or the quarter of every year left of them, and nothing else new: the
+      first's (asked so of a model, 2026-12-25: 12 of 36 right shares of all came back with their
+      March read as every year's);
+    - other days, those of another date, or its days gone in a reading that changed more: a mistake
+      mended ("until March" read as March, a start as an end) or one made, and nothing here tells
+      which, so neither is what was asked;
+    - where the first said no date, or the next says no period: the next is looked at as any is."""
     sides = one_sided(snapshot, question, first)
     were, now = ((s.over or s).measures for s in (first, again))
-    if not sides or len(were) != len(now) or _rest(again) != _rest(first):
-        return False
     of_period = {one.of for one in sides}
-    if not all(
-        _as_written(was, written, *(["filters"] if place in of_period else []))
-        for place, (was, written) in enumerate(zip(were, now, strict=True))
-    ):
-        return False
+    left = (
+        len(were) == len(now)
+        and _rest(again) == _rest(first)
+        and all(
+            _as_written(was, written, *(["filters"] if place in of_period else []))
+            for place, (was, written) in enumerate(zip(were, now, strict=True))
+        )
+    )
+    if not sides or not _each_its_own(again):
+        return ReadAgain(same=left)
     # Both by the periods the first lists: the other may have listed none.
     asked = periods_said(question, first)
     columns, beside = _columns(snapshot), _beside(question, asked)
+    olds, news = (_figures(snapshot, spec, question, asked)[1] for spec in (first, again))
+    dated = {place for place, column in columns.items() if _dated(column)}
+    # The figure each is in the next reading: that which the same one made of others reads there.
+    pairs = zip(_made(were), _made(now), strict=False)
+    then = {
+        (label, was): written
+        for (label, reads), (_, read) in pairs
+        for was, written in zip(reads, read, strict=False)
+    }
 
     def of(conditions: Sequence[Condition | ConditionTree]) -> _Dates:
         return _dates(snapshot, columns, conditions, (), None, beside)
 
-    def so(one: OneSided) -> bool:
-        lost = [c for c in were[one.of].filters if c not in now[one.of].filters]
-        new = [c for c in now[one.of].filters if c not in were[one.of].filters]
-        # By as few columns as before, and those there are: none can be answered by one there is
-        # not, whatever it says. A word or a number may be the month's ("March" for "3월"); a date
-        # that is not is more of the question, read by this one alone.
-        before, after, said = _read(lost), _read(new), of(new)
-        return (
-            before <= columns.keys()
-            and min(len(before), 1) <= len(after) <= len(before)
+    days: list[tuple[OneSided, str]] = []
+    for one in sides:
+        place = then.get((one.label, one.of))
+        if place not in news:
+            days.append((one, "none"))
+            continue
+        lost = [c for c in were[one.of].filters if c not in now[place].filters]
+        new = [c for c in now[place].filters if c not in were[one.of].filters]
+        was, written, said = olds[one.of], news[place], of(new)
+        # Nothing but its period is said otherwise: by as few columns as before, and those there
+        # are (none can be answered by one there is not), and by no value the question names.
+        before = _read(lost)
+        left = (
+            left
+            and before <= columns.keys()
+            and len(_read(new)) <= len(before)
             and all(of([c]).of(asked) for c in lost)
             and not said.named
-            and (not said.dated or all(said.hold(q) for q in one.periods))
+        )
+        # By its own conditions, or with the question's; kept by no day that is read (so many
+        # days from another date), where it says all it did.
+        if (
+            any(_days_kept(was, now_of, dated) for now_of in (of(now[place].filters), written))
+            if was.times
+            else not lost and _as_written(were[one.of], now[place], "filters")
+        ):
+            days.append((one, "same"))
+        elif was.dated and written.dated:
+            # The year by a date or a number, and the rest of it by a number: not read as days
+            # here, and none of other days either.
+            rest = _of_its_year(was, written, dated) and all(written.hold(q) for q in one.periods)
+            days.append((one, "none" if rest else "other"))
+        elif was.dated and (written.of(asked) or said.numbers or said.words):
+            days.append((one, "gone"))
+        else:
+            days.append((one, "none"))
+    how = {found for _, found in days}
+    if "other" in how or ("gone" in how and not (left and how <= {"same", "gone"})):
+        return ReadAgain(moved=next(o.periods for o, found in days if found in ("other", "gone")))
+    return ReadAgain(same=left and how == {"same"}, first="gone" in how)
+
+
+def _made(measures: Sequence[Measure]) -> list[tuple[str, tuple[int, ...]]]:
+    """The name of each figure made of others, and the places of those."""
+    made = [(m.label, m.derive.reads()) for m in measures if m.derive is not None]
+    return [(label, reads) for label, reads in made if len(reads) > 1]
+
+
+def _days_kept(was: _Dates, now: _Dates, dated: AbstractSet[_Place]) -> bool:
+    """Whether the times each column kept rows of are kept yet: by that column, or, where one of
+    the two is no date (a year and its month, "202603"), by any. A year said beside a time in it
+    is that one's year, not a time of its own."""
+
+    def year_of(place: _Place, times: frozenset[_Time]) -> bool:
+        return place not in dated and any(
+            others != times
+            and all(any(a <= c and d <= b for a, _, b, _ in times) for c, _, d, _ in others)
+            for others in was.times.values()
         )
 
-    return all(so(one) for one in sides)
+    return all(
+        year_of(place, times)
+        or any(
+            times == others and (at == place or not {at, place} <= dated)
+            for at, others in now.times.items()
+        )
+        for place, times in was.times.items()
+    )
+
+
+def _of_its_year(was: _Dates, now: _Dates, dated: AbstractSet[_Place]) -> bool:
+    """Whether the next reading keeps the whole year of each time the first does, by that column or
+    one that is no date: its month may be said beside it by a number."""
+    today = asked_day() or date.max
+
+    def year_of(first: date, last: date, whole: frozenset[_Time]) -> bool:
+        return any(
+            start <= first
+            and last <= end
+            and start.year == min(end, today).year
+            and _whole(start, None if end == date.max else end, 12)
+            for start, _, end, _ in whole
+        )
+
+    return bool(was.times) and all(
+        any(
+            year_of(first, last, whole)
+            for at, whole in now.times.items()
+            if at == place or not {at, place} <= dated
+        )
+        for place, times in was.times.items()
+        for first, _, last, _ in times
+    )
 
 
 def _rest(spec: QuerySpec) -> dict[str, Any]:
@@ -712,9 +830,10 @@ def _dates(
                 found.numbers |= {year % 100 for year in years}
                 if not _numbers_in(value):
                     found.words.add(value)
-    for kept in (*ends.values(), *_months_of_years(conditions, columns, beside)):
+    for place, kept in (*ends.items(), *_months_of_years(conditions, columns, beside)):
         found.dated = True
         _count(found, kept)
+        found.times[place] = found.times.get(place, frozenset()) | _times(kept)
     # A word of the project's ("active within 30 days"), and the name of what a figure reads
     # ("sales of 2025", a table or a column for each year): the period may be in what it means.
     named = {t.casefold() for t in terms}
@@ -786,7 +905,7 @@ def _months_of_years(
     conditions: Iterable[Condition],
     columns: dict[tuple[str, str], ColumnKnowledge],
     beside: Callable[[str], bool],
-) -> Iterator[_Ends]:
+) -> Iterator[tuple[_Place, _Ends]]:
     """The days of the months of each year where each is a number in a column of its own of one
     table ("year in (2025, 2026) and month in (4, 5, 6)"), of months one after another. Which
     column of small numbers has the months is not said: any may, but one of what the question
@@ -806,12 +925,12 @@ def _months_of_years(
             numbers = [int(value) for value in values]
             kept = {n for n in range(1, 13) if _compared(n, c.op, numbers)}
             months[c.table, c.column] = kept & months.get((c.table, c.column), kept)
-    for (table, _), kept in months.items():
+    for place, kept in months.items():
         if not kept or kept != set(range(min(kept), max(kept) + 1)):
             continue
-        for year in years[table]:
+        for year in years[place[0]]:
             last = calendar.monthrange(year, max(kept))[1]
-            yield _Ends({date(year, min(kept), 1)}, {date(year, max(kept), last)})
+            yield place, _Ends({date(year, min(kept), 1)}, {date(year, max(kept), last)})
 
 
 def _compared(number: int, op: str, values: list[int]) -> bool:
@@ -826,6 +945,26 @@ def _compared(number: int, op: str, values: list[int]) -> bool:
     }.get(op, number in values)
 
 
+def _till_now(kept: _Ends) -> bool:
+    """Whether one column's ends run till the day asked: open, or by a last day no earlier than
+    the one before it (of this year, to its end)."""
+    now = asked_day()
+    return now is not None and all(last >= now - _DAY for last in kept.last)
+
+
+def _times(kept: _Ends) -> frozenset[_Time]:
+    """The times one column keeps rows of, but for one that has another in it: to the last day
+    there is, where they run till now or their end is open, from the first where that is."""
+    firsts = kept.first or {date.min}
+    lasts = kept.last if kept.last and not _till_now(kept) else {date.max}
+    times = {(first, last) for first in firsts for last in lasts if first <= last}
+    return frozenset(
+        (first, kept.starts.get(first, ""), last, kept.stops.get(last, ""))
+        for first, last in times
+        if not any((first, last) != (a, b) and first <= a and b <= last for a, b in times)
+    )
+
+
 def _count(found: _Dates, kept: _Ends) -> None:
     """The numbers and the times of one column's ends. An end by itself is said by its own day or
     by the one beside it ("after 1992", from 1993-01-01), except of rows that end before a day:
@@ -834,8 +973,7 @@ def _count(found: _Dates, kept: _Ends) -> None:
     for clock in (*kept.starts.values(), *kept.stops.values()):
         hour, minute = map(int, clock.split(":"))
         found.numbers |= {hour, hour % 12 or 12, minute} - {0}
-    now = asked_day()
-    if now is not None and all(last >= now - _DAY for last in kept.last):
+    if _till_now(kept):
         found.since |= kept.first
     if kept.first and kept.last:
         for first, last in ((a, b) for a in kept.first for b in kept.last if a <= b):
