@@ -45,6 +45,7 @@ from core.query.plan.bound import (
     BoundTable,
     BoundTopShare,
     BoundTree,
+    FigureOperand,
     Grain,
     OwnRule,
     ParentRule,
@@ -1140,9 +1141,11 @@ DeriveOp = Literal[
     "percent_rank",
     "cume_dist",
     "ntile",
+    "formula",
 ]
-# A figure of one other (its share, its place among the rows); the rest read two.
-_OF_ONE = frozenset({"share", *RANK_OPS})
+# A figure of one other (its share, its place among the rows), or of those its formula reads;
+# the rest read two.
+_OF_ONE = frozenset({"share", "formula", *RANK_OPS})
 
 
 @dataclass(frozen=True)
@@ -1152,7 +1155,8 @@ class DerivedFigure:
     its place among them by `of` (definition table derive.rank), the lowest first or the
     highest, a row of no `of` placed nowhere and counted by none: its rank, dense rank,
     percent rank, cumulative share or ntile bucket of `buckets`, the rows tied on `of`
-    split among buckets by `ties` (the grain's keys, ascending)."""
+    split among buckets by `ties` (the grain's keys, ascending); or a `formula` of several
+    of them, the first of which is `of` (definition table derive.formula)."""
 
     name: str
     op: DeriveOp
@@ -1162,10 +1166,13 @@ class DerivedFigure:
     lowest: bool | None = None
     buckets: int | None = None
     ties: tuple[str, ...] = ()
+    formula: FigureOperand | None = None
 
     def __post_init__(self) -> None:
         if (self.op in _OF_ONE) == (self.other is not None):
             _refuse(self, "a share or a place reads one figure, the others two")
+        if (self.op == "formula") != (self.formula is not None):
+            _refuse(self, "a formula of figures is computed by one written, and only it")
         if (self.op in RANK_OPS) != (self.lowest is not None):
             _refuse(self, "a place is taken in a direction written, and only a place")
         if (self.op == "ntile") != (self.buckets is not None and self.buckets >= 2):

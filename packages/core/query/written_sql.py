@@ -50,6 +50,7 @@ from core.query.spec import (
     DatePoint,
     Derived,
     Expression,
+    FigureFormula,
     Mapped,
     Measure,
     NumbersCompared,
@@ -152,6 +153,7 @@ _MADE: dict[str, Literal["ratio", "sum", "difference"]] = {
     "+": "sum",
     "-": "difference",
 }
+_MADE_BY: dict[str, Literal["/", "+", "-"]] = {"ratio": "/", "sum": "+", "difference": "-"}
 
 
 def yes_or_no(column: ColumnKnowledge) -> bool:
@@ -796,8 +798,8 @@ class _Figures:
         needed, at = {last}, [last]
         for i in at:
             derive = self.out[i].derive
-            for j in (derive.of, derive.other) if derive is not None else ():
-                if j is not None and j not in needed:
+            for j in derive.reads() if derive is not None else ():
+                if j not in needed:
                     needed.add(j)
                     at.append(j)
         order = [*sorted(needed - {last}), last]
@@ -805,39 +807,21 @@ class _Figures:
         found = []
         for i in order:
             m = self.out[i]
-            if (d := m.derive) is not None:
-                other = None if d.other is None else places[d.other]
-                moved = d.model_copy(update={"of": places[d.of], "other": other})
-                m = m.model_copy(update={"derive": moved})
+            if m.derive is not None:
+                m = m.model_copy(update={"derive": m.derive.moved(places.__getitem__)})
             found.append(m)
         return found
 
     def _place(self, e: exp.Expr, label: str | None = None) -> int:
         """Where the measure `e` is stands, put there where it was not yet."""
-        e = _open(e)
-        while isinstance(e, exp.Cast) and _numeric(e.to) and not _whole_number(e):
-            e = _open(e.this)
-        if isinstance(e, exp.Coalesce) and [self._constant(x) for x in e.expressions] == [0]:
-            # What a group of no rows shows is the question's to say, not the calculation's.
-            return self._place(e.this, label)
+        e = self._itself(e)
         if (named := self._named(e)) is not None:
             return named
         if _aggregate(e):
             return self._put(self._aggregate(e), label or self.reader._written(e))
-        sign = _SIGNS.get(type(e))
-        if sign is not None and sign in _MADE:
-            below = _open(e.expression)
-            if (
-                sign == "/"
-                and isinstance(below, exp.Nullif)
-                and not self._constant(below.expression)
-            ):
-                below = below.this
-            of, other = self._place(e.this), self._place(below)
-            if self.out[of].derive is None and self.out[other].derive is None:
-                made = Derived(op=_MADE[sign], of=of, other=other)
-                return self._put(Measure(label="", derive=made), label or self.reader._written(e))
-            raise NotComputed(self.reader._written(e))
+        if isinstance(e, exp.Neg) or type(e) in _SIGNS:
+            made = Measure(label="", derive=self._derived(e))
+            return self._put(made, label or self.reader._written(e))
         if isinstance(e, exp.Round):
             raise self.reader._not_a_number(e)
         if isinstance(e, exp.Column) and not self.reader._found(self.reader._path(e) or ""):
@@ -848,6 +832,57 @@ class _Figures:
                 "made of measures before it, each by its label in double quotes"
             )
         raise NotComputed(self.reader._written(e))
+
+    def _itself(self, e: exp.Expr) -> exp.Expr:
+        """`e` with nothing around it that a figure does not say: a cast to a number, and
+        what a group of no rows shows (COALESCE(x, 0)), the question's to say."""
+        while True:
+            e = _open(e)
+            cast = isinstance(e, exp.Cast) and _numeric(e.to) and not _whole_number(e)
+            others = e.expressions if isinstance(e, exp.Coalesce) else []
+            if not cast and [self._constant(x) for x in others] != [0]:
+                return e
+            e = e.this
+
+    def _derived(self, e: exp.Expr) -> Derived:
+        """What `e` makes of measures: of two of them the one operation a spec has for it,
+        else a formula. Two are added so where both are totals or counts, the figures that
+        are added again (definition table I5); the sum of two averages is a formula."""
+        made = self._formula(e)
+        of = made.reads()
+        if not of:
+            raise NotRead(f"{self.reader._written(e)} is computed from no measure")
+        left, right = (x.measure if x is not None else None for x in (made.left, made.right))
+        if left is not None and right is not None and made.op in _MADE:
+            added = {self.out[i].aggregation for i in (left, right)}
+            if made.op != "+" or added <= {"sum", "count"}:
+                return Derived(op=_MADE[made.op], of=left, other=right)
+        return Derived(op="formula", of=of[0], formula=made)
+
+    def _formula(self, e: exp.Expr) -> FigureFormula:
+        """`e` as a formula of the measures that are aggregates, one made of others as what
+        it is made of."""
+        e = self._itself(e)
+        if (number := self._constant(e)) is not None:
+            return FigureFormula(number=number)
+        if isinstance(e, exp.Neg):
+            self.reader.free.add(Decimal(0))
+            return FigureFormula(op="-", left=FigureFormula(number=0), right=self._formula(e.this))
+        if (sign := _SIGNS.get(type(e))) is not None:
+            below = _open(e.expression)
+            if sign == "/" and isinstance(below, exp.Nullif):
+                if self._constant(below.expression) != 0:
+                    raise NotComputed(self.reader._written(e))
+                below = below.this
+            return FigureFormula(op=sign, left=self._formula(e.this), right=self._formula(below))
+        at = self._place(e)
+        derive = self.out[at].derive
+        if derive is None:
+            return FigureFormula(measure=at)
+        if derive.formula is not None:
+            return derive.formula
+        of, other = (FigureFormula(measure=i) for i in (derive.of, derive.other or 0))
+        return FigureFormula(op=_MADE_BY[derive.op], left=of, right=other)
 
     def _constant(self, e: exp.Expr) -> float | None:
         return self.reader._literal(_open(e))

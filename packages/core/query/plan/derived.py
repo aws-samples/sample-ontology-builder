@@ -134,6 +134,7 @@ _ROW_OPS: dict[str, DeriveOp] = {
     "percent_rank": "percent_rank",
     "cume_dist": "cume_dist",
     "ntile": "ntile",
+    "formula": "formula",
 }
 
 
@@ -758,17 +759,18 @@ def _type(d: BoundDerived, types: dict[str, str]) -> str:
 
 
 def _row_figure(spec: BoundSpec, d: BoundDerived, grain: tuple[str, ...]) -> DerivedFigure:
-    """A figure of each answer row: of two others, a share, or a place (an ntile's ties
-    split by the grain's keys)."""
+    """A figure of each answer row: of two others, a share, a place (an ntile's ties
+    split by the grain's keys), or a formula of several (derive.formula)."""
     return DerivedFigure(
         name=f"m{d.index}",
         op=_ROW_OPS[d.op],
         of=f"m{d.of}",
-        other=None if d.op == "share" or d.ranks else f"m{d.other}",
+        other=None if d.op in ("share", "formula") or d.ranks else f"m{d.other}",
         within=within_keys(spec, d),
         lowest=d.lowest if d.ranks else None,
         buckets=d.buckets if d.op == "ntile" else None,
         ties=grain if d.op == "ntile" else (),
+        formula=d.formula,
     )
 
 

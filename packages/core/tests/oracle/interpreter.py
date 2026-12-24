@@ -382,6 +382,16 @@ RANK_OPS = frozenset({"rank", "dense_rank", "percent_rank", "cume_dist", "ntile"
 # them is missing: it is the count it is. A count of a column's values or of its different
 # ones, a figure with a denominator and an average over every row are not covered.
 
+# D47 (definition table derive.formula) A figure computed from several of its group's: each a
+# base one (an aggregate or a metric, over the group's rows, over every row or moved in
+# time), a number, or two of these combined by + - * /, as the formula writes them, each read
+# as a fraction. It has no value where one it reads has none (D6: an empty cell either way),
+# nor where a divisor comes to 0. No figure is added up again over groups, so an average or a
+# count of different subjects is read as any. Refused: a formula of a figure made of others
+# (it is written of what that is made of), or of a text, a day or a time. With no order asked
+# the rows are first by it, as by a figure of two; an inner query's is read outside as a
+# number (D20).
+
 # DIAGNOSIS ONLY. Named departures from the definitions above, each the reading of a
 # known compiler defect, passed as `interpret(..., readings=...)`. The verdict never
 # passes any (no module state): causes.py passes one or two at a time to name the root
@@ -1387,7 +1397,7 @@ def _with_trees(spec: QuerySpec) -> QuerySpec:
         *([spec.sort.measure] if spec.sort else []),
         *([spec.top_per_group.measure] if spec.top_per_group else []),
         *(x for c in spec.compare for x in (c.measure, c.other) if x is not None),
-        *(x for m in spec.measures if m.derive for x in (m.derive.of, m.derive.other)),
+        *(x for m in spec.measures if m.derive for x in _derived_from(m.derive)),
         *(
             x
             for m in spec.measures
@@ -4291,9 +4301,9 @@ def over_answer(ctx: Context) -> Answer:
         raise Undefined("over.measures", "an inner query of no figure")
     for m in over.measures:
         # D20 by over.inner_cut: the inner query is a question of its own, one row of each
-        # subject read along no time: a figure of two of the subject's, or a share.
+        # subject read along no time: a figure made of the subject's own, or a share.
         if m.derive is not None and not (
-            of_two(m.derive) or m.derive.op == "share" or m.derive.op in RANK_OPS
+            of_its_group(m.derive) or m.derive.op == "share" or m.derive.op in RANK_OPS
         ):
             raise Undefined("over.inner_along", m.label)
         if m.overall is not None:
@@ -4315,7 +4325,7 @@ def over_answer(ctx: Context) -> Answer:
         raise uncovered("over.outer_figure")
     if any(
         m.derive
-        and not of_two(m.derive)
+        and not of_its_group(m.derive)
         and m.derive.op not in ("running_total", "share", *RANK_OPS)
         for m in spec.measures
     ):
@@ -4583,10 +4593,23 @@ def _counted_rows(data: Data, over: contract.InnerQuery) -> dict[str, list[tuple
     return {**rows, table: kept}
 
 
-def of_two(d) -> bool:
-    """A figure made of two others of the same group: their difference, sum, ratio or
-    change from one to the other."""
-    return d.op in ("difference", "sum", "ratio") or (d.op == "change_rate" and d.other is not None)
+def of_its_group(d) -> bool:
+    """A figure made of others of the same group: two's difference, sum, ratio or change
+    from one to the other, or a formula of several (D47)."""
+    return d.op in ("difference", "sum", "ratio", "formula") or (
+        d.op == "change_rate" and d.other is not None
+    )
+
+
+def _derived_from(d) -> list[int | None]:
+    """The places of the figures one made of others reads (D47: each its formula names)."""
+
+    def named(e) -> list[int | None]:
+        if e.measure is not None:
+            return [e.measure]
+        return [] if e.op is None else [*named(e.left), *named(e.right)]
+
+    return named(d.formula) if d.op == "formula" else [d.of, d.other]
 
 
 def _columns_named(x: Any) -> list[tuple[str | None, str]]:
@@ -4690,7 +4713,7 @@ def _refuse_overall(spec: QuerySpec) -> None:
             raise Undefined("overall.ranked", spec.measures[ref].label)
     for m in spec.measures:
         d = m.derive
-        if d is None or of_two(d):
+        if d is None or of_its_group(d):
             continue
         if d.of in beside or d.other in beside:
             raise Undefined("overall.along", m.label)
@@ -5415,6 +5438,13 @@ def _check_derived(
     if op in RANK_OPS:
         _check_placed(data, spec, resolved, d)
         return
+    if op == "formula":
+        for ref in _derived_from(d.derive):
+            if ref is None or ref >= len(resolved) or not isinstance(resolved[ref], Figure):
+                raise Undefined("derive.of", f"{d.label}: a formula of the figure at {ref}")
+            if (kind := _figure_kind(data, resolved[ref])) != "number":
+                raise Undefined("derive.formula_kind", f"{resolved[ref].label}: {kind}")
+        return
     for ref in (of, other):
         if ref is not None and not (0 <= ref < len(resolved)):
             raise Undefined("derive.index", str(ref))
@@ -5581,6 +5611,24 @@ def _place(d: DerivedFigure, values: dict[tuple, list[Any]], keys: dict[tuple, b
         values[key][d.index] = _either(readings[0][key], readings[1][key])
 
 
+def _formula_value(e, figure) -> float | None:
+    """D47: a formula of one group's figures, `figure` each one's number by its place."""
+    if e.measure is not None:
+        return figure(e.measure)
+    if e.number is not None:
+        return float(e.number)
+    a, b = _formula_value(e.left, figure), _formula_value(e.right, figure)
+    if a is None or b is None:
+        return None
+    if e.op == "+":
+        return a + b
+    if e.op == "-":
+        return a - b
+    if e.op == "*":
+        return a * b
+    return None if b == 0 else a / b
+
+
 def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, zero: bool):
     """A derived figure in one group, with an empty cell read as 0 (zero) or NULL."""
     op, of, other = d.derive.op, d.derive.of, d.derive.other
@@ -5590,6 +5638,8 @@ def _derived_value(d, values, key, required, t_i, grain, series, covers, ctx, ze
 
     here = values[key]
     v = here[of]
+    if op == "formula":
+        return _formula_value(d.derive.formula, lambda at: num(here[at]))
     if op in ("difference", "sum", "ratio") or (op == "change_rate" and other is not None):
         a, b = num(v), num(here[other])
         if a is None or b is None:
@@ -6058,14 +6108,15 @@ def _cut(
 
 
 def _made_ranks(spec: QuerySpec) -> int:
-    """Definition table order.asked, no order asked: the rows are first by the figure two
+    """Definition table order.asked, no order asked: the rows are first by the figure other
     measures make (the first derived one of two, not read along time: a ratio, a
-    difference), else by the first measure."""
+    difference; or of a formula, D47), else by the first measure."""
     for i, m in enumerate(spec.measures):
         d = m.derive
-        if d is None or d.other is None or d.op in READ_BACK_OPS or d.op == "running_total":
+        if d is None or d.op in READ_BACK_OPS or d.op == "running_total":
             continue
-        return i
+        if d.other is not None or d.op == "formula":
+            return i
     # D34: never by a figure over every row, the same in every group.
     return next((i for i, m in enumerate(spec.measures) if m.overall is None), 0)
 

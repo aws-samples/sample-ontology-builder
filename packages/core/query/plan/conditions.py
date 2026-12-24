@@ -171,13 +171,7 @@ def labels_checked(spec: QuerySpec) -> None:
         *([spec.sort.measure] if spec.sort else []),
         *([spec.top_per_group.measure] if spec.top_per_group else []),
         *(x for c in spec.compare for x in (c.measure, c.other) if x is not None),
-        *(
-            x
-            for m in spec.measures
-            if m.derive is not None
-            for x in (m.derive.of, m.derive.other)
-            if x is not None
-        ),
+        *(x for m in spec.measures if m.derive is not None for x in m.derive.reads()),
         *(
             x
             for m in spec.measures

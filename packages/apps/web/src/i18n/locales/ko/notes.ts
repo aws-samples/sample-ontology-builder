@@ -120,6 +120,7 @@ export default {
       '{{measure}}: {{per}} 값이 없는 행은 어느 대상의 행도 아니라 간격을 세지 않았습니다.',
     between: '{{measure}}: {{between}}를 행마다 계산했습니다.',
     expression: '{{measure}}: 행마다 {{formula}}을(를) 계산해 집계했습니다.',
+    formula: '{{measure}}: 집계한 수치로 {{formula}}을(를) 계산했습니다.',
     overall: '{{measure}}: 그룹마다가 아니라 질문의 모든 행으로 센 값입니다.',
     overall_within: '{{measure}}: 그룹마다가 아니라 {{within}}마다 그 모든 행으로 센 값입니다.',
   },

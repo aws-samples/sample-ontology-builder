@@ -453,7 +453,7 @@ def _figures(level: QuerySpec | InnerQuery, *places: int | None) -> set[int]:
         if derived is None:
             found.add(i)
         else:
-            left += [j for j in (derived.of, derived.other) if j is not None]
+            left += derived.reads()
     return found
 
 

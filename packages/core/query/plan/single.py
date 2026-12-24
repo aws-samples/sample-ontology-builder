@@ -1311,7 +1311,14 @@ def unranked(spec: BoundSpec) -> int | None:
     """With no order asked, the figure the rows are first by when the others make it: the
     first derived figure made of two measures in the answer's own buckets (a ratio, a
     difference; never one read along time, nor a share, which orders as its one measure
-    or within its groups), its place among the measures. None: the first measure ranks
-    (ordered). A figure made of the measures is the answer's final one, the others its
-    inputs (2026-12-05: a ratio's rows were shown by its numerator's order)."""
-    return next((d.index for d in spec.derived if d.other is not None and not d.along_time), None)
+    or within its groups) or by a formula of them, its place among the measures. None: the
+    first measure ranks (ordered). A figure made of the measures is the answer's final one,
+    the others its inputs (2026-12-05: a ratio's rows were shown by its numerator's order)."""
+    return next(
+        (
+            d.index
+            for d in spec.derived
+            if (d.other is not None or d.formula is not None) and not d.along_time
+        ),
+        None,
+    )

@@ -30,6 +30,10 @@ test_trino_conformance.py):
   as the other; DuckDB's does not: json_text.json_read guards both, so either reads alike.)
 - format is Java's printf on Trino (format('%.14e', x), query/exact_numbers.py): DuckDB's
   format is another syntax, its printf the same.
+- A text in exponents cast to a DECIMAL rounds as the number it writes on Trino: DuckDB 1.5
+  rounds one below a tenth of the last place by its first digit ('6.5e-05' to two places is
+  0.01). It is read at the most places the digits before the point leave room for, which
+  holds every digit such a text writes, then rounded.
 
 Differences our SQL does not reach (integer division: every division has a DOUBLE
 operand; a month SEQUENCE from a month's end: calendars start on a bucket's first day;
@@ -96,6 +100,16 @@ def _rewrite(node: exp.Expression) -> exp.Expression:
         return sqlglot.parse_one(_great_circle(node.this, node.expression), read="duckdb")
     if isinstance(node, exp.Format):
         return exp.Anonymous(this="PRINTF", expressions=[node.this, *node.expressions])
+    if (
+        isinstance(node, exp.Cast)
+        and node.to.is_type("DECIMAL")
+        and isinstance(node.this, exp.Anonymous)
+        and node.this.name.upper() == "PRINTF"
+    ):
+        # At most 15 - places digits stand before the point (exact_numbers.decimal_round).
+        places = int(node.to.expressions[1].name)
+        finer = exp.DataType.build(f"DECIMAL(38, {38 - (15 - places)})", dialect="duckdb")
+        return exp.Cast(this=exp.Cast(this=node.this, to=finer), to=node.to)
     if isinstance(node, exp.ApproxQuantile):
         value, quantile = node.this.sql("duckdb"), node.args["quantile"].sql("duckdb")
         # The value at 0-based rank floor(p * n), never past the last.

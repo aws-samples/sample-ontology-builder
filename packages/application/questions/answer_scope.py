@@ -598,6 +598,7 @@ COMPUTED_NOTES = frozenset(
         "measure.gap_no_subject",
         "measure.between",
         "measure.expression",
+        "measure.formula",
         "measure.when_missing",
         "measure.overall",
         "measure.overall_within",

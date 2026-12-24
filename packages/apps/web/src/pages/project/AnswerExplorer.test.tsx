@@ -381,6 +381,60 @@ test('derived values show their recorded operands instead of inventing a source 
   expect(derivation).toHaveTextContent('응답 비율');
 });
 
+test('a figure of a formula shows each measure it is computed from once', async () => {
+  const measure = (label: string) => ({
+    metric: null,
+    table: 'db.customer',
+    label,
+    divide_by: null,
+  });
+  const calculated = {
+    ...question,
+    answer: {
+      ...question.answer!,
+      columns: ['응답 수', '전체 수', '만점 수', '점수'],
+      rows: [['10', '20', '5', '75']],
+      spec: {
+        ...question.answer!.spec!,
+        dimensions: [],
+        measures: [
+          measure('응답 수'),
+          measure('전체 수'),
+          measure('만점 수'),
+          {
+            metric: null,
+            label: '점수',
+            divide_by: null,
+            // (응답 수 + 만점 수) / 전체 수 * 100 + 0 * 응답 수
+            derive: {
+              op: 'formula' as const,
+              of: 0,
+              formula: {
+                op: '+' as const,
+                left: {
+                  op: '*' as const,
+                  left: {
+                    op: '/' as const,
+                    left: { op: '+' as const, left: { measure: 0 }, right: { measure: 2 } },
+                    right: { measure: 1 },
+                  },
+                  right: { number: 100 },
+                },
+                right: { op: '*' as const, left: { number: 0 }, right: { measure: 0 } },
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
+  render(<AnswerExplorer open question={calculated} snapshot={snapshot} onClose={() => {}} />);
+  await userEvent.click(screen.getByText('계산된 지표'));
+  const derivation = screen.getByLabelText('계산된 지표');
+  expect(derivation).toHaveTextContent('응답 수 · 만점 수 · 전체 수');
+  expect(derivation).toHaveTextContent('→ 계산식 →');
+});
+
 test('a small grouped result explains the recorded source and keeps the model one tool away', () => {
   const { container } = render(
     <AnswerExplorer open question={question} snapshot={snapshot} onClose={() => {}} />,

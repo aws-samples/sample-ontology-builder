@@ -16,10 +16,12 @@ from core.query.plan.bound import (
     BoundColumn,
     BoundCondition,
     BoundExpression,
+    BoundFigure,
     BoundMapped,
     BoundNumber,
     BoundPredicate,
     BoundSquareRoot,
+    FigureOperand,
 )
 from core.query.plan.errors import PlanBug, Unsupported
 from core.query.plan.expression import case_kind, numbers_kind
@@ -33,6 +35,7 @@ from core.sqltree import (
     string,
     text_day,
 )
+from core.sqltree import column as col
 
 _NUMERIC = ("tinyint", "smallint", "int", "integer", "bigint", "float", "real", "double", "decimal")
 
@@ -402,6 +405,21 @@ def expression_sql(
     right = expression_sql(ref, e.right, condition)
     if e.op == "/":
         return fragment("CAST(:a AS DOUBLE) / nullif(CAST(:b AS DOUBLE), 0)", a=left, b=right)
+    made = {"+": exp.Add, "-": exp.Sub, "*": exp.Mul}[e.op]
+    return exp.paren(made(this=left, expression=right), copy=False)
+
+
+def formula_sql(e: FigureOperand) -> exp.Expr:
+    """Definition table derive.formula on a group: each figure and each number a DOUBLE, + - *
+    and / of them, a quotient NULL where its divisor is 0, and no value where a figure the
+    formula reads has none (every operation of a NULL is one)."""
+    if isinstance(e, BoundFigure):
+        return cast(col(None, f"m{e.measure}"), "DOUBLE")
+    if isinstance(e, BoundNumber):
+        return cast(_exact_literal(e.value, numbers_kind([e.value])[1]), "DOUBLE")
+    left, right = formula_sql(e.left), formula_sql(e.right)
+    if e.op == "/":
+        return exp.paren(fragment(":a / nullif(:b, 0)", a=left, b=right), copy=False)
     made = {"+": exp.Add, "-": exp.Sub, "*": exp.Mul}[e.op]
     return exp.paren(made(this=left, expression=right), copy=False)
 

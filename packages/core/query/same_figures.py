@@ -29,6 +29,7 @@ from core.query.spec import (
     ConditionTree,
     DatePoint,
     Expression,
+    FigureFormula,
     Mapped,
     Measure,
     NumbersCompared,
@@ -290,10 +291,29 @@ def _paired(held: Value, value: Value) -> tuple[Any, Any]:
     return (a, b) if a is not None and b is not None else (str(held), str(value))
 
 
+def _computed(e: FigureFormula, figure: Callable[[int], float | None]) -> float | None:
+    """Definition table derive.formula, on the figures of one group."""
+    if e.measure is not None:
+        return figure(e.measure)
+    if e.number is not None:
+        return e.number
+    assert e.left is not None and e.right is not None
+    a, b = _computed(e.left, figure), _computed(e.right, figure)
+    if a is None or b is None:
+        return None
+    if e.op == "/":
+        return None if b == 0 else a / b
+    return a * b if e.op == "*" else a + b if e.op == "+" else a - b
+
+
 def _figure(measures: Sequence[Measure], at: int, rows: _Rows) -> float | None:
     m = measures[at]
     if m.derive is not None:
         d = m.derive
+        if d.formula is not None:
+            if not all(i < at for i in d.reads()):
+                raise Uncomputed("order")
+            return _computed(d.formula, lambda i: _figure(measures, i, rows))
         if d.op not in ("ratio", "sum", "difference") or d.other is None:
             raise Uncomputed(d.op)
         if not (0 <= d.of < at and 0 <= d.other < at):

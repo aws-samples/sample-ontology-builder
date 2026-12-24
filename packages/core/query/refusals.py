@@ -120,6 +120,9 @@ PLAN = {
     "derive.fields": (
         "{measure}: 파생 값에는 {fields}을(를) 쓰지 않습니다. 파생하는 측정값(of)에 적으세요."
     ),
+    "derive.formula_kind": (
+        "{measure}: 수치끼리의 식은 수로만 계산합니다. {of}은(는) {kind} 값입니다."
+    ),
     "derive.no_time": (
         "{measure}: 누적·이동 평균·직전 값은 일·주·월 같은 시간 기준이 있어야 합니다."
     ),

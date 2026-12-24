@@ -21142,7 +21142,8 @@
        "dense_rank",
        "percent_rank",
        "cume_dist",
-       "ntile"
+       "ntile",
+       "formula"
       ],
       "title": "Op",
       "description": "difference: of - other · sum: of + other · ratio: of / other · change_rate: (of - other) / other, other가 없으면 시간 기준의 직전 행 대비 · share: 전체(또는 within 그룹) 합계 중 비중 · running_total: 시간 순 누적 합계 · moving_average: 시간 순 이동 평균(periods개) · previous: 시간 순 직전 행의 값 · 다음 다섯은 행마다 of 값이 모든 행(within이면 그 그룹의 행) 사이에 놓이는 자리, of 값이 없는 행은 자리도 없고 세지도 않는다: rank: 순위, 같은 값은 같은 순위이고 다음 순위는 건너뜀(1, 1, 3) · dense_rank: 순위, 같은 값은 같은 순위이고 건너뛰지 않음(1, 1, 2) · percent_rank: (rank - 1) / (행 수 - 1), 0~1 · cume_dist: 그 값까지(같은 값 포함) 오는 행의 비율, 0~1 · ntile: buckets개 칸 중 몇 번째 칸(1부터), 행 수가 나누어떨어지지 않으면 앞 칸부터 한 행씩 더 들고, 같은 값도 칸이 갈릴 수 있다"
@@ -21213,6 +21214,16 @@
       ],
       "title": "Buckets",
       "description": "ntile의 칸 수 (사분위 4, 십분위 10)"
+     },
+     "formula": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FigureFormula"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "type": "object",
@@ -25093,6 +25104,74 @@
     ],
     "title": "Figure",
     "description": "A picture on the page, as the model reads it: what it shows and what it says."
+   },
+   "FigureFormula": {
+    "properties": {
+     "measure": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "minimum": 0.0
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Measure"
+     },
+     "number": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Number"
+     },
+     "op": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "+",
+         "-",
+         "*",
+         "/"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Op"
+     },
+     "left": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FigureFormula"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "right": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/FigureFormula"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "title": "FigureFormula",
+    "description": "A number computed on each answer row from its aggregated figures (definition table\nderive.formula): a measure's figure by its place, a number, or two formulas combined by\n`op`. Exactly one of them. For a figure that no one operation of `Derived` makes: a rate\ntimes 100, the mean of two averages, three rates added with their weights."
    },
    "FileConfig": {
     "properties": {

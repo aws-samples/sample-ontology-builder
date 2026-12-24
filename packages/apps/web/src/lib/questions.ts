@@ -24,13 +24,33 @@ export type Derived = {
     | 'dense_rank'
     | 'percent_rank'
     | 'cume_dist'
-    | 'ntile';
+    | 'ntile'
+    | 'formula';
   of: number;
   other?: number | null;
   within?: number | null;
   lowest?: boolean | null;
   buckets?: number | null;
+  /** What `formula` computes, of which `of` is the first measure read. */
+  formula?: FigureFormula | null;
 };
+/** A measure by its place, a number, or two of these combined. */
+export type FigureFormula = {
+  measure?: number | null;
+  number?: number | null;
+  op?: '+' | '-' | '*' | '/' | null;
+  left?: FigureFormula | null;
+  right?: FigureFormula | null;
+};
+/** The places of the measures a derived one is made of, each once, in the order it reads them. */
+export function measuresOf(derived: Derived): number[] {
+  const read = (node?: FigureFormula | null): number[] =>
+    !node ? [] : node.measure != null ? [node.measure] : [...read(node.left), ...read(node.right)];
+  const places = derived.formula
+    ? read(derived.formula)
+    : [derived.of, ...(derived.other != null ? [derived.other] : [])];
+  return [...new Set(places)];
+}
 export type Measure = {
   metric: string | null;
   label: string;

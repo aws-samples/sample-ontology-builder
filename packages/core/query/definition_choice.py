@@ -1243,9 +1243,8 @@ def _figure_reads(
     if metric is not None and metric.target_column:
         found.add((metric.table, metric.target_column))
     if m.derive is not None:
-        for other in (m.derive.of, m.derive.other):
-            if other is not None:
-                found |= _figure_reads(snapshot, measures, other, seen | {at})
+        for other in m.derive.reads():
+            found |= _figure_reads(snapshot, measures, other, seen | {at})
     return found
 
 

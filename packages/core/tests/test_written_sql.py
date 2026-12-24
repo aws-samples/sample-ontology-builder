@@ -264,6 +264,27 @@ def test_a_value_is_the_one_its_column_holds():
         ("MAX(checks.heat) - MIN(checks.heat)", None),
         ("SUM(checks.heat) + SUM(checks.noise)", None),
         ("COALESCE(SUM(checks.heat), 0)", None),
+        # More than one operation, or a number among the figures: a formula of them.
+        (
+            "100.0 * COUNT(*) FILTER (WHERE checks.passed) / NULLIF(COUNT(checks.*), 0)",
+            "100.0 * COUNT(*) FILTER (WHERE checks.passed) / NULLIF(COUNT(*), 0)",
+        ),
+        ("(AVG(checks.heat) + AVG(checks.noise)) / 2", None),
+        ("AVG(checks.heat) + AVG(checks.noise)", None),
+        ("SUM(checks.heat) + MAX(checks.noise)", None),
+        ("AVG(checks.heat) * 0.5 + AVG(checks.noise) * 0.3 - MAX(checks.turns) * 0.2", None),
+        (
+            "SUM(checks.heat) / (SUM(checks.noise) - SUM(checks.noise))",
+            "SUM(checks.heat) / NULLIF(SUM(checks.noise) - SUM(checks.noise), 0)",
+        ),
+        ("-SUM(checks.heat)", None),
+        ("SUM(checks.heat) * -2", None),
+        ("COALESCE(SUM(checks.heat), 0) * CAST(COUNT(checks.noise) AS DOUBLE)", None),
+        ("AVG(checks.heat * 2) - 1", None),
+        (
+            "(MAX(checks.heat) - MIN(checks.heat)) / (MAX(checks.noise) - MIN(checks.noise))",
+            None,
+        ),
     ],
 )
 def test_an_aggregate_is_what_the_sql_gives(sql, as_run):
@@ -292,6 +313,59 @@ def test_a_measure_is_made_of_those_before_it_by_their_names():
         [("Heat", "SUM(checks.heat)"), ("n", 'SUM(checks.heat) / "Heat"')]
     )
     assert (len(again), again[1].derive.of, again[1].derive.other) == (2, 0, 0)
+
+
+def test_two_measures_and_one_operation_are_the_figure_a_spec_has_for_it():
+    """A total or a count added to another is a sum; an average is no figure to add up, so
+    adding one is a formula, as a number beside a measure and a second operation are."""
+    made = {
+        "SUM(checks.heat) / COUNT(checks.*)": "ratio",
+        "MAX(checks.heat) - AVG(checks.heat)": "difference",
+        "SUM(checks.heat) + COUNT(checks.*)": "sum",
+        "AVG(checks.heat) + SUM(checks.heat)": "formula",
+        "SUM(checks.heat) * COUNT(checks.*)": "formula",
+        "SUM(checks.heat) / 2": "formula",
+        "SUM(checks.heat) / COUNT(checks.*) * 100": "formula",
+    }
+    read = {sql: Reader(PLANT).figures([("n", sql)])[-1].derive for sql in made}
+    assert {sql: d.op for sql, d in read.items()} == made
+    assert {(d.op == "formula", d.formula is not None) for d in read.values()} == {
+        (True, True),
+        (False, False),
+    }
+
+
+def test_a_measure_made_of_one_made_of_others_is_a_formula_of_what_they_are():
+    """By its label or written again, a measure before it stands for what it computes."""
+    written = [
+        ("Passed", "COUNT(*) FILTER (WHERE checks.passed)"),
+        ("Checks (n)", "COUNT(checks.*)"),
+        ("Pass rate", '"Passed" / "Checks (n)"'),
+        ("Noise", "AVG(checks.noise)"),
+        ("Score", '"Pass rate" * 100 - "Noise"'),
+        ("Twice", '("Score" + "Pass rate") * 2'),
+    ]
+    measures = Reader(PLANT).figures(written)
+    # The rate and the score are made of the counts and the average, which are all that is read.
+    assert [m.label for m in measures] == ["Passed", "Checks (n)", "Noise", "Twice"]
+    twice = measures[-1].derive
+    assert (twice.of, twice.reads()) == (0, (0, 1, 2))
+    [row] = run(PLANT, QuerySpec(answerable=True, measures=measures), ROWS)
+    rate = row[0] / row[1]
+    assert row[-1] == pytest.approx((rate * 100 - row[2] + rate) * 2)
+    # The numbers written are kept as they are written, to be held to the words.
+    reader = Reader(PLANT)
+    reader.figures(written)
+    assert {float(x) for x in reader.numbers} == {100.0, 2.0}
+
+
+def test_a_figure_of_no_measure_and_a_divisor_made_none_by_another_number():
+    with pytest.raises(NotRead, match="from no measure"):
+        Reader(PLANT).figures([("n", "2 * 3 + 1")])
+    # NULLIF(x, 0) is the division's own rule; no value where x is 5 is another figure.
+    for below in ("NULLIF(SUM(checks.noise), 5)", "NULLIF(COUNT(checks.*), SUM(checks.turns))"):
+        with pytest.raises(NotComputed):
+            Reader(PLANT).figures([("n", f"SUM(checks.heat) / {below}")])
 
 
 def test_the_rows_an_aggregate_is_of_are_those_each_other_table_is_reached_from():

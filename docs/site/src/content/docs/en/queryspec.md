@@ -55,7 +55,7 @@ Which engine writes the spec is a deploy setting, `KNORIA_SPEC_ENGINE`. With the
 | Object | Main fields | Values |
 |--------|-------------|--------|
 | `Measure` | `metric` (a published metric), or `aggregation` with its `table` and `column`; `label`, the display name | Aggregations: `sum`, `count`, `count_distinct`, `avg`, `min`, `max`, `median`, `p90`, `p95`, `p99`, `first`, `last`, `list`. `column` is `null` for a row count |
-| `Measure.derive` | `op`, `of`, `other`, `within`, `periods` | Operations: `difference`, `sum`, `ratio`, `change_rate`, `share`, `running_total`, `moving_average`, `previous`, `rank`, `dense_rank`, `percent_rank`, `cume_dist`, `ntile` |
+| `Measure.derive` | `op`, `of`, `other`, `within`, `periods`, `formula` | Operations: `difference`, `sum`, `ratio`, `change_rate`, `share`, `running_total`, `moving_average`, `previous`, `rank`, `dense_rank`, `percent_rank`, `cume_dist`, `ntile`, `formula`. The last one computes a figure from several others and from numbers (a rate times 100, two averages over 2). Only code writes it, for a definition a document gives, and it is left out of the schema the model sees |
 | `Measure`, other | `filters`, `expression`, `divide_by`, `period_shift`, `decimals`, `when_missing` | In that order: the figure's own conditions, a number computed on each row, a ratio's denominator metric, the same figure one period back (`previous`, `year_ago`), the decimal places shown, and `unknown` where a document or the question says that the figure is unknown while a row it counts has no value (such a row is otherwise left out) |
 | `Dimension` | `table`, `column`, `label`, `via`, `time_grain`, `bins`, `fill` | `time_grain` is `day`, `week`, `month` or `year`. `fill` is set to show the time buckets with no rows too, filled with 0. On a breakdown that is not by time it shows every registered item, one with no rows too: counts and sums 0, averages and ratios empty |
 | `Condition` | `table`, `column`, `op`, `value`, `via` | Operators: `=`, `!=`, `in`, `not in`, `>`, `>=`, `<`, `<=`, `between`, `like`, `not like`, `is null`, `is not null` |
@@ -72,7 +72,7 @@ Which engine writes the spec is a deploy setting, `KNORIA_SPEC_ENGINE`. With the
 | `top_per_group.n` | 1 to 100 |
 | Join ids in one `via` | 32 |
 | Condition tree | 32 nodes, and groups nested 4 deep. Past either limit the compiler refuses with `condition.too_many` or `condition.too_deep`: each limit has its own code, so that the model is told which one it exceeded |
-| Number computed on a row (one expression) | 64 nodes |
+| Number computed on a row (one expression), and figure computed from others (one formula) | 64 nodes |
 | Branches of a case (an expression that picks a different number by condition) or of labels | 16 |
 | Funnel steps | 2 to 10 |
 

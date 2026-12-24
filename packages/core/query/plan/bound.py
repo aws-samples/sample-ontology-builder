@@ -49,6 +49,7 @@ DerivedOp = Literal[
     "percent_rank",
     "cume_dist",
     "ntile",
+    "formula",
 ]
 CompareOp = Literal["=", "!=", ">", ">=", "<", "<="]
 
@@ -523,11 +524,33 @@ class BoundWindow:
 
 
 @dataclass(frozen=True)
+class BoundFigure:
+    """A figure of the group a formula of them reads, by its measure's place."""
+
+    measure: int
+
+
+@dataclass(frozen=True)
+class BoundFormula:
+    """Two of a group's figures, numbers or formulas of them combined (definition table
+    derive.formula): a DOUBLE of DOUBLEs, of no value where a figure it reads has none or a
+    divisor is 0."""
+
+    op: Literal["+", "-", "*", "/"]
+    left: FigureOperand
+    right: FigureOperand
+
+
+FigureOperand = BoundFigure | BoundNumber | BoundFormula
+
+
+@dataclass(frozen=True)
 class BoundDerived:
     """A figure made from the aggregated ones: `of` and `other` are the places of base
     measures among the spec's (a place's figure, definition table derive.rank: of any
     figure not itself a place), `within` a dimension's; a place's direction (`lowest`)
-    and an ntile's buckets."""
+    and an ntile's buckets; a formula of several base measures (`formula`, whose first is
+    `of`)."""
 
     index: int
     label: str
@@ -539,6 +562,7 @@ class BoundDerived:
     source: SpecPath
     lowest: bool | None = None
     buckets: int | None = None
+    formula: FigureOperand | None = None
 
     @property
     def ranks(self) -> bool:

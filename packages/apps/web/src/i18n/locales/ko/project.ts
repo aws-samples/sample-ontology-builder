@@ -930,6 +930,7 @@ export default {
       percent_rank: '백분위 순위',
       cume_dist: '누적 비율',
       ntile: '구간',
+      formula: '계산식',
     },
     loadingDefinitions: '답변 당시의 정의를 불러오는 중…',
     exploreEvidence: '답변과 문서 근거 보기',

@@ -1052,8 +1052,9 @@ def changes_meaning(n: Part) -> bool:
         )
     if isinstance(n, Derive):
         # A place among the rows (definition table derive.rank): which rows it is among, in
-        # which direction, and how ties are placed, said.
-        return any(f.places for f in n.figures)
+        # which direction, and how ties are placed, said. A figure of a formula
+        # (derive.formula): what it is computed as.
+        return any(f.places or f.formula is not None for f in n.figures)
     return isinstance(n, Rank | Keep | Labelled | Meet | Roster | Beside)
 
 

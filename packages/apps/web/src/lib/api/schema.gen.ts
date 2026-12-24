@@ -7051,7 +7051,7 @@ export interface components {
              * @description difference: of - other · sum: of + other · ratio: of / other · change_rate: (of - other) / other, other가 없으면 시간 기준의 직전 행 대비 · share: 전체(또는 within 그룹) 합계 중 비중 · running_total: 시간 순 누적 합계 · moving_average: 시간 순 이동 평균(periods개) · previous: 시간 순 직전 행의 값 · 다음 다섯은 행마다 of 값이 모든 행(within이면 그 그룹의 행) 사이에 놓이는 자리, of 값이 없는 행은 자리도 없고 세지도 않는다: rank: 순위, 같은 값은 같은 순위이고 다음 순위는 건너뜀(1, 1, 3) · dense_rank: 순위, 같은 값은 같은 순위이고 건너뛰지 않음(1, 1, 2) · percent_rank: (rank - 1) / (행 수 - 1), 0~1 · cume_dist: 그 값까지(같은 값 포함) 오는 행의 비율, 0~1 · ntile: buckets개 칸 중 몇 번째 칸(1부터), 행 수가 나누어떨어지지 않으면 앞 칸부터 한 행씩 더 들고, 같은 값도 칸이 갈릴 수 있다
              * @enum {string}
              */
-            op: "difference" | "sum" | "ratio" | "change_rate" | "share" | "running_total" | "moving_average" | "previous" | "rank" | "dense_rank" | "percent_rank" | "cume_dist" | "ntile";
+            op: "difference" | "sum" | "ratio" | "change_rate" | "share" | "running_total" | "moving_average" | "previous" | "rank" | "dense_rank" | "percent_rank" | "cume_dist" | "ntile" | "formula";
             /**
              * Of
              * @description measures의 순서(0부터), 파생이 아닌 측정값. rank·dense_rank·percent_rank·cume_dist·ntile은 그 밖의 파생 측정값도 된다
@@ -7082,6 +7082,7 @@ export interface components {
              * @description ntile의 칸 수 (사분위 4, 십분위 10)
              */
             buckets?: number | null;
+            formula?: components["schemas"]["FigureFormula"] | null;
         };
         /** Diagnosis */
         Diagnosis: {
@@ -9056,6 +9057,23 @@ export interface components {
              */
             facts: string[];
             box?: components["schemas"]["Box"] | null;
+        };
+        /**
+         * FigureFormula
+         * @description A number computed on each answer row from its aggregated figures (definition table
+         *     derive.formula): a measure's figure by its place, a number, or two formulas combined by
+         *     `op`. Exactly one of them. For a figure that no one operation of `Derived` makes: a rate
+         *     times 100, the mean of two averages, three rates added with their weights.
+         */
+        FigureFormula: {
+            /** Measure */
+            measure?: number | null;
+            /** Number */
+            number?: number | null;
+            /** Op */
+            op?: ("+" | "-" | "*" | "/") | null;
+            left?: components["schemas"]["FigureFormula"] | null;
+            right?: components["schemas"]["FigureFormula"] | null;
         };
         /**
          * FileConfig

@@ -24,6 +24,7 @@ from oracle.generator import (
     DAY_SENSE_KINDS,
     DECIMALS_KINDS,
     EXPRESSION_KINDS,
+    FORMULA_KINDS,
     INNER_KINDS,
     JOIN_DAY_KINDS,
     LIST_KINDS,
@@ -48,6 +49,7 @@ from oracle.generator import (
     decimals_example,
     expression_example,
     first_value_over_example,
+    formula_example,
     identity_example,
     inner_example,
     joined_day_example,
@@ -701,6 +703,32 @@ def test_each_group_s_place_among_the_groups_answers_as_the_interpreter_counts(k
     n = max(200, N // 10)
     for i in range(n):
         ex = rank_example(RandomChooser(SEED * 1_000_003 + i), kind)
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
+        kinds[out.kind] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned", "unsupported"):
+            wrong.append((i, out.kind, out.detail[:200]))
+        elif kind == "refused" and out.refusal.split(":")[0] != out.undefined:
+            wrong.append((i, "refused_apart", f"{out.refusal[:80]} != {out.undefined}"))
+    print(kind, dict(kinds))
+    if kind == "refused":
+        assert kinds["refused_both"] == n, dict(kinds)
+    else:
+        assert kinds["match"] >= max(DRAWN_AT_LEAST, n // 2), dict(kinds)
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("kind", FORMULA_KINDS)
+def test_a_figure_computed_from_others_by_a_formula_answers_as_the_interpreter_counts(kind):
+    """Definition table derive.formula (D47): one to three of a group's figures, of one table or
+    two, over a calendar, moved in time or over every row, computed by a formula with numbers
+    beside them, of no value where one it reads has none or a divisor is 0; cut, kept,
+    labelled and placed by it, first by it when no order is asked, inside an inner query or
+    outside one; each of its refusals refused by both, by the same code."""
+    kinds: Counter = Counter()
+    wrong = []
+    n = max(200, N // 10)
+    for i in range(n):
+        ex = formula_example(RandomChooser(SEED * 1_000_003 + i), kind)
         out = differ(ex.world.snapshot, ex.spec, ex.world.rows)
         kinds[out.kind] += 1
         if out.kind in ("mismatch", "compiled_undefined", "crash", "unplanned", "unsupported"):

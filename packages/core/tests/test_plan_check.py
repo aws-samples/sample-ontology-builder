@@ -96,6 +96,7 @@ from test_plan_entered import KNOWN as STICKY
 from test_plan_entered import USERS, _with_metrics, churned, entries_beside, metric_spec
 from test_plan_entered import spec as sticky_spec
 from test_plan_expression import expression_refused
+from test_plan_formula import formula_refused
 from test_plan_join_snapshot_day import DAY_BY_DAY as JOINED_STATE_ASKED
 from test_plan_join_snapshot_day import UNALIGNED as JOINED_NOT_BY_DAY
 from test_plan_near import near_refused
@@ -1477,6 +1478,8 @@ def plan_refusals() -> set[str]:
         *(_refusal(s, k) for s, k in conditions_refused()),
         # Each group's place among the groups by a figure (test_plan_ranks.py).
         *(_refusal(s, k) for s, k in ranks_refused()),
+        # A figure computed from others by a formula (test_plan_formula.py).
+        *(_refusal(s, k) for s, k in formula_refused()),
         # A figure shown in so many decimal places (test_plan_decimals.py).
         *(_refusal(s, k) for s, k in decimals_refused()),
         # Every one of the things of a breakdown (test_plan_roster.py).

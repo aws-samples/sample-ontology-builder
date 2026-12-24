@@ -54,6 +54,7 @@
   "defined.unknown": "The question was read as counting everything except '{{term}}', but no defined concept has that name. Ask again with a defined concept's name.",
   "defined.unread": "Could not read whether the question counts within '{{term}}' or everything except '{{term}}'. Say which in the question.",
   "derive.fields": "{{measure}}: a value derived from another carried settings it cannot have ({{fields}}), so it was not calculated.",
+  "derive.formula_kind": "{{measure}}: a formula of figures is computed from numbers only; {{of}} is a {{kind}} value.",
   "derive.no_time": "{{measure}}: Cumulative values, moving averages, and previous values require a time dimension such as day, week, or month.",
   "derive.not_additive": "{{measure}}: {{of}} cannot be added up across groups, so its {{what}} was not calculated.",
   "derive.of": "{{measure}}: Derived values must use aggregated measures; index {{ref}} does not exist.",

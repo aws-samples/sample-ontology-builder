@@ -47,6 +47,7 @@ from core.query.spec import (
     Dimension,
     During,
     Expression,
+    FigureFormula,
     Funnel,
     Gap,
     InnerQuery,
@@ -4789,6 +4790,192 @@ def rank_example(c: Chooser, kind: str | None = None) -> Example:
     if kind != "refused" and "period" not in spec and c.chance(0.4):
         spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
     if kind != "refused" and measures[0].table == PAY and c.chance(0.25):
+        t, col, k = c.pick(_conditions_for(w, PAY))
+        spec["filters"] = [_cond(c, t, col, k)]
+    return Example(w, QuerySpec(answerable=True, measures=measures, dimensions=dims, **spec), feats)
+
+
+# Definition table derive.formula (D47): a figure computed from one to three of its group's by
+# a formula with numbers beside them; of one table's figures or of two's, met on the subject;
+# cut, kept, labelled or placed by it, shown first by it when no order is asked; over a
+# calendar, moved in time, of a figure over every row; inside an inner query or outside one;
+# and its refusals.
+FORMULA_KINDS = (
+    "one",
+    "several",
+    "tables",
+    "cut",
+    "compare",
+    "labels",
+    "placed",
+    "calendar",
+    "moved",
+    "overall",
+    "inner",
+    "outer",
+    "refused",
+)
+FORMULA_REFUSED = ("of_made", "kind", "place", "label")
+
+
+def _figures_formula(c: Chooser, places: list[int], depth: int = 2) -> FigureFormula:
+    """A formula that reads each figure at `places` once, numbers beside them: a quotient of
+    what may come to 0 among them."""
+    if len(places) > 1:
+        cut = c.int(1, len(places) - 1)
+        sides = [_figures_formula(c, part, depth - 1) for part in (places[:cut], places[cut:])]
+    elif depth > 0 and c.chance(0.7):
+        number = FigureFormula(number=c.pick([100, 2, 0.5, 1, 0, -3]))
+        sides = [_figures_formula(c, places, depth - 1), number]
+        if c.chance(0.3):
+            sides.reverse()
+    else:
+        return FigureFormula(measure=places[0])
+    return FigureFormula(op=c.pick(["+", "-", "*", "/"]), left=sides[0], right=sides[1])
+
+
+def _computed(c: Chooser, places: list[int], label: str = "식") -> Measure:
+    made = _figures_formula(c, places)
+    decimals = c.pick([None, None, None, 0, 2])
+    return Measure(
+        label=label,
+        derive=Derived(op="formula", of=made.reads()[0], formula=made),
+        decimals=decimals,
+    )
+
+
+def formula_example(c: Chooser, kind: str | None = None) -> Example:
+    """Purchases by one breakdown or two, some of their figures computed into another one by
+    a formula of them."""
+    w = world(c)
+    kind = kind or c.pick(FORMULA_KINDS)
+    feats = set(w.features) | {f"formula.{kind}"}
+    figures = [
+        Measure(table=PAY, aggregation="sum", column="amt", label="합"),
+        Measure(table=PAY, aggregation="count", label="건수"),
+        Measure(table=PAY, aggregation="avg", column="amt", label="평균"),
+        Measure(table=PAY, aggregation="count_distinct", column="player_id", label="대상 수"),
+        Measure(table=PAY, aggregation="max", column="amt", label="최대"),
+    ]
+    subject = Dimension(table=PAY, column="player_id", label="대상")
+    platform = Dimension(table=PAY, column="platform", label="플랫폼")
+    country = Dimension(table=PLAYERS, column="country", label="국가")
+    dims = c.subset([platform, subject, country], 1, 2)
+    n = 1 if kind == "one" else c.int(2, 3)
+    base = c.subset(figures, n, n)
+    at = len(base)
+    measures = [*base, _computed(c, list(range(at)))]
+    spec: dict[str, Any] = {}
+    if kind == "one" and c.chance(0.5):
+        # A figure of a denominator of its own (a registered rate), times a number.
+        dims = c.subset([platform, subject, country], 0, 2)
+    elif kind == "tables":
+        logins = Measure(table=LOGINS, aggregation="count", label="접속")
+        base = [*base[:1], logins, *base[1:]]
+        at = len(base)
+        measures = [*base, _computed(c, list(range(at)))]
+        dims = [Dimension(table=PLAYERS, column="player_id", label="대상")]
+        if c.chance(0.5):
+            dims.append(country)
+    elif kind == "cut":
+        spec["top"] = Top(n=c.int(1, 3), lowest=c.chance(0.3), measure=c.pick([0, at]))
+        if c.chance(0.5):
+            spec["sort"] = Sort(measure=at, lowest=c.chance(0.5))
+    elif kind in ("compare", "labels"):
+        line = MeasureCompare(measure=at, op=c.pick([">", "<=", "!="]), value=c.pick([0, 2, 100]))
+        if kind == "compare":
+            spec["compare"] = [line]
+        else:
+            branch = LabelBranch(when=ConditionTree(figure=line), label="위")
+            labels = Labels(branches=[branch], otherwise=c.pick([None, "아래"]))
+            measures.append(Measure(label="구분", labels=labels))
+    elif kind == "placed":
+        within = c.int(0, len(dims) - 1) if len(dims) > 1 and c.chance(0.4) else None
+        measures.append(_place(c, at, within))
+    elif kind == "calendar":
+        time = _time_column(w, PAY)
+        grain = c.pick(["day", "week", "month"])
+        when = Dimension(table=PAY, column=time, label="때", time_grain=grain, fill=c.chance(0.3))
+        dims = [when, *dims[:1]] if not when.fill else [when]
+        spec["period"] = c.pick([Period(start=a, end=b) for a, b in PERIODS[:4]])
+        if c.chance(0.3):
+            along = Derived(op=c.pick(["running_total", "previous"]), of=0)
+            if base[0].aggregation in ("sum", "count") or along.op == "previous":
+                measures.append(Measure(label="시간 순", derive=along))
+    elif kind == "moved":
+        before = base[0].model_copy(update={"label": "직전", "period_shift": "previous"})
+        measures = [base[0], before, _computed(c, [0, 1])]
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    elif kind == "overall":
+        whole = base[0].model_copy(update={"label": "전체", "overall": Overall()})
+        measures = [base[0], whole, _computed(c, [0, 1])]
+    elif kind == "inner":
+        dims = [subject, *([platform] if c.chance(0.4) else [])]
+        inner = InnerQuery(
+            measures=[m.model_copy(update={"decimals": None}) for m in measures], dimensions=dims
+        )
+        agg = c.pick(["avg", "count", "sum", "max", "min"])
+        outer = [
+            Measure(
+                table="over",
+                aggregation=agg,
+                column=None if agg == "count" else f"m{at}",
+                label="다시",
+            )
+        ]
+        over_dims = (
+            [Dimension(table="over", column="d1", label="기준")]
+            if len(dims) > 1 and c.chance(0.6)
+            else []
+        )
+        kept = (
+            [Condition(table="over", column=f"m{at}", op=">", value=c.pick(["0", "2"]))]
+            if c.chance(0.4)
+            else []
+        )
+        return Example(
+            w,
+            QuerySpec(
+                answerable=True, over=inner, measures=outer, dimensions=over_dims, filters=kept
+            ),
+            feats,
+        )
+    elif kind == "outer":
+        inner = InnerQuery(measures=base, dimensions=[subject, platform])
+        outer = [
+            Measure(table="over", aggregation=agg, column=column, label=f"다시{i}")
+            for i, (agg, column) in enumerate(
+                c.subset([("avg", "m0"), ("count", None), ("max", "m1"), ("sum", "m0")], 2, 3)
+            )
+        ]
+        outer.append(_computed(c, list(range(len(outer)))))
+        over_dims = [Dimension(table="over", column="d1", label="기준")] if c.chance(0.6) else []
+        return Example(
+            w, QuerySpec(answerable=True, over=inner, measures=outer, dimensions=over_dims), feats
+        )
+    elif kind == "refused":
+        which = c.pick(FORMULA_REFUSED)
+        feats.add(f"formula.refused.{which}")
+        if which == "of_made":
+            measures.append(_computed(c, [0, at], "다시"))
+        elif which == "place":
+            measures.append(_computed(c, [0, at + 5], "없는 것"))
+        elif which == "kind":
+            text = Measure(
+                table=PAY, aggregation=c.pick(["max", "min"]), column="platform", label="글"
+            )
+            measures = [base[0], text, _computed(c, [0, 1])]
+        else:
+            line = MeasureCompare(measure=0, op=">", value=2)
+            branch = LabelBranch(when=ConditionTree(figure=line), label="위")
+            measures = [
+                base[0],
+                Measure(label="구분", labels=Labels(branches=[branch])),
+                _computed(c, [0, 1]),
+            ]
+    if kind != "refused" and "period" not in spec and c.chance(0.4):
+        spec["period"] = Period(start=date(2026, 7, 1), end=date(2026, 7, 31))
+    if kind != "refused" and c.chance(0.25):
         t, col, k = c.pick(_conditions_for(w, PAY))
         spec["filters"] = [_cond(c, t, col, k)]
     return Example(w, QuerySpec(answerable=True, measures=measures, dimensions=dims, **spec), feats)

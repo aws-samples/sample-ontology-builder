@@ -44,12 +44,15 @@ from core.query.plan.bound import (
     BoundDimension,
     BoundDuring,
     BoundExpression,
+    BoundFigure,
+    BoundFormula,
     BoundGap,
     BoundHaving,
     BoundInside,
     BoundJoin,
     BoundLater,
     BoundMeasure,
+    BoundNumber,
     BoundOverall,
     BoundPeriod,
     BoundPoint,
@@ -60,6 +63,7 @@ from core.query.plan.bound import (
     BoundSpec,
     BoundTopPerGroup,
     BoundWindow,
+    FigureOperand,
     JoinEvidence,
     Shift,
     SpecPath,
@@ -79,6 +83,7 @@ from core.query.plan.expression import (
     bound_expression,
     columns_of,
     condition_columns,
+    exact,
     kind_of,
 )
 from core.query.plan.near import bound_near
@@ -118,6 +123,7 @@ from core.query.spec import (
     ConditionTree,
     Dimension,
     Expression,
+    FigureFormula,
     Measure,
     Overall,
     Period,
@@ -1781,9 +1787,12 @@ def _derived(spec: QuerySpec, kinds: dict[int, str] | None = None) -> tuple[Boun
         if d.op in RANK_OPS:
             found.append(_placed(spec, i, base, kinds or {}))
             continue
-        for ref in (d.of, d.other):
-            if ref is not None and ref not in base:
+        for ref in d.reads():
+            if ref not in base:
                 raise ResolveError("derive.of", measure=m.label, ref=ref)
+            if d.formula is not None and (kind := (kinds or {}).get(ref, "number")) != "number":
+                of = spec.measures[ref].label
+                raise ResolveError("derive.formula_kind", measure=m.label, of=of, kind=kind)
         if d.op in ("difference", "sum", "ratio") and d.other is None:
             raise ResolveError("derive.two", measure=m.label, op=d.op)
         if d.op == "moving_average" and not (d.periods and d.periods >= 1):
@@ -1803,11 +1812,23 @@ def _derived(spec: QuerySpec, kinds: dict[int, str] | None = None) -> tuple[Boun
                 within=within,
                 periods=d.periods if d.op == "moving_average" else None,
                 source=f"measures[{i}]",
+                formula=None if d.formula is None else _formula(d.formula),
             )
         )
     if found and not base:
         raise ResolveError("answer.nothing")
     return tuple(found)
+
+
+def _formula(e: FigureFormula) -> FigureOperand:
+    """Definition table derive.formula, bound: each figure by its place (one of the base
+    figures, `_derived`), each number exact as it is written."""
+    if e.measure is not None:
+        return BoundFigure(e.measure)
+    if e.number is not None:
+        return BoundNumber(exact(e.number))
+    assert e.op is not None and e.left is not None and e.right is not None
+    return BoundFormula(e.op, _formula(e.left), _formula(e.right))
 
 
 def _decimals_of_numbers(
@@ -1908,7 +1929,7 @@ def overall_checked(spec: QuerySpec) -> None:
             raise ResolveError("overall.ranked", measure=spec.measures[ref].label)
     for m in spec.measures:
         d = m.derive
-        if d is None or d.op in ("difference", "sum", "ratio"):
+        if d is None or d.op in ("difference", "sum", "ratio", "formula"):
             continue
         if d.op == "change_rate" and d.other is not None:
             continue

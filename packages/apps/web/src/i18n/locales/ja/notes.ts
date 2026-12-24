@@ -112,6 +112,7 @@ export default {
       '{{measure}}: {{per}}の値がない行はどの対象の行でもないため、間隔を数えませんでした。',
     between: '{{measure}}: {{between}}を行ごとに計算しました。',
     expression: '{{measure}}: 行ごとに{{formula}}を計算して集計しました。',
+    formula: '{{measure}}: 集計した数値から{{formula}}を計算しました。',
     overall: '{{measure}}: グループごとではなく、質問のすべての行で数えた値です。',
     overall_within:
       '{{measure}}: グループごとではなく、{{within}}ごとにそのすべての行で数えた値です。',

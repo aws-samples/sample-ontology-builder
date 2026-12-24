@@ -83,19 +83,9 @@ def without_lookback(spec):
     for i in keep:
         m = spec.measures[i]
         if m.derive:
-            refs = [m.derive.of, m.derive.other]
-            if any(r is not None and r not in index for r in refs):
+            if any(r not in index for r in m.derive.reads()):
                 return None
-            m = m.model_copy(
-                update={
-                    "derive": m.derive.model_copy(
-                        update={
-                            "of": index[m.derive.of],
-                            "other": None if m.derive.other is None else index[m.derive.other],
-                        }
-                    )
-                }
-            )
+            m = m.model_copy(update={"derive": m.derive.moved(index.__getitem__)})
         measures.append(m)
     update = {"measures": measures}
     if spec.top_per_group is not None:

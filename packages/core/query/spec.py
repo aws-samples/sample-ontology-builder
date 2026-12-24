@@ -367,9 +367,67 @@ RANK_OPS: frozenset[str] = frozenset(get_args(RankOp))
 FRACTION_PLACES: frozenset[str] = frozenset({"percent_rank", "cume_dist"})
 
 
+def _unset(value: object) -> bool:
+    return value is None
+
+
+ExpressionOp = Literal["+", "-", "*", "/"]
+# The most nodes one formula of figures holds: a definition's own figure of a few others.
+FORMULA_NODES = 64
+
+
+class FigureFormula(BaseModel):
+    """A number computed on each answer row from its aggregated figures (definition table
+    derive.formula): a measure's figure by its place, a number, or two formulas combined by
+    `op`. Exactly one of them. For a figure that no one operation of `Derived` makes: a rate
+    times 100, the mean of two averages, three rates added with their weights."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    measure: int | None = Field(default=None, ge=0, exclude_if=_unset)
+    number: FiniteFloat | None = Field(default=None, exclude_if=_unset)
+    op: ExpressionOp | None = Field(default=None, exclude_if=_unset)
+    left: FigureFormula | None = Field(default=None, exclude_if=_unset)
+    right: FigureFormula | None = Field(default=None, exclude_if=_unset)
+
+    @model_validator(mode="after")
+    def _one_node(self) -> Self:
+        if sum(x is not None for x in (self.measure, self.number, self.op)) != 1:
+            raise PydanticCustomError(
+                "formula_node", "a formula of figures is a measure, a number, or an op"
+            )
+        if (self.op is None) != (self.left is None) or (self.op is None) != (self.right is None):
+            raise PydanticCustomError("formula_sides", "an op combines a left and a right")
+        if self.size() > FORMULA_NODES:
+            raise PydanticCustomError(
+                "formula_size", f"a formula of figures holds at most {FORMULA_NODES} nodes"
+            )
+        return self
+
+    def size(self) -> int:
+        return 1 + sum(x.size() for x in (self.left, self.right) if x is not None)
+
+    def reads(self) -> tuple[int, ...]:
+        """The places of the measures it reads, each once, as it first reads them."""
+        if self.measure is not None:
+            return (self.measure,)
+        found = (i for x in (self.left, self.right) if x is not None for i in x.reads())
+        return tuple(dict.fromkeys(found))
+
+    def moved(self, to: Callable[[int], int]) -> FigureFormula:
+        """The same formula of the measures at other places."""
+        if self.measure is not None:
+            return FigureFormula(measure=to(self.measure))
+        if self.left is None or self.right is None:
+            return self
+        return self.model_copy(update={"left": self.left.moved(to), "right": self.right.moved(to)})
+
+
 class Derived(BaseModel):
     """A figure made from the other measures after they are aggregated."""
 
+    # `formula`: a figure computed from several of them (`FigureFormula`), written by the code
+    # for a definition that says one. The model is not shown it (intent.tool_spec).
     op: Literal[
         "difference",
         "sum",
@@ -384,6 +442,7 @@ class Derived(BaseModel):
         "percent_rank",
         "cume_dist",
         "ntile",
+        "formula",
     ] = Field(
         description="difference: of - other · sum: of + other · ratio: of / other · "
         "change_rate: (of - other) / other, other가 없으면 시간 기준의 직전 행 대비 · "
@@ -415,6 +474,34 @@ class Derived(BaseModel):
     buckets: int | None = Field(
         default=None, ge=2, le=100, description="ntile의 칸 수 (사분위 4, 십분위 10)"
     )
+    # Of op `formula` alone, whose `of` is the first measure it reads.
+    formula: FigureFormula | None = Field(default=None, exclude_if=_unset)
+
+    @model_validator(mode="after")
+    def _formula_of_its_own(self) -> Self:
+        if (self.op == "formula") != (self.formula is not None):
+            raise PydanticCustomError("derive_formula", "op formula holds a formula, and only it")
+        if self.formula is not None and self.formula.reads()[:1] != (self.of,):
+            raise PydanticCustomError(
+                "derive_formula_of", "of is the first measure a formula reads"
+            )
+        return self
+
+    def reads(self) -> tuple[int, ...]:
+        """The places of the measures it is made of, each once."""
+        if self.formula is not None:
+            return self.formula.reads()
+        return tuple(dict.fromkeys(x for x in (self.of, self.other) if x is not None))
+
+    def moved(self, to: Callable[[int], int]) -> Derived:
+        """The same figure made of the measures at other places."""
+        return self.model_copy(
+            update={
+                "of": to(self.of),
+                "other": None if self.other is None else to(self.other),
+                "formula": None if self.formula is None else self.formula.moved(to),
+            }
+        )
 
 
 class MappedNumber(BaseModel):
@@ -459,13 +546,6 @@ class Mapped(BaseModel):
 
 # The most nodes one expression holds: a formula a person or a document writes out.
 EXPRESSION_NODES = 64
-
-
-def _unset(value: object) -> bool:
-    return value is None
-
-
-ExpressionOp = Literal["+", "-", "*", "/"]
 
 
 class Expression(BaseModel):

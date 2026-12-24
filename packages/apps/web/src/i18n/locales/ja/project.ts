@@ -934,6 +934,7 @@ export default {
       percent_rank: 'パーセント順位',
       cume_dist: '累積割合',
       ntile: '区分',
+      formula: '計算式',
     },
     loadingDefinitions: '回答時点の定義を読み込み中…',
     exploreEvidence: '回答と文書の根拠を見る',

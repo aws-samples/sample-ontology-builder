@@ -505,8 +505,9 @@ def tool_spec(
     schema.get("$defs", {}).pop("DimensionOrder", None)
     if not period_order:
         schema["properties"].pop("newest_period_first", None)
-    # API readers need the server's relationship-choice metadata; the model cannot
-    # author it and must not see it as part of the record_query tool's contract.
+    # API readers need the server's relationship-choice metadata, and the formula of figures a
+    # held definition is computed by; the model cannot author either and must not see it as
+    # part of the record_query tool's contract.
     definitions = schema.get("$defs", {})
     if not square_root:
         definitions["Expression"]["properties"].pop("sqrt", None)
@@ -515,6 +516,10 @@ def tool_spec(
     if "required" in option:
         option["required"] = [field for field in option["required"] if field != "join_path"]
     definitions.pop("JoinPathChoice", None)
+    derived = definitions["Derived"]["properties"]
+    derived.pop("formula")
+    derived["op"]["enum"] = [op for op in derived["op"]["enum"] if op != "formula"]
+    definitions.pop("FigureFormula")
     # The other words one question back asks about: the model's to write, left out of the
     # API's schema (Clarification.also), so a screen reading `question` alone is unchanged.
     if not membership:

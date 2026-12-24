@@ -578,10 +578,12 @@ _OVER_ALONG = frozenset({"running_total", "share", *RANK_OPS})
 _OVER_INNER = frozenset({"share", *RANK_OPS})
 
 
-def _of_two(d: Derived) -> bool:
-    """A figure made of two others of the same group: their difference, sum, ratio or
-    change from one to the other (no reading along time)."""
-    return d.op in ("difference", "sum", "ratio") or (d.op == "change_rate" and d.other is not None)
+def _of_its_group(d: Derived) -> bool:
+    """A figure made of others of the same group: two's difference, sum, ratio or change
+    from one to the other (no reading along time), or a formula of several."""
+    return d.op in ("difference", "sum", "ratio", "formula") or (
+        d.op == "change_rate" and d.other is not None
+    )
 
 
 def _over(
@@ -596,7 +598,7 @@ def _over(
     for i, m in enumerate(over.measures):
         # Definition table over.inner_cut: the inner query is a question of its own, but
         # one result row of each subject, read along no time (no calendar of its rows).
-        if m.derive is not None and not (_of_two(m.derive) or m.derive.op in _OVER_INNER):
+        if m.derive is not None and not (_of_its_group(m.derive) or m.derive.op in _OVER_INNER):
             raise Unsupported("over.inner_along", measure=m.label)
         if m.overall is not None:
             raise Unsupported("plan.unplanned", field=f"over.measures[{i}].overall")
@@ -609,12 +611,14 @@ def _over(
     if spec.rows_in or any(d.rows_in for d in spec.dimensions):
         raise Unsupported("plan.unplanned", field="rows_in")
     for i, m in enumerate(spec.measures):
-        along = m.derive is not None and not _of_two(m.derive) and m.derive.op not in _OVER_ALONG
+        along = (
+            m.derive is not None and not _of_its_group(m.derive) and m.derive.op not in _OVER_ALONG
+        )
         if m.rows_in or along:
             # A figure read along time over an inner result: not yet planned.
             raise Unsupported("plan.unplanned", field=f"measures[{i}]")
         if m.derive is not None:
-            continue  # of two outer figures in one group, planned as a table's (D20)
+            continue  # of outer figures in one group, planned as a table's (D20)
         if m.metric or not m.aggregation:
             raise ResolveError("over.aggregation", measure=m.label)
     if spec.period and over.period and spec.period != over.period:

@@ -16,7 +16,7 @@ import { answerColumns, cellText } from '../../lib/answer-columns';
 import { answerKnowledgeLanguage, answerLanguage } from '../../lib/answer-language';
 import { locale } from '../../i18n';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import type { Question } from '../../lib/questions';
+import { measuresOf, type Question } from '../../lib/questions';
 import type { DocumentPassage } from '../../lib/agentChat';
 import type { AnswerTrace } from '../source/knowledge-search';
 import { SaveReference } from '../evaluation/SaveReference';
@@ -755,12 +755,8 @@ function ExplorerContent({
                               measure.derive && (
                                 <div key={index}>
                                   <span>
-                                    {[
-                                      map.spec?.measures[measure.derive.of]?.label,
-                                      measure.derive.other != null
-                                        ? map.spec?.measures[measure.derive.other]?.label
-                                        : undefined,
-                                    ]
+                                    {measuresOf(measure.derive)
+                                      .map((place) => map.spec?.measures[place]?.label)
                                       .filter(Boolean)
                                       .join(' · ')}
                                   </span>

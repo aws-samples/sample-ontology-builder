@@ -969,6 +969,7 @@ export default {
       percent_rank: 'Percent rank',
       cume_dist: 'Cumulative share',
       ntile: 'Bucket',
+      formula: 'Formula',
     },
     loadingDefinitions: 'Loading definitions from when this answer was produced…',
     exploreEvidence: 'Explore answer evidence',

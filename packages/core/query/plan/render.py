@@ -8,7 +8,7 @@ by hand: a note comes from the node that made it so.
 """
 
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Literal
@@ -23,6 +23,7 @@ from core.query.plan.bound import (
     BoundCompared,
     BoundCondition,
     BoundExpression,
+    BoundFigure,
     BoundHaving,
     BoundInside,
     BoundLabels,
@@ -35,6 +36,7 @@ from core.query.plan.bound import (
     BoundTable,
     BoundTopShare,
     BoundTree,
+    FigureOperand,
     OwnRule,
     ParentRule,
 )
@@ -391,6 +393,16 @@ def formula_text(e: BoundExpression, top: bool = True, cases: list[BoundCase] | 
     left, right = formula_text(e.left, False, cases), formula_text(e.right, False, cases)
     text = f"{left} {e.op} {right}"
     return text if top else f"({text})"
+
+
+def figures_text(e: FigureOperand, labels: Mapping[str, str], top: bool = True) -> str:
+    """Definition table derive.formula as the answer says it: each figure by its label."""
+    if isinstance(e, BoundFigure):
+        return labels.get(f"m{e.measure}", f"m{e.measure}")
+    if isinstance(e, BoundNumber):
+        return format(e.value, "f")
+    left, right = (figures_text(x, labels, False) for x in (e.left, e.right))
+    return f"{left} {e.op} {right}" if top else f"({left} {e.op} {right})"
 
 
 def _condition_text(c: BoundCondition) -> str:
@@ -1006,9 +1018,9 @@ def derive_notes(plan: Plan, spec: BoundSpec) -> Said:
             named = registered.table.label or registered.table.name
             by = ", ".join(dict.fromkeys(dimensions[k.dimension].label for k in _keys_of(n)))
             said.add(n, note("roster.every", table=named, breakdown=by))
-        elif isinstance(n, Derive) and any(f.places for f in n.figures):
+        elif isinstance(n, Derive):
             # An inner query's (over) places its own rows, by its own figures.
-            _place_notes(said, n, spec.inner if id(n) in under and spec.inner else spec)
+            _derived_notes(said, n, spec.inner if id(n) in under and spec.inner else spec)
         elif isinstance(n, Labelled):
             labels = _output_labels(plan)
             for g in n.labels:
@@ -1116,10 +1128,11 @@ def _one_cover(said: Said, plan: Plan) -> None:
         said.notes = [n for n in said.notes if n not in after]
 
 
-def _place_notes(said: Said, n: Derive, spec: BoundSpec) -> None:
+def _derived_notes(said: Said, n: Derive, spec: BoundSpec) -> None:
     """Definition table derive.rank: each place said with what it is among (every row, or
     those of one dimension alike), by which figure, in which direction, how its ties are
-    placed (an ntile's split by the breakdown), and that a row of no value has none."""
+    placed (an ntile's split by the breakdown), and that a row of no value has none.
+    derive.formula: each figure computed of others by a formula, said as it computes them."""
     figures = {
         **{f"m{m.index}": m.label for m in spec.measures},
         **{f"m{d.index}": d.label for d in spec.derived},
@@ -1133,6 +1146,11 @@ def _place_notes(said: Said, n: Derive, spec: BoundSpec) -> None:
         return dimensions.get(int(found[1]), name) if found else name
 
     for f in n.figures:
+        if f.formula is not None:
+            formula = figures_text(f.formula, figures)
+            said.add(
+                n, note("measure.formula", measure=figures.get(f.name, f.name), formula=formula)
+            )
         if not f.places:
             continue
         among = (
@@ -1538,6 +1556,8 @@ def describe(node: Part) -> dict[str, Any]:
                 + (f" within {', '.join(f.within)}" if f.within else "")
                 + (f", {f.buckets} buckets, ties {', '.join(f.ties)}" if f.buckets else "")
                 + ")"
+                if f.formula is None
+                else f"{f.name}={figures_text(f.formula, {})}"
                 for f in node.figures
             ]
         )

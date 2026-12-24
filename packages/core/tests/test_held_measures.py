@@ -139,6 +139,52 @@ def test_what_it_computes_is_what_the_same_measures_written_by_hand_compute():
     ]
 
 
+# A score of three figures and two numbers: hours each at 10, energy each at 0.5, over the runs.
+SCORE = HeldDefinition(
+    id="doc:cccccccc",
+    term="Load Score",
+    kind="measures",
+    table="plant.runs",
+    measures=[
+        MOST_HOURS,
+        ENERGY,
+        {"aggregation": "count", "table": "plant.runs", "label": "runs"},
+        {
+            "label": "Load Score",
+            "derive": {
+                "op": "formula",
+                "of": 0,
+                "formula": {
+                    "op": "/",
+                    "left": {
+                        "op": "+",
+                        "left": {"op": "*", "left": {"measure": 0}, "right": {"number": 10}},
+                        "right": {"op": "*", "left": {"measure": 1}, "right": {"number": 0.5}},
+                    },
+                    "right": {"measure": 2},
+                },
+            },
+        },
+    ],
+    words="Load Score = (TOH * 10 + energy * 0.5) / runs",
+    whole=True,
+)
+
+
+def test_a_formula_of_figures_reads_them_where_they_are_placed():
+    """Its figures stand after every measure of the question, one of them the count the
+    question asks itself: the formula reads each where it is."""
+    held = {**HELD, SCORE.id: SCORE}
+    spec = by_machine(told(SCORE, "점수", decimals=1), RUN_COUNT, top={"n": 2, "measure": 0})
+    found = placed(spec, held).spec
+    score, runs, hours, energy = found.measures
+    assert (score.derive.of, score.derive.reads(), score.held) == (2, (2, 3, 1), SCORE.tag())
+    assert (runs.label, hours.column, energy.column) == ("runs", "hours", "kwh")
+    # m1: (40 * 10 + 80 * 0.5) / 2; m2: (20 * 10 + 50 * 0.5) / 1; m3: (50 * 10 + 5 * 0.5) / 1.
+    assert run(SHOT, found, ROWS) == [("m3", 502.5, 1, 50.0, 5.0), ("m2", 225.0, 1, 20.0, 50.0)]
+    assert collapsed(found) == spec and placed(found, held).spec == found
+
+
 def test_a_figure_the_spec_computes_already_is_that_one_never_a_second():
     # The hours the question asks as TOH are the ones EER divides by, whichever comes first.
     for measures, places in (

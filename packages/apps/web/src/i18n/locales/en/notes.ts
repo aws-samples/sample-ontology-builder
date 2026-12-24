@@ -113,6 +113,7 @@ export default {
       '{{measure}}: rows without a {{per}} belong to no subject, so no gap was counted for them.',
     between: '{{measure}}: {{between}}, for each row.',
     expression: '{{measure}}: {{formula}}, computed for each row and then aggregated.',
+    formula: '{{measure}}: {{formula}}, computed from the aggregated figures.',
     overall: '{{measure}}: counted over all of the question’s rows, not each group’s.',
     overall_within: '{{measure}}: counted over all the rows of each {{within}}, not each group’s.',
   },

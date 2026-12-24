@@ -424,14 +424,8 @@ def _with_calculations(
         written = m.model_dump(exclude_defaults=True, include=set(said))
         places: list[int] = []
         for k, figure in enumerate(d.measures):
-            if (derive := figure.derive) is not None:
-                other = derive.other
-                derive = derive.model_copy(
-                    update={
-                        "of": places[derive.of],
-                        "other": None if other is None else places[other],
-                    }
-                )
+            if figure.derive is not None:
+                derive = figure.derive.moved(places.__getitem__)
                 figure = figure.model_copy(update={"derive": derive})
             else:
                 figure = _counted_on(figure, said, f"{at}[{i}]")

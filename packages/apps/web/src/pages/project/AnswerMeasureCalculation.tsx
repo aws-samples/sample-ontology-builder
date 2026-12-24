@@ -1,7 +1,7 @@
 import { ArrowRight, Check, Fingerprint, ListFilter, Sigma } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { KnowledgeSnapshot } from '../../lib/knowledge';
-import { isCondition, type Measure } from '../../lib/questions';
+import { isCondition, measuresOf, type Measure } from '../../lib/questions';
 import './answer-measure-calculation.css';
 
 export function measureDefinition(measure: Measure | undefined, snapshot?: KnowledgeSnapshot) {
@@ -43,7 +43,8 @@ export function AnswerMeasureCalculation({
         ? t(`basis.aggregation.${aggregation}`, { defaultValue: aggregation })
         : t('basis.notRecorded');
   const operand = derived
-    ? [measures[derived.of]?.label, measures[derived.other ?? -1]?.label]
+    ? measuresOf(derived)
+        .map((place) => measures[place]?.label)
         .filter(Boolean)
         .join(' · ')
     : columnLabel || (aggregation === 'count' ? t('explorer.visual.rows') : '');

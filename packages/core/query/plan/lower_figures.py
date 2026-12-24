@@ -14,6 +14,7 @@ from core.query.plan.bound import BoundColumn
 from core.query.plan.errors import PlanBug
 from core.query.plan.lower_relations import _named, covered_name
 from core.query.plan.lower_rows import _Query
+from core.query.plan.lower_values import formula_sql
 from core.query.plan.nodes import (
     AggMeasure,
     Combine,
@@ -298,6 +299,8 @@ def _placed(f: DerivedFigure) -> exp.Expr:
 def _derived(f: DerivedFigure) -> exp.Expr:
     if f.places:
         return _placed(f)
+    if f.formula is not None:
+        return formula_sql(f.formula)
     of = col(None, f.of)
     if f.op == "share":
         total = exp.Window(this=fragment("sum(:a)", a=of), partition_by=_named(f.within))

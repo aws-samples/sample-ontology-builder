@@ -54,6 +54,7 @@
   "defined.unknown": "'{{term}}'을(를) 빼고 세라고 읽었지만 그런 이름의 정의한 개념이 없습니다. 정의한 개념의 이름으로 다시 물어 주세요.",
   "defined.unread": "질문이 '{{term}}' 안에서 세는지, '{{term}}'을(를) 빼고 세는지 읽지 못했습니다. 둘 중 어느 쪽인지 질문에 적어 주세요.",
   "derive.fields": "{{measure}}: 다른 값에서 구하는 값에 맞지 않는 설정({{fields}})이 들어가 계산하지 않았습니다.",
+  "derive.formula_kind": "{{measure}}: 수치끼리의 식은 수로만 계산합니다. {{of}}은(는) {{kind}} 값입니다.",
   "derive.no_time": "{{measure}}: 누적·이동 평균·직전 값은 일·주·월 같은 시간 기준이 있어야 합니다.",
   "derive.not_additive": "{{measure}}: {{of}}은(는) 기준마다 더할 수 없는 값이라 {{what}}을(를) 구하지 않았습니다.",
   "derive.of": "{{measure}}: 파생 값은 집계한 측정값에서만 만듭니다(없는 순서 {{ref}}).",

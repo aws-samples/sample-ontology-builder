@@ -1368,9 +1368,7 @@ def _refers_alike(before: QuerySpec, after: QuerySpec) -> bool:
     for m in after.measures:
         if m.derive is None:
             continue
-        for at_ in (m.derive.of, m.derive.other):
-            if at_ is None:
-                continue
+        for at_ in m.derive.reads():
             if at_ >= len(before.measures) or at_ >= len(after.measures):
                 return False
             was, now = before.measures[at_], after.measures[at_]
