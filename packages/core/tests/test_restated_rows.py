@@ -1197,6 +1197,13 @@ def test_a_figure_derived_from_others_takes_no_condition_of_its_own():
     assert row[:4] == (2, 2, 1.0, 0.25)
 
 
+def test_a_figure_no_condition_is_moved_to_is_left_as_it_is_written():
+    asked = spec(count("n", {"all_of": [L1, DONE]}), ref(RATE, filters=[REWORK]))
+    read = read_held(world(RATE), asked, "?", may_send_back=True)
+    assert [n.code for n in read.notes] == ["held.restated"]
+    assert read.spec.measures[0] == asked.measures[0]
+
+
 @pytest.mark.parametrize(
     ("derive", "answer"),
     [
@@ -1336,11 +1343,16 @@ def test_a_value_the_conditions_call_may_be_there_listed_or_not(held, known, sai
         (("=", "tyre"), ("like", "_il"), CONSTANT),
         # "oil" is of it too.
         (("=", "o_l"), ("like", "o_l"), UNSETTLED),
-        # One may begin so and end so, or none.
+        # One may begin so and end so, or none; or begin so and hold the word.
         (("like", "%e"), ("like", "t%"), UNSETTLED),
+        (("like", "o%"), ("like", "%new%"), UNSETTLED),
+        # The word alone is there, which is before "oil"; one of it after is not known.
+        (("like", "%new%"), (">", "oil"), UNSETTLED),
         # None is of both, and each is there.
         (("like", "ty%"), ("like", "o%"), CONSTANT),
-        ((">", "s"), ("like", "o%"), CONSTANT),
+        # Not where one is of texts in order: "wax" is after "tyre", "box" is not.
+        ((">", "s"), ("like", "o%"), UNSETTLED),
+        ((">", "tyre"), ("like", "%x"), UNSETTLED),
     ],
 )
 def test_a_pattern_keeps_texts_no_condition_calls_between_its_letters_too(own, said, answer):
@@ -1350,11 +1362,37 @@ def test_a_pattern_keeps_texts_no_condition_calls_between_its_letters_too(own, s
     assert figure(view, spec(ref(share, filters=beside)), "?") == answer
 
 
+TYRES_FROM_B = [("like", "%tyre%"), (">=", "b")]
+
+
+@pytest.mark.parametrize(
+    ("own", "said", "answer"),
+    [
+        # "a tyre" is of the one alone, "tyre" is not of the numerator, "worn tyre" is of it.
+        (TYRES_FROM_B, [("like", "%tyre%")], UNSETTLED),
+        ([("like", "t_re"), ("not like", "%yre")], [("like", "t_re")], UNSETTLED),
+        ([("like", "%worn%"), ("not like", "%e%")], [("like", "%e")], UNSETTLED),
+        # What holds of any text at all is known: the same again, a value, and none.
+        (TYRES_FROM_B, TYRES_FROM_B, 0.5),
+        (TYRES_FROM_B, [("=", "oil")], CONSTANT),
+        (TYRES_FROM_B, [("is null", "")], CONSTANT),
+    ],
+)
+def test_a_text_not_looked_at_may_be_there(own, said, answer):
+    share = definition("85", "비율", count("r", *(cond("kind", *c) for c in own)), count("n"))
+    view = with_columns(share, column("kind", "string", "code"), rows=90000)
+    asked = spec(ref(share, filters=[cond("kind", *c) for c in said]))
+    assert figure(view, asked, "?") == answer
+
+
 def test_of_every_value_listed_a_pattern_is_of_these():
     share = definition("39", "타이어비중", count("r", TYRE), count("n"))
     of_tyre = spec(ref(share, filters=[cond("kind", "like", "t_re")]))
     assert figure(with_columns(share, REPAIR_COLUMNS[3], rows=100), of_tyre, "?") == 0.5
     assert told(with_columns(share, REPAIR_COLUMNS[3]), of_tyre, "?") == UNSETTLED
+    begun = definition("86", "타이어비중", count("r", cond("kind", "like", "t%")), count("n"))
+    after = spec(ref(begun, filters=[cond("kind", ">", "p")]))
+    assert figure(with_columns(begun, REPAIR_COLUMNS[3], rows=100), after, "?") == 0.5
     # A value of two lines is one text.
     worn = definition("84", "마모비중", count("r", cond("kind", "=", "tyre\nworn")), count("n"))
     kinds = column("kind", "string", "code", values=["tyre\nworn", "oil"])
@@ -1589,6 +1627,9 @@ def test_an_id_held_nowhere_is_told_first_and_a_field_of_another_number_with_it(
     altered = spec(ref(RATE, excluded_terms=["재작업"]), ref(RATE, "y", aggregation="sum"))
     sent = read_held(view, altered, ALONE, may_send_back=True).correction
     assert f"[{CONSTANT}]" in sent and "[held.altered]" in sent
+    either = spec(ref(RATE, filters=[{"any_of": [{"definition": "d9"}, REWORK]}]))
+    sent = read_held(view, either, ALONE, may_send_back=True).correction
+    assert "[held.unknown]" in sent and "d9 / rework = Y" in sent
 
 
 def test_a_definition_written_by_hand_is_told_with_what_is_not_read():

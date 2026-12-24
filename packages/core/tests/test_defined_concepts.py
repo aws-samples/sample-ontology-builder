@@ -20,6 +20,7 @@ from core.query.held import HeldDefinition
 from core.query.plan import compile_plan
 from core.query.plan.held import placed
 from core.query.spec import Condition, Derived, Dimension, Measure, Period, QuerySpec
+from core.query.spec_attempt import PeriodReading, read_meaning
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_query_semantics import _plain, _ran, column, join, loaded, snapshot, table
@@ -265,6 +266,9 @@ def test_rows_required_absent_are_read_in_the_definition_s_days_up_to_the_questi
     assert (kept.present, kept.within, kept.subject) == (False, "ever", "x.films")
     assert [(c.op, c.value) for c in kept.filters] == [(">=", "2026-07-02"), ("<", "2026-08-01")]
     assert notes == ["defined.no_rows"]
+    # An answer reads it so: with no period of its own, up to the day it is asked.
+    asking = PeriodReading(asked(used_terms=["휴면 영화"]), ())
+    assert read_meaning(KNOWN, asking, T, "휴면 영화 수").reading.spec.rows_in == [kept]
     june = asked(
         used_terms=["휴면 영화"],
         period=Period(start=date(2026, 6, 1), end=date(2026, 6, 30), quote="2026년 6월"),

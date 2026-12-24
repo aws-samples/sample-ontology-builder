@@ -350,6 +350,14 @@ class _Values:
                 continue
             yield value, self.many and there and value not in doubted
 
+    def untried(self, tests: Sequence[Test]) -> bool:
+        """Whether a text of a kind none of those looked at is may be there: a pattern's texts
+        are not looked at in every order another condition compares them by, nor its one
+        letter as each that another pattern writes there."""
+        patterns = [p for t in tests if t.op == "like" and _written(p := t.values[0]) != p]
+        ordered = any(t.op in _COMPARES for t in tests)
+        return not self.whole and any(ordered or "_" in p for p in patterns)
+
     def _written(self, patterns: Sequence[str], called: set[Any]) -> set[str]:
         """The texts patterns call: what each writes, but for one that a text listed, or called
         by another condition, is of already: it may be written for that text alone."""
@@ -373,6 +381,7 @@ class _Values:
             for side in (0, -1)
         )
         begins, ends = ({"", "x", *some} if some else {""} for some in (begun, ended))
+        ends |= {f"x{end}" for end in ended}  # as a word of its own, or as the end of another
         words = [w for w in map(contained_term, patterns) if w is not None]
         for begin, some, end in itertools.product(begins, ((), *_together(words)), ends):
             there = bool(some) and not begun and not ended and written.issuperset(some)
@@ -664,11 +673,18 @@ class _Reader:
         if not tests[0].op:
             return [(((tests[0], met),), False) for met in (True, False)]
         [column] = tests[0].reads
+        values = self._of(*column[:2])
         found: dict[tuple[bool, ...], bool] = {}
         shared = frozenset(value for of, value in doubted if of == column)
-        for value, known in self._of(*column[:2]).met(tests, shared):
+        for value, known in values.met(tests, shared):
             met = tuple(_met(test, value) for test in tests)
             found[met] = found.get(met, False) or known
+        if values.untried(tests):
+            # Any other is none of the texts called. No more than may be looked at: with the row
+            # of no value, too many for `always` to say so of every one.
+            ways = [(False,) if t.op in ("in", "is null") else (True, False) for t in tests]
+            for met in itertools.islice(itertools.product(*ways), self._to_look_at):
+                found.setdefault(met, False)
         return [(tuple(zip(tests, met, strict=True)), known) for met, known in found.items()]
 
     # Of a definition.
