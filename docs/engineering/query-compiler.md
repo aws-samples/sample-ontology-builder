@@ -92,9 +92,18 @@ When a follow-up asks for a subset of a displayed top list, the previous order a
 
 ## Explicit relationship paths
 
-An explicit `via` names the relationships the writer used. A `path.invalid` failure may qualify for one rewrite when the failing field, source and destination are known, it is the only explicit reference to the destination, and exactly one eligible directed path exists before coverage-based filtering. The path must pass the normal relationship and reachability checks. A replay or a relationship confirmed by a person retains its existing checks.
+An explicit `via` names the relationships the writer used. A `path.invalid` failure may qualify for one rewrite when the failing field, source and destination are known, it is the only explicit reference to the destination, and exactly one eligible relationship leads there before coverage-based filtering. The path must pass the normal relationship and reachability checks. A replay or a relationship confirmed by a person retains its existing checks.
 
-The diagnostic supplies the affected field and current catalog references. The writer may correct the specified path or ask which role the person means. Acceptance checks that the new path equals the eligible path and that other executable fields stayed the same. Recompilation, the firewall and answer review still apply. Ambiguous roles can therefore lead to a clarification even when the graph has a structurally valid path.
+The diagnostic supplies the affected field and current catalog references. The writer may correct the specified path or ask which role the person means. Acceptance checks that the new path is that relationship's, any of its paths where several are read as one, and that other executable fields stayed the same. Recompilation, the firewall and answer review still apply. Ambiguous roles can therefore lead to a clarification even when the graph has a structurally valid path.
+
+### Paths read as one relationship
+
+An analysis follows every row of a table along each of the shortest paths to another table (`knowledge/same_rows.py`). Paths that take every row to the same row, or to none, are kept as one relationship, and the compiler does not ask which of them is meant (`plan/same_rows.py`). Paths that part at one row, meet a key that repeats, or were not read stay apart and are refused as `path.ambiguous`.
+
+- A reference that names no path is read by any path of its relationship. Two references are of one relationship when they share a path. A condition without a `via` is therefore about the items of a `fill` whose breakdown names one of those paths. Two references that each name a different path stay two roles.
+- One path is followed for all of them, and which one changes no figure: paths through the parent's own key come first, then the one whose columns are named most like the parent, then the first join ID. A document's rule about a column supplies its own path to a reference that names none (`document.route`).
+- An answer that followed one says so (`join.same_rows`), with the number of rows compared and the day of the analysis. Rows added since were not compared. The number is left out for a member kept to part of the data.
+- A path that a person, a conversation or a document settled stays locked as before. One the writer chose by itself among them is no choice of a role.
 
 ## Current membership counts
 
