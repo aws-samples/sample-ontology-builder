@@ -69,6 +69,7 @@ from core.knowledge.document_definitions import (
     ReadCalculation,
     canonical,
     defined_by,
+    first_passage,
     formulas,
     metrics_named,
     rebased,
@@ -1534,10 +1535,14 @@ def pending(
     still `usable` (not deleted or blocked); and those pending of their comparison (no
     card: said beside an answer, never asked), whose candidate is open. `with_decisions`:
     what owners decided of their averages listed with them, those adopted as terms among
-    them (weight_reviews.decided: a question's list, document_definitions.for_questions)."""
+    them (weight_reviews.decided: a question's list, document_definitions.for_questions).
+
+    Listed as the documents say them, by name, each in the order of its passages: a candidate's
+    id is drawn anew at each registration, and in the order of the ids the same documents gave
+    a question one sentence of a word here and another there (2026-12-24: 13 of 779 words)."""
     from application.knowledge.weight_reviews import decided
 
-    found: list[DocumentDefinition] = decided(records, project) if with_decisions else []
+    found: list[DocumentDefinition] = []
     # Read a page of rows at a time, and each document looked up once: read one definition
     # at a time they were cut short past two hundred, in the order of the documents' ids, and
     # no question was given what the others define (2026-12-24).
@@ -1566,7 +1571,15 @@ def pending(
         if case is None or ReviewCase.model_validate(case.data).state not in _UNDECIDED:
             continue
         found += [d for d in alternatives if held(d)]
-    return found
+    found.sort(key=_as_written)
+    return [*(decided(records, project) if with_decisions else []), *found]
+
+
+def _as_written(d: DocumentDefinition) -> tuple[Any, ...]:
+    """Where a definition stands among those of its project's documents: nothing drawn at
+    random tells two apart but where all they say is alike."""
+    said = d.document_name, first_passage(d), d.word, d.meaning, d.kind, d.formula
+    return *said, d.document_id, d.candidate_id
 
 
 def set_aside(

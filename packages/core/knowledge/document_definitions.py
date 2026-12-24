@@ -281,7 +281,7 @@ def together(stated: Sequence[DocumentDefinition]) -> DocumentDefinition:
     parts = [p for d in stated for p in d.parts]
     if len(parts) == 1:
         return first
-    parts.sort(key=lambda d: min((_segment(c) for c in d.citations), default=0))
+    parts.sort(key=first_passage)
     said = {" ".join(p.meaning.casefold().split()): p.meaning for p in parts}
     # A sentence another one holds whole says nothing beside it.
     meanings = [m for p, m in said.items() if not any(p != o and p in o for o in said)]
@@ -309,6 +309,11 @@ def formulas_written(stated: Iterable[DocumentDefinition]) -> list[str]:
     """The formulas several statements of one word write, one written twice once."""
     found = {_squeezed(d.formula): d.formula for d in stated if d.formula}
     return list(found.values())
+
+
+def first_passage(d: DocumentDefinition) -> int:
+    """The segment of its document a definition is first said in."""
+    return min((_segment(c) for c in d.citations), default=0)
 
 
 def _segment(citation: str) -> int:

@@ -7,9 +7,12 @@ from datetime import UTC, datetime
 
 import pytest
 
-from application.knowledge.document_definitions import CONTEXT, PENDING, pending
+from application.artifacts import InMemoryArtifactStore
+from application.knowledge.document_definitions import CONTEXT, PENDING, pending, register
 from application.knowledge.expansion_models import ReviewCase
+from application.knowledge.expansion_registry import ExpansionRegistry
 from application.knowledge.expansion_store import InMemoryExpansionRepository
+from core.documents.model import Document, DocumentAnalysis, DocumentStatement, Evidence
 from core.knowledge.document_definitions import DocumentDefinition
 
 PROJECT = "p"
@@ -113,3 +116,57 @@ def test_every_card_is_read():
     put(records, rows)
     found = [d.word for d in pending(records, PROJECT)]
     assert len(found) == 249  # the one of the case resolved is not read
+
+
+def test_the_same_documents_registered_twice_are_listed_alike():
+    """Each candidate's id is drawn anew, and the list was in their order: which sentence of a
+    word a question was given turned on it (2026-12-24)."""
+    says = {
+        "Rates.pdf": [
+            ("Late stay", "A late stay leaves after noon.", 12),
+            ("Late stay", "A late stay is charged half a night.", 2),
+            ("Night", "A night is from three to noon.", 1),
+        ],
+        "Handbook.pdf": [
+            ("Late stay", "A late stay is one the desk was told of.", 4),
+            ("Walk-in", "A walk-in has no booking.", 10),
+            ("Booking", "A booking is made by a guest or for one.", 9),
+            ("No-show", "A no-show never came.", 9),
+        ],
+    }
+
+    def listed() -> list[tuple[str, str, str]]:
+        registry = ExpansionRegistry(InMemoryExpansionRepository(), InMemoryArtifactStore())
+        for name, stated in says.items():
+            document = Document(
+                id=name.lower(), project_id=PROJECT, name=name, media_type="application/pdf",
+                uploaded_by="alice", uploaded_at=NOW, status="analyzed", analysis_version=1,
+            )  # fmt: skip
+            analysis = DocumentAnalysis(
+                project_id=PROJECT, document_id=document.id, version=1, created_at=NOW,
+                model="synthetic", prompt_version="1",
+                statements=[
+                    DocumentStatement(
+                        id=f"s{n}", kind="definition", term=word, text=text,
+                        evidence=Evidence(segment=segment, quote=text, start=0, end=len(text)),
+                    )
+                    for n, (word, text, segment) in enumerate(stated)
+                ],
+            )  # fmt: skip
+            register(registry, document, analysis, None)
+        found = pending(registry.records, PROJECT)
+        return [(d.document_name, d.word, d.meaning) for d in found]
+
+    first = listed()
+    assert first == listed()
+    # As they are said: a document's by its passages, the tenth after the ninth.
+    assert [(name, word) for name, word, _ in first] == [
+        ("Handbook.pdf", "Late stay"),
+        ("Handbook.pdf", "Booking"),
+        ("Handbook.pdf", "No-show"),
+        ("Handbook.pdf", "Walk-in"),
+        ("Rates.pdf", "Night"),
+        ("Rates.pdf", "Late stay"),
+        ("Rates.pdf", "Late stay"),
+    ]
+    assert first[-1][2] == "A late stay leaves after noon."
