@@ -8,7 +8,7 @@ import math
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -18,6 +18,7 @@ from trino_duckdb import to_duckdb
 
 from core.knowledge.json_columns import with_field_columns
 from core.knowledge.model import KnowledgeSnapshot
+from core.query.defined_concepts import with_definitions
 from core.query.held import HeldDefinition
 from core.query.plan import PlanRefusal, compile_plan
 from core.query.plan import answer_rows as plan_rows
@@ -25,7 +26,18 @@ from core.query.plan.held import placed
 from core.query.restated_rows import rows_read
 from core.query.settle import by_sense
 from core.query.spec import QuerySpec
-from oracle.interpreter import Answer, Loose, Undefined, bin_rank, interpret, within_place
+from oracle.interpreter import (
+    Answer,
+    Loose,
+    Row,
+    Undefined,
+    bin_rank,
+    interpret,
+    within_place,
+)
+from oracle.said_rows import Named, said_as_named
+
+TODAY = date(2026, 9, 27)
 
 _TYPES = {
     "string": "VARCHAR",
@@ -131,9 +143,7 @@ def execute(snapshot, spec, rows) -> tuple[list[tuple], str, list[str]]:
     view = with_field_columns(snapshot)
     spec, read = sensed(view, spec)
     try:
-        planned = compile_plan(
-            view, spec, today_is=date(2026, 9, 27), rewrite=REWRITE, sense_read=read
-        )
+        planned = compile_plan(view, spec, today_is=TODAY, rewrite=REWRITE, sense_read=read)
     except PlanRefusal as error:
         if error.code == "plan.unplanned":
             raise Unplanned(error.params["field"]) from error
@@ -148,19 +158,29 @@ def execute(snapshot, spec, rows) -> tuple[list[tuple], str, list[str]]:
 
 
 def as_placed(
-    snapshot: KnowledgeSnapshot, spec: QuerySpec, held: Mapping[str, HeldDefinition]
+    snapshot: KnowledgeSnapshot,
+    spec: QuerySpec,
+    held: Mapping[str, HeldDefinition],
+    question: str = "",
 ) -> QuerySpec:
     """The spec as the answer path compiles it: what its references to calculations say of
-    their rows read (restated_rows), then every definition placed. One the reading sends
-    back is a refusal (Refused)."""
+    their rows read (restated_rows), then every definition placed, and the concepts people
+    defined counted as defined (defined_concepts). One the reading sends back is a refusal
+    (Refused)."""
 
     def beside(written: QuerySpec) -> QuerySpec:
-        found = rows_read(snapshot, written, held, "")
+        found = rows_read(snapshot, written, held, question)
         if found.unsettled:
             raise Refused(f"{found.unsettled[0].code}: {found.unsettled[0].said}")
         return found.spec
 
-    return placed(spec, held, beside).spec
+    put = placed(spec, held, beside).spec
+    if not snapshot.terms:
+        return put
+    defined = with_definitions(snapshot, put, question, TODAY)
+    if defined.refused is not None:
+        raise Refused(defined.refused.code)
+    return defined.spec
 
 
 def differ(
@@ -168,17 +188,21 @@ def differ(
     spec: QuerySpec,
     rows: dict[str, list[tuple]],
     held: Mapping[str, HeldDefinition] | None = None,
+    question: str = "",
+    named: Named | None = None,
 ) -> Outcome:
     """§5.2 item 2: a coded refusal, or interpreter == DuckDB. `held`: the definitions the
     spec refers to by id, the interpreter's own substitution of them against the compiled
-    spec they are placed in (as_placed)."""
+    spec they are placed in (as_placed). `named`: the concept its term is, read by the
+    question's words (said_rows.said_as_named) before."""
     try:
-        expected: Answer | None = interpret(snapshot, spec, rows, held=held)
+        written = said_as_named(snapshot, spec, dict(held or {}), named) if named else spec
+        expected: Answer | None = interpret(snapshot, written, rows, held=held)
         undefined = None
     except Undefined as error:
         expected, undefined = None, error
     try:
-        compiled = as_placed(snapshot, spec, held) if held else spec
+        compiled = as_placed(snapshot, spec, held, question) if held else spec
         actual, sql, notes = execute(snapshot, compiled, rows)
         refusal = None
     except Unplanned as error:
@@ -213,6 +237,10 @@ def differ(
         )
     if refusal is not None:
         return Outcome("unsupported", refusal[:80], refusal=refusal, expected=expected)
+    if named:
+        # A figure a calculation is made of is shown once where another is written as it is.
+        asked = expected.keys + len(spec.measures)
+        expected, actual = _first(expected, asked), [row[:asked] for row in actual]
     problem = compare(expected, actual)
     return Outcome(
         "mismatch" if problem else "match",
@@ -221,6 +249,21 @@ def differ(
         actual=actual,
         sql=sql,
         notes=notes,
+    )
+
+
+def _first(answer: Answer, columns: int) -> Answer:
+    """The answer by its first columns alone, in every reading of it."""
+
+    def cut(rows: list[Row]) -> list[Row]:
+        return [replace(r, values=r.values[:columns]) for r in rows]
+
+    return replace(
+        answer,
+        labels=answer.labels[:columns],
+        rows=cut(answer.rows),
+        candidates=cut(answer.candidates),
+        either=[_first(x, columns) for x in answer.either],
     )
 
 

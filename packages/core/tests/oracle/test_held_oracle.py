@@ -40,10 +40,13 @@ from oracle.generator import (
     expression_world,
     held_definition,
     held_example,
+    in_its_numbers,
+    named_example,
 )
 from oracle.interpreter import Answer, interpret
 from oracle.said_rows import asks_all
 
+NAME, BESIDE = "held.name_unsettled", "held.beside_unsettled"
 ON = os.environ.get("KNORIA_ORACLE") == "1"
 N = int(os.environ.get("KNORIA_ORACLE_EXAMPLES", "1000"))
 SEED = int(os.environ.get("KNORIA_ORACLE_SEED", "0"))
@@ -339,3 +342,87 @@ def test_a_figure_beside_a_calculation_is_as_it_is_in_a_question_of_its_own():
             assert same(r.values[k], found.pop(r.values[:k])), i
         assert not any(found.values()), i
     assert ran >= n // 50
+
+
+def _alike(a: list[tuple], b: list[tuple], groups: int, *, less: bool) -> bool:
+    """The same rows of so many groups, a sum of nothing and one of zeros alike, and (`less`)
+    what is taken from another: which of the two a group of no such row gives is how the number
+    is written, not what it counts."""
+
+    def alike(x: tuple, y: tuple) -> bool:
+        return all(
+            same(p, q) or (k >= groups and (not (p or q) or (less and None in (p, q))))
+            for k, (p, q) in enumerate(zip(x, y, strict=True))
+        )
+
+    left = list(b)
+    for x in a:
+        if (hit := next((k for k, y in enumerate(left) if alike(x, y)), None)) is None:
+            return False
+        left.pop(hit)
+    return not left
+
+
+def test_a_condition_in_a_figures_number_is_read_as_one_beside_the_figure():
+    """The count of the paid, the sum of 1 where paid, else 0, and, over the count of all, the
+    average of that: what is said beside any of them is read alike, and they are one number."""
+    readings: Counter = Counter()
+    n = max(600, N // 2)
+    for i in range(n):
+        c = RandomChooser(SEED * 1_000_003 + i)
+        ex, held = calculation_example(c, None, c.pick(["none", "filters", "again", "asked"]))
+        w = ex.world
+        other = {
+            k: d.model_copy(update={"measures": in_its_numbers(c, w, d.measures) or d.measures})
+            for k, d in held.items()
+        }
+        if other == held:
+            continue
+        one, two = (rows_read(w.snapshot, ex.spec, by, "") for by in (held, other))
+        assert [(u.at, u.code, u.said) for u in one.unsettled] == [
+            (u.at, u.code, u.said) for u in two.unsettled
+        ], i
+        assert (one.spec, one.notes) == (two.spec, two.notes), i
+        readings.update({u.code for u in one.unsettled} or {"own" if one.notes else "narrowed"})
+        if ex.spec.over is not None:
+            continue  # over the groups' own numbers, a group of nothing is told from one of zeros
+        a, b = (_numbers(ex, ex.spec, by) for by in (held, other))
+        if a is None or b is None:
+            continue
+        readings["numbers"] += 1
+        # Those asked: the figures the calculation is made of are shown beside a ratio alone.
+        groups = len(ex.spec.dimensions)
+        asked = groups + len(ex.spec.measures)
+        a, b = ([row[:asked] for row in rows] for rows in (a, b))
+        less = "calculation.difference" in ex.features
+        assert _alike(a, b, groups, less=less), (i, a[:3], b[:3])
+    print(dict(readings))
+    for reading in ("own", "narrowed", UNSETTLED, CONSTANT, "numbers"):
+        assert readings[reading] >= n // 50, dict(readings)
+
+
+def test_a_term_said_in_a_calculations_name_is_read_by_the_rows_it_counts():
+    """The definition's own where some of what it counts is of the term, kept where all is, and
+    a condition as any where none is, or asked; off the whole question, kept by the figures
+    called by it, or asked (oracle/said_rows.said_as_named)."""
+    kinds: Counter = Counter()
+    codes: Counter = Counter()
+    wrong = []
+    n = max(600, N // 2)
+    for i in range(n):
+        ex, held, named, question = named_example(RandomChooser(SEED * 1_000_003 + i))
+        out = differ(ex.world.snapshot, ex.spec, ex.world.rows, held, question, named)
+        told = out.refusal.partition(":")[0]
+        if told == "spec.contradiction":
+            continue  # a term and a condition no row is of both of: no number, however it is read
+        kinds[out.kind] += 1
+        codes[out.undefined] += 1
+        if out.kind in ("mismatch", "compiled_undefined", "crash", "unsupported") or (
+            out.kind == "refused_both" and told != out.undefined
+        ):
+            wrong.append((i, out.kind, out.detail[:200], told, out.undefined))
+    print(dict(kinds), dict(codes))
+    assert not wrong, wrong[:5]
+    assert kinds["match"] >= n // 3, dict(kinds)
+    for code in (NAME, BESIDE, UNSETTLED, CONSTANT):
+        assert codes[code] >= n // 200, dict(codes)

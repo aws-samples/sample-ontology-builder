@@ -5194,3 +5194,147 @@ def calculation_example(
         spec = {"over": inner, "measures": [again]}
         feats.add("calculation.over")
     return Example(w, QuerySpec(answerable=True, **spec), feats), held
+
+
+def _in_its_number(c: Chooser, w: World, m: Measure) -> Measure | None:
+    """A figure counted on conditions of its own, some of them in its number: the sum of 1, or
+    of so many taken off after, where they hold for a count, the value there for any other;
+    None of one that has none, or whose number is no row's."""
+    if not m.filters or m.aggregation not in ("count", "sum", "avg", "min", "max"):
+        return None
+    some, times = c.subset(m.filters, 1, len(m.filters)), c.pick([1, 1, 100])
+    counted, only = m.aggregation == "count", some[0]
+    column = {"column": {"table": m.table, "column": m.column}}
+    then = {"number": times} if counted else column
+    if not counted and times != 1:
+        then = {"op": "*", "left": column, "right": {"number": times}}
+    number: dict[str, Any] = {}
+    other = {"otherwise": {"number": 0}} if m.aggregation in ("count", "sum") else {}
+    if counted and len(some) == 1 and isinstance(only, Condition) and only.op in ("=", "in"):
+        values = only.value if isinstance(only.value, list) else [only.value]
+        known = next(x for x in w.snapshot.table(only.table).columns if x.name == only.column)
+        if c.chance(0.5) and {*values} <= {*known.values}:
+            read = [{"value": v, "number": times} for v in values]
+            number = {"mapped": {"table": only.table, "column": only.column, "numbers": read}}
+            number["mapped"] |= {"otherwise": 0} if c.chance(0.5) else {}
+    if not number:
+        when = only if len(some) == 1 else ConditionTree(all_of=some)
+        branch = {"when": when.model_dump(mode="json", exclude_defaults=True), "then": then}
+        number = {"case": {"branches": [branch]} | (other if c.chance(0.5) else {})}
+    if times != 1:
+        number = {"op": "/", "left": number, "right": {"number": times}}
+    return Measure(
+        table=m.table,
+        aggregation="sum" if counted else m.aggregation,
+        expression=Expression.model_validate(number),
+        label=m.label,
+        filters=[x for x in m.filters if x not in some],
+        rows_in=m.rows_in,
+    )
+
+
+def in_its_numbers(c: Chooser, w: World, figures: list[Measure]) -> list[Measure] | None:
+    """A document's calculation with the conditions of its figures written in their numbers:
+    each figure's, or a rate the average of 1 where a row is of its numerator, else 0."""
+    parts = [m for m in figures if m.derive is None]
+    if len(parts) == 2 and all(m.aggregation == "count" and not m.rows_in for m in parts):
+        some, every = (m.filters for m in parts)
+        own = [x for x in some if x not in every]
+        if own and all(x in some for x in every) and c.chance(0.5):
+            when = own[0] if len(own) == 1 else ConditionTree(all_of=own)
+            branch = {"when": when.model_dump(mode="json", exclude_defaults=True)}
+            number = {"branches": [branch | {"then": {"number": 1}}], "otherwise": {"number": 0}}
+            rate = Measure(table=PAY, aggregation="avg", label=figures[-1].label, filters=every)
+            return [
+                rate.model_copy(update={"expression": Expression.model_validate({"case": number})})
+            ]
+    written = [_in_its_number(c, w, m) for m in parts]
+    if not any(written):
+        return None
+    made = [x or m for x, m in zip(written, parts, strict=True)]
+    return [*made, *(m for m in figures if m.derive is not None)]
+
+
+# A concept people defined, by its word: said in the names of calculations and of figures.
+WORD = "우대"
+
+
+def named_example(c: Chooser) -> tuple[Example, dict[str, Any], Any, str]:
+    """A question that says a concept in the name of a document's calculation, and maybe
+    outside of it, the term said beside the id or of the whole question: the example, the
+    definitions held, what is said by the concept's word, and the question's words."""
+    from core.knowledge.model import DefinitionCondition, DefinitionStructure, TermKnowledge
+    from oracle.said_rows import Named
+
+    kinds = [k for k in CALCULATIONS if k != "apart"]
+    while True:
+        ex, held = calculation_example(c, c.pick(kinds), "none")
+        if ex.spec.over is None:
+            break
+    w = ex.world
+    _known_values(c, w)
+
+    def called(what: str, p: float) -> str:
+        return f"{WORD} {what}" if c.chance(p) else what
+
+    def renamed(d: Any, what: str, p: float) -> Any:
+        labelled = [m.model_copy(update={"label": called(m.label, 0.5)}) for m in d.measures]
+        return d.model_copy(update={"measures": labelled, "term": called(what, p)})
+
+    [d] = held.values()
+    held = {d.id: renamed(d, "지표", 0.85)}
+    measures = [m.model_copy(update={"label": called(m.label, 0.3)}) for m in ex.spec.measures]
+    if c.chance(0.3):
+        other = d.model_copy(
+            update={"id": "doc:4e5f6a7b", "measures": _calculation(c, c.pick(kinds))}
+        )
+        held[other.id] = renamed(other, "지수", 0.5)
+        measures.append(Measure(definition=other.id, label=called("다른 값", 0.3)))
+    own = [x for m in d.measures for x in m.filters if isinstance(x, Condition)]
+    said: list[Condition] = []
+    for _ in range(c.pick([1, 1, 2])):
+        x = c.pick(own) if own and c.chance(0.75) else None
+        if x is None or c.chance(0.3):
+            at = (x.table, x.column) if x is not None else c.pick(_TOLD_BY)
+            x = _of_column(c, *at)
+        said.append(x)
+    asked: dict[str, Any] = {}
+    if c.chance(0.4):
+        at = next(i for i, m in enumerate(measures) if m.definition == d.id)
+        measures[at] = measures[at].model_copy(update={"used_terms": [WORD]})
+    else:
+        asked["used_terms"] = [WORD]
+    if c.chance(0.25):  # its conditions written out too, beside the id or of the whole question
+        if c.chance(0.5):
+            asked["filters"] = [*ex.spec.filters, *said]
+        else:
+            at = next(i for i, m in enumerate(measures) if m.definition == d.id)
+            filters = [*measures[at].filters, *said]
+            measures[at] = measures[at].model_copy(update={"filters": filters})
+    outside = c.chance(0.3)
+    question = " ".join([*([f"{WORD} 건의"] if outside else []), *(d.term for d in held.values())])
+    structure = DefinitionStructure(
+        table=PAY,
+        conditions=[
+            DefinitionCondition(table=x.table, column=x.column, op=x.op, value=x.value)
+            for x in said
+        ],
+    )
+    term = TermKnowledge(
+        term=WORD,
+        meaning=WORD,
+        source="u",
+        added_by="u",
+        added_at=datetime(2026, 7, 1, tzinfo=UTC),
+        structure=structure,
+    )
+    w.snapshot = w.snapshot.model_copy(update={"terms": [term]})
+    spec = ex.spec.model_copy(update={"measures": measures, **asked})
+    return replace(ex, spec=spec), held, Named(WORD, tuple(said), outside), f"{question}?"
+
+
+_TOLD_BY = [
+    (PLAYERS, "country"),
+    (PLAYERS, "test_yn"),
+    *((PAY, name) for name in ("platform", "status", "tier", "amt", "qty", "price")),
+]

@@ -2,7 +2,8 @@
 (docs/engineering/query-compiler.md, the calculation's own conditions): the condition that
 makes the calculation a share, said again, is left out; any other is every figure's; one that
 asks for either of two numbers, or leaves the calculation one whatever the data hold, is
-refused.
+refused. A term the question says only in the calculation's name is first read by the rows the
+calculation counts (`said_as_named`).
 
 Read on the rows there may be, each written out: every value a column may hold with every
 other's, each condition held to each by the interpreter's own reading of it (`holds`), a set
@@ -172,6 +173,11 @@ class Rows:
             self.count *= len(values)
         self.every = (1 << self.count) - 1
 
+    def known(self, kept: Sequence[Kept]) -> bool:
+        """Whether a row the knowledge says is there is of all of these."""
+        rows = _and([x.rows for x in kept], self.every)
+        return bool(kept) and self.nowhere(rows, (), kept) is False
+
     def _bounds(self, c: Said) -> frozenset[tuple[At, Decimal]]:
         return frozenset(
             (self.at(x), Decimal(_written(x)[i]))
@@ -311,11 +317,15 @@ class Calculation:
                 x
                 for x, asked in zip(f.own, conditions, strict=True)
                 if not all(
-                    x in g.own if f.rows is g.rows else asked in others
+                    any((x.rows, x.reads) == (y.rows, y.reads) for y in g.own)
+                    if f.rows is g.rows
+                    else asked in others
                     for g, others in zip(self.figures, own, strict=True)
                 )
             ]
         self.op = d.measures[-1].derive.op if d.measures[-1].derive else ""
+        self._asked = [Rows(snapshot, m.table, [], said) for m in counted]
+        self._kept = [list(map(of.kept, said)) for of in self._asked]
 
     @property
     def share(self) -> bool:
@@ -326,11 +336,12 @@ class Calculation:
         return len(self.figures) == 2 and self.figures[0].counts == self.figures[1].counts
 
     def no_row(self) -> bool:
-        """Whether no row there may be is all that is said: a question of nothing."""
+        """Whether no row there may be is all that is said, by the values the knowledge and it
+        name, not those the calculation does alone: a question of nothing."""
         return any(
-            f.rows.nowhere(f.left([f.said[i], *_about([f.said[i]], f.said)]), (), f.said)
-            for f in self.figures
-            for i in self.said
+            not _and([y.rows for y in (x, *_about([x], kept))], of.every)
+            for of, kept in zip(self._asked, self._kept, strict=True)
+            for x in kept
         )
 
     def of_the_figures(self, i: int) -> bool:
@@ -442,7 +453,11 @@ def _said_again(
         one, by = it.one_number([*said, *rest])
         if one:
             return "held.rows_constant"
-        if one is None and set(by) & set(said):
+        # Of the whole question, on a column nothing is known of, it is as it is written.
+        settled = min(by, default=0) >= len(beside) and not any(
+            f.rows.known([f.said[i] for i in by]) for f in it.figures
+        )
+        if one is None and set(by) & set(said) and not settled:
             return "held.rows_unsettled"
         return "held.rows_unsettled" if set(it.one_left([*said, *rest])) & set(own) else ""
 
@@ -497,6 +512,85 @@ def said_read[Q: (QuerySpec, InnerQuery)](
     if moved:
         query = _saying(query, [x for k, x in enumerate(wide) if k not in moved])
     return query.model_copy(update={"measures": measures})
+
+
+@dataclass(frozen=True)
+class Named:
+    """A concept people defined, by its word and the rows it is of, and whether the question
+    says it outside of the names of the calculations it asks."""
+
+    word: str
+    said: tuple[Condition, ...]
+    outside: bool
+
+
+def said_as_named(
+    snapshot: KnowledgeSnapshot, spec: QuerySpec, held: dict[str, HeldDefinition], named: Named
+) -> QuerySpec:
+    """`spec`, counting within the one term of `named`, with the term's conditions in its place
+    wherever they are to hold: none of a calculation called by its word that counts some of its
+    rows by it; or Undefined where the word says neither."""
+    from oracle.interpreter import Undefined
+
+    # All of its conditions one thing said, never a part of them alone.
+    every = ConditionTree(all_of=[*named.said])
+    term = ConditionTree(any_of=[every, every])
+
+    def rows_of(i: int) -> str:
+        """The calculation's rows that are the term's: "all", "some", none ("no"), or none and
+        whether they are to be not said ("which"), by no condition beside it either."""
+        d = calculated[i]
+        it = Calculation(snapshot, d, [term, *spec.filters, *measures[i].filters])
+        within = [not f.left(f.own) & ~f.said[0].rows for f in it.figures]
+        if any(within):
+            return "all" if all(within) else "some"
+        called = [named.word in m.label for m in d.measures if m.derive is None]
+        held_to = [not f.left([*f.own, *f.said[1:]]) & ~f.said[0].rows for f in it.figures]
+        told = all(called) or all(held_to)
+        return "which" if any(f.apart for f in it.figures) and not told else "no"
+
+    measures = list(spec.measures)
+    calculated = {i: held[m.definition] for i, m in enumerate(measures) if m.definition}
+    alone = {
+        i: rows_of(i) for i, d in calculated.items() if named.word in d.term and not named.outside
+    }
+
+    def of_it(i: int) -> bool:
+        """Whether a figure's rows are the term's by what is written of them."""
+        m = measures[i]
+        if i not in calculated:
+            of = Rows(snapshot, m.table, [*m.filters, *spec.filters], [term])
+            rows = [of.kept(x).rows for x in (*m.filters, *spec.filters)]
+            return not _and(rows, of.every) & ~of.kept(term).rows
+        it = Calculation(snapshot, calculated[i], [term, *spec.filters, *m.filters])
+        return all(not f.left([*f.own, *f.said[1:]]) & ~f.said[0].rows for f in it.figures)
+
+    def hold(i: int, *, held_to: bool = True) -> None:
+        more = [term] if held_to else []
+        measures[i] = measures[i].model_copy(
+            update={"used_terms": [], "filters": [*measures[i].filters, *more]}
+        )
+
+    for i, m in enumerate(measures):
+        if m.used_terms and alone.get(i) == "which":
+            raise Undefined("held.name_unsettled", named.word)
+        if m.used_terms:
+            hold(i, held_to=alone.get(i) != "some")
+    if not spec.used_terms:
+        return spec.model_copy(update={"measures": measures})
+    if "which" in alone.values():
+        raise Undefined("held.name_unsettled", named.word)
+    if "some" not in alone.values():
+        filters = [*spec.filters, term]
+        return spec.model_copy(update={"measures": measures, "filters": filters, "used_terms": []})
+    for i, m in enumerate(measures):
+        if alone.get(i) == "some":
+            continue
+        if named.word in m.label or alone.get(i) == "no":
+            hold(i)
+        elif not of_it(i):
+            raise Undefined("held.beside_unsettled", m.label)
+    return spec.model_copy(update={"measures": measures, "used_terms": []})
 
 
 def twice_asked(measures: Iterable[Measure]) -> bool:
