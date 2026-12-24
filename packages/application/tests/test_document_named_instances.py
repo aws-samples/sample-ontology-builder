@@ -308,14 +308,15 @@ def test_a_documents_name_for_a_store_is_the_stores_on_every_column_of_its_key()
     names the document gives the stores, not 매장 1 and 매장 2 (2026-12-02)."""
     import sys as _sys
     from pathlib import Path as _Path
-    from types import SimpleNamespace
 
     _sys.path.insert(0, str(_Path(__file__).parents[2] / "core" / "tests"))
     from test_route_rules import knowledge as route_knowledge
 
     held = route_knowledge(rule=False)
     held._document_definitions = [
-        SimpleNamespace(
+        DocumentDefinition(
+            word="지점",
+            meaning="지점은 강남점(본점)과 판교점이다.",
             structure={
                 "mapped": True,
                 "code_labels": [
