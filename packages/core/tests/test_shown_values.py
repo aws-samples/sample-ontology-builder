@@ -257,6 +257,30 @@ def test_a_code_is_called_what_its_documents_list_calls_it_whatever_is_said_of_i
         assert asked(data, "state_cd", "상태코드").columns == ["상태코드", "건수"]
 
 
+def test_a_name_written_beside_its_code_comes_before_what_a_sentence_was_read_to():
+    """2026-12-24: a handbook's rule stands before its table of the codes and is read to be of
+    them, and its clauses were what the codes were called."""
+    listed = _names("desk.md", _1="승인 대기", _4="완료")
+    clauses = {"_1": "the desk has yet to agree", "_4": "the goods have all come in"}
+    said = " or ".join(clauses.values())
+    rule = _names("desk.md", **clauses).model_copy(update={"meaning": f"Orders are kept: {said}."})
+
+    def names_of(*held: DocumentDefinition) -> dict[str, str]:
+        data = with_document_labels(holding(snapshot([ORDERS]), *held))
+        state = next(c for c in data.table("shop.po").columns if c.name == "state_cd")
+        return {v: x.display for v, x in state.value_labels.items()}
+
+    for held in ((rule, listed), (listed, rule)):
+        assert names_of(*held) == {"1": "승인 대기", "4": "완료"}
+    # A code the table has not is called what the rule says; alone, so is each.
+    assert names_of(rule, _names("desk.md", _1="승인 대기", _2="보류")) == {
+        "1": "승인 대기",
+        "2": "보류",
+        "4": clauses["_4"],
+    }
+    assert names_of(rule) == {v.lstrip("_"): m for v, m in clauses.items()}
+
+
 def test_a_column_labelled_already_keeps_its_own_labels():
     own = labelled({"1": "대기", "4": "종료"})
     data = with_document_labels(holding(own, coded()))

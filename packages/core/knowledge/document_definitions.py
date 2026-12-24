@@ -1055,11 +1055,13 @@ def _names_given(
     finds 강남점's code) and shown as the label alone. Of what one document says of a code,
     the name its list of the codes gives it ("Checked out") comes before what the definition
     of a word says of its rows ("the guest has left and the bill is paid"), and either before
-    the code itself said again (2026-12-24: whichever was held first was its name). A code its
-    list calls by itself is shown so, what a definition says of it its meaning alone."""
-    from core.knowledge.definition_structure import StructuredDefinition
+    the code itself said again (2026-12-24: whichever was held first was its name). Of two
+    lists, one that writes the code beside its name comes before a sentence only read to be
+    of it. A code its list calls by itself is shown so, what a definition says of it its
+    meaning alone."""
+    from core.knowledge.definition_structure import StructuredDefinition, says
 
-    best: dict[tuple[str, str], dict[str, dict[str, tuple[bool, bool, str]]]] = {}
+    best: dict[tuple[str, str], dict[str, dict[str, tuple[bool, bool, bool, str]]]] = {}
     called: dict[tuple[str, str, str], list[str]] = defaultdict(list)
     itself: set[tuple[tuple[str, str], str, str]] = set()
     for d in held:
@@ -1068,22 +1070,23 @@ def _names_given(
         by = d.document_name or d.document_id
         labels = StructuredDefinition.model_validate(d.structure).code_labels
         of = Counter((c.table, c.column) for c in labels)
+        written = "\n".join([d.meaning, *d.items])
         for c in labels:
             place = (c.table, c.column)
             again = c.label.strip().casefold() == c.value.strip().casefold()
             if again and of[place] > 1:
                 itself.add((place, c.value, by))
             names = best.setdefault(place, {}).setdefault(c.value, {})
-            name = (again, of[place] == 1, c.label)
-            if by not in names or name[:2] < names[by][:2]:
+            name = (again, of[place] == 1, not says(written, c.value), c.label)
+            if by not in names or name[:3] < names[by][:3]:
                 names[by] = name
             others = called[(*place, c.value)]
             others += [a for a in c.aliases if a not in others]
     given = {
         place: {
             value: [
-                _CodeName(by, says, value if (place, value, by) in itself else says)
-                for by, (_, _, says) in names.items()
+                _CodeName(by, called_so, value if (place, value, by) in itself else called_so)
+                for by, (*_, called_so) in names.items()
             ]
             for value, names in found.items()
         }
